@@ -1,0 +1,166 @@
+# -*- coding: utf-8 -*-
+"""Protocol helpers shared by the companion (client) and the server.
+
+Wire format: one JSON object per line, UTF-8, every object has a string
+field "t" (message type). See PROTOCOL.md for the full list of messages.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import re
+import time
+
+PROTO_VERSION = 1
+APP_VERSION = "0.1.0"
+MAX_LINE = 64 * 1024          # longest accepted protocol line (bytes)
+DEFAULT_PORT = 8999
+MAX_NAME = 32
+MAX_ROOM = 64
+MAX_CHAT = 500
+MAX_URI = 2000
+MAX_FILENAME = 255
+MAX_TITLE = 200
+
+# Control characters and bidi overrides are removed from any text that is
+# shown to other people (names, chat, titles).
+_CTRL = re.compile("[\x00-\x1f\x7f​-‏‪-‮⁦-⁩]")
+_URL_RE = re.compile(r"^https?://[^\s/?#]+", re.IGNORECASE)
+# From a drive letter or a network share to the end: file names may contain
+# spaces, brackets and commas, so there is no telling where the path stops.
+_PATH_RE = re.compile(r'(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/])[^\r\n"<>|]*')
+
+
+class BridgeError(Exception):
+    """A request that cannot be carried out. `code` is for programs (see
+    BRIDGE_PROTOCOL.md), `message` is shown to the user. `local` is the same
+    text for the mpv window only, with a file name the user may want to hide
+    from everything outside of it."""
+
+    def __init__(self, code, message, local=None, **extra):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.local = local or message
+        self.extra = extra
+
+    def as_dict(self):
+        return dict(self.extra, code=self.code, message=without_paths(self.message))
+
+
+def now() -> float:
+    """Monotonic clock used for every timestamp on the wire."""
+    return time.monotonic()
+
+
+def encode(msg: dict) -> bytes:
+    return (json.dumps(msg, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def decode(line: bytes) -> dict:
+    obj = json.loads(line.decode("utf-8"))
+    if not isinstance(obj, dict) or not isinstance(obj.get("t"), str):
+        raise ValueError("bad message")
+    return obj
+
+
+def auth_digest(password: str, nonce: str) -> str:
+    """Challenge response: the password itself never goes over the wire."""
+    return hmac.new(password.encode("utf-8"), nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def clean_text(value, maxlen: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return _CTRL.sub(" ", value).strip()[:maxlen]
+
+
+def without_paths(text: str) -> str:
+    """Safety net for text that leaves the bridge: no paths of this computer."""
+    return _PATH_RE.sub("（本机路径）", text)
+
+
+def as_pos(value):
+    """Validate a playback position or duration in seconds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    v = float(value)
+    if not math.isfinite(v) or v < 0 or v > 1e7:
+        return None
+    return v
+
+
+def as_int(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def fmt_time(sec) -> str:
+    if sec is None:
+        return "--:--"
+    sec = int(max(0, sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return "%d:%02d:%02d" % (h, m, s)
+    return "%d:%02d" % (m, s)
+
+
+def validate_item(raw):
+    """Validate a playlist item coming from the network.
+
+    Two kinds exist:
+      {"kind": "url",  "uri": "https://..."}
+      {"kind": "file", "name": "video.mkv", "size": 123, "dur": 1420.5}
+    A file item is a bare file name, never a path: every client looks the
+    name up inside its own media folders.
+    """
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("kind")
+    if kind == "url":
+        # one character more than allowed: a longer address is refused, a
+        # shortened one would silently point somewhere else
+        uri = clean_text(raw.get("uri"), MAX_URI + 1)
+        if len(uri) > MAX_URI or not _URL_RE.match(uri) or " " in uri:
+            return None
+        item = {"kind": "url", "uri": uri}
+    elif kind == "file":
+        name = clean_text(raw.get("name"), MAX_FILENAME)
+        if not name or name in (".", "..") or any(c in name for c in '/\\:*?"<>|'):
+            return None
+        item = {"kind": "file", "name": name}
+        size = as_int(raw.get("size"))
+        if size is not None and 0 <= size < 2 ** 53:
+            item["size"] = size
+    else:
+        return None
+    dur = as_pos(raw.get("dur"))
+    if dur:
+        item["dur"] = round(dur, 3)
+    title = clean_text(raw.get("title"), MAX_TITLE)
+    if title:
+        item["title"] = title
+    return item
+
+
+def item_key(item):
+    if item.get("kind") == "url":
+        return ("url", item.get("uri", ""))
+    return ("file", item.get("name", "").lower())
+
+
+def item_label(item) -> str:
+    if not item:
+        return "（无）"
+    if item.get("title"):
+        return item["title"]
+    if item.get("kind") == "url":
+        return item.get("uri", "")
+    name = item.get("name", "")
+    if name.startswith("#"):
+        return "（隐藏的文件名）"
+    return name

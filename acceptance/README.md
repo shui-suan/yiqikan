@@ -1,0 +1,76 @@
+# 极简桥独立验收
+
+在仓库根目录用 PowerShell 运行以下命令。三组测试可独立执行。本机使用 Node.js 24 和 Python 3.15，无需安装第三方包。
+
+~~~powershell
+node --test --test-reporter=spec acceptance/bridge.test.mjs
+python -B acceptance/test_player.py
+python -B acceptance/test_privacy.py
+~~~
+
+默认从本仓库导入后端，依次从 YQK_MPV、PATH 和 packaging/deps/mpv.exe 查找播放器。可通过环境变量 YQK_SOURCE 和 YQK_MPV 指定其他位置。Node 默认调用 PATH 中的 python，如需指定解释器可设 YQK_PYTHON。YQK_EXTENSION 可指定解压后的 extension 目录。短链接测试分别模拟直接点播和片单点播，在两次确认之间更换目标域名，并检查取消操作会清除待确认请求。
+
+## 覆盖范围
+
+- bridge.test.mjs 加载扩展实际后台代码，模拟 Chrome 接口和本机宿主，通过 queue_adapter.py 调用真实 Python 片单。覆盖待机、重试、分批迁移、翻页、陌生域名确认和网页暂停时机。切换播放器的响应由测试提供。
+- test_player.py 启动独立、无窗口、静音的 mpv 实例。测试使用临时目录、合成音频、本机回环服务器和真实桥控制通道。覆盖单机点播、静默入队、退房、主动分享、直接打开文件、加载中切片和客户端断开。不读取个人配置，不向外部房间发送内容。
+- test_privacy.py 按协议第 3.2 节检查隐藏文件名的设置在待机和播放两种状态下是否生效，并模拟 mpv 拒绝加载，检查返回入口的错误内容。只操作合成记录，无需注册浏览器宿主。
+
+真实浏览器扩展安装、Native Messaging 宿主注册、浏览器退出后的进程生命周期，以及视频网站本身的解析能力仍需另行联调。
+
+## 单独复现边界情况
+
+~~~powershell
+node --test --test-name-pattern="后端规范化|错误下标|片单已满|清空本机片单" acceptance/bridge.test.mjs
+python -B acceptance/test_player.py Player.test_direct_mpv_open_is_private
+python -B acceptance/test_player.py Player.test_other_media_cannot_confirm_pending_open
+python -B acceptance/test_player.py Player.test_queue_request_limit
+~~~
+
+协议 v1.4 规定单批最多 50 条。测试核对 50 条可入队、51 条整批拒绝并返回 BAD_REQUEST。内容错误应返回从零开始的下标，扩展只隔离错误条目。另测缺少下标时的逐条重试，以及片单已满后腾出空间并重连的情况。
+
+清空测试单独检查扩展的操作范围。用户看到本机片单后，测试模拟一条新写入、尚未显示的浏览器暂存记录。清空本机片单应保留该记录。
+
+## 桌面界面
+
+在仓库根目录运行。以下桌面测试与原有三组验收相互独立。
+
+按 [构建说明](../packaging/BUILD.md) 打包后，`test_desktop_room.py --zip` 和 `test_desktop_url.py` 默认从 `dist/` 读取压缩包与同名的 `.sha256` 文件。也可用环境变量 `YQK_RELEASES` 指定产物目录。两者使用解压后的窗口程序、播放器和测试视频，无需另外准备 `desktop/host/bin` 或外部测试视频。仍需 Windows、WebView2 Runtime 和仓库内的测试代码。
+
+~~~powershell
+node --test --test-reporter=spec acceptance/desktop-ui.cjs
+python -B -X utf8 acceptance/test_desktop.py
+python -B -X utf8 acceptance/test_desktop_room.py
+python -B -X utf8 acceptance/test_desktop_room.py --zip
+python -B -X utf8 acceptance/test_desktop_room.py --zip --direct
+python -B -X utf8 acceptance/test_room_transport.py
+python -B -X utf8 acceptance/test_desktop_room.py --zip --map --direct
+python -B -X utf8 acceptance/test_desktop_room.py --zip --map --deferred --direct
+python -B -X utf8 acceptance/test_desktop_room.py --zip --map --deferred --guest04
+python -B -X utf8 acceptance/test_desktop_room.py --zip --vpn --direct
+python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
+~~~
+
+- 浏览器回归测试使用 Edge 和 `playwright-core`。优先查找本地 Node 依赖，也支持本机临时目录下已有的 `yiqikan-ui-gpt-playwright` 环境。检查正式入口和独立预览，覆盖七种场景、聊天、个人片单隔离、输入焦点、持续拖动进度条、窗口变窄和授权框清理。模拟预览不能证明真实联机已通过。
+- 从源码启动的 `test_desktop.py` 和不带 `--zip` 的 `test_desktop_room.py` 另需已构建的 `desktop/host/bin`、mpv 和 `packaging/deps/SyncCheck.mkv`。可以从便携包的 `media/` 复制这段无声测试片。测试借用 `desktop/host/tests/rig.py`，用临时副本启动正式页面。单窗口测试会短暂显示测试窗口及文件选择框，仅操作其所属进程。测试读取画面区域、真实播放推送和片单状态，验证文件名隐藏、静默入队、取消、全屏、暂停、跳转及关闭同步后的单机播放。
+- 100%、125%、150% 通过 WebView2 测试启动参数模拟。三档均检查真实播放画面与网页占位区域的对齐，完整操作流程在 100% 下执行。跨屏拖动、真实多机同看和系统鼠标拖文件仍须独立实测。
+- 双窗口验收使用本机局域网或虚拟局域网地址和随机端口临时建房，只把邀请转给第二个测试窗口，不读写剪贴板。默认从源码启动，加 `--zip` 则核对包的 SHA-256 并分别解压两份桌面程序。加 `--direct` 验证直接一起播放，默认验证先加入房间片单再选片。两种方式都检查聊天、暂停、跳转、个人播放、回到房间和散场。
+- Test05 的 `test_room_transport.py` 验证地址与邀请格式、密钥文件复用、旧邀请限制、TLS 1.3 协商、错误密钥、明文拒绝，以及重连时的连接重置。需要支持 TLS-PSK 的 Python 3.13+。
+- `--map` 在本机回环地址临时开启不同端口的 TCP 转发，检查邀请只含指定外部入口和转发内容中没有测试聊天明文。`--vpn` 测选卡流程，使用第一块可用网卡，不代替真实虚拟网络测试。
+- `--server` 从服务端压缩包解压 zipapp，在临时目录启动独立服务。可加 `--wrong-key` 先尝试错误连接码，再检查表单保留、原地重新加入和创建者退房后服务继续运行。均不需要真实穿透配置或云端访问。
+- Test05 加上 `--map --deferred` 后，先让应用监听，在未开始转发时连接两次本地端口并断开，再开启转发。随后验证重新打开邀请面板、填写和更换外部地址、朋友通过新入口加入、退房释放端口。加 `--guest04` 时第二个窗口使用旧版 Test04。测试在本机模拟检测流程，不依赖樱花客户端。
+
+## 桌面网址验收
+
+使用正式 Test06 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。只在需要网络验证时使用最后一条命令。
+
+~~~powershell
+python -B -X utf8 acceptance/test_desktop_url.py --formats
+python -B -X utf8 acceptance/test_desktop_url.py --room --retry
+python -B -X utf8 acceptance/test_desktop_url.py --room --late
+python -B -X utf8 acceptance/test_desktop_url.py --bili --room
+~~~
+
+- 正常用例只连接本机临时 HTTP 视频服务，普通 MKV、无扩展名 URL 和带重复参数及特殊编码的测试网址都要通过。服务端按原始请求目标比对签名样例。加 `--formats` 时用包中 mpv 生成临时 MP4、TS 和 m3u8，检查实际分片读取及画面。
+- `--room` 检查先加入后分享，`--late` 改为先分享后加入。拒绝后回房、授权前不请求、确认后取流、换同域新片再次确认均需通过。`--retry` 还会模拟 403 后恢复。
+- `--bili` 使用项目中已有的公开 B 站测试网址。该命令依赖网站网络条件，叠加 `--room` 时确认两端均完成独立解析。可以加 `--test05` 复现上一版故障。

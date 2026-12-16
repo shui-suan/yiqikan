@@ -1,0 +1,492 @@
+# -*- coding: utf-8 -*-
+"""What a window with buttons can do with a room (mixed into SyncPlugin).
+
+Requests come in as plugin.call {"plugin_id": "sync", "action": ..., "args": {...}}
+and go out as plugin.event {"plugin_id": "sync", "name": ..., "data": ...}:
+  room_updated      the state below, whenever something in it changes
+  playlist_updated  first page of the room's list
+  chat              {"kind": "me" | "chat" | "sys", "from", "text", "ts"}
+
+The invitation holds the room's password. It is only given out on request,
+never in an event, because the browser extension gets the events as well.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+
+from urllib.parse import quote, unquote
+from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, item_label, now
+from .. import room_transport as transport
+from ..media import host_of
+from ..queue_store import PAGE_BYTES, PAGE_ITEMS, write_json
+
+log = logging.getLogger("yiqikan.sync")
+
+ROOM = "main"                   # a window opens one room per server
+ENTER_TIMEOUT = 15.0
+CHAT_LOG = 200
+OTHER_NETS = [ipaddress.ip_network(n) for n in
+              ("100.64.0.0/10",             # Tailscale
+               "25.0.0.0/8", "26.0.0.0/8")]  # Hamachi, Radmin VPN
+PROXY_NET = ipaddress.ip_network("198.18.0.0/15")   # Clash and the like, leads nowhere
+
+
+def usable(addr):
+    """Legacy invitations without TLS are limited to trusted local networks."""
+    return (not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast)
+            and addr not in PROXY_NET and (addr.is_private or any(addr in n for n in OTHER_NETS)))
+
+
+def networks():
+    """Use the same set of local interfaces as the mpv server command."""
+    from .sync import local_addresses
+    found = []
+    for addr in local_addresses():
+        if addr.version == 4 and usable(addr):
+            kind = "vpn" if any(addr in n for n in OTHER_NETS) else "lan"
+            found.append({"address": str(addr), "name": str(addr), "kind": kind})
+    return found
+
+
+def parse_invitation(text):
+    """Test02 uses two fields. The desktop UI adds the encoded room name."""
+    words = text.split() if isinstance(text, str) else []
+    ip, _, port = (words or [""])[0].rpartition(":")
+    try:
+        addr = ipaddress.IPv4Address(ip)
+        ok = (len(words) in (2, 3) and usable(addr) and 1 <= int(port) <= 65535
+              and len(words[1]) <= 128)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise BridgeError("BAD_INVITATION", "这不是有效的邀请，请让朋友重新复制完整的一行")
+    room = clean_text(unquote(words[2]), MAX_ROOM) if len(words) == 3 else "test"
+    return str(addr), int(port), words[1], room or ROOM
+
+
+class RoomApi:
+    def _api_init(self):
+        self._entering = None           # a "host" or "join" that is not finished
+        self._invitation = None
+        self._map_code = None          # local mapped rooms only, never broadcast
+        self._transport = None
+        self._ended = None              # why we are out of the room, if we did not leave
+        self._failed = None             # the room's video that would not load
+        self._chat_log = []
+        self._sent_state = None
+        self._named = False
+        self._desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
+        self._osd_chat = True
+        self._follow_selection = False
+        if self._desktop:
+            try:
+                with open(self._profile(), "r", encoding="utf-8") as f:
+                    name = clean_text(json.load(f).get("name"), MAX_NAME)
+            except (OSError, ValueError, AttributeError):
+                name = ""
+            self._named = bool(name)
+            # the Windows user name is nobody's business
+            self.my_name = name or self.cfg.str("name") or "观众" + secrets.token_hex(2)
+
+    def _profile(self):
+        return os.path.join(self.ctx.data_dir, "profile.json")
+
+    def _rename(self, name):
+        name = clean_text(name, MAX_NAME)
+        if not name:
+            return
+        self.my_name, self._named = name, True
+        if self._desktop:
+            try:
+                write_json(self._profile(), {"name": name})
+            except OSError as e:
+                log.error("name not saved: %s", e)
+
+    # =============================================================== requests
+    async def on_call(self, action, args):
+        if action.startswith("room."):
+            action = action[5:]
+        fn = getattr(self, "_do_" + action, None) if action.isidentifier() else None
+        if fn is None:
+            raise BridgeError("BAD_REQUEST", "同步插件不认识这个操作：%s" % action)
+        res = await fn(args)
+        self._changed()
+        return res if res is not None else {}
+
+    def _need_room(self):
+        if not self._in_room():
+            raise BridgeError("NOT_IN_ROOM", "还没加入房间")
+
+    def _need_item(self, args):
+        it = next((x for x in self.items if x.get("id") == as_int(args.get("id"))), None)
+        if it is None:
+            raise BridgeError("BAD_REQUEST", "房间片单里没有这一项")
+        return it
+
+    def _tell(self, msg):
+        self._need_room()
+        if not self.net.send(msg):
+            raise BridgeError("NOT_IN_ROOM", "和房间断开了，正在重连")
+
+    async def _do_state(self, args):
+        return self.get_ui_state()
+
+    # ------------------------------------------------------- getting in and out
+    async def _do_networks(self, args):
+        found = await asyncio.get_running_loop().run_in_executor(None, networks)
+        return {"networks": [{k: n[k] for k in ("address", "name", "kind")} for n in found]}
+
+    async def _do_host(self, args):
+        """{"address", "name"}: open a room on this computer and go in."""
+        from ..server import Server
+        if self.local_server is not None:
+            raise BridgeError("ALREADY_IN_ROOM", "你已经开着一个房间了")
+        if self.net is not None:
+            raise BridgeError("ALREADY_IN_ROOM", "先离开现在的房间，再开新的")
+        mode = args.get("mode", "lan")
+        if mode not in transport.MODES:
+            raise BridgeError("BAD_REQUEST", "请选择有效的连接方式")
+        name = args.get("name")
+        room = clean_text(args.get("room"), MAX_ROOM) or ROOM
+        if mode == "server":
+            dest = transport.endpoint(args.get("external"))
+            key = str(args.get("code") or "").strip()
+            return await self._secure_entry(mode, dest, dest, key, name, room)
+
+        address = args.get("address")
+        port = 0
+        if mode == "map":
+            address = address or "127.0.0.1"
+            port = transport.port_number(args.get("local_port"))
+            external = args.get("external")
+            # SakuraFrp and other tools may not assign a public address until
+            # the local listener exists. Do not put the local address in an invite.
+            public = None if external is None or (isinstance(external, str) and not external.strip()) else transport.endpoint(external)
+        if mode == "lan" and not address:
+            found = await asyncio.get_running_loop().run_in_executor(None, networks)
+            address = next((n["address"] for n in found if n["kind"] == "lan"), None)
+            if not address and found:
+                address = found[0]["address"]
+        try:
+            ip = ipaddress.IPv4Address(address)
+            if not usable(ip) and not (mode == "map" and str(ip) == "127.0.0.1"):
+                raise ValueError
+        except (ValueError, TypeError):
+            raise BridgeError("NO_NETWORK", "请选择本机的局域网或虚拟网卡 IPv4 地址") from None
+
+        code = transport.new_key()
+        srv = Server()
+        try:
+            await srv.start(host=str(ip), port=port, tls=transport.context(code, server=True))
+        except OSError as e:
+            await srv.stop()
+            if port:
+                raise BridgeError("ROOM_FAILED", "本地端口 %d 无法使用，请确认端口未被占用、网卡在线" % port) from e
+            raise BridgeError("ROOM_FAILED", "无法在所选地址开房，请检查网卡是否在线") from e
+        local = "%s:%d" % (ip, srv.port)
+        self.local_server, self.local_server_password = srv, ""
+        try:
+            return await self._secure_entry(mode, local, public if mode == "map" else local, code, name, room)
+        except Exception:
+            await self._leave_room()
+            raise
+
+    _do_create = _do_host
+
+    async def _do_join(self, args):
+        if self.net is not None:
+            raise BridgeError("ALREADY_IN_ROOM", "先离开现在的房间，再加入新的")
+        text = args.get("invitation") or args.get("invite")
+        if isinstance(text, str) and text.strip().startswith("YQK4-"):
+            mode, dest, code, room = transport.read_invite(text)
+            return await self._secure_entry(mode, dest, dest, code, args.get("name"), room)
+        address, port, password, room = parse_invitation(text)
+        local = "%s:%d" % (address, port)
+        invite = "%s %s %s" % (local, password, quote(room, safe=""))
+        return await self._enter(local, password, args.get("name"), room, "legacy", invite)
+
+    async def _secure_entry(self, mode, address, public, code, name, room):
+        invitation = "" if public is None else transport.invite(mode, public, code, room)
+        pending = await self._enter(address, "", name, room, mode, invitation, transport.context(code))
+        if mode == "map" and self.local_server is not None:
+            self._map_code = code
+        return pending
+
+    async def _enter(self, address, password, name, room, mode, invitation, tls=None):
+        """Connecting uses the local address for a mapped host, never its public route."""
+        self._rename(name)
+        self.room_name = room
+        self._ended = None
+        self._chat_log = []
+        await self._connect(address, password=password, tls=tls)
+        self._invitation = invitation
+        self._transport = mode
+        self._entering = (asyncio.get_running_loop().create_future(), now() + ENTER_TIMEOUT)
+        return self._entering[0]
+
+    def _entered_room(self, error=None):
+        if self._entering is None:
+            return
+        fut, self._entering = self._entering[0], None
+        if not fut.done():
+            fut.set_result(error or self.get_ui_state())
+
+    async def _enter_failed(self, error):
+        if self._entering is None:
+            return
+        fut, self._entering = self._entering[0], None
+        await self._leave_room()
+        self._changed()
+        if not fut.done():
+            fut.set_result(error)
+
+    async def _leave_room(self):
+        srv, self.local_server = self.local_server, None
+        if srv is not None:
+            srv.say_goodbye("房主关闭了房间")
+        await self._disconnect(quiet=True)
+        if srv is not None:
+            await srv.stop()
+
+    async def _do_leave(self, args):
+        """The host closes the room for everybody."""
+        self._ended = None
+        self._entered_room(BridgeError("CANCELLED", "已取消加入"))
+        await self._leave_room()
+        self._changed()
+
+    async def _do_connect(self, args):
+        """A server of one's own (no invitation)."""
+        self.set_identity(args.get("room"), args.get("name"))
+        password = args.get("password")
+        await self._connect(str(args.get("server") or "") or None, password if isinstance(password, str) else None)
+
+    async def _do_disconnect(self, args):
+        await self._disconnect()
+
+    async def _do_invitation(self, args):
+        self._need_room()
+        if self._invitation is None:
+            raise BridgeError("BAD_REQUEST", "这个房间不是用邀请进来的")
+        result = {"invitation": self._invitation}
+        if self._map_code and self._transport == "map" and self.local_server is not None:
+            result["mapping"] = {"local": self.server_label, "process": os.path.basename(sys.executable),
+                                 "pid": os.getpid()}
+        return result
+
+    async def _do_set_external(self, args):
+        """Publish a tunnel address without touching the listening socket or session."""
+        self._need_room()
+        if self._transport != "map" or self.local_server is None or not self._map_code:
+            raise BridgeError("BAD_REQUEST", "只有本机端口映射房间的创建者可以修改外部地址")
+        external = transport.endpoint(args.get("external"))
+        self._invitation = transport.invite("map", external, self._map_code, self.room_name)
+        return await self._do_invitation({})
+
+    # ---------------------------------------------------------------- together
+    async def _do_ready(self, args):
+        self._need_room()
+        self._set_ready(bool(args.get("ready", True)))
+
+    async def _do_chat(self, args):
+        text = str(args.get("text") or "").strip()
+        if not text:
+            raise BridgeError("BAD_REQUEST", "还没写内容")
+        self._tell({"t": "chat", "text": text})
+
+    async def _do_chat_log(self, args):
+        entries, size = [], 0
+        for entry in reversed(self._chat_log):
+            size += len(json.dumps(entry, ensure_ascii=False).encode("utf-8"))
+            if size > PAGE_BYTES:
+                break
+            entries.append(entry)
+        return {"entries": entries[::-1]}
+
+    async def _do_private(self, args):
+        self._need_room()
+        if self.loading is not None:
+            raise BridgeError("BUSY", "房间影片正在加载，稍后再试")
+        await self._on_private_open()
+        self._set_ready(False)
+        return self.get_ui_state()
+
+    async def _do_osd_chat(self, args):
+        self._need_room()
+        self._osd_chat = bool(args.get("enabled"))
+        return {"osd_chat": self._osd_chat}
+
+    async def _do_back(self, args):
+        """To the room's video; also tries again after a failure."""
+        self._need_room()
+        if self.current is None:
+            raise BridgeError("BAD_REQUEST", "房间现在没有在放视频")
+        await self._back()
+        return self.get_ui_state()
+
+    async def _do_trust(self, args):
+        """Approve only the pending room item, even when two videos share a host."""
+        self._need_room()
+        it = self.pending_untrusted
+        current = self._current_item()
+        if (not it or not current or self.private or it["id"] != self.current
+                or it["id"] != as_int(args.get("id")) or it["uri"] != current.get("uri")
+                or not it.get("confirmation") or it["confirmation"] != args.get("confirmation")
+                or host_of(it["uri"]) != args.get("host")):
+            raise BridgeError("BAD_REQUEST", "房间影片已变化，请重新确认")
+        self.pending_untrusted = None
+        await self._ensure_loaded(confirmed_uri=it["uri"])
+        return self.get_ui_state()
+
+    async def _do_rescan(self, args):
+        self._need_room()
+        self.finder.invalidate()
+        if self.current is not None and self.loaded_item != self.current and not self.private:
+            await self._ensure_loaded()
+        return {"found": self.missing is None}
+
+    # --------------------------------------------------------- the room's list
+    async def _do_share(self, args):
+        """{"id"?, "play": true}: an entry of the personal list, or what is playing."""
+        item_id = args.get("item_id") or args.get("id")
+        play = bool(args.get("play_now", args.get("play", True)))
+        return {"label": await self._share(item_id, play, queue_only=not play and "play_now" in args)}
+
+    _do_share_item = _do_share
+
+    async def _do_add(self, args):
+        """{"input", "title"?, "play": false}: straight into the room's list."""
+        from ..queue_store import make_item
+        raw = make_item(args)           # checks it like the personal list does
+        item = await self._make_item(raw["uri"] if raw["kind"] == "url" else raw["local_path"])
+        if raw["kind"] == "url" and raw.get("title"):
+            item["title"] = raw["title"]
+        self._tell({"t": "pl_add", "items": [item], "select": bool(args.get("play"))})
+        return {"label": item_label(item)}
+
+    def _playlist_page(self, offset=0, limit=PAGE_ITEMS):
+        offset = min(max(0, as_int(offset) or 0), len(self.items))
+        limit = min(max(1, as_int(limit) or PAGE_ITEMS), PAGE_ITEMS)
+        out, size = [], 0
+        for it in self.items[offset:offset + limit]:
+            x = {"id": it.get("id"), "kind": it.get("kind"), "label": item_label(it), "by": it.get("by"),
+                 "mine": it.get("by") == self.my_name}
+            for k in ("uri", "dur", "size"):
+                if it.get(k) is not None:
+                    x[k] = it[k]
+            size += len(json.dumps(x, ensure_ascii=False).encode("utf-8"))
+            if out and size > PAGE_BYTES:
+                break
+            out.append(x)
+        return {"items": out, "total": len(self.items), "offset": offset, "current_id": self.current,
+                "has_more": offset + len(out) < len(self.items)}
+
+    async def _do_playlist(self, args):
+        return self._playlist_page(args.get("offset"), args.get("limit"))
+
+    async def _do_select(self, args):
+        it = self._need_item(args)
+        if it["id"] == self.current:
+            await self._do_back(args)   # it is on already: that is where he wants to go
+        else:
+            self._tell({"t": "pl_select", "id": it["id"]})
+            self._follow_selection = it["id"]
+
+    async def _do_remove(self, args):
+        self._tell({"t": "pl_remove", "id": self._need_item(args)["id"]})
+
+    async def _do_move(self, args):
+        to = as_int(args.get("to"))
+        if to is None:
+            raise BridgeError("BAD_REQUEST", "位置不对")
+        self._tell({"t": "pl_move", "id": self._need_item(args)["id"], "to": to})
+
+    async def _do_next(self, args):
+        self._step_room("pl_next", +1)
+
+    async def _do_prev(self, args):
+        self._step_room("pl_prev", -1)
+
+    def _step_room(self, t, step):
+        self._need_room()
+        i = self._index_of(self.current)
+        loop = self.cfg.bool("loop_playlist")
+        if i < 0 or not (loop or 0 <= i + step < len(self.items)):
+            raise BridgeError("BAD_REQUEST", "已经是最后一个了" if step > 0 else "已经是第一个了")
+        self._tell({"t": t, "from": self.current, "loop": loop})
+
+    # ================================================================== state
+    def _status_of(self, name, mm):
+        """What the others see of somebody. "away" does not say what he watches."""
+        if self.current is None:
+            return "idle"
+        if name == self.my_name:        # our own report is up to a second old
+            if self.private:
+                return "away"
+            if self._missing_now():
+                return "missing"
+        if mm.get("item") == self.current:
+            return "buffering" if mm.get("buffering") else "watching"
+        if mm.get("loading") == self.current:
+            return "loading"
+        if mm.get("missing") == self.current:
+            return "missing"
+        return "away"
+
+    def _missing_now(self):
+        return self.missing is not None and self.missing == self.current and not self.private
+
+    def get_ui_state(self):
+        it = self._current_item()
+        pending = self.pending_untrusted
+        if pending is not None and pending.get("id") != self.current:
+            pending = None
+        failed = self._failed if self._failed and self._failed["id"] == self.current else None
+        members = []
+        for name, mm in sorted(self.members.items(), key=lambda x: (x[0] != self.my_name, x[0]))[:50]:
+            lag = self.lags.get(name)
+            members.append({"name": name, "me": name == self.my_name, "ready": bool(mm.get("ready")),
+                            "status": self._status_of(name, mm),
+                            "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
+        return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
+                "transport": self._transport,
+                "hosting": self.local_server is not None and self._in_room(), "ended": self._ended,
+                "osd_chat": self._osd_chat, "room": self.room_name, "me": self.my_name, "named": self._named, "ready": self.ready,
+                "private": self.private and self._in_room(), "members": members,
+                "title": item_label(it) if it else "", "count": len(self.items),
+                "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": item_label(it),
+                                                    "uri": it.get("uri")},
+                "playback": None if it is None else {"paused": self.rs["paused"], "pos": round(self._expected(), 3),
+                                                     "ts": round(time.time(), 3)},
+                "missing": {"id": it["id"], "label": item_label(it)} if it and self._missing_now() else None,
+                "untrusted": None if pending is None else {"id": pending["id"], "host": host_of(pending["uri"]),
+                                                           "label": item_label(pending),
+                                                           "confirmation": pending.get("confirmation")},
+                "failed": failed}
+
+    def _changed(self):
+        """Tell the entries, but only when there is news."""
+        st = self.get_ui_state()
+        play = st["playback"]
+        key = json.dumps(dict(st, rev=self.rs["rev"], playback=play and play["paused"],
+                              members=[dict(m, lag=None if m["lag"] is None else round(m["lag"] * 2)) for m in st["members"]]),
+                         sort_keys=True)
+        if key != self._sent_state:
+            self._sent_state = key
+            self.ctx.emit_plugin_event("room_updated", st)
+
+    def _list_changed(self):
+        self.ctx.emit_plugin_event("playlist_updated", self._playlist_page())
+
+    def _chat_entry(self, kind, sender, text):
+        entry = {"kind": kind, "from": sender, "text": text, "ts": int(time.time())}
+        self._chat_log.append(entry)
+        del self._chat_log[:-CHAT_LOG]
+        self.ctx.emit_plugin_event("chat", entry)

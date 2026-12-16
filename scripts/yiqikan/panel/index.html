@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一起看</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body class="offline">
+
+<header class="hall">
+  <div class="hall-top">
+    <div class="room-id">
+      <span class="room-word">房间</span>
+      <span id="room-name" class="room-name">未加入</span>
+    </div>
+    <span id="conn" class="conn"><i></i><span id="conn-text">正在连接插件…</span></span>
+    <button id="btn-leave" class="quiet small" hidden>离开房间</button>
+  </div>
+  <div id="seats" class="seats" aria-label="房间里的人"></div>
+</header>
+
+<section id="join" class="join">
+  <h1>和朋友一起看</h1>
+  <p class="lead">填上朋友发给你的服务器地址，进同一个房间。</p>
+  <label>服务器地址<input id="f-server" placeholder="例如 [2408:8207::1]:8999" autocomplete="off"></label>
+  <div class="pair">
+    <label>房间<input id="f-room" autocomplete="off"></label>
+    <label>你的名字<input id="f-name" autocomplete="off"></label>
+  </div>
+  <label>密码<input id="f-password" type="password" placeholder="没有就留空"></label>
+  <button id="btn-join" class="primary wide">加入房间</button>
+  <p id="join-msg" class="msg" role="alert"></p>
+  <div class="or"><span>或者自己开一个房间</span></div>
+  <div class="pair">
+    <label>端口<input id="f-port" inputmode="numeric" autocomplete="off"></label>
+    <label>房间密码<input id="f-host-password" type="password" placeholder="可以不设"></label>
+  </div>
+  <button id="btn-host" class="wide">开房间</button>
+</section>
+
+<section id="screen" class="screen" hidden>
+  <div id="now-title" class="now-title">还没有在放的视频</div>
+  <div class="now-line">
+    <span id="now-state" class="now-state"></span>
+    <span id="now-note" class="now-note"></span>
+    <span id="now-time" class="tc"></span>
+  </div>
+  <div id="beam" class="beam" role="slider" aria-label="播放进度，点击跳转" tabindex="0">
+    <div class="beam-track"><div id="beam-fill" class="beam-fill"></div></div>
+    <div id="beam-head" class="beam-head"></div>
+    <div id="beam-tip" class="beam-tip tc" hidden></div>
+  </div>
+  <div class="transport">
+    <button id="btn-prev" class="icon" title="上一个" aria-label="上一个">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM19 5v14L9 12z"/></svg>
+    </button>
+    <button id="btn-play" class="play" title="播放 / 暂停" aria-label="播放或暂停">
+      <svg id="ico-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      <svg id="ico-pause" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+    </button>
+    <button id="btn-next" class="icon" title="下一个" aria-label="下一个">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM5 5v14l10-7z"/></svg>
+    </button>
+    <span class="grow"></span>
+    <button id="btn-danmaku" class="toggle" aria-pressed="true" title="显示或隐藏弹幕">弹幕</button>
+    <button id="btn-ready" class="toggle ready" aria-pressed="false" title="切换准备状态">还没准备</button>
+  </div>
+</section>
+
+<nav id="tabs" class="tabs" hidden>
+  <button data-tab="chat" class="on">聊天</button>
+  <button data-tab="list">片单<span id="n-list" class="count"></span></button>
+  <button data-tab="server">服务器</button>
+  <span id="tab-ink" class="tab-ink"></span>
+</nav>
+
+<main id="tab-chat" class="tab on">
+  <div id="chatlog" class="chatlog" aria-live="polite"></div>
+  <form id="chat-form" class="say">
+    <input id="chat-input" placeholder="说点什么，输入 /help 看命令" autocomplete="off">
+    <button class="primary">发送</button>
+  </form>
+</main>
+
+<main id="tab-list" class="tab">
+  <form id="add-form" class="add">
+    <input id="add-input" placeholder="粘贴视频网址或本地文件路径" autocomplete="off">
+    <div class="add-actions">
+      <button type="button" id="btn-add">加入片单</button>
+      <button type="submit" class="primary">现在放</button>
+    </div>
+  </form>
+  <ol id="playlist" class="playlist"></ol>
+  <p class="hint">也可以把文件直接拖进 mpv，或者在 B站 / YouTube 页面上点「一起看」。</p>
+  <button id="btn-clear" class="quiet small danger">清空片单</button>
+</main>
+
+<main id="tab-server" class="tab">
+  <div id="srv-running" hidden>
+    <div class="port"><span>本机服务器在运行，端口</span><b id="srv-port" class="tc"></b></div>
+    <p id="srv-pw" class="hint"></p>
+    <p class="sub">把地址发给朋友</p>
+    <ul id="srv-addrs" class="addrs"></ul>
+    <p class="hint">没有公网 IPv6 的话，要在路由器上把这个端口转发到这台电脑，或者把服务器放到 VPS 上。</p>
+    <button id="btn-srv-stop" class="quiet small danger">关闭服务器</button>
+  </div>
+  <div id="srv-stopped">
+    <p class="lead">在这台电脑上开一个房间，朋友连你的地址进来。</p>
+    <div class="pair">
+      <label>端口<input id="s-port" inputmode="numeric" autocomplete="off"></label>
+      <label>房间密码<input id="s-password" type="password" placeholder="可以不设"></label>
+    </div>
+    <button id="btn-srv-start" class="primary wide">开服务器</button>
+  </div>
+</main>
+
+<footer class="launch">
+  <button data-open="bilibili" class="go main">去 B站 选片</button>
+  <button data-open="youtube" class="go">YouTube</button>
+  <button data-open="comments" class="go">看评论</button>
+</footer>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="panel.js"></script>
+</body>
+</html>

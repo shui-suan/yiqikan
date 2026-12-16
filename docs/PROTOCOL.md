@@ -1,0 +1,125 @@
+# yiqikan 协议 v1
+
+TCP 连接，每行一个 UTF-8 JSON 对象（最长 64 KB），每个对象都有字符串字段 `t` 表示类型。
+时间戳一律是**服务器的单调时钟**（秒）。客户端用 ping/pong 估算本机和服务器的时钟差。
+
+## 握手
+
+```
+S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.1.0","nonce":"<hex>","auth":true,"motd":""}
+C→S  {"t":"hello","v":1,"client":"yiqikan/0.1.0","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
+S→C  {"t":"joined","name":"A","room":"r1"}        名字重复时服务器会改名（A_2）
+S→C  {"t":"room", ...快照，见下...}
+失败  {"t":"error","code":"bad_password"|"version"|"room_full"|"too_many_rooms","text":"..."} 然后断开
+```
+
+同一个 `sid` 重连时，服务器会安静地替换旧连接（不会出现重复成员）。
+
+## 对时
+
+```
+C→S  {"t":"ping","c":<客户端时钟>}
+S→C  {"t":"pong","c":<原样返回>,"s":<服务器时钟>}
+```
+
+offset = s − (c + rtt/2)，取最近 12 次里往返时间最短的一次。
+
+## 播放状态
+
+```
+C→S  {"t":"ctl","op":"pause"|"play"|"seek","pos":123.4}
+S→C  {"t":"state","rev":7,"paused":false,"pos":123.4,"at":<服务器时钟>,"by":"A","cause":"pause|play|seek|load|snapshot","ref":null}
+S→C  {"t":"sync", ...同上..., "ref":"最慢的人","lags":{"A":0.0,"B":0.3}}       每秒一次
+```
+
+- 播放中的期望位置 = pos + (现在的服务器时间 − at)。
+- 每个 `ctl` 让 `rev` 加一。客户端发出 `ctl` 后，在收到更新的 `rev` 之前忽略旧的 `sync`。
+- 播放中，房间位置跟随"已同步、在看当前视频、没暂停、没设 noslow"的成员里最慢的那个（和 Syncplay 一样）。
+  比它快的成员按阈值放慢 / 回退，慢太多的快进。
+
+## 成员报告（客户端每秒一次）
+
+```
+C→S  {"t":"report","rev":7,"pos":123.4,"paused":false,"buffering":false,"synced":true,
+      "item":3,"loading":null,"file":{"name":"a.mkv","size":123,"dur":1420.5},"noslow":false,"at":<服务器时钟估计>}
+C→S  {"t":"ready","ready":true}
+S→C  {"t":"members","members":[{"name","ready","item","loading","file","paused","buffering","synced","noslow"}],
+      "event":{"kind":"join|leave|ready","name":"B","ready":true}|null}
+```
+
+只有 `rev` 和房间当前一致、3.5 秒内的报告才参与计算房间位置。
+
+## 共享播放列表
+
+条目：
+
+```
+{"id":3,"kind":"url","uri":"https://www.bilibili.com/video/BV.../?p=2","title":"...","by":"A"}
+{"id":4,"kind":"file","name":"a.mkv","size":123,"dur":1420.5,"by":"B"}
+```
+
+`file` 条目只有文件名，不含路径和分隔符；`url` 只允许 http/https。
+
+```
+C→S  {"t":"pl_add","items":[...],"select":true,"select_index":0}
+C→S  {"t":"pl_select","id":3}
+C→S  {"t":"pl_remove","id":3}
+C→S  {"t":"pl_move","id":3,"to":0}
+C→S  {"t":"pl_next","from":3,"loop":false}      只有 from 等于当前项时才生效（多人同时播完只切一次）
+C→S  {"t":"pl_prev","from":3,"loop":false}
+C→S  {"t":"pl_clear"}
+C→S  {"t":"pl_title","id":3,"title":"..."}      只在条目还没有标题时生效
+S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"add|select|remove|move|next|prev|clear|title"}
+```
+
+换当前项时，服务器把状态重置为"暂停在 0 秒"、所有人设为未准备，**先**发 `playlist` **再**发 `state`（cause=load）。
+
+## 桌面窗口增量（兼容 v1）
+
+- Test06 房间条目的网址由各端单独加载。一般直链的参数值、排序、重复字段及已有百分号编码原样保留。支持的 B站和 YouTube 视频页继续归一化。
+- 遇到陌生来源时，本机插件 `room_updated` 的 `untrusted` 提供 `id`、`host`、`label` 和本次 `confirmation`。桌面端通过 `room.trust` 回传 `id`、`host` 和 `confirmation`。仅在当前房间的同一待确认条目及网址仍匹配时加载一次。不会将该域名加入会话白名单。不同成员各自决定。拒绝走 `room.private`，重试走 `room.back`，加载失败时 `failed.id` 对应当前条目。
+
+- 纯排队的 `pl_add` 可带 `queue_only=true`，与 `select=false` 一起使用时，空房间也不自动选第一项。不带该字段沿用旧行为。
+- `report` 和 `members` 可包含 `missing`，表示缺少的房间条目编号。个人播放不会报告文件或位置。
+- 桌面创建者关闭服务器前可发送 `bye` 通知，收到后停止重连。普通掉线保留重连逻辑。
+- Test03 邀请由地址和端口、随机口令、经过网址编码的房间名组成，以空格分隔。接收方兼容 Test02 的两段邀请。旧邀请仍为明文传输，只供可信内网使用。
+- Test04 至 Test06 的邀请格式为 `YQK4-<mode> <host:port> <code> <room>`，四段由空格分隔。模式为 `lan`、`vpn`、`map` 或 `server`。域名转 IDNA，IPv6 地址用方括号包围。连接码为 32 个随机字节，房间名为 UTF-8，均使用无填充的 Base64URL。邀请只通过本机请求读取，不放入状态广播、聊天或日志。
+- Test05 允许 `room.create` 在 `mode=map` 时省略 `external`，本机先启动 TCP 监听并加入本地房间。此时单独请求 `invitation` 返回空邀请与 `mapping` 中的本地监听地址、进程名和 PID。外部入口确定后，由创建者在本机调用 `room.set_external`，参数为 `{external}`，生成或更新邀请。无效地址不会覆盖原邀请。变更地址不会重开监听或轮换密钥。监听信息不在房间事件中传播。
+- 新邀请连接先完成 TLS 1.3 PSK 握手（固定身份 `yiqikan-room-4`，密钥为连接码解码值），完成验证后才交换 v1 的 JSON 行。新连接不发送旧式密码或 HMAC，认证失败不尝试明文。端口映射需透明转发 TCP，创建者回连本地监听地址，其他人通过邀请中的外部入口连接。
+- 本机模式每次开房生成新密钥。独立服务端在相同连接码文件下重启会沿用原密钥，认证范围是整个进程中的房间。服务端可读取房间内消息。隔离不同用户组时须分别配置端口及密钥文件。
+- 本机 `plugin.call` 的目标为 `sync`，`room.create` 和 `room.join` 通过异步结果等候进房。其余动作见 `yqk/plugins/room_api.py`。窗口、打包和双实例测试分别在仓库的 `desktop/`、`packaging/` 和 `acceptance/`。
+
+## 其他
+
+```
+C→S  {"t":"chat","text":"..."}            → S→C {"t":"chat","from":"A","text":"..."}
+C→S  {"t":"join","room":"r2"}             换房间，服务器回 joined + room 快照
+S→C  {"t":"room","room":"r1","members":[...],"items":[...],"current":3,"plrev":12,"state":{...state...}}
+```
+
+服务器限制：每个连接每秒 30 条消息（可突发 60 条）；60 秒没有消息就断开；每个房间 50 人；每台服务器 200 个房间；每个播放列表 1000 项；聊天 500 字。
+
+## mpv 脚本 ↔ 伴随程序
+
+- 伴随程序 → main.lua：`script-message-to yiqikan <chat|panel|state> <json>`
+- main.lua → 伴随程序：`script-message yiqikan-in <json>`，内容是 `{"cmd":"chat","text":...}` 或 `{"cmd":"key","name":"ready|status|playlist|connect"}`
+
+## 旧版面板（`panel` 插件 ↔ 面板浏览器）
+
+浏览器扩展不走这里，它用的是本机桥协议 `BRIDGE_PROTOCOL.md`。没进房间时，面板的 `add` 加进个人待播列表。
+
+伴随程序启动 Edge / Chrome（`--app` 窗口、独立配置目录、`--remote-debugging-port=0`），通过 DevTools 协议：
+
+- `Runtime.addBinding`（名字每次随机，只在名为 `yiqikan` 的隔离 world 里存在）
+- `Page.addScriptToEvaluateOnNewDocument`：`panel/inject.js` 注入隔离 world；另有一小段主 world 脚本把 `window.open` 改成在当前窗口打开
+- 网站的 JS 看不到隔离 world 里的任何东西
+
+页面 → 伴随程序（`{"cmd": ...}`）：
+
+| 来源 | 允许的命令 |
+|---|---|
+| 本地面板页（`file://…/panel/index.html`，主 world 用 `postMessage({__yqk:1,msg})` 交给隔离 world 转发） | 全部：`hello chat add select remove move next prev clear toggle_pause seek ready connect disconnect server_start server_stop danmaku_toggle open` |
+| 其他网站（只能由注入的工具条发出） | `add`（只能是 http/https 网址）、`open`（只能是 room / bilibili / youtube / comments）、`toolbar_hello`、`browse_hide` |
+
+伴随程序 → 页面：面板页用 `Runtime.evaluate` 调 `window.__yqkRecv(obj)`，`obj.type` 为 `state`（完整状态）、`chatlog`、`chat`、`toast`；
+网站上的工具条在隔离 world 里调 `__yqkToolbar({type:"mini", connected, room, count, title, toast?})`。

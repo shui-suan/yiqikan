@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+*.log
+*.log.*
+node_modules/
+
+# 构建产物和外部依赖，不进仓库（见 packaging/BUILD.md）
+/dist/
+/packaging/deps/
+desktop/host/bin/
+desktop/host/lib/*.dll
+*.zip
+
+# 运行和测试时生成的个人数据
+tests/panel_*.png
+*.key
+profile.json
+queue.json
+runtime.json
+yiqikan-browser/

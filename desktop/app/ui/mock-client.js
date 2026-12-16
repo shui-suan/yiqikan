@@ -1,0 +1,765 @@
+/* ============================================================================
+ * 一起看桌面 UI 独立模拟客户端（mock-client.js）
+ * ----------------------------------------------------------------------------
+ * 仅由 preview.html 注入，正式入口 desktop/app/index.html 绝不引入本文件。
+ * 模拟 BRIDGE_PROTOCOL v1.4 与房间/窗口接口，方便无后端离线演示全部验收场景。
+ * ========================================================================== */
+(function (global) {
+  "use strict";
+
+  const SAMPLE_ITEMS = [
+    {
+      id: "it_demo_1",
+      kind: "file",
+      name: "SyncCheck.mkv",
+      title: "SyncCheck.mkv",
+      dur: 120,
+      start_pos: 0,
+    },
+    {
+      id: "it_demo_2",
+      kind: "url",
+      uri: "https://www.bilibili.com/video/BV17Ky6zqETA/",
+      title: "星际穿越隐藏细节逐帧拉片",
+      source_hint: "bilibili",
+      dur: 860,
+      start_pos: 179,
+    },
+    {
+      id: "it_demo_3",
+      kind: "url",
+      uri: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      title: "电影声音设计幕后访谈",
+      source_hint: "youtube",
+      dur: 1450,
+      start_pos: 0,
+    },
+  ];
+
+  const TRUSTED_HOSTS = ["bilibili.com", "b23.tv", "youtube.com", "youtu.be"];
+
+  function isTrustedHost(url) {
+    try {
+      const h = new URL(url).hostname.toLowerCase();
+      return TRUSTED_HOSTS.some(function (d) { return h === d || h.endsWith("." + d); });
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function hostOf(url) {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function createMockClient() {
+    const listeners = new Set();
+    let seq = 10;
+    let tickTimer = null;
+
+    const sim = {
+      connected: true,
+      fullscreen: false,
+      queueRev: 1,
+      queue: [],
+      currentId: null,
+      playback: {
+        loaded: false,
+        title: "",
+        kind: "",
+        source_hint: "",
+        paused: true,
+        pos: 0,
+        dur: 0,
+        rate: 1.0,
+        buffering: false,
+        sub_visible: true,
+        item_id: null,
+      },
+      plugins: [
+        { plugin_id: "sync", name: "同步观影", enabled: true },
+        { plugin_id: "danmaku", name: "B 站弹幕", enabled: true },
+        { plugin_id: "panel", name: "旧版伴侣面板", enabled: false },
+      ],
+      room: {
+        active: false,
+        following: false,
+        name: "",
+        me: "小明",
+        invite: "",
+        ready: false,
+        osd_chat: true,
+        latency_ms: 24,
+        sync_text: "已同步",
+        missing_file: "",
+        current_id: null,
+        room_item: null,
+        room_pos: 0,
+        room_paused: false,
+        members: [],
+        playlist: [],
+        chat: [],
+      },
+    };
+
+    function emit(type, payload) {
+      listeners.forEach(function (fn) {
+        try { fn({ type: type, payload: payload }); } catch (e) {}
+      });
+    }
+
+    function queuePage(offset, limit) {
+      const off = Math.max(0, Number(offset) || 0);
+      const lim = Math.min(50, Math.max(1, Number(limit) || 50));
+      const slice = sim.queue.slice(off, off + lim);
+      return {
+        rev: sim.queueRev,
+        total: sim.queue.length,
+        offset: off,
+        limit: lim,
+        has_more: off + slice.length < sim.queue.length,
+        items: slice.map(function (x) { return Object.assign({}, x); }),
+      };
+    }
+
+    function makeRoomPayload() {
+      return {
+        active: sim.room.active,
+        following: sim.room.following,
+        name: sim.room.name,
+        me: sim.room.me,
+        invite: sim.room.invite,
+        transport: sim.room.transport || "",
+        hosting: !!sim.room.hosting,
+        mapping: sim.room.mapping || null,
+        ready: sim.room.ready,
+        osd_chat: sim.room.osd_chat,
+        latency_ms: sim.room.latency_ms,
+        sync_text: sim.room.sync_text,
+        missing_file: sim.room.missing_file,
+        current_id: sim.room.current_id,
+        members: sim.room.members.map(function (m) {
+          return Object.assign({}, m, m.me ? { ready: sim.room.ready, private_viewing: !sim.room.following } : {});
+        }),
+        playlist: sim.room.playlist.slice(),
+        chat: sim.room.chat.slice(),
+      };
+    }
+
+    function makeSnapshot() {
+      return {
+        mode: sim.playback.loaded ? "live" : "standby",
+        mpv_running: sim.playback.loaded,
+        playback: Object.assign({}, sim.playback),
+        queue: queuePage(0, 50),
+        current_id: sim.currentId,
+        driver: "mpv",
+        plugins: sim.plugins.map(function (p) {
+          return Object.assign({}, p, p.plugin_id === "sync" ? { ui: makeRoomPayload() } : {});
+        }),
+        room: makeRoomPayload(),
+      };
+    }
+
+    function pushQueue() {
+      emit("queue.updated", Object.assign(queuePage(0, 50), { current_id: sim.currentId }));
+    }
+
+    function pushPlayback() {
+      emit("playback.updated", Object.assign({}, sim.playback));
+    }
+
+    function pushRoom() {
+      emit("plugin.event", { plugin_id: "sync", name: "room.state", data: makeRoomPayload() });
+    }
+
+    function loadItemIntoPlayback(item, startPos) {
+      sim.playback = {
+        loaded: true,
+        title: item.title || item.name || item.uri,
+        kind: item.kind,
+        source_hint: item.source_hint || "",
+        paused: false,
+        pos: typeof startPos === "number" && startPos > 0 ? startPos : (item.start_pos || 0),
+        dur: item.dur || 600,
+        rate: 1.0,
+        buffering: false,
+        sub_visible: true,
+        item_id: item.id,
+      };
+    }
+
+    function delay(ms) {
+      return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    }
+
+    function ensureTicker() {
+      if (tickTimer) return;
+      tickTimer = setInterval(function () {
+        if (!sim.connected) return;
+        if (sim.room.active && !sim.room.room_paused && sim.room.room_item) {
+          sim.room.room_pos = Math.min(sim.room.room_item.dur || 600, sim.room.room_pos + 1);
+        }
+        if (sim.playback.loaded && !sim.playback.paused) {
+          sim.playback.pos = Math.min(sim.playback.dur || 600, sim.playback.pos + sim.playback.rate);
+          if (sim.room.active && sim.room.following) {
+            sim.room.room_pos = sim.playback.pos;
+          }
+          pushPlayback();
+        }
+      }, 1000);
+    }
+
+    // -------------------------------------------------------- 模拟客户端接口
+    async function request(type, payload) {
+      const p = payload || {};
+      if (!sim.connected && type !== "hello") {
+        throw { code: "DISCONNECTED", message: "当前与本机桥的连接已断开，请先重新连接" };
+      }
+
+      if (type === "hello") {
+        sim.connected = true;
+        ensureTicker();
+        return {
+          mode: sim.playback.loaded ? "live" : "standby",
+          mpv_running: sim.playback.loaded,
+          instance_id: "yqk-preview",
+          bridge_version: "0.1.0-preview",
+          snapshot: makeSnapshot(),
+        };
+      }
+
+      if (type === "window.networks") {
+        return { networks: [
+          { name: "家庭网络（演示）", address: "192.168.1.24", kind: "lan" },
+          { name: "虚拟网卡（演示）", address: "100.80.0.8", kind: "vpn" },
+        ] };
+      }
+
+      if (type === "window.open_files") {
+        const mode = p.mode === "queue" ? "queue" : "play";
+        seq += 1;
+        const name = "本地测试影片_" + seq + ".mkv";
+        const item = {
+          id: "it_" + seq,
+          kind: "file",
+          name: name,
+          title: name,
+          dur: 1620,
+          start_pos: 0,
+        };
+        if (mode === "play") {
+          await delay(200);
+          sim.queue.unshift(item);
+          sim.queueRev += 1;
+          sim.currentId = item.id;
+          if (sim.room.active) sim.room.following = false;
+          loadItemIntoPlayback(item, 0);
+          pushQueue();
+          pushPlayback();
+          if (sim.room.active) pushRoom();
+          return { opened: { status: "loaded", item_id: item.id, driver: "mpv" }, added: 1 };
+        }
+        sim.queue.push(item);
+        sim.queueRev += 1;
+        pushQueue();
+        return { added: 1 };
+      }
+
+      if (type === "window.pick_file") {
+        seq += 1;
+        return { path: "D:\\Videos\\本地测试影片_" + seq + ".mkv", name: "本地测试影片_" + seq + ".mkv" };
+      }
+
+      if (type === "window.fullscreen") {
+        sim.fullscreen = Boolean(p.enabled);
+        emit("window.fullscreen_changed", { enabled: sim.fullscreen });
+        return { enabled: sim.fullscreen };
+      }
+
+      if (type === "window.copy_text") {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(String(p.text || ""));
+        }
+        return { copied: true };
+      }
+
+      if (type === "queue.list") {
+        return queuePage(p.offset, p.limit);
+      }
+
+      if (type === "queue.add") {
+        const rawItems = Array.isArray(p.items) ? p.items : [];
+        const ids = [];
+        for (let k = 0; k < rawItems.length; k += 1) {
+          const raw = rawItems[k];
+          const input = String(raw.input || "").trim();
+          const isUrl = /^https?:\/\//i.test(input);
+          if (isUrl && input.length > 2000) {
+            throw { code: "INVALID_MEDIA", message: "网址超过 2000 字符上限", index: k };
+          }
+          seq += 1;
+          const id = "it_" + seq;
+          const item = isUrl
+            ? {
+                id: id,
+                kind: "url",
+                uri: input,
+                title: raw.title || (hostOf(input) + " 视频 #" + seq),
+                source_hint: hostOf(input).includes("bilibili") ? "bilibili" : hostOf(input).includes("youtu") ? "youtube" : "",
+                dur: 720,
+                start_pos: Number(raw.start_pos) || 0,
+              }
+            : {
+                id: id,
+                kind: "file",
+                name: raw.title || input.split(/[\\/]/).pop() || ("视频_" + seq + ".mkv"),
+                title: raw.title || input.split(/[\\/]/).pop() || ("视频_" + seq + ".mkv"),
+                dur: 1800,
+                start_pos: Number(raw.start_pos) || 0,
+              };
+          sim.queue.push(item);
+          ids.push(id);
+        }
+        sim.queueRev += 1;
+        pushQueue();
+        return { ids: ids, deduped: [], total: sim.queue.length, rev: sim.queueRev };
+      }
+
+      if (type === "queue.remove") {
+        sim.queue = sim.queue.filter(function (x) { return x.id !== p.id; });
+        if (sim.currentId === p.id) sim.currentId = null;
+        sim.queueRev += 1;
+        pushQueue();
+        return { rev: sim.queueRev };
+      }
+
+      if (type === "queue.clear") {
+        sim.queue = [];
+        sim.currentId = null;
+        sim.queueRev += 1;
+        pushQueue();
+        return { rev: sim.queueRev };
+      }
+
+      if (type === "open") {
+        const input = String(p.input || "").trim();
+        const isUrl = /^https?:\/\//i.test(input);
+        if (isUrl) {
+          const host = hostOf(input);
+          const confirmedHost = p.trust_once ? (p.trust_host || host) : "";
+          if (!isTrustedHost(input) && confirmedHost !== host) {
+            throw {
+              code: "UNTRUSTED_DOMAIN",
+              host: host,
+              message: "网站 " + host + " 不在信任列表里，需要你确认后再播放",
+            };
+          }
+          if (input.includes("fail")) {
+            await delay(250);
+            throw { code: "LOAD_FAILED", message: "模拟加载失败：无法解析该视频地址" };
+          }
+        }
+        await delay(260);
+        seq += 1;
+        const item = isUrl
+          ? {
+              id: "it_" + seq,
+              kind: "url",
+              uri: input,
+              title: p.title || ("在线视频 · " + hostOf(input)),
+              source_hint: hostOf(input).includes("bilibili") ? "bilibili" : hostOf(input).includes("youtu") ? "youtube" : "",
+              dur: 780,
+              start_pos: Number(p.start_pos) || 0,
+            }
+          : {
+              id: "it_" + seq,
+              kind: "file",
+              name: p.title || input.split(/[\\/]/).pop(),
+              title: p.title || input.split(/[\\/]/).pop(),
+              dur: 1620,
+              start_pos: Number(p.start_pos) || 0,
+            };
+        if (p.add_to_queue !== false) {
+          sim.queue.unshift(item);
+          sim.queueRev += 1;
+        }
+        sim.currentId = item.id;
+        if (sim.room.active) sim.room.following = false;
+        loadItemIntoPlayback(item, Number(p.start_pos) || 0);
+        pushQueue();
+        pushPlayback();
+        if (sim.room.active) pushRoom();
+        return { status: "loaded", item_id: item.id, driver: "mpv" };
+      }
+
+      if (type === "queue.select") {
+        const item = sim.queue.find(function (x) { return x.id === p.id; });
+        if (!item) throw { code: "BAD_REQUEST", message: "待播列表里没有这一项" };
+        if (item.kind === "url") {
+          const host = hostOf(item.uri);
+          const confirmedHost = p.trust_once ? (p.trust_host || host) : "";
+          if (!isTrustedHost(item.uri) && confirmedHost !== host) {
+            throw {
+              code: "UNTRUSTED_DOMAIN",
+              host: host,
+              message: "网站 " + host + " 不在信任列表里，需要你确认后再播放",
+            };
+          }
+        }
+        await delay(220);
+        sim.currentId = item.id;
+        if (sim.room.active) sim.room.following = false;
+        loadItemIntoPlayback(item);
+        pushQueue();
+        pushPlayback();
+        if (sim.room.active) pushRoom();
+        return { status: "loaded", item_id: item.id, driver: "mpv" };
+      }
+
+      if (type === "control.toggle_pause") {
+        sim.playback.paused = !sim.playback.paused;
+        if (sim.room.active && sim.room.following) sim.room.room_paused = sim.playback.paused;
+        pushPlayback();
+        return { paused: sim.playback.paused };
+      }
+      if (type === "control.pause" || type === "control.play") {
+        sim.playback.paused = type === "control.pause";
+        pushPlayback();
+        return { paused: sim.playback.paused };
+      }
+      if (type === "control.seek") {
+        const pos = Math.max(0, Math.min(sim.playback.dur || 600, Number(p.pos) || 0));
+        sim.playback.pos = pos;
+        if (sim.room.active && sim.room.following) sim.room.room_pos = pos;
+        pushPlayback();
+        return { pos: pos };
+      }
+      if (type === "control.rate") {
+        sim.playback.rate = Math.max(0.25, Math.min(4, Number(p.rate) || 1));
+        pushPlayback();
+        return { rate: sim.playback.rate };
+      }
+      if (type === "control.sub_visibility") {
+        sim.playback.sub_visible = Boolean(p.visible);
+        pushPlayback();
+        return { visible: sim.playback.sub_visible };
+      }
+
+      if (type === "plugin.toggle") {
+        const target = sim.plugins.find(function (x) { return x.plugin_id === p.plugin_id; });
+        if (!target) throw { code: "PLUGIN_NOT_FOUND", message: "未找到该插件" };
+        target.enabled = Boolean(p.enabled);
+        if (p.plugin_id === "sync" && !target.enabled) {
+          sim.room.active = false;
+          sim.room.following = false;
+          sim.room.members = [];
+          sim.room.playlist = [];
+        }
+        emit("state.snapshot", makeSnapshot());
+        return { plugins: makeSnapshot().plugins };
+      }
+
+      if (type === "plugin.call" && p.plugin_id === "sync") {
+        const act = p.action;
+        const a = p.args || {};
+        if (act === "room.create") {
+          sim.room.active = true;
+          sim.room.me = a.name || "我";
+          sim.room.name = a.room || "周五放映室";
+          sim.room.transport = a.mode || "lan";
+          sim.room.hosting = a.mode !== "server";
+          sim.room.mapping = a.mode === "map" ? {
+            local: (a.address || "127.0.0.1") + ":" + a.local_port, process: "演示进程", pid: "演示"
+          } : null;
+          sim.room.invite = sim.room.mapping && !a.external ? "" :
+            "YQK4-" + sim.room.transport + " " + (a.external || "192.168.1.24:8999") + " DEMO 演示邀请";
+          sim.room.ready = true;
+          sim.room.missing_file = "";
+          sim.room.members = [
+            { name: sim.room.me, me: true, ready: true, private_viewing: false, lag: 0 },
+          ];
+          sim.room.chat = [{ kind: "sys", text: "房间已创建，等待朋友粘贴邀请加入。" }];
+          if (a.share_current && sim.playback.loaded) {
+            const cur = sim.queue.find(function (x) { return x.id === sim.currentId; }) || {
+              id: "rm_1", kind: sim.playback.kind || "file", title: sim.playback.title, dur: sim.playback.dur,
+            };
+            const shared = Object.assign({}, cur, { id: "rm_" + (++seq), by: sim.room.me });
+            sim.room.playlist = [shared];
+            sim.room.current_id = shared.id;
+            sim.room.room_item = shared;
+            sim.room.room_pos = sim.playback.pos;
+            sim.room.following = true;
+          } else {
+            sim.room.playlist = [];
+            sim.room.current_id = null;
+            sim.room.room_item = null;
+            sim.room.following = false;
+          }
+          // 演示：2.5 秒后模拟一位朋友自动加入
+          setTimeout(function () {
+            if (!sim.room.active || !sim.room.invite || sim.room.members.length > 1) return;
+            sim.room.members.push({ name: "阿屿", me: false, ready: true, private_viewing: false, lag: 0.1 });
+            emit("plugin.event", { plugin_id: "sync", name: "room.members", data: { members: makeRoomPayload().members } });
+            emit("plugin.event", { plugin_id: "sync", name: "room.chat", data: { from: "阿屿", time: "刚刚", text: "我进来啦，准备好随时开播！" } });
+            emit("ui.toast", { level: "ok", text: "阿屿 加入了房间" });
+          }, 2500);
+          return makeRoomPayload();
+        }
+        if (act === "room.set_external") {
+          if (!/^[^\s/]+:\d+$/.test(a.external || "")) throw new Error("请填写 TCP 地址和端口");
+          sim.room.invite = "YQK4-map " + a.external + " DEMO 演示邀请";
+          return { invitation: sim.room.invite };
+        }
+        if (act === "room.join") {
+          sim.room.mapping = null;
+          sim.room.hosting = false;
+          sim.room.transport = "";
+          sim.room.active = true;
+          sim.room.me = a.name || "我";
+          sim.room.name = "朋友的放映室";
+          sim.room.invite = a.invite || "";
+          sim.room.ready = true;
+          sim.room.following = true;
+          sim.room.missing_file = "";
+          const shared = Object.assign({}, SAMPLE_ITEMS[0], { id: "rm_join_1", by: "阿屿" });
+          sim.room.playlist = [shared];
+          sim.room.current_id = shared.id;
+          sim.room.room_item = shared;
+          sim.room.room_pos = 24;
+          sim.room.members = [
+            { name: "阿屿", me: false, ready: true, private_viewing: false, lag: 0 },
+            { name: sim.room.me, me: true, ready: true, private_viewing: false, lag: 0.05 },
+          ];
+          sim.room.chat = [{ from: "阿屿", time: "刚刚", text: "来啦！我这边准备好了。" }];
+          loadItemIntoPlayback(shared, 24);
+          pushPlayback();
+          return makeRoomPayload();
+        }
+        if (act === "room.leave") {
+          sim.room.mapping = null;
+          sim.room.hosting = false;
+          sim.room.transport = "";
+          sim.room.invite = "";
+          sim.room.active = false;
+          sim.room.following = false;
+          sim.room.members = [];
+          sim.room.playlist = [];
+          sim.room.missing_file = "";
+          // 刻意验证：个人片单 sim.queue 完整不动！
+          return { active: false };
+        }
+        if (act === "room.ready") {
+          sim.room.ready = Boolean(a.ready);
+          pushRoom();
+          return { ready: sim.room.ready };
+        }
+        if (act === "room.osd_chat") {
+          sim.room.osd_chat = Boolean(a.enabled);
+          return { osd_chat: sim.room.osd_chat };
+        }
+        if (act === "room.chat") {
+          const msg = { from: sim.room.me || "我", time: "刚刚", text: String(a.text || "") };
+          sim.room.chat.push(msg);
+          emit("plugin.event", { plugin_id: "sync", name: "room.chat", data: msg });
+          return { ok: true };
+        }
+        if (act === "room.share") {
+          const src = sim.queue.find(function (x) { return x.id === a.item_id; }) || {
+            id: "it_cur",
+            kind: sim.playback.kind || "url",
+            title: sim.playback.title || "当前影片",
+            source_hint: sim.playback.source_hint || "",
+            dur: sim.playback.dur || 600,
+          };
+          const shared = Object.assign({}, src, { id: "rm_" + (++seq), by: sim.room.me });
+          sim.room.playlist.push(shared);
+          if (a.play_now || !sim.room.room_item) {
+            sim.room.current_id = shared.id;
+            sim.room.room_item = shared;
+            sim.room.room_pos = a.play_now ? sim.playback.pos : 0;
+          }
+          if (a.play_now) {
+            sim.room.following = true;
+            loadItemIntoPlayback(shared, sim.room.room_pos);
+            pushPlayback();
+          }
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.private") {
+          if (!sim.room.active) {
+            throw { code: "BAD_REQUEST", message: "当前未加入房间" };
+          }
+          sim.room.following = false;
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.back") {
+          if (!sim.room.room_item) {
+            throw { code: "BAD_REQUEST", message: "房间目前还没有正在播放的影片，请先分享一部影片" };
+          }
+          sim.room.following = true;
+          loadItemIntoPlayback(sim.room.room_item, sim.room.room_pos);
+          pushPlayback();
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.select") {
+          const found = sim.room.playlist.find(function (x) { return x.id === a.id; });
+          if (!found) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
+          sim.room.current_id = found.id;
+          sim.room.room_item = found;
+          sim.room.room_pos = 0;
+          sim.room.following = true;
+          loadItemIntoPlayback(found, 0);
+          pushPlayback();
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.remove") {
+          sim.room.playlist = sim.room.playlist.filter(function (x) { return x.id !== a.id; });
+          if (sim.room.current_id === a.id) {
+            sim.room.current_id = null;
+            sim.room.room_item = null;
+          }
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.rescan") {
+          sim.room.missing_file = "";
+          pushRoom();
+          emit("ui.toast", { level: "ok", text: "模拟重新扫描完成，已找到房间影片" });
+          return { ok: true };
+        }
+      }
+
+      throw { code: "BAD_REQUEST", message: "模拟客户端不支持的请求：" + type };
+    }
+
+    function onEvent(handler) {
+      listeners.add(handler);
+      return function () { listeners.delete(handler); };
+    }
+
+    function escText(t) {
+      return String(t == null ? "" : t)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    // 仅在预览模式下给 #video-slot 渲染一个克制的占位画面；正式宿主不注入此函数，#video-slot 保持空白给 mpv
+    function renderPreviewCanvas(slotEl, uiState) {
+      const pb = uiState.playback;
+      const modeText = uiState.room.active
+        ? (uiState.room.following ? "房间同看画面（真实运行由 mpv 嵌入此槽位）" : "私人预览画面（仅自己可见 · 真实运行由 mpv 嵌入此槽位）")
+        : "单机播放画面（真实运行由 mpv 嵌入此槽位）";
+      slotEl.innerHTML =
+        '<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;' +
+        'background:radial-gradient(ellipse at 70% 30%, rgba(255,146,78,.16), transparent 55%), linear-gradient(160deg, #131722 0%, #0b0d12 100%);">' +
+          '<div style="font-size:11px;letter-spacing:.08em;color:#72e0bb;padding:3px 10px;border:1px solid rgba(114,224,187,.35);border-radius:999px;">#video-slot · mpv 画面承载槽</div>' +
+          '<div style="font-size:22px;font-weight:700;color:#f4f5f7;max-width:560px;overflow-wrap:anywhere;">' + escText(pb.title || "正在播放") + '</div>' +
+          '<div style="font-size:12.5px;color:#9ca2ad;">' + escText(modeText) + '</div>' +
+          '<div style="font-size:12px;color:#ff924e;font-family:Bahnschrift,Segoe UI,sans-serif;">' +
+            (pb.paused ? "⏸ 已暂停" : "▶ 播放中 · " + escText(pb.rate) + "×") +
+          '</div>' +
+        '</div>';
+    }
+
+    // -------------------------------------------------------- 预览场景一键切换（供 preview.html 调用）
+    function loadPreset(presetName) {
+      sim.connected = true;
+      sim.plugins.forEach(function (p) {
+        p.enabled = p.plugin_id !== "panel";
+      });
+      sim.room = {
+        active: false,
+        following: false,
+        name: "",
+        me: "小明",
+        invite: "",
+        ready: false,
+        osd_chat: true,
+        latency_ms: 24,
+        sync_text: "已同步",
+        missing_file: "",
+        current_id: null,
+        room_item: null,
+        room_pos: 0,
+        room_paused: false,
+        members: [],
+        playlist: [],
+        chat: [],
+      };
+
+      if (presetName === "empty") {
+        sim.queue = [];
+        sim.currentId = null;
+        sim.playback.loaded = false;
+        sim.playback.title = "";
+        sim.playback.pos = 0;
+        sim.playback.dur = 0;
+      } else if (presetName === "solo") {
+        sim.queue = SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); });
+        sim.currentId = sim.queue[1].id;
+        loadItemIntoPlayback(sim.queue[1], 179);
+      } else if (presetName === "room" || presetName === "private" || presetName === "missing") {
+        sim.queue = SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); });
+        const roomFilm = Object.assign({}, SAMPLE_ITEMS[0], { id: "rm_sync_1", by: "小明" });
+        sim.room.active = true;
+        sim.room.name = "周五放映室";
+        sim.room.me = "小明";
+        sim.room.invite = "yqk://192.168.1.24:8999/%E5%91%A8%E4%BA%94%E6%94%BE%E6%98%A0%E5%AE%A4#a9c4e1";
+        sim.room.ready = true;
+        sim.room.playlist = [roomFilm];
+        sim.room.current_id = roomFilm.id;
+        sim.room.room_item = roomFilm;
+        sim.room.room_pos = 24;
+        sim.room.members = [
+          { name: "小明", me: true, ready: true, private_viewing: presetName === "private", lag: 0 },
+          { name: "阿屿", me: false, ready: true, private_viewing: false, missing: presetName === "missing", lag: 0.1 },
+        ];
+        sim.room.chat = [
+          { from: "阿屿", time: "21:04", text: "我进来了，准备好了就开播。" },
+          { from: "小明", time: "21:05", text: "马上开始，测试下同步跳转。" },
+        ];
+        if (presetName === "private") {
+          sim.room.following = false;
+          sim.currentId = sim.queue[1].id;
+          loadItemIntoPlayback(sim.queue[1], 179);
+        } else {
+          sim.room.following = true;
+          sim.currentId = null;
+          if (presetName === "missing") {
+            sim.room.missing_file = "SyncCheck.mkv";
+            sim.playback.loaded = false;
+            sim.playback.title = "";
+          } else {
+            loadItemIntoPlayback(roomFilm, 24);
+          }
+        }
+      } else if (presetName === "disconnected") {
+        sim.connected = false;
+        emit("connection.state", { connected: false, reason: "本机桥进程已断开（模拟断线态）" });
+        return;
+      }
+
+      sim.queueRev += 1;
+      emit("state.snapshot", makeSnapshot());
+    }
+
+    return {
+      request: request,
+      onEvent: onEvent,
+      renderPreviewCanvas: renderPreviewCanvas,
+      loadPreset: loadPreset,
+    };
+  }
+
+  global.YqkMockClient = { create: createMockClient };
+})(window);

@@ -1,0 +1,229 @@
+"""真实桌面包粘贴链接。仅使用受控的临时测试视频，不读取个人配置。"""
+import asyncio
+import contextlib
+import http.server
+import json
+import re
+import sys
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+from test_desktop_room import released, action, rig, fit
+
+SIGNED = "/stream?id=1&timestamp=123&id=2&si=abc&token=a%20b%2fc%3D&list=4,5"
+BILI = "https://www.bilibili.com/video/BV1GJ411x7h7/"
+
+
+@contextlib.contextmanager
+def service(tmp, video, assets):
+    data = video.read_bytes()
+    sources = {name: ("video/x-matroska", data) for name in ["/test.mkv", SIGNED, "/video"]}
+    class Hits(list):
+        blocked = False
+
+    hits = Hits()
+    if assets:
+        # Produce short-lived MP4 and MPEG-TS fixtures with the shipped encoder.
+        for fmt, name, mime in [("mp4","movie.mp4","video/mp4"), ("mpegts","part.ts","video/mp2t")]:
+            dest = Path(tmp) / name
+            subprocess.run([str(assets), "--no-config", "--load-scripts=no", "--no-audio", "--ovc=libx264",
+                            "--ovcopts=preset=ultrafast", "--of=" + fmt, "--o=" + str(dest), str(video.resolve())],
+                           cwd=tmp, capture_output=True, check=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+            sources["/"+name] = (mime, dest.read_bytes())
+        sources["/watch.m3u8"] = ("application/vnd.apple.mpegurl", (
+            b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:60\n#EXT-X-MEDIA-SEQUENCE:0\n"
+            b"#EXTINF:59.933,\npart.ts\n#EXT-X-ENDLIST\n"))
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_GET(self):
+            hits.append(self.path)
+            if hits.blocked or self.path not in sources:
+                self.send_error(403)
+                return
+            mime, data = sources[self.path]
+            m = re.match(r"bytes=(\d+)-", self.headers.get("Range", ""))
+            start = int(m[1]) if m else 0
+            self.send_response(206 if m else 200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(data)-start))
+            if m:
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(data)-1, len(data)))
+            self.end_headers()
+            if self.command == "GET":
+                with contextlib.suppress(ConnectionError):
+                    self.wfile.write(data[start:])
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            yield "http://127.0.0.1:%d" % server.server_port, hits
+        finally:
+            server.shutdown()
+            t.join()
+
+
+async def launch(app):
+    rig.HOST = app.host_dir
+    # 仅在一次性副本中禁止声音，将调试日志留在临时目录。
+    cfg = Path(app.config).parent / "app/portable_config/mpv.conf"
+    with cfg.open("a", encoding="utf8") as f:
+        f.write("\nao=null\nlog-file=./url-test.log\n")
+    await app.start()
+    await app.until("!!document.querySelector('#yqk-landing')")
+    await app.js("""window.result=[];window.last={};window.room={};
+      chrome.webview.addEventListener("message", ({data:m})=>{
+        if(!m.event && (m.error || m.data?.status)) result.push(m.error?.code||m.data.status);
+        if(m.type==='playback.updated') last=m.payload;
+        if(m.type==='plugin.event' && m.payload.name==='room_updated')room=m.payload.data;
+      })""")
+
+
+async def open_url(app, url, trusted=False):
+    if not await app.js("!!document.querySelector('#yqk-landing [data-act=drawer-url]')?.offsetWidth"):
+        await action(app, "drawer-open")
+    await action(app, "drawer-url")
+    await app.js("""{result=[];const e=document.querySelector('#yqk-url-input');
+      e.value=%s; e.form.requestSubmit()}""" % json.dumps(url))
+    if not trusted:
+        await app.until("!!document.querySelector('[data-act=trust-confirm]')", 5)
+        assert await app.js("result.join()==='UNTRUSTED_DOMAIN'")
+        await action(app, "trust-confirm")
+    await app.until("result.some(x=>x!=='UNTRUSTED_DOMAIN')", 35)
+    status = await app.js("result.at(-1)")
+    print("播放结果", status)
+    if status != "loaded":
+        return False
+    await app.until("last.pos>0.3 && last.dur>20 && !last.paused", 10)
+    await fit(app)
+    return True
+
+
+async def sharing(a, b, base, hits, late=False):
+    a.args = []
+    await launch(a)
+    await launch(b)
+    bili = "--bili" in sys.argv
+    assert await open_url(a, BILI if bili else base + SIGNED, bili)
+    await action(a, "drawer-create")
+    await a.js("""{const f=document.querySelector('#yqk-form-create');
+        f.querySelector('#yqk-create-nick').value='甲';f.requestSubmit()}""")
+    await a.until("!!document.querySelector('.yqk-invite-box span')")
+    invite = await a.js("document.querySelector('.yqk-invite-box span').textContent")
+    await action(a, "drawer-close")
+
+    async def join():
+        await action(b, "drawer-join")
+        await b.js("""{const f=document.querySelector('#yqk-form-join');
+            f.querySelector('#yqk-join-nick').value='乙';
+            f.querySelector('#yqk-join-invite').value=%s;f.requestSubmit()}""" % json.dumps(invite))
+        await b.until("room.connected && room.members.length===2")
+
+    if not late:
+        await join()
+    await action(a, "drawer-share-current")
+    await action(a, "share-now")
+    await a.until("room.current?.kind==='url'", 6)
+    assert bili or await a.js("room.current.uri.includes('timestamp=123')")
+    if late:
+        await join()
+    if bili:
+        await b.until("last.dur>30 && last.paused && !room.failed && !room.untrusted", 35)
+        await fit(b)
+        print("通过  B站视频两端分别解析")
+        await action(a, "drawer-leave")
+        await action(a, "confirm-leave")
+        await b.until("!room.connected && !room.connecting")
+        return
+    await b.until("room.untrusted && !!document.querySelector('[data-act=room-trust]')?.offsetWidth", 6)
+    assert not await b.js("last.dur>1")
+    hits.clear()
+    await action(b, "mode-solo")
+    await b.until("room.private && !room.untrusted", 4)
+    await action(b, "room-back")
+    await b.until("room.untrusted && !!document.querySelector('[data-act=room-trust]')?.offsetWidth")
+    assert not hits
+    if "--retry" in sys.argv:
+        hits.blocked = True
+        await action(b, "room-trust")
+        await b.until("room.failed && !!document.querySelector('[data-act=room-back]')?.offsetWidth", 30)
+        assert hits
+        hits.clear()
+        hits.blocked = False
+        await action(b, "room-back")
+        await b.until("room.untrusted && !!document.querySelector('[data-act=room-trust]')?.offsetWidth", 6)
+        assert not hits
+        print("通过  403 失败提示与重试前重新确认")
+    await action(b, "room-trust")
+    await b.until("!room.untrusted && last.dur>30 && last.paused", 10)
+    await fit(b)
+    assert hits and all(x == SIGNED for x in hits)
+    print("通过  房间直链，先拒绝再回房单次确认，原始签名保留", "后加入" if late else "先加入")
+    assert await open_url(a, base + "/video")
+    await a.until("room.private", 5)
+    await action(a, "drawer-share-current")
+    await action(a, "share-now")
+    await b.until("room.untrusted && room.current.uri.endsWith('/video')", 6)
+    await action(b, "room-trust")
+    await b.until("!room.untrusted && last.dur>30 && !room.failed", 10)
+    await b.until("room.members.some(m=>m.me && m.status==='watching')", 6)
+    print("通过  同一域名下一条需再次确认，并可继续播放")
+    await action(a, "drawer-leave")
+    await action(a, "confirm-leave")
+    await b.until("!room.connected && !room.connecting")
+
+
+async def main():
+    with tempfile.TemporaryDirectory(prefix="yqk-url-",ignore_cleanup_errors=True) as tmp, contextlib.ExitStack() as stack:
+        apps = released(tmp)
+        app = apps[1]
+        folder = Path(app.config).parent
+        encoder = folder / "app/mpv.exe" if "--formats" in sys.argv else None
+        base, hits = stack.enter_context(service(tmp, folder / "media/SyncCheck.mkv", encoder))
+        try:
+            if "--room" in sys.argv:
+                await sharing(*apps, base, hits, "--late" in sys.argv)
+                return
+            await launch(app)
+            if "--bili" in sys.argv:
+                assert await open_url(app, BILI, True)
+                print("通过  B站页面")
+                return
+            for target in ["/test.mkv", "/video", SIGNED] + (["/movie.mp4", "/watch.m3u8"] if encoder else []):
+                hits.clear()
+                ok = await open_url(app, base + target)
+                print("请求",hits[:3])
+                assert ok and target in hits
+            if encoder:
+                assert "/part.ts" in hits
+                print("通过  MP4 和 HLS 分片")
+            print("通过  普通直链、无扩展名和含签名参数直链")
+        except Exception:
+            if app.cdp:
+                print(await app.js("({result:window.result,pos:window.last?.pos,dur:window.last?.dur,trust:!!document.querySelector('[data-act=trust-confirm]')})"))
+            log = Path(app.config).parent / "app/url-test.log"
+            if log.exists():
+                for line in [s for s in log.read_text(encoding="utf8",errors="replace").splitlines()
+                             if any(w in s.lower() for w in ["[e]", "failed", "ytdl_hook] running","error:", "ytdl_hook] using"])][-12:]:
+                    print(re.sub(r'https?://\S+', 'URL', line)[:200])
+            print('命中测试服务', hits[:5])
+            raise
+        finally:
+            for obj in apps:
+                if hasattr(obj, "hwnd"):
+                    await obj.close()
+                elif hasattr(obj, "proc") and obj.proc.poll() is None:
+                    obj.proc.terminate()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

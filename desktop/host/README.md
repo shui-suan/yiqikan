@@ -1,0 +1,63 @@
+# 桌面窗口程序（Yiqikan.exe）
+
+一个 WinForms 窗口：上面是 WebView2 加载的本地页面（`desktop/app/`），中间嵌一个 mpv（`--wid`）。页面只管界面，播放、片单和房间都交给后端的本机桥，令牌和本地路径留在窗口程序里。
+
+## 构建
+
+只用 Windows 自带的 .NET Framework 4.x C# 编译器，不需要 Visual Studio。源码限 C# 5 语法。
+
+1. 把 WebView2 SDK 里的三个文件放进 `lib/`（不进仓库，版本和来源见 `packaging/THIRD_PARTY.md`）：
+   `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`（net462）、x64 的 `WebView2Loader.dll`。
+2. `python build.py [输出文件夹]`，默认输出到 `bin/`。
+
+正式便携包由 `packaging/build_desktop.py` 统一生成，它会自己准备 `lib/`。
+
+## 运行
+
+exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其余参数当作要打开的文件或网址。
+
+| 键 | 含义 | 默认 |
+|---|---|---|
+| `ui` | 页面文件夹 | 必填 |
+| `page` | 入口页面 | `index.html` |
+| `mpv` | mpv.exe | 必填 |
+| `mpv_config` | mpv 的配置文件夹，里面要有 `scripts/yiqikan` | 必填 |
+| `data` | 日志、片单等数据 | `%LOCALAPPDATA%\yiqikan` |
+| `title` | 窗口标题 | 一起看 |
+
+`--debug` 时还会读 `browser_arguments`（例如打开远程调试端口），只给测试用。日志在 `data/desktop.log`。
+
+运行依赖：Windows 10/11 x64、.NET Framework 4.6.2 以上（系统自带）、WebView2 Runtime（Windows 11 自带）。
+
+## 页面和窗口怎么说话
+
+页面用 `chrome.webview.postMessage({id, type, payload})` 发请求，收到 `{id, ok, data, error}`；推送是 `{event: true, type, payload}`。`window.*` 由窗口处理，其他请求原样转给本机桥（协议见 `docs/BRIDGE_PROTOCOL.md`），但裸 mpv 命令一律拒绝。页面只能来自 `https://ui.yiqikan.example/`（映射到 `ui` 文件夹），不能跳去外部网站、开新窗口、下载文件或申请权限。
+
+| 请求 | 参数 | 作用 |
+|---|---|---|
+| `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线 |
+| `window.video` | `{x, y, width, height, dpr, visible, holes?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形 |
+| `window.fullscreen` | `{on}` | 进出全屏 |
+| `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
+| `window.drop` | `{mode}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取 |
+| `window.networks` | | 建房时可选的本机网络 |
+
+| 推送 | 内容 |
+|---|---|
+| `window.state` | 同上，有变化就推 |
+| `window.pointer` | `{active}`，全屏时鼠标动了或停了 2.5 秒 |
+| `window.key` | `{key: "click" 或 "chat"}`，画面上点了一下或按了回车；键盘焦点始终归页面 |
+
+最小示例在 `demo/`：`host-client.js` 包装成 `client.request(type, payload)` 和 `client.onEvent(fn)`，`demo.js` 演示画面跟随占位元素。
+
+## 进程
+
+mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或被强制结束时它们一起结束。mpv 意外退出会自动重开，两分钟内最多三次。
+
+## 测试
+
+`python tests/test_window.py` 用真 mpv 和真窗口跑自动检查（画面对齐、缩放、全屏、最小化、拒绝越权请求、进程清理等），会短暂弹出测试窗口。加 `--input` 再用真实鼠标键盘操作一遍，它会等电脑空闲 20 秒才开始。
+
+环境变量：`YQK_MPV` 指定 mpv.exe（默认依次找 `packaging/deps/mpv.exe` 和 PATH），`YQK_SRC` 指定后端源码（默认本仓库）。
+
+已知问题：真实鼠标键盘测试里，点输入框后窗口没有切到前台、双击画面或按 F 进全屏、全屏时动鼠标唤出控制条这几项还没通过，待查。高分屏只用 WebView2 的强制缩放模拟过 125%–200%，没在真实多显示器上测。

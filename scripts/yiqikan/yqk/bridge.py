@@ -1,0 +1,891 @@
+# -*- coding: utf-8 -*-
+"""The bridge: connects entries (mpv's input box, the browser extension) with
+the player. It opens videos, keeps the personal list and passes events to the
+plugins. Rooms, danmaku and the old side panel are plugins; everything here
+works without any of them.
+
+mpv events, requests, timer ticks and plugin callbacks all go through one
+queue and are handled in order, so there are no races between handlers. For
+the same reason nothing in here may wait for a later mpv event: play() returns
+a future that is resolved when mpv reports the result.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import secrets
+import shutil
+import time
+
+from . import plugin as plugins_
+from . import queue_store
+from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fmt_time, item_label, now,
+                     without_paths)
+from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
+                    same_target)
+from .mpvipc import MpvError, MpvIpc
+from .queue_store import QueueStore, make_item, public_label, target_of
+
+log = logging.getLogger("yiqikan.core")
+
+OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
+            "paused-for-cache", "speed", "media-title", "sub-visibility", "focused"]
+LOAD_TIMEOUT = 25.0            # the browser pauses its own video after our answer
+EXTERNAL = "entry:"            # origins of requests made by the user
+IN_MPV = "entry:mpv"           # ... typed or pressed inside mpv
+
+HELP = [
+    "直接粘贴网址或文件路径 = 马上播放",
+    "/open 网址或文件       马上播放（在房间里也只有你自己看）",
+    "/add 网址或文件        加到待播列表，不打断正在放的",
+    "/pl                    待播列表（Alt+l）",
+    "/sel 序号  /del 序号   播放 / 删除一项",
+    "/next  /prev  /clear   下一个 / 上一个 / 清空",
+    "/my …                  在房间里时，这样操作自己的待播列表：/my、/my 3、/my add 网址",
+    "/seek 1:23 或 +30      跳转",
+    "/pause                 暂停 / 继续",
+    "/trust                 允许当前不在信任列表里的网站（本次有效）",
+    "/plugin [名字 on|off]  查看 / 开关插件",
+]
+
+
+def parse_time(text, current):
+    text = text.strip()
+    rel = 0
+    if text[:1] in "+-":
+        rel = 1 if text[0] == "+" else -1
+        text = text[1:]
+    if not re.match(r"^\d+(?::\d{1,2}){0,2}(?:\.\d+)?$", text):
+        return None
+    secs = 0.0
+    for part in text.split(":"):
+        secs = secs * 60 + float(part)
+    if rel:
+        return max(0.0, (current or 0.0) + rel * secs)
+    return secs
+
+
+class Bridge:
+    def __init__(self, ipc_path, cfg, lua_name="yiqikan", script_dir=None, data_dir=None, control=False):
+        self.cfg = cfg
+        self.mpv = MpvIpc(ipc_path)
+        self.lua_name = lua_name
+        self.script_dir = script_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.instance_id = "yqk-" + secrets.token_hex(4)
+        self.store = QueueStore(data_dir, cfg.str("filename_privacy"))
+        self.queue = None
+        self.m = {k: None for k in OBSERVED}
+        self.pos = None
+        self.loading = None             # an open that mpv has not confirmed yet
+        self.entry = None               # mpv's number for the file it is opening / playing
+        self._redirects = {}
+        self.item_id = None             # entry of the personal list that is playing
+        self.item_index = None          # its place, for when it gets removed meanwhile
+        self.pending_trust = None
+        self.session_trusted = set()
+        self.plugins = {}               # enabled plugins, in the order they get events
+        self.activity = 0               # counts handled events
+        self._last_origin = IN_MPV
+        self._reported = set()
+        self._hold = {}
+        self._saved_open = None
+        self._overlays = {}
+        self._deno_warned = False
+        self._queue_stamp = None
+        self.control = None
+        if control:
+            from .control import ControlServer
+            self.control = ControlServer(self)
+
+    # =============================================================== plumbing
+    async def run(self):
+        self.queue = asyncio.Queue()
+        self.mpv.on_event = lambda e: self.post(self._on_mpv, e)
+        await self.mpv.connect()
+        for prop in OBSERVED:
+            await self.mpv.observe(prop)
+        self.lua("state", {"hello": True, "connected": False})
+        consumer = asyncio.ensure_future(self._consume())
+        await self._setup()
+        ticker = asyncio.ensure_future(self._ticker())
+        if self.control:
+            try:
+                await self.control.start()
+            except OSError as e:
+                log.error("control channel not available: %s", e)
+        await self.mpv.closed.wait()
+        log.info("mpv closed, shutting down")
+        ticker.cancel()
+        consumer.cancel()
+        if self.control:
+            await self.control.stop()
+        for pid in reversed(list(self.plugins)):
+            p = self.plugins[pid]
+            try:
+                await asyncio.wait_for(self._guard(p, p.on_disable), 8)
+            except asyncio.TimeoutError:
+                log.error("plugin %s did not stop in time", pid)
+        self.plugins.clear()
+
+    async def _setup(self):
+        from . import winapi
+        if winapi.blocks_drag_and_drop():
+            self.sys("mpv 正在以管理员身份运行：这样从资源管理器往 mpv 里拖文件会没反应，"
+                     "建议取消 mpv.exe 的“以管理员身份运行”", "error")
+        proxy = self.cfg.str("proxy")
+        if proxy:
+            try:
+                await self.mpv.command("change-list", "ytdl-raw-options", "append", "proxy=" + proxy)
+            except MpvError as e:
+                log.info("could not set yt-dlp proxy: %s", e)
+        self._queue_stamp = self.store.stamp()
+        for pid in plugins_.enabled_at_start(self.cfg, self.script_dir, self.store.dir):
+            self.post(self.enable_plugin, pid)
+        self.post(self._adopt)
+
+    async def _ticker(self):
+        while True:
+            await asyncio.sleep(1.0)
+            self.post(self._on_tick)
+
+    def post(self, fn, *args):
+        """Run an async function in the queue."""
+        self.queue.put_nowait((None, fn, args))
+
+    def post_for(self, plugin_id, fn, *args):
+        self.queue.put_nowait((self.plugins.get(plugin_id), fn, args))
+
+    async def _consume(self):
+        while True:
+            owner, fn, args = await self.queue.get()
+            self.activity += 1
+            if owner is not None:
+                if self.plugins.get(owner.plugin_id) is owner:      # not switched off meanwhile
+                    await self._guard(owner, fn, *args)
+                continue
+            try:
+                await fn(*args)
+            except MpvError as e:
+                log.info("mpv error in %s: %s", getattr(fn, "__name__", fn), e)
+            except BridgeError as e:
+                self.complain(e)
+            except Exception:
+                log.exception("error in %s", getattr(fn, "__name__", fn))
+
+    async def _guard(self, plugin, fn, *args):
+        """Every call into a plugin: its errors stay its own."""
+        try:
+            return await fn(*args)
+        except MpvError as e:
+            log.info("mpv error in plugin %s: %s", plugin.plugin_id, e)
+        except BridgeError as e:
+            self.complain(e)
+        except Exception as e:
+            if plugin.plugin_id in self._reported:
+                log.error("plugin %s failed again: %r", plugin.plugin_id, e)
+            else:
+                log.exception("plugin %s failed", plugin.plugin_id)
+                self._reported.add(plugin.plugin_id)
+                self.sys("插件「%s」出错了，不影响看视频（详情见 yiqikan.log）" % plugin.name, "error")
+        return None
+
+    async def emit(self, event, data):
+        for p in list(self.plugins.values()):
+            await self._guard(p, p.on_event, event, data)
+
+    async def _intercept(self, kind, payload, origin):
+        for p in list(self.plugins.values()):
+            if await self._guard(p, p.on_intercept_command, kind, payload, origin) is True:
+                return p.plugin_id
+        return None
+
+    # ================================================================= output
+    def lua(self, name, payload):
+        self.mpv.send_nowait("script-message-to", self.lua_name, name,
+                             json.dumps(payload, ensure_ascii=False))
+
+    # Entries (the browser) are outside: what goes there has no paths, and no
+    # file names if the user hides them. The picture and the log show them.
+    def sys(self, text, kind="sys", toast=True):
+        """A message for the user: on the picture, in the log and in every
+        connected entry. toast: False = not there, or another text for them."""
+        log.info("[%s] %s", kind, text)
+        self.lua("chat", {"kind": kind, "text": text})
+        self.post(self.emit, "notice", {"kind": kind, "text": text})
+        if toast:
+            self.toast("error" if kind == "error" else "info", toast if isinstance(toast, str) else text)
+
+    def sys_about(self, item, text):
+        """The same for a text with an item in it ("%s")."""
+        self.sys(text % item_label(item), toast=text % self.public_label(item))
+
+    def public_label(self, item):
+        return public_label(item, self.store.privacy)
+
+    def complain(self, e):
+        hint = "（输入 /trust 允许它，本次运行有效）" if e.code == "UNTRUSTED_DOMAIN" else ""
+        self.sys(e.local + hint, "error", toast=e.message + hint)
+
+    def panel(self, title, lines, dur=8):
+        """A text box on the picture."""
+        self.lua("panel", {"title": title, "lines": lines, "dur": dur})
+
+    def toast(self, level, text):
+        self.emit_entry("ui.toast", {"level": level, "text": without_paths(text)})
+
+    def emit_entry(self, kind, payload):
+        if self.control:
+            self.control.broadcast(kind, payload)
+
+    # ================================================================ plugins
+    async def enable_plugin(self, pid, remember=False):
+        if pid not in plugins_.BUILTIN:
+            raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
+        if remember:
+            plugins_.remember(self.store.dir, pid, True)
+        if pid in self.plugins:
+            return
+        p = None
+        try:
+            p = plugins_.create(pid)
+            for need in p.requires:
+                await self.enable_plugin(need)
+            self.plugins[pid] = p
+            self._reported.discard(pid)
+            await p.on_enable(plugins_.PluginContext(self, pid))
+        except Exception:
+            log.exception("plugin %s did not start", pid)
+            self.plugins.pop(pid, None)
+            raise BridgeError("INTERNAL_ERROR", "插件「%s」启动失败（详情见 yiqikan.log）" % (p.name if p else pid))
+        self._push_snapshot()
+
+    async def disable_plugin(self, pid, remember=False):
+        if pid not in plugins_.BUILTIN:
+            raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
+        if remember:
+            plugins_.remember(self.store.dir, pid, False)
+        if pid not in self.plugins:
+            return
+        for other in list(self.plugins.values()):
+            if pid in other.requires:
+                await self.disable_plugin(other.plugin_id)
+        p = self.plugins[pid]
+        await self._guard(p, p.on_disable)
+        for layer in [x for x in self._overlays if x.startswith(pid + "/")]:
+            await self.clear_overlay(layer)
+        await self.release_open(pid)
+        self.plugins.pop(pid, None)
+        self._push_snapshot()
+
+    def plugin_states(self):
+        out = []
+        for pid, (_, _, name) in plugins_.BUILTIN.items():
+            p = self.plugins.get(pid)
+            entry = {"plugin_id": pid, "name": name, "enabled": p is not None}
+            if p is not None:
+                entry["version"] = p.version
+                try:
+                    entry["ui"] = p.get_ui_state()
+                except Exception:
+                    log.exception("plugin %s ui state", pid)
+            out.append(entry)
+        return out
+
+    def _owned(self):
+        for p in self.plugins.values():
+            try:
+                if p.owns_playback():
+                    return True
+            except Exception:
+                log.exception("plugin %s", p.plugin_id)
+        return False
+
+    # ============================================================ mpv options
+    async def hold_open(self, owner, mode="yes"):
+        """Keep mpv open at the end of a file and when nothing is loaded, for as
+        long as somebody needs it. mode "always" also stops mpv from moving on
+        to the next file of its own playlist."""
+        if self._saved_open is None:
+            self._saved_open = await self.mpv.get("keep-open") or "no"
+        self._hold[owner] = mode
+        await self.mpv.set("idle", "yes")
+        await self.mpv.set("keep-open", "always" if "always" in self._hold.values() else "yes")
+
+    async def release_open(self, owner):
+        if self._hold.pop(owner, None) is None:
+            return
+        if self._hold:
+            await self.mpv.set("keep-open", "always" if "always" in self._hold.values() else "yes")
+            return
+        # idle stays: switching it back to "no" could make mpv quit on the spot
+        # when nothing is playing
+        saved, self._saved_open = self._saved_open, None
+        if isinstance(saved, bool):
+            saved = "yes" if saved else "no"
+        await self.mpv.set("keep-open", saved)
+
+    async def set_overlay(self, layer, path, title):
+        await self.clear_overlay(layer)
+        await self.mpv.command("sub-add", path, "select", title)
+        self._overlays[layer] = path
+
+    async def clear_overlay(self, layer):
+        path = self._overlays.pop(layer, None)
+        if path is None:
+            return
+        for t in await self.mpv.get("track-list") or []:
+            if isinstance(t, dict) and t.get("type") == "sub" and same_target(t.get("external-filename"), path):
+                try:
+                    await self.mpv.command("sub-remove", t.get("id"))
+                except MpvError as e:
+                    log.info("sub-remove: %s", e)
+
+    # ============================================================== mpv events
+    async def _on_mpv(self, e):
+        name = e.get("event")
+        if name == "property-change":
+            prop, value = e.get("name"), e.get("data")
+            old = self.m.get(prop)
+            self.m[prop] = value
+            if prop in ("path", "media-title"):
+                await self._check_title()
+            await self.emit("mpv.event", dict(e, old=old))
+            if prop == "focused":
+                if value and self.control:
+                    self.control.touch()
+                return
+            if prop == "path" and not value:
+                self.item_id = None
+            elif prop == "eof-reached" and value:
+                await self._on_eof()
+            self._push_playback()
+            return
+        if name == "client-message":
+            args = e.get("args") or []
+            if len(args) >= 2 and args[0] == "yiqikan-in":
+                try:
+                    payload = json.loads(args[1])
+                except ValueError:
+                    return
+                if isinstance(payload, dict):
+                    await self._on_lua(payload)
+            return
+        if name == "start-file":
+            self.entry = e.get("playlist_entry_id")
+        elif name == "file-loaded":
+            await self._on_file_loaded()
+        elif name == "end-file":
+            await self._on_end_file(e)
+        await self.emit("mpv.event", e)
+        if name in ("file-loaded", "playback-restart"):
+            self.pos = await self.mpv.get("time-pos")
+            self._push_playback()
+
+    async def _check_title(self):
+        """mpv reports path and title one after the other. Hidden file names
+        must not show up for a moment as the title of the web video after them."""
+        if self.store.privacy != "hash":
+            return
+        title = await self.mpv.get("media-title")
+        self.m["media-title"] = title if await self.mpv.get("path") == self.m.get("path") else None
+
+    # Every loadfile gets a number from mpv, and the same number comes with the
+    # events of that file. Comparing addresses is not enough: the video that
+    # arrives may be another one the user has opened in the meantime, and a
+    # collection link changes its address while loading.
+    def _entry_now(self, entry):
+        while entry in self._redirects:
+            entry = self._redirects[entry]
+        return entry
+
+    def is_load(self, ld, path):
+        """Is the file that has just been loaded the one `ld` asked for?"""
+        if ld.get("entry") is not None and self.entry is not None:
+            return self._entry_now(ld["entry"]) == self.entry
+        return same_target(path, ld["target"])
+
+    def is_end_of(self, ld, e):
+        """Does this end-file event belong to `ld`?"""
+        entry = e.get("playlist_entry_id")
+        return entry is None or ld.get("entry") is None or self._entry_now(ld["entry"]) == entry
+
+    async def _on_file_loaded(self):
+        path = await self.mpv.get("path")
+        self.m["path"] = path
+        await self._check_title()
+        self._overlays.clear()             # mpv drops external tracks with the file
+        if is_url(path or ""):
+            await self._check_deno(path)
+        ld, self.loading = self.loading, None
+        origin = None
+        if ld is not None:
+            if self.is_load(ld, path):
+                origin = ld["origin"]
+            else:
+                self._settle(ld, BridgeError("LOAD_FAILED", "被另一个视频打断了"))
+                ld = None
+        self._last_origin = origin or IN_MPV
+        await self.emit("media.loaded", {"path": path, "origin": origin})
+        if ld is not None:
+            self._remember_item(ld)
+            await self._learn_title()
+            self._settle(ld, {"status": "loaded", "item_id": self.item_id, "driver": "mpv"})
+        elif not self._owned():
+            self._match_item(path)
+        if self._owned():
+            self.item_id = None            # a room is in charge of this one
+
+    async def _learn_title(self):
+        """An address typed in by hand has no title; mpv knows it by now."""
+        item = self.store.get(self.item_id)
+        if item is None or item["kind"] != "url" or item.get("title"):
+            return
+        title = clean_text(await self.mpv.get("media-title"), MAX_TITLE)
+        if title and title not in item["uri"]:          # not just a piece of the address
+            self.store.update(self.item_id, title=title)
+            self._queue_changed()
+
+    def _remember_item(self, ld):
+        self.item_id = None
+        if ld["keep"]:
+            try:
+                self.item_id = self.store.add_playing(ld["item"])
+            except (BridgeError, OSError) as e:
+                log.error("queue not updated: %s", e)
+                self.sys("待播列表没有保存：%s" % e, "error")
+            self._queue_changed()
+
+    def _match_item(self, path):
+        """The user opened a file directly in mpv: is it in the personal list?"""
+        self.item_id = None
+        try:
+            it = next((x for x in self.store.load()["items"] if same_target(path, target_of(x))), None)
+            if it is not None:
+                self.item_id = it["id"]
+                self.store.set_current(it["id"])
+                self._queue_changed()
+        except (BridgeError, OSError) as e:
+            log.error("queue not readable: %s", e)
+
+    async def _adopt(self):
+        """Something was already playing when the bridge started."""
+        path = await self.mpv.get("path")
+        if path and self.loading is None and not self._owned():
+            self._match_item(path)
+
+    async def _on_end_file(self, e):
+        if e.get("reason") == "redirect" and e.get("playlist_insert_id") is not None:
+            if len(self._redirects) > 50:
+                self._redirects.clear()
+            self._redirects[e.get("playlist_entry_id")] = e["playlist_insert_id"]
+            return
+        ld = self.loading
+        if ld is None or not self.is_end_of(ld, e):
+            return
+        if e.get("reason") == "error":
+            await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % (e.get("file_error") or "未知错误"))
+        elif e.get("playlist_entry_id") is not None:
+            self.cancel_open()             # replaced by something the user opened
+
+    async def _load_failed(self, code, text):
+        """text: "%s" stands for the video."""
+        ld, self.loading = self.loading, None
+        if ld is None:
+            return
+        self.item_id = None
+        e = BridgeError(code, text % self.public_label(ld["item"]), local=text % item_label(ld["item"]))
+        # an entry that waits for the answer shows the error itself
+        self.sys(e.local, "error", toast=e.message if ld["origin"] == IN_MPV else False)
+        self._settle(ld, e)
+
+    @staticmethod
+    def _settle(ld, result):
+        if not ld["future"].done():
+            ld["future"].set_result(result)
+
+    def cancel_open(self, why="被另一个视频打断了"):
+        """Something else is being loaded now."""
+        ld, self.loading = self.loading, None
+        if ld is not None:
+            self._settle(ld, BridgeError("LOAD_FAILED", why))
+
+    async def _on_eof(self):
+        if self.item_id is None or self.loading is not None or self._owned():
+            return
+        # watched to the end: the next time it starts at the beginning
+        self.store.update(self.item_id, start_pos=0.0)
+        await self._step(+1, auto=True)
+
+    async def _on_tick(self):
+        if self.loading is not None and now() > self.loading["deadline"]:
+            try:
+                await self.mpv.command("stop")       # must not start playing after we said it failed
+            except MpvError:
+                pass
+            await self._load_failed("LOAD_TIMEOUT", "加载超时：%s")
+        if self.store.stamp() != self._queue_stamp:
+            self._queue_changed()                    # another process changed the list
+        if self.m.get("path"):
+            self.pos = await self.mpv.get("time-pos")
+            self._push_playback()
+        else:
+            self.pos = None
+        await self.emit("tick.1s", {})
+
+    async def _check_deno(self, url):
+        host = host_of(url)
+        if self._deno_warned or not (host.endswith("youtube.com") or host == "youtu.be"):
+            return
+        found = shutil.which("deno")
+        if not found:
+            opts = await self.mpv.get("script-opts") or {}
+            ytdl = opts.get("ytdl_hook-ytdl_path", "") if isinstance(opts, dict) else ""
+            if ytdl:
+                d = os.path.dirname(ytdl)
+                found = any(os.path.isfile(os.path.join(d, n)) for n in ("deno.exe", "deno"))
+        if not found:
+            self._deno_warned = True
+            self.sys("看 YouTube 需要 deno：到 github.com/denoland/deno/releases 下载 deno.exe，"
+                     "放到 yt-dlp.exe 同一个文件夹（详见 README）", "error")
+
+    # ================================================================ playing
+    def trusted(self, uri):
+        if not self.cfg.bool("only_trusted_domains"):
+            return is_trusted(uri, [host_of(uri)])
+        # a short link that could not be followed may lead anywhere, no matter
+        # how well known the shortener is
+        listed = [] if is_short_link(uri) else self.cfg.list("trusted_domains", ",;")
+        return is_trusted(uri, listed, self.session_trusted)
+
+    async def play(self, item, origin, confirmed=None, keep=True):
+        """Load an item for this user only. `confirmed` is the site the user has
+        agreed to, see confirmed_host(). Returns a future that gives the
+        result ({"status": "loaded", ...} or a BridgeError) once mpv knows it.
+        Never await that future inside the queue."""
+        if item["kind"] == "url":
+            if is_short_link(item["uri"]):
+                full = await asyncio.get_running_loop().run_in_executor(None, expand_short_url, item["uri"])
+                item = dict(item, uri=normalize_url(full))
+            host = host_of(item["uri"])
+            if confirmed != host and not self.trusted(item["uri"]):
+                self.pending_trust = (item, keep)
+                raise BridgeError("UNTRUSTED_DOMAIN", "看不出短链接 %s 会跳到哪个网站，需要你确认后再播放" % host
+                                  if is_short_link(item["uri"]) else
+                                  "网站 %s 不在信任列表里，需要你确认后再播放" % host, host=host)
+        elif not os.path.isfile(item["local_path"]):
+            raise BridgeError("FILE_NOT_FOUND", "找不到文件：%s" % self.public_label(item),
+                              local="找不到文件：%s" % item["name"])
+        self.pending_trust = None
+        self.cancel_open("换成了别的视频")
+        target = target_of(item)
+        start = item.get("start_pos") or 0.0
+        await self.emit("media.opening", {"target": target, "origin": origin})
+        await self.hold_open("queue")
+        self.item_id = None
+        self.loading = {"target": target, "item": item, "origin": origin, "keep": keep, "entry": None,
+                        "future": asyncio.get_running_loop().create_future(), "deadline": now() + LOAD_TIMEOUT}
+        ld = self.loading
+        try:
+            # the start position goes with this one file, so it cannot end up on
+            # another one (needs mpv 0.38, like the input box)
+            extra = (-1, "start=%.3f" % start) if start > 0.5 else ()
+            res = await self.mpv.command("loadfile", target, "replace", *extra)
+            if isinstance(res, dict):
+                ld["entry"] = res.get("playlist_entry_id")
+            await self.mpv.set("pause", False)
+        except MpvError as e:
+            log.error("loadfile: %s", e)
+            await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % e.reason)
+        return ld["future"]
+
+    async def play_text(self, text, origin, **kw):
+        return await self.play(make_item({"input": text}), origin, **kw)
+
+    async def play_id(self, item_id, origin, payload=None):
+        item = self.store.get(item_id)
+        if item is None:
+            raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
+        return await self.play(item, origin, confirmed=confirmed_host(payload or {}, item.get("uri") or ""))
+
+    async def _step(self, step, auto=False, origin=IN_MPV):
+        data = self.store.load()
+        items = data["items"]
+        current = self.item_id or data["current_id"]
+        i = next((n for n, it in enumerate(items) if it["id"] == current), None)
+        if i is not None:
+            j = i + step
+        elif self.item_index is not None:
+            # the current one was removed: the next one has moved into its place
+            j = self.item_index if step > 0 else self.item_index - 1
+        else:
+            j = 0
+        if not 0 <= j < len(items):
+            if not auto:
+                raise BridgeError("BAD_REQUEST", "待播列表是空的" if not items
+                                  else "已经是最后一个了" if step > 0 else "已经是第一个了")
+            return None
+        return await self.play(items[j], origin)
+
+    # ================================================================== state
+    def playback_state(self):
+        def num(v):
+            return round(v, 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        path = self.m.get("path")
+        title = self.m.get("media-title")
+        if not path:
+            title = ""
+        elif self.store.privacy == "hash" and not is_url(path):
+            title = self.public_label({"kind": "file", "name": os.path.basename(path)})
+        elif not isinstance(title, str) or not title:
+            title = path if is_url(path) else os.path.basename(path)
+        return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
+                "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,
+                "buffering": bool(self.m.get("paused-for-cache")), "loading": self.loading is not None,
+                "item_id": self.item_id, "origin": self._last_origin, "ts": int(time.time())}
+
+    def public_queue(self):
+        return [queue_store.public_item(it, self.store.privacy) for it in self.store.load()["items"]]
+
+    def snapshot(self):
+        return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
+                "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
+                "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states()}
+
+    def _push_playback(self):
+        if self.control and self.control.listening("playback"):
+            self.emit_entry("playback.updated", self.playback_state())
+
+    def _push_snapshot(self):
+        if self.control and self.control.listening("plugins"):
+            self.emit_entry("state.snapshot", self.snapshot())
+
+    def _queue_changed(self):
+        self._queue_stamp = self.store.stamp()
+        data = self.store.load()
+        for i, it in enumerate(data["items"]):
+            if it["id"] == self.item_id:
+                self.item_index = i
+        self.emit_entry("queue.updated", dict(self.store.page(data=data), current_id=self.item_id))
+
+    # ======================================================= requests (entries)
+    async def command(self, kind, payload, origin):
+        """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
+        for it. Raises BridgeError."""
+        if kind == "hello":
+            return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
+                    "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
+        if kind == "plugin.list":
+            return {"plugins": self.plugin_states()}
+        if kind == "plugin.toggle":
+            pid = str(payload.get("plugin_id") or "")
+            await (self.enable_plugin if payload.get("enabled") else self.disable_plugin)(pid, remember=True)
+            return {"plugins": self.plugin_states()}
+        if kind == "plugin.call":
+            p = self.plugins.get(str(payload.get("plugin_id") or ""))
+            if p is None:
+                raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件，或者没有启用")
+            args = payload.get("args")
+            return await p.on_call(str(payload.get("action") or ""), args if isinstance(args, dict) else {}) or {}
+        if kind in ("queue.list", "queue.add", "queue.remove", "queue.move", "queue.clear"):
+            res = queue_store.handle(self.store, kind, payload)
+            if kind != "queue.list":
+                self._queue_changed()
+            if kind == "queue.add" and payload.get("select"):
+                await self.play_id(res["ids"][0], origin)
+            return res
+
+        # everything below changes what is playing: plugins may take it over
+        by = await self._intercept(kind, payload, origin)
+        if by:
+            return {"handled_by": by}
+        if kind == "open":
+            if payload.get("driver") == "browser":
+                raise BridgeError("PLAYER_UNAVAILABLE", "还不支持在浏览器里放")
+            item = make_item(payload)
+            return await self.play(item, origin, confirmed=confirmed_host(payload, item.get("uri") or ""),
+                                   keep=payload.get("add_to_queue") is not False)
+        if kind == "queue.select":
+            return await self.play_id(payload.get("id"), origin, payload)
+        if kind in ("queue.next", "queue.prev"):
+            return await self._step(+1 if kind == "queue.next" else -1, origin=origin)
+        if kind.startswith("control."):
+            return await self._control(kind[8:], payload)
+        raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
+
+    async def _control(self, what, payload):
+        # in a room these look like something the user did in mpv, which is
+        # exactly what they are: the sync plugin passes them on
+        if not self.m.get("path"):
+            raise BridgeError("PLAYER_UNAVAILABLE", "现在没有在放视频")
+        try:
+            if what in ("play", "pause"):
+                await self.mpv.command("set_property", "pause", what == "pause")
+            elif what == "toggle_pause":
+                await self.mpv.command("cycle", "pause")
+            elif what == "seek":
+                pos = payload.get("pos")
+                if payload.get("mode") == "relative":
+                    if isinstance(pos, bool) or not isinstance(pos, (int, float)) or abs(pos) > 1e7:
+                        raise BridgeError("BAD_REQUEST", "跳转的位置不对")
+                    pos = max(0.0, (await self.mpv.get("time-pos") or 0.0) + pos)
+                elif as_pos(pos) is None:
+                    raise BridgeError("BAD_REQUEST", "跳转的位置不对")
+                await self.mpv.command("seek", pos, "absolute")
+            elif what == "rate":
+                rate = as_pos(payload.get("rate"))
+                if rate is None or not 0.25 <= rate <= 4.0:
+                    raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
+                await self.mpv.command("set_property", "speed", rate)
+            elif what == "sub_visibility":
+                await self.mpv.command("set_property", "sub-visibility", bool(payload.get("visible")))
+            else:
+                raise BridgeError("BAD_REQUEST", "不认识的请求：control.%s" % what)
+        except MpvError as e:
+            log.info("control.%s: %s", what, e)
+            raise BridgeError("PLAYER_UNAVAILABLE", "mpv 没有照做（%s）" % e.reason)
+        return {}
+
+    # ========================================================= typed in mpv
+    async def _on_lua(self, p):
+        try:
+            if p.get("cmd") == "chat":
+                await self.typed(str(p.get("text", "")))
+            elif p.get("cmd") == "key":
+                await self._key(str(p.get("name", "")))
+        except BridgeError as e:
+            self.complain(e)
+
+    async def _key(self, name):
+        if await self._intercept("lua.key", {"name": name}, IN_MPV):
+            return
+        if name == "playlist":
+            self._show_queue()
+        elif name == "panel":
+            await self.enable_plugin("panel")
+        else:
+            self.sys("同步房间插件没有启用（输入 /plugin sync on 启用）", "error")
+
+    async def typed(self, text):
+        text = text.strip()
+        if not text:
+            return
+        if text.startswith("/") and not text.startswith("//"):
+            parts = text[1:].split(None, 1)
+            if parts:
+                cmd, arg = parts[0].lower(), (parts[1].strip() if len(parts) > 1 else "")
+                if not await self._intercept("lua.command", {"cmd": cmd, "arg": arg}, IN_MPV):
+                    await self._command(cmd, arg)
+            return
+        text = text[1:] if text.startswith("//") else text
+        if await self._intercept("lua.chat", {"text": text}, IN_MPV):
+            return
+        if is_url(text) or os.path.isfile(text.strip('"')):
+            await self.play_text(text, IN_MPV)
+        else:
+            self.sys("粘贴网址或文件路径就能播放。想聊天要先加入房间（Alt+j），/help 查看命令", "error")
+
+    async def _command(self, cmd, arg):
+        if cmd in ("help", "h", "?"):
+            lines = list(HELP)
+            for p in self.plugins.values():
+                lines += p.help
+            self.panel("yiqikan 命令", lines, 20)
+        elif cmd in ("open", "o", "addplay", "qas"):
+            if not arg:
+                raise BridgeError("BAD_REQUEST", "用法：/%s 网址或文件路径" % cmd)
+            await self.play_text(arg, IN_MPV)
+        elif cmd in ("pl", "ql", "playlist", "sel", "qs", "select", "del", "qd", "remove",
+                     "add", "a", "qa", "next", "n", "prev", "clear"):
+            await self._my(cmd, arg)
+        elif cmd == "my":
+            sub, _, rest = arg.partition(" ")
+            if sub.isdigit():
+                sub, rest = "sel", sub
+            await self._my(sub.lower() or "pl", rest.strip())
+        elif cmd in ("seek", "s"):
+            target = parse_time(arg, await self.mpv.get("time-pos"))
+            if target is None:
+                raise BridgeError("BAD_REQUEST", "用法：/seek 1:23:45、/seek 90 或 /seek +30")
+            await self.mpv.command("seek", target, "absolute")
+        elif cmd in ("pause", "p"):
+            await self.mpv.command("cycle", "pause")
+        elif cmd == "trust":
+            if self.pending_trust is None:
+                self.sys("现在没有等待允许的网站")
+                return
+            item, keep = self.pending_trust
+            host = host_of(item["uri"])
+            self.session_trusted.add(host)
+            self.sys("本次运行允许 %s" % host)
+            await self.play(item, IN_MPV, keep=keep)
+        elif cmd in ("plugin", "plugins"):
+            await self._cmd_plugin(arg.split())
+        elif cmd == "panel":
+            await self.enable_plugin("panel")
+        else:
+            raise BridgeError("BAD_REQUEST", "没有这个命令：/%s（/help 查看全部）" % cmd)
+
+    async def _my(self, cmd, arg):
+        """The personal list."""
+        if cmd in ("pl", "ql", "playlist"):
+            self._show_queue()
+        elif cmd in ("add", "a", "qa"):
+            if not arg:
+                raise BridgeError("BAD_REQUEST", "用法：/add 网址或文件路径")
+            item = make_item({"input": arg})
+            res = self.store.add([item])
+            self._queue_changed()
+            self.sys_about(item, "已加入待播列表（第 %d 个）：%%s" % res["total"])
+        elif cmd in ("sel", "qs", "select"):
+            await self.play(self.by_number(arg), IN_MPV)
+        elif cmd in ("del", "qd", "remove"):
+            item = self.by_number(arg)
+            self.store.remove(item["id"])
+            self._queue_changed()
+            self.sys_about(item, "已从待播列表删除：%s")
+        elif cmd in ("next", "n"):
+            await self._step(+1)
+        elif cmd == "prev":
+            await self._step(-1)
+        elif cmd == "clear":
+            self.store.clear()
+            self._queue_changed()
+            self.sys("待播列表已清空")
+        else:
+            raise BridgeError("BAD_REQUEST", "用法：/my、/my 序号、/my add 网址、/my del 序号、/my next、/my clear")
+
+    def by_number(self, arg):
+        items = self.store.load()["items"]
+        if not arg.isdigit() or not 1 <= int(arg) <= len(items):
+            raise BridgeError("BAD_REQUEST", "序号不对（/pl 查看列表）")
+        return items[int(arg) - 1]
+
+    def _show_queue(self):
+        data = self.store.load()
+        items, current = data["items"], self.item_id or data["current_id"]
+        if not items:
+            self.panel("我的待播列表", ["（空）  用 /add 网址或文件 添加，或者在浏览器里右键视频链接加入"])
+            return
+        idx = next((i for i, it in enumerate(items) if it["id"] == current), 0)
+        start = max(0, min(idx - 7, len(items) - 15))
+        lines = []
+        for i, it in enumerate(items[start:start + 15], start):
+            at = it.get("start_pos") or 0
+            lines.append("%s %d. %s%s" % ("▶" if it["id"] == self.item_id else "  ", i + 1, item_label(it)[:60],
+                                          "  （从 %s 开始）" % fmt_time(at) if at > 0.5 else ""))
+        if len(items) > 15:
+            lines.append("…共 %d 项" % len(items))
+        self.panel("我的待播列表", lines)
+
+    async def _cmd_plugin(self, args):
+        if len(args) == 2 and args[1].lower() in ("on", "off"):
+            on = args[1].lower() == "on"
+            await (self.enable_plugin if on else self.disable_plugin)(args[0].lower(), remember=True)
+            self.sys("插件 %s 已%s" % (args[0].lower(), "启用" if on else "关闭"))
+            return
+        lines = ["%s %s（%s）" % ("[开]" if p["enabled"] else "[关]", p["name"], p["plugin_id"])
+                 for p in self.plugin_states()]
+        self.panel("插件", lines + ["/plugin 名字 on 或 off 开关，会记住"])

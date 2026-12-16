@@ -1,0 +1,55 @@
+/* 桌面网络选项共用 theme.css 的颜色、字号和圆角。 */
+.yqk-network {
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+}
+.yqk-network legend {
+  font-size: var(--yqk-fs-sm);
+  color: var(--yqk-text-secondary);
+  padding: 0 0 7px;
+}
+.net-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.net-options label { position: relative; cursor: pointer; min-width: 0; }
+.net-options input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.net-options span {
+  display: block;
+  text-align: center;
+  font-size: var(--yqk-fs-sm);
+  padding: 7px 3px;
+  color: var(--yqk-text-secondary);
+  border-radius: var(--yqk-radius-sm);
+  background: var(--yqk-surface-input);
+  border: 1px solid var(--yqk-line);
+}
+.net-options input:checked + span {
+  background: var(--yqk-accent-soft);
+  color: var(--yqk-accent);
+  border-color: var(--yqk-accent-border);
+  font-weight: 600;
+}
+.net-options label:hover span { border-color: var(--yqk-accent-border); }
+.net-options input:focus-visible + span { outline: 2px solid var(--yqk-accent); }
+.net-fields .yqk-field { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
+.net-fields .yqk-input { color: var(--yqk-text); width: 100%; min-width: 0; }
+.net-fields select { text-overflow: ellipsis; cursor: pointer; }
+.net-fields .yqk-mono { font-size: var(--yqk-fs-sm); }
+.yqk-network .net-hint { margin-bottom: 0; }
+.yqk-invite-box .yqk-mono { overflow-wrap: anywhere; user-select: text; }
+#yqk-form-create .yqk-drawer-foot { flex-wrap: wrap; }
+
+.net-listening { margin-top: 12px; }
+.net-listening code { font-size: var(--yqk-fs-base); color: var(--yqk-accent); user-select: text; overflow-wrap: anywhere; }
+.net-listening small { user-select: text; }
+#yqk-form-mapping .yqk-field { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-sm); }
+#yqk-form-mapping .yqk-input { width: 100%; min-width: 0; font-size: var(--yqk-fs-sm); }

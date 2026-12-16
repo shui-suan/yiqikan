@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""The bridge's local control channel (BRIDGE_PROTOCOL.md, protocol 1).
+
+One JSON object per line over a named pipe (Windows) or a Unix socket. The
+first message has to be "hello" with the token from runtime.json.
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import logging
+import os
+import secrets
+import time
+
+from . import runtime
+from .common import MAX_LINE, BridgeError, clean_text, now
+
+log = logging.getLogger("yiqikan.control")
+
+PROTOCOL = 1
+TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event": "plugins",
+         "state.snapshot": "plugins", "ui.toast": "toast"}
+MAX_PENDING_BYTES = 1024 * 1024
+
+
+def frame(obj):
+    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def answer(rid, data=None, error=None):
+    return {"v": PROTOCOL, "kind": "res", "id": rid, "ok": error is None,
+            "data": data if error is None else None,
+            "error": error.as_dict() if isinstance(error, BridgeError) else error}
+
+
+def parse(line):
+    """Returns the request, or raises BridgeError."""
+    try:
+        msg = json.loads(line.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise BridgeError("BAD_REQUEST", "看不懂的消息")
+    if not isinstance(msg, dict):
+        raise BridgeError("BAD_REQUEST", "看不懂的消息")
+    return msg
+
+
+def check(msg):
+    if msg.get("v") != PROTOCOL:
+        raise BridgeError("UNSUPPORTED_VERSION", "协议版本不一致，请更新插件和浏览器扩展")
+    if not isinstance(msg.get("type"), str) or not isinstance(msg.get("payload", {}), dict):
+        raise BridgeError("BAD_REQUEST", "消息格式不对")
+
+
+class Session:
+    def __init__(self, writer):
+        self.writer = writer
+        self.known = False
+        self.topics = set()
+        self.seq = 0
+
+    def send(self, obj):
+        data = frame(obj)
+        if len(data) > MAX_LINE:
+            log.error("message too long: %s %s bytes", obj.get("type") or obj.get("id"), len(data))
+            if obj.get("kind") != "res":
+                return
+            data = frame(answer(obj.get("id"), error=BridgeError("INTERNAL_ERROR", "回复太长了")))
+        try:
+            if self.writer.transport.get_write_buffer_size() > MAX_PENDING_BYTES:
+                log.error("client does not read, dropped")
+                self.writer.transport.abort()
+                return
+            self.writer.write(data)
+        except (ConnectionError, OSError, RuntimeError):
+            pass
+
+    def event(self, kind, payload):
+        self.seq += 1
+        self.send({"v": PROTOCOL, "kind": "evt", "seq": self.seq, "type": kind, "payload": payload})
+
+
+class ControlServer:
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.sessions = []
+        self.server = None
+        self.token = secrets.token_hex(32)
+        self.endpoint = None
+
+    async def start(self):
+        name = "yiqikan-bridge-%d-%s" % (os.getpid(), self.bridge.instance_id)
+        if os.name == "nt":
+            self.endpoint = "\\\\.\\pipe\\" + name
+            loop = asyncio.get_running_loop()
+            self.server = (await loop.start_serving_pipe(
+                lambda: asyncio.StreamReaderProtocol(asyncio.StreamReader(limit=MAX_LINE), self._client),
+                self.endpoint))[0]
+        else:
+            os.makedirs(self.bridge.store.dir, exist_ok=True)
+            self.endpoint = os.path.join(self.bridge.store.dir, name + ".sock")
+            self.server = await asyncio.start_unix_server(self._client, path=self.endpoint, limit=MAX_LINE)
+            os.chmod(self.endpoint, 0o600)
+        runtime.register(self.bridge.store.dir, {
+            "v": PROTOCOL, "instance_id": self.bridge.instance_id, "pid": os.getpid(),
+            "mpv_pid": await self.bridge.mpv.get("pid"), "transport": "pipe" if os.name == "nt" else "unix",
+            "endpoint": self.endpoint, "token": self.token, "started_at": int(time.time())})
+        log.info("control channel at %s", self.endpoint)
+
+    async def stop(self):
+        try:
+            runtime.unregister(self.bridge.store.dir, self.bridge.instance_id)
+        except (BridgeError, OSError) as e:
+            log.info("unregister: %s", e)
+        if self.server is not None:
+            self.server.close()
+        for s in list(self.sessions):
+            s.writer.close()
+        if os.name != "nt" and self.endpoint and os.path.exists(self.endpoint):
+            os.unlink(self.endpoint)
+
+    def touch(self):
+        try:
+            runtime.prefer(self.bridge.store.dir, self.bridge.instance_id)
+        except (BridgeError, OSError) as e:
+            log.info("runtime: %s", e)
+
+    def listening(self, topic):
+        return any(topic in s.topics for s in self.sessions)
+
+    def broadcast(self, kind, payload):
+        topic = TOPIC.get(kind)
+        for s in self.sessions:
+            if topic in s.topics:
+                s.event(kind, payload)
+
+    async def _client(self, reader, writer):
+        s = Session(writer)
+        self.sessions.append(s)
+        try:
+            while True:
+                try:
+                    line = await reader.readline()
+                except ValueError:
+                    s.send(answer(None, error=BridgeError("BAD_REQUEST", "消息太长了（最多 64 KB）")))
+                    break
+                if not line:
+                    break
+                if not self._accept(s, line):
+                    break
+            await writer.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            if s in self.sessions:
+                self.sessions.remove(s)
+            writer.close()
+
+    def _accept(self, s, line):
+        """False closes the connection."""
+        rid = None
+        try:
+            msg = parse(line)
+            rid = msg.get("id")
+            if not s.known:
+                payload = msg.get("payload")
+                token = payload.get("token") if isinstance(payload, dict) else None
+                if msg.get("type") != "hello" or not isinstance(token, str) or \
+                        not hmac.compare_digest(token.encode("utf-8"), self.token.encode("utf-8")):
+                    s.send(answer(rid, error=BridgeError("UNAUTHORIZED", "没有通过验证")))
+                    return False
+                s.known = True
+            if msg.get("kind") != "req":
+                return True                      # nothing we know: ignored
+            check(msg)
+        except BridgeError as e:
+            s.send(answer(rid, error=e))
+            return s.known
+        payload = msg.get("payload") or {}
+        if msg["type"] == "ping":
+            s.send(answer(rid, {"c": payload.get("c"), "s": now()}))
+        elif msg["type"] == "subscribe":
+            topics = payload.get("topics")
+            s.topics = {t for t in topics if isinstance(t, str)} if isinstance(topics, list) else set()
+            s.send(answer(rid, {"topics": sorted(s.topics)}))
+        else:
+            self.bridge.post(self._run, s, msg, payload)
+        return True
+
+    async def _run(self, s, msg, payload):
+        origin = clean_text(msg.get("origin"), 40)
+        if not origin.startswith("entry:") or origin == "entry:mpv":
+            origin = "entry:unknown"
+        rid = msg.get("id")
+        try:
+            res = await self.bridge.command(msg["type"], payload, origin)
+        except BridgeError as e:
+            s.send(answer(rid, error=e))
+            return
+        except Exception:
+            log.exception("request %s", msg["type"])
+            s.send(answer(rid, error=BridgeError("INTERNAL_ERROR", "出错了（详情见 yiqikan.log）")))
+            return
+        if not asyncio.isfuture(res):
+            s.send(answer(rid, res if isinstance(res, dict) else {}))
+            return
+
+        def done(fut):
+            r = fut.result()
+            s.send(answer(rid, error=r) if isinstance(r, BridgeError) else answer(rid, r))
+        res.add_done_callback(done)

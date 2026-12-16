@@ -1,0 +1,271 @@
+"""在独立目录和独立 IPC 管道里验收真实 mpv 与桥。启动的实例无声、无窗口、不加载个人配置。"""
+import asyncio
+import json
+import os
+import shutil
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import unittest
+import wave
+
+from queue_adapter import SRC
+from yqk import runtime
+from yqk.bridge import Bridge
+from yqk.common import BridgeError
+from yqk.config import Config
+from yqk.server import Server
+
+
+def make_wave(path):
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(8000 * 2 * 30))
+    return str(path)
+
+
+async def until(condition, timeout=5):
+    async def loop():
+        while not condition():
+            await asyncio.sleep(0.02)
+    await asyncio.wait_for(loop(), timeout)
+
+
+class Player(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="yqk-accept-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.a = make_wave(self.root / "示例 A.wav")
+        self.b = make_wave(self.root / "示例 B.wav")
+        endpoint = (r"\\.\pipe\yqk-accept-" + secrets.token_hex(10)
+                    if os.name == "nt" else str(self.root / "mpv.sock"))
+        binary = os.environ.get("YQK_MPV") or shutil.which("mpv") or str(SRC / "packaging" / "deps" / "mpv.exe")
+        self.proc = subprocess.Popen([
+            binary, "--no-config", "--load-scripts=no", "--no-terminal",
+            "--idle=yes", "--vo=null", "--ao=null", "--force-window=no",
+            "--ytdl=no", "--input-ipc-server=" + endpoint,
+        ], stdin=subprocess.DEVNULL, cwd=str(self.root),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.addCleanup(self.stop_process)
+        config = Config({"name": "review", "plugins": "", "panel": "no",
+                         "auto_connect": "no", "danmaku": "no", "media_dirs": str(self.root)})
+        self.bridge = Bridge(endpoint, config, script_dir=str(self.root), data_dir=str(self.root), control=True)
+        self.task = asyncio.create_task(self.bridge.run())
+        self.addAsyncCleanup(self.shutdown)
+        await until(lambda: runtime.instances(str(self.root)) or self.task.done() or self.proc.poll() is not None)
+        if self.task.done():
+            self.task.result()
+        self.assertIsNone(self.proc.poll(), "隔离 mpv 启动失败")
+        self.assertFalse(self.bridge.plugins)
+        info = runtime.instances(str(self.root))[0]
+        if os.name == "nt":
+            loop = asyncio.get_running_loop()
+            self.reader = asyncio.StreamReader()
+            proto = asyncio.StreamReaderProtocol(self.reader)
+            transport, _ = await loop.create_pipe_connection(lambda: proto, info["endpoint"])
+            self.writer = asyncio.StreamWriter(transport, proto, self.reader, loop)
+        else:
+            self.reader, self.writer = await asyncio.open_unix_connection(info["endpoint"])
+        self.addAsyncCleanup(self.drop_client)
+        hello = await self.command("hello", token=info["token"], client="acceptance")
+        self.assertEqual(hello["mode"], "live")
+
+    async def drop_client(self):
+        self.writer.close()
+        await asyncio.wait_for(self.writer.wait_closed(), 2)
+
+    def stop_process(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            self.proc.wait(timeout=5)
+
+    async def shutdown(self):
+        self.bridge.mpv.send_nowait("quit")
+        try:
+            await asyncio.wait_for(self.task, 3)
+        except asyncio.TimeoutError:
+            self.stop_process()
+        finally:
+            self.bridge.mpv.close()
+
+    def send(self, kind, **payload):
+        rid = secrets.token_hex(6)
+        request = dict(v=1, kind="req", type=kind, id=rid, origin="entry:acceptance", payload=payload)
+        self.writer.write((json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"))
+        return rid
+
+    async def response(self):
+        line = await asyncio.wait_for(self.reader.readline(), 6)
+        self.assertLessEqual(len(line), 65536)
+        result = json.loads(line)
+        self.assertEqual(result["kind"], "res")
+        return result
+
+    async def command(self, kind, **payload):
+        rid = self.send(kind, **payload)
+        result = await self.response()
+        self.assertEqual(result["id"], rid)
+        if not result["ok"]:
+            err = result["error"]
+            raise BridgeError(err["code"], err["message"])
+        return result["data"]
+
+    async def test_solo(self):
+        loaded = await self.command("open", input=self.a, start_pos=3.5)
+        self.assertEqual(loaded["status"], "loaded")
+        self.assertEqual(await self.bridge.mpv.get("path"), self.a)
+        await until(lambda: self.bridge.pos is not None)
+        start = await self.bridge.mpv.get("time-pos")
+        self.assertAlmostEqual(start, 3.5, delta=1)
+        result = await self.command("queue.add", items=[{"input": self.b, "start_pos": 7}])
+        await asyncio.sleep(.25)
+        self.assertEqual(await self.bridge.mpv.get("path"), self.a)
+        self.assertGreater(await self.bridge.mpv.get("time-pos"), start)
+        self.assertEqual(self.bridge.item_id, loaded["item_id"])
+        self.assertEqual(result["total"], 2)
+        selected = await self.command("queue.select", id=result["ids"][0])
+        self.assertEqual(selected["status"], "loaded")
+        self.assertEqual(selected["item_id"], result["ids"][0])
+        self.assertEqual(await self.bridge.mpv.get("path"), self.b)
+        await self.command("control.pause")
+        self.assertTrue(await self.bridge.mpv.get("pause"))
+        await self.command("control.play")
+        self.assertFalse(await self.bridge.mpv.get("pause"))
+
+    async def test_path(self):
+        added = await self.command("queue.add", items=[{"input": self.a}])
+        row = self.bridge.store.get(added["ids"][0])
+        self.assertEqual(row["local_path"], self.a)
+        for result in (await self.command("hello"), await self.command("queue.list")):
+            encoded = json.dumps(result, ensure_ascii=False)
+            self.assertNotIn("local_path", encoded)
+            self.assertNotIn(self.root.name, encoded)
+
+    async def test_load_failed(self):
+        bad = self.root / "无法解码.wav"
+        bad.write_bytes(b"invalid")
+        with self.assertRaises(BridgeError) as exc:
+            await self.command("open", input=str(bad))
+        self.assertEqual(exc.exception.code, "LOAD_FAILED")
+        self.assertEqual((await self.command("queue.list"))["total"], 0)
+        self.assertEqual((await self.command("open", input=self.a))["status"], "loaded")
+
+    async def test_client_disconnect(self):
+        await self.command("open", input=self.a)
+        await until(lambda: self.bridge.pos is not None)
+        before = await self.bridge.mpv.get("time-pos")
+        await self.drop_client()
+        await asyncio.sleep(.25)
+        self.assertIsNone(self.proc.poll())
+        self.assertGreater(await self.bridge.mpv.get("time-pos"), before)
+
+    async def delayed_media(self):
+        # 仅在本机提供合成音频，主动控制何时返回首个文件，避免依赖外部网络。
+        started, release = asyncio.Event(), asyncio.Event()
+        body = Path(self.a).read_bytes()
+
+        async def serve(reader, writer):
+            try:
+                request = await reader.readuntil(b"\r\n\r\n")
+                if request.startswith(b"GET /a.wav "):
+                    started.set()
+                    await release.wait()
+                header = ("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\n"
+                          "Content-Length: %d\r\nConnection: close\r\n\r\n" % len(body))
+                writer.write(header.encode("ascii") + body)
+                await writer.drain()
+            except (OSError, asyncio.IncompleteReadError):
+                pass
+            finally:
+                writer.close()
+
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        self.addCleanup(release.set)
+        base = "http://127.0.0.1:%d/" % server.sockets[0].getsockname()[1]
+        rid = self.send("open", input=base + "a.wav", trust_once=True)
+        await asyncio.wait_for(started.wait(), 4)
+        return rid, release, base
+
+    async def test_queue_responsive_during_open(self):
+        rid, release, _ = await self.delayed_media()
+        queued = await self.command("queue.add", items=[{"input": self.b}])
+        self.assertEqual(queued["total"], 1)
+        release.set()
+        result = await self.response()
+        self.assertEqual(result["id"], rid)
+        self.assertEqual(result["data"]["status"], "loaded")
+
+    async def test_other_media_cannot_confirm_pending_open(self):
+        rid, release, base = await self.delayed_media()
+        try:
+            # 第一个视频尚未出数据，用户在 mpv 内打开另一个网址。
+            await self.bridge.mpv.command("loadfile", base + "b.wav", "replace")
+            result = await self.response()
+            self.assertEqual(result["id"], rid)
+            self.assertFalse(result["ok"], "其他视频的 file-loaded 被误认成第一个网址加载成功")
+            await until(lambda: self.bridge.m["path"] == base + "b.wav")
+        finally:
+            release.set()
+
+    async def test_unknown_domain(self):
+        await self.command("open", input=self.a)
+        with self.assertRaises(BridgeError) as exc:
+            await self.command("open", input="https://example.invalid/test")
+        self.assertEqual(exc.exception.code, "UNTRUSTED_DOMAIN")
+        self.assertEqual(await self.bridge.mpv.get("path"), self.a)
+
+    async def join_room(self):
+        server = Server()
+        await server.start(host="127.0.0.1", port=0)
+        self.addAsyncCleanup(server.stop)
+        await self.command("plugin.toggle", plugin_id="sync", enabled=True)
+        await self.command("plugin.call", plugin_id="sync", action="connect", args={
+            "room": "accept", "name": "review", "server": "127.0.0.1:%d" % server.port})
+        await until(lambda: self.bridge.plugins["sync"].get_ui_state()["connected"])
+        return server.rooms["accept"]
+
+    async def test_room_isolation(self):
+        await self.command("open", input=self.a)
+        added = await self.command("queue.add", items=[{"input": self.b}])
+        room = await self.join_room()
+        await self.command("queue.select", id=added["ids"][0])
+        await until(lambda: room.members["review"].report is not None)
+        self.assertEqual(room.items, [])
+        self.assertIsNone(room.members["review"].public()["file"])
+        before = await self.command("queue.list")
+        await self.command("plugin.call", plugin_id="sync", action="share_item",
+                           args={"id": added["ids"][0], "play": False})
+        await until(lambda: len(room.items) > 0)
+        self.assertEqual([i.get("name") for i in room.items], [Path(self.b).name])
+        self.assertNotIn(self.root.name, json.dumps(room.items))
+        await self.command("plugin.call", plugin_id="sync", action="disconnect")
+        self.assertEqual(await self.command("queue.list"), before)
+        await self.command("plugin.toggle", plugin_id="sync", enabled=False)
+        self.assertEqual(await self.command("queue.list"), before)
+        self.assertEqual((await self.command("open", input=self.a))["status"], "loaded")
+
+    async def test_direct_mpv_open_is_private(self):
+        await self.command("queue.add", items=[{"input": self.a}, {"input": self.b}])
+        room = await self.join_room()
+        # 直接向真实播放器发 loadfile，模拟拖放文件，不经过桥的 open。
+        await self.bridge.mpv.command("loadfile", self.b, "replace")
+        await until(lambda: self.bridge.m["path"] == self.b)
+        await until(lambda: room.members["review"].report is not None)
+        self.assertEqual(room.items, [], "未主动分享，房间却收到个人片单中的文件")
+        self.assertIsNone(room.members["review"].public()["file"])
+
+    async def test_queue_request_limit(self):
+        items = [{"input": "https://example.org/video/%d" % i} for i in range(51)]
+        with self.assertRaises(BridgeError) as exc:
+            await self.command("queue.add", items=items)
+        self.assertEqual(exc.exception.code, "BAD_REQUEST")
+        self.assertEqual((await self.command("queue.list"))["total"], 0)
+        self.assertEqual((await self.command("queue.add", items=items[:50]))["total"], 50)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

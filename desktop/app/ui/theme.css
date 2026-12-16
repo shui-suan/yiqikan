@@ -1,0 +1,101 @@
+/* ============================================================================
+ * 一起看（Yiqikan）桌面 UI 视觉令牌（theme.css）
+ * ----------------------------------------------------------------------------
+ * 所有颜色、字号、圆角、间距、尺寸与层级均集中于此。
+ * 以后换风格时，只需调整本文件即可完成整套换肤。
+ * ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---------- 1. 基础色板（当前为影院暗黑 + 暖橙强调基线） ---------- */
+  --yqk-bg: #101115;
+  --yqk-bg-stage: #080a0d;
+  --yqk-surface-bar: #15171b;
+  --yqk-surface-side: #191b20;
+  --yqk-surface-card: #1f2229;
+  --yqk-surface-card-hover: #262a33;
+  --yqk-surface-input: #14161b;
+  --yqk-surface-pill: #090b0e;
+  --yqk-surface-pill-active: #30333a;
+
+  /* ---------- 2. 文字层级 ---------- */
+  --yqk-text: #f4f5f7;
+  --yqk-text-secondary: #d1d4db;
+  --yqk-text-muted: #9ca2ad;
+  --yqk-text-quiet: #79808c;
+
+  /* ---------- 3. 边框与分割线 ---------- */
+  --yqk-line: rgba(193, 203, 224, 0.12);
+  --yqk-line-strong: rgba(255, 255, 255, 0.22);
+  --yqk-line-subtle: rgba(255, 255, 255, 0.07);
+
+  /* ---------- 4. 强调与语义色 ---------- */
+  --yqk-accent: #ff924e;
+  --yqk-accent-hover: #ffa46b;
+  --yqk-accent-ink: #201108;
+  --yqk-accent-soft: rgba(255, 146, 78, 0.14);
+  --yqk-accent-border: rgba(255, 146, 78, 0.38);
+
+  --yqk-ok: #72e0bb;
+  --yqk-ok-soft: rgba(114, 224, 187, 0.13);
+  --yqk-ok-border: rgba(114, 224, 187, 0.34);
+
+  --yqk-warn: #f6c667;
+  --yqk-warn-soft: rgba(246, 198, 103, 0.13);
+  --yqk-warn-border: rgba(246, 198, 103, 0.36);
+
+  --yqk-danger: #ff7b72;
+  --yqk-danger-soft: rgba(255, 123, 114, 0.14);
+  --yqk-danger-border: rgba(255, 123, 114, 0.38);
+
+  --yqk-private: #89c4ff;
+  --yqk-private-soft: rgba(137, 196, 255, 0.13);
+  --yqk-private-border: rgba(137, 196, 255, 0.34);
+
+  --yqk-rail-bg: rgba(255, 255, 255, 0.24);
+
+  /* ---------- 5. 字体与字号 ---------- */
+  --yqk-font-sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --yqk-font-num: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+  --yqk-font-mono: Consolas, "Cascadia Mono", monospace;
+
+  --yqk-fs-xs: 11px;
+  --yqk-fs-sm: 12.5px;
+  --yqk-fs-md: 14px;
+  --yqk-fs-base: 15px;
+  --yqk-fs-lg: 18px;
+  --yqk-fs-xl: 22px;
+  --yqk-fs-hero: clamp(26px, 2.6vw, 40px);
+
+  /* ---------- 6. 圆角 ---------- */
+  --yqk-radius-xs: 6px;
+  --yqk-radius-sm: 8px;
+  --yqk-radius-md: 10px;
+  --yqk-radius-lg: 14px;
+  --yqk-radius-xl: 18px;
+  --yqk-radius-pill: 999px;
+
+  /* ---------- 7. 间距 ---------- */
+  --yqk-space-1: 4px;
+  --yqk-space-2: 8px;
+  --yqk-space-3: 12px;
+  --yqk-space-4: 16px;
+  --yqk-space-5: 20px;
+  --yqk-space-6: 24px;
+  --yqk-pad-side: clamp(16px, 1.5vw, 24px);
+  --yqk-pad-deck: clamp(16px, 1.8vw, 28px);
+
+  /* ---------- 8. 布局尺寸 ---------- */
+  --yqk-topbar-h: 60px;
+  --yqk-aside-w: clamp(328px, 26vw, 412px);
+  --yqk-nav-h: 52px;
+  --yqk-btn-h: 36px;
+  --yqk-btn-h-sm: 30px;
+  --yqk-btn-h-lg: 42px;
+
+  /* ---------- 9. 阴影与动效 ---------- */
+  --yqk-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.32);
+  --yqk-shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.52);
+  --yqk-ease: 0.16s ease;
+}

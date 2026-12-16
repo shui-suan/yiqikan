@@ -1,0 +1,64 @@
+# -*- coding: utf-8 -*-
+"""Companion process started by main.lua. Not meant to be run by hand."""
+import argparse
+import asyncio
+import logging
+import logging.handlers
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+if sys.version_info < (3, 8):
+    if sys.stderr:
+        sys.stderr.write("yiqikan 需要 Python 3.8 或更新版本，当前是 %s\n" % sys.version.split()[0])
+    sys.exit(2)
+
+from yqk.config import Config  # noqa: E402
+from yqk.bridge import Bridge  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ipc", required=True)
+    ap.add_argument("--conf", default="")
+    ap.add_argument("--lua", default="yiqikan")
+    ap.add_argument("--script-dir", default=HERE)
+    ap.add_argument("--log", default="")
+    args = ap.parse_args()
+
+    log_path = args.log or os.path.join(args.script_dir, "yiqikan.log")
+    handler = logging.handlers.RotatingFileHandler(log_path, maxBytes=1_000_000, backupCount=1,
+                                                   encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+
+    from yqk import winapi
+    winapi.set_dpi_aware()
+
+    cfg = Config.load(args.conf)
+    logging.getLogger("yiqikan").info("companion start, python %s, ipc %s, conf %s",
+                                      sys.version.split()[0], args.ipc, args.conf)
+
+    async def amain():
+        # built inside the running loop (Python 3.8/3.9 bind asyncio objects
+        # to the loop that exists when they are created)
+        await Bridge(args.ipc, cfg, lua_name=args.lua, script_dir=args.script_dir, control=True).run()
+
+    try:
+        asyncio.run(amain())
+    except ConnectionError as e:
+        logging.getLogger("yiqikan").error("%s", e)
+        if sys.stderr:
+            sys.stderr.write("%s\n" % e)
+        sys.exit(1)
+    except Exception:
+        logging.getLogger("yiqikan").exception("companion crashed")
+        raise
+
+
+if __name__ == "__main__":
+    main()

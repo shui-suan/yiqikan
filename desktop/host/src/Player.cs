@@ -1,0 +1,315 @@
+// 启动 mpv，并连上它：一条管道管窗口相关的按键（Player），一条管道连本机桥（Bridge）。
+// 播放和片单只走本机桥；mpv 自己的管道只给窗口用，网页碰不到。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Yiqikan
+{
+    /// <summary>一行一个 JSON 的命名管道。所有回调都在界面线程上。</summary>
+    class LinePipe
+    {
+        NamedPipeClientStream pipe;
+        readonly SemaphoreSlim writing = new SemaphoreSlim(1);
+        public Action<string> Line;
+        public Action Closed;
+
+        public async Task<bool> Connect(string path, int timeoutMs, Func<bool> stop)
+        {
+            string name = path.Substring(path.LastIndexOf('\\') + 1);
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < timeoutMs && !stop())
+            {
+                var p = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+                try
+                {
+                    // Connect 没有异步版本；管道还不存在时会一直占着 CPU 重试，所以每次只试一下
+                    await Task.Run(delegate { p.Connect(0); });
+                    pipe = p;
+                    Read();
+                    return true;
+                }
+                catch (TimeoutException) { p.Dispose(); }
+                catch (IOException) { p.Dispose(); }
+                await Task.Delay(50);
+            }
+            return false;
+        }
+
+        async void Read()
+        {
+            var mine = pipe;
+            try
+            {
+                var r = new StreamReader(mine, new UTF8Encoding(false), false, 65536);
+                string line;
+                while ((line = await r.ReadLineAsync()) != null)
+                {
+                    try { if (Line != null) Line(line); }
+                    catch (Exception e) { Log.Write("pipe line: " + e); }
+                }
+            }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+            if (Closed != null) Closed();
+        }
+
+        public async Task<bool> Write(object msg)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(Json.Text(msg) + "\n");
+            await writing.WaitAsync();
+            try
+            {
+                await pipe.WriteAsync(data, 0, data.Length);
+                return true;
+            }
+            catch (Exception e)
+            {
+                if (!(e is IOException || e is ObjectDisposedException || e is InvalidOperationException)) throw;
+                return false;
+            }
+            finally { writing.Release(); }
+        }
+
+        public void Close() { if (pipe != null) pipe.Dispose(); }
+    }
+
+    class Player
+    {
+        readonly Settings settings;
+        readonly IntPtr parent;
+        Process process;
+        LinePipe ipc;
+        bool stopping;
+        readonly Queue<DateTime> crashes = new Queue<DateTime>();
+
+        public Action<string> Message;              // 在画面上按了键：fullscreen、escape、chat、click、close
+        public Action<int> Started;                 // mpv 的进程号
+        public Action<bool> Exited;                 // true = 会自己再开一个
+
+        public Player(Settings s, IntPtr video) { settings = s; parent = video; }
+
+        public async Task Start()
+        {
+            string name = "yiqikan-desktop-" + Process.GetCurrentProcess().Id + "-" + Guid.NewGuid().ToString("N").Substring(0, 12);
+            string path = "\\\\.\\pipe\\" + name;
+            var args = new List<string> {
+                "--wid=" + parent.ToInt64(), "--input-ipc-server=" + path,
+                "--idle=yes", "--force-window=yes", "--keep-open=yes", "--ontop=no", "--fullscreen=no",
+                "--osc=no", "--window-dragging=no", "--save-position-on-quit=no",
+                "--script-opts-append=yiqikan-desktop=yes" };
+            if (settings.MpvConfig != null) args.Insert(0, "--config-dir=" + settings.MpvConfig);
+            var info = new ProcessStartInfo(settings.Mpv, string.Join(" ", args.ConvertAll<string>(Quote)))
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(settings.Mpv)
+            };
+            info.EnvironmentVariables["YQK_RUNTIME_DIR"] = settings.Data;       // 片单和桥的登记放在这里
+            var p = process = Process.Start(info);
+            Log.Write("mpv started, pid " + p.Id);
+            p.EnableRaisingEvents = true;
+            var ui = SynchronizationContext.Current;
+            p.Exited += delegate { ui.Post(delegate { OnExit(p); }, null); };
+
+            var link = ipc = new LinePipe();
+            link.Line = OnLine;
+            if (!await link.Connect(path, 15000, delegate { return p.HasExited; }))
+            {
+                if (!p.HasExited) Log.Write("mpv pipe did not open");
+                return;
+            }
+            // 用户自己绑定的级别，比脚本里的默认按键优先
+            foreach (var b in new[] {
+                new[] { "f", "fullscreen" }, new[] { "MBTN_LEFT_DBL", "fullscreen" }, new[] { "ESC", "escape" },
+                new[] { "ENTER", "chat" }, new[] { "KP_ENTER", "chat" }, new[] { "MBTN_LEFT", "click" },
+                new[] { "CLOSE_WIN", "close" }, new[] { "ALT+F4", "close" } })
+                await Command("keybind", b[0], "script-message yqk-desktop " + b[1]);
+            foreach (string key in new[] { "q", "Q", "Ctrl+c", "Ctrl+w", "POWER" })
+                await Command("keybind", key, "ignore");
+            if (Started != null) Started(p.Id);
+        }
+
+        static string Quote(string s) { return s.IndexOf(' ') < 0 ? s : "\"" + s + "\""; }
+
+        public async Task Command(params object[] words)
+        {
+            if (ipc != null) await ipc.Write(Json.Obj("command", words));
+        }
+
+        void OnLine(string line)
+        {
+            var d = Json.Dict(Json.Parse(line));
+            if (Json.Str(d, "event") != "client-message") return;
+            var args = Json.Get(d, "args") as object[];
+            if (args != null && args.Length == 2 && (args[0] as string) == "yqk-desktop" && Message != null)
+                Message(args[1] as string);
+        }
+
+        async void OnExit(Process p)
+        {
+            if (stopping || p != process) return;
+            Log.Write("mpv exited by itself, code " + p.ExitCode);
+            while (crashes.Count > 0 && DateTime.Now - crashes.Peek() > TimeSpan.FromMinutes(2)) crashes.Dequeue();
+            crashes.Enqueue(DateTime.Now);
+            bool again = crashes.Count <= 3;
+            if (Exited != null) Exited(again);
+            if (!again) return;
+            await Task.Delay(400);
+            if (!stopping)
+                try { await Start(); }
+                catch (Exception e) { Log.Write("mpv restart: " + e); }
+        }
+
+        public async Task Stop()
+        {
+            stopping = true;
+            var p = process;
+            if (p == null || p.HasExited) return;
+            await Command("quit");
+            for (int i = 0; i < 40 && !p.HasExited; i++) await Task.Delay(50);
+            if (!p.HasExited)
+            {
+                Log.Write("mpv did not quit, ending it");
+                try { p.Kill(); } catch (Exception e) { Log.Write("kill: " + e.Message); }
+            }
+        }
+    }
+
+    /// <summary>连本机桥（BRIDGE_PROTOCOL.md）。令牌只留在这里，不给网页。</summary>
+    class Bridge
+    {
+        const int MaxFrame = 64 * 1024;
+        readonly string dataDir;
+        LinePipe link;
+        string token;
+        int seq, run;
+        readonly Dictionary<string, TaskCompletionSource<object>> waiting = new Dictionary<string, TaskCompletionSource<object>>();
+
+        public Action<string, object> Event;
+        public Action<bool> Changed;
+        public bool Ready { get { return link != null; } }
+
+        public Bridge(string dir) { dataDir = dir; }
+
+        /// <summary>等这个 mpv 的伴随程序登记好，然后连上去。</summary>
+        public async Task Connect(int mpvPid)
+        {
+            int mine = ++run;
+            var clock = Stopwatch.StartNew();
+            while (mine == run && clock.ElapsedMilliseconds < 30000)
+            {
+                var found = Find(mpvPid);
+                if (found != null)
+                {
+                    var p = new LinePipe();
+                    if (await p.Connect(Json.Str(found, "endpoint"), 2000, delegate { return mine != run; }))
+                    {
+                        if (mine != run) { p.Close(); return; }
+                        p.Line = OnLine;
+                        p.Closed = delegate { if (link == p) Lost(); };
+                        link = p;
+                        token = Json.Str(found, "token");
+                        try
+                        {
+                            await Request("hello", new Dictionary<string, object>());
+                            await Request("subscribe", Json.Obj("topics", new[] { "playback", "queue", "plugins", "toast" }));
+                        }
+                        catch (Exception e)
+                        {
+                            if (!(e is AppError || e is BridgeFailure)) throw;
+                            Log.Write("bridge hello: " + e.Message);
+                            p.Close();
+                            return;
+                        }
+                        Log.Write("bridge connected");
+                        if (Changed != null) Changed(true);
+                        return;
+                    }
+                }
+                await Task.Delay(120);
+            }
+            if (mine == run) Log.Write("bridge did not come up");
+        }
+
+        Dictionary<string, object> Find(int pid)
+        {
+            try
+            {
+                string text;
+                using (var f = new FileStream(Path.Combine(dataDir, "runtime.json"), FileMode.Open, FileAccess.Read,
+                                              FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(f, Encoding.UTF8)) text = r.ReadToEnd();
+                foreach (object o in (Json.Get(Json.Dict(Json.Parse(text)), "instances") as object[]) ?? new object[0])
+                {
+                    var d = Json.Dict(o);
+                    if ((int)Json.Num(d, "mpv_pid", -1) == pid && Json.Str(d, "endpoint") != null && Json.Str(d, "token") != null) return d;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+            return null;
+        }
+
+        void Lost()
+        {
+            link = null;
+            foreach (var t in new List<TaskCompletionSource<object>>(waiting.Values))
+                t.TrySetException(new AppError("PLAYER_UNAVAILABLE", "播放器断开了"));
+            waiting.Clear();
+            if (Changed != null) Changed(false);
+        }
+
+        public void Drop()
+        {
+            run++;
+            if (link != null) { link.Close(); if (link != null) Lost(); }
+        }
+
+        public async Task<object> Request(string type, Dictionary<string, object> payload)
+        {
+            var p = link;
+            if (p == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+            if (type == "hello") payload = new Dictionary<string, object>(payload) { { "token", token } };
+            string id = "d" + (++seq);
+            var msg = Json.Obj("v", 1, "kind", "req", "id", id, "type", type, "origin", "entry:desktop", "payload", payload);
+            if (Encoding.UTF8.GetByteCount(Json.Text(msg)) > MaxFrame - 2) throw new AppError("MESSAGE_TOO_LARGE", "内容太长了");
+            var done = waiting[id] = new TaskCompletionSource<object>();
+            if (!await p.Write(msg))
+            {
+                waiting.Remove(id);
+                throw new AppError("PLAYER_UNAVAILABLE", "播放器断开了");
+            }
+            return await done.Task;
+        }
+
+        void OnLine(string line)
+        {
+            var d = Json.Dict(Json.Parse(line));
+            string kind = Json.Str(d, "kind");
+            if (kind == "evt")
+            {
+                if (Event != null) Event(Json.Str(d, "type"), Json.Get(d, "payload"));
+                return;
+            }
+            string id = Json.Str(d, "id");
+            TaskCompletionSource<object> done;
+            if (kind != "res" || id == null || !waiting.TryGetValue(id, out done)) return;
+            waiting.Remove(id);
+            if (Json.Bool(d, "ok")) done.TrySetResult(Json.Get(d, "data"));
+            else done.TrySetException(new BridgeFailure(Json.Dict(Json.Get(d, "error"))));
+        }
+    }
+
+    /// <summary>桥返回的错误，原样交给网页。</summary>
+    class BridgeFailure : Exception
+    {
+        public readonly Dictionary<string, object> Error;
+        public BridgeFailure(Dictionary<string, object> e) : base(Json.Str(e, "message") ?? "出错了") { Error = e; }
+    }
+}

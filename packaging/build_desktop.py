@@ -1,0 +1,180 @@
+"""Build Test06 from a merged checkout or source archive. Never contacts GitHub."""
+from __future__ import annotations
+
+import argparse
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+DESKTOP = ROOT / "desktop"
+APP = "Yiqikan-Win64-UI-Test06"
+SERVER = "Yiqikan-Server-Test04"
+PAGES = ("index.html", "client.js", "network.js", "network.css",
+         "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/ui.js")
+NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",
+           "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
+
+
+def digest(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def copy(src, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dest)
+
+
+def edit(file, old, new):
+    text = file.read_text(encoding="utf-8")
+    if text.count(old) != 1:
+        raise ValueError(f"{file.name} 的便携版适配位置已变动，请检查")
+    file.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+
+def input_files(deps):
+    files = {}
+    for row in (HERE / "runtime.sha256").read_text(encoding="ascii").splitlines():
+        expected, name = row.split()
+        src = deps / name
+        if not src.is_file():
+            raise ValueError(f"缺少 {name}，详见 packaging/BUILD.md")
+        if digest(src) != expected:
+            raise ValueError(f"{name} SHA-256 不符，请检查依赖版本")
+        files[name] = src
+    return files
+
+
+def make_server(tmp, scripts):
+    pyz = tmp / "yiqikan-room.pyz"
+    with ZipFile(pyz, "w", ZIP_DEFLATED) as z:
+        z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
+        for name in ("__init__.py", "common.py", "room_transport.py", "server.py"):
+            z.write(scripts / "yqk" / name, "yqk/" + name)
+    subprocess.run([sys.executable, "-I", "-B", str(pyz), "--help"], check=True, stdout=subprocess.DEVNULL)
+    with ZipFile(tmp / (SERVER + ".zip"), "w", ZIP_DEFLATED) as z:
+        z.write(pyz, pyz.name)
+        z.write(HERE / "secure-server-guide.txt", "部署说明.txt")
+        if (ROOT / "LICENSE").is_file():
+            z.write(ROOT / "LICENSE", "LICENSE")
+
+
+def make_desktop(tmp, scripts, deps):
+    inputs = input_files(deps)
+    folder = tmp / APP
+    app = folder / "app"
+    conf = app / "portable_config"
+    dest = conf / "scripts/yiqikan"
+    # Only these sources and the verified SDK enter the staged compiler directory.
+    host = tmp / "host"
+    for name in ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs",
+                 "src/Player.cs", "src/Program.cs"):
+        copy(DESKTOP / "host" / name, host / name)
+    for name, path in inputs.items():
+        if name.endswith(".dll"):
+            copy(path, host / "lib" / name)
+        elif name.endswith(".exe"):
+            copy(path, app / name)
+    subprocess.run([sys.executable, "-I", "-B", str(host / "build.py"), str(folder)], check=True)
+    with ZipFile(inputs["python.zip"]) as z:
+        z.extractall(app / "python")
+    for name in PAGES:
+        copy(DESKTOP / "app" / name, folder / "interface" / name)
+    for name in (HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines():
+        rel = Path(name)
+        if rel.drive or rel.root or ".." in rel.parts or rel.suffix not in {".py", ".lua", ".css", ".html", ".js"}:
+            raise ValueError(f"无效源码路径 {name}")
+        copy(scripts / rel, dest / rel)
+    edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
+         "if IS_WINDOWS then return { utils.join_path(mp.get_script_directory(), '../../../python/pythonw.exe') } end")
+    edit(dest / "yiqikan_companion.py", "    cfg = Config.load(args.conf)",
+         '    cfg = Config.load(args.conf)\n'
+         '    media = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "media"))\n'
+         '    cfg.set("media_dirs", media + ";" + cfg.str("media_dirs"))')
+    for source in dest.rglob("*.py"):
+        ast.parse(source.read_text(encoding="utf-8"), str(source), feature_version=(3, 8))
+    (conf / "script-opts").mkdir()
+    (conf / "mpv.conf").write_text("keep-open=yes\nsave-position-on-quit=no\nytdl=yes\n"
+        "script-opts=ytdl_hook-ytdl_path=./yt-dlp.exe\n", encoding="utf-8")
+    (conf / "script-opts/yiqikan.conf").write_text(
+        "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
+        "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
+    settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
+                "data": "data", "title": "一起看 · UI Test06"}
+    (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    for name in NOTICES:
+        copy(HERE / "notices" / name, folder / "licenses" / name)
+    copy(HERE / "THIRD_PARTY.md", folder / "licenses/THIRD_PARTY.md")
+    copy(HERE / "runtime.sha256", folder / "licenses/runtime.sha256")
+    if (ROOT / "LICENSE").is_file():
+        copy(ROOT / "LICENSE", folder / "LICENSE")
+    (folder / "先读我.txt").write_text((HERE / "desktop-network-guide.txt").read_text(encoding="utf-8"),
+                                  encoding="utf-8-sig", newline="\r\n")
+    # Only synthetic frames. No personal media or configuration is read.
+    clip = folder / "media/SyncCheck.mkv"
+    clip.parent.mkdir()
+    subprocess.run([str(app / "mpv.exe"), "--no-config", "--load-scripts=no", "--no-audio",
+                    "--frames=900", "--ovc=libx264", "--ovcopts=preset=ultrafast,crf=27", "--of=matroska",
+                    "--o=" + str(clip), "av://lavfi:testsrc=size=640x360:rate=15:duration=60"],
+                   cwd=tmp, check=True, timeout=60, stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    if not clip.is_file() or clip.stat().st_size < 50000:
+        raise ValueError("测试片生成失败")
+    with ZipFile(tmp / (APP + ".zip"), "w", ZIP_DEFLATED, compresslevel=5) as z:
+        for file in sorted(folder.rglob("*")):
+            if not file.is_file():
+                continue
+            rel = file.relative_to(folder)
+            if (set(rel.parts) & {".git", "data", "webview", "__pycache__", "tests", "yiqikan-browser"}
+                    or file.suffix.lower() in {".log", ".pyc", ".key", ".bak"}
+                    or file.name in {"profile.json", "queue.json", "runtime.json", "mock-client.js", "preview.html"}):
+                raise ValueError(f"意外的生成文件 {rel}")
+            z.write(file, Path(APP) / rel)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scripts", type=Path, default=ROOT / "scripts/yiqikan")
+    parser.add_argument("--deps", type=Path, default=HERE / "deps")
+    parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument("--server-only", action="store_true")
+    args = parser.parse_args()
+    if sys.version_info < (3, 13):
+        parser.error("构建需要 Python 3.13 或更新版本")
+    if not args.server_only and os.name != "nt":
+        parser.error("桌面包需要 Windows，可用 --server-only 单独构建服务端")
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if not (ROOT / "LICENSE").is_file():
+        print("提示：未找到项目 LICENSE，包中只包含相应的第三方许可。")
+    with tempfile.TemporaryDirectory(prefix="yiqikan-build-", dir=out) as work:
+        tmp = Path(work)
+        try:
+            make_server(tmp, args.scripts.resolve())
+            if not args.server_only:
+                make_desktop(tmp, args.scripts.resolve(), args.deps.resolve())
+            for name in ([SERVER] if args.server_only else [SERVER, APP]):
+                archive = tmp / (name + ".zip")
+                with ZipFile(archive) as z:
+                    if z.testzip() is not None:
+                        raise ValueError(f"{name} ZIP 校验失败")
+                sha = digest(archive)
+                sums = tmp / (archive.name + ".sha256")
+                sums.write_text(sha + "  " + archive.name + "\n", encoding="ascii")
+                os.replace(archive, out / archive.name)
+                os.replace(sums, out / sums.name)
+                print(out / archive.name, sha)
+        except (ValueError, OSError) as err:
+            parser.error(str(err))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,186 @@
+// 独立预览的浏览器回归测试。不启动桌面宿主，不加载网络资源。
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const assert = require("node:assert/strict");
+const { test, before, after } = require("node:test");
+const { chromium } = require(require.resolve("playwright-core", {
+  paths: [__dirname, path.join(process.env.TEMP || ".", "yiqikan-ui-gpt-playwright")],
+}));
+const url = name => pathToFileURL(path.resolve(__dirname, "../desktop/app", name)).href;
+let browser;
+before(async () => {
+  browser = await chromium.launch({ channel: "msedge", headless: true,
+    args: ["--disable-background-networking", "--disable-extensions", "--no-first-run"] });
+});
+after(async () => { await browser?.close(); });
+
+function check(name, body, file = "ui/preview.html") {
+  test(name, async t => {
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+    p.setDefaultTimeout(3000);
+    const errors = [];
+    t.after(async () => { await p.close(); assert.deepEqual(errors, []); });
+    p.on("pageerror", err => errors.push(err.message));
+    await p.route(/^https?:/, route => { errors.push("不应访问网络"); return route.abort(); });
+    await p.goto(url(file));
+    const act = key => p.locator('[data-act="' + key + '"]:visible').first().click();
+    const preset = key => p.click('[data-preset="' + key + '"]');
+    if (file.startsWith("ui/")) await p.waitForSelector("#yqk-chat-input");
+    await body(p, act, preset);
+  });
+}
+
+check("正式入口在普通浏览器中提示使用桌面程序，不载入演示数据", async p => {
+  await p.getByText(/Yiqikan\.exe/).waitFor();
+  assert.equal(await p.evaluate(() => Boolean(window.YqkMockClient || document.querySelector(".yqk-shell"))), false);
+}, "index.html");
+
+for (const [preset, marker] of [
+  ["empty", "#yqk-landing"], ["solo", "#yqk-side [data-act=pick-personal]"],
+  ["room", "#yqk-room-members"], ["private", "#yqk-stage-banner.private"],
+  ["untrusted", "#yqk-drawer [data-act=trust-confirm]"],
+  ["missing", "[data-act=room-rescan]"], ["disconnected", "[data-act=reconnect]"],
+]) {
+  check("预览场景 " + preset, async (p, act, choose) => {
+    const slot = await p.waitForSelector("#video-slot");
+    await choose(preset);
+    await p.waitForSelector(marker);
+    assert(await slot.evaluate(el => el === document.getElementById("video-slot")));
+    assert.equal(await slot.isVisible(), preset !== "empty");
+    if (preset === "untrusted") {
+      await act("trust-confirm");
+      await p.waitForSelector("#yqk-drawer[hidden]", { state: "attached" });
+      assert.match(await p.innerText(".yqk-movie-title"), /indie\.example\.org/);
+    }
+  });
+}
+
+check("聊天空格、发消息、私人选片、取消分享、回房、退房保留片单", async (p, act) => {
+  const input = p.locator("#yqk-chat-input");
+  await input.fill("测试");
+  await input.press("Space");
+  await p.keyboard.insertText("消息");
+  assert.equal(await input.inputValue(), "测试 消息");
+  assert.match(await p.innerText("#video-slot"), /播放中/);
+  await input.press("Enter");
+  await p.locator("#yqk-messages").getByText("测试 消息").waitFor();
+  await p.click("[data-act=side-tab][data-tab=list]");
+  await act("list-personal");
+  const items = p.locator("#yqk-side [data-act=pick-personal]");
+  const count = await items.count();
+  assert.ok(count > 1);
+  await items.nth(1).click();
+  await p.waitForSelector("#yqk-stage-banner.private");
+  await act("drawer-share-current");
+  await act("share-cancel");
+  await act("room-back");
+  await act("drawer-leave");
+  await act("confirm-leave");
+  await items.first().waitFor();
+  assert.equal(await items.count(), count);
+});
+
+check("首页建房时，播放进度刷新后保留输入值和焦点", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector("#yqk-side [data-act=pick-personal]");
+  await act("go-home");
+  await act("drawer-create");
+  const nick = p.locator("#yqk-landing #yqk-create-nick");
+  await nick.fill("昵称修改中");
+  const time = p.locator(".yqk-hero-sub");
+  const before = await time.innerText();
+  await p.waitForFunction(old => document.querySelector(".yqk-hero-sub").innerText !== old, before);
+  assert.equal(await nick.inputValue(), "昵称修改中");
+  assert(await nick.evaluate(el => el === document.activeElement));
+});
+
+check("切换预览场景后不会留下上一条域名授权按钮", async (p, act, choose) => {
+  await choose("untrusted");
+  await p.waitForSelector("[data-act=trust-confirm]");
+  await choose("missing");
+  await p.waitForSelector("[data-act=room-rescan]");
+  assert.equal(await p.locator("[data-act=trust-confirm]:visible").count(), 0);
+});
+
+for (const [preset, scope] of [["empty", "#yqk-landing"], ["solo", "#yqk-drawer"]]) {
+  check("建房切换网卡、端口映射和独立服务器 " + preset, async (p, act, choose) => {
+    await p.setViewportSize({width: 840, height: 565});
+    await choose(preset);
+    await act("drawer-create");
+    const form = p.locator(scope + " #yqk-form-create");
+    const select = kind => form.locator("[name=network][value=" + kind + "] + span").click();
+    const config = () => form.evaluate(el => window.YqkNetwork.read(el));
+    await form.locator("#yqk-create-nick").fill("阿明");
+    assert.deepEqual(await config(), {mode: "lan", address: ""});
+    await select("vpn");
+    await p.waitForFunction(sel => document.querySelector(sel+" [name=address]")?.value === "100.80.0.8", scope);
+    assert.deepEqual(await config(), {mode: "vpn", address:"100.80.0.8"});
+    await select("map");
+    await form.locator("[name=external]").fill("watch.example.com:18000");
+    assert.deepEqual(await config(), {mode: "map", address: "127.0.0.1", local_port: "8999", external:"watch.example.com:18000"});
+    await form.locator("[name=local_port]").fill("65536");
+    assert.equal(await form.evaluate(el => el.checkValidity()), false);
+    await select("server");
+    assert.equal(await form.locator("[name=code]").getAttribute("type"), "password");
+    await form.locator("[name=external]").fill("watch.example.com:9001");
+    await form.locator("[name=code]").fill("only-a-mock");
+    assert.deepEqual(await config(), {mode: "server", code: "only-a-mock", external:"watch.example.com:9001"});
+    await select("lan");
+    assert.equal(await form.locator("#yqk-create-nick").inputValue(), "阿明");
+    assert.deepEqual(await config(), {mode:"lan", address:""});
+    await form.locator("[type=submit]").click();
+    await p.locator(".yqk-invite-box:visible").waitFor();
+  });
+}
+
+check("先监听再填外部地址，允许稍后填写、修改和取消", async (p, act, choose) => {
+  await choose("empty");
+  await act("drawer-create");
+  const create = p.locator("#yqk-landing #yqk-form-create");
+  await create.locator("#yqk-create-nick").fill("小夏");
+  await create.locator("[name=network][value=map] + span").click();
+  assert.equal(await create.locator("[name=external]").evaluate(e => e.required), false);
+  await create.getByText("先启动本地监听").click();
+  await p.waitForSelector("#yqk-form-mapping");
+  assert.equal(await p.innerText(".net-listening code"), "127.0.0.1:8999");
+  assert.equal(await p.locator("[data-act=copy-invite]:visible").count(), 0);
+  await act("drawer-close");
+  await act("drawer-invite");
+  const form = p.locator("#yqk-form-mapping");
+  const address = form.locator("[name=external]");
+  await address.fill("invalid");
+  await form.locator("[type=submit]").click();
+  assert.equal(await address.inputValue(), "invalid");
+  await address.fill("example.org:34567");
+  await form.locator("[type=submit]").click();
+  assert.match(await p.innerText(".yqk-invite-box span"), /example.org:34567/);
+  await act("edit-external");
+  assert.equal(await address.inputValue(), "example.org:34567");
+  await address.fill("test.example:9001");
+  await form.getByText("取消").click();
+  assert.match(await p.innerText(".yqk-invite-box span"), /example.org:34567/);
+});
+
+check("长按拖动进度条期间，播放推送保留原来的滑块", async p => {
+  const slider = await p.waitForSelector("#yqk-seek");
+  const rect = await slider.boundingBox();
+  await p.mouse.move(rect.x + rect.width * 0.42, rect.y + 2);
+  await p.mouse.down();
+  try {
+    await p.waitForTimeout(1200);
+    assert(await slider.evaluate(el => el === document.getElementById("yqk-seek")), "拖动中的滑块被重新创建");
+  } finally { await p.mouse.up(); }
+});
+
+check("765×540 窗口下所有播控按钮都位于可见舞台内", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector("#yqk-side [data-act=pick-personal]");
+  await p.click("#btn-hide-ribbon");
+  await p.setViewportSize({ width: 749, height: 501 }); // 扣除 Windows 标题栏和窗口边框
+  const clipped = await p.evaluate(() => {
+    const stage = document.querySelector("#yqk-stage").getBoundingClientRect();
+    const bar = document.querySelector(".yqk-transport").getBoundingClientRect();
+    return Math.max(0, bar.bottom - stage.bottom);
+  });
+  assert.equal(clipped, 0);
+});

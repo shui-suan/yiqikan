@@ -1,0 +1,19 @@
+# 一起看 Test06 第三方组件清单
+
+本清单按 Windows x64 桌面构建的实际输入整理。六个外部输入的 SHA-256 记录在 [runtime.sha256](runtime.sha256)。构建完成后，Python 已解压，输入压缩包的校验值不适用于单个 Python 文件。独立房间服务端只含 Python 项目源码，不附解释器。
+
+| 组件 | 本次版本和用途 | 分发材料 |
+|---|---|---|
+| [mpv](https://github.com/mpv-player/mpv/tree/d5bc61596) | v0.41.0-171-gd5bc61596，播放与生成无声测试片 | mpv-Copyright.txt、GPLv2.txt、LGPLv2.1.txt。具体许可取决于构建选项，见 [mpv 版权说明](https://github.com/mpv-player/mpv/blob/master/Copyright)。 |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg/tree/2e7945354)、[libplacebo](https://code.videolan.org/renderer/libplacebo) | mpv 自报 FFmpeg N-122688-g2e7945354、libplacebo v7.360.0（v7.351.0-152-g3df2fe0-dirty）。此 mpv 支持 libx264 编码。 | 这些标识用于定位构建来源，未列出 mpv 的全部编译依赖。 |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.21) | 2026.10.21，Windows x64 独立程序，解析网站视频 | yt-dlp-COPYING.txt、yt-dlp-notices.txt、GPLv3.txt。项目源码使用 Unlicense，[上游发布说明](https://github.com/yt-dlp/yt-dlp#licensing)列出的 PyInstaller 合并程序使用 GPLv3+。 |
+| [CPython Windows 嵌入版](https://www.python.org/ftp/python/3.15.1/python-3.15.1-embed-amd64.zip) | 3.15.1，运行本机桥和插件 | 许可及附带组件说明见 app/python/LICENSE.txt，另见 [Python 许可](https://docs.python.org/3/license.html)。 |
+| [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) | SDK 1.0.4402.50，Core、WinForms 和 x64 Loader 三个 DLL | WebView2-LICENSE.txt、WebView2-NOTICE.txt。电脑需另有 [WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。 |
+
+源码目录中的许可材料位于 `packaging/notices/`，便携包中位于 `licenses/`。测试片由 FFmpeg 的 testsrc 生成。SDK、工具及其依赖的许可各自保留，项目自有代码的许可另见仓库根目录。
+
+## 维护者发布检查
+
+本表记录了已核对的版本和文本。公开分发二进制前，应核对所用构建的全部依赖、补丁、编译脚本和对应源码提供方式。特别是 libplacebo 的版本包含 dirty 标记，当前信息不足以确定其修改内容。应向实际构建来源取得记录，或选用能够提供完整材料的构建。不要将单个上游提交链接视为整个二进制的对应源码。
+
+分发时请按实际版本复核 [GPLv2 第 3 条](https://choosealicense.com/licenses/gpl-2.0/) 和 [GPLv3 第 6 条](https://choosealicense.com/licenses/gpl-3.0/) 等适用条款。上面的项目链接用于查找来源，不代表已完成对全部分发条件的核验。

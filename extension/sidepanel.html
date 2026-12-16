@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>yiqikan 桥</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="status-wrap">
+      <span id="status-dot" class="dot idle" aria-hidden="true"></span>
+      <div class="status-text">
+        <div class="brand">yiqikan 桥</div>
+        <div id="status-msg" class="sub">正在检查本机桥…</div>
+      </div>
+    </div>
+    <button id="btn-reconnect" class="small quiet" type="button" title="重新连接本机桥">重连</button>
+  </header>
+
+  <main class="content">
+    <!-- 陌生域名首次播放确认条（仅在桥返回 UNTRUSTED_DOMAIN 时出现） -->
+    <section class="card trust-card" id="trust-card" hidden>
+      <div class="section-head">
+        <span class="label warn-label">陌生域名需确认</span>
+      </div>
+      <div id="trust-desc" class="trust-desc"></div>
+      <div class="row-actions">
+        <button id="btn-trust-allow" class="primary small grow" type="button">本次允许播放</button>
+        <button id="btn-trust-cancel" class="small" type="button">取消</button>
+      </div>
+    </section>
+
+    <!-- 当前浏览器标签页快捷过桥 -->
+    <section class="card">
+      <div class="section-head">
+        <span class="label">当前网页</span>
+      </div>
+      <div id="tab-title" class="tab-title">未检测到可过桥网页</div>
+      <div class="row-actions">
+        <button id="btn-tab-open" class="primary grow" type="button">▶ 在 mpv 播放</button>
+        <button id="btn-tab-queue" type="button">＋ 稍后看</button>
+      </div>
+    </section>
+
+    <!-- 正在播放（STATE） -->
+    <section class="card" id="now-card">
+      <div class="section-head">
+        <span class="label">正在播放</span>
+        <span id="driver-badge" class="badge">mpv</span>
+      </div>
+      <div id="play-title" class="play-title">暂无正在播放的内容</div>
+      <div class="seek-row">
+        <input id="seek-bar" class="beam" type="range" min="0" max="100" step="1" value="0" disabled />
+      </div>
+      <div class="play-bar">
+        <button id="btn-toggle-pause" class="small primary" type="button" disabled>播放</button>
+        <span id="play-time" class="tc time-text">--:-- / --:--</span>
+      </div>
+    </section>
+
+    <!-- 个人待播队列（QUEUE，独立于房间） -->
+    <section class="card queue-card">
+      <div class="section-head">
+        <span class="label">个人待播队列 <span id="queue-count" class="tc">(0)</span></span>
+        <button id="btn-queue-clear" class="small quiet danger" type="button" hidden>清空</button>
+      </div>
+      <div id="offline-banner" class="banner" hidden>
+        未检测到本机桥：以下条目暂存于浏览器，装桥后自动同步到本机单一队列。
+      </div>
+      <form id="manual-form" class="manual-row">
+        <input id="manual-url" type="url" placeholder="粘贴视频网址，回车加入稍后看…" autocomplete="off" />
+        <button id="btn-manual-add" class="small" type="submit">入队</button>
+        <button id="btn-manual-play" class="small primary" type="button">即播</button>
+      </form>
+      <ul id="queue-list" class="queue-list"></ul>
+      <button id="btn-queue-more" class="small quiet wide" type="button" hidden>加载更多</button>
+      <div id="queue-empty" class="empty">队列为空：在视频网站右键封面选「静默加入稍后看」即可收集。</div>
+    </section>
+
+    <!-- 插件区（仅桥返回已注册插件时显示） -->
+    <section class="card" id="plugins-card" hidden>
+      <div class="section-head">
+        <span class="label">功能插件</span>
+      </div>
+      <ul id="plugin-list" class="plugin-list"></ul>
+    </section>
+  </main>
+
+  <footer id="toast" class="toast" hidden></footer>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

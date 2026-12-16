@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8Mo64vExitspaxig8ZXF6GVU/L9dgVoXmF3LXJ3z6SIxxRUgqr3fumE2S4rcHzrBnjvKFFce93Z5wZ4IYBvpTHP4XFV9s3CNiJQ1naMezp8QBVV4WHcGRDgr04DSNoDuH6+gkQPzvmMV94fWwLBy8IwqJn+RNMfnIPQq9YeQMEwuk04hTclIMoTqed68rCRBVU+zXUPd14MFLysJgrpGNDKmb1BKzqXWUBuYULKqk6V4c0IwHSY9byrqhwmqQdfxkM93gqePcHPOEZIxLgluvf+oq8G/P2PlZmLSky1U5ZjpKBx6lo2aEMhbJ06Z3IOmQTj3vBJytnTDhFGCDgj2IQIDAQAB",
+  "name": "yiqikan 桥",
+  "version": "0.1.0",
+  "description": "在日常浏览器中随手收片并桥接到 mpv 播放（不篡改原网页，不拦截左键/中键）",
+  "permissions": [
+    "contextMenus",
+    "sidePanel",
+    "storage",
+    "nativeMessaging",
+    "activeTab",
+    "tabs",
+    "scripting"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "yiqikan 桥（打开侧边栏）"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "commands": {
+    "open-current-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "从当前秒用桥（mpv）播放当前标签页"
+    },
+    "queue-current-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+Q"
+      },
+      "description": "将当前标签页静默加入个人稍后看队列"
+    }
+  }
+}

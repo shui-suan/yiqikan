@@ -1,0 +1,15 @@
+# 测试
+
+不需要安装，开发时用。除了注明的，Windows 和 Linux 都能跑。
+
+| 命令 | 内容 |
+|---|---|
+| `python tests/test_bridge.py` | 桥：单机播放、待播列表、房间里的隐私、插件出错隔离、本机控制口（假 mpv） |
+| `python tests/test_integration.py` | 同步：真服务器 + 真伴随程序 + 假 mpv |
+| `YQK_LATENCY=0.12 python tests/test_integration.py` | 同上，每个方向加 120 ms 延迟和抖动 |
+| `python tests/test_native_host.py [mpv.exe]` | 浏览器转发器；第二部分启动真 mpv（无窗口、无声音，用临时文件夹） |
+| `python tests/test_browser.py 扩展文件夹 [浏览器.exe]` | 只在 Windows：真 Edge（无界面）+ 扩展 + 真 mpv。会临时登记本机组件，测完删掉；已经登记过就不运行。`YQK_ONLINE=1` 时再放一个真实 B站 视频。正式版 Chrome 不允许用命令行装扩展，跑不了 |
+| `python tests/test_panel.py [浏览器.exe]` | 旧版面板（无界面浏览器），生成 panel_*.png 截图 |
+| `python tests/test_panel_reuse.py [浏览器.exe]` | 旧版面板复用已运行的浏览器，只在 Linux 上跑过 |
+| `python tests/test_danmaku.py`、`test_dock.py`、`test_dock_loop.py` | 弹幕处理、面板贴靠 |
+| `texlua tests/test_lua.lua` | 在假环境里跑 main.lua。没有 Lua 时：`mpv --no-config --idle=yes --vo=null --ao=null --script=tests/run_lua_in_mpv.lua` |

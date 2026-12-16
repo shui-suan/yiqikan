@@ -1,0 +1,1138 @@
+# -*- coding: utf-8 -*-
+"""Plugin "sync": watch together in a room (protocol in PROTOCOL.md).
+
+The room has its own list. The personal list of the bridge is never touched
+and never sent: something gets into the room only when the user shares it
+(/share) or adds it to the room (/add while in a room). A file opened directly
+in mpv stays private too, unless the user has set share_opened_files = yes.
+
+While the user watches something of his own in a room (`private`), nothing
+about it is reported to the others.
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import os
+import secrets
+import socket
+
+from ..common import DEFAULT_PORT, BridgeError, fmt_time, item_key, item_label, now
+from ..config import parse_hostport
+from ..media import (FileFinder, expand_short_url, host_of, is_short_link, is_url, normalize_url, privacy_name,
+                     same_target)
+from ..mpvipc import MpvError
+from ..netclient import NetClient
+from ..plugin import BridgePlugin
+from ..queue_store import public_item
+from .room_api import RoomApi
+
+log = logging.getLogger("yiqikan.sync")
+
+SLOWDOWN_RATE = 0.95          # same as Syncplay
+SLOWDOWN_RESET = 0.1
+FASTFORWARD_EXTRA = 0.25
+ALONE = "这个只有你自己在看，没有分享到房间。/share 分享给大家，/back 回到房间的视频"
+
+
+def local_addresses():
+    found = []
+    for fam, probe in ((socket.AF_INET, "8.8.8.8"), (socket.AF_INET6, "2001:4860:4860::8888")):
+        try:
+            s = socket.socket(fam, socket.SOCK_DGRAM)
+            try:
+                s.connect((probe, 53))   # UDP connect sends nothing
+                found.append(s.getsockname()[0])
+            finally:
+                s.close()
+        except OSError:
+            pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    out, seen = [], set()
+    for a in found:
+        a = str(a).split("%")[0]
+        if a in seen:
+            continue
+        seen.add(a)
+        try:
+            ip = ipaddress.ip_address(a)
+        except ValueError:
+            continue
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+            continue
+        out.append(ip)
+    return out
+
+
+class SyncPlugin(RoomApi, BridgePlugin):
+    plugin_id = "sync"
+    name = "同步房间"
+    version = "1.0.0"
+    help = (
+        "—— 房间 ——",
+        "/connect [地址:端口]   连接服务器（不写地址就用配置里的）；/disconnect 断开",
+        "/room 房间名           换房间",
+        "/ready                切换准备状态（Alt+r）；/users 成员状态（Alt+u）",
+        "/share [序号]          把正在放的（或待播列表里第几个）分享到房间",
+        "/back                 自己看完了，回到房间正在放的视频",
+        "在房间里，直接输入文字 = 聊天（//开头发送以 / 开头的聊天）",
+        "在房间里，/add /sel /del /next /prev /clear /pl 操作的是房间的片单",
+        "/rescan               重新扫描媒体文件夹",
+        "/noslow               切换“别人不要为我放慢”",
+        "/name 新名字           改名（会重新连接）",
+        "/server start [端口] [密码]  在本机开服务器；/server stop 关闭；/server 查看地址",
+    )
+
+    # ========================================================== plugin interface
+    async def on_enable(self, ctx):
+        self.ctx = ctx
+        bridge = self.bridge = ctx.bridge
+        cfg = self.cfg = bridge.cfg
+        self.mpv = bridge.mpv
+        self.m = bridge.m               # mpv properties, kept up to date by the bridge
+        self.lua, self.sys, self.panel = bridge.lua, bridge.sys, bridge.panel
+        self.sid = secrets.token_hex(8)
+        self.net = None
+        self.net_task = None
+        self.server_label = ""
+        self.my_name = cfg.str("name") or os.environ.get("USERNAME") or os.environ.get("USER") or "me"
+        self.room_name = cfg.str("room") or "default"
+        self.joined = False
+        self.entered = False            # got into this room at least once
+        self.private = False            # watching something of his own
+        self._was_connected = False
+        self.last_error = ""
+        self.members = {}
+        self.items = []
+        self.current = None
+        self.rs = {"paused": True, "pos": 0.0, "at_local": now(), "rev": 0, "by": None, "ref": None}
+        self.lags = {}
+        self.ready = False
+        self.loaded_item = None
+        self.synced = False
+        self.loading = None
+        self.after_load = False
+        self.own_seek = None
+        self.user_seeking = None
+        self.pending_ctl = None
+        self.expect_pause = None
+        self.expect_speed = None
+        speed = self.m.get("speed")
+        self.user_speed = speed if isinstance(speed, (int, float)) else 1.0
+        self.slowing = False
+        self.pending_untrusted = None
+        self.missing = None
+        self.finder = FileFinder(cfg.list("media_dirs", ";|"), cfg.str("filename_privacy"))
+        self.local_server = None
+        self.local_server_password = ""
+        self.privacy = cfg.str("filename_privacy")
+        self._issued = []
+        self._conn_args = (None, None)
+        self._api_init()
+        if cfg.bool("server_autostart"):
+            ctx.post(self._server_start)
+        if cfg.bool("auto_connect"):
+            ctx.post(self._connect)
+
+    async def on_disable(self):
+        self._entered_room(BridgeError("CANCELLED", "同步插件已关闭"))
+        await self._leave_room()
+
+    async def on_event(self, event, data):
+        if event == "mpv.event":
+            await self._on_mpv(data)
+        elif event == "media.loaded":
+            await self._on_file_loaded(data["path"], data["origin"])
+            self._changed()
+        elif event == "media.opening":
+            await self._on_private_open()
+        elif event == "tick.1s":
+            await self._on_tick()
+
+    async def on_intercept_command(self, kind, payload, origin):
+        if kind == "lua.command":
+            return await self._command(payload["cmd"], payload["arg"])
+        if kind == "lua.chat":
+            if not self.entered:
+                return False
+            self._send({"t": "chat", "text": payload["text"]})
+            return True
+        if kind == "lua.key":
+            return await self._key(payload["name"])
+        return False
+
+    def owns_playback(self):
+        # also while reconnecting: the room decides what comes next
+        return self.net is not None and not self.private
+
+    def notify(self, text):
+        if self.cfg.bool("show_notifications"):
+            self.sys(text)
+        else:
+            log.info("[notice] %s", text)
+
+    def set_identity(self, room, name):
+        room, name = str(room or "").strip(), str(name or "").strip()
+        if room:
+            self.room_name = room[:64]
+        if name:
+            self.my_name = name[:32]
+
+    # ============================================================ state utils
+    def _in_room(self):
+        return self.net is not None and self.net.connected and self.joined
+
+    def _on_current(self):
+        return (self._in_room() and not self.private and self.current is not None
+                and self.loaded_item == self.current and self.loading is None)
+
+    def _current_item(self):
+        return next((it for it in self.items if it.get("id") == self.current), None)
+
+    def _index_of(self, item_id):
+        for i, it in enumerate(self.items):
+            if it.get("id") == item_id:
+                return i
+        return -1
+
+    def _expected(self):
+        rs = self.rs
+        if rs["paused"]:
+            return rs["pos"]
+        return rs["pos"] + max(0.0, now() - rs["at_local"])
+
+    def _take_state(self, st):
+        try:
+            self.rs = {"paused": bool(st.get("paused")), "pos": float(st.get("pos") or 0.0),
+                       "at_local": self.net.to_local(st.get("at")) if self.net else now(),
+                       "rev": int(st.get("rev") or 0), "by": st.get("by"), "ref": st.get("ref")}
+        except (TypeError, ValueError):
+            pass
+
+    def _share_name(self, path):
+        if is_url(path):
+            return normalize_url(path)
+        return privacy_name(os.path.basename(path), self.privacy)
+
+    def _key_for_path(self, path):
+        if not path:
+            return None
+        if is_url(path):
+            return ("url", normalize_url(path))
+        return ("file", privacy_name(os.path.basename(path), self.privacy).lower())
+
+    def _item_for_path(self, path):
+        key = self._key_for_path(path)
+        return next((it for it in self.items if item_key(it) == key), None)
+
+    # ========================================================= mpv commands
+    async def _set_pause(self, value):
+        value = bool(value)
+        if bool(self.m.get("pause")) == value:
+            return
+        self.expect_pause = (value, now() + 3.0)
+        self.m["pause"] = value
+        await self.mpv.set("pause", value)
+
+    async def _set_slow(self, on):
+        if on == self.slowing:
+            return
+        self.slowing = on
+        target = self.user_speed * (SLOWDOWN_RATE if on else 1.0)
+        self.expect_speed = target
+        await self.mpv.set("speed", target)
+
+    async def _seek(self, target):
+        target = max(0.0, target)
+        self.own_seek = (target, now() + 6.0)
+        try:
+            await self.mpv.command("seek", round(target, 3), "absolute")
+        except MpvError:
+            self.own_seek = None
+
+    def _set_ready(self, value):
+        if value == self.ready:
+            return
+        self.ready = value
+        if self._in_room():
+            self.net.send({"t": "ready", "ready": value})
+
+    def _send_ctl(self, op, pos):
+        """Send a play-state change; until the server confirms it with a newer
+        revision, older sync messages are ignored so they cannot undo it."""
+        self.pending_ctl = (self.rs["rev"], now() + 3.0)
+        self.net.send({"t": "ctl", "op": op, "pos": pos})
+
+    def _send(self, msg):
+        if self._in_room():
+            return self.net.send(msg)
+        self.sys("还没加入房间：按 Alt+j 或输入 /connect", "error")
+        return False
+
+    # ============================================================ mpv events
+    async def _on_mpv(self, e):
+        name = e.get("event")
+        if name == "property-change":
+            await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
+        elif name == "seek":
+            # a seek we did not ask for has started: hold drift correction until
+            # it finishes, otherwise a sync message could undo the user's seek
+            if self.own_seek is None or now() > self.own_seek[1]:
+                self.user_seeking = now()
+        elif name == "playback-restart":
+            await self._on_restart()
+        elif name == "end-file":
+            await self._on_end_file(e)
+
+    async def _on_prop(self, name, value, old):
+        if name == "pause":
+            exp, self.expect_pause = self.expect_pause, None
+            if exp and exp[0] == bool(value) and now() < exp[1]:
+                return
+            if old is None or bool(old) == bool(value):
+                return
+            await self._user_pause(bool(value))
+        elif name == "speed":
+            exp, self.expect_speed = self.expect_speed, None
+            if not isinstance(value, (int, float)):
+                return
+            if exp is not None and abs(exp - value) < 1e-6:
+                return
+            self.user_speed = value / (SLOWDOWN_RATE if self.slowing else 1.0)
+        elif name == "eof-reached":
+            if value:
+                await self._on_eof()
+        elif name == "media-title":
+            self._maybe_title()
+
+    async def _on_private_open(self):
+        """The bridge opens something this user asked for. It is his own business
+        until he shares it."""
+        if self.loading is not None:
+            self.loading = None
+            await self.mpv.set("start", "none")     # was meant for the room's video
+        self.after_load = False
+        self.loaded_item = None
+        self.synced = False
+        self.private = True
+        self._follow_selection = False
+        self.pending_untrusted = None
+        self.user_seeking = self.pending_ctl = None
+        await self._set_slow(False)
+        self._changed()
+
+    async def _on_file_loaded(self, path, origin):
+        if origin is not None:
+            it = self._current_item()
+            if not self._desktop and it is not None and self._in_room() and self._key_for_path(path) == item_key(it):
+                # the very video the room is watching: that is joining in
+                self.private = False
+                self.loaded_item = it["id"]
+                self.after_load = True
+            elif self._in_room():
+                self.sys(ALONE)
+            return
+        ld = self.loading
+        if ld is not None and self.bridge.is_load(ld, path):
+            self.loading = None
+            await self.mpv.set("start", "none")
+            self.loaded_item = ld["id"] if ld["id"] == self.current else None
+            self.synced = False
+            self.after_load = True
+            self._maybe_title()
+            return
+        if self._was_issued(path):
+            # a file we asked for earlier finished loading after the room had
+            # already moved on: not a user action
+            if ld is None:
+                await self._ensure_loaded()
+            return
+        if ld is not None:
+            self.loading = None
+            await self.mpv.set("start", "none")
+        await self._user_load(path)
+
+    def _was_issued(self, path):
+        t = now()
+        self._issued = [(p, ts) for p, ts in self._issued if t - ts < 20]
+        return any(same_target(path, p) for p, _ in self._issued)
+
+    async def _on_end_file(self, e):
+        if e.get("reason") == "error" and self.loading is not None and self.bridge.is_end_of(self.loading, e):
+            await self._room_load_failed(e.get("file_error") or "未知错误")
+
+    async def _room_load_failed(self, reason):
+        failed, self.loading = self.loading, None
+        await self.mpv.set("start", "none")
+        if failed and failed["id"] == self.current and not self.private:
+            self._failed = {"id": self.current}
+            self._changed()
+            self.sys("房间影片加载失败（%s）" % reason, "error")
+
+    async def _on_restart(self):
+        self.user_seeking = None
+        pos = await self.mpv.get("time-pos")
+        if self.after_load:
+            self.after_load = False
+            await self._apply("load")
+            return
+        own, self.own_seek = self.own_seek, None
+        if own and now() < own[1] and (pos is None or abs(pos - own[0]) < 2.5):
+            return
+        if not self._on_current() or not self.synced or pos is None:
+            return
+        if abs(pos - self._expected()) < 0.5:
+            return
+        self._send_ctl("seek", max(0.0, pos))
+
+    async def _on_eof(self):
+        if not self._on_current() or self.rs["paused"]:
+            return
+        if self.cfg.bool("loop_single"):
+            self._send_ctl("seek", 0.0)
+            return
+        idx = self._index_of(self.current)
+        loop = self.cfg.bool("loop_playlist")
+        if idx < len(self.items) - 1 or loop:
+            self.net.send({"t": "pl_next", "from": self.current, "loop": loop})
+
+    def _maybe_title(self):
+        it = self._current_item()
+        title = self.m.get("media-title")
+        if (not it or it.get("title") or it.get("kind") != "url" or self.loaded_item != it.get("id")
+                or not isinstance(title, str) or not title or title == it.get("uri")):
+            return
+        if self._in_room():
+            self.net.send({"t": "pl_title", "id": it["id"], "title": title[:200]})
+
+    # ------------------------------------------------------ user actions
+    async def _user_pause(self, paused):
+        if not self._on_current():
+            return
+        pos = await self.mpv.get("time-pos")
+        pos = max(0.0, pos or 0.0)
+        if paused:
+            dur = self.m.get("duration")
+            if self.m.get("eof-reached") or (isinstance(dur, (int, float)) and pos >= dur - 0.6):
+                return      # keep-open pauses at the end of a file; not a user pause
+            self._set_ready(False)
+            self._send_ctl("pause", pos)
+            return
+        was_ready = self.ready
+        self._set_ready(True)
+        if not self.rs["paused"]:
+            await self._apply("resume")
+            return
+        action = self.cfg.str("unpause_action").lower()
+        # people still loading the current item count as not ready; people who
+        # do not have the file at all do not block (same as Syncplay)
+        waiting = [n for n, mm in self.members.items()
+                   if n != self.my_name and not mm.get("ready")
+                   and self.current in (mm.get("item"), mm.get("loading"))]
+        if action == "always":
+            ok = True
+        elif action == "if_already_ready":
+            ok = was_ready
+        else:   # if_others_ready (Syncplay default): already ready, or everyone else is
+            ok = was_ready or not waiting
+        if ok:
+            self._send_ctl("play", pos)
+            return
+        await self._set_pause(True)
+        if waiting and action != "if_already_ready":
+            self.sys("你已准备好，还在等：%s。再按一次播放就直接开始" % "、".join(waiting))
+        else:
+            self.sys("你已准备好。再按一次播放就开始")
+
+    async def _user_load(self, path):
+        self.synced = False
+        self.loaded_item = None
+        if not path:
+            return
+        if not self._in_room():
+            self.private = True         # also when it happens while reconnecting
+            return
+        self.private = False
+        if not is_url(path):
+            self.finder.note_path(path)
+        item = self._item_for_path(path)
+        share = self.cfg.bool("share_opened_files")
+        if item is not None and (share or item["id"] == self.current):
+            self.loaded_item = item["id"]
+            if item["id"] != self.current:
+                self.net.send({"t": "pl_select", "id": item["id"]})
+            else:
+                self.after_load = True
+            return
+        if not share:
+            self.private = True
+            self.sys(ALONE)
+            return
+        # only this one: whatever else waits in mpv's own playlist stays private
+        item = await self._make_item(path, with_duration=True)
+        if item is not None:
+            self.net.send({"t": "pl_add", "items": [item], "select": True})
+
+    async def _make_item(self, text, with_duration=False):
+        text = text.strip().strip('"')
+        if not text:
+            return None
+        if is_url(text):
+            if is_short_link(text):
+                text = await asyncio.get_running_loop().run_in_executor(None, expand_short_url, text)
+            return {"kind": "url", "uri": normalize_url(text)}
+        name = os.path.basename(text.rstrip("\\/"))
+        if not name:
+            return None
+        it = {"kind": "file", "name": privacy_name(name, self.privacy)}
+        if os.path.isfile(text):
+            try:
+                it["size"] = os.path.getsize(text)
+            except OSError:
+                pass
+            self.finder.note_path(text)
+        if with_duration and isinstance(self.m.get("duration"), (int, float)):
+            it["dur"] = round(self.m["duration"], 3)
+        return it
+
+    async def _share(self, item_id=None, play=True, queue_only=False):
+        """Put one personal entry, or what is playing right now, into the room."""
+        if not self._in_room():
+            raise BridgeError("REJECTED_BY_PLUGIN", "还没加入房间：按 Alt+j 或输入 /connect")
+        if item_id is not None:
+            it = self.bridge.store.get(item_id)
+            if it is None:
+                raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
+            item = await self._make_item(it["uri"] if it["kind"] == "url" else it["local_path"])
+            title = public_item(it, self.privacy).get("title")
+            if title:
+                item["title"] = title
+        elif self.m.get("path"):
+            item = await self._make_item(self.m["path"], with_duration=True)
+        else:
+            raise BridgeError("BAD_REQUEST", "现在没有在放视频")
+        self._tell({"t": "pl_add", "items": [item], "select": play, "queue_only": queue_only})
+        if play:
+            self._follow_selection = item_key(item)
+        self.sys("已分享到房间：%s" % item_label(item))
+        return item_label(item)
+
+    async def _back(self):
+        if not self._in_room() or self.current is None:
+            self.sys("房间现在没有在放视频", "error")
+            return
+        self.private = False
+        self.user_seeking = None
+        self._follow_selection = False
+        await self._ensure_loaded()
+
+    # ===================================================== applying room state
+    async def _ensure_loaded(self, confirmed_uri=None):
+        item = self._current_item()
+        if item is None:
+            return
+        if self.loaded_item == item["id"]:
+            return
+        if self.loading is not None and self.loading["id"] == item["id"]:
+            return
+        self._failed = None
+        self.pending_untrusted = None
+        if self.loading is None and self._key_for_path(self.m.get("path")) == item_key(item):
+            self.loaded_item = item["id"]
+            self.synced = False
+            self.private = False
+            await self._apply("load")
+            return
+        if item["kind"] == "url":
+            uri = item["uri"]
+            if confirmed_uri != uri and not self.bridge.trusted(uri):
+                self.pending_untrusted = dict(item, confirmation=secrets.token_hex(12))
+                await self._set_pause(True)
+                self._changed()
+                if not self._desktop:
+                    self.sys("房间在放不在信任列表里的网站：%s 。输入 /trust 允许它（本次运行有效）" % host_of(uri), "error")
+                return
+            target = uri
+        else:
+            target = await asyncio.get_running_loop().run_in_executor(None, self.finder.find, item["name"])
+            if not target:
+                self.missing = item["id"]
+                await self._set_pause(True)
+                self.sys("找不到文件：%s 。把它放进媒体文件夹（media_dirs）后输入 /rescan" % item_label(item), "error")
+                return
+        self.missing = None
+        self.pending_untrusted = None
+        exp = self._expected()
+        await self._set_pause(self.rs["paused"])
+        await self.mpv.set("start", ("%.3f" % exp) if exp > 0.5 else "none")
+        self.loading = {"target": target, "id": item["id"], "deadline": now() + 120}
+        self._issued.append((target, now()))
+        self.private = False
+        self.bridge.cancel_open("房间换了视频")
+        self.loaded_item = None
+        self.synced = False
+        try:
+            res = await self.mpv.command("loadfile", target, "replace")
+            if isinstance(res, dict):
+                self.loading["entry"] = res.get("playlist_entry_id")
+        except MpvError as e:
+            log.error("loadfile: %s", e.reason)
+            await self._room_load_failed(e.reason)
+
+    async def _apply(self, cause):
+        if not self._on_current():
+            return
+        if self.user_seeking is not None and now() - self.user_seeking < 5.0:
+            return
+        pos = await self.mpv.get("time-pos")
+        if pos is None:
+            return
+        exp = self._expected()
+        if self.rs["paused"]:
+            await self._set_slow(False)
+            if not self.m.get("pause"):
+                await self._set_pause(True)
+            # after an explicit pause/seek everyone lines up on the same frame
+            thr = 1.0 if cause == "sync" else (0.15 if cause in ("pause", "seek") else 0.3)
+            if abs(pos - exp) > thr:
+                await self._seek(exp)
+            return
+        if self.m.get("pause") and not self.m.get("eof-reached"):
+            await self._set_pause(False)
+        diff = pos - exp
+        if cause in ("seek", "snapshot", "load", "resume") or not self.synced:
+            if abs(diff) > (0.5 if cause == "seek" else 1.0):
+                await self._seek(exp)
+                return
+            if not self.synced or cause != "sync":
+                return
+        ref = self.rs.get("ref")
+        who = ref if ref and ref != self.my_name else "其他人"
+        cfg = self.cfg
+        if diff > cfg.float("rewind_threshold") and cfg.bool("rewind_on_desync"):
+            await self._set_slow(False)
+            await self._seek(exp)
+            self.notify("比 %s 快了 %.1f 秒，已回退" % (who, diff))
+            return
+        if diff < -cfg.float("fastforward_threshold") and cfg.bool("fastforward_on_desync"):
+            await self._set_slow(False)
+            await self._seek(exp + FASTFORWARD_EXTRA)
+            self.notify("落后 %.1f 秒，已快进" % -diff)
+            return
+        if cfg.bool("slow_on_desync"):
+            if diff > cfg.float("slowdown_threshold") and not self.slowing:
+                await self._set_slow(True)
+                self.notify("比 %s 快了 %.1f 秒，暂时放慢" % (who, diff))
+            elif self.slowing and diff < SLOWDOWN_RESET:
+                await self._set_slow(False)
+        elif self.slowing:
+            await self._set_slow(False)
+
+    # ======================================================= server messages
+    async def _on_server(self, msg):
+        t = msg.get("t")
+        if t == "bye":
+            self._ended = "房间已关闭"
+            self._entered_room(BridgeError("ROOM_CLOSED", self._ended))
+            await self._disconnect(quiet=True)
+            self.sys(self._ended)
+        elif t == "joined":
+            if msg.get("name") and msg["name"] != self.my_name:
+                self.sys("名字 %s 已被占用，你现在叫 %s" % (self.my_name, msg["name"]))
+            self.my_name = msg.get("name", self.my_name)
+            self.room_name = msg.get("room", self.room_name)
+            self.joined = True
+        elif t == "room":
+            await self._on_snapshot(msg)
+        elif t == "state":
+            self._take_state(msg)
+            if self.pending_ctl and self.rs["rev"] > self.pending_ctl[0]:
+                self.pending_ctl = None
+            by, cause = msg.get("by"), msg.get("cause")
+            if by and by != self.my_name:
+                if cause == "pause":
+                    self.notify("%s 暂停了（%s）" % (by, fmt_time(self.rs["pos"])))
+                elif cause == "play":
+                    self.notify("%s 继续播放" % by)
+                elif cause == "seek":
+                    self.notify("%s 跳转到 %s" % (by, fmt_time(self.rs["pos"])))
+            await self._apply(cause)
+        elif t == "sync":
+            try:
+                rev = int(msg.get("rev") or 0)
+            except (TypeError, ValueError):
+                return
+            if rev < self.rs["rev"]:
+                return
+            pend = self.pending_ctl
+            if pend and rev <= pend[0] and now() < pend[1]:
+                return      # our own change is still on its way to the server
+            self._take_state(msg)
+            lags = msg.get("lags")
+            self.lags = lags if isinstance(lags, dict) else {}
+            await self._apply("sync")
+        elif t == "playlist":
+            await self._on_playlist(msg)
+        elif t == "members":
+            self._on_members(msg)
+        elif t == "chat":
+            sender = msg.get("from", "?")
+            kind = "me" if sender == self.my_name else "chat"
+            entry = {"kind": kind, "from": sender, "text": msg.get("text", "")}
+            if self._osd_chat:
+                self.lua("chat", entry)
+            self._chat_entry(kind, sender, entry["text"])
+            await self.bridge.emit("notice", entry)
+        elif t == "error":
+            self.sys("服务器：%s" % msg.get("text", msg.get("code")), "error")
+
+    async def _on_snapshot(self, msg):
+        self.joined = True
+        again, self.entered = self.entered, True
+        before = self.current
+        self.room_name = msg.get("room", self.room_name)
+        self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
+        self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
+        self.current = msg.get("current")
+        self._take_state(msg.get("state") or {})
+        self.sys("已加入房间「%s」（%d 人）：%s" % (self.room_name, len(self.members), "、".join(self.members)))
+        if self.ready or self.cfg.bool("ready_at_start"):
+            self.ready = True
+            self.net.send({"t": "ready", "ready": True})
+        self.lua("state", {"connected": True, "room": self.room_name, "name": self.my_name})
+        self._list_changed()
+        self._changed()
+        self._entered_room()
+        if self.current is None:
+            return
+        if again and self.private and (self._desktop or self.current == before):
+            return                      # a short disconnect does not pull him away
+        if self.loaded_item == self.current:
+            await self._apply("snapshot")
+        else:
+            self.loaded_item = None
+            self.private = False
+            await self._ensure_loaded()
+
+    async def _on_playlist(self, msg):
+        old = self.current
+        self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
+        self.current = msg.get("current")
+        by, cause = msg.get("by"), msg.get("cause")
+        self._list_changed()
+        selected = self._current_item()
+        follow = (by == self.my_name and selected and self._follow_selection
+                  and self._follow_selection in (self.current, item_key(selected)))
+        if by == self.my_name:
+            self._follow_selection = False
+        if self.current != old:
+            self.pending_untrusted = self._failed = None
+            # the server resets the play state on every switch; mirror it now so
+            # the new file is not started from the old position
+            self.rs.update(paused=True, pos=0.0, at_local=now())
+            self.synced = False
+            await self._set_slow(False)
+            if self.loaded_item != self.current:
+                self.loaded_item = None
+            self.ready = False
+            if self.cfg.bool("ready_at_start"):
+                self._set_ready(True)
+            it = self._current_item()
+            if it is None:
+                self.notify("共享播放列表空了")
+            elif by and by != self.my_name:
+                self.notify("%s 切换到：%s" % (by, item_label(it)))
+            # Choosing "自己看" in the desktop window lasts until an explicit
+            # share / selection or a return to the room, even if a friend changes film.
+            if follow or not (self._desktop and self.private):
+                self.private = False
+                await self._ensure_loaded()
+        elif follow and self.private:
+            await self._back()
+        elif cause == "add" and by and by != self.my_name:
+            self.notify("%s 往共享播放列表加了内容（共 %d 项）" % (by, len(self.items)))
+        self._changed()
+
+    def _on_members(self, msg):
+        ev = msg.get("event") or {}
+        kind, name = ev.get("kind"), ev.get("name")
+        self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
+        self._changed()
+        if not name or name == self.my_name:
+            return
+        if kind == "join":
+            self.notify("%s 加入了房间" % name)
+        elif kind == "leave":
+            self.notify("%s 离开了房间" % name)
+            if self.cfg.bool("pause_on_leave") and not self.rs["paused"] and self._on_current():
+                self._send_ctl("pause", self._expected())
+        elif kind == "ready":
+            self.notify("%s %s" % (name, "准备好了" if ev.get("ready") else "取消了准备"))
+
+    async def _on_net_status(self, kind, text):
+        if kind == "connected":
+            self._was_connected = True
+            self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
+        elif kind == "disconnected":
+            self.joined = False
+            self.lua("state", {"connected": False})
+            if self._was_connected:
+                self._was_connected = False
+                self.sys("和服务器断开了，正在重连…（%s）" % text, "error")
+            else:
+                log.info("connect failed: %s", text)
+        elif kind == "auth_failed":
+            self.last_error = "连接失败：%s" % text
+            self.sys("连接失败：%s" % text, "error")
+            if self._entering:
+                await self._enter_failed(BridgeError("AUTH_FAILED", self.last_error))
+            else:
+                await self._disconnect(quiet=True)
+        self._changed()
+
+    # ================================================================== tick
+    async def _on_tick(self):
+        if self._entering and now() > self._entering[1]:
+            await self._enter_failed(BridgeError("ROOM_TIMEOUT", "连接超时，请检查房间地址、端口和 TCP 转发设置"))
+        if not self._in_room():
+            return
+        if self.loading is not None and now() > self.loading["deadline"]:
+            await self._room_load_failed("加载超时")
+        pos = await self.mpv.get("time-pos")
+        if isinstance(pos, (int, float)):
+            pos = max(0.0, float(pos))
+        else:
+            pos = None
+        on_cur = self._on_current()
+        if on_cur and not self.synced and pos is not None and not self.after_load:
+            if self.rs["paused"] or abs(pos - self._expected()) < 1.0:
+                self.synced = True
+        path = self.m.get("path")
+        f = None
+        if self.private or self._missing_now() or self.pending_untrusted is not None:
+            pos = None
+        elif path:
+            f = {"name": self._share_name(path)}
+            if isinstance(self.m.get("file-size"), int):
+                f["size"] = self.m["file-size"]
+            if isinstance(self.m.get("duration"), (int, float)):
+                f["dur"] = self.m["duration"]
+        self.net.send({
+            "t": "report", "rev": self.rs["rev"], "pos": pos,
+            "paused": bool(self.m.get("pause")) or bool(self.m.get("eof-reached")),
+            "buffering": bool(self.m.get("paused-for-cache")),
+            "synced": bool(self.synced and on_cur), "item": self.current if on_cur else None,
+            "loading": self.loading["id"] if self.loading else None,
+            "missing": self.current if self._missing_now() else None,
+            "file": f, "noslow": self.cfg.bool("dont_slow_down_with_me"), "at": self.net.server_now(),
+        })
+
+    # ======================================================= connect / leave
+    async def _connect(self, server=None, password=None, tls=None):
+        host, port = parse_hostport(server or self.cfg.str("server"), DEFAULT_PORT)
+        if not host:
+            self.sys("还没设置服务器：在 yiqikan.conf 里填 server=地址:端口，"
+                     "或输入 /connect 地址:端口，或输入 /server start 自己开一个", "error")
+            return
+        await self._disconnect(quiet=True)
+        self._conn_args = (server, password, tls)
+        if password is None:
+            password = self.cfg.str("password")
+        post = self.ctx.post
+        net = NetClient(host, port, self.my_name, self.room_name, password, self.sid,
+                        on_message=lambda msg: post(self._from_net, net, self._on_server, msg),
+                        on_status=lambda k, t: post(self._from_net, net, self._on_net_status, k, t), tls=tls)
+        self.net = net
+        self.private = bool(self.m.get("path"))     # what is open already is his own
+        self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
+        self.net_task = asyncio.ensure_future(self.net.run())
+        self.sys("正在连接 %s …" % self.server_label)
+        # the room decides what comes next, not mpv's own playlist
+        await self.bridge.hold_open("sync", "always")
+
+    async def _from_net(self, net, fn, *args):
+        if net is self.net:             # not a leftover of an earlier connection
+            await fn(*args)
+            self._changed()
+
+    async def _disconnect(self, quiet=False):
+        if self.net is None:
+            return
+        self._entered_room(BridgeError("CANCELLED", "连接已经结束"))
+        self._invitation = None
+        self._map_code = None
+        self._transport = None
+        self._conn_args = (None, None)
+        self._follow_selection = False
+        self._chat_log.clear()
+        self.net.stop()
+        self.net = None
+        self.joined = False
+        self.entered = False
+        self.private = False
+        self._was_connected = False
+        self.missing = self.pending_untrusted = self._failed = None
+        # the room's list; the personal list belongs to the bridge and stays
+        self.members, self.items, self.current = {}, [], None
+        self.loaded_item, self.loading, self.synced = None, None, False
+        self.lags = {}
+        await self._set_slow(False)
+        await self.bridge.release_open("sync")
+        self.lua("state", {"connected": False})
+        self._changed()
+        if not quiet:
+            self.sys("已断开")
+
+    # =============================================================== Lua side
+    async def _key(self, key):
+        if key == "ready":
+            await self._cmd_ready()
+        elif key == "status":
+            self._show_status()
+        elif key == "playlist" and self.entered:
+            self._show_playlist()
+        elif key == "connect":
+            if self.net is None:
+                await self._connect()
+            else:
+                await self._disconnect()
+        else:
+            return False
+        return True
+
+    async def _cmd_ready(self):
+        if not self._in_room():
+            self.sys("还没加入房间：按 Alt+j 或输入 /connect", "error")
+            return
+        self._set_ready(not self.ready)
+        self.sys("你%s" % ("准备好了" if self.ready else "取消了准备"))
+
+    async def _command(self, cmd, arg):
+        """Returns False for commands that are not the room's business. Outside a
+        room the list commands work on the personal list (see bridge.py)."""
+        in_list = cmd in ("pl", "ql", "playlist", "add", "a", "qa", "addplay", "qas", "sel", "qs", "select",
+                          "del", "qd", "remove", "next", "n", "prev", "clear")
+        if in_list and not self.entered:
+            return False
+        if cmd == "share":
+            if arg:
+                await self._share(self.bridge.by_number(arg)["id"])
+            else:
+                await self._share()
+        elif cmd == "back":
+            await self._back()
+        elif cmd in ("connect", "c"):
+            await self._connect(arg or None)
+        elif cmd in ("disconnect", "dc"):
+            await self._disconnect()
+        elif cmd in ("room", "r"):
+            if not arg:
+                self.sys("用法：/room 房间名", "error")
+            else:
+                self.room_name = arg[:64]
+                if self._in_room():
+                    self.loaded_item = None
+                    self.entered = False        # ids of the other room mean nothing here
+                    self.net.send({"t": "join", "room": self.room_name})
+                    self.net.room = self.room_name
+                else:
+                    self.sys("下次连接时进入房间 %s" % self.room_name)
+        elif cmd in ("ready", "rd"):
+            await self._cmd_ready()
+        elif cmd in ("users", "u", "list", "l"):
+            self._show_status()
+        elif cmd in ("pl", "ql", "playlist"):
+            self._show_playlist()
+        elif cmd in ("add", "a", "qa", "addplay", "qas"):
+            if not arg:
+                self.sys("用法：/add 网址或文件路径", "error")
+                return True
+            it = await self._make_item(arg)
+            if it is None:
+                self.sys("看不懂这个地址：%s" % arg, "error")
+                return True
+            select = cmd in ("addplay", "qas")
+            if self._send({"t": "pl_add", "items": [it], "select": select}):
+                self.sys("已加入共享播放列表：%s" % item_label(it))
+        elif cmd in ("sel", "qs", "select"):
+            it = self._item_by_number(arg)
+            if it:
+                self._send({"t": "pl_select", "id": it["id"]})
+        elif cmd in ("del", "qd", "remove"):
+            it = self._item_by_number(arg)
+            if it:
+                self._send({"t": "pl_remove", "id": it["id"]})
+        elif cmd in ("next", "n"):
+            if self.current is not None:
+                self._send({"t": "pl_next", "from": self.current, "loop": self.cfg.bool("loop_playlist")})
+        elif cmd in ("prev",):
+            if self.current is not None:
+                self._send({"t": "pl_prev", "from": self.current, "loop": self.cfg.bool("loop_playlist")})
+        elif cmd in ("clear",):
+            self._send({"t": "pl_clear"})
+        elif cmd == "trust":
+            it = self.pending_untrusted
+            if not it:
+                return False
+            self.bridge.session_trusted.add(host_of(it["uri"]))
+            self.pending_untrusted = None
+            self.sys("本次运行允许 %s" % host_of(it["uri"]))
+            await self._ensure_loaded()
+        elif cmd == "rescan":
+            self.finder.invalidate()
+            self.sys("重新扫描媒体文件夹…")
+            if self.current is not None and self.loaded_item != self.current:
+                await self._ensure_loaded()
+        elif cmd == "noslow":
+            v = not self.cfg.bool("dont_slow_down_with_me")
+            self.cfg.set("dont_slow_down_with_me", "yes" if v else "no")
+            self.sys("别人%s为你放慢" % ("不会再" if v else "会"))
+        elif cmd == "name":
+            if not arg:
+                self.sys("用法：/name 新名字", "error")
+                return True
+            self.my_name = arg[:32]
+            if self.net is not None:
+                await self._connect(*self._conn_args)
+            else:
+                self.sys("你的名字改成了 %s" % self.my_name)
+        elif cmd == "server":
+            sub = arg.split()
+            if sub and sub[0] == "start":
+                port = int(sub[1]) if len(sub) > 1 and sub[1].isdigit() else None
+                pw = sub[2] if len(sub) > 2 else None
+                await self._server_start(port, pw)
+            elif sub and sub[0] == "stop":
+                await self._server_stop()
+            else:
+                self._show_addresses()
+        else:
+            return False
+        return True
+
+    def _item_by_number(self, arg):
+        if not arg.isdigit() or not (1 <= int(arg) <= len(self.items)):
+            self.sys("序号不对（/pl 查看列表）", "error")
+            return None
+        return self.items[int(arg) - 1]
+
+    # ---------------------------------------------------------------- panels
+    def _show_status(self):
+        lines = []
+        if self.net is None:
+            lines.append("未连接（Alt+j 或 /connect）")
+        else:
+            lines.append("%s %s" % (self.server_label, "已连接" if self.net.connected else "重连中…"))
+            lines.append("房间「%s」，你是 %s" % (self.room_name, self.my_name))
+        for name in sorted(self.members):
+            mm = self.members[name]
+            mark = "[已准备]" if mm.get("ready") else "[未准备]"
+            if mm.get("item") == self.current and self.current is not None:
+                where = "在看当前视频"
+                lag = self.lags.get(name)
+                if isinstance(lag, (int, float)) and abs(lag) >= 0.3:
+                    where += "（%+.1f 秒）" % lag
+            elif mm.get("file"):
+                where = "在放别的：%s" % mm["file"].get("name", "")[:40]
+            elif self.current is not None:
+                where = "没有打开当前视频"
+            else:
+                where = ""
+            me = "（你）" if name == self.my_name else ""
+            lines.append("%s %s%s  %s" % (mark, name, me, where))
+        it = self._current_item()
+        if it:
+            lines.append("当前 [%d/%d]：%s" % (self._index_of(it["id"]) + 1, len(self.items), item_label(it)))
+            state = "暂停" if self.rs["paused"] else "播放中"
+            lines.append("%s  %s" % (state, fmt_time(self._expected())) + ("（正在放慢追进度）" if self.slowing else ""))
+            if self.private and self.m.get("path"):
+                lines.append("你正在自己看别的（/back 回到房间的视频，/share 分享你的）")
+            if self.missing == it["id"]:
+                lines.append("你没有这个文件")
+        self.panel("房间状态", lines)
+
+    def _show_playlist(self):
+        if not self.items:
+            self.panel("共享播放列表", ["（空）  用 /add 网址或文件 添加，或者直接把文件拖进 mpv"])
+            return
+        idx = max(0, self._index_of(self.current))
+        start = max(0, min(idx - 7, len(self.items) - 15))
+        lines = []
+        for i, it in enumerate(self.items[start:start + 15], start):
+            mark = "▶" if it.get("id") == self.current else "  "
+            lines.append("%s %d. %s" % (mark, i + 1, item_label(it)[:60]))
+        if len(self.items) > 15:
+            lines.append("…共 %d 项" % len(self.items))
+        self.panel("共享播放列表", lines)
+
+    # ---------------------------------------------------------------- server
+    async def _server_start(self, port=None, password=None):
+        if self.local_server is not None:
+            self.sys("服务器已经在运行（端口 %s）" % self.local_server.port)
+            self._show_addresses()
+            return
+        from ..server import Server
+        port = port or self.cfg.int("host_port") or DEFAULT_PORT
+        if password is None:
+            password = self.cfg.str("host_password")
+        wanted = port
+        srv = None
+        last_err = None
+        for candidate in range(wanted, min(wanted + 20, 65536)):
+            attempt = Server(password=password)
+            try:
+                # The host client dials the loopback address. A wildcard bind
+                # can coexist with another program bound specifically to it.
+                # Reject that port without making a connection to the other app.
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as check:
+                    check.bind(("127.0.0.1", candidate))
+                await attempt.start(host=None, port=candidate)
+            except OSError as e:
+                last_err = e
+                await attempt.stop()
+                continue
+            srv, port = attempt, candidate
+            break
+        if srv is None:
+            self.sys("开服务器失败：端口 %d 到 %d 都被占用了（%s）" % (wanted, wanted + 19, last_err), "error")
+            return
+        self.local_server = srv
+        self.local_server_password = password
+        if port != wanted:
+            self.sys("端口 %d 被别的程序占用了，服务器改用端口 %d" % (wanted, port))
+        self.sys("服务器已在本机端口 %d 启动" % port)
+        self._show_addresses()
+        if self.net is None:
+            await self._connect("127.0.0.1:%d" % port, password=password)
+
+    async def _server_stop(self):
+        if self.local_server is None:
+            self.sys("本机没有在运行服务器")
+            return
+        srv, self.local_server = self.local_server, None
+        await srv.stop()
+        self.sys("本机服务器已关闭")
+
+    def _show_addresses(self):
+        if self.local_server is None:
+            self.panel("本机服务器", ["没有运行。输入 /server start [端口] [密码] 开一个"])
+            return
+        port = self.local_server.port
+        lines = []
+        for ip in local_addresses():
+            if ip.version == 6:
+                where = "公网 IPv6，朋友可以直接连" if ip.is_global else "局域网 IPv6"
+                lines.append("[%s]:%d  %s" % (ip, port, where))
+            else:
+                where = "公网 IPv4，朋友可以直接连" if ip.is_global else "局域网，同一网络里的人能连"
+                lines.append("%s:%d  %s" % (ip, port, where))
+        if not lines:
+            lines.append("没找到可用的网络地址")
+        lines.append("没有公网 IPv6 的话，要在路由器上把端口 %d 转发到这台电脑" % port)
+        lines.append("密码：%s" % ("已设置" if self.local_server_password else "无（任何人都能进）"))
+        self.panel("本机服务器（把地址发给朋友）", lines, 20)

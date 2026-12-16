@@ -1,0 +1,293 @@
+"""两个独立桌面窗口，在本机地址建房。使用独立片单，不接触剪贴板和日用配置。"""
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+from test_desktop import ROOT, click, fit, rig
+
+# --server 使用同次构建的服务端。--guest04、--test05 需要另备旧版桌面包。
+RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
+
+
+def released(tmp):
+    apps = []
+    for name in ["甲", "乙"]:
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test06")
+        archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
+        print("窗口", name, version)
+        with zipfile.ZipFile(archive) as z:
+            host = Path(tmp) / ("独立 " + name)
+            folder = host / "bin"
+            for info in z.infolist():
+                rel = Path(info.filename).relative_to(archive.stem)
+                assert ".." not in rel.parts and not rel.drive
+                path = folder / rel
+                assert path.resolve().is_relative_to(folder.resolve())
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(info) as source, path.open("xb") as dest:
+                    shutil.copyfileobj(source, dest)
+            app = rig.App(tmp, name, args=[str(folder / "media/SyncCheck.mkv")] if name == "甲" else [])
+            app.host_dir = str(host)
+            app.config = str(folder / "desktop.json")
+            app.settings = json.loads(Path(app.config).read_text(encoding="utf-8"))
+            app.data = str(folder / app.settings["data"])
+            apps.append(app)
+    return apps
+
+
+async def action(app, key):
+    await click(app, "[data-act=" + key + "]")
+
+
+async def playhead(app, pos):
+    await app.js("(()=>{const e=document.querySelector('#yqk-seek');e.value=%d;"
+                 "e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'))})()" % pos)
+    await app.until("Math.abs(last.pos-%d)<0.5" % pos, 8)
+
+
+@contextlib.asynccontextmanager
+async def connection(mode, tmp):
+    if mode == "server":
+        archive = RELEASES / "Yiqikan-Server-Test04.zip"
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
+        with zipfile.ZipFile(archive) as z:
+            z.extract("yiqikan-room.pyz", tmp)
+        port = rig.free_port()
+        proc = await asyncio.create_subprocess_exec(sys.executable, "-X", "utf8", "yiqikan-room.pyz",
+            "--port", str(port), cwd=tmp, stdout=asyncio.subprocess.PIPE)
+        try:
+            line = await asyncio.wait_for(proc.stdout.readline(), 10)
+            assert str(port) in line.decode()
+            key = (Path(tmp) / "yiqikan-room.key").read_text().strip()
+            assert key not in line.decode()
+            yield {"external": "localhost:%d" % port, "code": key}
+        finally:
+            if proc.returncode is None:
+                proc.terminate()
+            await proc.wait()
+    elif mode == "map":
+        # 仅在本机回环上模拟穿透工具，内外端口不同。
+        local = rig.free_port()
+        wire = bytearray()
+        async def pipe(reader, writer):
+            try:
+                while True:
+                    chunk = await reader.read(16384)
+                    if not chunk:
+                        break
+                    wire.extend(chunk)
+                    writer.write(chunk)
+                    await writer.drain()
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+
+        async def forward(reader, writer):
+            r, w = await asyncio.open_connection("127.0.0.1", local)
+            await asyncio.gather(pipe(reader, w), pipe(r, writer))
+
+        delayed = "--deferred" in sys.argv
+        async with await asyncio.start_server(forward, "127.0.0.1", 0, start_serving=not delayed) as relay:
+            outer = relay.sockets[0].getsockname()[1]
+            assert outer != local
+            yield {"external": "localhost:%d" % outer, "local_port": local, "_relay": relay if delayed else None}
+            assert len(wire) > 500 and b'"playlist"' not in wire and "可以开始了".encode() not in wire
+            print("通过  转发使用两个不同的 TCP 端口，转发流中未出现明文聊天或片单")
+    else:
+        yield {}
+
+
+async def paired(a, b, mode, settings):
+    relay = settings.pop("_relay", None)
+    for app in (a, b):
+        if hasattr(app, "host_dir"):
+            rig.HOST = app.host_dir
+        await app.start()
+        await app.until("!!document.querySelector('#yqk-landing')")
+        await app.js("""window.last={};window.faults=[];window.room={};window.changes=0;
+          chrome.webview.addEventListener("message", ({data:m})=>{
+            if(!m.event && m.error) faults.push(m.error.code);
+            if(m.type==='playback.updated') last=m.payload;
+            if(m.type==='plugin.event' && m.payload.name==='room_updated'){
+              room=m.payload.data;changes++;
+            }
+          })""")
+    await a.until("document.querySelector('#yqk-seek')?.max>30")
+    await action(a, "ctrl-toggle")
+    await action(a, "drawer-create")
+    await click(a, '#yqk-drawer [name=network][value=' + mode + '] + span')
+    if mode == "vpn":
+        await a.until("document.querySelector('#yqk-drawer [name=address]').options.length > 1", 4)
+        await a.js("document.querySelector('#yqk-drawer [name=address]').selectedIndex=1")
+    await a.js("""const form=document.querySelector('#yqk-drawer form');
+        for (const [k,v] of Object.entries(%s)) form.elements[k].value=v;
+        form.querySelector('#yqk-create-room').value='测试 放映室';
+        form.querySelector('#yqk-create-nick').value='观众甲';
+        form.requestSubmit()""" % json.dumps({**settings, "external": ""} if relay else settings))
+    if relay:
+        await a.until("!!document.querySelector('#yqk-form-mapping') && room.connected", 12)
+        assert not await a.js("!!document.querySelector('[data-act=copy-invite]') || 'mapping' in room")
+        assert await a.js("document.querySelector('.net-listening code').textContent") == "127.0.0.1:%d" % settings["local_port"]
+        proc = await a.js("document.querySelector('.net-listening small').textContent")
+        assert "PID " in proc and ".exe" in proc
+        print("通过  外部地址留空，当前监听进程", proc.split(" ·")[0])
+        await action(a, "drawer-close")
+        for _ in range(2):
+            _, probe = await asyncio.open_connection("127.0.0.1", settings["local_port"])
+            probe.close()
+            await probe.wait_closed()
+        # Only after successful local probes can the forwarder start accepting connections.
+        await relay.start_serving()
+        await action(a, "drawer-invite")
+        assert await a.js("document.querySelector('.net-listening small').textContent") == proc
+        async def publish(value):
+            await a.js("""{const f=document.querySelector('#yqk-form-mapping');
+              f.elements.external.value=%s; f.requestSubmit()}""" % json.dumps(value))
+            await a.until("!!document.querySelector('#yqk-drawer .yqk-invite-box span')", 5)
+            return await a.js("document.querySelector('#yqk-drawer .yqk-invite-box span').textContent")
+        initial = await publish("tcp://old.example.org:9001")
+        assert initial.split()[1] == "old.example.org:9001"
+        await action(a, "edit-external")
+        updated = await publish(settings["external"])
+        assert updated.split()[2:] == initial.split()[2:]
+        assert await a.js("document.querySelector('.net-listening small').textContent") == proc
+        print("通过  先检测监听再启动转发，关闭并重开邀请栏、生成和更新地址后保持同一进程和房间")
+    await a.until("!!document.querySelector('#yqk-drawer .yqk-invite-box span')", 19)
+    invite = await a.js("document.querySelector('#yqk-drawer .yqk-invite-box span').textContent")
+    assert invite.startswith("YQK4-" + mode + " ")
+    if "external" in settings:
+        assert invite.split()[1] == settings["external"]
+    assert not await a.js("'invite' in room || 'invitation' in room")
+    await action(a, "drawer-close")
+    await action(b, "drawer-join")
+    if "--wrong-key" in sys.argv:
+        pieces = invite.split()
+        pieces[2] = ("A" if pieces[2][0] != "A" else "B") + pieces[2][1:]
+        await b.js("""{const form=document.querySelector('#yqk-landing form');
+            form.querySelector('#yqk-join-nick').value='观众乙';
+            form.querySelector('#yqk-join-invite').value=%s;
+            form.requestSubmit()}""" % json.dumps(" ".join(pieces)))
+        await b.until("faults.includes('AUTH_FAILED') && !room.connected && !room.connecting", 7)
+        assert await b.js("""document.querySelector('#yqk-join-nick').value==='观众乙' &&
+            document.querySelector('#yqk-join-invite').value.startsWith("YQK4-") &&
+            !document.querySelector('#yqk-form-join [type=submit]').disabled""")
+        assert await b.js("faults.splice(0).join() === 'AUTH_FAILED'")
+        print("通过  拒绝错误连接码，保留加入表单，允许原地重试")
+    await b.js("""const form=document.querySelector('#yqk-landing form');
+        form.querySelector('#yqk-join-nick').value='观众乙';
+        form.querySelector('#yqk-join-invite').value=%s;
+        form.requestSubmit()""" % json.dumps(invite))
+    for app in (a, b):
+        await app.until("room.connected && room.members.length===2 && room.room==='测试 放映室'", 19)
+        assert await app.js("room.count===0")
+    print("通过  创建、邀请、加入有空格的中文房间，个人影片未自动共享")
+    await b.js("""document.querySelector('#yqk-chat-input').value='可以开始了';
+        document.querySelector('#yqk-chat-form').requestSubmit()""")
+    await a.until("document.querySelector('#yqk-messages')?.innerText.includes('可以开始了')", 5)
+    await action(a, "drawer-share-current")
+    if "--direct" in sys.argv:
+        await action(a, "share-now")
+    else:
+        await action(a, "share-queue")
+        for app in (a, b):
+            await app.until("room.count===1 && !room.current", 5)
+        await action(a, "pick-room")
+    for app in (a, b):
+        await app.until("!!room.current && document.querySelector('#yqk-seek')?.max>30 && last.paused")
+        await fit(app)
+        if not await app.js("room.ready"):
+            await action(app, "room-ready")
+    await a.until("room.members.every(m=>m.ready)")
+    print("通过  聊天、分享、双方准备", "立即一起看" if "--direct" in sys.argv else "先入片单再选片")
+    await action(a, "ctrl-toggle")
+    await b.until("!last.paused && last.pos>0.4", 8)
+    await action(b, "ctrl-toggle")
+    await a.until("last.paused", 8)
+    await a.until("room.members.every(m=>m.status==='watching')", 6)
+    await asyncio.sleep(1.1)
+    await playhead(a, 24)
+    await b.until("last.paused && Math.abs(last.pos-24)<0.5", 8)
+    print("通过  双向同步播放、暂停、跳转", await a.js("last.pos"), await b.js("last.pos"))
+    await action(a, "mode-solo")
+    await a.until("room.private && !document.querySelector('#yqk-stage-banner').hidden", 5)
+    await playhead(a, 9)
+    await b.until("room.members.some(m=>m.status==='away')", 6)
+    await asyncio.sleep(1)
+    assert await b.js("last.paused && Math.abs(last.pos-24)<0.5")
+    assert await a.js("Math.abs(last.pos-9)<0.5")
+    await action(a, "room-back")
+    await a.until("!room.private && Math.abs(last.pos-24)<0.5", 7)
+    print("通过  自己看时跳到 9 秒不改变对方的 24 秒，回到房间重新对齐")
+    await action(a, "drawer-leave")
+    await action(a, "confirm-leave")
+    if relay:
+        await a.until("!room.connected && !room.connecting", 6)
+        try:
+            _, probe = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", settings["local_port"]), 3)
+        except ConnectionRefusedError:
+            print("通过  创建者离开时释放本地端口")
+        else:
+            probe.close()
+            raise AssertionError("本机监听未停止")
+    if mode == "server":
+        await b.until("room.connected && room.members.length===1", 7)
+        print("通过  独立服务器在创建者退房后仍可观看")
+        await action(b, "drawer-leave")
+        await action(b, "confirm-leave")
+    await b.until("room.connected===false && !room.connecting", 7)
+    await a.until("!room.connected && !!document.querySelector('#yqk-side [data-act=pick-personal]')")
+    assert await a.js("document.querySelectorAll('#yqk-side [data-act=pick-personal]').length===1")
+    for app in (a, b):
+        assert not await app.js("faults.length")
+        assert invite.split()[2] not in app.log()
+        companion = Path(app.config).parent / "app/portable_config/scripts/yiqikan/yiqikan.log"
+        if companion.exists():
+            assert invite.split()[2] not in companion.read_text(encoding="utf8", errors="replace")
+    print("通过  退房与个人片单保留，运行日志不含连接码")
+
+
+async def main():
+    with tempfile.TemporaryDirectory(prefix="yqk-two-", ignore_cleanup_errors=True) as tmp:
+        if "--zip" in sys.argv:
+            apps = released(tmp)
+        else:
+            shutil.copytree(Path(rig.HOST) / "bin", Path(tmp) / "bin")
+            rig.HOST = tmp
+            media = Path(tmp) / "media"
+            media.mkdir()
+            video = shutil.copyfile(rig.CHECK_VIDEO, media / "SyncCheck.mkv")
+            conf = "auto_connect=no\nfilename_privacy=hash\nmedia_dirs=%s\n" % media
+            apps = [rig.App(tmp, name, ui=str(ROOT / "desktop" / "app"), conf=conf, args=args)
+                    for name, args in [("甲", [str(video)]), ("乙", [])]]
+        try:
+            mode = next((s for s in ("map","vpn","server") if "--" + s in sys.argv), "lan")
+            print("联调模式", mode)
+            async with connection(mode, tmp) as settings:
+                await paired(*apps, mode, settings)
+        except Exception:
+            for app in apps:
+                if app.cdp:
+                    print(await app.js("""({errors:window.faults,updates:window.changes,
+                        active:window.room?.connected,ready:window.room?.ready,
+                        private:window.room?.private,count:window.room?.count,
+                        t:window.last?.pos,paused:window.last?.paused})"""))
+            raise
+        finally:
+            for app in reversed(apps):
+                if hasattr(app, "hwnd"):
+                    await app.close()
+                elif hasattr(app, "proc") and app.proc.poll() is None:
+                    app.proc.terminate()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

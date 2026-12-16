@@ -1,0 +1,349 @@
+# -*- coding: utf-8 -*-
+"""Personal queue: one JSON file on this computer, shared by every process
+that needs it (bridge instances and the browser's native host).
+
+It belongs to the user alone. Rooms have their own list inside the sync
+plugin; nothing in here is ever sent to other people unless the user shares
+an item explicitly.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import secrets
+import time
+
+from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
+                     without_paths)
+from .media import is_url, normalize_url, privacy_name
+
+log = logging.getLogger("yiqikan.queue")
+
+MAX_ITEMS = 1000
+PAGE_ITEMS = 50                # most items in one message ...
+PAGE_BYTES = 40 * 1024         # ... and most bytes: one frame has to stay below 64 KB
+
+
+def default_data_dir():
+    """Run-time files (queue, instance list). YQK_RUNTIME_DIR overrides it."""
+    custom = os.environ.get("YQK_RUNTIME_DIR")
+    if custom:
+        return custom
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "yiqikan")
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "yiqikan")
+
+
+@contextlib.contextmanager
+def file_lock(path, timeout=3.0):
+    """Exclusive lock between processes, held for a few milliseconds."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise BridgeError("INTERNAL_ERROR", "片单文件正被别的程序占用，请再试一次")
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def write_json(path, data):
+    """Write to a temporary file, then swap it in: readers never see half a file."""
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:          # somebody is reading it right now (Windows)
+            if attempt == 19:
+                raise
+            time.sleep(0.01)
+
+
+def make_item(raw, allow_path=True):
+    """Build a queue item from what an entry sent:
+    {"input": url or path, "title", "start_pos", "driver"}."""
+    if not isinstance(raw, dict):
+        raise BridgeError("BAD_REQUEST", "格式不对")
+    text = raw.get("input")
+    text = text.strip().strip('"') if isinstance(text, str) else ""
+    if not text:
+        raise BridgeError("INVALID_MEDIA", "没有网址，也没有文件")
+    if is_url(text):
+        uri = normalize_url(text)
+        if len(text) > MAX_URI or len(uri) > MAX_URI:
+            raise BridgeError("INVALID_MEDIA", "网址太长了（最多 %d 个字符）" % MAX_URI)
+        item = validate_item({"kind": "url", "uri": uri, "dur": raw.get("dur")})
+        if item is None:
+            raise BridgeError("INVALID_MEDIA", "看不懂这个网址")
+    elif allow_path:
+        path = os.path.abspath(text)
+        if not os.path.isfile(path):
+            raise BridgeError("FILE_NOT_FOUND", "找不到文件", local="找不到文件：%s" % os.path.basename(path))
+        item = {"kind": "file", "name": os.path.basename(path), "local_path": path}
+        try:
+            item["size"] = os.path.getsize(path)
+        except OSError:
+            pass
+    else:
+        raise BridgeError("INVALID_MEDIA", "只支持 http / https 网址")
+    title = clean_text(raw.get("title"), MAX_TITLE)
+    if title and title != text:
+        item["title"] = title
+    start = as_pos(raw.get("start_pos"))
+    item["start_pos"] = round(start, 3) if start else 0.0
+    driver = raw.get("driver")
+    item["target_driver"] = driver if driver in ("mpv", "browser") else "auto"
+    client_id = clean_text(raw.get("client_item_id"), 64)
+    if client_id:
+        item["client_item_id"] = client_id
+    item["id"] = "it_" + secrets.token_hex(5)
+    item["added_by"] = "local"
+    item["added_at"] = int(time.time())
+    return item
+
+
+def same_media(a, b):
+    if a.get("kind") != b.get("kind"):
+        return False
+    if a.get("kind") == "url":
+        return a.get("uri") == b.get("uri")
+    return os.path.normcase(a.get("local_path") or "") == os.path.normcase(b.get("local_path") or "")
+
+
+def target_of(item):
+    return item.get("uri") if item.get("kind") == "url" else item.get("local_path")
+
+
+def public_item(item, privacy="raw"):
+    """What may leave the bridge: never the path on this computer, and the name
+    of a file only if the user does not hide it (filename_privacy)."""
+    out = {k: v for k, v in item.items() if k != "local_path"}
+    if item.get("kind") == "file":
+        out["name"] = privacy_name(item.get("name") or "", privacy)
+        title = out.get("title")
+        if title and (out["name"] != item.get("name") or without_paths(title) != title):
+            del out["title"]            # says what the name was supposed to hide
+    return out
+
+
+def public_label(item, privacy="raw"):
+    return item_label(public_item(item, privacy))
+
+
+class QueueStore:
+    def __init__(self, data_dir=None, privacy="raw"):
+        self.dir = data_dir or default_data_dir()
+        self.privacy = privacy          # how pages for the entries show file names
+        self.path = os.path.join(self.dir, "queue.json")
+        self.lock = os.path.join(self.dir, "queue.lock")
+
+    # ------------------------------------------------------------- reading
+    def load(self):
+        empty = {"v": 1, "rev": 0, "current_id": None, "items": []}
+        for attempt in range(40):
+            try:
+                with open(self.path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                break
+            except FileNotFoundError:
+                return empty
+            except ValueError as e:
+                return self._broken(e, empty)
+            except OSError as e:         # being replaced right now (Windows)
+                if attempt == 39:
+                    raise BridgeError("INTERNAL_ERROR", "读不了待播列表文件：%s" % (e.strerror or "未知错误"))
+                time.sleep(0.01)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            return self._broken("unexpected content", empty)
+        items = [it for it in data["items"] if isinstance(it, dict) and it.get("id") and target_of(it)]
+        rev = data.get("rev")
+        return {"v": 1, "rev": rev if isinstance(rev, int) else 0,
+                "current_id": data.get("current_id"), "items": items}
+
+    def _broken(self, why, empty):
+        """Never throw the user's list away: keep the unreadable file aside."""
+        keep = os.path.join(self.dir, "queue.broken-%d.json" % int(time.time()))
+        log.error("queue file unreadable (%s), kept as %s", why, keep)
+        try:
+            os.replace(self.path, keep)
+        except OSError:
+            pass
+        return empty
+
+    def stamp(self):
+        """Changes whenever any process wrote the file."""
+        try:
+            st = os.stat(self.path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def get(self, item_id):
+        return next((it for it in self.load()["items"] if it["id"] == item_id), None)
+
+    def page(self, offset=0, limit=PAGE_ITEMS, data=None):
+        """Part of the list, small enough for one message."""
+        data = data or self.load()
+        items = data["items"]
+        offset = min(max(0, as_int(offset) or 0), len(items))
+        limit = min(max(1, as_int(limit) or PAGE_ITEMS), PAGE_ITEMS)
+        out, size = [], 0
+        for it in items[offset:offset + limit]:
+            it = public_item(it, self.privacy)
+            size += len(json.dumps(it, ensure_ascii=False).encode("utf-8"))
+            if out and size > PAGE_BYTES:
+                break
+            out.append(it)
+        return {"rev": data["rev"], "total": len(items), "offset": offset, "limit": limit,
+                "has_more": offset + len(out) < len(items), "items": out}
+
+    # ------------------------------------------------------------- writing
+    @contextlib.contextmanager
+    def _edit(self):
+        with file_lock(self.lock):
+            data = self.load()
+            before = json.dumps(data, sort_keys=True)
+            yield data
+            if json.dumps(data, sort_keys=True) != before:
+                data["rev"] += 1
+                write_json(self.path, data)
+
+    def add(self, new_items, insert_next=False):
+        """Returns {"ids", "deduped", "total", "rev"}.
+
+        Sending the same entry again (same client_item_id, e.g. a retry after a
+        lost answer) changes nothing. The same video may be in the list several
+        times: two entries can have different start positions."""
+        ids, deduped = [], []
+        with self._edit() as data:
+            items = data["items"]
+            known = {it["client_item_id"]: it["id"] for it in items if it.get("client_item_id")}
+            at = len(items)
+            if insert_next:
+                at = next((i + 1 for i, it in enumerate(items) if it["id"] == data["current_id"]), len(items))
+            for new in new_items:
+                cid = new.get("client_item_id")
+                if cid and cid in known:
+                    ids.append(known[cid])
+                    deduped.append(known[cid])
+                    continue
+                if len(items) >= MAX_ITEMS:
+                    raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
+                items.insert(at, new)
+                at += 1
+                ids.append(new["id"])
+                if cid:
+                    known[cid] = new["id"]
+        return {"ids": ids, "deduped": deduped, "total": len(data["items"]), "rev": data["rev"]}
+
+    def add_playing(self, item):
+        """A video that has just been opened becomes the current entry. It goes
+        after the previous current one, so the rest of the list still follows.
+        Opening something that is already listed reuses that entry."""
+        with self._edit() as data:
+            items = data["items"]
+            old = next((it for it in items if it["id"] == item["id"]), None) \
+                or next((it for it in items if same_media(it, item)), None)
+            if old is None:
+                if len(items) >= MAX_ITEMS:
+                    raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
+                at = next((i + 1 for i, it in enumerate(items) if it["id"] == data["current_id"]), len(items))
+                items.insert(at, item)
+                old = item
+            data["current_id"] = old["id"]
+            return old["id"]
+
+    def set_current(self, item_id):
+        with self._edit() as data:
+            data["current_id"] = item_id
+
+    def update(self, item_id, **fields):
+        with self._edit() as data:
+            for it in data["items"]:
+                if it["id"] == item_id:
+                    it.update(fields)
+
+    def remove(self, item_id):
+        with self._edit() as data:
+            left = [it for it in data["items"] if it["id"] != item_id]
+            found = len(left) != len(data["items"])
+            data["items"] = left
+            if data["current_id"] == item_id:
+                data["current_id"] = None
+        return found
+
+    def move(self, item_id, to):
+        with self._edit() as data:
+            items = data["items"]
+            it = next((x for x in items if x["id"] == item_id), None)
+            if it is None:
+                return False
+            items.remove(it)
+            items.insert(max(0, min(int(to), len(items))), it)
+        return True
+
+    def clear(self):
+        with self._edit() as data:
+            data["items"] = []
+            data["current_id"] = None
+
+
+def handle(store, kind, payload):
+    """The queue.* requests that work with or without a running player."""
+    if kind == "queue.list":
+        return store.page(payload.get("offset"), payload.get("limit"))
+    if kind == "queue.add":
+        raw = payload.get("items")
+        if not isinstance(raw, list) or not raw or len(raw) > PAGE_ITEMS:
+            raise BridgeError("BAD_REQUEST", "一次可以加入 1 到 %d 项" % PAGE_ITEMS)
+        items = []
+        for i, r in enumerate(raw):
+            try:
+                items.append(make_item(r))
+            except BridgeError as e:
+                e.extra["index"] = i        # nothing is added; tell which one is wrong
+                raise
+        return store.add(items, insert_next=bool(payload.get("insert_next")))
+    if kind == "queue.remove":
+        if not store.remove(payload.get("id")):
+            raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
+    elif kind == "queue.move":
+        to = as_int(payload.get("to"))
+        if to is None or not store.move(payload.get("id"), to):
+            raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
+    elif kind == "queue.clear":
+        store.clear()
+    else:
+        raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
+    return {"rev": store.load()["rev"]}
