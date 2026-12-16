@@ -147,6 +147,7 @@
         syncText: "",
         missingFile: "",
         currentItemId: null,
+        catchup: null,
         members: [],
         playlist: [],
         chat: [],
@@ -240,7 +241,7 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
-    const tools = window.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin });
+    const tools = window.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction });
 
     function beginSeekDrag() {
       if (elSeek.disabled) return;
@@ -331,6 +332,9 @@
       } else if (typeof data.private === "boolean") {
         r.following = Boolean(r.active) && !data.private;
       }
+      if (r.catchup?.active && r.following) st.sideTab = "room";
+      if ("catchup" in data) r.catchup = data.catchup;
+      if (!r.active || r.following) r.catchup = null;
       if (typeof data.room === "string") r.name = data.room;
       if (typeof data.name === "string") r.name = data.name;
       if (typeof data.me === "string") r.me = data.me;
@@ -957,6 +961,24 @@
       }
       if (isPrivateInRoom()) {
         elStageBanner.hidden = false;
+        const chase = st.room.catchup;
+        if (chase) {
+          const act = chase.active ? "cancel-catchup" : "room-catchup";
+          if (!elStageBanner.querySelector('[data-act="' + act + '"]')) {
+            elStageBanner.className = "yqk-stage-banner private yqk-catchup";
+            elStageBanner.innerHTML =
+              '<div class="yqk-banner-left">' + icon("lock", 15) + '<span><strong></strong><span></span></span></div>' +
+              '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="' +
+              act + '">' + (chase.active ? "取消追赶" : "智能追赶") + '</button>' +
+              '<button type="button" class="yqk-btn plain sm" data-act="room-back">立即同步</button></div>';
+          }
+          elStageBanner.querySelector("strong").textContent = chase.suspended ? "追赶已暂停" :
+            chase.active ? (chase.paused ? "追至暂停处" : "追赶中") : "自己看";
+          elStageBanner.querySelector("strong + span").textContent = " · 落后 " + chase.gap + " 秒" +
+            (chase.suspended ? "" : " · " + chase.rate + "× · " +
+              (chase.limited ? "片尾前可能追不上" : "约 " + chase.eta + " 秒追上"));
+          return;
+        }
         elStageBanner.className = "yqk-stage-banner private";
         elStageBanner.innerHTML =
           '<div class="yqk-banner-left">' +
@@ -1891,8 +1913,23 @@
             openDrawer({ type: "create" });
             return;
           }
-          await handleAction("room-back");
+          await handleAction(st.room.catchup ? "room-catchup" : "room-back");
           return;
+        case "room-catchup":
+        case "cancel-catchup": {
+          const start = act === "room-catchup";
+          try {
+            const res = await syncCall(start ? "room.catchup" : "room.cancel_catchup",
+              start ? { id: st.room.currentItemId } : {});
+            applySyncState(res);
+            st.view = "player";
+            if (!start) showToast("info", "已取消追赶，继续自己看");
+            renderAll();
+          } catch (err) {
+            showToast("warn", err.message || "暂时无法追赶，请稍后重试");
+          }
+          return;
+        }
         case "room-trust": {
           const pending = st.room.untrusted;
           if (!pending || !pending.confirmation || el.dataset.confirm !== pending.confirmation ||

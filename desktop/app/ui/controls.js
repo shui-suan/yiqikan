@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -110,6 +110,15 @@
       pip.disabled = !pb.loaded && !st.pip;
       if (menu === "volume" || menu === "brightness") refreshSlider();
       if (menu === "rate") {
+        const c = st.room.catchup;
+        const smart = panel.querySelector("[data-action=catchup]");
+        if (smart) {
+          const changed = smart.hidden !== !c;
+          smart.hidden = !c;
+          if (c) smart.textContent = c.active ? "取消追赶 · 手选倍速也会退出" :
+            "智能追赶 · " + c.rate + "× · " + (c.limited ? "时间不足" : "约 " + c.eta + " 秒");
+          if (changed) place();
+        }
         for (const el of panel.querySelectorAll("[data-rate]"))
           el.setAttribute("aria-pressed", Math.abs(+el.dataset.rate - pb.rate) < .01);
       }
@@ -250,7 +259,8 @@
       const titles = { volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置" };
       let body;
       if (kind === "rate") {
-        body = '<div class="tool-rates">' + speeds.map(n => option('data-rate="' + n + '"', n + "×",
+        body = '<button type="button" data-action="catchup" hidden class="yqk-btn primary sm"></button>' +
+          '<div class="tool-rates">' + speeds.map(n => option('data-rate="' + n + '"', n + "×",
           Math.abs(n - st.playback.rate) < .01)).join("") + '</div>';
       } else if (kind === "volume" || kind === "brightness") {
         const sound = kind === "volume";
@@ -356,6 +366,10 @@
       }
       try {
         switch (target.dataset.action) {
+          case "catchup":
+            close();
+            if (st.room.catchup) await handleAction(st.room.catchup.active ? "cancel-catchup" : "room-catchup");
+            break;
           case "close": close(); break;
           case "reset":
             if (menu === "volume") mute();

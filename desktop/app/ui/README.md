@@ -26,7 +26,7 @@
    - **桥协议 v1.4**：`hello`、`open`（含 `trust_once / trust_host`）、`queue.list`、`queue.add`、`queue.select`（含 `trust_once / trust_host`）、`queue.remove`、`queue.clear`、`control.toggle_pause`、`control.seek`、`control.rate`、`control.sub_visibility`、`plugin.toggle`
    - **桌面播控扩展** 使用 `control.volume`、`control.mute`、`control.brightness`、`control.qualities`、`control.quality` 和弹幕插件的 `settings` 操作。
    - **窗口宿主操作**：`window.open_files`（`{ mode: "play" | "queue" }`，路径留在宿主）、`window.fullscreen`、`window.pip`、`window.wide`、`window.copy_text`、`window.networks`（网卡名、IPv4 地址和分类）
-   - **同步插件操作（`plugin.call`，`plugin_id: "sync"`）**：`room.create`、`room.join`、`room.leave`、`room.ready`、`room.chat`、`room.share`、`room.private`（切到自己看，须后台确认 `following: false`）、`room.back`、`room.select`、`room.remove`、`room.osd_chat`、`room.rescan`
+   - **同步插件操作（`plugin.call`，`plugin_id: "sync"`）**：`room.create`、`room.join`、`room.leave`、`room.ready`、`room.chat`、`room.share`、`room.private`（切到自己看，须后台确认 `following: false`）、`room.catchup`、`room.cancel_catchup`、`room.back`、`room.select`、`room.remove`、`room.osd_chat`、`room.rescan`
 5. `ui.js` 订阅的 `client.onEvent({ type, payload })` 事件：
    - `state.snapshot`、`playback.updated`、`queue.updated`、`ui.toast`、`connection.state`、`window.fullscreen_changed`
    - `plugin.event`（`plugin_id: "sync"`：`room.state`、`room.members`、`room.playlist`、`room.chat`、`room.missing_file`、`room.disconnected`）

@@ -80,6 +80,26 @@ check("聊天空格、发消息、私人选片、取消分享、回房、退房�
   assert.equal(await items.count(), count);
 });
 
+check("同片回看可智能追赶、取消和立即同步，换片不显示追赶", async (p, act, choose) => {
+  await act("mode-solo");
+  await p.locator("#yqk-seek").evaluate(e => {
+    e.value = 9;
+    for (const kind of ["input", "change"]) e.dispatchEvent(new Event(kind));
+  });
+  await p.waitForSelector("[data-act=room-catchup]");
+  assert.match(await p.innerText(".yqk-catchup"), /落后.*×.*秒追上/);
+  await p.click("#yqk-btn-rate");
+  await p.click("[data-action=catchup]");
+  await act("cancel-catchup");
+  await act("mode-room");
+  await p.waitForSelector("[data-act=cancel-catchup]");
+  await act("room-back");
+  await p.waitForSelector("#yqk-room-members");
+  await choose("private");
+  await p.waitForSelector("[data-act=drawer-share-current]");
+  assert.equal(await p.locator(".yqk-catchup").count(), 0);
+});
+
 check("首页建房时，播放进度刷新后保留输入值和焦点", async (p, act, choose) => {
   await choose("solo");
   await p.waitForSelector("#yqk-side [data-act=pick-personal]");

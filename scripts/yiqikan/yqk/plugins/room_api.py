@@ -459,6 +459,7 @@ class RoomApi:
                 "transport": self._transport,
                 "hosting": self.local_server is not None and self._in_room(), "ended": self._ended,
                 "osd_chat": self._osd_chat, "room": self.room_name, "me": self.my_name, "named": self._named, "ready": self.ready,
+                "catchup": self._review if self.private and self._in_room() else None,
                 "private": self.private and self._in_room(), "members": members,
                 "title": item_label(it) if it else "", "count": len(self.items),
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": item_label(it),

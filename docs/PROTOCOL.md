@@ -77,6 +77,8 @@ S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"ad
 ## 桌面窗口增量（兼容 v1）
 
 - Test06 房间条目的网址由各端单独加载。一般直链的参数值、排序、重复字段及已有百分号编码原样保留。支持的 B站和 YouTube 视频页继续归一化。
+- 个人回看同一影片时，桌面端可用同步插件的 `room.catchup` 提交当前房间条目 `id`。用 `room.cancel_catchup` 恢复原倍速并继续自己看，或用 `room.back` 直接同步。本机 `room_updated.catchup` 包含 `active`、`suspended`、`gap`（落后秒数）、`rate`、`eta`（预计追上所需秒数）、`paused`（房间暂停）和 `limited`（可能来不及在片尾前追上），不可用时为 `null`。
+- 追赶只在本机执行，沿用自己看的房间上报规则。以房间时钟为准，接近目标时每 100 毫秒采样，误差不超过 0.3 秒后恢复 1× 并回房。换片、断线、房间时钟超过 5 秒未更新或个人进度领先超过容差时退出追赶。服务端无需升级。
 - 遇到陌生来源时，本机插件 `room_updated` 的 `untrusted` 提供 `id`、`host`、`label` 和本次 `confirmation`。桌面端通过 `room.trust` 回传 `id`、`host` 和 `confirmation`。仅在当前房间的同一待确认条目及网址仍匹配时加载一次。不会将该域名加入会话白名单。不同成员各自决定。拒绝走 `room.private`，重试走 `room.back`，加载失败时 `failed.id` 对应当前条目。
 
 - 纯排队的 `pl_add` 可带 `queue_only=true`，与 `select=false` 一起使用时，空房间也不自动选第一项。不带该字段沿用旧行为。

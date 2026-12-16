@@ -26,6 +26,7 @@ from ..mpvipc import MpvError
 from ..netclient import NetClient
 from ..plugin import BridgePlugin
 from ..queue_store import public_item
+from .catchup import CatchupMixin
 from .room_api import RoomApi
 
 log = logging.getLogger("yiqikan.sync")
@@ -69,7 +70,7 @@ def local_addresses():
     return out
 
 
-class SyncPlugin(RoomApi, BridgePlugin):
+class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     plugin_id = "sync"
     name = "同步房间"
     version = "1.0.0"
@@ -133,6 +134,7 @@ class SyncPlugin(RoomApi, BridgePlugin):
         self.privacy = cfg.str("filename_privacy")
         self._issued = []
         self._conn_args = (None, None)
+        self._init_catchup()
         self._api_init()
         if cfg.bool("server_autostart"):
             ctx.post(self._server_start)
@@ -155,6 +157,9 @@ class SyncPlugin(RoomApi, BridgePlugin):
             await self._on_tick()
 
     async def on_intercept_command(self, kind, payload, origin):
+        if self._chase and kind in ("control.rate", "control.seek"):
+            await self._end_chase()
+            self._changed()
         if kind == "lua.command":
             return await self._command(payload["cmd"], payload["arg"])
         if kind == "lua.chat":
@@ -168,7 +173,7 @@ class SyncPlugin(RoomApi, BridgePlugin):
 
     def owns_playback(self):
         # also while reconnecting: the room decides what comes next
-        return self.net is not None and not self.private
+        return self.net is not None and (not self.private or self._chase is not None)
 
     def notify(self, text):
         if self.cfg.bool("show_notifications"):
@@ -212,7 +217,8 @@ class SyncPlugin(RoomApi, BridgePlugin):
                        "at_local": self.net.to_local(st.get("at")) if self.net else now(),
                        "rev": int(st.get("rev") or 0), "by": st.get("by"), "ref": st.get("ref")}
         except (TypeError, ValueError):
-            pass
+            return
+        self._room_clock_at = now()
 
     def _share_name(self, path):
         if is_url(path):
@@ -280,6 +286,9 @@ class SyncPlugin(RoomApi, BridgePlugin):
         if name == "property-change":
             await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
         elif name == "seek":
+            if self._chase:
+                await self._end_chase()
+                self._changed()
             # a seek we did not ask for has started: hold drift correction until
             # it finishes, otherwise a sync message could undo the user's seek
             if self.own_seek is None or now() > self.own_seek[1]:
@@ -287,6 +296,7 @@ class SyncPlugin(RoomApi, BridgePlugin):
         elif name == "playback-restart":
             await self._on_restart()
         elif name == "end-file":
+            await self._end_chase()
             await self._on_end_file(e)
 
     async def _on_prop(self, name, value, old):
@@ -303,6 +313,11 @@ class SyncPlugin(RoomApi, BridgePlugin):
                 return
             if exp is not None and abs(exp - value) < 1e-6:
                 return
+            if self._chase and abs(value - self._chase.rate) > 1e-6:
+                # A direct key binding or external mpv control chose a speed.
+                self._chase.restore = value
+                await self._end_chase()
+                self._changed()
             self.user_speed = value / (SLOWDOWN_RATE if self.slowing else 1.0)
         elif name == "eof-reached":
             if value:
@@ -313,6 +328,7 @@ class SyncPlugin(RoomApi, BridgePlugin):
     async def _on_private_open(self):
         """The bridge opens something this user asked for. It is his own business
         until he shares it."""
+        await self._end_chase()
         if self.loading is not None:
             self.loading = None
             await self.mpv.set("start", "none")     # was meant for the room's video
@@ -327,6 +343,7 @@ class SyncPlugin(RoomApi, BridgePlugin):
         self._changed()
 
     async def _on_file_loaded(self, path, origin):
+        await self._end_chase()
         if origin is not None:
             it = self._current_item()
             if not self._desktop and it is not None and self._in_room() and self._key_for_path(path) == item_key(it):
@@ -377,6 +394,9 @@ class SyncPlugin(RoomApi, BridgePlugin):
     async def _on_restart(self):
         self.user_seeking = None
         pos = await self.mpv.get("time-pos")
+        if self.private and not self._chase:
+            self._review_sample(pos)
+            self._changed()
         if self.after_load:
             self.after_load = False
             await self._apply("load")
@@ -526,6 +546,7 @@ class SyncPlugin(RoomApi, BridgePlugin):
         if not self._in_room() or self.current is None:
             self.sys("房间现在没有在放视频", "error")
             return
+        await self._end_chase(joining=True)
         self.private = False
         self.user_seeking = None
         self._follow_selection = False
@@ -731,6 +752,8 @@ class SyncPlugin(RoomApi, BridgePlugin):
         if by == self.my_name:
             self._follow_selection = False
         if self.current != old:
+            await self._end_chase("房间已换片，已停止追赶")
+            self._room_clock_at = None
             self.pending_untrusted = self._failed = None
             # the server resets the play state on every switch; mirror it now so
             # the new file is not started from the old position
@@ -779,6 +802,8 @@ class SyncPlugin(RoomApi, BridgePlugin):
             self._was_connected = True
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
+            await self._end_chase("连接断开，已停止追赶")
+            self._room_clock_at = None
             self.joined = False
             self.lua("state", {"connected": False})
             if self._was_connected:
@@ -808,6 +833,9 @@ class SyncPlugin(RoomApi, BridgePlugin):
             pos = max(0.0, float(pos))
         else:
             pos = None
+        if self.private and not self._chase:
+            self._review_sample(pos)
+            self._changed()
         on_cur = self._on_current()
         if on_cur and not self.synced and pos is not None and not self.after_load:
             if self.rs["paused"] or abs(pos - self._expected()) < 1.0:
@@ -861,6 +889,8 @@ class SyncPlugin(RoomApi, BridgePlugin):
             self._changed()
 
     async def _disconnect(self, quiet=False):
+        await self._end_chase()
+        self._room_clock_at = None
         if self.net is None:
             return
         self._entered_room(BridgeError("CANCELLED", "连接已经结束"))

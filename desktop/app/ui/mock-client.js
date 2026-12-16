@@ -125,10 +125,26 @@
       };
     }
 
+    function previewChase() {
+      const r = sim.room, p = sim.playback;
+      const gap = r.room_pos - p.pos;
+      if (!r.active || r.following || !p.loaded || !r.room_item ||
+          r.room_item.id !== p.item_id || (!r.chase && gap <= .3)) return null;
+      const pace = r.room_paused ? 0 : 1;
+      const rate = r.chase?.rate || Math.min(2, Math.max(pace ? 1.25 : 1, pace + Math.round(gap) / 20));
+      return { active: !!r.chase, suspended: !!r.chase && p.paused, paused: r.room_paused,
+        gap: +gap.toFixed(1), rate, eta: Math.ceil(gap / (rate - pace)) };
+    }
+    function endChase() {
+      if (!sim.room.chase) return;
+      sim.playback.rate = sim.room.chase.restore;
+      sim.room.chase = null;
+    }
     function makeRoomPayload() {
       return {
         active: sim.room.active,
         following: sim.room.following,
+        catchup: previewChase(),
         name: sim.room.name,
         me: sim.room.me,
         invite: sim.room.invite,
@@ -177,6 +193,7 @@
     }
 
     function loadItemIntoPlayback(item, startPos) {
+      endChase();
       sim.playback = {
         loaded: true,
         title: item.title || item.name || item.uri,
@@ -208,8 +225,17 @@
           if (sim.room.active && sim.room.following) {
             sim.room.room_pos = sim.playback.pos;
           }
+          if (sim.room.chase && sim.room.room_pos - sim.playback.pos <= .3) {
+            endChase();
+            sim.playback.pos = sim.room.room_pos;
+            sim.playback.paused = sim.room.room_paused;
+            sim.playback.rate = 1;
+            sim.room.following = true;
+            pushRoom();
+          }
           pushPlayback();
         }
+        if (sim.room.active && !sim.room.following && previewChase()) pushRoom();
       }, 1000);
     }
 
@@ -437,9 +463,11 @@
         return { paused: sim.playback.paused };
       }
       if (type === "control.seek") {
+        endChase();
         const pos = Math.max(0, Math.min(sim.playback.dur || 600, Number(p.pos) || 0));
         sim.playback.pos = pos;
         if (sim.room.active && sim.room.following) sim.room.room_pos = pos;
+        if (sim.room.active && !sim.room.following) pushRoom();
         pushPlayback();
         return { pos: pos };
       }
@@ -459,6 +487,7 @@
         return sim.plugins.find(x => x.plugin_id === "danmaku").ui = { settings: p.args };
       }
       if (type === "control.rate") {
+        if (sim.room.chase) { endChase(); pushRoom(); }
         sim.playback.rate = Math.max(0.25, Math.min(4, Number(p.rate) || 1));
         pushPlayback();
         return { rate: sim.playback.rate };
@@ -560,6 +589,7 @@
           return makeRoomPayload();
         }
         if (act === "room.leave") {
+          endChase();
           sim.room.mapping = null;
           sim.room.hosting = false;
           sim.room.transport = "";
@@ -615,6 +645,18 @@
             throw { code: "BAD_REQUEST", message: "当前未加入房间" };
           }
           sim.room.following = false;
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.catchup" || act === "room.cancel_catchup") {
+          const c = previewChase();
+          if (act === "room.cancel_catchup") endChase();
+          else if (c && !c.active) {
+            sim.room.chase = { restore: sim.playback.rate, rate: c.rate };
+            sim.playback.rate = c.rate;
+            sim.playback.paused = false;
+          }
+          pushPlayback();
           pushRoom();
           return makeRoomPayload();
         }

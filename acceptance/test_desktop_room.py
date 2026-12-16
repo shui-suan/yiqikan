@@ -19,7 +19,7 @@ RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
 def released(tmp):
     apps = []
     for name in ["甲", "乙"]:
-        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test07")
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test08")
         archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         print("窗口", name, version)
@@ -104,6 +104,51 @@ async def connection(mode, tmp):
             print("通过  转发使用两个不同的 TCP 端口，转发流中未出现明文聊天或片单")
     else:
         yield {}
+
+
+async def catchup(a, b):
+    """A reviews the shared video locally, B never receives A's replay seeks."""
+    await a.until("room.catchup?.gap>14 && !room.catchup.active", 5)
+    await click(a, "#yqk-btn-rate")
+    await click(a, '[data-rate="1.5"]')
+    await a.until("last.rate===1.5", 4)
+    await click(a, "#yqk-btn-rate")
+    await click(a, "[data-action=catchup]")
+    await a.until("room.private && room.catchup.active && !last.paused && last.pos>9.5 && last.rate>1", 6)
+    assert await b.js("last.paused && Math.abs(last.pos-24)<0.5")
+    await action(a, "ctrl-toggle")
+    await a.until("last.paused && room.catchup.suspended", 4)
+    await action(a, "cancel-catchup")
+    await a.until("room.private && !room.catchup.active && last.rate===1.5", 4)
+    print("通过  倍速菜单、暂停、取消恢复 1.5×，朋友仍暂停在 24 秒")
+    await action(a, "mode-room")
+    await a.until("room.private && room.catchup.active && !last.paused", 5)
+    await a.until("!room.private && last.paused && last.rate===1 && Math.abs(last.pos-24)<0.36", 20)
+    assert await b.js("last.paused && Math.abs(last.pos-24)<0.5")
+    print("通过  追到朋友暂停处，自动回房", await a.js("last.pos"), await b.js("last.pos"))
+    await action(a, "mode-solo")
+    await playhead(a, 22)
+    await b.until("room.members.some(m=>m.status==='away')", 6)
+    if not await b.js("room.ready"):
+        await action(b, "room-ready")
+        await b.until("room.ready", 4)
+    await action(b, "ctrl-toggle")
+    await b.until("!last.paused && last.pos>24", 6)
+    await a.until("room.catchup?.gap>2 && !room.catchup.paused", 5)
+    await action(a, "room-catchup")
+    await a.until("room.private && last.rate>1 && last.rate<=2 && !last.paused", 5)
+    print("通过  播放中已启动追赶", await a.js("room.catchup"))
+    await a.until("!room.private && !room.catchup && last.rate===1 && !last.paused", 27)
+    assert await b.js("!last.paused && last.pos>25")
+    await action(b, "ctrl-toggle")
+    await a.until("last.paused && !room.private", 6)
+    # playback.updated caches position at 1 Hz. Sample both after the pause.
+    for app in (a, b):
+        await app.until("last.paused && room.playback.paused && Math.abs(last.pos-room.playback.pos)<0.31", 6)
+    assert abs(await a.js("last.pos") - await b.js("last.pos")) <= 0.31
+    print("通过  播放中自动恢复 1× 同看，朋友暂停后两边对齐", await a.js("last.pos"), await b.js("last.pos"))
+    await action(a, "mode-solo")
+    await playhead(a, 9)
 
 
 async def paired(a, b, mode, settings):
@@ -224,8 +269,10 @@ async def paired(a, b, mode, settings):
     await asyncio.sleep(1)
     assert await b.js("last.paused && Math.abs(last.pos-24)<0.5")
     assert await a.js("Math.abs(last.pos-9)<0.5")
+    if "--catchup" in sys.argv:
+        await catchup(a, b)
     await action(a, "room-back")
-    await a.until("!room.private && Math.abs(last.pos-24)<0.5", 7)
+    await a.until("!room.private && Math.abs(last.pos-room.playback.pos)<0.5", 7)
     print("通过  自己看时跳到 9 秒不改变对方的 24 秒，回到房间重新对齐")
     await action(a, "drawer-leave")
     await action(a, "confirm-leave")

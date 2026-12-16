@@ -21,6 +21,7 @@ yqk/netclient.py
 yqk/panel.py
 yqk/plugin.py
 yqk/plugins/__init__.py
+yqk/plugins/catchup.py
 yqk/plugins/danmaku.py
 yqk/plugins/panel.py
 yqk/plugins/room_api.py
