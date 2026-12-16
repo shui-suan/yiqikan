@@ -104,6 +104,11 @@ def main():
     n = len(calls)
     danmaku.build("https://www.bilibili.com/video/BV17Ky6zqETA/?p=2", tmp)
     check(not any("comment.bilibili.com" in u for u in calls[n:]), "second build uses the cache")
+    custom, _, _, _ = danmaku.build("https://www.bilibili.com/video/BV17Ky6zqETA/?p=2", tmp,
+                                    size=32, opacity=0.6)
+    with open(custom, encoding="utf-8-sig") as f:
+        text = f.read()
+    check(custom != path and ",32,&H66FFFFFF" in text, "style changes invalidate rendered ASS")
     print("\nALL %d DANMAKU CHECKS PASSED" % len(PASSED))
 
 

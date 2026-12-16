@@ -202,6 +202,11 @@
 | `control.toggle_pause` | 【第一批】 | `{}` | 切换播放/暂停。 |
 | `control.seek` | 【第一批】 | `{ "pos": 179.0, "mode?": "absolute\|relative" }` | 跳转进度（秒，下限钳制为 0）。 |
 | `control.rate` | 后续 | `{ "rate": 1.25 }` | 设置倍速（范围 `0.25 ~ 4.0`）。 |
+| `control.volume` | 桌面 | `{ "value": 60 }` | 播放器音量 0–100，正值解除静音。 |
+| `control.mute` | 桌面 | `{ "muted": true }` | 只接收布尔值。 |
+| `control.brightness` | 桌面 | `{ "value": 0 }` | 画面亮度 −100 至 100，0 为原值。 |
+| `control.qualities` | 桌面 | `{}` | 返回 `entry` 和 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
+| `control.quality` | 桌面 | `{ "entry": 1, "id": 2 }` | 切换当前片源的视频轨。换片后原选择失效。 |
 | `control.sub_visibility` | 后续 | `{ "visible": true }` | 切换字幕/弹幕轨道可见性。 |
 
 #### D. 插件管理与命名空间透传
@@ -209,6 +214,7 @@
 |---|---|---|---|
 | `plugin.list` | 【第一批】 | `{}` | 返回已注册插件列表、启用状态、UI 状态快照。 |
 | `plugin.toggle` | 【第一批】 | `{ "plugin_id": "sync", "enabled": true }` | 热启用或停用指定插件（关闭后其状态与 OSD 图层自动清理，**绝不清空个人队列**）。 |
+| `plugin.call` | 桌面 | `{ "plugin_id": "danmaku", "action": "settings", "args": { "size": 46, "area": 0.75, "opacity": 0.85, "duration": 9 } }` | 支持部分更新。本机保存，正在播放 B 站视频时重载弹幕。 |
 | `plugin.call` | 后续 | `{ "plugin_id": "sync", "action": "share_item\|connect\|...", "args": { ... } }` | 向指定插件转发专属操作（如同步插件显式分享某一条个人片单 `share_item`，或连房/聊天/开服）。 |
 
 ---

@@ -37,6 +37,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 |---|---|---|
 | `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线 |
 | `window.video` | `{x, y, width, height, dpr, visible, holes?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形 |
+| `window.wide` | `{on}` | 切换宽屏，最大化时默认进入宽屏 |
+| `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
 | `window.fullscreen` | `{on}` | 进出全屏 |
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
 | `window.drop` | `{mode}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取 |
@@ -45,7 +47,7 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | 推送 | 内容 |
 |---|---|
 | `window.state` | 同上，有变化就推 |
-| `window.pointer` | `{active}`，全屏时鼠标动了或停了 2.5 秒 |
+| `window.pointer` | `{active}`，全屏、宽屏或画中画时鼠标移动，或停止 2.5 秒 |
 | `window.key` | `{key: "click" 或 "chat"}`，画面上点了一下或按了回车；键盘焦点始终归页面 |
 
 最小示例在 `demo/`：`host-client.js` 包装成 `client.request(type, payload)` 和 `client.onEvent(fn)`，`demo.js` 演示画面跟随占位元素。

@@ -32,7 +32,8 @@ from .queue_store import QueueStore, make_item, public_label, target_of
 log = logging.getLogger("yiqikan.core")
 
 OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
-            "paused-for-cache", "speed", "media-title", "sub-visibility", "focused"]
+            "paused-for-cache", "speed", "media-title", "sub-visibility", "focused",
+            "volume", "mute", "brightness", "height", "vid"]
 LOAD_TIMEOUT = 25.0            # the browser pauses its own video after our answer
 EXTERNAL = "entry:"            # origins of requests made by the user
 IN_MPV = "entry:mpv"           # ... typed or pressed inside mpv
@@ -643,6 +644,9 @@ class Bridge:
             title = path if is_url(path) else os.path.basename(path)
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,
+                "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
+                "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
+                "vid": num(self.m.get("vid")), "sub_visible": self.m.get("sub-visibility") is not False,
                 "buffering": bool(self.m.get("paused-for-cache")), "loading": self.loading is not None,
                 "item_id": self.item_id, "origin": self._last_origin, "ts": int(time.time())}
 
@@ -715,6 +719,30 @@ class Bridge:
             return await self._control(kind[8:], payload)
         raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
 
+    async def _qualities(self):
+        # The desktop gets only track ids and numeric metadata, never track titles,
+        # external filenames, the stream URL or yt-dlp's signed segment URLs.
+        tracks = await self.mpv.get("track-list") or []
+        result = []
+        for t in tracks:
+            if not isinstance(t, dict) or t.get("type") != "video" or t.get("image") or t.get("albumart"):
+                continue
+            if type(t.get("id")) is not int or t["id"] <= 0:
+                continue
+            row = {"id": t["id"], "selected": bool(t.get("selected"))}
+            if t.get("codec") in ("av1", "h264", "hevc", "vp9", "vp8", "mpeg2video", "mpeg4"):
+                row["codec"] = t["codec"]
+            for key, name in (("demux-h", "height"), ("demux-w", "width"), ("hls-bitrate", "bitrate"),
+                              ("demux-fps", "fps")):
+                v = t.get(key)
+                if type(v) in (int, float) and 0 < v < 10**10:
+                    row[name] = round(v)
+            if row["selected"] and not row.get("height") and type(self.m.get("height")) is int:
+                row["height"] = self.m["height"]
+            result.append(row)
+        result.sort(key=lambda r: (r.get("height", 0), r.get("bitrate", 0)), reverse=True)
+        return {"entry": self.entry, "tracks": result[:128]}
+
     async def _control(self, what, payload):
         # in a room these look like something the user did in mpv, which is
         # exactly what they are: the sync plugin passes them on
@@ -739,6 +767,30 @@ class Bridge:
                 if rate is None or not 0.25 <= rate <= 4.0:
                     raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
                 await self.mpv.command("set_property", "speed", rate)
+            elif what in ("volume", "brightness"):
+                value = payload.get("value")
+                low = 0 if what == "volume" else -100
+                if type(value) not in (int, float) or not low <= value <= 100:
+                    raise BridgeError("BAD_REQUEST", "调节值超出范围")
+                await self.mpv.command("set_property", what, round(value))
+                if what == "volume" and value > 0 and self.m.get("mute"):
+                    await self.mpv.command("set_property", "mute", False)
+            elif what == "mute":
+                if type(payload.get("muted")) is not bool:
+                    raise BridgeError("BAD_REQUEST", "静音状态无效")
+                await self.mpv.command("set_property", "mute", payload["muted"])
+            elif what == "qualities":
+                return await self._qualities()
+            elif what == "quality":
+                vid = payload.get("id")
+                if (self.loading or type(vid) is not int or type(payload.get("entry")) is not int
+                        or self.entry != payload["entry"]
+                        or vid not in {r["id"] for r in (await self._qualities())["tracks"]}):
+                    raise BridgeError("BAD_REQUEST", "影片或可用清晰度已变化，请重新选择")
+                pos = await self.mpv.get("playlist-pos")
+                if type(pos) is not int or await self.mpv.get("playlist/%d/id" % pos) != self.entry:
+                    raise BridgeError("BAD_REQUEST", "影片已切换，请重新选择")
+                await self.mpv.command("set_property", "vid", vid)
             elif what == "sub_visibility":
                 await self.mpv.command("set_property", "sub-visibility", bool(payload.get("visible")))
             else:

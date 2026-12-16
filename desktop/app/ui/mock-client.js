@@ -274,6 +274,11 @@
         return { path: "D:\\Videos\\本地测试影片_" + seq + ".mkv", name: "本地测试影片_" + seq + ".mkv" };
       }
 
+      if (type === "window.wide" || type === "window.pip") {
+        sim[type.slice(7)] = !!p.enabled;
+        emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip });
+        return { enabled: !!p.enabled };
+      }
       if (type === "window.fullscreen") {
         sim.fullscreen = Boolean(p.enabled);
         emit("window.fullscreen_changed", { enabled: sim.fullscreen });
@@ -437,6 +442,21 @@
         if (sim.room.active && sim.room.following) sim.room.room_pos = pos;
         pushPlayback();
         return { pos: pos };
+      }
+      if (type === "control.qualities") {
+        return { entry: 1, tracks: [1080, 720, 480].map(height =>
+          ({ height, id: height, selected: height === (sim.playback.height || 1080) })) };
+      }
+      if (type === "control.quality" || type === "control.volume" || type === "control.brightness" || type === "control.mute") {
+        if (type === "control.mute") sim.playback.muted = p.muted;
+        else if (type === "control.quality") sim.playback.height = p.id;
+        else sim.playback[type.slice(8)] = p.value;
+        if (type === "control.volume" && p.value > 0) sim.playback.muted = false;
+        pushPlayback();
+        return {};
+      }
+      if (type === "plugin.call" && p.plugin_id === "danmaku" && p.action === "settings") {
+        return sim.plugins.find(x => x.plugin_id === "danmaku").ui = { settings: p.args };
       }
       if (type === "control.rate") {
         sim.playback.rate = Math.max(0.25, Math.min(4, Number(p.rate) || 1));
@@ -673,6 +693,8 @@
 
     // -------------------------------------------------------- 预览场景一键切换（供 preview.html 调用）
     function loadPreset(presetName) {
+      sim.fullscreen = sim.pip = sim.wide = false;
+      emit("window.presentation", { fullscreen: false, wide: false, pip: false });
       sim.connected = true;
       sim.plugins.forEach(function (p) {
         p.enabled = p.plugin_id !== "panel";

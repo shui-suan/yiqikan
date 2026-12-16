@@ -4,16 +4,17 @@
 
 ## 文件清单
 - `theme.css`：全部颜色、字号、圆角、间距、布局尺寸令牌（后续风格化只需改此文件）。
-- `ui.css`：完整布局与组件样式，保证 **HWND-safe（无网页浮层覆盖 `#video-slot`）**：
+- `ui.css`：普通窗口布局与组件样式：
   - 私人观看/缺片/断线提示条固定在 `#video-slot` 上方；
   - 播控条固定在 `#video-slot` 下方；
   - 建房、加入、邀请、分享确认、粘贴链接、陌生域名确认、退房确认均在右侧侧栏内嵌抽屉展开。
+- `controls.js`、`controls.css` 处理播放菜单、滚轮和沉浸模式。全屏、宽屏和置顶小窗保持视频区域不变。宿主按 `window.video.holes` 传入的矩形裁出控件区域，闲置 2.5 秒后收起。输入、拖动和选择期间保持可见。
 - `icons.js`：本地内联 SVG 矢量图标与头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，**不含任何模拟数据、虚构封面、上次进度或房主标记**。
 - `mock-client.js` & `preview.html`：独立预览入口（仅用于离线演示，正式 `desktop/app/index.html` 不引入）。
 
 ## 正式接入方式（供 `desktop/app/index.html` 与 `client.js`）
-1. 依次加载 `theme.css`、`ui.css`、`icons.js`、`../network.css`、`../network.js`、`ui.js`。路径以本目录为基准。
+1. 依次加载 `theme.css`、`ui.css`、`icons.js`、`../network.css`、`../network.js`、`controls.css`、`controls.js`、`ui.js`。路径以本目录为基准。
 2. 挂载界面：
    ```js
    const ui = window.YqkUI.mount(document.getElementById("app"), client);
@@ -23,7 +24,8 @@
    - 切回首页时其父容器 `#yqk-main` 设为 `hidden`，`#video-slot` 尺寸归零，宿主据此隐藏 `mpv` 画面。
 4. `ui.js` 使用的 `client.request(type, payload)` 清单：
    - **桥协议 v1.4**：`hello`、`open`（含 `trust_once / trust_host`）、`queue.list`、`queue.add`、`queue.select`（含 `trust_once / trust_host`）、`queue.remove`、`queue.clear`、`control.toggle_pause`、`control.seek`、`control.rate`、`control.sub_visibility`、`plugin.toggle`
-   - **窗口宿主操作**：`window.open_files`（`{ mode: "play" | "queue" }`，路径留在宿主）、`window.fullscreen`、`window.copy_text`、`window.networks`（网卡名、IPv4 地址和分类）
+   - **桌面播控扩展** 使用 `control.volume`、`control.mute`、`control.brightness`、`control.qualities`、`control.quality` 和弹幕插件的 `settings` 操作。
+   - **窗口宿主操作**：`window.open_files`（`{ mode: "play" | "queue" }`，路径留在宿主）、`window.fullscreen`、`window.pip`、`window.wide`、`window.copy_text`、`window.networks`（网卡名、IPv4 地址和分类）
    - **同步插件操作（`plugin.call`，`plugin_id: "sync"`）**：`room.create`、`room.join`、`room.leave`、`room.ready`、`room.chat`、`room.share`、`room.private`（切到自己看，须后台确认 `following: false`）、`room.back`、`room.select`、`room.remove`、`room.osd_chat`、`room.rescan`
 5. `ui.js` 订阅的 `client.onEvent({ type, payload })` 事件：
    - `state.snapshot`、`playback.updated`、`queue.updated`、`ui.toast`、`connection.state`、`window.fullscreen_changed`

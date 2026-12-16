@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 
 from test_desktop_room import released, action, rig, fit
+from test_desktop import click
 
 SIGNED = "/stream?id=1&timestamp=123&id=2&si=abc&token=a%20b%2fc%3D&list=4,5"
 BILI = "https://www.bilibili.com/video/BV1GJ411x7h7/"
@@ -197,6 +198,31 @@ async def main():
             if "--bili" in sys.argv:
                 assert await open_url(app, BILI, True)
                 print("通过  B站页面")
+                if "--quality" in sys.argv:
+                    await app.js("""window.loadedComments=false;
+                      chrome.webview.addEventListener("message", ({data:m})=>{
+                        if(m.type==="plugin.event" && m.payload.plugin_id==="danmaku" &&
+                            m.payload.name==="loaded") loadedComments=true;
+                      })""")
+                    await click(app, "#yqk-btn-quality")
+                    await app.until("!!document.querySelector('#quality-rows [data-height]')", 6)
+                    heights = await app.js("""Array.from(document.querySelectorAll(
+                        '#quality-rows [data-height]'), e=>Number(e.dataset.height))""")
+                    current = await app.js("last.height")
+                    other = next(h for h in heights if h and h != current)
+                    print("可选分辨率", heights)
+                    await click(app, '#quality-rows [data-height="%d"]' % other)
+                    await app.until("last.height===%d && !last.paused && !last.buffering" % other, 16)
+                    start = await app.js("last.pos")
+                    await app.until("last.pos>%f" % (start + .6), 12)
+                    print("通过  在线切换分辨率并继续播放", current, other)
+                    await click(app, "#yqk-btn-sub")
+                    await click(app, "#yqk-tools [data-action=plugin]")
+                    await app.until("!!document.querySelector('#adjust-size')", 6)
+                    await app.js("document.querySelector('#adjust-size').value=36")
+                    await click(app, "#yqk-tools [data-action=apply]")
+                    await app.until("loadedComments", 25)
+                    print("通过  B站视频开启弹幕、修改字号并加载")
                 return
             for target in ["/test.mkv", "/video", SIGNED] + (["/movie.mp4", "/watch.m3u8"] if encoder else []):
                 hits.clear()

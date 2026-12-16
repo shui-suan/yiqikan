@@ -3,6 +3,12 @@
   "use strict";
 
   const GLYPHS = {
+    sound: "M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8 M19 5q7 7 0 14",
+    muted: "M3 9h4l5-4v14l-5-4H3z M16 9l6 6m0-6l-6 6",
+    sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0 M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+    cinema: "M2 5.5h20v13H2z M6 9v6m12-6v6",
+    mini: "M21 8V4H3v15h6 M12 11h10v8H12z",
+    restore: "M10 4H4v6M4 4l7 7 M14 5h6v14H4v-5m8-2h8v7h-8z",
     down: "M6 9l6 6 6-6",
     right: "M9 6l6 6-6 6",
     back: "M20 12H4m7-7-7 7 7 7",

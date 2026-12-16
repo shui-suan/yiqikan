@@ -184,3 +184,64 @@ check("765×540 窗口下所有播控按钮都位于可见舞台内", async (p, 
   });
   assert.equal(clipped, 0);
 });
+
+check("打开影片位于播控区，倍速可直接选择，按 Esc 只关闭弹层", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector(".yqk-open");
+  assert.equal(await p.locator("#yqk-header [data-act=drawer-open]").count(), 0);
+  await act("ctrl-rate");
+  assert.equal(await p.locator("#yqk-tools [data-rate]").count(), 11);
+  await p.click('[data-rate="1.75"]');
+  await p.waitForFunction(() => document.querySelector("#yqk-btn-rate").textContent === "1.75×");
+  await p.click("#yqk-btn-wide");
+  await p.waitForSelector(".yqk-shell.cinema");
+  await act("ctrl-rate");
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator("#yqk-tools").isVisible(), false);
+  assert.equal(await p.locator(".yqk-shell.cinema").count(), 1);
+});
+
+check("宽屏静置隐藏三边，唤回后不打断输入，画中画可还原", async (p, act) => {
+  await p.click("#yqk-btn-wide");
+  await act("toggle-fold");
+  await p.waitForSelector("#yqk-side");
+  const rect = await p.locator("#video-slot").boundingBox();
+  await p.waitForSelector(".cinema.idle", { timeout: 5000 });
+  for (const selector of ["#yqk-header", "#yqk-side", "#yqk-deck"])
+    assert.equal(await p.locator(selector).isVisible(), false);
+  assert.deepEqual(await p.locator("#video-slot").boundingBox(), rect);
+  await p.mouse.move(rect.x + 40, rect.y + 180);
+  await act("toggle-fold");
+  await p.fill("#yqk-chat-input", "正在输入");
+  await p.waitForTimeout(2850);
+  assert.equal(await p.locator("#yqk-chat-input").inputValue(), "正在输入");
+  assert(await p.locator("#yqk-chat-input").isVisible());
+  await p.click("#yqk-btn-pip");
+  await p.waitForSelector(".cinema.mini");
+  await p.click("#yqk-btn-pip");
+  await p.waitForSelector(".cinema:not(.mini)");
+  await p.click("#yqk-btn-wide");
+  await p.waitForSelector("#yqk-shell:not(.cinema)");
+});
+
+check("窄屏可点击清晰度、弹幕、音量和亮度控件", async (p, act, choose) => {
+  await choose("solo");
+  await p.click("#btn-hide-ribbon");
+  await p.setViewportSize({ width: 704, height: 441 });
+  await p.click("#yqk-btn-quality");
+  await p.click('[data-height="720"]');
+  await p.waitForFunction(() => document.querySelector("#yqk-btn-quality").textContent === "720P");
+  await p.click("#yqk-btn-volume");
+  await p.locator("#adjust-volume").press("Home");
+  assert.equal(await p.locator("#adjust-volume").inputValue(), "0");
+  await p.click("#yqk-btn-brightness");
+  await p.locator("#adjust-brightness").press("End");
+  assert.equal(await p.locator("#adjust-brightness").inputValue(), "100");
+  await act("ctrl-sub");
+  await p.locator("#adjust-size").press("Home");
+  await p.click("[data-action=apply]");
+  await act("ctrl-sub");
+  assert.equal(await p.locator("#adjust-size").inputValue(), "20");
+  assert(await p.locator("#yqk-btn-fs").evaluate(el =>
+    el.getBoundingClientRect().right <= document.querySelector("#yqk-stage").getBoundingClientRect().right));
+});

@@ -1,0 +1,115 @@
+/* Player tool palette. The host uses these same element bounds for the mpv cut-outs. */
+.yqk-shell { position: relative; --deck-h: 120px; }
+.yqk-stage { position: relative; container-type: inline-size; }
+.yqk-open { flex: none; }
+.yqk-stamp { white-space: nowrap; }
+.yqk-play-group { gap: 5px; }
+.yqk-play-group .yqk-btn.quiet { padding: 0 8px; }
+.yqk-play-group .yqk-btn[aria-expanded=true],
+.yqk-play-group .yqk-btn:focus-visible,
+#yqk-tools button[aria-pressed=true] {
+  background: var(--yqk-accent-soft);
+  color: var(--yqk-accent);
+}
+#yqk-tools, #yqk-meter {
+  position: fixed;
+  z-index: 30;
+  padding: 12px 16px 16px;
+  background: var(--yqk-surface-card);
+  color: var(--yqk-text);
+  border: 1px solid var(--yqk-line-strong);
+  border-radius: var(--yqk-radius-lg);
+  box-shadow: var(--yqk-shadow-pop);
+}
+#yqk-tools {
+  width: min(264px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+}
+#yqk-tools > * { flex: none; }
+#yqk-tools small, #quality-rows { font-size: var(--yqk-fs-sm); color: var(--yqk-text-muted); }
+#yqk-tools .tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#yqk-tools .tool-row strong { font-size: var(--yqk-fs-base); }
+#yqk-tools [data-action=close] { font-size: 19px; }
+#yqk-tools .tool-rates { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+#yqk-tools .tool-rates button { padding: 0; font-size: var(--yqk-fs-md); font-variant-numeric: tabular-nums; }
+#yqk-tools .tool-range { display: grid; grid-template-columns: 1fr auto; gap: 3px; font-size: var(--yqk-fs-sm); }
+#yqk-tools output { font-variant-numeric: tabular-nums; color: var(--yqk-accent); }
+#yqk-tools .tool-range input { grid-column: 1 / -1; }
+#quality-rows { display: grid; gap: 4px; }
+#quality-rows button { justify-content: space-between; padding: 0 7px; color: var(--yqk-text); }
+#quality-rows button b { font-variant-numeric: tabular-nums; }
+#quality-rows button small { overflow: hidden; text-overflow: ellipsis; font-size: var(--yqk-fs-xs); }
+#quality-rows button:not([data-height]) { justify-content: center; color: var(--yqk-text-muted); }
+#yqk-btn-rate, #yqk-btn-quality { color: var(--yqk-text-secondary); }
+#yqk-meter {
+  padding: 7px 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 30%;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 645px) {
+  .yqk-deck { padding-inline: 10px; }
+  .yqk-play-group { gap: 2px; }
+  .yqk-play-group .yqk-btn.icon { width: 29px; }
+  .yqk-play-group .yqk-btn.quiet { padding-inline: 4px; }
+  .yqk-transport { gap: 4px; }
+  .yqk-stamp { margin-left: 2px; font-size: var(--yqk-fs-xs); }
+  .yqk-open { padding-inline: 7px; }
+  .yqk-open span { display: none; }
+}
+@container (max-width: 500px) {
+  #yqk-btn-back10, #yqk-btn-fwd10 { display: none; }
+  .yqk-play-group .yqk-btn.icon { width: 27px; }
+  .yqk-titleline { gap: 4px; }
+}
+@container (max-width: 418px) {
+  .yqk-transport { flex-wrap: wrap; justify-content: center; }
+}
+
+/* In cinema modes the slot stays fixed. Hiding the chrome never rescales the frame. */
+.yqk-shell.cinema .yqk-main { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.cinema .yqk-header, .cinema .yqk-deck, .cinema .yqk-side {
+  position: absolute;
+  z-index: 10;
+}
+.cinema .yqk-header { inset: 0 0 auto; }
+.cinema .yqk-deck { inset: auto 0 0; }
+.cinema .yqk-side {
+  inset: var(--yqk-topbar-h) 0 var(--deck-h) auto;
+  width: min(var(--yqk-aside-w), 100%);
+  display: none;
+}
+.yqk-shell.cinema.peek .yqk-side,
+.yqk-shell.cinema:has(#yqk-drawer:not([hidden])) .yqk-side { display: flex; }
+.cinema .yqk-toast-bar, .cinema .yqk-stage-banner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--yqk-topbar-h);
+  z-index: 8;
+  background: var(--yqk-surface-bar);
+}
+.cinema .yqk-toast-bar { z-index: 9; }
+.cinema:has(.yqk-room-confirm:not([hidden])) .yqk-toast-bar { display: none; }
+.cinema:is(.peek, :has(#yqk-drawer:not([hidden]))) :is(.yqk-stage-banner,.yqk-toast-bar) {
+  right: var(--yqk-aside-w);
+}
+.cinema.idle :is(.yqk-header,.yqk-deck,.yqk-side,.yqk-stage-banner) { display: none !important; }
+.cinema.idle .yqk-toast-bar { top: 0; }
+.cinema.mini :is(.yqk-header,.yqk-titleline,.yqk-stage-banner,.yqk-side,#yqk-btn-quality,#yqk-btn-brightness,
+                 #yqk-btn-sub,#yqk-btn-wide,#yqk-btn-rate,#yqk-btn-fs,#yqk-btn-back10,#yqk-btn-fwd10) { display: none !important; }
+.cinema.mini .yqk-deck { gap: 0; padding: 0 10px 3px; }
+.cinema.mini .yqk-transport { flex-wrap: nowrap; justify-content: space-between; }
+.cinema.mini .yqk-toast-bar { top: 0; right: 0; font-size: var(--yqk-fs-xs); }
+.cinema.mini #yqk-btn-pip { width: auto; padding-inline: 4px; }
+.cinema.mini #yqk-btn-pip::after { content: "还原"; font-size: var(--yqk-fs-xs); }

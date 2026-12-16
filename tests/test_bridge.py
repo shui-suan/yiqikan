@@ -117,6 +117,22 @@ async def alone(tmp):
     check(await until(lambda: A.mpv.props["path"] == A.path("a.mkv")), "typing a path plays it, without any room")
     check(await until(lambda: len(ids(A)) == 1 and A.bridge.item_id == ids(A)[0]), "it is the current entry of the personal list")
 
+    # Display controls never send media filenames or unfiltered track metadata to the UI.
+    for ctrl, payload in [("volume", dict(value=-1)), ("volume", dict(value=101)),
+                          ("brightness", dict(value=False)), ("brightness", dict(value=111)),
+                          ("mute", dict(muted="false")), ("quality", dict(entry=1, id=-4))]:
+        check(code(await e.ask("control."+ctrl, **payload)) == "BAD_REQUEST", "invalid "+ctrl+" rejected")
+    A.mpv.props["track-list"] = [{"type": "video", "id": 1, "selected": True, "demux-h": 720,
+                                 "external-filename": A.path("a.mkv"), "title": "private"},
+                                {"type": "video", "id": 2, "albumart": True},
+                                {"type": "audio", "id": 3, "title": "private"}]
+    formats = (await e.ask("control.qualities"))["data"]
+    check(formats["tracks"] == [{"id": 1, "height": 720, "selected": True}],
+          "quality options omit paths, titles, album art and audio tracks")
+    check(code(await e.ask("control.quality", entry=-123, id=1)) == "BAD_REQUEST",
+          "ignore a selection that belongs to another playlist entry")
+    A.mpv.props["track-list"] = []
+
     # silent adding
     loads = list(A.mpv.loads)
     r = await e.ask("queue.add", items=[{"input": A.path("b.mkv"), "client_item_id": "c1"},

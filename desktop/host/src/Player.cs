@@ -103,6 +103,7 @@ namespace Yiqikan
                 "--wid=" + parent.ToInt64(), "--input-ipc-server=" + path,
                 "--idle=yes", "--force-window=yes", "--keep-open=yes", "--ontop=no", "--fullscreen=no",
                 "--osc=no", "--window-dragging=no", "--save-position-on-quit=no",
+                "--script-opts-append=ytdl_hook-all_formats=yes",
                 "--script-opts-append=yiqikan-desktop=yes" };
             if (settings.MpvConfig != null) args.Insert(0, "--config-dir=" + settings.MpvConfig);
             var info = new ProcessStartInfo(settings.Mpv, string.Join(" ", args.ConvertAll<string>(Quote)))
@@ -126,6 +127,9 @@ namespace Yiqikan
             // 用户自己绑定的级别，比脚本里的默认按键优先
             foreach (var b in new[] {
                 new[] { "f", "fullscreen" }, new[] { "MBTN_LEFT_DBL", "fullscreen" }, new[] { "ESC", "escape" },
+                new[] { "p", "pip" }, new[] { "w", "wide" },
+                new[] { "WHEEL_UP", "wheel-up" }, new[] { "WHEEL_DOWN", "wheel-down" },
+                new[] { "Shift+WHEEL_UP", "wheel-light-up" }, new[] { "Shift+WHEEL_DOWN", "wheel-light-down" },
                 new[] { "ENTER", "chat" }, new[] { "KP_ENTER", "chat" }, new[] { "MBTN_LEFT", "click" },
                 new[] { "CLOSE_WIN", "close" }, new[] { "ALT+F4", "close" } })
                 await Command("keybind", b[0], "script-message yqk-desktop " + b[1]);

@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 import os
 
 from .. import danmaku
+from ..common import BridgeError
+from ..queue_store import write_json
 from ..media import is_url
 from ..plugin import BridgePlugin
 
@@ -38,6 +41,14 @@ class DanmakuPlugin(BridgePlugin):
         self.ctx = ctx
         self.cfg = ctx.bridge.cfg
         self.cache = os.path.normpath(os.path.join(ctx.bridge.script_dir, "..", "..", "yiqikan-cache", "danmaku"))
+        self.settings_file = os.path.join(ctx.data_dir, "settings.json")
+        self.options = {key: self.cfg.float("danmaku_" + key) for key in self.limits}
+        self.options["size"] = self.cfg.int("danmaku_size")
+        try:
+            with open(self.settings_file, encoding="utf-8") as f:
+                self.options.update(self._validate(json.load(f)))
+        except (OSError, ValueError, BridgeError):
+            pass
         self.token = 0
         self.url = None
         self.count = None
@@ -54,8 +65,29 @@ class DanmakuPlugin(BridgePlugin):
         if event == "media.loaded":
             self._start(data["path"])
 
+    limits = {"size": (20, 80), "duration": (4, 20), "area": (0.1, 1), "opacity": (0.1, 1)}
+
+    @classmethod
+    def _validate(cls, args):
+        if not isinstance(args, dict) or not args or not set(args) <= cls.limits.keys():
+            raise BridgeError("BAD_REQUEST", "弹幕参数无效")
+        for key, val in args.items():
+            low, high = cls.limits[key]
+            if type(val) not in (float, int) or not low <= val <= high or (key == "size" and type(val) is not int):
+                raise BridgeError("BAD_REQUEST", "弹幕参数超出范围")
+        return args
+
+    async def on_call(self, action, args):
+        if action != "settings":
+            return await super().on_call(action, args)
+        options = dict(self.options, **self._validate(args))
+        write_json(self.settings_file, options)
+        self.options = options
+        self._start(self.ctx.bridge.m.get("path"))
+        return self.get_ui_state()
+
     def get_ui_state(self):
-        return {"count": self.count}
+        return {"count": self.count, "settings": dict(self.options)}
 
     def _start(self, path):
         self.token += 1
@@ -65,8 +97,7 @@ class DanmakuPlugin(BridgePlugin):
 
     async def _fetch(self, url, token):
         cfg = self.cfg
-        opts = dict(size=cfg.int("danmaku_size") or 46, duration=cfg.float("danmaku_duration") or 9.0,
-                    area=cfg.float("danmaku_area") or 0.75, opacity=cfg.float("danmaku_opacity") or 0.85)
+        opts = dict(self.options)
         try:
             res = await asyncio.get_running_loop().run_in_executor(
                 None, functools.partial(danmaku.build, url, self.cache, cfg.str("proxy"), **opts))

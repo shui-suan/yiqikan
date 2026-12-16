@@ -9,7 +9,7 @@
     status.textContent = "请从桌面程序 Yiqikan.exe 启动。只想看界面演示，可单独打开 ui 文件夹里的 preview.html。";
     return;
   }
-  if (!window.YqkUI || !window.YqkIcons) {
+  if (!window.YqkUI || !window.YqkIcons || !window.YqkControls) {
     status.textContent = "界面文件不完整，请重新解压整个文件夹。";
     return;
   }
@@ -123,9 +123,9 @@
   }
 
   async function request(type, payload = {}) {
-    if (type === "window.fullscreen") {
+    if (["window.fullscreen", "window.wide", "window.pip"].includes(type)) {
       const state = await send(type, { on: !!payload.enabled });
-      return { enabled: state.fullscreen };
+      return { enabled: state[type.slice(7)] };
     }
     if (type === "window.copy_text") {
       await navigator.clipboard.writeText(payload.text);
@@ -173,6 +173,21 @@
       const visible = online && !document.hidden && !slot.firstElementChild &&
         width > 1 && height > 1 && ui.getState().playback.loaded;
       const rect = { x, y, width, height, dpr: window.devicePixelRatio, visible: !!visible };
+      // mpv has its own HWND. Clip only the visible controls, keeping video geometry stable.
+      rect.holes = [];
+      if (visible) {
+        const shell = root.querySelector("#yqk-shell");
+        const selector = shell.classList.contains("cinema")
+          ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-toast,#yqk-stage-banner" : "#yqk-tools,#yqk-meter";
+        for (const el of shell.querySelectorAll(selector)) {
+          const b = el.getBoundingClientRect();
+          if (b.width && b.height && b.left < x + width && b.top < y + height &&
+              b.right > x && b.bottom > y) {
+            rect.holes.push({ x: b.left, y: b.top, width: b.width, height: b.height,
+              radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0 });
+          }
+        }
+      }
       const key = JSON.stringify(rect);
       if (key === last) return;
       last = key;
@@ -180,9 +195,10 @@
     }
     videoUpdate = () => { if (!frame) frame = requestAnimationFrame(recalc); };
     const resize = new ResizeObserver(videoUpdate);
-    for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck"]) {
+    for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-tools", "yqk-meter"]) {
       resize.observe(document.getElementById(id));
     }
+    root.addEventListener("yqk-layout", videoUpdate);
     new MutationObserver(videoUpdate).observe(slot, { childList: true });
     window.addEventListener("resize", videoUpdate);
     document.addEventListener("visibilitychange", videoUpdate);
@@ -206,6 +222,7 @@
       }
       emit("connection.state", { connected: online, reason: "本机播放器断开了，正在等待重新连接。" });
     }
+    if (ui) emit("window.presentation", state);
     if (fullscreen !== state.fullscreen) {
       fullscreen = !!state.fullscreen;
       emit("window.fullscreen_changed", { enabled: fullscreen });
@@ -251,6 +268,7 @@
     if (m.type === "window.state") return windowState(p);
     if (!ui) return;
     if (m.type === "window.key") {
+      emit("window.key", p);
       if (p.key === "click") document.activeElement?.blur();
       if (p.key === "chat") document.getElementById("yqk-chat-input")?.focus();
     } else if (online || m.type === "ui.toast") {
@@ -275,7 +293,8 @@
     if (ui && files.length) dropFiles(files);
   });
   window.addEventListener("keydown", e => {
-    if (!ui || e.isComposing || ui.getState().drawer) return;
+    if (!ui || e.isComposing || ui.getState().drawer || !document.getElementById("yqk-tools").hidden ||
+        (e.key === "Escape" && ui.getState().pip)) return;
     if (e.key === "F11" || (e.key === "Escape" && fullscreen)) {
       e.preventDefault();
       if (!e.repeat) request("window.fullscreen", { enabled: !fullscreen }).catch(err => toast(err.message, "error"));

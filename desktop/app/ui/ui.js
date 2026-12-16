@@ -7,13 +7,12 @@
  * 1. 页面不内置任何模拟数据、虚构封面、上次进度或房主标记；
  * 2. 先 client.onEvent(handler) 订阅推送，再 client.request("hello", ...) 取初态；
  * 3. 画面占位元素固定为 #video-slot（稳定节点不重建），首页隐藏时随之隐藏；
- * 4. 控制条固定在 #video-slot 下方，状态条在其上方，所有表单与确认框均在侧栏内展开；
+ * 4. 普通模式控制条位于画面下方，沉浸布局与设置面板由 controls.js 和宿主窗口协作显示；
  * 5. 输入框聚焦时，空格与方向键绝不触发播放/跳转。
  * ========================================================================== */
 (function (global) {
   "use strict";
 
-  const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
   const QUEUE_PAGE_LIMIT = 50;
 
   function esc(text) {
@@ -204,6 +203,8 @@
     elDeck.innerHTML =
       '<div class="yqk-titleline">' +
         '<div class="yqk-movie-meta">' +
+          '<button type="button" class="yqk-btn plain sm yqk-open" data-act="drawer-open" title="打开影片">' +
+            icon("folder", 16) + '<span>打开影片</span></button>' +
           '<span class="yqk-movie-title" id="yqk-deck-title">未播放影片</span>' +
           '<span class="yqk-tag warn" id="yqk-deck-buf" hidden>缓冲中</span>' +
         '</div>' +
@@ -239,6 +240,7 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
+    const tools = window.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin });
 
     function beginSeekDrag() {
       if (elSeek.disabled) return;
@@ -306,12 +308,14 @@
         elShell.classList.remove("folded");
       }
       renderDrawer(true);
+      tools.update();
     }
 
     function closeDrawer() {
       st.drawer = null;
       drawerKey = "";
       renderDrawer(true);
+      tools.updateSideButton();
       if (st.view === "home") renderLanding();
     }
 
@@ -367,6 +371,10 @@
         pb.item_id
       );
       st.playback = {
+        volume: pb.volume ?? prev.volume ?? 100,
+        muted: pb.muted ?? prev.muted ?? false,
+        brightness: pb.brightness ?? prev.brightness ?? 0,
+        height: pb.height ?? null, vid: pb.vid ?? null,
         loaded: pb.loaded !== undefined ? Boolean(pb.loaded) : hasContent,
         title: pb.title !== undefined ? String(pb.title || "") : prev.title,
         kind: pb.kind !== undefined ? pb.kind : prev.kind,
@@ -432,6 +440,7 @@
       if (destroyed || !evt || typeof evt !== "object") return;
       const type = evt.type;
       const payload = evt.payload || {};
+      if (type.startsWith("window.")) tools.event(type, payload);
 
       if (type === "state.snapshot") {
         st.connected = true;
@@ -716,6 +725,7 @@
         '</button>';
     }
 
+    let headerContent = "";
     function renderHeader() {
       const inHome = st.view === "home";
       const inRoom = st.room.active;
@@ -757,14 +767,10 @@
           '</button>';
       }
 
-      elHeader.innerHTML =
+      const content =
         '<div class="yqk-header-group">' +
           '<button type="button" class="yqk-logo" data-act="go-home" title="返回首页">' +
             logo(28) + '<strong>一起看</strong>' +
-          '</button>' +
-          '<span class="yqk-sep"></span>' +
-          '<button type="button" class="yqk-btn plain sm" data-act="drawer-open">' +
-            icon("folder", 16) + '打开影片' +
           '</button>' +
         '</div>' +
         centerHtml +
@@ -778,6 +784,11 @@
               '</button>'
             : "") +
         '</div>';
+      if (content !== headerContent) {
+        headerContent = content;
+        elHeader.innerHTML = content;
+        tools.updateSideButton();
+      }
     }
 
     function updateLandingPlaybackText() {
@@ -1029,7 +1040,7 @@
           '<div class="yqk-slot-empty">' +
             icon("film", 34) +
             '<strong>尚未加载影片</strong>' +
-            '<span>在上方点「打开影片」，或在右侧片单选择一项即可开始播放。</span>' +
+            '<span>在下方点「打开影片」，或在右侧片单选择一项即可开始播放。</span>' +
           '</div>';
         return;
       }
@@ -1107,8 +1118,9 @@
       elBtnRate.disabled = !pb.loaded;
       elBtnRate.textContent = rateLabel;
 
-      elBtnSub.hidden = !danmakuEnabled;
-      elBtnSub.classList.toggle("lit", Boolean(pb.sub_visible));
+      elBtnSub.hidden = false;
+      elBtnSub.classList.toggle("lit", danmakuEnabled && Boolean(pb.sub_visible));
+      tools.update();
 
       if (lastFsState !== st.fullscreen) {
         lastFsState = st.fullscreen;
@@ -1673,6 +1685,7 @@
       const isHome = st.view === "home";
       elMain.hidden = isHome;
       elLanding.hidden = !isHome;
+      tools.update();
 
       renderToast();
       renderHeader();
@@ -1718,6 +1731,15 @@
           renderAll();
           return;
         case "toggle-fold":
+          if (st.drawer) {
+            closeDrawer();
+            if (elShell.classList.contains("cinema")) {
+              elShell.classList.remove("peek");
+              tools.updateSideButton();
+              return;
+            }
+          }
+          if (tools.toggleSide()) return;
           st.folded = !st.folded;
           elShell.classList.toggle("folded", st.folded);
           renderHeader();
@@ -1827,23 +1849,9 @@
             showToast("error", (err && err.message) || "跳转失败");
           }
           return;
-        case "ctrl-rate": {
-          const curRate = Number(st.playback.rate) || 1;
-          const idx = SPEEDS.findIndex(function (r) { return Math.abs(r - curRate) < 0.05; });
-          const nextRate = SPEEDS[(idx + 1) % SPEEDS.length];
-          try {
-            await client.request("control.rate", { rate: nextRate });
-          } catch (err) {
-            showToast("error", (err && err.message) || "倍速调整失败");
-          }
-          return;
-        }
+        case "ctrl-rate":
         case "ctrl-sub":
-          try {
-            await client.request("control.sub_visibility", { visible: !st.playback.sub_visible });
-          } catch (err) {
-            showToast("error", (err && err.message) || "切换弹幕失败");
-          }
+          tools.show(act === "ctrl-rate" ? "rate" : "danmaku");
           return;
         case "ctrl-fullscreen":
           try {
@@ -2091,7 +2099,7 @@
     }
 
     function onKeyDown(e) {
-      if (destroyed) return;
+      if (destroyed || e.defaultPrevented || e.isComposing) return;
       if (e.key === "Escape" && st.drawer) {
         closeDrawer();
         return;
@@ -2103,6 +2111,7 @@
       }
       if (e.ctrlKey || e.altKey || e.metaKey || st.view !== "player" || st.drawer) return;
 
+      if (tools.key(e)) return;
       if (e.key === " ") {
         if (active && active.tagName === "BUTTON") return;
         e.preventDefault();
@@ -2115,7 +2124,7 @@
         handleAction("ctrl-fwd10");
       } else if (e.key === "f" || e.key === "F") {
         e.preventDefault();
-        handleAction("ctrl-fullscreen");
+        if (!e.repeat) handleAction("ctrl-fullscreen");
       }
     }
 
@@ -2130,6 +2139,7 @@
     return {
       unmount: function () {
         destroyed = true;
+        tools.destroy();
         clearTimeout(toastTimer);
         root.removeEventListener("click", onRootClick);
         document.removeEventListener("keydown", onKeyDown);

@@ -6,7 +6,9 @@ All functions here are blocking; call them from an executor.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import tempfile
 import logging
 import os
 import re
@@ -200,15 +202,16 @@ def build(url, cache_dir, proxy="", **ass_opts):
     """Download + convert; returns (path, title, kept, dropped). Cached for an hour."""
     cid, title = resolve(url, proxy)
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, "%d.ass" % int(cid))
+    key = hashlib.sha256(json.dumps(ass_opts, sort_keys=True).encode()).hexdigest()[:16] if ass_opts else ""
+    path = os.path.join(cache_dir, "%d%s.ass" % (int(cid), "-" + key if key else ""))
     if os.path.isfile(path) and time.time() - os.path.getmtime(path) < 3600:
         return path, title, None, None
     items = parse(fetch_xml(cid, proxy))
     text, kept, dropped = to_ass(items, **ass_opts)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8-sig") as f:
+    with tempfile.NamedTemporaryFile(mode="w", dir=cache_dir, suffix=".tmp", delete=False,
+                                     encoding="utf-8-sig") as f:
         f.write(text)
-    os.replace(tmp, path)
+    os.replace(f.name, path)
     return path, title, kept, dropped
 
 

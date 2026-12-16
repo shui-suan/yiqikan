@@ -39,7 +39,10 @@ namespace Yiqikan
         Bridge bridge;
         bool playerRunning, closing, closed;
 
-        bool fullscreen;
+        bool fullscreen, pip, wide, normalWide;
+        Rectangle pipBefore;
+        FormWindowState pipBeforeState;
+        bool returnToFullscreen;
         Rectangle before;
         FormWindowState beforeState;
         Native.POINT lastPointer;
@@ -157,7 +160,7 @@ namespace Yiqikan
 
         Dictionary<string, object> State()
         {
-            return Json.Obj("fullscreen", fullscreen, "maximized", WindowState == FormWindowState.Maximized,
+            return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready);
         }
@@ -232,7 +235,17 @@ namespace Yiqikan
                 case "window.state": return State();
                 case "window.networks": return NetworkChoices();
                 case "window.video": PlaceVideo(p); return null;
+                case "window.pip":
+                    SetPip(Json.Bool(p, "on"));
+                    return State();
+                case "window.wide":
+                    if (fullscreen) SetFullscreen(false);
+                    wide = Json.Bool(p, "on");
+                    TrackPointer();
+                    SendState();
+                    return State();
                 case "window.fullscreen":
+                    if (pip) SetPip(false);
                     object on = Json.Get(p, "on");
                     SetFullscreen(on is bool ? (bool)on : !fullscreen);
                     return State();
@@ -317,14 +330,68 @@ namespace Yiqikan
         // ============================================================== 按键和全屏
         void OnPlayerKey(string what)
         {
-            if (what == "fullscreen") SetFullscreen(!fullscreen);
-            else if (what == "escape") { if (fullscreen) SetFullscreen(false); }
+            if (what == "fullscreen")
+            {
+                if (pip) SetPip(false);
+                else SetFullscreen(!fullscreen);
+            }
+            else if (what == "escape")
+            {
+                if (pip) SetPip(false);
+                else if (fullscreen) SetFullscreen(false);
+                else if (wide) { wide = false; TrackPointer(); SendState(); }
+            }
+            else if (what == "pip") SetPip(!pip);
+            else if (what == "wide" && !pip) {
+                if (fullscreen) SetFullscreen(false);
+                wide = !wide;
+                TrackPointer();
+                SendState();
+            }
+            else if (what != null && what.StartsWith("wheel-"))
+                Send("window.key", Json.Obj("key", what));
             else if (what == "close") Close();
             else
             {
                 web.Focus();                    // 键盘一直归网页管，快捷键只有一处处理
                 Send("window.key", Json.Obj("key", what));
             }
+        }
+
+        // Keep the existing mpv surface, room and playback state in a resizable tool window.
+        void SetPip(bool on)
+        {
+            if (pip == on) return;
+            if (on)
+            {
+                returnToFullscreen = fullscreen;
+                if (fullscreen) SetFullscreen(false);
+                pipBeforeState = WindowState;
+                pipBefore = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                var area = Screen.FromHandle(Handle).WorkingArea;
+                pip = true;
+                WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.SizableToolWindow;
+                MaximizeBox = false;
+                var width = Math.Min((int)(420 * Scale96), area.Width - 32);
+                ClientSize = new Size(width, width * 9 / 16);
+                Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
+                TopMost = true;
+            }
+            else
+            {
+                TopMost = false;
+                changingMode = true;
+                pip = false;
+                FormBorderStyle = FormBorderStyle.Sizable;
+                MaximizeBox = true;
+                Bounds = pipBefore;
+                if (pipBeforeState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+                changingMode = false;
+                if (returnToFullscreen) SetFullscreen(true);
+            }
+            TrackPointer();
+            SendState();
         }
 
         void SetFullscreen(bool on)
@@ -339,19 +406,25 @@ namespace Yiqikan
                 if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
                 FormBorderStyle = FormBorderStyle.None;
                 Bounds = screen;
-                Native.GetCursorPos(out lastPointer);
-                lastMove = DateTime.MinValue;
-                pointerActive = false;
-                pointer.Start();
             }
             else
             {
-                pointer.Stop();
                 FormBorderStyle = FormBorderStyle.Sizable;
+                changingMode = true;
                 Bounds = before;
                 if (beforeState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+                changingMode = false;
             }
+            TrackPointer();
             SendState();
+        }
+
+        void TrackPointer()
+        {
+            pointer.Enabled = fullscreen || pip || wide || WindowState == FormWindowState.Maximized;
+            Native.GetCursorPos(out lastPointer);
+            lastMove = DateTime.UtcNow;
+            pointerActive = true;
         }
 
         /// <summary>全屏时鼠标在 mpv 画面上动，网页收不到，由窗口告诉它该不该显示控制条。</summary>
@@ -359,21 +432,34 @@ namespace Yiqikan
         {
             Native.POINT p;
             if (!Native.GetCursorPos(out p)) return;
-            if ((p.X != lastPointer.X || p.Y != lastPointer.Y) && Bounds.Contains(p.X, p.Y)) lastMove = DateTime.Now;
+            bool moved = (p.X != lastPointer.X || p.Y != lastPointer.Y) && Bounds.Contains(p.X, p.Y)
+                         && Native.GetAncestor(Native.WindowFromPoint(p), 2 /* GA_ROOT */) == Handle;
+            if (moved) lastMove = DateTime.UtcNow;
             lastPointer = p;
-            bool active = DateTime.Now - lastMove < TimeSpan.FromSeconds(2.5);
-            if (active == pointerActive) return;
+            bool active = DateTime.UtcNow - lastMove < TimeSpan.FromSeconds(2.5);
+            if (!moved && active == pointerActive) return;
             pointerActive = active;
             Send("window.pointer", Json.Obj("active", active));
         }
 
+        bool changingMode;
         FormWindowState shown;
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
             if (WindowState == shown) return;
+            if (!pip && !fullscreen && !changingMode)
+            {
+                if (WindowState == FormWindowState.Maximized && shown == FormWindowState.Normal)
+                {
+                    normalWide = wide;
+                    wide = true;
+                }
+                if (WindowState == FormWindowState.Normal && shown == FormWindowState.Maximized)
+                    wide = normalWide;
+            }
             shown = WindowState;
-            if (IsHandleCreated) SendState();
+            if (!closing && IsHandleCreated && pointer != null) { TrackPointer(); SendState(); }
         }
 
         protected override void WndProc(ref Message m)
@@ -388,8 +474,8 @@ namespace Yiqikan
             {
                 base.WndProc(ref m);
                 var i = (Native.MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(Native.MINMAXINFO));
-                i.MinTrack.X = (int)(720 * Scale96);
-                i.MinTrack.Y = (int)(480 * Scale96);
+                i.MinTrack.X = (int)((pip ? 300 : 720) * Scale96);
+                i.MinTrack.Y = (int)((pip ? 192 : 480) * Scale96);
                 Marshal.StructureToPtr(i, m.LParam, false);
                 return;
             }
@@ -405,7 +491,7 @@ namespace Yiqikan
             if (closing) return;
             closing = true;
             Hide();
-            pointer.Stop();
+            pointer.Dispose();
             if (bridge != null) bridge.Drop();
             if (player != null)
                 try { await player.Stop(); }
