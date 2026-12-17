@@ -65,6 +65,7 @@
       fullscreen: false,
       queueRev: 1,
       queue: [],
+      history: [],
       currentId: null,
       playback: {
         loaded: false,
@@ -179,6 +180,7 @@
         mpv_running: sim.playback.loaded,
         playback: Object.assign({}, sim.playback),
         queue: queuePage(0, 50),
+        history: { enabled: true, items: sim.history.map(function (x) { return Object.assign({}, x); }) },
         current_id: sim.currentId,
         driver: "mpv",
         plugins: sim.plugins.map(function (p) {
@@ -328,6 +330,45 @@
 
       if (type === "queue.list") {
         return queuePage(p.offset, p.limit);
+      }
+
+      if (type === "history.list") {
+        const lim = Math.min(50, Math.max(1, Number(p.limit) || 20));
+        return { enabled: true, items: sim.history.slice(0, lim).map(function (x) { return Object.assign({}, x); }) };
+      }
+
+      if (type === "history.resume") {
+        const entry = sim.history.find(function (x) { return x.id === p.id; });
+        if (!entry) throw { code: "NOT_FOUND", message: "未找到该观看记录" };
+        await delay(180);
+        const item = sim.queue.find(function (x) { return x.id === entry.item_id; }) || {
+          id: entry.item_id || entry.id,
+          kind: entry.kind || "file",
+          title: entry.title,
+          source_hint: entry.host || entry.source_hint || "",
+          dur: entry.dur || 600,
+          start_pos: entry.done ? 0 : (entry.pos || 0),
+        };
+        sim.currentId = item.id;
+        if (sim.room.active) sim.room.following = false;
+        loadItemIntoPlayback(item, entry.done ? 0 : (entry.pos || 0));
+        pushPlayback();
+        if (sim.room.active) pushRoom();
+        return { status: "loaded", item_id: item.id, driver: "mpv" };
+      }
+
+      if (type === "history.remove") {
+        sim.history = sim.history.filter(function (x) { return x.id !== p.id; });
+        const out = { enabled: true, items: sim.history.slice() };
+        emit("history.updated", out);
+        return { items: out.items };
+      }
+
+      if (type === "history.clear") {
+        sim.history = [];
+        const out = { enabled: true, items: [] };
+        emit("history.updated", out);
+        return { items: [] };
       }
 
       if (type === "queue.add") {
@@ -791,17 +832,57 @@
 
       if (presetName === "empty") {
         sim.queue = [];
+        sim.history = [];
         sim.currentId = null;
+        sim.playback.loaded = false;
+        sim.playback.title = "";
+        sim.playback.pos = 0;
+        sim.playback.dur = 0;
+      } else if (presetName === "home-resume") {
+        sim.queue = SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); });
+        sim.history = [
+          { id: "h_1", item_id: "it_demo_2", title: "星际穿越隐藏细节逐帧拉片", kind: "url", host: "bilibili.com", pos: 312, dur: 860, updated: Math.floor(Date.now() / 1000) - 3600, done: false },
+          { id: "h_2", item_id: "it_demo_1", title: "SyncCheck.mkv", kind: "file", pos: 118, dur: 120, updated: Math.floor(Date.now() / 1000) - 86400, done: true },
+        ];
+        sim.currentId = null;
+        sim.playback.loaded = false;
+        sim.playback.title = "";
+        sim.playback.pos = 0;
+        sim.playback.dur = 0;
+      } else if (presetName === "lobby") {
+        sim.queue = SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); });
+        sim.history = [];
+        const roomFilm = Object.assign({}, SAMPLE_ITEMS[0], { id: "rm_lobby_1", by: "阿屿" });
+        sim.room.active = true;
+        sim.room.following = true;
+        sim.room.name = "周五放映室";
+        sim.room.me = "小明";
+        sim.room.invite = "YQK4-lan 192.168.1.24:8999 DEMO 演示邀请";
+        sim.room.ready = false;
+        sim.room.playlist = [roomFilm];
+        sim.room.current_id = null;
+        sim.room.room_item = null;
+        sim.room.members = [
+          { name: "小明", me: true, ready: false, private_viewing: false, lag: 0 },
+          { name: "阿屿", me: false, ready: true, private_viewing: false, lag: 0.1 },
+        ];
+        sim.room.chat = [
+          { from: "阿屿", time: "21:02", text: "我进来了，今晚先看哪部？" },
+        ];
         sim.playback.loaded = false;
         sim.playback.title = "";
         sim.playback.pos = 0;
         sim.playback.dur = 0;
       } else if (presetName === "solo") {
         sim.queue = SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); });
+        sim.history = [
+          { id: "h_1", item_id: "it_demo_2", title: "星际穿越隐藏细节逐帧拉片", kind: "url", host: "bilibili.com", pos: 179, dur: 860, updated: Math.floor(Date.now() / 1000) - 600, done: false },
+        ];
         sim.currentId = sim.queue[1].id;
         loadItemIntoPlayback(sim.queue[1], 179);
       } else if (presetName === "room" || presetName === "private" || presetName === "missing") {
         sim.queue = SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); });
+        sim.history = [];
         const roomFilm = Object.assign({}, SAMPLE_ITEMS[0], { id: "rm_sync_1", by: "小明" });
         sim.room.active = true;
         sim.room.name = "周五放映室";

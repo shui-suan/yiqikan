@@ -1,59 +1,65 @@
 /* ============================================================================
  * 一起看（Yiqikan）桌面 UI 视觉令牌（theme.css）
  * ----------------------------------------------------------------------------
- * 所有颜色、字号、圆角、间距、尺寸与层级均集中于此。
- * 以后换风格时，只需调整本文件即可完成整套换肤。
+ * Test10 轻量化主题系统：
+ * - 支持 data-theme="auto"（默认：选片/大厅清爽浅纸，播片自动柔暗）
+ * - 支持 data-theme="light"（全程浅色）与 data-theme="dark"（全程雾灰轻暗）
+ * - 完整保留 --yqk-* 令牌名，兼容 controls.css 与 network.css
  * ========================================================================== */
 
-:root {
-  color-scheme: dark;
+:root,
+:root[data-theme="auto"],
+:root[data-theme="light"] {
+  color-scheme: light;
 
-  /* ---------- 1. 基础色板（当前为影院暗黑 + 暖橙强调基线） ---------- */
-  --yqk-bg: #101115;
-  --yqk-bg-stage: #080a0d;
-  --yqk-surface-bar: #15171b;
-  --yqk-surface-side: #191b20;
-  --yqk-surface-card: #1f2229;
-  --yqk-surface-card-hover: #262a33;
-  --yqk-surface-input: #14161b;
-  --yqk-surface-pill: #090b0e;
-  --yqk-surface-pill-active: #30333a;
+  /* ---------- 1. 浅色基础色板（晨雾暖纸 · 低饱和高透气） ---------- */
+  --yqk-bg: #f6f5f0;
+  --yqk-bg-stage: #111317;
+  --yqk-surface-bar: #f6f5f0;
+  --yqk-surface-side: #f0eee8;
+  --yqk-surface-card: #efede6;
+  --yqk-surface-card-hover: #e6e3da;
+  --yqk-surface-hover: rgba(24, 26, 31, 0.05);
+  --yqk-surface-active: rgba(24, 26, 31, 0.085);
+  --yqk-surface-input: rgba(24, 26, 31, 0.045);
+  --yqk-surface-pill: rgba(24, 26, 31, 0.05);
+  --yqk-surface-pill-active: #ffffff;
 
   /* ---------- 2. 文字层级 ---------- */
-  --yqk-text: #f4f5f7;
-  --yqk-text-secondary: #d1d4db;
-  --yqk-text-muted: #9ca2ad;
-  --yqk-text-quiet: #79808c;
+  --yqk-text: #1c1e22;
+  --yqk-text-secondary: #515660;
+  --yqk-text-muted: #838995;
+  --yqk-text-quiet: #9da3ae;
 
-  /* ---------- 3. 边框与分割线 ---------- */
-  --yqk-line: rgba(193, 203, 224, 0.12);
-  --yqk-line-strong: rgba(255, 255, 255, 0.22);
-  --yqk-line-subtle: rgba(255, 255, 255, 0.07);
+  /* ---------- 3. 边框与分割线（大幅减弱，仅作必要边界） ---------- */
+  --yqk-line: rgba(28, 30, 34, 0.085);
+  --yqk-line-strong: rgba(28, 30, 34, 0.16);
+  --yqk-line-subtle: rgba(28, 30, 34, 0.048);
 
-  /* ---------- 4. 强调与语义色 ---------- */
-  --yqk-accent: #ff924e;
-  --yqk-accent-hover: #ffa46b;
-  --yqk-accent-ink: #201108;
-  --yqk-accent-soft: rgba(255, 146, 78, 0.14);
-  --yqk-accent-border: rgba(255, 146, 78, 0.38);
+  /* ---------- 4. 克制强调与语义色 ---------- */
+  --yqk-accent: #d96b38;
+  --yqk-accent-hover: #c75c2a;
+  --yqk-accent-ink: #fffdfa;
+  --yqk-accent-soft: rgba(217, 107, 56, 0.11);
+  --yqk-accent-border: rgba(217, 107, 56, 0.28);
 
-  --yqk-ok: #72e0bb;
-  --yqk-ok-soft: rgba(114, 224, 187, 0.13);
-  --yqk-ok-border: rgba(114, 224, 187, 0.34);
+  --yqk-ok: #238f6c;
+  --yqk-ok-soft: rgba(35, 143, 108, 0.10);
+  --yqk-ok-border: rgba(35, 143, 108, 0.26);
 
-  --yqk-warn: #f6c667;
-  --yqk-warn-soft: rgba(246, 198, 103, 0.13);
-  --yqk-warn-border: rgba(246, 198, 103, 0.36);
+  --yqk-warn: #b87c1e;
+  --yqk-warn-soft: rgba(184, 124, 30, 0.11);
+  --yqk-warn-border: rgba(184, 124, 30, 0.28);
 
-  --yqk-danger: #ff7b72;
-  --yqk-danger-soft: rgba(255, 123, 114, 0.14);
-  --yqk-danger-border: rgba(255, 123, 114, 0.38);
+  --yqk-danger: #c84a43;
+  --yqk-danger-soft: rgba(200, 74, 67, 0.10);
+  --yqk-danger-border: rgba(200, 74, 67, 0.26);
 
-  --yqk-private: #89c4ff;
-  --yqk-private-soft: rgba(137, 196, 255, 0.13);
-  --yqk-private-border: rgba(137, 196, 255, 0.34);
+  --yqk-private: #2b74c7;
+  --yqk-private-soft: rgba(43, 116, 199, 0.10);
+  --yqk-private-border: rgba(43, 116, 199, 0.25);
 
-  --yqk-rail-bg: rgba(255, 255, 255, 0.24);
+  --yqk-rail-bg: rgba(28, 30, 34, 0.15);
 
   /* ---------- 5. 字体与字号 ---------- */
   --yqk-font-sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
@@ -62,16 +68,16 @@
 
   --yqk-fs-xs: 11px;
   --yqk-fs-sm: 12.5px;
-  --yqk-fs-md: 14px;
-  --yqk-fs-base: 15px;
-  --yqk-fs-lg: 18px;
-  --yqk-fs-xl: 22px;
-  --yqk-fs-hero: clamp(26px, 2.6vw, 40px);
+  --yqk-fs-md: 13.5px;
+  --yqk-fs-base: 14.5px;
+  --yqk-fs-lg: 17px;
+  --yqk-fs-xl: 20px;
+  --yqk-fs-hero: clamp(22px, 2.2vw, 30px);
 
   /* ---------- 6. 圆角 ---------- */
   --yqk-radius-xs: 6px;
   --yqk-radius-sm: 8px;
-  --yqk-radius-md: 10px;
+  --yqk-radius-md: 11px;
   --yqk-radius-lg: 14px;
   --yqk-radius-xl: 18px;
   --yqk-radius-pill: 999px;
@@ -83,19 +89,74 @@
   --yqk-space-4: 16px;
   --yqk-space-5: 20px;
   --yqk-space-6: 24px;
-  --yqk-pad-side: clamp(16px, 1.5vw, 24px);
-  --yqk-pad-deck: clamp(16px, 1.8vw, 28px);
+  --yqk-pad-side: 16px;
+  --yqk-pad-deck: clamp(14px, 1.5vw, 20px);
 
-  /* ---------- 8. 布局尺寸 ---------- */
-  --yqk-topbar-h: 60px;
-  --yqk-aside-w: clamp(328px, 26vw, 412px);
-  --yqk-nav-h: 52px;
-  --yqk-btn-h: 36px;
-  --yqk-btn-h-sm: 30px;
-  --yqk-btn-h-lg: 42px;
+  /* ---------- 8. 轻薄布局尺寸 ---------- */
+  --yqk-topbar-h: 48px;
+  --yqk-aside-w: clamp(304px, 25vw, 360px);
+  --yqk-nav-h: 42px;
+  --yqk-btn-h: 32px;
+  --yqk-btn-h-sm: 28px;
+  --yqk-btn-h-lg: 38px;
 
-  /* ---------- 9. 阴影与动效 ---------- */
-  --yqk-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.32);
-  --yqk-shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.52);
-  --yqk-ease: 0.16s ease;
+  /* ---------- 9. 阴影与缓动 ---------- */
+  --yqk-shadow-soft: 0 8px 24px rgba(20, 22, 27, 0.08);
+  --yqk-shadow-pop: 0 14px 36px rgba(20, 22, 27, 0.14);
+  --yqk-ease: 0.16s cubic-bezier(0.2, 0, 0, 1);
+  --yqk-ease-out: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 雾灰轻暗主题（手动深色，或 auto 模式下进入放映大画面自动柔暗） */
+:root[data-theme="dark"],
+:root[data-theme="auto"].yqk-dim {
+  color-scheme: dark;
+
+  --yqk-bg: #17191d;
+  --yqk-bg-stage: #0d0f12;
+  --yqk-surface-bar: #17191d;
+  --yqk-surface-side: #1c1f24;
+  --yqk-surface-card: #21252c;
+  --yqk-surface-card-hover: #292e37;
+  --yqk-surface-hover: rgba(255, 255, 255, 0.06);
+  --yqk-surface-active: rgba(255, 255, 255, 0.10);
+  --yqk-surface-input: rgba(255, 255, 255, 0.06);
+  --yqk-surface-pill: rgba(255, 255, 255, 0.06);
+  --yqk-surface-pill-active: #2c313b;
+
+  --yqk-text: #eceef2;
+  --yqk-text-secondary: #adb3be;
+  --yqk-text-muted: #7b8290;
+  --yqk-text-quiet: #5f6673;
+
+  --yqk-line: rgba(255, 255, 255, 0.075);
+  --yqk-line-strong: rgba(255, 255, 255, 0.15);
+  --yqk-line-subtle: rgba(255, 255, 255, 0.042);
+
+  --yqk-accent: #e88954;
+  --yqk-accent-hover: #f19a69;
+  --yqk-accent-ink: #1e1109;
+  --yqk-accent-soft: rgba(232, 137, 84, 0.14);
+  --yqk-accent-border: rgba(232, 137, 84, 0.32);
+
+  --yqk-ok: #66cfa8;
+  --yqk-ok-soft: rgba(102, 207, 168, 0.12);
+  --yqk-ok-border: rgba(102, 207, 168, 0.30);
+
+  --yqk-warn: #e9be69;
+  --yqk-warn-soft: rgba(233, 190, 105, 0.12);
+  --yqk-warn-border: rgba(233, 190, 105, 0.30);
+
+  --yqk-danger: #ee7972;
+  --yqk-danger-soft: rgba(238, 121, 114, 0.13);
+  --yqk-danger-border: rgba(238, 121, 114, 0.32);
+
+  --yqk-private: #7cb9f8;
+  --yqk-private-soft: rgba(124, 185, 248, 0.12);
+  --yqk-private-border: rgba(124, 185, 248, 0.30);
+
+  --yqk-rail-bg: rgba(255, 255, 255, 0.20);
+
+  --yqk-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --yqk-shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.44);
 }

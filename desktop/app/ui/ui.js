@@ -1,19 +1,23 @@
 /* ============================================================================
- * 一起看（Yiqikan）桌面主界面（ui.js）
+ * 一起看（Yiqikan）桌面主界面（ui.js · Test10 第一阶段重构）
  * ----------------------------------------------------------------------------
- * 导出：window.YqkUI.mount(root, client) -> { unmount, refresh, getState }
+ * 导出：window.YqkUI.mount(root, client) ->
+ *       { unmount, refresh, closeDrawer, getState, setTheme, openBrowse, openPlayer }
  *
- * 约定（详见 desktop/app/ui/README.md）：
- * 1. 页面不内置任何模拟数据、虚构封面、上次进度或房主标记；
- * 2. 先 client.onEvent(handler) 订阅推送，再 client.request("hello", ...) 取初态；
- * 3. 画面占位元素固定为 #video-slot（稳定节点不重建），首页隐藏时随之隐藏；
- * 4. 普通模式控制条位于画面下方，沉浸布局与设置面板由 controls.js 和宿主窗口协作显示；
- * 5. 输入框聚焦时，空格与方向键绝不触发播放/跳转。
+ * 核心原则（详见 desktop/app/ui/README.md）：
+ * 1. 浏览界面、播放状态、房间状态相互独立：切视图绝不暂停或改写房间进度；
+ * 2. 未加载影片时不呈现黑屏与灰掉的播控栏，左主区自动作为单人首页或房间大厅；
+ * 3. 单一固定入口：顶栏右为唯一房间入口、片单头为唯一添加入口、横幅为唯一回房入口；
+ * 4. 右侧社交栏进房后原地锚定，切换大厅/放映时聊天草稿与焦点不丢失；
+ * 5. 零模拟数据、零硬编码本机路径；保留全部稳定 DOM ID 供 client.js / controls.js 挂接。
  * ========================================================================== */
 (function (global) {
   "use strict";
 
+  const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
   const QUEUE_PAGE_LIMIT = 50;
+  const THEME_MODES = ["auto", "light", "dark"];
+  const THEME_LABELS = { auto: "外观：自动（播片压暗）", light: "外观：浅色", dark: "外观：深色" };
 
   function esc(text) {
     return String(text == null ? "" : text)
@@ -35,119 +39,146 @@
 
   function sourceLabel(item) {
     if (!item) return "";
-    if (item.kind === "file") return "本地影片";
-    const hint = String(item.source_hint || "").toLowerCase();
-    if (hint === "bilibili") return "哔哩哔哩";
-    if (hint === "youtube") return "YouTube";
-    if (item.uri) {
-      try {
-        const host = new URL(item.uri).hostname.toLowerCase();
-        if (host.endsWith("bilibili.com") || host === "b23.tv") return "哔哩哔哩";
-        if (host.endsWith("youtube.com") || host === "youtu.be") return "YouTube";
-        return host;
-      } catch (e) {
-        return "网络视频";
-      }
-    }
-    return "网络视频";
+    if (item.kind === "file") return "本地";
+    const hint = String(item.host || item.source_hint || "").toLowerCase();
+    if (hint.indexOf("bili") >= 0) return "B站";
+    if (hint.indexOf("you") >= 0) return "YouTube";
+    return item.host ? String(item.host) : (item.kind === "url" ? "在线" : "");
   }
 
   function itemLabel(item) {
     if (!item) return "未命名影片";
-    if (item.title) return item.title;
-    if (item.name) return item.name.startsWith("#") ? "已隐藏的本地影片" : item.name;
-    return item.uri || "未命名影片";
+    return item.title || item.name || item.uri || "未命名影片";
   }
 
-  function extractHost(url) {
+  function extractHost(urlText) {
     try {
-      return new URL(String(url || "").trim()).hostname.toLowerCase();
+      return new URL(String(urlText || "")).hostname.toLowerCase();
     } catch (e) {
       return "";
     }
   }
 
-  function icon(name, size) {
-    return global.YqkIcons ? global.YqkIcons.icon(name, size) : "";
-  }
-
-  function logo(size) {
-    return global.YqkIcons ? global.YqkIcons.logo(size) : "";
-  }
-
-  function avatar(name, size) {
-    return global.YqkIcons ? global.YqkIcons.avatar(name, size) : "";
-  }
-
   function normalizeQueuePage(raw) {
-    if (raw && typeof raw === "object" && Array.isArray(raw.items)) {
-      const items = raw.items;
-      const total = typeof raw.total === "number" ? raw.total : items.length;
-      const offset = typeof raw.offset === "number" ? raw.offset : 0;
-      const limit = typeof raw.limit === "number" ? raw.limit : QUEUE_PAGE_LIMIT;
+    if (Array.isArray(raw)) {
       return {
-        rev: typeof raw.rev === "number" ? raw.rev : 0,
-        total: total,
-        offset: offset,
-        limit: limit,
-        has_more: typeof raw.has_more === "boolean" ? raw.has_more : offset + items.length < total,
-        items: items.slice(),
+        rev: 0,
+        total: raw.length,
+        offset: 0,
+        limit: QUEUE_PAGE_LIMIT,
+        has_more: false,
+        items: raw.slice(),
       };
     }
-    if (Array.isArray(raw)) {
-      return { rev: 0, total: raw.length, offset: 0, limit: QUEUE_PAGE_LIMIT, has_more: false, items: raw.slice() };
-    }
-    return { rev: 0, total: 0, offset: 0, limit: QUEUE_PAGE_LIMIT, has_more: false, items: [] };
+    const obj = raw && typeof raw === "object" ? raw : {};
+    const items = Array.isArray(obj.items) ? obj.items.slice() : [];
+    const total = typeof obj.total === "number" ? obj.total : items.length;
+    const offset = typeof obj.offset === "number" ? obj.offset : 0;
+    const limit = typeof obj.limit === "number" ? obj.limit : QUEUE_PAGE_LIMIT;
+    const hasMore = typeof obj.has_more === "boolean" ? obj.has_more : offset + items.length < total;
+    return { rev: obj.rev || 0, total: total, offset: offset, limit: limit, has_more: hasMore, items: items };
+  }
+
+  function normalizeHistoryState(raw) {
+    const enabled = raw && typeof raw === "object" && typeof raw.enabled === "boolean" ? raw.enabled : true;
+    const arr = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.items) ? raw.items : []);
+    const items = arr
+      .filter(function (x) { return x && typeof x === "object" && (x.id || x.item_id || x.title); })
+      .map(function (x) {
+        return {
+          id: String(x.id || x.item_id || ""),
+          item_id: x.item_id ? String(x.item_id) : "",
+          title: String(x.title || x.name || "未命名影片"),
+          kind: x.kind || "",
+          host: x.host || "",
+          source_hint: x.source_hint || x.host || "",
+          pos: typeof x.pos === "number" && x.pos >= 0 ? x.pos : 0,
+          dur: typeof x.dur === "number" && x.dur > 0 ? x.dur : 0,
+          updated: x.updated || x.updated_at || 0,
+          done: Boolean(x.done),
+        };
+      });
+    return { enabled: enabled, items: items };
+  }
+
+  function readStoredTheme() {
+    try {
+      const saved = global.localStorage.getItem("yqk-theme");
+      if (THEME_MODES.indexOf(saved) >= 0) return saved;
+    } catch (e) {}
+    return "auto";
   }
 
   function createEmptyState() {
     return {
-      connected: true,
+      connected: false,
       connectionError: "",
-      view: "home", // "home" | "player"
-      folded: false,
-      fullscreen: false,
-      sideTab: "list", // "room" | "list" | "plugins"
+      view: "home",          // "home"（选片/房间大厅） | "player"（大画面放映）
+      theme: readStoredTheme(),
+      sideTab: "room",       // "room" | "list" | "plugins"
       listScope: "personal", // "personal" | "room"
-      drawer: null, // { type, ... }
-      toast: null, // { level, text }
+      folded: true,
+      userFolded: false,
+      historyExpanded: false,
+      fullscreen: false,
+      maximized: false,
+      wide: false,
+      pip: false,
+      locked: false,
+      drawer: null,          // null | { type: "open"|"url"|"trust"|"create"|"join"|"invite"|"share"|"leave"|"disable_sync"|"plugins", ... }
+      toast: null,
       loadingLabel: "",
       lastLoadError: "",
       draggingSeek: false,
       dragPos: 0,
-
+      currentId: null,
+      queue: normalizeQueuePage(null),
+      historyEnabled: true,
+      history: [],
+      plugins: [],
       playback: {
         loaded: false,
+        loading: false,
+        ready: true,
+        has_video: true,
         title: "",
         kind: "",
         source_hint: "",
         paused: true,
-        pos: null,
-        dur: null,
+        pos: 0,
+        dur: 0,
         rate: 1.0,
         buffering: false,
         sub_visible: true,
         item_id: null,
+        volume: 100,
+        muted: false,
+        brightness: 0,
+        height: null,
+        vid: null,
       },
-      queue: normalizeQueuePage(null),
-      currentId: null,
-      plugins: [],
       room: {
         active: false,
         connecting: false,
-        following: false, // true = 房间同看；false = 留在房间里自己看
+        following: false,
         name: "",
         me: "",
         invite: "",
         transport: "",
         hosting: false,
+        mapping: null,
         ready: false,
         osdChat: true,
         latencyMs: null,
         syncText: "",
         missingFile: "",
+        untrusted: null,
+        failed: null,
         currentItemId: null,
         catchup: null,
+        replay: false,
+        boost: false,
+        clock: null,
         members: [],
         playlist: [],
         chat: [],
@@ -161,24 +192,35 @@
       throw new Error("YqkUI.mount 需要提供包含 request 和 onEvent 的 client");
     }
 
+    const icons = global.YqkIcons;
+    const icon = icons.icon;
+    const logo = icons.logo;
+    const avatar = icons.avatar;
+
     const st = createEmptyState();
     let destroyed = false;
     let toastTimer = null;
     let drawerKey = "";
+    let headerContent = "";
     let chatMounted = false;
     let unsubEvents = null;
+    let historyRequested = false;
+    let readyTimeout = null;
+    let readyTimedOut = false;
 
     // -------------------------------------------------------- 一次性稳定骨架
+    // 单一空间结构：#yqk-landing、#video-slot、#yqk-deck 同在左主舞台 #yqk-stage 内，
+    // #yqk-side 固定在右侧，彻底避免切页时销毁聊天框或重建 #video-slot。
     root.innerHTML =
-      '<div class="yqk-shell" id="yqk-shell">' +
+      '<div class="yqk-shell folded" id="yqk-shell">' +
         '<header class="yqk-header" id="yqk-header"></header>' +
         '<div class="yqk-toast-bar" id="yqk-toast" role="status" hidden></div>' +
-        '<section class="yqk-landing" id="yqk-landing"></section>' +
-        '<main class="yqk-main" id="yqk-main" hidden>' +
+        '<main class="yqk-main" id="yqk-main">' +
           '<section class="yqk-stage" id="yqk-stage">' +
             '<div class="yqk-stage-banner" id="yqk-stage-banner" hidden></div>' +
-            '<div id="video-slot" aria-label="视频播放区域"></div>' +
-            '<div class="yqk-deck" id="yqk-deck"></div>' +
+            '<section class="yqk-landing" id="yqk-landing"></section>' +
+            '<div id="video-slot" aria-label="视频播放区域" hidden></div>' +
+            '<div class="yqk-deck" id="yqk-deck" hidden></div>' +
           '</section>' +
           '<aside class="yqk-side" id="yqk-side">' +
             '<nav class="yqk-nav" id="yqk-nav"></nav>' +
@@ -191,25 +233,27 @@
     const elShell = root.querySelector("#yqk-shell");
     const elHeader = root.querySelector("#yqk-header");
     const elToast = root.querySelector("#yqk-toast");
-    const elLanding = root.querySelector("#yqk-landing");
     const elMain = root.querySelector("#yqk-main");
+    const elStage = root.querySelector("#yqk-stage");
     const elStageBanner = root.querySelector("#yqk-stage-banner");
+    const elLanding = root.querySelector("#yqk-landing");
     const elVideoSlot = root.querySelector("#video-slot");
     const elDeck = root.querySelector("#yqk-deck");
+    const elSide = root.querySelector("#yqk-side");
     const elNav = root.querySelector("#yqk-nav");
     const elDrawer = root.querySelector("#yqk-drawer");
     const elSideBody = root.querySelector("#yqk-side-body");
 
-    // -------------------------------------------------------- 播控栏稳定 DOM（绝不重建 #yqk-seek）
+    // -------------------------------------------------------- 精简播控栏稳定 DOM（绝不重建 #yqk-seek）
     elDeck.innerHTML =
       '<div class="yqk-titleline">' +
         '<div class="yqk-movie-meta">' +
-          '<button type="button" class="yqk-btn plain sm yqk-open" data-act="drawer-open" title="打开影片">' +
-            icon("folder", 16) + '<span>打开影片</span></button>' +
-          '<span class="yqk-movie-title" id="yqk-deck-title">未播放影片</span>' +
+          '<button type="button" class="yqk-btn quiet sm yqk-open" data-act="drawer-open" title="添加或打开影片">' +
+            icon("plus", 15) + '<span>打开影片</span></button>' +
+          '<span class="yqk-movie-title" id="yqk-deck-title"></span>' +
           '<span class="yqk-tag warn" id="yqk-deck-buf" hidden>缓冲中</span>' +
         '</div>' +
-        '<div id="yqk-deck-right" style="display:flex;align-items:center;gap:10px;flex:none;"></div>' +
+        '<div id="yqk-deck-right" style="display:flex;align-items:center;gap:8px;flex:none;"></div>' +
       '</div>' +
       '<div class="yqk-seek-wrap">' +
         '<input type="range" id="yqk-seek" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" disabled aria-label="播放进度">' +
@@ -217,16 +261,16 @@
       '</div>' +
       '<div class="yqk-transport">' +
         '<div class="yqk-play-group">' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-toggle" data-act="ctrl-toggle" title="播放 / 暂停（空格）" disabled>' + icon("play", 22) + '</button>' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-back10" data-act="ctrl-back10" title="后退 10 秒" disabled>' + icon("b10", 21) + '</button>' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 10 秒" disabled>' + icon("f10", 21) + '</button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-toggle" data-act="ctrl-toggle" title="播放 / 暂停（空格）" disabled>' + icon("play", 20) + '</button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-back10" data-act="ctrl-back10" title="后退 5 秒（←）" disabled>' + icon("b5", 19) + '</button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 5 秒（→）" disabled>' + icon("f5", 19) + '</button>' +
           '<span class="yqk-stamp yqk-num"><strong id="yqk-time-cur">--:--</strong> / <span id="yqk-time-dur">--:--</span>' +
             '<span id="yqk-time-room" hidden></span></span>' +
         '</div>' +
         '<div class="yqk-play-group">' +
-          '<button type="button" class="yqk-btn quiet sm yqk-num" id="yqk-btn-rate" data-act="ctrl-rate" title="切换播放速度" disabled>1×</button>' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-sub" data-act="ctrl-sub" title="显示 / 隐藏弹幕" hidden><span class="yqk-han">弹</span></button>' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-fs" data-act="ctrl-fullscreen" title="全屏（F）">' + icon("full", 19) + '</button>' +
+          '<button type="button" class="yqk-btn quiet sm yqk-num" id="yqk-btn-rate" data-act="ctrl-rate" title="选择播放速度" disabled>1×</button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-sub" data-act="ctrl-sub" title="弹幕设置" hidden><span class="yqk-han">弹</span></button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-fs" data-act="ctrl-fullscreen" title="全屏（F）">' + icon("full", 18) + '</button>' +
         '</div>' +
       '</div>';
 
@@ -247,7 +291,18 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
-    const tools = window.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction });
+
+    const tools = global.YqkControls
+      ? global.YqkControls.mount(elShell, st, client, { icon: icon, showToast: showToast, togglePlugin: togglePlugin, handleAction: handleAction })
+      : { update: function () {}, updateSideButton: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
+
+    function notifyLayout() {
+      elShell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
+    }
+
+    elSide.addEventListener("transitionend", function (e) {
+      if (e.target === elSide && e.propertyName === "width") notifyLayout();
+    });
 
     function beginSeekDrag() {
       if (elSeek.disabled || st.locked) return;
@@ -282,7 +337,41 @@
     window.addEventListener("mouseup", endSeekDrag);
     window.addEventListener("pointercancel", endSeekDrag);
 
-    // -------------------------------------------------------- 工具与反馈
+    // -------------------------------------------------------- 主题与辅助判断
+    function hasStageMedia() {
+      return Boolean(st.playback.loaded || st.loadingLabel || st.lastLoadError);
+    }
+
+    function showPlayerStage() {
+      return st.view === "player" && hasStageMedia();
+    }
+
+    function showMiniVideo() {
+      return st.view === "home" && Boolean(st.playback.loaded);
+    }
+
+    function applyTheme() {
+      const docEl = document.documentElement;
+      docEl.dataset.theme = st.theme;
+      const shouldDim = showPlayerStage() && Boolean(st.playback.loaded || st.loadingLabel);
+      docEl.classList.toggle("yqk-dim", shouldDim);
+      elShell.classList.toggle("is-playing", shouldDim);
+    }
+
+    function setTheme(mode) {
+      if (THEME_MODES.indexOf(mode) < 0) return;
+      st.theme = mode;
+      try { global.localStorage.setItem("yqk-theme", mode); } catch (e) {}
+      applyTheme();
+      renderHeader();
+    }
+
+    function cycleTheme() {
+      const next = THEME_MODES[(THEME_MODES.indexOf(st.theme) + 1) % THEME_MODES.length];
+      setTheme(next);
+      showToast("info", THEME_LABELS[next]);
+    }
+
     function showToast(level, text) {
       if (!text) return;
       st.toast = { level: level || "info", text: String(text) };
@@ -291,7 +380,7 @@
       toastTimer = setTimeout(function () {
         st.toast = null;
         renderToast();
-      }, 4200);
+      }, 3800);
     }
 
     function pluginById(id) {
@@ -307,31 +396,48 @@
       return Boolean(st.room.active && !st.room.following);
     }
 
+    function syncSideVisibility() {
+      // 有抽屉时强制展开右侧栏；在房间中默认保持展开（除非用户手动折叠）；
+      // 单人未播无抽屉时自动收起，把 100% 空间留给首页选片。
+      let shouldOpen = false;
+      if (st.drawer) {
+        shouldOpen = true;
+      } else if (st.room.active) {
+        shouldOpen = !st.userFolded;
+      } else if (showPlayerStage()) {
+        shouldOpen = !st.folded;
+      } else {
+        shouldOpen = false;
+      }
+      st.folded = !shouldOpen;
+      elShell.classList.toggle("folded", st.folded);
+      tools.updateSideButton();
+    }
+
     function openDrawer(drawer) {
       st.drawer = drawer;
-      if (st.view === "home") {
-        // 首页时进入工作区侧栏或保持首页内嵌抽屉，确保表单永远可操作且不盖住 #video-slot
-        renderLanding();
-      } else {
-        st.folded = false;
-        elShell.classList.remove("folded");
-      }
+      syncSideVisibility();
       renderDrawer(true);
+      renderNav();
       tools.update();
+      notifyLayout();
     }
 
     function closeDrawer() {
       st.drawer = null;
       drawerKey = "";
       renderDrawer(true);
-      tools.updateSideButton();
-      if (st.view === "home") renderLanding();
+      syncSideVisibility();
+      renderNav();
+      tools.update();
+      notifyLayout();
     }
 
     // -------------------------------------------------------- 状态同步与应用
     function applySyncState(data) {
       if (!data || typeof data !== "object") return;
       const r = st.room;
+      const wasActive = r.active;
       if (typeof data.active === "boolean") r.active = data.active;
       if (typeof data.connected === "boolean") r.active = data.connected;
       if (typeof data.connecting === "boolean") r.connecting = data.connecting;
@@ -340,12 +446,12 @@
       } else if (typeof data.private === "boolean") {
         r.following = Boolean(r.active) && !data.private;
       }
-      if (r.catchup?.active && r.following) st.sideTab = "room";
+      if (r.catchup && r.catchup.active && r.following) st.sideTab = "room";
       if ("catchup" in data) r.catchup = data.catchup;
       if ("replay" in data) r.replay = !!data.replay;
       if ("boost" in data) r.boost = !!data.boost;
       if ("playback" in data) r.clock = data.playback;
-      if (!r.active || r.following) r.catchup = null;
+      if (!r.active || r.following) { r.catchup = null; r.replay = false; r.boost = false; }
       if (typeof data.room === "string") r.name = data.room;
       if (typeof data.name === "string") r.name = data.name;
       if (typeof data.me === "string") r.me = data.me;
@@ -365,16 +471,42 @@
       if (Array.isArray(data.playlist)) r.playlist = data.playlist.slice();
       if (Array.isArray(data.items)) r.playlist = data.items.slice();
       if (Array.isArray(data.chat)) r.chat = data.chat.slice();
+
+      if (!wasActive && r.active) {
+        st.userFolded = false;
+        st.sideTab = "room";
+        st.listScope = "room";
+      }
       if (!r.active) {
         r.following = false;
         r.missingFile = "";
         r.untrusted = r.failed = null;
-        r.replay = r.boost = false;
+        r.catchup = null;
+        r.replay = false;
+        r.boost = false;
         r.clock = null;
         if (!r.connecting) { r.invite = ""; r.mapping = null; }
         r.members = [];
         r.playlist = [];
         r.currentItemId = null;
+        st.listScope = "personal";
+        if (st.sideTab === "room") st.sideTab = "list";
+      }
+    }
+
+    function syncReadyTimer() {
+      const waitingFrame = Boolean(st.playback.loaded && st.playback.has_video && st.playback.ready === false && !readyTimedOut);
+      if (waitingFrame && !readyTimeout) {
+        readyTimeout = setTimeout(function () {
+          readyTimeout = null;
+          readyTimedOut = true;
+          renderVideoSlot();
+          renderDeck();
+          notifyLayout();
+        }, 10000);
+      } else if (!waitingFrame && readyTimeout) {
+        clearTimeout(readyTimeout);
+        readyTimeout = null;
       }
     }
 
@@ -387,12 +519,21 @@
         (typeof pb.dur === "number" && pb.dur > 0) ||
         pb.item_id
       );
+      const nextLoaded = pb.loaded !== undefined ? Boolean(pb.loaded) : hasContent;
+      const nextLoading = pb.loading !== undefined ? Boolean(pb.loading) : false;
+      const nextReady = pb.ready !== undefined ? Boolean(pb.ready) : (nextLoaded ? prev.ready : true);
+      if (pb.ready === false && prev.ready !== false) readyTimedOut = false;
+      if (pb.ready === true || !nextLoaded) readyTimedOut = false;
       st.playback = {
-        volume: pb.volume ?? prev.volume ?? 100,
-        muted: pb.muted ?? prev.muted ?? false,
-        brightness: pb.brightness ?? prev.brightness ?? 0,
-        height: pb.height ?? null, vid: pb.vid ?? null,
-        loaded: pb.loaded !== undefined ? Boolean(pb.loaded) : hasContent,
+        volume: pb.volume !== undefined ? pb.volume : prev.volume,
+        muted: pb.muted !== undefined ? pb.muted : prev.muted,
+        brightness: pb.brightness !== undefined ? pb.brightness : prev.brightness,
+        height: pb.height !== undefined ? pb.height : prev.height,
+        vid: pb.vid !== undefined ? pb.vid : prev.vid,
+        loaded: nextLoaded,
+        loading: nextLoading,
+        ready: nextReady,
+        has_video: pb.has_video !== undefined ? Boolean(pb.has_video) : prev.has_video,
         title: pb.title !== undefined ? String(pb.title || "") : prev.title,
         kind: pb.kind !== undefined ? pb.kind : prev.kind,
         source_hint: pb.source_hint !== undefined ? pb.source_hint : prev.source_hint,
@@ -407,6 +548,13 @@
       if (st.playback.loaded) {
         st.lastLoadError = "";
       }
+      syncReadyTimer();
+    }
+
+    function applyHistory(raw) {
+      const norm = normalizeHistoryState(raw);
+      st.historyEnabled = norm.enabled;
+      st.history = norm.enabled ? norm.items : [];
     }
 
     function applySnapshot(snap) {
@@ -414,6 +562,7 @@
       if (snap.playback) applyPlayback(snap.playback);
       if (snap.queue !== undefined) st.queue = normalizeQueuePage(snap.queue);
       if (snap.current_id !== undefined) st.currentId = snap.current_id;
+      if (snap.history !== undefined) applyHistory(snap.history);
       if (Array.isArray(snap.plugins)) {
         st.plugins = snap.plugins.slice();
         const syncPlg = pluginById("sync");
@@ -425,10 +574,23 @@
       }
     }
 
+    async function fetchHistoryQuietly(limit) {
+      if (!st.connected || !st.historyEnabled) return;
+      try {
+        const res = await client.request("history.list", { limit: limit || 50 });
+        if (res) {
+          applyHistory(res);
+          if (!showPlayerStage()) renderLanding();
+        }
+      } catch (e) {
+        // 后端尚未实现观看历史接口时静默降级，不打扰用户
+      }
+    }
+
     async function loadInitialState() {
       try {
         const res = await client.request("hello", {
-          client: "yiqikan-desktop-ui/0.1.0",
+          client: "yiqikan-desktop-ui/0.2.0",
           capabilities: ["desktop"],
         });
         st.connected = true;
@@ -438,12 +600,22 @@
         } else if (res) {
           applySnapshot(res);
         }
-        // 如果宿主启动时已经在播放或已进房，直接切到播放视图；否则停在首页
-        if (st.room.active || st.playback.loaded) {
+        // 核心准则：仅当已有影片在播时才进入放映视图；已进房但无片时留在房间大厅
+        if (st.playback.loaded) {
           st.view = "player";
           if (st.room.active) st.sideTab = "room";
+        } else {
+          st.view = "home";
+          if (st.room.active) {
+            st.sideTab = "room";
+            st.listScope = "room";
+          }
         }
         renderAll();
+        if (!historyRequested && !st.history.length && st.historyEnabled) {
+          historyRequested = true;
+          fetchHistoryQuietly(20);
+        }
       } catch (err) {
         st.connected = false;
         st.connectionError = (err && err.message) || "无法连接到本机桥服务";
@@ -457,7 +629,7 @@
       if (destroyed || !evt || typeof evt !== "object") return;
       const type = evt.type;
       const payload = evt.payload || {};
-      if (type.startsWith("window.")) tools.event(type, payload);
+      if (type.indexOf("window.") === 0) tools.event(type, payload);
 
       if (type === "state.snapshot") {
         st.connected = true;
@@ -467,22 +639,33 @@
       } else if (type === "playback.updated") {
         const wasLoaded = st.playback.loaded;
         applyPlayback(payload);
+        if (!wasLoaded && st.playback.loaded && st.view === "home" && !st.drawer) {
+          // 外部/房间自动开始放映时自然切入播放视图
+          st.view = "player";
+          renderAll();
+          return;
+        }
+        if (wasLoaded !== st.playback.loaded) {
+          if (!st.playback.loaded && !st.loadingLabel && !st.lastLoadError) {
+            st.view = "home";
+          }
+          renderAll();
+          return;
+        }
         renderDeck();
         renderVideoSlot();
         renderHeader();
-        if (st.view === "home") {
-          // 首页增量更新进度文本，绝不重绘首页表单（防止清空用户正在输入的昵称/焦点）
-          if (wasLoaded === st.playback.loaded || st.drawer) {
-            updateLandingPlaybackText();
-          } else {
-            renderLanding();
-          }
+        if (!showPlayerStage()) {
+          updateLandingPlaybackText();
         }
       } else if (type === "queue.updated") {
         st.queue = normalizeQueuePage(payload);
         if (payload.current_id !== undefined) st.currentId = payload.current_id;
         renderSideBody();
-        if (st.view === "home") renderLanding();
+        if (!showPlayerStage()) renderLanding();
+      } else if (type === "history.updated") {
+        applyHistory(payload);
+        if (!showPlayerStage()) renderLanding();
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "connection.state") {
@@ -492,9 +675,13 @@
         renderStageBanner();
         renderHeader();
         if (st.connected && wasDisconnected) {
-          showToast("ok", "已重新连接，正在同步状态…");
+          historyRequested = false;
+          showToast("ok", "已重新连接");
           loadInitialState();
         } else if (!st.connected) {
+          st.loadingLabel = "";
+          readyTimedOut = false;
+          if (readyTimeout) { clearTimeout(readyTimeout); readyTimeout = null; }
           showToast("error", st.connectionError);
         }
       } else if (type === "window.fullscreen_changed") {
@@ -514,6 +701,7 @@
           if (Array.isArray(data.items)) st.room.playlist = data.items.slice();
           if (data.current_id !== undefined) st.room.currentItemId = data.current_id;
           renderSideBody();
+          if (!showPlayerStage()) renderLanding();
         } else if (name === "room.chat") {
           st.room.chat.push(data);
           if (st.room.chat.length > 300) st.room.chat.shift();
@@ -522,7 +710,7 @@
           st.room.missingFile = data.name || "当前房间视频";
           renderStageBanner();
         } else if (name === "room.disconnected") {
-          st.room.syncText = "房间连接中断，正在重连…";
+          st.room.syncText = "重连中…";
           renderDeck();
           renderStageBanner();
           showToast("warn", data.message || "与房间断开连接，正在重连");
@@ -562,11 +750,7 @@
           if (data.item_id) st.currentId = data.item_id;
           st.playback.loaded = true;
           if (st.room.active) {
-            // 按验收标准：留在房间里另开私人视频时进入「只有你在看」态，不自动分享
             st.room.following = false;
-            showToast("info", "已打开私人影片（只有你在看，朋友不受影响）");
-          } else {
-            showToast("ok", "影片已加载");
           }
           if (st.drawer && (st.drawer.type === "trust" || st.drawer.type === "url" || st.drawer.type === "open")) {
             closeDrawer();
@@ -589,9 +773,8 @@
             input: cleanInput,
             title: o.title || "",
             start_pos: payload.start_pos,
-            message: err.message || ("网站 " + host + " 不在信任列表里，需要确认后再播放"),
+            message: err.message || ("网站 " + host + " 不在信任列表里，确认后放行本次播放"),
           });
-          showToast("warn", "陌生网站 " + host + " 需要确认后才能播放");
           renderAll();
           return false;
         }
@@ -622,7 +805,6 @@
           st.playback.loaded = true;
           if (st.room.active) {
             st.room.following = false;
-            showToast("info", "已切换到私人片单（只有你在看，房间影片不变）");
           }
           if (st.drawer && st.drawer.type === "trust") closeDrawer();
           renderAll();
@@ -642,14 +824,70 @@
             id: id,
             host: host,
             title: item ? itemLabel(item) : "",
-            message: err.message || ("网站 " + host + " 不在信任列表里，需要确认后再播放"),
+            message: err.message || ("网站 " + host + " 不在信任列表里，确认后放行本次播放"),
           });
-          showToast("warn", "陌生网站 " + host + " 需要确认后再播放");
           renderAll();
           return false;
         }
         st.lastLoadError = (err && err.message) || "切换播放失败";
         showToast("error", st.lastLoadError);
+        renderAll();
+        return false;
+      }
+    }
+
+    async function requestHistoryResume(historyId, opts) {
+      const o = opts || {};
+      const entry = st.history.find(function (h) { return h.id === historyId; });
+      if (!entry) return false;
+      const prevView = st.view;
+      st.loadingLabel = entry.title || "继续观看";
+      st.lastLoadError = "";
+      if (!st.playback.loaded) st.view = "player";
+      renderAll();
+      const payload = { id: entry.id, trust_once: Boolean(o.trust_once) };
+      if (payload.trust_once && o.trust_host) {
+        payload.trust_host = String(o.trust_host).trim().toLowerCase();
+      }
+      try {
+        const data = await client.request("history.resume", payload);
+        st.loadingLabel = "";
+        if (data && data.status === "loaded") {
+          if (data.item_id) st.currentId = data.item_id;
+          st.playback.loaded = true;
+          st.view = "player";
+          if (st.room.active) st.room.following = false;
+          if (st.drawer && st.drawer.type === "trust") closeDrawer();
+          renderAll();
+          return true;
+        }
+        st.view = prevView;
+        showToast("error", "播放器未确认加载完成");
+        renderAll();
+        return false;
+      } catch (err) {
+        st.loadingLabel = "";
+        if (err && err.code === "UNTRUSTED_DOMAIN") {
+          st.view = prevView;
+          const host = err.host || entry.host || "未知网站";
+          openDrawer({
+            type: "trust",
+            kind: "history",
+            id: entry.id,
+            host: host,
+            title: entry.title,
+            message: err.message || ("网站 " + host + " 不在信任列表里，确认后放行本次播放"),
+          });
+          renderAll();
+          return false;
+        }
+        // 兼容并行开发期：若 history.resume 尚未接入但片单里有对应条目，尝试直接选片
+        if (entry.item_id && st.queue.items.some(function (q) { return q.id === entry.item_id; })) {
+          return requestQueueSelect(entry.item_id);
+        }
+        // 失败时保留原列表和房间同步状态，不强制踢离
+        st.view = prevView;
+        showToast("error", (err && err.message) || "续播失败，请确认文件仍在原位置");
         renderAll();
         return false;
       }
@@ -666,7 +904,6 @@
           items: [{ input: clean, title: title || "", start_pos: 0, driver: "mpv" }],
           select: false,
         });
-        showToast("ok", "已静默加入我的片单（当前播放不受影响）");
         closeDrawer();
         return true;
       } catch (err) {
@@ -691,8 +928,6 @@
           await loadInitialState();
         } else {
           if (st.drawer && st.drawer.type === "open") closeDrawer();
-          const n = typeof res.added === "number" ? res.added : 1;
-          showToast("ok", "已加入我的片单，共 " + n + " 项");
         }
       } catch (err) {
         showToast("error", (err && err.message) || "打开文件选择器失败");
@@ -711,16 +946,16 @@
       if (!text) return;
       try {
         await client.request("window.copy_text", { text: text });
-        showToast("ok", "邀请码已复制，私发给朋友即可");
+        showToast("ok", "邀请已复制");
       } catch (e) {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           try {
             await navigator.clipboard.writeText(text);
-            showToast("ok", "邀请码已复制，私发给朋友即可");
+            showToast("ok", "邀请已复制");
             return;
           } catch (e2) {}
         }
-        showToast("warn", "自动复制失败，请手动选中邀请码复制");
+        showToast("warn", "自动复制失败，请手动选中复制");
       }
     }
 
@@ -734,7 +969,7 @@
       elToast.className = "yqk-toast-bar " + (st.toast.level || "info");
       elToast.innerHTML =
         '<div class="yqk-toast-msg">' +
-          icon(st.toast.level === "error" || st.toast.level === "warn" ? "alert" : "check", 15) +
+          icon(st.toast.level === "error" || st.toast.level === "warn" ? "alert" : "check", 14) +
           '<span>' + esc(st.toast.text) + '</span>' +
         '</div>' +
         '<button type="button" class="yqk-btn icon sm quiet" data-act="dismiss-toast" aria-label="关闭提示">' +
@@ -742,65 +977,69 @@
         '</button>';
     }
 
-    let headerContent = "";
+    function themeIconName() {
+      if (st.theme === "light") return "sun";
+      if (st.theme === "dark") return "moon";
+      return "contrast";
+    }
+
     function renderHeader() {
-      const inHome = st.view === "home";
+      const inPlayer = showPlayerStage();
       const inRoom = st.room.active;
       const following = st.room.following;
       const syncEnabled = isPluginEnabled("sync") || !st.plugins.length;
 
-      let centerHtml = "";
-      if (!inHome) {
-        centerHtml =
-          '<div class="yqk-mode" role="tablist" aria-label="观看模式">' +
-            '<button type="button" data-act="mode-solo" class="' + (!following ? "on" : "") + '">' +
-              icon("user", 16) + '<span>自己看</span>' +
-            '</button>' +
-            '<button type="button" data-act="mode-room" class="' + (following ? "on" : "") + '"' +
-              (!syncEnabled ? ' disabled title="请先在插件中开启同步观影"' : "") + '>' +
-              icon("users", 17) + '<span>房间同看</span>' +
-            '</button>' +
-          '</div>';
-      }
+      // 顶栏左：未播为品牌标识，播片中为「← 选片」（仅切视图，不改播放与房间状态）
+      const leftHtml =
+        '<div class="yqk-header-group">' +
+          (inPlayer
+            ? '<button type="button" class="yqk-logo" data-act="go-home" title="返回选片（不中断当前播放）">' +
+                icon("back", 17) + '<span>选片</span></button>'
+            : '<button type="button" class="yqk-logo" data-act="go-home" title="一起看">' +
+                logo(22) + '<span>一起看</span></button>') +
+          (inRoom
+            ? '<span class="yqk-crumb-sep">/</span><span class="yqk-crumb-room">' + esc(st.room.name || "放映室") + '</span>'
+            : "") +
+        '</div>';
 
+      // 顶栏右：全应用唯一的房间入口 + 轻量外观与侧栏开关
       let rightRoomHtml = "";
       if (inRoom) {
-        const stack = st.room.members.slice(0, 3).map(function (m) { return avatar(m.name, 28); }).join("");
+        const stack = st.room.members.slice(0, 3).map(function (m) { return avatar(m.name, 22); }).join("");
         rightRoomHtml =
           '<div class="yqk-peers">' +
             '<div class="yqk-peer-stack">' + stack + '</div>' +
-            '<span>' + st.room.members.length + ' 人在线</span>' +
+            '<span class="yqk-num">' + st.room.members.length + ' 人</span>' +
           '</div>' +
-          '<button type="button" class="yqk-btn primary sm" data-act="drawer-invite">' +
-            icon("adduser", 16) + '邀请朋友' +
-          '</button>';
+          '<button type="button" class="yqk-btn sm" data-act="drawer-invite">邀请</button>' +
+          (following && st.playback.loaded
+            ? '<button type="button" class="yqk-btn sm" data-act="mode-solo" title="独自浏览或回看，不影响朋友">自己看</button>'
+            : "") +
+          '<button type="button" class="yqk-btn sm danger-quiet" data-act="drawer-leave">退房</button>';
       } else {
         rightRoomHtml =
-          '<button type="button" class="yqk-btn plain sm" data-act="drawer-join"' + (!syncEnabled ? " disabled" : "") + '>' +
-            icon("users", 15) + '加入房间' +
-          '</button>' +
-          '<button type="button" class="yqk-btn primary sm" data-act="drawer-create"' + (!syncEnabled ? " disabled" : "") + '>' +
-            icon("plus", 16) + '创建房间' +
-          '</button>';
+          '<button type="button" class="yqk-btn sm" data-act="drawer-join"' + (!syncEnabled ? " disabled" : "") + '>加入房间</button>' +
+          '<button type="button" class="yqk-btn plain sm" data-act="drawer-create"' + (!syncEnabled ? " disabled" : "") + '>创建房间</button>';
       }
 
-      const content =
-        '<div class="yqk-header-group">' +
-          '<button type="button" class="yqk-logo" data-act="go-home" title="返回首页">' +
-            logo(28) + '<strong>一起看</strong>' +
-          '</button>' +
-        '</div>' +
-        centerHtml +
+      const showSideToggle = inRoom || inPlayer;
+      const rightHtml =
         '<div class="yqk-header-group">' +
           rightRoomHtml +
-          (!inHome
-            ? '<span class="yqk-sep"></span>' +
-              '<button type="button" class="yqk-btn icon ' + (st.folded ? "" : "lit") + '" data-act="toggle-fold" title="' +
-              (st.folded ? "展开侧栏" : "收起侧栏") + '">' +
-              icon("panel", 19) +
-              '</button>'
+          '<span class="yqk-sep"></span>' +
+          '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' +
+            icon(themeIconName(), 16) +
+          '</button>' +
+          '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' +
+            icon("plug", 16) +
+          '</button>' +
+          (showSideToggle
+            ? '<button type="button" class="yqk-btn icon sm ' + (st.folded ? "" : "lit") + '" data-act="toggle-fold" title="' +
+              (st.folded ? "展开侧栏" : "收起侧栏") + '">' + icon("panel", 17) + '</button>'
             : "") +
         '</div>';
+
+      const content = leftHtml + rightHtml;
       if (content !== headerContent) {
         headerContent = content;
         elHeader.innerHTML = content;
@@ -808,171 +1047,221 @@
       }
     }
 
+    // -------------------------------------------------------- 统一片单组件（大厅与侧栏共用）
+    function buildUnifiedPlaylistHtml(items, scope, opts) {
+      const o = opts || {};
+      const showRoom = scope === "room";
+      const inRoom = st.room.active;
+      const compact = Boolean(o.compact);
+
+      if (!items.length) {
+        return (
+          '<div class="yqk-list-empty">' +
+            '<span>' + (showRoom ? "房间片单还是空的，从「我的片单」分享一部或点右上添加" : "片单还是空的") + '</span>' +
+          '</div>'
+        );
+      }
+
+      const rowsHtml = items.map(function (it, idx) {
+        const isCur = showRoom
+          ? (st.room.following && st.room.currentItemId === it.id)
+          : (!st.room.following && st.currentId === it.id && st.playback.loaded);
+        const metaParts = [];
+        const src = sourceLabel(it);
+        if (src) metaParts.push(src);
+        if (showRoom && it.by) metaParts.push(it.by);
+        if (typeof it.start_pos === "number" && it.start_pos > 0) metaParts.push("自 " + fmtTime(it.start_pos));
+        const durText = typeof it.dur === "number" && it.dur > 0 ? fmtTime(it.dur) : "";
+
+        return (
+          '<div class="yqk-row ' + (isCur ? "chosen" : "") + '" data-row-id="' + esc(it.id) + '">' +
+            (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(idx + 1).padStart(2, "0")) + '</span>' : "") +
+            '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
+              '<span class="yqk-row-main">' +
+                '<span class="yqk-row-title">' + (compact && isCur ? "▶ " : "") + esc(itemLabel(it)) + '</span>' +
+                (metaParts.length ? '<span class="yqk-row-meta">' + esc(metaParts.join(" · ")) + '</span>' : "") +
+              '</span>' +
+              (durText ? '<span class="yqk-row-dur yqk-num">' + durText + '</span>' : "") +
+            '</button>' +
+            '<div class="yqk-row-actions">' +
+              (!showRoom && inRoom
+                ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-share-item" data-id="' + esc(it.id) + '" title="分享到房间">' + icon("share", 14) + '</button>'
+                : "") +
+              '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="' + (showRoom ? "rm-room-item" : "rm-personal-item") + '" data-id="' + esc(it.id) + '" title="移出">' + icon("trash", 14) + '</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      return (
+        '<div class="yqk-rows">' + rowsHtml + '</div>' +
+        (!showRoom && st.queue.has_more
+          ? '<div style="padding-top:8px;"><button type="button" class="yqk-btn plain sm" data-act="queue-more">加载更多（' + items.length + ' / ' + st.queue.total + '）</button></div>'
+          : "")
+      );
+    }
+
     function updateLandingPlaybackText() {
       const sub = elLanding.querySelector(".yqk-hero-sub");
       if (sub && st.playback.loaded) {
         sub.textContent = st.playback.dur
-          ? "当前进度 " + fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur)
-          : "已就绪，点击回到放映画面";
+          ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur)
+          : "正在播放";
       }
-      const h1 = elLanding.querySelector(".yqk-hero h1");
-      if (h1 && st.playback.loaded && st.playback.title) {
-        h1.textContent = st.playback.title;
+      const titleEl = elLanding.querySelector(".yqk-hero-title");
+      if (titleEl && st.playback.loaded && st.playback.title) {
+        titleEl.textContent = st.playback.title;
+      }
+      const miniToggle = elLanding.querySelector("#yqk-mini-toggle");
+      if (miniToggle) {
+        miniToggle.innerHTML = icon(st.playback.paused ? "play" : "pause", 14);
       }
     }
 
     function renderLanding() {
-      if (st.view !== "home") {
-        elLanding.hidden = true;
-        return;
-      }
-      elLanding.hidden = false;
-      // 建房、加入期间的状态推送会先于请求结果到达。保留正在编辑的表单，
-      // 连接失败时只需修正错误字段，无需重新输入地址和昵称。
-      if ((st.drawer?.type === "create" || st.drawer?.type === "join") &&
-          elLanding.querySelector("#yqk-form-" + st.drawer.type)) {
-        updateLandingPlaybackText();
-        return;
-      }
+      const visible = !showPlayerStage();
+      elLanding.hidden = !visible;
+      if (!visible) return;
 
-      if (st.drawer?.type === "invite" && st.room.mapping &&
-          (!st.room.invite || st.drawer.edit) && elLanding.querySelector("#yqk-form-mapping")) return;
-      const items = st.queue.items;
-      const curItem = items.find(function (x) { return x.id === st.currentId; }) || items[0] || null;
-      const hasPlaying = st.playback.loaded;
-      const syncEnabled = isPluginEnabled("sync") || !st.plugins.length;
+      const inRoom = st.room.active;
+      const scope = inRoom ? st.listScope : "personal";
+      const items = scope === "room" ? st.room.playlist : st.queue.items;
+      const blocks = [];
 
-      let heroHtml = "";
-      if (hasPlaying) {
-        heroHtml =
-          '<div class="yqk-hero">' +
-            '<div class="yqk-hero-kicker">' + icon("film", 15) + '正在播放</div>' +
-            '<h1>' + esc(st.playback.title || "当前影片") + '</h1>' +
-            '<div class="yqk-hero-sub yqk-num">' +
-              (st.playback.dur ? "当前进度 " + fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur) : "已就绪，点击回到放映画面") +
-            '</div>' +
-            '<div class="yqk-hero-actions">' +
-              '<button type="button" class="yqk-btn primary lg" data-act="go-player">' + icon("play", 17) + '回到播放界面</button>' +
-              (st.room.active
-                ? '<button type="button" class="yqk-btn plain lg" data-act="mode-room">' + icon("users", 17) + '回到房间同看</button>'
-                : '<button type="button" class="yqk-btn plain lg" data-act="drawer-create"' + (!syncEnabled ? " disabled" : "") + '>' + icon("users", 17) + '创建房间一起看</button>') +
-            '</div>' +
-          '</div>';
-      } else if (curItem) {
-        heroHtml =
-          '<div class="yqk-hero">' +
-            '<div class="yqk-hero-kicker">' + icon("list", 15) + '待播片单就绪</div>' +
-            '<h1>' + esc(itemLabel(curItem)) + '</h1>' +
-            '<div class="yqk-hero-sub">' +
-              esc(sourceLabel(curItem)) +
-              (typeof curItem.dur === "number" && curItem.dur > 0 ? " · 时长 " + fmtTime(curItem.dur) : "") +
-              (typeof curItem.start_pos === "number" && curItem.start_pos > 0 ? " · 起始位置 " + fmtTime(curItem.start_pos) : "") +
-            '</div>' +
-            '<div class="yqk-hero-actions">' +
-              '<button type="button" class="yqk-btn primary lg" data-act="pick-personal" data-id="' + esc(curItem.id) + '">' +
-                icon("play", 17) + '开始播放' +
-              '</button>' +
-              '<button type="button" class="yqk-btn plain lg" data-act="pick-file-play">' + icon("folder", 17) + '打开本地影片</button>' +
-              '<button type="button" class="yqk-btn plain lg" data-act="drawer-url">' + icon("link", 17) + '粘贴视频链接</button>' +
-            '</div>' +
-          '</div>';
-      } else {
-        heroHtml =
-          '<div class="yqk-hero">' +
-            '<div class="yqk-hero-kicker">' + icon("film", 15) + '极简媒体桥 · 本地与在线随选</div>' +
-            '<h1>选一部影片开始播放</h1>' +
-            '<div class="yqk-hero-sub">支持本地电影与在线视频链接，无需建房即可独立使用；随时创建或加入房间与朋友同步观影。</div>' +
-            '<div class="yqk-hero-actions">' +
-              '<button type="button" class="yqk-btn primary lg" data-act="pick-file-play">' + icon("folder", 17) + '打开本地影片</button>' +
-              '<button type="button" class="yqk-btn plain lg" data-act="drawer-url">' + icon("link", 17) + '粘贴视频链接</button>' +
-              '<button type="button" class="yqk-btn outline lg" data-act="drawer-join"' + (!syncEnabled ? " disabled" : "") + '>' + icon("users", 17) + '加入朋友房间</button>' +
-            '</div>' +
-          '</div>';
-      }
+      const resumable = st.historyEnabled ? st.history.find(function (h) { return !h.done && h.pos > 0; }) : null;
+      const otherHistory = st.historyEnabled
+        ? st.history.filter(function (h) { return !resumable || h.id !== resumable.id; }).slice(0, 7)
+        : [];
 
-      let queueSection = "";
-      if (items.length) {
-        const cards = items.map(function (it) {
-          const isCur = st.currentId && it.id === st.currentId;
-          return (
-            '<button type="button" class="yqk-media-card ' + (isCur ? "active" : "") + '" data-act="pick-personal" data-id="' + esc(it.id) + '">' +
-              '<div class="yqk-media-badge-row">' +
-                '<span class="yqk-tag ' + (isCur ? "accent" : "") + '">' + esc(sourceLabel(it)) + '</span>' +
-                (typeof it.dur === "number" && it.dur > 0 ? '<span class="yqk-media-meta yqk-num">' + fmtTime(it.dur) + '</span>' : "") +
+      // 1. 若正在播放并切回选片：顶部轻播报 + 右侧预留位给同一个 #video-slot 落座
+      if (st.playback.loaded) {
+        blocks.push(
+          '<section class="yqk-mini-bar">' +
+            '<div class="yqk-mini-meta">' +
+              '<span class="yqk-kicker">' + (inRoom && st.room.following ? "房间正在放映" : "正在播放") + '</span>' +
+              '<div class="yqk-hero-title">' + esc(st.playback.title || "当前影片") + '</div>' +
+              '<div class="yqk-hero-sub yqk-num">' +
+                (st.playback.dur ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur) : "正在播放") +
               '</div>' +
-              '<div class="yqk-media-title">' + esc(itemLabel(it)) + '</div>' +
-              '<div class="yqk-media-meta yqk-num">' +
-                (typeof it.start_pos === "number" && it.start_pos > 0 ? "从 " + fmtTime(it.start_pos) + " 开始" : "点击立即在 mpv 播放") +
+              '<div class="yqk-mini-actions">' +
+                '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>' +
+                '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
+                '<button type="button" class="yqk-btn quiet sm" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
               '</div>' +
-            '</button>'
-          );
-        }).join("");
-        queueSection =
-          '<div class="yqk-card-grid">' + cards + '</div>' +
-          (st.queue.has_more
-            ? '<div style="margin-top:12px;"><button type="button" class="yqk-btn plain sm" data-act="queue-more">加载更多（已显示 ' + items.length + ' / ' + st.queue.total + '）</button></div>'
-            : "");
-      } else {
-        queueSection =
-          '<div class="yqk-empty-box">' +
-            icon("list", 28) +
-            '<strong>我的片单还是空的</strong>' +
-            '<span>可以在浏览器右键封面「静默加入稍后看」，或直接在这里添加本地文件与链接。</span>' +
-            '<div style="display:flex;gap:8px;margin-top:4px;">' +
-              '<button type="button" class="yqk-btn plain sm" data-act="pick-file-queue">' + icon("folder", 14) + '添加本地文件</button>' +
-              '<button type="button" class="yqk-btn plain sm" data-act="drawer-url-queue">' + icon("link", 14) + '添加视频链接</button>' +
             '</div>' +
-          '</div>';
-      }
-
-      const rightPanelHtml = st.drawer
-        ? '<div class="yqk-home-panel" id="yqk-home-drawer">' + buildDrawerHtml(st.drawer) + '</div>'
-        : '<div class="yqk-home-panel">' +
-            '<div class="yqk-section-head"><h2>和朋友一起看</h2></div>' +
-            (st.room.active
-              ? '<div class="yqk-info-card"><strong>' + esc(st.room.name || "放映室") + '</strong><small>' + st.room.members.length + ' 人在线 · 个人片单与房间片单独立</small></div>' +
-                '<div class="yqk-drawer-foot" style="justify-content:flex-start;">' +
-                  '<button type="button" class="yqk-btn primary sm" data-act="mode-room">进入放映室</button>' +
-                  '<button type="button" class="yqk-btn plain sm" data-act="drawer-invite">查看邀请</button>' +
+            '<div class="yqk-mini-spacer" aria-hidden="true"></div>' +
+          '</section>'
+        );
+      } else if (!inRoom && resumable) {
+        // 2. 无正在播放且未进房、存在未看完（done: false）的本机历史时：展示「继续观看」
+        const pct = resumable.dur > 0 ? Math.max(0, Math.min(100, (resumable.pos / resumable.dur) * 100)) : 0;
+        blocks.push(
+          '<section class="yqk-resume" id="yqk-resume">' +
+            '<div class="yqk-resume-card">' +
+              '<div class="yqk-resume-info">' +
+                '<span class="yqk-kicker">继续观看</span>' +
+                '<div class="yqk-hero-title">' + esc(resumable.title) + '</div>' +
+                '<div class="yqk-resume-progress yqk-num">' +
+                  '<span>' + fmtTime(resumable.pos) + (resumable.dur > 0 ? " / " + fmtTime(resumable.dur) : "") + '</span>' +
+                  (resumable.dur > 0 ? '<div class="yqk-progress-rail"><i style="width:' + pct.toFixed(1) + '%"></i></div>' : "") +
+                '</div>' +
+              '</div>' +
+              '<div class="yqk-resume-actions">' +
+                (otherHistory.length
+                  ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
+                  : "") +
+                '<button type="button" class="yqk-btn primary" data-act="history-resume" data-id="' + esc(resumable.id) + '">' + icon("play", 15) + '继续播放</button>' +
+              '</div>' +
+            '</div>' +
+            (st.historyExpanded && otherHistory.length
+              ? '<div class="yqk-history-more">' +
+                  '<div class="yqk-history-head">' +
+                    '<span>最近看过（仅存本机）</span>' +
+                    '<button type="button" class="yqk-btn quiet sm" data-act="history-clear">清除记录</button>' +
+                  '</div>' +
+                  '<div class="yqk-rows">' +
+                    otherHistory.map(function (h) {
+                      const stateText = h.done ? "已看完" : ("看到 " + fmtTime(h.pos));
+                      return (
+                        '<div class="yqk-row" data-row-id="' + esc(h.id) + '">' +
+                          '<button type="button" class="yqk-row-pick" data-act="history-resume" data-id="' + esc(h.id) + '">' +
+                            '<span class="yqk-row-main">' +
+                              '<span class="yqk-row-title">' + esc(h.title) + '</span>' +
+                              '<span class="yqk-row-meta yqk-num">' + esc(sourceLabel(h)) + ' · ' + stateText + '</span>' +
+                            '</span>' +
+                            (h.dur > 0 ? '<span class="yqk-row-dur yqk-num">' + fmtTime(h.dur) + '</span>' : "") +
+                          '</button>' +
+                          '<div class="yqk-row-actions">' +
+                            '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="history-remove" data-id="' + esc(h.id) + '" title="移除记录">' + icon("trash", 14) + '</button>' +
+                          '</div>' +
+                        '</div>'
+                      );
+                    }).join("") +
+                  '</div>' +
                 '</div>'
-              : '<p class="yqk-drawer-note" style="margin-top:0;">创建放映室生成邀请发给朋友，或粘贴朋友的邀请直接加入。全程点击完成，无需输入命令行。</p>' +
-                '<div class="yqk-drawer-foot" style="justify-content:flex-start;">' +
-                  '<button type="button" class="yqk-btn primary sm" data-act="drawer-create"' + (!syncEnabled ? " disabled" : "") + '>创建房间</button>' +
-                  '<button type="button" class="yqk-btn plain sm" data-act="drawer-join"' + (!syncEnabled ? " disabled" : "") + '>加入房间</button>' +
-                '</div>') +
-          '</div>';
+              : "") +
+          '</section>'
+        );
+      }
 
-      elLanding.innerHTML =
-        heroHtml +
-        '<div class="yqk-home-grid">' +
-          '<section>' +
-            '<div class="yqk-section-head">' +
-              '<h2>我的片单 <span class="yqk-num" style="color:var(--yqk-text-muted);font-size:14px;">(' + st.queue.total + ')</span></h2>' +
-              '<button type="button" class="yqk-btn quiet sm" data-act="go-player-list">在播放界面管理 ' + icon("right", 14) + '</button>' +
+      // 3. 冷启动极简引导（未进房 + 无可续播 + 无片单 + 未播放）或 统一片单区
+      if (!inRoom && !st.playback.loaded && !resumable && !st.queue.items.length) {
+        blocks.push(
+          '<section class="yqk-empty-hero">' +
+            logo(38) +
+            '<h1>拖入影片，或点下方开始看</h1>' +
+            '<p>支持本地文件与视频链接 · 也可直接按 Ctrl+V 粘贴网址或房间邀请</p>' +
+            '<div class="yqk-empty-actions">' +
+              '<button type="button" class="yqk-btn primary" data-act="pick-file-play">' + icon("folder", 15) + '打开本地影片</button>' +
+              '<button type="button" class="yqk-btn plain" data-act="drawer-url">' + icon("link", 15) + '粘贴链接</button>' +
             '</div>' +
-            queueSection +
-          '</section>' +
-          rightPanelHtml +
-        '</div>';
-      if (st.drawer) bindDrawerForms(elLanding);
+          '</section>'
+        );
+      } else {
+        const tabsHtml = inRoom
+          ? '<div class="yqk-scope-tabs">' +
+              '<button type="button" class="yqk-scope-tab ' + (scope === "room" ? "on" : "") + '" data-act="list-room">房间片单<span class="yqk-scope-count yqk-num">' + st.room.playlist.length + '</span></button>' +
+              '<button type="button" class="yqk-scope-tab ' + (scope === "personal" ? "on" : "") + '" data-act="list-personal">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></button>' +
+            '</div>'
+          : '<div class="yqk-scope-tabs">' +
+              '<span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span>' +
+            '</div>';
+
+        blocks.push(
+          '<section class="yqk-list-section">' +
+            '<div class="yqk-list-head">' +
+              tabsHtml +
+              '<div class="yqk-list-head-ops">' +
+                (scope === "personal" && st.queue.items.length > 1
+                  ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
+                  : "") +
+                '<button type="button" class="yqk-btn sm ' + (!st.playback.loaded && !resumable ? "primary" : "plain") + '" data-act="drawer-open">' +
+                  icon("plus", 14) + '添加</button>' +
+              '</div>' +
+            '</div>' +
+            buildUnifiedPlaylistHtml(items, scope, { compact: false }) +
+            '<div class="yqk-drop-hint">拖入本地文件可直接打开</div>' +
+          '</section>'
+        );
+      }
+
+      elLanding.innerHTML = '<div class="yqk-landing-wrap">' + blocks.join("") + '</div>';
     }
 
     function renderStageBanner() {
-      if (st.view !== "player") {
-        elStageBanner.hidden = true;
-        return;
-      }
+      // 无论在播片还是在房间大厅，断线/陌生域名/失败/缺片/偏离房间都统一在这条横幅呈现
       if (!st.connected) {
         elStageBanner.hidden = false;
         elStageBanner.className = "yqk-stage-banner danger";
         elStageBanner.innerHTML =
-          '<div class="yqk-banner-left">' + icon("alert", 16) + '<span>' + esc(st.connectionError || "与本机桥连接已断开") + '</span></div>' +
+          '<div class="yqk-banner-left">' + icon("alert", 15) + '<span>' + esc(st.connectionError || "与本机播放器连接已断开") + '</span></div>' +
           '<div class="yqk-banner-actions">' +
-            '<button type="button" class="yqk-btn danger sm" data-act="reconnect">' + icon("refresh", 14) + '重新连接</button>' +
+            '<button type="button" class="yqk-btn danger sm" data-act="reconnect">' + icon("refresh", 13) + '重新连接</button>' +
           '</div>';
         return;
       }
-      if (isPrivateInRoom()) {
+      if (isPrivateInRoom() && st.playback.loaded) {
         elStageBanner.hidden = false;
         const chase = st.room.catchup;
         if (chase) {
@@ -980,41 +1269,37 @@
           if (!elStageBanner.querySelector('[data-act="' + act + '"]')) {
             elStageBanner.className = "yqk-stage-banner private yqk-catchup";
             elStageBanner.innerHTML =
-              '<div class="yqk-banner-left">' + icon("lock", 15) + '<span><strong></strong><span></span></span></div>' +
+              '<div class="yqk-banner-left">' + icon("lock", 14) + '<span><strong></strong><span></span></span></div>' +
               '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="' +
               act + '">' + (chase.active ? "取消追赶" : "智能追赶") + '</button>' +
               '<button type="button" class="yqk-btn plain sm" data-act="room-back">立即同步</button></div>';
           }
           elStageBanner.querySelector("strong").textContent = st.room.boost ? "手动变速" : chase.suspended ? "追赶已暂停" :
             chase.active ? (chase.paused ? "追至暂停处" : "追赶中") : "自己看";
-          elStageBanner.querySelector("strong + span").textContent = st.room.boost ? " · 松开后重新计算追赶进度" : " · 落后 " + chase.gap + " 秒" +
+          elStageBanner.querySelector("strong + span").textContent = st.room.boost ? " · 松开后重算进度" : " · 落后 " + chase.gap + " 秒" +
             (chase.suspended ? "" : " · " + chase.rate + "× · " +
               (chase.limited ? "片尾前可能追不上" : "约 " + chase.eta + " 秒追上"));
           return;
         }
         if (st.room.replay) {
-          // Same film as the room, just not on its clock (e.g. after holding for 2x).
           if (!elStageBanner.querySelector(".yqk-replay")) {
             elStageBanner.className = "yqk-stage-banner private";
             elStageBanner.innerHTML =
-              '<div class="yqk-banner-left yqk-replay">' + icon("lock", 15) +
-                '<span><strong>自己看</strong> · 和房间是同一部片，进度条上的白线是房间位置</span></div>' +
-              '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="room-back">' +
-                '回到房间进度</button></div>';
+              '<div class="yqk-banner-left yqk-replay">' + icon("lock", 14) +
+                '<span><strong>自己看</strong> · 白线为房间当前位置</span></div>' +
+              '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="room-back">回到房间进度</button></div>';
           }
           return;
         }
         elStageBanner.className = "yqk-stage-banner private";
         elStageBanner.innerHTML =
           '<div class="yqk-banner-left">' +
-            icon("lock", 15) +
-            '<span><strong>只有你在看</strong> · 房间继续原片，朋友看不到你当前打开的内容</span>' +
+            icon("lock", 14) +
+            '<span><strong>只有你在看</strong> · 朋友看不到你当前影片</span>' +
           '</div>' +
           '<div class="yqk-banner-actions">' +
-            (st.playback.loaded
-              ? '<button type="button" class="yqk-btn primary sm" data-act="drawer-share-current">' + icon("share", 14) + '分享到房间</button>'
-              : "") +
-            '<button type="button" class="yqk-btn plain sm" data-act="room-back">回到房间 ' + icon("right", 13) + '</button>' +
+            '<button type="button" class="yqk-btn plain sm" data-act="drawer-share-current">' + icon("share", 13) + '分享到房间</button>' +
+            '<button type="button" class="yqk-btn primary sm" data-act="room-back">回到房间</button>' +
           '</div>';
         return;
       }
@@ -1023,7 +1308,7 @@
         elStageBanner.hidden = false;
         elStageBanner.className = "yqk-stage-banner warn yqk-room-confirm";
         elStageBanner.innerHTML =
-          '<div class="yqk-banner-left">' + icon("shield", 16) +
+          '<div class="yqk-banner-left">' + icon("shield", 15) +
             '<span>房间影片来自 <strong>' + esc(pending.host || "未知网站") + '</strong></span></div>' +
           '<div class="yqk-banner-actions">' +
             '<button type="button" class="yqk-btn plain sm" data-act="mode-solo">暂不播放</button>' +
@@ -1035,7 +1320,7 @@
         elStageBanner.hidden = false;
         elStageBanner.className = "yqk-stage-banner warn";
         elStageBanner.innerHTML =
-          '<div class="yqk-banner-left">' + icon("alert", 16) + '<span>房间影片加载失败，请检查链接是否过期或需要登录。</span></div>' +
+          '<div class="yqk-banner-left">' + icon("alert", 15) + '<span>房间影片加载失败，请检查链接是否过期或需要登录</span></div>' +
           '<div class="yqk-banner-actions"><button type="button" class="yqk-btn plain sm" data-act="room-back">重新加载</button></div>';
         return;
       }
@@ -1044,11 +1329,11 @@
         elStageBanner.className = "yqk-stage-banner warn";
         elStageBanner.innerHTML =
           '<div class="yqk-banner-left">' +
-            icon("alert", 16) +
-            '<span>本机找不到房间影片：' + esc(st.room.missingFile) + '（请放入媒体文件夹或手动打开）</span>' +
+            icon("alert", 15) +
+            '<span>本机未找到房间影片：' + esc(st.room.missingFile) + '</span>' +
           '</div>' +
           '<div class="yqk-banner-actions">' +
-            '<button type="button" class="yqk-btn plain sm" data-act="room-rescan">' + icon("refresh", 14) + '重新扫描</button>' +
+            '<button type="button" class="yqk-btn plain sm" data-act="room-rescan">' + icon("refresh", 13) + '重新扫描</button>' +
           '</div>';
         return;
       }
@@ -1056,42 +1341,46 @@
     }
 
     function renderVideoSlot() {
-      // 正式运行时 #video-slot 始终为稳定节点，避免重建破坏 ResizeObserver；
-      // 仅在加载中、加载失败或未打开影片时给出内部文字状态。
-      if (st.loadingLabel) {
+      const fullVisible = showPlayerStage();
+      const miniVisible = showMiniVideo();
+      const visible = fullVisible || miniVisible;
+      elStage.classList.toggle("has-mini-video", miniVisible);
+      elVideoSlot.hidden = !visible;
+      if (!visible) {
+        if (elVideoSlot.firstChild) elVideoSlot.innerHTML = "";
+        return;
+      }
+      if (st.loadingLabel || (st.playback.loaded && st.playback.has_video && st.playback.ready === false && !readyTimedOut)) {
         elVideoSlot.innerHTML =
           '<div class="yqk-slot-empty">' +
-            icon("film", 34) +
-            '<strong>正在加载：' + esc(st.loadingLabel) + '</strong>' +
-            '<span>等待 mpv 确认加载完成…</span>' +
+            icon("film", miniVisible ? 20 : 30) +
+            '<strong>正在加载：' + esc(st.loadingLabel || st.playback.title || "影片") + '</strong>' +
+            (!miniVisible ? '<span>等待播放器首帧就绪…</span>' : "") +
           '</div>';
         return;
       }
-      if (st.room.active && st.room.following && !st.playback.loaded && (st.room.untrusted || st.room.failed)) {
-        elVideoSlot.innerHTML = '<div class="yqk-slot-empty">' + icon("film", 34) + '<strong>' +
-          (st.room.untrusted ? "等待你确认房间视频来源" : "房间影片加载失败") + '</strong></div>';
+      if (st.playback.loaded && st.playback.has_video === false) {
+        elVideoSlot.innerHTML =
+          '<div class="yqk-slot-empty">' +
+            icon("wave", miniVisible ? 22 : 34) +
+            '<strong>' + esc(st.playback.title || "正在播放音频") + '</strong>' +
+            (!miniVisible ? '<span>纯音频播放中</span>' : "") +
+          '</div>';
         return;
       }
       if (st.lastLoadError && !st.playback.loaded) {
         elVideoSlot.innerHTML =
           '<div class="yqk-slot-empty">' +
-            icon("alert", 34) +
+            icon("alert", 30) +
             '<strong>影片加载失败</strong>' +
             '<span>' + esc(st.lastLoadError) + '</span>' +
-            '<button type="button" class="yqk-btn plain sm" data-act="drawer-open">换一部影片</button>' +
+            '<div style="display:flex;gap:8px;margin-top:4px;">' +
+              '<button type="button" class="yqk-btn plain sm" data-act="go-home">返回选片</button>' +
+              '<button type="button" class="yqk-btn primary sm" data-act="drawer-open">换一部影片</button>' +
+            '</div>' +
           '</div>';
         return;
       }
-      if (!st.playback.loaded) {
-        elVideoSlot.innerHTML =
-          '<div class="yqk-slot-empty">' +
-            icon("film", 34) +
-            '<strong>尚未加载影片</strong>' +
-            '<span>在下方点「打开影片」，或在右侧片单选择一项即可开始播放。</span>' +
-          '</div>';
-        return;
-      }
-      // 已加载：如果 client 提供模拟画布渲染器（仅 preview.html 注入），由其绘制；正式宿主保持透明/纯黑给 mpv 嵌入
       if (typeof client.renderPreviewCanvas === "function") {
         client.renderPreviewCanvas(elVideoSlot, st);
       } else if (elVideoSlot.firstChild) {
@@ -1100,55 +1389,33 @@
     }
 
     function renderDeck() {
+      const visible = showPlayerStage();
+      elDeck.hidden = !visible;
+
       const pb = st.playback;
       const hasDur = pb.loaded && typeof pb.dur === "number" && pb.dur > 0;
       const shownPos = st.draggingSeek ? st.dragPos : (typeof pb.pos === "number" ? pb.pos : 0);
       const pct = hasDur ? Math.max(0, Math.min(100, (shownPos / pb.dur) * 100)) : 0;
       const danmakuEnabled = isPluginEnabled("danmaku");
 
-      elDeckTitle.textContent = pb.loaded
-        ? (pb.title || "正在播放")
-        : (st.loadingLabel ? "正在加载：" + st.loadingLabel : "未播放影片");
-      elDeckBuf.hidden = !(pb.loaded && pb.buffering);
+      elDeckTitle.textContent = pb.loaded ? (pb.title || "") : (st.loadingLabel || "");
+      elDeckBuf.hidden = !(pb.loaded && (pb.buffering || (pb.has_video && pb.ready === false && readyTimedOut)));
 
-      // 仅在状态变更时更新右侧操作区，减少无意义重绘
-      const rightMode = st.room.active && st.room.following
-        ? "room"
-        : (isPrivateInRoom() && pb.loaded ? (st.room.replay ? "replay" : "private") : (!st.room.active && (isPluginEnabled("sync") || !st.plugins.length) ? "solo" : "none"));
-      const syncDesc = st.room.syncText || (st.room.members.length > 1 ? "已同步" : "等待朋友加入");
+      // 播控栏右侧减法：不再重复放准备/分享/建房/回房按钮，仅在同步同看时轻示同步与延迟
+      const showSync = st.room.active && st.room.following;
+      const syncDesc = st.room.syncText || (st.room.members.length > 1 ? "已同步" : "等待成员");
       const latency = typeof st.room.latencyMs === "number" ? " · " + Math.round(st.room.latencyMs) + " ms" : "";
-      const rightKey = JSON.stringify([rightMode, st.room.ready, st.room.members.length, syncDesc, latency]);
+      const rightKey = showSync ? (syncDesc + latency + "|" + st.room.members.length) : "none";
       if (rightKey !== lastDeckRightKey) {
         lastDeckRightKey = rightKey;
-        if (rightMode === "room") {
-          elDeckRight.innerHTML =
-            '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
-              icon("signal", 15) + esc(syncDesc + latency) +
-            '</span>' +
-            '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" data-act="room-ready">' +
-              icon("check", 14) + (st.room.ready ? "已准备" : "点我准备") +
-            '</button>';
-        } else if (rightMode === "private") {
-          elDeckRight.innerHTML =
-            '<button type="button" class="yqk-btn primary sm" data-act="drawer-share-current">' +
-              icon("share", 15) + '分享到房间' +
-            '</button>';
-        } else if (rightMode === "replay") {
-          elDeckRight.innerHTML =
-            '<button type="button" class="yqk-btn plain sm" data-act="room-back">' +
-              icon("users", 15) + '回到房间进度' +
-            '</button>';
-        } else if (rightMode === "solo") {
-          elDeckRight.innerHTML =
-            '<button type="button" class="yqk-btn plain sm" data-act="drawer-create">' +
-              icon("users", 15) + '邀请朋友一起看' +
-            '</button>';
-        } else {
-          elDeckRight.innerHTML = "";
-        }
+        elDeckRight.innerHTML = showSync
+          ? '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
+              icon("signal", 13) + esc(syncDesc + latency) +
+            '</span>'
+          : "";
       }
 
-      // 进度滑块与时间（拖动/按住期间绝不重置滑块值和节点）
+      // 进度滑块与房间白线（拖动期间绝不重置滑块值和节点）
       elSeek.disabled = !hasDur;
       elSeek.max = String(hasDur ? Math.floor(pb.dur) : 100);
       if (!st.draggingSeek) {
@@ -1158,7 +1425,6 @@
       elTimeCur.textContent = pb.loaded ? fmtTime(shownPos) : "--:--";
       elTimeDur.textContent = hasDur ? fmtTime(pb.dur) : "--:--";
 
-      // 在房间里自己回看或长按变速时，同一条进度条上再标出房间现在放到哪儿
       const clock = st.room.clock;
       const roomPos = hasDur && isPrivateInRoom() && st.room.replay && clock && typeof clock.pos === "number"
         ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts))))
@@ -1173,7 +1439,7 @@
       elBtnToggle.disabled = !pb.loaded;
       if (lastTogglePaused !== pb.paused) {
         lastTogglePaused = pb.paused;
-        elBtnToggle.innerHTML = icon(pb.paused ? "play" : "pause", 22);
+        elBtnToggle.innerHTML = icon(pb.paused ? "play" : "pause", 20);
       }
       elBtnBack10.disabled = !hasDur;
       elBtnFwd10.disabled = !hasDur;
@@ -1189,61 +1455,71 @@
       if (lastFsState !== st.fullscreen) {
         lastFsState = st.fullscreen;
         elBtnFs.title = st.fullscreen ? "退出全屏（F）" : "全屏（F）";
-        elBtnFs.innerHTML = icon(st.fullscreen ? "small" : "full", 19);
+        elBtnFs.innerHTML = icon(st.fullscreen ? "small" : "full", 18);
       }
     }
 
     function renderNav() {
-      const tabs = [
-        ["room", "users", "放映室"],
-        ["list", "list", "片单"],
-        ["plugins", "plug", "插件"],
-      ];
+      // 仅在放映态展开侧栏时提供「放映室 / 片单 / 插件」切换；
+      // 大厅态下左主区已经是片单，右侧栏专注成员与聊天（隐藏冗余 Tab 栏）
+      const inPlayer = showPlayerStage();
+      if (!inPlayer && st.room.active) {
+        elNav.hidden = true;
+        return;
+      }
+      if (!inPlayer && !st.room.active) {
+        elNav.hidden = true;
+        return;
+      }
+      elNav.hidden = false;
+      const tabs = st.room.active
+        ? [["room", "users", "放映室"], ["list", "list", "片单"]]
+        : [["list", "list", "片单"], ["plugins", "plug", "插件"]];
+      if (!tabs.some(function (t) { return t[0] === st.sideTab; })) {
+        st.sideTab = tabs[0][0];
+      }
       elNav.innerHTML = tabs.map(function (t) {
         return (
           '<button type="button" data-act="side-tab" data-tab="' + t[0] + '" class="' + (st.sideTab === t[0] ? "selected" : "") + '">' +
-            icon(t[1], 17) + t[2] +
+            icon(t[1], 15) + t[2] +
           '</button>'
         );
       }).join("");
     }
 
+    // -------------------------------------------------------- 统一右侧表单抽屉
     function buildDrawerHtml(d) {
       if (!d) return "";
       const head = function (title) {
         return (
           '<div class="yqk-drawer-head">' +
             '<h3>' + esc(title) + '</h3>' +
-            '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-close" aria-label="关闭">' + icon("close", 16) + '</button>' +
+            '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-close" aria-label="关闭">' + icon("close", 15) + '</button>' +
           '</div>'
         );
       };
 
       if (d.type === "open") {
         return (
-          head("打开影片") +
-          '<div style="display:flex;flex-direction:column;gap:8px;">' +
-            '<button type="button" class="yqk-btn primary wide" data-act="pick-file-play">' + icon("folder", 16) + '选择本地影片立即播放</button>' +
-            '<button type="button" class="yqk-btn plain wide" data-act="pick-file-queue">' + icon("plus", 16) + '选择本地影片加入我的片单</button>' +
-            '<button type="button" class="yqk-btn plain wide" data-act="drawer-url">' + icon("link", 16) + '粘贴在线视频链接</button>' +
-          '</div>' +
-          '<p class="yqk-drawer-note">' +
-            (st.room.active ? "当前在房间中：自己打开的影片默认仅自己可见，确认分享后才会发给朋友。" : "个人片单保存在本机，随时可切回观看。") +
-          '</p>'
+          head("添加影片") +
+          '<div style="display:flex;flex-direction:column;gap:6px;">' +
+            '<button type="button" class="yqk-btn primary wide" data-act="pick-file-play">' + icon("folder", 15) + '打开本地影片</button>' +
+            '<button type="button" class="yqk-btn plain wide" data-act="pick-file-queue">' + icon("plus", 15) + '添加本地文件到片单</button>' +
+            '<button type="button" class="yqk-btn plain wide" data-act="drawer-url">' + icon("link", 15) + '粘贴视频链接</button>' +
+          '</div>'
         );
       }
 
       if (d.type === "url") {
         return (
-          head(d.queueOnly ? "添加视频链接到我的片单" : "粘贴视频链接") +
+          head(d.queueOnly ? "添加视频链接" : "粘贴视频链接") +
           '<form id="yqk-form-url">' +
             '<div class="yqk-field">' +
               '<label for="yqk-url-input">视频网址（http / https）</label>' +
               '<input id="yqk-url-input" class="yqk-input" type="url" placeholder="https://www.bilibili.com/video/..." spellcheck="false" autocomplete="off" value="' + esc(d.value || "") + '" required>' +
             '</div>' +
-            '<p class="yqk-drawer-note">支持 B站、YouTube 等常见网址；陌生域名在首次播放前会请您确认。</p>' +
             '<div class="yqk-drawer-foot">' +
-              '<button type="button" class="yqk-btn plain sm" data-act="url-queue">静默加入片单</button>' +
+              '<button type="button" class="yqk-btn plain sm" data-act="url-queue">加入片单</button>' +
               '<button type="submit" class="yqk-btn primary sm">' + (d.queueOnly ? "加入片单" : "立即播放") + '</button>' +
             '</div>' +
           '</form>'
@@ -1252,26 +1528,25 @@
 
       if (d.type === "trust") {
         return (
-          head("陌生网站需要确认") +
+          head("陌生网站确认") +
           '<div class="yqk-info-card">' +
             '<strong>' + esc(d.host) + '</strong>' +
-            '<small>' + esc(d.message || "该域名不在信任白名单中，仅在您确认后放行本次播放。") + '</small>' +
+            '<small>' + esc(d.message || "该域名不在信任列表，仅在确认后放行本次播放") + '</small>' +
           '</div>' +
-          '<p class="yqk-drawer-note">仅允许这次播放。短链接指向其他网站时会重新询问。</p>' +
           '<div class="yqk-drawer-foot">' +
             '<button type="button" class="yqk-btn plain sm" data-act="trust-cancel">取消</button>' +
-            '<button type="button" class="yqk-btn primary sm" data-act="trust-confirm">' + icon("shield", 15) + '本次允许播放</button>' +
+            '<button type="button" class="yqk-btn primary sm" data-act="trust-confirm">' + icon("shield", 14) + '本次允许</button>' +
           '</div>'
         );
       }
 
       if (d.type === "create") {
         return (
-          head("创建放映室") +
+          head("创建房间") +
           '<form id="yqk-form-create">' +
             '<div class="yqk-field">' +
               '<label for="yqk-create-nick">我的昵称</label>' +
-              '<input id="yqk-create-nick" class="yqk-input" maxlength="32" placeholder="输入显示给朋友的昵称" value="' + esc(st.room.me || "") + '" required>' +
+              '<input id="yqk-create-nick" class="yqk-input" maxlength="32" placeholder="显示给朋友的名字" value="' + esc(st.room.me || "") + '" required>' +
             '</div>' +
             '<div class="yqk-field">' +
               '<label for="yqk-create-room">房间名称</label>' +
@@ -1279,11 +1554,11 @@
             '</div>' +
             global.YqkNetwork.markup() +
             (st.playback.loaded
-              ? '<label class="yqk-check"><input id="yqk-create-share" type="checkbox">创建后同时分享当前影片《' + esc(st.playback.title) + '》</label>'
+              ? '<label class="yqk-check"><input id="yqk-create-share" type="checkbox">创建后分享当前影片</label>'
               : "") +
             '<div class="yqk-drawer-foot">' +
-              '<button type="button" class="yqk-btn plain sm" data-act="drawer-close">取消</button>' +
-              '<button type="submit" class="yqk-btn primary sm">' + icon("adduser", 15) + '创建并生成邀请</button>' +
+              '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">取消</button>' +
+              '<button type="submit" class="yqk-btn primary sm">' + icon("adduser", 14) + '创建并生成邀请</button>' +
             '</div>' +
           '</form>'
         );
@@ -1291,20 +1566,19 @@
 
       if (d.type === "join") {
         return (
-          head("加入放映室") +
+          head("加入房间") +
           '<form id="yqk-form-join">' +
             '<div class="yqk-field">' +
               '<label for="yqk-join-nick">我的昵称</label>' +
-              '<input id="yqk-join-nick" class="yqk-input" maxlength="32" placeholder="输入显示给朋友的昵称" value="' + esc(st.room.me || "") + '" required>' +
+              '<input id="yqk-join-nick" class="yqk-input" maxlength="32" placeholder="显示给朋友的名字" value="' + esc(st.room.me || "") + '" required>' +
             '</div>' +
             '<div class="yqk-field">' +
               '<label for="yqk-join-invite">房间邀请</label>' +
-              '<input id="yqk-join-invite" class="yqk-input yqk-mono" maxlength="1024" placeholder="粘贴朋友发来的完整邀请" autocomplete="off" required>' +
+              '<input id="yqk-join-invite" class="yqk-input yqk-mono" maxlength="1024" placeholder="粘贴 YQK4- 开头的邀请" autocomplete="off" value="' + esc(d.invite || "") + '" required>' +
             '</div>' +
-            '<p class="yqk-drawer-note">Test04 和 Test05 的邀请以 YQK4 开头。旧版邀请只适合可信局域网。</p>' +
             '<div class="yqk-drawer-foot">' +
-              '<button type="button" class="yqk-btn plain sm" data-act="drawer-close">取消</button>' +
-              '<button type="submit" class="yqk-btn primary sm">' + icon("users", 15) + '加入房间</button>' +
+              '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">取消</button>' +
+              '<button type="submit" class="yqk-btn primary sm">' + icon("users", 14) + '加入</button>' +
             '</div>' +
           '</form>'
         );
@@ -1316,14 +1590,13 @@
           '<strong>正在监听 TCP</strong><code>' + esc(map.local) + '</code>' +
           '<small>' + esc(map.process) + ' · PID ' + esc(String(map.pid)) + '</small></div>' : "";
         if (map && (!st.room.invite || d.edit)) {
-          const existing = st.room.invite?.split(" ")[1] || "";
-          return head(existing ? "修改外部地址" : "本地房间已启动") + local +
-            '<p class="yqk-drawer-note">在樱花穿透中选择上面的监听端口，启动 TCP 隧道。将分配的外部域名和端口粘贴到下方。</p>' +
+          const existing = st.room.invite ? (st.room.invite.split(" ")[1] || "") : "";
+          return head(existing ? "修改外部地址" : "本地监听已启动") + local +
+            '<p class="yqk-drawer-note">在穿透工具中指向上述本地端口并启动 TCP 隧道，再把外部地址填回下方。</p>' +
             '<form id="yqk-form-mapping"><label class="yqk-field"><span>外部地址与端口</span>' +
             '<input class="yqk-input yqk-mono" name="external" required maxlength="270" autocomplete="off" spellcheck="false" ' +
             'placeholder="watch.example.com:18999" value="' + esc(existing) + '"></label>' +
-            '<p class="yqk-drawer-note">关闭此栏后仍会监听。点「邀请朋友」可继续，退房时停止监听。</p>' +
-            '<div class="yqk-drawer-foot"><button type="button" class="yqk-btn plain sm" data-act="' +
+            '<div class="yqk-drawer-foot"><button type="button" class="yqk-btn quiet sm" data-act="' +
             (existing ? 'drawer-invite">取消' : 'drawer-close">稍后填写') + '</button>' +
             '<button type="submit" class="yqk-btn primary sm">' + (existing ? "更新邀请" : "生成邀请") + '</button></div></form>';
         }
@@ -1331,20 +1604,18 @@
           head("邀请朋友") +
           '<div class="yqk-info-card">' +
             '<strong>' + esc(st.room.name || "放映室") + '</strong>' +
-            '<small>' + esc(global.YqkNetwork.modes[st.room.transport] || "房间") +
-              ' · ' + st.room.members.length + ' 人在线 · 请私发完整邀请</small>' +
+            '<small>' + esc((global.YqkNetwork && global.YqkNetwork.modes[st.room.transport]) || "房间") +
+              ' · ' + st.room.members.length + ' 人在线</small>' +
           '</div>' +
-          (map ? local + '<p class="yqk-drawer-note">请保持 TCP 隧道运行。外部地址变动时可以在这里更新邀请。</p>' +
-            '<button type="button" class="yqk-btn plain sm" data-act="edit-external">修改外部地址</button>' : "") +
+          (map ? local + '<button type="button" class="yqk-btn plain sm" data-act="edit-external" style="margin-bottom:8px;">修改外部地址</button>' : "") +
           (st.room.transport === "server"
-            ? '<p class="yqk-drawer-note">邀请包含独立服务端的连接码，仅发给可信朋友。</p>' : "") +
+            ? '<p class="yqk-drawer-note">邀请含独立服务端连接码，请仅私发给可信朋友。</p>' : "") +
           (st.room.invite
-            ? '<div class="yqk-invite-box"><span class="yqk-mono">' + esc(st.room.invite) + '</span>' +
-              '<button type="button" class="yqk-btn icon sm" data-act="copy-invite" title="复制邀请">' + icon("copy", 15) + '</button></div>'
-            : '<p class="yqk-drawer-note">当前房间暂无可复制的本机邀请码。</p>') +
+            ? '<div class="yqk-invite-box"><span class="yqk-mono">' + esc(st.room.invite) + '</span></div>'
+            : '<p class="yqk-drawer-note">暂无可复制的本机邀请。</p>') +
           '<div class="yqk-drawer-foot">' +
-            '<button type="button" class="yqk-btn plain sm" data-act="drawer-close">关闭</button>' +
-            (st.room.invite ? '<button type="button" class="yqk-btn primary sm" data-act="copy-invite">' + icon("copy", 15) + '复制邀请</button>' : "") +
+            '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">关闭</button>' +
+            (st.room.invite ? '<button type="button" class="yqk-btn primary sm" data-act="copy-invite">' + icon("copy", 14) + '复制邀请</button>' : "") +
           '</div>'
         );
       }
@@ -1355,17 +1626,15 @@
           head("分享到房间") +
           '<div class="yqk-info-card">' +
             '<strong>' + esc(d.title || "当前影片") + '</strong>' +
-            '<small>' + esc(d.source || (isFile ? "本地影片" : "网络视频")) + '</small>' +
+            '<small>' + esc(d.source || (isFile ? "本地" : "在线")) + '</small>' +
           '</div>' +
           '<p class="yqk-drawer-note">' +
-            (isFile
-              ? "将分享给「" + esc(st.room.name || "房间") + "」：只发送匹配信息，不上传文件也不暴露您的本地路径。"
-              : "将分享给「" + esc(st.room.name || "房间") + "」：房间成员会收到完整网址，包括链接里的临时访问凭证。请确认该链接可以分享。") +
+            (isFile ? "只发送匹配信息，不上传文件或暴露本机路径。" : "房间成员将收到完整网址，请避免分享含私密凭证的链接。") +
           '</p>' +
           '<div class="yqk-drawer-foot">' +
             '<button type="button" class="yqk-btn quiet sm" data-act="share-cancel">取消</button>' +
-            '<button type="button" class="yqk-btn plain sm" data-act="share-queue">仅加入房间片单</button>' +
-            '<button type="button" class="yqk-btn primary sm" data-act="share-now">' + icon("play", 14) + '一起播放</button>' +
+            '<button type="button" class="yqk-btn plain sm" data-act="share-queue">加入房间片单</button>' +
+            '<button type="button" class="yqk-btn primary sm" data-act="share-now">' + icon("play", 13) + '一起播放</button>' +
           '</div>'
         );
       }
@@ -1373,34 +1642,33 @@
       if (d.type === "leave" || d.type === "disable_sync") {
         const isDisable = d.type === "disable_sync";
         return (
-          head(isDisable ? "关闭同步观影插件？" : "离开当前放映室？") +
+          head(isDisable ? "关闭同步观影？" : "离开房间？") +
           '<p class="yqk-drawer-note">' +
-            (isDisable ? "关闭后将离开当前房间并停用同步功能。" : "离开后将断开房间同步。") +
-            (st.room.hosting ? "你创建的房间会关闭，朋友也将离开。" : "") +
-            " <strong>您的个人待播片单和本地播放会完整保留。</strong>" +
+            (st.room.hosting ? "你创建的房间将关闭。" : "断开房间同步。") +
+            '个人片单会完整保留。' +
           '</p>' +
           '<div class="yqk-drawer-foot">' +
-            '<button type="button" class="yqk-btn plain sm" data-act="drawer-close">取消</button>' +
+            '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">取消</button>' +
             '<button type="button" class="yqk-btn danger sm" data-act="' + (isDisable ? "confirm-disable-sync" : "confirm-leave") + '">确认离开</button>' +
           '</div>'
         );
+      }
+
+      if (d.type === "plugins") {
+        return head("插件") + buildPluginsListHtml();
       }
 
       return "";
     }
 
     function renderDrawer(force) {
-      if (st.view === "home") {
-        elDrawer.hidden = true;
-        return;
-      }
       if (!st.drawer) {
         elDrawer.hidden = true;
         elDrawer.innerHTML = "";
         drawerKey = "";
         return;
       }
-      const nextKey = JSON.stringify([st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.room.invite]);
+      const nextKey = JSON.stringify([st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit, st.room.invite]);
       if (!force && nextKey === drawerKey && !elDrawer.hidden) return;
       drawerKey = nextKey;
       elDrawer.hidden = false;
@@ -1424,7 +1692,7 @@
       }
       const mapForm = container.querySelector("#yqk-form-mapping");
       if (mapForm) {
-        mapForm.addEventListener("submit", async e => {
+        mapForm.addEventListener("submit", async function (e) {
           e.preventDefault();
           const submit = mapForm.querySelector('[type="submit"]');
           if (submit.disabled) return;
@@ -1435,9 +1703,9 @@
             if (current !== st.room.mapping || !st.room.hosting) return;
             st.room.invite = res.invitation;
             if (mapForm.isConnected) openDrawer({ type: "invite" });
-            showToast("ok", "邀请已生成，请私发给朋友");
+            showToast("ok", "邀请已生成");
           } catch (err) {
-            showToast("error", err.message || "请检查外部地址和端口");
+            showToast("error", (err && err.message) || "请检查外部地址和端口");
           } finally { submit.disabled = false; }
         });
       }
@@ -1450,7 +1718,7 @@
           const roomName = ((container.querySelector("#yqk-create-room") || {}).value || "").trim() || "放映室";
           const shareCur = Boolean((container.querySelector("#yqk-create-share") || {}).checked);
           if (!nick) {
-            showToast("warn", "请先填写昵称");
+            showToast("warn", "请填写昵称");
             return;
           }
           const submit = createForm.querySelector('[type="submit"]');
@@ -1460,13 +1728,14 @@
           const label = submit.lastChild.textContent;
           submit.lastChild.textContent = "连接中…";
           try {
-            const res = await syncCall("room.create", { ...settings, name: nick, room: roomName, share_current: shareCur });
+            const res = await syncCall("room.create", Object.assign({}, settings, { name: nick, room: roomName, share_current: shareCur }));
             createForm.reset();
             applySyncState(Object.assign({ active: true, me: nick, name: roomName, following: shareCur }, res || {}));
-            st.view = "player";
+            // 仅在已有影片播放或分享当前片时留在放映视图；无片时留在房间大厅
+            if (!st.playback.loaded) st.view = "home";
             st.sideTab = "room";
+            st.listScope = "room";
             openDrawer({ type: "invite" });
-            showToast("ok", st.room.invite ? "房间已创建，复制邀请发给朋友吧" : "已启动本地监听，可以打开穿透工具了");
             renderAll();
           } catch (err) {
             showToast("error", (err && err.message) || "创建房间失败");
@@ -1483,7 +1752,7 @@
           const nick = ((container.querySelector("#yqk-join-nick") || {}).value || "").trim();
           const invite = ((container.querySelector("#yqk-join-invite") || {}).value || "").trim();
           if (!nick || !invite) {
-            showToast("warn", "请填写昵称并粘贴完整邀请");
+            showToast("warn", "请填写昵称并粘贴邀请");
             return;
           }
           const submit = joinForm.querySelector('[type="submit"]');
@@ -1495,10 +1764,10 @@
             const res = await syncCall("room.join", { name: nick, invite: invite });
             joinForm.reset();
             applySyncState(Object.assign({ active: true, me: nick, following: true }, res || {}));
-            st.view = "player";
+            if (!st.playback.loaded) st.view = "home";
             st.sideTab = "room";
+            st.listScope = "room";
             closeDrawer();
-            showToast("ok", "已加入房间");
             renderAll();
           } catch (err) {
             showToast("error", (err && err.message) || "加入房间失败，请核对邀请和网络");
@@ -1510,11 +1779,12 @@
       }
     }
 
+    // -------------------------------------------------------- 侧栏成员、聊天、片单与插件
     function renderChatMessagesOnly() {
       const box = elSideBody.querySelector("#yqk-messages");
       if (!box) return;
       if (!st.room.chat.length) {
-        box.innerHTML = '<div class="yqk-msg sys">房间已就绪，发句话打个招呼吧。</div>';
+        box.innerHTML = '<div class="yqk-msg sys">房间已就绪</div>';
         return;
       }
       box.innerHTML = st.room.chat.map(function (m) {
@@ -1523,7 +1793,7 @@
         }
         return (
           '<div class="yqk-msg">' +
-            avatar(m.from || "?", 30) +
+            avatar(m.from || "?", 26) +
             '<div class="yqk-msg-body">' +
               '<div class="yqk-msg-sender"><strong>' + esc(m.from || "成员") + '</strong><span>' + esc(m.time || "") + '</span></div>' +
               '<div class="yqk-msg-text">' + esc(m.text || "") + '</div>' +
@@ -1535,21 +1805,68 @@
     }
 
     function memberStateHtml(m) {
-      if (m.missing) return '<span class="yqk-member-state warn">' + icon("alert", 13) + '缺文件</span>';
-      if (m.private_viewing) return '<span class="yqk-member-state private">' + icon("lock", 13) + '自己看</span>';
+      if (m.missing) return '<span class="yqk-member-state warn">' + icon("alert", 12) + '缺文件</span>';
+      if (m.private_viewing) return '<span class="yqk-member-state private">' + icon("lock", 12) + '自己看</span>';
       if (m.loading) return '<span class="yqk-member-state muted">加载中…</span>';
       if (m.ready) {
         const lag = typeof m.lag === "number" && Math.abs(m.lag) >= 0.3 ? " (" + (m.lag > 0 ? "+" : "") + m.lag.toFixed(1) + "s)" : "";
-        return '<span class="yqk-member-state">' + icon("check", 14) + '已准备' + esc(lag) + '</span>';
+        return '<span class="yqk-member-state">' + icon("check", 13) + '已准备' + esc(lag) + '</span>';
       }
-      return '<span class="yqk-member-state muted">未准备</span>';
+      return '<span class="yqk-member-state muted">在线</span>';
+    }
+
+    function buildRoomMembersInner() {
+      const membersHtml = st.room.members.map(function (m) {
+        return (
+          '<div class="yqk-member">' +
+            '<div class="yqk-member-id">' +
+              avatar(m.name || "?", 24) +
+              '<span class="yqk-member-name">' + esc(m.name || "成员") + (m.me ? "（你）" : "") + '</span>' +
+            '</div>' +
+            memberStateHtml(m) +
+          '</div>'
+        );
+      }).join("");
+
+      return (
+        '<div class="yqk-room-top">' +
+          '<span class="yqk-room-title">房间成员（' + st.room.members.length + '）</span>' +
+          '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" data-act="room-ready">' +
+            (st.room.ready ? "已准备" : "点我准备") +
+          '</button>' +
+        '</div>' +
+        '<div class="yqk-member-list">' + membersHtml + '</div>'
+      );
+    }
+
+    function buildPluginsListHtml() {
+      const list = st.plugins.length ? st.plugins : [
+        { plugin_id: "sync", name: "同步观影", enabled: true },
+        { plugin_id: "danmaku", name: "B 站弹幕", enabled: true },
+      ];
+      const descMap = {
+        sync: "与朋友同步播控、聊天与共享片单",
+        danmaku: "自动加载 B 站视频弹幕",
+        panel: "兼容旧版浏览器伴侣面板",
+      };
+      return list.map(function (p) {
+        return (
+          '<div class="yqk-plugin-row">' +
+            '<div><strong>' + esc(p.name || p.plugin_id) + '</strong><small>' + esc(descMap[p.plugin_id] || "") + '</small></div>' +
+            '<button type="button" class="yqk-switch" data-act="toggle-plugin" data-id="' + esc(p.plugin_id) + '">' +
+              '<span class="yqk-toggle ' + (p.enabled ? "yes" : "") + '"><i></i></span>' +
+            '</button>' +
+          '</div>'
+        );
+      }).join("");
     }
 
     function renderSideBody() {
-      if (st.view !== "player") return;
+      // 大厅态有房时固定展示成员与聊天；放映态按 sideTab 展示
+      const activeTab = (!showPlayerStage() && st.room.active) ? "room" : st.sideTab;
 
-      // 放映室标签：若聊天容器已挂载且仍停在激活的放映室里，保留输入框不重绘，仅增量更新成员与聊天记录
-      if (st.sideTab === "room" && st.room.active && chatMounted && elSideBody.querySelector("#yqk-messages")) {
+      // 保持聊天框稳定不销毁（跨大厅 ↔ 放映切换不断输入焦点与草稿）
+      if (activeTab === "room" && st.room.active && chatMounted && elSideBody.querySelector("#yqk-messages")) {
         const memBox = elSideBody.querySelector("#yqk-room-members");
         if (memBox) memBox.innerHTML = buildRoomMembersInner();
         const osdToggle = elSideBody.querySelector("#yqk-osd-toggle");
@@ -1560,36 +1877,19 @@
 
       chatMounted = false;
 
-      if (st.sideTab === "room") {
-        if (!st.room.active) {
-          const syncEnabled = isPluginEnabled("sync") || !st.plugins.length;
-          elSideBody.innerHTML =
-            '<div class="yqk-void">' +
-              icon("users", 42) +
-              '<h3>' + (syncEnabled ? "和朋友一起看一部片" : "同步观影插件已关闭") + '</h3>' +
-              '<p>' + (syncEnabled ? "创建房间把邀请发给朋友，或粘贴朋友发来的邀请直接加入。" : "当前处于单机模式，个人播放和片单均可正常使用；开启同步插件即可与朋友同看。") + '</p>' +
-              '<div class="yqk-void-actions">' +
-                (syncEnabled
-                  ? '<button type="button" class="yqk-btn primary wide" data-act="drawer-create">' + icon("plus", 16) + '创建房间</button>' +
-                    '<button type="button" class="yqk-btn plain wide" data-act="drawer-join">' + icon("users", 16) + '加入房间</button>'
-                  : '<button type="button" class="yqk-btn primary wide" data-act="enable-sync">开启同步观影插件</button>') +
-              '</div>' +
-            '</div>';
-          return;
-        }
-
+      if (activeTab === "room" && st.room.active) {
         elSideBody.innerHTML =
           '<section class="yqk-room-members" id="yqk-room-members">' + buildRoomMembersInner() + '</section>' +
           '<div class="yqk-chat-head">' +
-            '<strong>房间聊天</strong>' +
+            '<span>房间聊天</span>' +
             '<button type="button" class="yqk-switch" data-act="room-osd-chat">' +
-              '<span>画面显示</span><span id="yqk-osd-toggle" class="yqk-toggle ' + (st.room.osdChat ? "yes" : "") + '"><i></i></span>' +
+              '<span>画面弹幕</span><span id="yqk-osd-toggle" class="yqk-toggle ' + (st.room.osdChat ? "yes" : "") + '"><i></i></span>' +
             '</button>' +
           '</div>' +
           '<div class="yqk-messages" id="yqk-messages"></div>' +
           '<form class="yqk-chat-form" id="yqk-chat-form">' +
-            '<input id="yqk-chat-input" type="text" maxlength="500" placeholder="发条消息给房间成员…" autocomplete="off">' +
-            '<button type="submit" class="yqk-btn primary icon sm" title="发送">' + icon("send", 15) + '</button>' +
+            '<input id="yqk-chat-input" type="text" maxlength="500" placeholder="发条消息…" autocomplete="off">' +
+            '<button type="submit" class="yqk-btn icon sm" title="发送">' + icon("send", 15) + '</button>' +
           '</form>';
         chatMounted = true;
         renderChatMessagesOnly();
@@ -1606,221 +1906,125 @@
               await syncCall("room.chat", { text: text });
             } catch (err) {
               inputEl.value = text;
-              showToast("error", (err && err.message) || "发送聊天失败");
+              showToast("error", (err && err.message) || "发送失败");
             }
           });
         }
         return;
       }
 
-      if (st.sideTab === "list") {
+      if (activeTab === "list") {
         const showRoom = st.room.active && st.listScope === "room";
         const rows = showRoom ? st.room.playlist : st.queue.items;
-        const rowsHtml = rows.length
-          ? rows.map(function (it) {
-              const isCur = showRoom
-                ? (st.room.following && st.room.currentItemId === it.id)
-                : (!st.room.following && st.currentId === it.id);
-              const metaParts = [sourceLabel(it)];
-              if (typeof it.start_pos === "number" && it.start_pos > 0) metaParts.push("从 " + fmtTime(it.start_pos));
-              if (typeof it.dur === "number" && it.dur > 0) metaParts.push(fmtTime(it.dur));
-              if (showRoom && it.by) metaParts.push("由 " + it.by + " 分享");
-              return (
-                '<div class="yqk-row ' + (isCur ? "chosen" : "") + '">' +
-                  '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
-                    '<span class="yqk-row-title">' + (isCur ? "▶ " : "") + esc(itemLabel(it)) + '</span>' +
-                    '<span class="yqk-row-meta yqk-num">' + esc(metaParts.join(" · ")) + '</span>' +
-                  '</button>' +
-                  '<div class="yqk-row-actions">' +
-                    (!showRoom && st.room.active
-                      ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-share-item" data-id="' + esc(it.id) + '" title="分享到房间">' + icon("share", 14) + '</button>'
-                      : "") +
-                    '<button type="button" class="yqk-btn icon sm quiet" data-act="' + (showRoom ? "rm-room-item" : "rm-personal-item") + '" data-id="' + esc(it.id) + '" title="移出片单">' + icon("trash", 14) + '</button>' +
-                  '</div>' +
+        const headHtml =
+          '<div class="yqk-list-head">' +
+            (st.room.active
+              ? '<div class="yqk-scope-tabs">' +
+                  '<button type="button" class="yqk-scope-tab ' + (showRoom ? "on" : "") + '" data-act="list-room">房间<span class="yqk-scope-count yqk-num">' + st.room.playlist.length + '</span></button>' +
+                  '<button type="button" class="yqk-scope-tab ' + (!showRoom ? "on" : "") + '" data-act="list-personal">我的<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></button>' +
                 '</div>'
-              );
-            }).join("")
-          : '<div class="yqk-empty-box" style="margin:auto 0;">' +
-              '<strong>' + (showRoom ? "房间片单还是空的" : "我的片单还是空的") + '</strong>' +
-              '<span>' + (showRoom ? "从「我的片单」点击分享图标，即可把影片主动分享给房间。" : "点击下方按钮添加本地文件或视频链接，不会打断当前播放。") + '</span>' +
-            '</div>';
-
+              : '<div class="yqk-scope-tabs"><span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span></div>') +
+            '<div class="yqk-list-head-ops">' +
+              (!showRoom && st.queue.items.length > 1 ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>' : "") +
+              '<button type="button" class="yqk-btn icon sm" data-act="drawer-open" title="添加影片">' + icon("plus", 15) + '</button>' +
+            '</div>' +
+          '</div>';
         elSideBody.innerHTML =
-          '<div class="yqk-queue-wrap">' +
-            '<div class="yqk-subtabs">' +
-              '<div class="yqk-subtab-btns">' +
-                '<button type="button" data-act="list-personal" class="' + (!showRoom ? "active" : "") + '">我的片单<span class="yqk-num">' + st.queue.total + '</span></button>' +
-                (st.room.active
-                  ? '<button type="button" data-act="list-room" class="' + (showRoom ? "active" : "") + '">房间片单<span class="yqk-num">' + st.room.playlist.length + '</span></button>'
-                  : "") +
-              '</div>' +
-              (!showRoom && st.queue.total > 0
-                ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
-                : "") +
-            '</div>' +
-            '<div class="yqk-rows">' +
-              rowsHtml +
-              (!showRoom && st.queue.has_more
-                ? '<button type="button" class="yqk-btn plain sm wide" data-act="queue-more">加载更多（' + st.queue.items.length + ' / ' + st.queue.total + '）</button>'
-                : "") +
-            '</div>' +
-            '<div class="yqk-queue-foot">' +
-              icon(showRoom ? "users" : "lock", 14) +
-              '<span>' + (showRoom ? "房间成员都能看到这份片单" : "仅自己可见，退房不清空，主动分享才进房间") + '</span>' +
-            '</div>' +
-            (!showRoom
-              ? '<div style="display:flex;gap:8px;">' +
-                  '<button type="button" class="yqk-btn outline sm" style="flex:1;" data-act="pick-file-queue">' + icon("folder", 14) + '加本地文件</button>' +
-                  '<button type="button" class="yqk-btn outline sm" style="flex:1;" data-act="drawer-url-queue">' + icon("link", 14) + '加视频链接</button>' +
-                '</div>'
-              : "") +
+          '<div class="yqk-side-scroll">' +
+            headHtml +
+            buildUnifiedPlaylistHtml(rows, showRoom ? "room" : "personal", { compact: true }) +
           '</div>';
         return;
       }
 
-      if (st.sideTab === "plugins") {
-        const list = st.plugins.length
-          ? st.plugins
-          : [
-              { plugin_id: "sync", name: "同步观影", desc: "和朋友同步播放、进度与聊天", enabled: false, unavailable: true },
-              { plugin_id: "danmaku", name: "B 站弹幕", desc: "自动加载并渲染视频弹幕", enabled: false, unavailable: true },
-              { plugin_id: "panel", name: "旧版伴侣面板", desc: "兼容独立的贴边网页窗口", enabled: false, unavailable: true },
-            ];
-        const descMap = {
-          sync: "和朋友同步播放、进度、片单与实时聊天",
-          danmaku: "自动获取 B 站弹幕并以字幕轨叠加到画面",
-          panel: "旧版独立贴边网页面板（可选保留）",
-        };
-        const iconMap = { sync: "users", danmaku: "chat", panel: "panel" };
-        elSideBody.innerHTML =
-          '<div class="yqk-plugins-wrap">' +
-            '<div class="yqk-section-head" style="margin-bottom:0;"><h2>功能插件</h2></div>' +
-            list.map(function (p) {
-              const pid = p.plugin_id;
-              return (
-                '<div class="yqk-plug-row">' +
-                  '<div class="yqk-plug-icon ' + esc(pid) + '">' + icon(iconMap[pid] || "plug", 20) + '</div>' +
-                  '<div class="yqk-plug-info">' +
-                    '<strong>' + esc(p.name || pid) + '</strong>' +
-                    '<p>' + esc(p.desc || descMap[pid] || "可选扩展功能") + '</p>' +
-                  '</div>' +
-                  '<button type="button" class="yqk-switch" data-act="toggle-plugin" data-id="' + esc(pid) + '"' + (p.unavailable ? " disabled" : "") + '>' +
-                    '<span class="yqk-toggle ' + (p.enabled ? "yes" : "") + '"><i></i></span>' +
-                  '</button>' +
-                '</div>'
-              );
-            }).join("") +
-            '<p class="yqk-drawer-note">关闭全部插件后，单机播放与个人待播片单依然完全可用。</p>' +
-          '</div>';
+      if (activeTab === "plugins") {
+        elSideBody.innerHTML = '<div class="yqk-side-scroll">' + buildPluginsListHtml() + '</div>';
+        return;
       }
-    }
 
-    function buildRoomMembersInner() {
-      const membersHtml = st.room.members.length
-        ? st.room.members.map(function (m) {
-            return (
-              '<div class="yqk-member">' +
-                avatar(m.name, 30) +
-                '<div class="yqk-member-name">' + esc(m.name) + (m.me ? '<span class="yqk-member-me">（我）</span>' : "") + '</div>' +
-                memberStateHtml(m) +
-              '</div>'
-            );
-          }).join("")
-        : '<div class="yqk-drawer-note" style="margin-top:0;">房间已开启，邀请朋友加入吧。</div>';
-
-      return (
-        '<div class="yqk-room-head">' +
-          '<h3>' + esc(st.room.name || "放映室") + '</h3>' +
-          '<button type="button" class="yqk-btn danger sm" data-act="drawer-leave">' + icon("leave", 13) + '退房</button>' +
-        '</div>' +
-        '<div class="yqk-room-quick">' +
-          '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" style="flex:1;" data-act="room-ready">' +
-            icon("check", 14) + (st.room.ready ? "已准备好" : "标记准备好") +
-          '</button>' +
-          '<button type="button" class="yqk-btn plain sm" data-act="drawer-invite">' + icon("copy", 13) + '邀请</button>' +
-        '</div>' +
-        '<div class="yqk-member-list">' + membersHtml + '</div>'
-      );
+      elSideBody.innerHTML = "";
     }
 
     function renderAll() {
-      if (destroyed) return;
-      elShell.classList.toggle("folded", st.folded);
-      const isHome = st.view === "home";
-      elMain.hidden = isHome;
-      elLanding.hidden = !isHome;
-      tools.update();
-
+      applyTheme();
+      syncSideVisibility();
       renderToast();
       renderHeader();
-      if (isHome) {
-        if (elDrawer.childElementCount) {
-          elDrawer.replaceChildren();
-          drawerKey = "";
-        }
-        renderLanding();
+      renderStageBanner();
+      renderLanding();
+      renderVideoSlot();
+      renderDeck();
+      renderNav();
+      renderDrawer(false);
+      renderSideBody();
+      notifyLayout();
+    }
+
+    // -------------------------------------------------------- 交互动作路由
+    function animateRowRemove(triggerEl, commitFn) {
+      const row = triggerEl && triggerEl.closest ? triggerEl.closest(".yqk-row") : null;
+      if (row) {
+        row.classList.add("is-removing");
+        setTimeout(commitFn, 180);
       } else {
-        if (elLanding.childElementCount) elLanding.replaceChildren();
-        renderStageBanner();
-        renderVideoSlot();
-        renderDeck();
-        renderNav();
-        renderDrawer(false);
-        renderSideBody();
+        commitFn();
       }
     }
 
-    // -------------------------------------------------------- 点击动作分发
-    async function handleAction(act, el) {
-      const id = el && el.dataset ? el.dataset.id : "";
+    async function handleAction(act, target) {
+      const id = target && target.dataset ? target.dataset.id : "";
+
       switch (act) {
         case "dismiss-toast":
           st.toast = null;
           renderToast();
           return;
+        case "cycle-theme":
+          cycleTheme();
+          return;
         case "go-home":
+          // 仅切换视图，绝不暂停或改写房间进度；从播片回列表时按需拉取最新历史
           st.view = "home";
-          st.drawer = null;
           renderAll();
+          fetchHistoryQuietly(50);
           return;
         case "go-player":
+          if (!hasStageMedia()) return;
           st.view = "player";
-          renderAll();
-          return;
-        case "go-player-list":
-          st.view = "player";
-          st.folded = false;
-          st.sideTab = "list";
-          st.listScope = "personal";
           renderAll();
           return;
         case "toggle-fold":
+          if (tools.toggleSide()) return;
           if (st.drawer) {
             closeDrawer();
-            if (elShell.classList.contains("cinema")) {
-              elShell.classList.remove("peek");
-              tools.updateSideButton();
-              return;
-            }
+            return;
           }
-          if (tools.toggleSide()) return;
-          st.folded = !st.folded;
-          elShell.classList.toggle("folded", st.folded);
+          if (st.room.active) {
+            st.userFolded = !st.userFolded;
+          } else {
+            st.folded = !st.folded;
+          }
+          syncSideVisibility();
           renderHeader();
+          notifyLayout();
           return;
         case "side-tab":
-          st.sideTab = el.dataset.tab || "list";
+          st.sideTab = (target && target.dataset.tab) || "list";
           renderNav();
           renderSideBody();
           return;
         case "list-personal":
           st.listScope = "personal";
+          renderLanding();
           renderSideBody();
           return;
         case "list-room":
           st.listScope = "room";
+          renderLanding();
           renderSideBody();
           return;
+
+        // 抽屉入口
         case "drawer-close":
           closeDrawer();
           return;
@@ -1833,211 +2037,234 @@
         case "drawer-url-queue":
           openDrawer({ type: "url", queueOnly: true });
           return;
-        case "url-queue": {
-          const scope = st.view === "home" ? elLanding : elDrawer;
-          const val = (scope.querySelector("#yqk-url-input") || {}).value || "";
-          await requestQueueAdd(val);
-          return;
-        }
-        case "pick-file-play":
-          await pickLocalFile(true);
-          return;
-        case "pick-file-queue":
-          await pickLocalFile(false);
-          return;
-        case "pick-personal":
-          if (id) await requestQueueSelect(id);
-          return;
-        case "rm-personal-item":
-          if (!id) return;
-          try {
-            await client.request("queue.remove", { id: id });
-            showToast("info", "已从我的片单移除");
-          } catch (err) {
-            showToast("error", (err && err.message) || "移出片单失败");
-          }
-          return;
-        case "queue-clear":
-          try {
-            await client.request("queue.clear", {});
-            showToast("info", "已清空我的片单");
-          } catch (err) {
-            showToast("error", (err && err.message) || "清空失败");
-          }
-          return;
-        case "queue-more":
-          try {
-            const page = await client.request("queue.list", { offset: st.queue.items.length, limit: QUEUE_PAGE_LIMIT });
-            const norm = normalizeQueuePage(page);
-            const seen = new Set(st.queue.items.map(function (x) { return x.id; }));
-            const merged = st.queue.items.concat(norm.items.filter(function (x) { return !seen.has(x.id); }));
-            st.queue = Object.assign({}, norm, { offset: 0, items: merged, has_more: norm.has_more && merged.length < norm.total });
-            renderSideBody();
-            if (st.view === "home") renderLanding();
-          } catch (err) {
-            showToast("error", (err && err.message) || "加载更多片单失败");
-          }
-          return;
-
-        // 陌生域名单次确认（绑定最终 trust_host）
-        case "trust-confirm": {
-          const d = st.drawer;
-          if (!d || d.type !== "trust") return;
-          if (d.kind === "select") {
-            await requestQueueSelect(d.id, { trust_once: true, trust_host: d.host });
-          } else {
-            await requestOpen(d.input, { title: d.title, start_pos: d.start_pos, trust_once: true, trust_host: d.host });
-          }
-          return;
-        }
-        case "trust-cancel":
-          closeDrawer();
-          showToast("info", "已取消播放陌生网站");
-          return;
-
-        // 播控
-        case "ctrl-toggle":
-          if (st.locked) { tools.lockedHint(); return; }
-          try {
-            await client.request("control.toggle_pause", {});
-          } catch (err) {
-            showToast("error", (err && err.message) || "暂停/播放失败");
-          }
-          return;
-        case "ctrl-back10":
-        case "ctrl-fwd10":
-          if (st.locked) { tools.lockedHint(); return; }
-          try {
-            const delta = act === "ctrl-fwd10" ? 10 : -10;
-            const target = Math.max(0, (Number(st.playback.pos) || 0) + delta);
-            await client.request("control.seek", { pos: target, mode: "absolute" });
-          } catch (err) {
-            showToast("error", (err && err.message) || "跳转失败");
-          }
-          return;
-        case "ctrl-rate":
-        case "ctrl-sub":
-          tools.show(act === "ctrl-rate" ? "rate" : "danmaku");
-          return;
-        case "ctrl-fullscreen":
-          if (st.locked) { tools.lockedHint(); return; }
-          try {
-            const r = await client.request("window.fullscreen", { enabled: !st.fullscreen });
-            if (r && typeof r.enabled === "boolean") st.fullscreen = r.enabled;
-            else st.fullscreen = !st.fullscreen;
-            renderDeck();
-          } catch (err) {
-            showToast("error", (err && err.message) || "全屏切换失败");
-          }
-          return;
-
-        // 观看模式切换 & 房间操作（切到自己看须经后台 room.private 确认，未确认保持原模式）
-        case "mode-solo":
-          if (st.room.active && st.room.following) {
-            try {
-              const res = await syncCall("room.private", {});
-              const confirmed = Boolean(
-                res && (res.following === false || (res.private === true && res.following !== true))
-              );
-              if (!confirmed) {
-                showToast("warn", "尚未确认退出同步，请先从我的片单打开另一部影片");
-                return;
-              }
-              applySyncState(Object.assign({}, res, { following: false }));
-              st.sideTab = "list";
-              st.listScope = "personal";
-              showToast("info", "已切到自己看：你现在只控制自己的播放器，朋友继续看原片");
-              renderAll();
-            } catch (err) {
-              showToast("warn", (err && err.message) || "尚未切换，请从我的片单打开另一部影片或留在房间同看");
-            }
-          }
-          return;
-        case "mode-room":
-          if (!st.room.active) {
-            openDrawer({ type: "create" });
-            return;
-          }
-          await handleAction(st.room.catchup ? "room-catchup" : "room-back");
-          return;
-        case "room-catchup":
-        case "cancel-catchup": {
-          const start = act === "room-catchup";
-          try {
-            const res = await syncCall(start ? "room.catchup" : "room.cancel_catchup",
-              start ? { id: st.room.currentItemId } : {});
-            applySyncState(res);
-            st.view = "player";
-            if (!start) showToast("info", "已取消追赶，继续自己看");
-            renderAll();
-          } catch (err) {
-            showToast("warn", err.message || "暂时无法追赶，请稍后重试");
-          }
-          return;
-        }
-        case "room-trust": {
-          const pending = st.room.untrusted;
-          if (!pending || !pending.confirmation || el.dataset.confirm !== pending.confirmation ||
-              String(pending.id) !== id || !st.room.following) return;
-          el.disabled = true;
-          try {
-            const res = await syncCall("room.trust", { id: pending.id, host: pending.host,
-              confirmation: pending.confirmation });
-            applySyncState(res);
-            showToast("info", "正在加载房间影片…");
-            renderAll();
-          } catch (err) {
-            el.disabled = false;
-            showToast("error", err.message || "请重新确认房间影片");
-          }
-          return;
-        }
-        case "room-back":
-          try {
-            const res = await syncCall("room.back", {});
-            applySyncState(Object.assign({ following: true }, res || {}));
-            st.view = "player";
-            st.sideTab = "room";
-            if (!st.room.untrusted && !st.room.failed) showToast("info", "正在跟随房间播放");
-            renderAll();
-          } catch (err) {
-            showToast("error", (err && err.message) || "回到房间失败");
-          }
-          return;
-        case "room-rescan":
-          try {
-            await syncCall("room.rescan", {});
-            showToast("info", "正在重新扫描本地媒体文件夹…");
-          } catch (err) {
-            showToast("error", (err && err.message) || "重新扫描失败");
-          }
-          return;
         case "drawer-create":
           openDrawer({ type: "create" });
           return;
         case "drawer-join":
           openDrawer({ type: "join" });
           return;
-        case "edit-external":
-          openDrawer({ type: "invite", edit: true });
-          return;
         case "drawer-invite":
           openDrawer({ type: "invite" });
           return;
-        case "copy-invite":
-          await copyInviteText(st.room.invite);
+        case "drawer-plugins":
+          if (st.drawer && st.drawer.type === "plugins") { closeDrawer(); return; }
+          openDrawer({ type: "plugins" });
+          return;
+        case "edit-external":
+          openDrawer({ type: "invite", edit: true });
           return;
         case "drawer-leave":
           openDrawer({ type: "leave" });
+          return;
+
+        // 文件与片单
+        case "pick-file-play":
+          await pickLocalFile(true);
+          return;
+        case "pick-file-queue":
+          await pickLocalFile(false);
+          return;
+        case "url-queue": {
+          const input = root.querySelector("#yqk-url-input");
+          await requestQueueAdd(input ? input.value : "");
+          return;
+        }
+        case "pick-personal":
+          await requestQueueSelect(id);
+          return;
+        case "rm-personal-item":
+          animateRowRemove(target, async function () {
+            try {
+              await client.request("queue.remove", { id: id });
+            } catch (err) {
+              showToast("error", (err && err.message) || "移出失败");
+              renderAll();
+            }
+          });
+          return;
+        case "queue-clear":
+          try {
+            await client.request("queue.clear", {});
+          } catch (err) {
+            showToast("error", (err && err.message) || "清空片单失败");
+          }
+          return;
+        case "queue-more":
+          try {
+            const page = await client.request("queue.list", { offset: st.queue.items.length, limit: QUEUE_PAGE_LIMIT });
+            const norm = normalizeQueuePage(page);
+            st.queue = {
+              rev: norm.rev,
+              total: norm.total,
+              offset: 0,
+              limit: QUEUE_PAGE_LIMIT,
+              has_more: norm.has_more,
+              items: st.queue.items.concat(norm.items),
+            };
+            renderLanding();
+            renderSideBody();
+          } catch (err) {
+            showToast("error", (err && err.message) || "加载更多失败");
+          }
+          return;
+
+        // 观看历史与续播
+        case "toggle-history":
+          st.historyExpanded = !st.historyExpanded;
+          renderLanding();
+          if (st.historyExpanded) fetchHistoryQuietly(50);
+          return;
+        case "history-resume":
+          await requestHistoryResume(id);
+          return;
+        case "history-remove":
+          animateRowRemove(target, async function () {
+            try {
+              const res = await client.request("history.remove", { id: id });
+              if (res && Array.isArray(res.items)) {
+                applyHistory(Object.assign({ enabled: st.historyEnabled }, res));
+              } else {
+                st.history = st.history.filter(function (h) { return h.id !== id; });
+              }
+              renderLanding();
+            } catch (err) {
+              showToast("error", (err && err.message) || "移除记录失败");
+              renderLanding();
+            }
+          });
+          return;
+        case "history-clear":
+          try {
+            const res = await client.request("history.clear", {});
+            if (res && Array.isArray(res.items)) {
+              applyHistory(Object.assign({ enabled: st.historyEnabled }, res));
+            } else {
+              st.history = [];
+            }
+            st.historyExpanded = false;
+            renderLanding();
+          } catch (err) {
+            showToast("error", (err && err.message) || "清除记录失败");
+          }
+          return;
+
+        // 陌生域名确认
+        case "trust-cancel":
+          closeDrawer();
+          return;
+        case "trust-confirm": {
+          const d = st.drawer;
+          if (!d || d.type !== "trust") return;
+          closeDrawer();
+          if (d.kind === "select") {
+            await requestQueueSelect(d.id, { trust_once: true, trust_host: d.host });
+          } else if (d.kind === "history") {
+            await requestHistoryResume(d.id, { trust_once: true, trust_host: d.host });
+          } else {
+            await requestOpen(d.input, { title: d.title, start_pos: d.start_pos, trust_once: true, trust_host: d.host });
+          }
+          return;
+        }
+
+        // 播控
+        case "ctrl-toggle":
+          if (!st.playback.loaded || st.locked) return;
+          try { await client.request("control.toggle_pause", {}); }
+          catch (err) { showToast("error", (err && err.message) || "暂停/播放失败"); }
+          return;
+        case "ctrl-back10":
+        case "ctrl-fwd10":
+          if (!st.playback.loaded || st.locked) return;
+          try {
+            await client.request("control.seek", { pos: act === "ctrl-back10" ? -5 : 5, mode: "relative" });
+          } catch (err) { showToast("error", (err && err.message) || "跳转失败"); }
+          return;
+        case "ctrl-rate":
+          if (!st.playback.loaded || st.locked) return;
+          if (tools.show) { tools.show("rate"); return; }
+          try {
+            const idx = SPEEDS.findIndex(function (s) { return Math.abs(s - st.playback.rate) < 0.05; });
+            const nextRate = SPEEDS[(idx + 1) % SPEEDS.length];
+            await client.request("control.rate", { rate: nextRate });
+          } catch (err) { showToast("error", (err && err.message) || "调节倍速失败"); }
+          return;
+        case "ctrl-sub":
+          if (tools.show) { tools.show("danmaku"); return; }
+          try {
+            await client.request("control.sub_visibility", { visible: !st.playback.sub_visible });
+          } catch (err) { showToast("error", (err && err.message) || "切换弹幕失败"); }
+          return;
+        case "ctrl-fullscreen":
+          try {
+            const nextFs = !st.fullscreen;
+            const res = await client.request("window.fullscreen", { enabled: nextFs });
+            st.fullscreen = res && typeof res.enabled === "boolean" ? res.enabled : nextFs;
+            renderDeck();
+          } catch (err) { showToast("error", (err && err.message) || "切换全屏失败"); }
+          return;
+
+        // 房间操作
+        case "mode-solo":
+          if (!st.room.active || !st.room.following) return;
+          try {
+            const res = await syncCall("room.private", {});
+            applySyncState(res || {});
+            renderAll();
+          } catch (err) {
+            showToast("error", (err && err.message) || "未能切换到自己看");
+          }
+          return;
+        case "mode-room":
+        case "room-back":
+          if (!st.room.active) return;
+          try {
+            const res = await syncCall("room.back", {});
+            applySyncState(Object.assign({ following: true }, res || {}));
+            if (st.playback.loaded) st.view = "player";
+            renderAll();
+          } catch (err) {
+            showToast("error", (err && err.message) || "回到房间失败");
+          }
+          return;
+        case "room-trust":
+          if (!st.room.active || !st.room.untrusted) return;
+          try {
+            const res = await syncCall("room.trust", {
+              id: Number(target.dataset.id),
+              host: st.room.untrusted.host,
+              confirmation: target.dataset.confirm || "",
+            });
+            applySyncState(res || {});
+            renderAll();
+          } catch (err) {
+            showToast("error", (err && err.message) || "允许播放失败");
+          }
+          return;
+        case "room-catchup":
+        case "cancel-catchup":
+          if (!st.room.active) return;
+          try {
+            const res = await syncCall(act === "room-catchup" ? "room.catchup" : "room.cancel_catchup", {});
+            applySyncState(res || {});
+            renderAll();
+          } catch (err) {
+            showToast("error", (err && err.message) || "追赶操作失败");
+          }
+          return;
+        case "room-rescan":
+          try {
+            await syncCall("room.rescan", {});
+            showToast("info", "正在重新扫描本地媒体文件夹…");
+          } catch (err) { showToast("error", (err && err.message) || "重新扫描失败"); }
+          return;
+        case "copy-invite":
+          await copyInviteText(st.room.invite);
           return;
         case "confirm-leave":
           try {
             await syncCall("room.leave", {});
             applySyncState({ active: false });
             closeDrawer();
-            st.sideTab = "list";
-            st.listScope = "personal";
-            showToast("ok", "已离开房间，你的个人片单已完整保留");
             renderAll();
           } catch (err) {
             showToast("error", (err && err.message) || "离开房间失败");
@@ -2048,7 +2275,7 @@
             const nextReady = !st.room.ready;
             await syncCall("room.ready", { ready: nextReady });
             st.room.ready = nextReady;
-            renderDeck();
+            st.room.members.forEach(function (m) { if (m.me) m.ready = nextReady; });
             renderSideBody();
           } catch (err) {
             showToast("error", (err && err.message) || "切换准备状态失败");
@@ -2061,11 +2288,11 @@
             st.room.osdChat = nextOsd;
             renderSideBody();
           } catch (err) {
-            showToast("error", (err && err.message) || "切换画面聊天显示失败");
+            showToast("error", (err && err.message) || "切换画面弹幕失败");
           }
           return;
 
-        // 分享到房间确认流
+        // 分享到房间
         case "drawer-share-current":
           openDrawer({
             type: "share",
@@ -2089,7 +2316,6 @@
         }
         case "share-cancel":
           closeDrawer();
-          showToast("info", "已取消分享，影片仍仅自己可见");
           return;
         case "share-queue":
         case "share-now": {
@@ -2100,9 +2326,8 @@
             const res = await syncCall("room.share", { item_id: d.item_id, play_now: playNow });
             applySyncState(Object.assign(playNow ? { following: true } : {}, res || {}));
             closeDrawer();
-            st.sideTab = playNow ? "room" : "list";
             st.listScope = "room";
-            showToast("ok", playNow ? "已分享到房间并开始一起播放" : "已加入房间片单");
+            if (playNow) st.view = "player";
             renderAll();
           } catch (err) {
             showToast("error", (err && err.message) || "分享失败");
@@ -2113,6 +2338,7 @@
           try {
             const res = await syncCall("room.select", { id: id });
             applySyncState(Object.assign({ following: true }, res || {}));
+            st.view = "player";
             st.sideTab = "room";
             renderAll();
           } catch (err) {
@@ -2120,15 +2346,17 @@
           }
           return;
         case "rm-room-item":
-          try {
-            await syncCall("room.remove", { id: id });
-            showToast("info", "已从房间片单移除");
-          } catch (err) {
-            showToast("error", (err && err.message) || "移出房间片单失败");
-          }
+          animateRowRemove(target, async function () {
+            try {
+              await syncCall("room.remove", { id: id });
+            } catch (err) {
+              showToast("error", (err && err.message) || "移出失败");
+              renderAll();
+            }
+          });
           return;
 
-        // 插件热开关
+        // 插件开关
         case "enable-sync":
           await togglePlugin("sync", true);
           return;
@@ -2166,14 +2394,18 @@
           applySyncState({ active: false });
           st.listScope = "personal";
         }
-        showToast("ok", (enabled ? "已开启" : "已关闭") + "插件：" + ((pluginById(pid) || {}).name || pid));
+        if (st.drawer && st.drawer.type === "plugins") renderDrawer(true);
         renderAll();
       } catch (err) {
-        showToast("error", (err && err.message) || "切换插件状态失败");
+        showToast("error", (err && err.message) || "切换插件失败");
       }
     }
 
-    // -------------------------------------------------------- 事件代理与键盘焦点保护
+    // -------------------------------------------------------- 事件代理与键盘保护
+    elVideoSlot.addEventListener("click", function () {
+      if (showMiniVideo()) handleAction("go-player");
+    });
+
     function onRootClick(e) {
       const target = e.target.closest("[data-act]");
       if (!target || !root.contains(target)) return;
@@ -2186,18 +2418,24 @@
         closeDrawer();
         return;
       }
-      // 严守键盘焦点红线：输入框 / 文本域 / 下拉框 / 按钮聚焦时，空格与方向键绝不控制播放
       const active = document.activeElement;
-      if (active && active.matches("input:not(#yqk-seek), textarea, select, [contenteditable='true']")) {
+      if (active && active.matches("input, textarea, select, [contenteditable='true']")) {
         return;
       }
-      if (e.ctrlKey || e.altKey || e.metaKey || st.view !== "player" || st.drawer) return;
+      if (e.ctrlKey || e.altKey || e.metaKey || !showPlayerStage() || st.drawer) return;
 
       if (tools.key(e)) return;
+      if (st.locked) return;
       if (e.key === " ") {
         if (active && active.tagName === "BUTTON") return;
         e.preventDefault();
         handleAction("ctrl-toggle");
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        handleAction("ctrl-back10");
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        handleAction("ctrl-fwd10");
       } else if (e.key === "f" || e.key === "F") {
         e.preventDefault();
         if (!e.repeat) handleAction("ctrl-fullscreen");
@@ -2217,6 +2455,7 @@
         destroyed = true;
         tools.destroy();
         clearTimeout(toastTimer);
+        clearTimeout(readyTimeout);
         root.removeEventListener("click", onRootClick);
         document.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("pointerup", endSeekDrag);
@@ -2227,6 +2466,11 @@
       },
       refresh: loadInitialState,
       closeDrawer: closeDrawer,
+      setTheme: setTheme,
+      openBrowse: function () { handleAction("go-home"); },
+      openPlayer: function () { handleAction("go-player"); },
+      openJoinWithInvite: function (inviteText) { openDrawer({ type: "join", invite: inviteText || "" }); },
+      openUrlWithValue: function (urlText) { openDrawer({ type: "url", queueOnly: false, value: urlText || "" }); },
       getState: function () { return st; },
     };
   }
