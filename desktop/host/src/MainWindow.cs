@@ -112,7 +112,9 @@ namespace Yiqikan
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
-            if (!down || Capture) return;
+            if (Capture) return;
+            swallowUp = false;
+            if (!down) return;
             holdTimer.Stop();
             down = false;
             if (holding) { holding = false; Fire("hold_end", downAt, 0); }
@@ -127,7 +129,9 @@ namespace Yiqikan
             {
                 int step = Math.Sign(wheelRest);
                 wheelRest -= step * 120;
-                Fire("wheel", PointToClient(Cursor.Position), step);
+                // Use the location stamped on the event, even if the cursor
+                // has already crossed the midpoint by the time it is handled.
+                Fire("wheel", e.Location, step);
             }
         }
 

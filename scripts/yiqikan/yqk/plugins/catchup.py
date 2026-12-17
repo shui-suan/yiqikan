@@ -51,26 +51,44 @@ class CatchupMixin:
         if rate is None:
             if self._hold is None:
                 return False            # started outside the room: the bridge restores it
-            await self._release_hold()
+            ch = self._chase
+            if ch is None:
+                await self._release_hold()
+                self._review_sample(await self.mpv.get("time-pos"))
+            else:
+                # A timer may already be posted. Replace the replay to invalidate
+                # it and check the gap now, before another 0.5s at a stale rate.
+                if ch.timer is not None:
+                    ch.timer.cancel()
+                self._hold = None
+                replay = self._chase = Replay(ch.item, ch.entry, ch.restore)
+                await self._chase_step(replay)
+                if self._chase is replay and replay.suspended:
+                    self.expect_speed = ch.rate or ch.restore
+                    await self.mpv.set("speed", self.expect_speed)
             self._changed()
             return True
         if not self._in_room():
             return False
-        rate = rate if type(rate) in (int, float) else None
-        if rate is None or not 0.25 <= rate <= 4.0:
+        if type(rate) not in (int, float) or not 0.25 <= rate <= 4.0:
             raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
+        if self.loading is not None or self.bridge.loading:
+            raise BridgeError("BUSY", "影片正在加载，稍后再试")
         if not self.m.get("path"):
             raise BridgeError("PLAYER_UNAVAILABLE", "现在没有在放视频")
+        # A temporary room drift correction must never become a personal rate.
+        speed = self.user_speed if self.slowing else self.m.get("speed")
+        if not await self.mpv.set("speed", rate):
+            raise BridgeError("PLAYER_UNAVAILABLE", "无法调节播放速度")
         if not self.private:
-            if self.loading is not None:
-                raise BridgeError("BUSY", "房间影片正在加载，稍后再试")
+            self.slowing = False          # the press has already replaced the correction
             await self._on_private_open()
             self._set_ready(False)
         if self._hold is None:
-            speed = self.m.get("speed")
             self._hold = speed if type(speed) in (int, float) and speed > 0 else 1.0
         self.expect_speed = rate
-        await self.mpv.set("speed", rate)
+        if self._chase and self._review:
+            self._review.update(suspended=True)
         self._changed()
         return True
 
@@ -133,7 +151,11 @@ class CatchupMixin:
         ch, self._chase = self._chase, None
         self._review = None
         if ch is None:
+            await self._release_hold()
             return
+        # Cancelling the replay also retires its temporary override. A later
+        # key-up must not restore the now-obsolete catch-up rate.
+        self._hold = None
         if ch.timer is not None:
             ch.timer.cancel()
         self.user_speed = self.expect_speed = 1.0 if joining else ch.restore
@@ -146,18 +168,14 @@ class CatchupMixin:
         # may outlive cancellation, so check identity before touching mpv.
         if self._chase is not ch:
             return
-        if self._hold is not None:
-            # Held key: leave the speed alone and plan afresh once it is let go.
-            ch.revision = None
-            ch.timer = asyncio.get_running_loop().call_later(0.5, self.ctx.post, self._chase_step, ch)
-            return
         pos = await self.mpv.get("time-pos")
         if not self._same_video() or self.current != ch.item or self.bridge.entry != ch.entry:
             await self._end_chase("房间进度或影片已变化，已停止追赶")
             self._changed()
             return
         t = now()
-        ch.suspended = bool((self.m.get("pause") and not start) or self.m.get("paused-for-cache")
+        ch.suspended = bool(self._hold is not None or (self.m.get("pause") and not start)
+                            or self.m.get("paused-for-cache")
                             or pos is None or not math.isfinite(pos))
         gap = self._expected() - pos if pos is not None and math.isfinite(pos) else None
         if ch.suspended:

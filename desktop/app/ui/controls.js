@@ -82,6 +82,11 @@
     }
     function update() {
       const pb = st.playback;
+      if (!pb.loaded || st.view !== "player" || !st.connected) {
+        cancelArrow();
+        endHold();
+      }
+      syncLockTargets();
       const nextMode = st.view !== "player" ? "" : st.pip ? "pip" : st.fullscreen ? "full" :
         st.wide ? "wide" : "";
       if (nextMode !== activeMode) {
@@ -356,7 +361,14 @@
     }
 
     // ---------------------------------------------------------------- lock
+    function syncLockTargets() {
+      // pointer-events alone still leaves Tab, Enter and focused sliders active.
+      for (const el of deck.querySelectorAll("button:not(#yqk-btn-lock),input")) {
+        if (el.inert !== !!st.locked) el.inert = !!st.locked;
+      }
+    }
     function paintLock() {
+      syncLockTargets();
       shell.classList.toggle("locked", !!st.locked);
       lock.classList.toggle("lit", !!st.locked);
       lock.innerHTML = icon("lock", 19);
@@ -367,7 +379,7 @@
     function setLocked(on) {
       st.locked = on;
       try { localStorage.setItem("yqk-locked", on ? "1" : "0"); } catch {}
-      if (on) { endHold(); cancelArrow(); close(); }
+      if (on) { endHold(); cancelArrow(); close(); st.draggingSeek = false; }
       paintLock();
       notice(on ? "已锁定画面操作 · 按 L 或点锁形按钮解锁" : "已解锁");
       wake();
@@ -385,7 +397,7 @@
     async function startHold(source, rate) {
       if (holding || !st.playback.loaded || st.locked) return;
       const leaving = st.room.active && st.room.following;
-      holding = { source, rate };
+      const pending = holding = { source, rate };
       boost.textContent = (rate > 1 ? "▶▶ " + rate + "× 加速播放" : "▶ " + rate + "× 慢放") +
         (leaving ? " · 暂时离开房间进度" : "");
       boost.hidden = false;
@@ -393,7 +405,7 @@
       try {
         await client.request("control.boost", { rate });
       } catch (err) {
-        if (holding?.source === source) endHold();
+        if (holding === pending) endHold();
         fail(err);
       }
     }
@@ -423,12 +435,12 @@
       arrow = null;
     }
     const seekBy = delta => client.request("control.seek",
-      { pos: Math.max(0, (Number(st.playback.pos) || 0) + delta), mode: "absolute" }).catch(fail);
+      { pos: delta, mode: "relative" }).catch(fail);
 
     // Clicks on the picture reach the page through the window (mpv owns that part of the screen).
     function gesture(p) {
-      if (st.view !== "player" || !st.playback.loaded) return;
       if (p.kind === "hold_end") { endHold("mouse"); return; }
+      if (st.view !== "player" || !st.playback.loaded) return;
       if (st.locked) { lockedHint(); return; }
       if (p.kind === "tap") {
         document.activeElement?.blur();
@@ -488,6 +500,8 @@
       const target = e.target.closest("button");
       if (!target) return;
       if (target.dataset.rate) {
+        cancelArrow();
+        endHold();
         close();
         controls("rate", { rate: +target.dataset.rate }).catch(fail);
         return;
@@ -532,7 +546,7 @@
       if (!e.deltaY || !st.playback.loaded || e.ctrlKey) return;
       const target = e.target.closest("[data-tool],#video-slot,#yqk-tools");
       if (!target) return;
-      if (target === slot && st.locked) { e.preventDefault(); lockedHint(); return; }
+      if (st.locked) { e.preventDefault(); lockedHint(); return; }
       const half = slot.getBoundingClientRect();
       const kind = target === panel ? menu : target === slot ?
         (e.shiftKey || e.clientX < half.left + half.width / 2 ? "brightness" : "volume") : target.dataset.tool;

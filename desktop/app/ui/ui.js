@@ -250,7 +250,7 @@
     const tools = window.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction });
 
     function beginSeekDrag() {
-      if (elSeek.disabled) return;
+      if (elSeek.disabled || st.locked) return;
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
     }
@@ -260,6 +260,7 @@
     elSeek.addEventListener("pointerdown", beginSeekDrag);
     elSeek.addEventListener("mousedown", beginSeekDrag);
     elSeek.addEventListener("input", function () {
+      if (st.locked) { renderDeck(); return; }
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
       const dur = Number(st.playback.dur) || 0;
@@ -268,6 +269,7 @@
       elTimeCur.textContent = fmtTime(st.dragPos);
     });
     elSeek.addEventListener("change", async function () {
+      if (st.locked) { renderDeck(); return; }
       const target = Number(elSeek.value) || 0;
       st.draggingSeek = false;
       try {
@@ -341,6 +343,7 @@
       if (r.catchup?.active && r.following) st.sideTab = "room";
       if ("catchup" in data) r.catchup = data.catchup;
       if ("replay" in data) r.replay = !!data.replay;
+      if ("boost" in data) r.boost = !!data.boost;
       if ("playback" in data) r.clock = data.playback;
       if (!r.active || r.following) r.catchup = null;
       if (typeof data.room === "string") r.name = data.room;
@@ -366,7 +369,7 @@
         r.following = false;
         r.missingFile = "";
         r.untrusted = r.failed = null;
-        r.replay = false;
+        r.replay = r.boost = false;
         r.clock = null;
         if (!r.connecting) { r.invite = ""; r.mapping = null; }
         r.members = [];
@@ -982,9 +985,9 @@
               act + '">' + (chase.active ? "取消追赶" : "智能追赶") + '</button>' +
               '<button type="button" class="yqk-btn plain sm" data-act="room-back">立即同步</button></div>';
           }
-          elStageBanner.querySelector("strong").textContent = chase.suspended ? "追赶已暂停" :
+          elStageBanner.querySelector("strong").textContent = st.room.boost ? "手动变速" : chase.suspended ? "追赶已暂停" :
             chase.active ? (chase.paused ? "追至暂停处" : "追赶中") : "自己看";
-          elStageBanner.querySelector("strong + span").textContent = " · 落后 " + chase.gap + " 秒" +
+          elStageBanner.querySelector("strong + span").textContent = st.room.boost ? " · 松开后重新计算追赶进度" : " · 落后 " + chase.gap + " 秒" +
             (chase.suspended ? "" : " · " + chase.rate + "× · " +
               (chase.limited ? "片尾前可能追不上" : "约 " + chase.eta + " 秒追上"));
           return;
@@ -2185,7 +2188,7 @@
       }
       // 严守键盘焦点红线：输入框 / 文本域 / 下拉框 / 按钮聚焦时，空格与方向键绝不控制播放
       const active = document.activeElement;
-      if (active && active.matches("input, textarea, select, [contenteditable='true']")) {
+      if (active && active.matches("input:not(#yqk-seek), textarea, select, [contenteditable='true']")) {
         return;
       }
       if (e.ctrlKey || e.altKey || e.metaKey || st.view !== "player" || st.drawer) return;

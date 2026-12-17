@@ -316,6 +316,12 @@ check("画面手势、方向键长按变速，长按时离开房间进度并标�
   const shell = p.locator(".yqk-shell");
   assert(await shell.evaluate(el => el.classList.contains("locked")));
   const before = await pb();
+  assert(await p.locator("#yqk-seek").evaluate(el => { el.focus(); return document.activeElement !== el; }),
+    "锁定时不能再用键盘聚焦进度条");
+  await p.locator("#yqk-seek").evaluate(el => {
+    el.value = 1;
+    el.dispatchEvent(new Event("change"));
+  });
   for (const kind of ["tap", "double", "hold_start"]) await host(kind);
   await host("wheel", 0.8, { step: 1 });
   for (const key of ["ArrowRight", " ", "f"]) await p.keyboard.press(key);

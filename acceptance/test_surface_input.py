@@ -1,0 +1,106 @@
+"""Directed Win32 messages to the test video surface only. No system mouse input."""
+import asyncio
+import ctypes
+import tempfile
+from ctypes import wintypes as w
+
+from test_desktop import ROOT, click, fit, rig
+
+u = rig.u
+u.GetParent.argtypes = [w.HWND]
+u.GetParent.restype = w.HWND
+u.IsWindowEnabled.argtypes = [w.HWND]
+
+
+async def check(app):
+    await app.start()
+    await app.until("document.querySelector('#yqk-seek')?.max > 30")
+    await fit(app)
+    await app.js("""window.last={}; window.gestures=[];
+      chrome.webview.addEventListener('message',({data:m})=>{
+        if (m.type==='playback.updated') last=m.payload;
+        if (m.type==='window.gesture') gestures.push(m.payload);
+      });""")
+    await app.until("last.pos>0 && last.height>0")
+    mpv = app.mpv_window()
+    assert mpv and not u.IsWindowEnabled(mpv)
+    view = u.GetParent(mpv)
+    assert view and rig.pid_of(view) == app.proc.pid
+
+    def send(msg, fx=0.5, delta=0):
+        assert rig.pid_of(view) == app.proc.pid
+        x, y, width, height = rig.client(view)
+        pt = (round(fx * width), height // 2)
+        if msg == 0x20a:     # WM_MOUSEWHEEL uses screen coordinates
+            pt = x + pt[0], y + pt[1]
+        packed = (pt[0] & 65535) | ((pt[1] & 65535) << 16)
+        flags = (delta & 65535) << 16 if delta else int(msg == 0x201)
+        if not u.PostMessageW(view, msg, flags, packed):
+            raise ctypes.WinError()
+
+    async def tap():
+        send(0x201)
+        await asyncio.sleep(.045)
+        send(0x202)
+
+    async def wheel():
+        start = await app.js("[last.brightness,last.volume]")
+        send(0x20a, .2, 120)
+        await app.until("last.brightness===" + str(start[0] + 5), 3)
+        send(0x20a, .8, -120)
+        await app.until("last.volume===" + str(start[1] - 5), 3)
+        assert await app.js("last.brightness===" + str(start[0] + 5))
+        assert await app.js("gestures.at(-2).x<0.5 && gestures.at(-1).x>0.5")
+        print("PASS left brightness, right volume", await app.js("[last.brightness,last.volume]"))
+
+    await wheel()
+    await tap()
+    await app.until("last.paused", 3)
+    await tap()
+    await app.until("!last.paused", 3)
+    send(0x201)
+    try:
+        await app.until("last.rate===2 && !document.querySelector('#yqk-boost').hidden", 3)
+    finally:
+        send(0x202)
+    await app.until("last.rate===1 && document.querySelector('#yqk-boost').hidden", 3)
+    print("PASS tap, hold and release")
+    await tap()
+    await tap()
+    await app.until("document.querySelector('#yqk-shell').classList.contains('cinema')", 4)
+    await asyncio.sleep(.4)
+    assert not await app.js("last.paused")
+    await wheel()
+    await click(app, "#yqk-btn-lock")
+    await app.until("document.querySelector('#yqk-shell').classList.contains('locked')")
+    before = await app.js("[last.brightness,last.volume,last.rate,last.paused]")
+    send(0x20a, .2, 120)
+    send(0x20a, .8, 120)
+    await tap()
+    await asyncio.sleep(.45)
+    assert before == await app.js("[last.brightness,last.volume,last.rate,last.paused]")
+    await click(app, "#yqk-btn-lock")
+    await tap()
+    await tap()
+    await app.until("!document.querySelector('#yqk-shell').classList.contains('cinema')", 4)
+    print("PASS double click without pause, fullscreen controls and lock")
+
+
+async def main():
+    with tempfile.TemporaryDirectory(prefix="yqk-input-", ignore_cleanup_errors=True) as tmp:
+        app = rig.App(tmp, name="surface", ui=str(ROOT / "desktop/app"), args=[rig.CHECK_VIDEO], scale=1)
+        try:
+            await check(app)
+        except Exception:
+            if app.cdp:
+                print(await app.js("({last:window.last,gestures:window.gestures})"))
+            raise
+        finally:
+            if hasattr(app, "hwnd"):
+                await app.close()
+            elif hasattr(app, "proc") and app.proc.poll() is None:
+                app.proc.terminate()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

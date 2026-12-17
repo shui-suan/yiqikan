@@ -472,7 +472,8 @@
       }
       if (type === "control.seek") {
         endChase();
-        const pos = Math.max(0, Math.min(sim.playback.dur || 600, Number(p.pos) || 0));
+        const target = (p.mode === "relative" ? sim.playback.pos : 0) + (Number(p.pos) || 0);
+        const pos = Math.max(0, Math.min(sim.playback.dur || 600, target));
         sim.playback.pos = pos;
         if (sim.room.active && sim.room.following) sim.room.room_pos = pos;
         if (sim.room.active && !sim.room.following) pushRoom();

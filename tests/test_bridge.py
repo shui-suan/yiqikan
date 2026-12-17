@@ -541,8 +541,11 @@ async def rooms(tmp):
     # watching something of his own, then back
     A.chat("/my 2")
     check(await until(lambda: A.mpv.props["path"] == A.path("mine2.mkv") and A.comp.private), "/my 2 plays a personal entry")
+    # _on_restart intentionally ignores seeks before the first sync report.
+    # A's local file open can finish before B's 1 Hz tick.
+    check(await until(lambda: B.comp._on_current() and B.comp.synced), "B has synchronized the room file before seeking")
     B.mpv.user_seek(60.0)
-    await asyncio.sleep(0.5)
+    check(await until(lambda: abs(A.comp._expected() - 60) < 2), "A receives the room clock while watching privately")
     check((A.pos() or 0) < 30, "the room's seeking does not touch it")
     await nothing_shared("nobody in the room learns what it is")
     A.comp.net.writer.transport.abort()

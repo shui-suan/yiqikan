@@ -1,4 +1,4 @@
-# 构建 Test08
+# 构建 Test09
 
 使用合并后的源码目录，或从同一版本导出的源码压缩包。脚本直接读取源码，构建期间不访问 Git 历史或网络。便携包需要预先准备二进制输入。
 
@@ -23,7 +23,7 @@ python -B packaging/build_desktop.py --server-only
 
 | 文件名 | 准备方法 |
 |---|---|
-| `mpv.exe` | 使用已核对来源的 Windows x64 构建。当前锁定 Test08 使用的版本，支持 libx264 和 lavfi testsrc。 |
+| `mpv.exe` | 使用已核对来源的 Windows x64 构建。当前锁定 Test09 使用的版本，支持 libx264 和 lavfi testsrc。 |
 | `yt-dlp.exe` | Windows x64 独立程序。 |
 | `python.zip` | 下载 Python 3.15.1 的 amd64 嵌入版 ZIP，保留压缩格式，改为该文件名。 |
 | `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll` | 来自同一 WebView2 SDK 的 .NET Framework 目标。 |

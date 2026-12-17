@@ -19,7 +19,7 @@ RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
 def released(tmp):
     apps = []
     for name in ["甲", "乙"]:
-        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test08")
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test09")
         archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         print("窗口", name, version)
@@ -156,6 +156,19 @@ async def catchup(a, b):
     print("通过  倍速菜单、暂停、取消恢复 1.5×，朋友仍暂停在 24 秒")
     await action(a, "mode-room")
     await a.until("room.private && room.catchup.active && !last.paused", 5)
+    if "--hold" in sys.argv:
+        # Interrupt automatic catch-up with a slow press, then let the same
+        # session recalculate against the still paused room clock.
+        arrow = "document.dispatchEvent(new KeyboardEvent('%s',{key:'ArrowLeft',bubbles:true}))"
+        await a.js("document.activeElement?.blur();" + arrow % "keydown")
+        try:
+            await a.until("room.boost && room.catchup?.suspended && last.rate===0.5", 4)
+            assert await b.js("last.paused && Math.abs(last.pos-24)<0.5")
+        finally:
+            await a.js(arrow % "keyup")
+        await a.until("room.private && !room.boost && room.catchup?.active && "
+                      "!room.catchup.suspended && last.rate>1", 4)
+        print("通过  追赶中长按 ← 临时慢放，松手后按当前差值恢复追赶")
     await a.until("!room.private && last.paused && last.rate===1 && Math.abs(last.pos-24)<0.36", 20)
     assert await b.js("last.paused && Math.abs(last.pos-24)<0.5")
     print("通过  追到朋友暂停处，自动回房", await a.js("last.pos"), await b.js("last.pos"))
@@ -173,8 +186,14 @@ async def catchup(a, b):
     print("通过  播放中已启动追赶", await a.js("room.catchup"))
     await a.until("!room.private && !room.catchup && last.rate===1 && !last.paused", 27)
     assert await b.js("!last.paused && last.pos>25")
+    if "--hold" in sys.argv:
+        await click(a, "#yqk-btn-lock")
+        await a.until("document.querySelector('#yqk-btn-lock').getAttribute('aria-pressed')==='true'")
     await action(b, "ctrl-toggle")
     await a.until("last.paused && !room.private", 6)
+    if "--hold" in sys.argv:
+        await click(a, "#yqk-btn-lock")
+        print("通过  本机锁住播放操作后仍响应对方暂停")
     # playback.updated caches position at 1 Hz. Sample both after the pause.
     for app in (a, b):
         await app.until("last.paused && room.playback.paused && Math.abs(last.pos-room.playback.pos)<0.31", 6)

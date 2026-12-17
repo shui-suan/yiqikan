@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
+from yqk.bridge import Bridge
 from yqk.common import BridgeError, now
 from yqk.plugins.sync import SyncPlugin
 
@@ -92,10 +93,101 @@ class HoldTests(unittest.IsolatedAsyncioTestCase):
         s.mpv.set.assert_not_called()
         self.assertTrue(s.private and s._chase is ch)
         await self.hold(None)
-        s.mpv.set.assert_called_with("speed", chase_rate)
-        ch.timer.cancel()
+        s.mpv.set.assert_called_with("speed", 1.0)
+        self.assertFalse(s.private, "release within tolerance rejoins immediately")
+        self.assertIsNone(s._chase)
+        s.mpv.set.reset_mock()
         await s._chase_step(ch)
-        self.assertFalse(s.private, "the catch-up goes on and joins the room")
+        s.mpv.set.assert_not_called()
+
+    async def test_cancel_while_held_never_restores_the_chase_rate(self):
+        s = self.sync
+        s.private = True
+        s.mpv.get.return_value = 95
+        await s._do_catchup({"id": "8"})
+        s.m["speed"] = s._chase.rate
+        await self.hold(2)
+        await s._do_cancel_catchup({})
+        await self.hold(None)
+        s.mpv.set.assert_called_with("speed", 1.0)
+        self.assertIsNone(s._chase)
+
+    async def test_hand_picked_speed_cancels_release(self):
+        s = self.sync
+        await self.hold(2)
+        await s.on_intercept_command("control.rate", {"rate": 1.75}, None)
+        s.mpv.set.reset_mock()
+        await self.hold(None)
+        s.mpv.set.assert_not_called()
+
+    async def test_no_slow_correction_leaks_into_private_speed(self):
+        s = self.sync
+        s.slowing, s.m["speed"] = True, 0.95
+        await self.hold(2)
+        await self.hold(None)
+        s.mpv.set.assert_called_with("speed", 1.0)
+
+    async def test_lost_connection_releases_hold(self):
+        s = self.sync
+        s.lua = Mock()
+        s._was_connected = False
+        await self.hold(2)
+        await s._on_net_status("disconnected", "")
+        self.assertIsNone(s._hold)
+        s.mpv.set.assert_called_with("speed", 1)
+
+    async def test_replan_on_key_up_and_ignore_old_timer(self):
+        s = self.sync
+        s.private = True
+        s.mpv.get.return_value = 95
+        await s._do_catchup({"id": "8"})
+        old = s._chase
+        await self.hold(0.5)
+        self.assertTrue(s._review["suspended"])
+        s.mpv.get.return_value = 100
+        await self.hold(None)
+        self.assertIsNot(s._chase, old)
+        self.assertFalse(s._review["suspended"])
+        s.mpv.set.assert_called_with("speed", 1.25)
+        self.assertTrue(old.timer.cancelled())
+        s.mpv.set.reset_mock()
+        await s._chase_step(old)
+        s.mpv.set.assert_not_called()
+
+    async def test_failed_hold_does_not_leave_shared_clock(self):
+        s = self.sync
+        s.mpv.set.return_value = False
+        with self.assertRaises(BridgeError):
+            await self.hold(2)
+        self.assertFalse(s.private)
+        self.assertIsNone(s._hold)
+
+    async def test_exceeded_target_stays_private(self):
+        s = self.sync
+        s.private = True
+        s.mpv.get.return_value = 95
+        await s._do_catchup({"id": "8"})
+        await self.hold(2)
+        s.mpv.get.return_value = 109
+        await self.hold(None)
+        self.assertTrue(s.private)
+        self.assertIsNone(s._chase)
+        s.mpv.set.assert_called_with("speed", 1.0)
+
+    async def test_bridge_does_not_bypass_room_rejection(self):
+        s = self.sync
+        bridge = Bridge.__new__(Bridge)
+        bridge.plugins = {"sync": s}
+        bridge._control = AsyncMock()
+        s.loading = {"id": 8}
+        with self.assertRaises(BridgeError) as exc:
+            await bridge.command("control.boost", {"rate": 2}, None)
+        self.assertEqual(exc.exception.code, "BUSY")
+        s.loading = None
+        for rate in (2, None):
+            reply = await bridge.command("control.boost", {"rate": rate}, None)
+            self.assertEqual(reply, {"boost": rate is not None})
+        bridge._control.assert_not_called()
 
     async def test_room_events_end_the_hold(self):
         s = self.sync

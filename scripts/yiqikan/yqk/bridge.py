@@ -200,7 +200,19 @@ class Bridge:
 
     async def _intercept(self, kind, payload, origin):
         for p in list(self.plugins.values()):
-            if await self._guard(p, p.on_intercept_command, kind, payload, origin) is True:
+            if kind == "control.boost" and p.plugin_id == "sync":
+                # A refused room press must not fall through to the standalone
+                # speed control and change playback while still synchronized.
+                try:
+                    intercepted = await p.on_intercept_command(kind, payload, origin)
+                except BridgeError:
+                    raise
+                except Exception as e:
+                    log.exception("room boost failed")
+                    raise BridgeError("PLAYER_UNAVAILABLE", "暂时无法变速") from e
+            else:
+                intercepted = await self._guard(p, p.on_intercept_command, kind, payload, origin)
+            if intercepted is True:
                 return p.plugin_id
         return None
 
@@ -705,6 +717,8 @@ class Bridge:
         # everything below changes what is playing: plugins may take it over
         by = await self._intercept(kind, payload, origin)
         if by:
+            if kind == "control.boost":
+                return {"boost": payload.get("rate") is not None}
             return {"handled_by": by}
         if kind == "open":
             if payload.get("driver") == "browser":
@@ -783,10 +797,10 @@ class Bridge:
                 rate = as_pos(payload.get("rate"))
                 if rate is None or not 0.25 <= rate <= 4.0:
                     raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
-                if self.held_speed is None:
-                    speed = self.m.get("speed")
-                    self.held_speed = speed if type(speed) in (int, float) and speed > 0 else 1.0
+                speed = self.m.get("speed")
                 await self.mpv.command("set_property", "speed", rate)
+                if self.held_speed is None:
+                    self.held_speed = speed if type(speed) in (int, float) and speed > 0 else 1.0
                 return {"boost": True}
             elif what in ("volume", "brightness"):
                 value = payload.get("value")

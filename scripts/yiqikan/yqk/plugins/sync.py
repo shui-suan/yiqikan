@@ -160,7 +160,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def on_intercept_command(self, kind, payload, origin):
         if kind == "control.boost":
             return await self._hold_speed(payload.get("rate"))
-        if self._chase and kind in ("control.rate", "control.seek"):
+        if (self._chase or self._hold is not None) and kind in ("control.rate", "control.seek"):
             await self._end_chase()
             self._changed()
         if kind == "lua.command":
@@ -289,7 +289,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if name == "property-change":
             await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
         elif name == "seek":
-            if self._chase:
+            if self._chase or self._hold is not None:
                 await self._end_chase()
                 self._changed()
             # a seek we did not ask for has started: hold drift correction until
@@ -315,6 +315,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if not isinstance(value, (int, float)):
                 return
             if exp is not None and abs(exp - value) < 1e-6:
+                return
+            if self._hold is not None:
                 return
             if self._chase and abs(value - self._chase.rate) > 1e-6:
                 # A direct key binding or external mpv control chose a speed.
@@ -549,7 +551,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if not self._in_room() or self.current is None:
             self.sys("房间现在没有在放视频", "error")
             return
-        await self._release_hold()
         await self._end_chase(joining=True)
         self.private = False
         self.user_seeking = None
@@ -756,7 +757,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if by == self.my_name:
             self._follow_selection = False
         if self.current != old:
-            await self._release_hold()
             await self._end_chase("房间已换片，已停止追赶")
             self._room_clock_at = None
             self.pending_untrusted = self._failed = None
@@ -894,7 +894,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
 
     async def _disconnect(self, quiet=False):
-        await self._release_hold()
         await self._end_chase()
         self._room_clock_at = None
         if self.net is None:
