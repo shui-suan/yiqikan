@@ -607,6 +607,109 @@ async def rooms(tmp):
     await server.stop()
 
 
+async def watch_history(tmp):
+    print("\n--- watch history")
+    from yqk.history import History
+    History.SAVE_EVERY = 1000.0                   # only the first save, pauses, ends and shutdown
+    A = Client("hist", tmp, 1, None, {"long.mkv": 600.0, "other.mkv": 300.0, "clip.mkv": 30.0},
+               control=True, plugins="", auto_connect="no")
+    await A.start()
+    e = await entry_for(A)
+    check(e.hello["data"]["snapshot"]["history"] == {"enabled": True, "items": []}, "hello brings the (empty) watch history")
+    await e.ask("subscribe", topics=["history", "playback"])
+
+    A.mpv.load_delay = 0.6
+    fut = e.start("open", input=A.path("long.mkv"))
+    await asyncio.sleep(0.3)
+    check(A.bridge.playback_state()["ready"] is False, "while it loads, the first picture is not ready")
+    check((await fut)["ok"], "a long video plays")
+    A.mpv.load_delay = 0.15
+    check(await until(lambda: any(p.get("ready") and p.get("has_video") for p in e.seen("playback.updated")), 3),
+          "playback.updated says when the first picture is there")
+    A.mpv.user_seek(30.0)
+    await asyncio.sleep(0.2)
+    check(A.bridge.playback_state()["ready"], "a seek does not make it wait again")
+    A.mpv.user_seek(120.0)
+    check(await until(lambda: e.seen("history.updated"), 4), "after ten seconds it is remembered, and the page is told")
+    first = e.seen("history.updated")[-1]["items"]
+    check(len(first) == 1 and first[0]["title"] == "long.mkv" and 119 < first[0]["pos"] < 125 and not first[0]["done"],
+          "... with its title and position")
+    told = len(e.seen("history.updated"))
+    A.mpv.user_seek(300.0)
+    await asyncio.sleep(0.3)
+    A.mpv.user_pause(True)
+    check(await until(lambda: abs(A.bridge.history.load()[0]["pos"] - 300) < 1, 3), "pausing saves the position at once")
+    check(len(e.seen("history.updated")) == told, "a new position alone does not make the page rebuild its list")
+    listed = (await e.ask("history.list"))["data"]
+    check(listed["enabled"] and abs(listed["items"][0]["pos"] - 300) < 1, "history.list has the latest position")
+    raw = json.dumps(listed, ensure_ascii=False)
+    check(A.dir not in raw and json.dumps(A.dir)[1:-1] not in raw and "local_path" not in raw,
+          "no path of this computer in it")
+
+    check((await e.ask("open", input=A.path("other.mkv")))["ok"], "another video")
+    A.mpv.user_seek(50.0)
+    check(await until(lambda: [x["title"] for x in A.bridge.history.page()["items"]] == ["other.mkv", "long.mkv"], 4),
+          "the newest one comes first")
+    in_list = ids(A)
+    hid = A.bridge.history.page()["items"][1]["id"]
+    r = await e.ask("history.resume", id=hid)
+    check(r["ok"] and r["data"]["status"] == "loaded", "history.resume answers like open")
+    check(A.mpv.props["path"] == A.path("long.mkv") and 296 < (A.pos() or 0) < 302, "... and starts just before where it stopped")
+    check(ids(A) == in_list, "resuming does not add to the personal list")
+
+    A.mpv.user_seek(598.0)
+    check(await until(lambda: A.mpv.props["eof-reached"], 6), "it plays to the end")
+    check(await until(lambda: A.bridge.history.page()["items"][0]["done"], 3), "now it counts as seen")
+    check(e.seen("history.updated")[-1]["items"][0]["done"], "... and the page is told (no more \"continue\")")
+    r = await e.ask("history.resume", id=hid)
+    check(r["ok"] and (A.pos() or 0) < 3, "a seen video starts from the beginning")
+
+    History.SAVE_EVERY = 0.5
+    check((await e.ask("history.clear"))["data"] == {"enabled": True, "items": []}, "history.clear empties it")
+    A.mpv.user_seek(200.0)
+    await asyncio.sleep(2.0)
+    check(A.bridge.history.load() == [], "the video that keeps playing does not put itself back")
+    History.SAVE_EVERY = 1000.0
+
+    A.mpv._set("vid", False)
+    check((await e.ask("open", input=A.path("clip.mkv")))["ok"], "a 30 s clip")
+    state = A.bridge.playback_state()
+    check(state["has_video"] is False and state["ready"], "sound only: has_video false, nothing to wait for")
+    A.mpv._set("vid", 1)
+    A.mpv.user_seek(20.0)
+    await asyncio.sleep(1.5)
+    check(A.bridge.history.load() == [], "clips under a minute are not remembered")
+    for kind, payload in (("history.resume", {"id": "h_nope"}), ("history.remove", {"id": 5}), ("history.resume", {})):
+        check(code(await e.ask(kind, **payload)) == "BAD_REQUEST", kind + " with a wrong id is refused")
+
+    # an online video from a site that is not trusted asks first, like open
+    h = A.bridge.history
+    h.begin({"kind": "url", "uri": "https://example.org/watch/7"}, "示例视频")
+    h.track(100.0, 1000.0)
+    h.note()
+    h.session = None
+    web = h.page()["items"][0]
+    check(web["title"] == "示例视频" and web["host"] == "example.org", "online videos show their title and site")
+    r = await e.ask("history.resume", id=web["id"])
+    check(code(r) == "UNTRUSTED_DOMAIN" and r["error"].get("host") == "example.org", "an untrusted site asks for confirmation")
+    r = await e.ask("history.resume", id=web["id"], trust_once=True, trust_host="example.org")
+    check(r["ok"] and abs((A.pos() or 0) - 98) < 2, "confirmed once, it resumes")
+
+    h.enabled = False
+    check((await e.ask("history.list"))["data"] == {"enabled": False, "items": []}, "watch_history = no hides it")
+    check(code(await e.ask("history.resume", id=web["id"])) == "BAD_REQUEST", "... and resume is refused")
+    h.enabled = True
+
+    check((await e.ask("open", input=A.path("other.mkv")))["ok"], "back to the other video")
+    A.mpv.user_seek(200.0)
+    await asyncio.sleep(1.5)
+    e.close()
+    await A.stop()
+    saved = [x for x in History(A.bridge.store.dir).load() if x.get("local_path") == A.path("other.mkv")]
+    check(saved and abs(saved[0]["pos"] - 200) < 3, "closing the player saves where it was")
+    History.SAVE_EVERY = 15.0
+
+
 async def main():
     tmp = tempfile.mkdtemp(prefix="yqkb")
     await alone(tmp)
@@ -615,6 +718,7 @@ async def main():
     await broken_plugin(tmp)
     await danmaku_plugin(tmp)
     await rooms(tmp)
+    await watch_history(tmp)
     print("\nALL %d BRIDGE CHECKS PASSED" % len(PASSED))
     await asyncio.sleep(0.2)
     shutil.rmtree(tmp, ignore_errors=True)

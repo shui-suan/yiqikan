@@ -1,4 +1,4 @@
-# Test10 底层接口约定（草案，Claude 负责实现）
+# Test10 底层接口约定（Claude 负责实现）
 
 页面通过现有的 `client.request(type, payload)` 和 `client.onEvent` 使用下面这些能力。页面永远拿不到本机路径和令牌，这条不变。
 
@@ -9,14 +9,15 @@
 记录规则：
 - 影片放到 10 秒以后才记，太短的片段（总长 < 60 秒）不记。
 - 播放中每 15 秒、暂停、换片、关闭时更新一次位置。
-- 离结尾不到 60 秒或看过 95% 算看完：`done: true`，「继续看」不再显示它，下次打开从头开始。
+- 看过 95%，或剩下的不到 60 秒且不到总长的 10%，算看完：`done: true`，「继续看」不再显示它，下次打开从头开始。没看完的从记录位置往前 2 秒接着放。
+- 播放中清除了当前这部的记录（或清空全部），这次播放不会再把它写回来；换下一部片才重新开始记。
 - 房间里同看也记，记的是本机实际播放的位置。
 - 配置项 `watch_history=no` 可整体关闭，关闭后不记也不显示。
 
 | 请求 | 参数 | 返回 |
 |---|---|---|
 | `history.list` | `{ "limit?": 20 }` | `{ "enabled": true, "items": [条目…] }` |
-| `history.resume` | `{ "id": "h_…" }` | 同 `open`：从记录的位置开始播放。在房间里等同于「自己看」打开 |
+| `history.resume` | `{ "id": "h_…", "trust_once?", "trust_host?" }` | 同 `open`：从记录的位置开始播放，不加进片单。在房间里等同于「自己看」打开。陌生网站和 `open` 一样先返回 `UNTRUSTED_DOMAIN` + `host`，确认后带 `trust_once` / `trust_host` 重发 |
 | `history.remove` | `{ "id": "h_…" }` | `{ "items": [...] }` |
 | `history.clear` | `{}` | `{ "items": [] }` |
 
@@ -25,15 +26,17 @@
 { "id": "h_3f2a…", "title": "星际穿越", "kind": "file 或 url", "host": "bilibili.com（仅网页）",
   "pos": 1938.2, "dur": 10140.0, "updated": 1765982400, "done": false }
 ```
-- `title` 遵守 `filename_privacy`：隐藏文件名模式下给的是和片单一样的代号。
+- `title` 遵守 `filename_privacy`：隐藏文件名模式下给的是和片单一样的代号。网页标题里带网址或路径时改用网站名。
+- `host` 去掉了开头的 `www.`；本地文件没有这个字段。条目里没有路径和完整网址。
+- 不存在的 `id` 返回 `BAD_REQUEST`；关闭观看历史后 `history.resume` 也返回 `BAD_REQUEST`。
 - 推送 `history.updated`：内容同 `history.list`，只在新增、看完、删除、清空时推，播放中的位置变化不推（避免每 15 秒刷新首页）。需要实时进度看 `playback.updated`。
 - `hello` 的 `snapshot` 里加 `history`（同 `history.list` 前 20 条），首页启动不用再单独请求。
 
 ## 二、首帧就绪（后端本机桥）
 
 `playback.updated` 新增两个字段：
-- `ready`：开始换片时变 `false`，mpv 发出 `playback-restart`（第一帧已出）后变 `true`。纯音频文件加载完就是 `true`。
-- `has_video`：当前文件有没有画面。
+- `ready`：开始换片（mpv `start-file`）时变 `false`，mpv 发出 `playback-restart`（第一帧已出）后变 `true`。纯音频文件加载完就是 `true`。之后拖进度不会再变回 `false`，拖动中的等待看 `buffering`。没有在放东西时是 `false`。
+- `has_video`：当前文件有没有画面。加载完以前按有画面算（`true`），确认是纯音频后变 `false`。
 
 开播过渡：页面先放自己的暗场 / 加载状态，等 `ready: true` 再露出画面。超过 10 秒还没就绪，页面直接露出并显示缓冲中。
 

@@ -21,7 +21,7 @@ log = logging.getLogger("yiqikan.control")
 
 PROTOCOL = 1
 TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event": "plugins",
-         "state.snapshot": "plugins", "ui.toast": "toast"}
+         "state.snapshot": "plugins", "ui.toast": "toast", "history.updated": "history"}
 MAX_PENDING_BYTES = 1024 * 1024
 
 

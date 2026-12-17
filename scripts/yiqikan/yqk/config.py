@@ -25,6 +25,8 @@ DEFAULTS = {
     # local files
     "media_dirs": "",
     "filename_privacy": "raw",
+    # remember where you stopped (history.json next to the personal list, never sent to a room)
+    "watch_history": "yes",
     # in a room, a file opened directly in mpv: no = only for yourself (use
     # /share), yes = share it at once. Replaces local_load_action, which is ignored
     "share_opened_files": "no",

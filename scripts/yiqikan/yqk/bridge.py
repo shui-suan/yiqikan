@@ -26,6 +26,8 @@ from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fm
                      without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
+from .history import PAGE as HISTORY_PAGE
+from .history import History, item_for
 from .mpvipc import MpvError, MpvIpc
 from .queue_store import QueueStore, make_item, public_label, target_of
 
@@ -77,9 +79,11 @@ class Bridge:
         self.script_dir = script_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.instance_id = "yqk-" + secrets.token_hex(4)
         self.store = QueueStore(data_dir, cfg.str("filename_privacy"))
+        self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"))
         self.queue = None
         self.m = {k: None for k in OBSERVED}
         self.pos = None
+        self.frame_ready = False        # the first picture of this file is on screen (playback-restart)
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
         self._redirects = {}
@@ -120,6 +124,7 @@ class Bridge:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
         log.info("mpv closed, shutting down")
+        self._history(end=True)
         ticker.cancel()
         consumer.cancel()
         if self.control:
@@ -366,6 +371,8 @@ class Bridge:
             self.m[prop] = value
             if prop in ("path", "media-title"):
                 await self._check_title()
+                if prop == "media-title":
+                    self.history.learn_title(self.m.get("media-title"))
             await self.emit("mpv.event", dict(e, old=old))
             if prop == "focused":
                 if value and self.control:
@@ -375,6 +382,11 @@ class Bridge:
                 self.item_id = None
             elif prop == "eof-reached" and value:
                 await self._on_eof()
+            elif prop == "vid" and value is False and self.m.get("path"):
+                self.frame_ready = True            # sound only: nothing to wait for
+            elif prop == "pause" and value and self.m.get("path"):
+                self.pos = await self.mpv.get("time-pos")
+                self._history(force=True)
             self._push_playback()
             return
         if name == "client-message":
@@ -389,6 +401,10 @@ class Bridge:
             return
         if name == "start-file":
             self.entry = e.get("playlist_entry_id")
+            self.frame_ready = False
+            self._push_playback()
+        elif name == "playback-restart":
+            self.frame_ready = True        # also after seeks; the page only waits after start-file
         elif name == "file-loaded":
             await self._on_file_loaded()
         elif name == "end-file":
@@ -451,6 +467,10 @@ class Bridge:
             self._match_item(path)
         if self._owned():
             self.item_id = None            # a room is in charge of this one
+        self.history.begin(ld["item"] if ld is not None else item_for(path) if path else None,
+                           self.m.get("media-title"))
+        if self.m.get("vid") is False:
+            self.frame_ready = True
 
     async def _learn_title(self):
         """An address typed in by hand has no title; mpv knows it by now."""
@@ -496,6 +516,8 @@ class Bridge:
                 self._redirects.clear()
             self._redirects[e.get("playlist_entry_id")] = e["playlist_insert_id"]
             return
+        if e.get("reason") != "redirect":
+            self._history(end=True, ended=e.get("reason") == "eof")
         ld = self.loading
         if ld is None or not self.is_end_of(ld, e):
             return
@@ -527,6 +549,7 @@ class Bridge:
             self._settle(ld, BridgeError("LOAD_FAILED", why))
 
     async def _on_eof(self):
+        self._history(ended=True)
         if self.item_id is None or self.loading is not None or self._owned():
             return
         # watched to the end: the next time it starts at the beginning
@@ -545,6 +568,8 @@ class Bridge:
         if self.m.get("path"):
             self.pos = await self.mpv.get("time-pos")
             self._push_playback()
+            if not self.m.get("pause"):
+                self._history()
         else:
             self.pos = None
         await self.emit("tick.1s", {})
@@ -661,6 +686,7 @@ class Bridge:
                 "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
                 "vid": num(self.m.get("vid")), "sub_visible": self.m.get("sub-visibility") is not False,
                 "buffering": bool(self.m.get("paused-for-cache")), "loading": self.loading is not None,
+                "ready": bool(path) and self.frame_ready, "has_video": self.m.get("vid") is not False,
                 "item_id": self.item_id, "origin": self._last_origin, "ts": int(time.time())}
 
     def public_queue(self):
@@ -669,7 +695,23 @@ class Bridge:
     def snapshot(self):
         return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                 "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
-                "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states()}
+                "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states(),
+                "history": self.history.page()}
+
+    def _history(self, force=False, ended=False, end=False):
+        """Keep the watch history up to date; tell the page only when its list changes."""
+        h = self.history
+        if h.session is None:
+            return
+        h.track(self.pos, self.m.get("duration"))
+        if end:
+            changed = h.end(ended)
+        elif force or ended or h.due():
+            changed = h.note(ended)
+        else:
+            return
+        if changed:
+            self.emit_entry("history.updated", h.page())
 
     def _push_playback(self):
         if self.control and self.control.listening("playback"):
@@ -713,6 +755,12 @@ class Bridge:
             if kind == "queue.add" and payload.get("select"):
                 await self.play_id(res["ids"][0], origin)
             return res
+        if kind == "history.list":
+            return self.history.page(payload.get("limit", HISTORY_PAGE))
+        if kind in ("history.remove", "history.clear"):
+            res = self.history.remove(payload.get("id")) if kind == "history.remove" else self.history.clear()
+            self.emit_entry("history.updated", res)
+            return res
 
         # everything below changes what is playing: plugins may take it over
         by = await self._intercept(kind, payload, origin)
@@ -728,6 +776,12 @@ class Bridge:
                                    keep=payload.get("add_to_queue") is not False)
         if kind == "queue.select":
             return await self.play_id(payload.get("id"), origin, payload)
+        if kind == "history.resume":
+            # like open, from where the user stopped; in a room this is "watching alone"
+            if not self.history.enabled:
+                raise BridgeError("BAD_REQUEST", "观看历史已关闭")
+            item = self.history.to_item(self.history.get(payload.get("id")))
+            return await self.play(item, origin, confirmed=confirmed_host(payload, item.get("uri") or ""), keep=False)
         if kind in ("queue.next", "queue.prev"):
             return await self._step(+1 if kind == "queue.next" else -1, origin=origin)
         if kind.startswith("control."):

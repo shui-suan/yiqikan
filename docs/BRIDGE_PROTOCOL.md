@@ -194,6 +194,9 @@
 | `queue.next` / `queue.prev` | 后续 | `{}` | 切个人队列下一项 / 上一项。 |
 | `queue.clear` | 【第一批】 | `{}` | 清空个人队列（`standby` 与 `live` 态均可操作）。 |
 | `media.pick_local` | 后续 | `{ "play?": false }` | 由本机桥弹出系统文件选择框（绕过浏览器沙箱限制），将用户选中的本地文件加入队列或立即播放。 |
+| `history.list` | 桌面 | `{ "limit?": 20 }` | 本机观看历史，最多 50 条，按最后观看时间排序。返回 `{ "enabled", "items": [{ "id", "title", "kind", "host?", "pos", "dur", "updated", "done" }] }`，不含路径和完整网址，标题遵守 `filename_privacy`。只存在本机数据目录的 `history.json`，不进房间。 |
+| `history.resume` | 桌面 | `{ "id": "h_…", "trust_once?", "trust_host?" }` | 从记录位置往前 2 秒接着放（看完的从头放），语义同 `open`，不加进片单，域名确认规则也和 `open` 一样。 |
+| `history.remove` / `history.clear` | 桌面 | `{ "id": "h_…" }` / `{}` | 删除一条 / 清空，返回同 `history.list`。删掉正在放的这部后，这次播放不再写回。 |
 
 #### C. 白名单播控（严格禁止裸 mpv 命令）
 | `type` | 阶段 | `payload` 要点 | 行为说明 |
@@ -237,8 +240,9 @@
 
 | `type` | `payload` 要点 | 触发时机 |
 |---|---|---|
-| `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。 |
-| `playback.updated` | `{ "paused", "pos", "dur", "rate", "buffering", "title", "item_id", "origin", "ts" }` | 播放/暂停/跳秒/加载/每秒心跳变化时推送。 |
+| `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。 |
+| `playback.updated` | `{ "paused", "pos", "dur", "rate", "buffering", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放/暂停/跳秒/加载/每秒心跳变化时推送。`ready`：本次换片后第一帧已出（纯音频加载完即为真，拖进度不复位）；`has_video`：当前文件有画面。 |
+| `history.updated` | 同 `history.list` | 观看历史新增、看完、删除、清空时推送；只换位置不推。控制会话订阅主题 `history`。 |
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
 | `plugin.event` | `{ "plugin_id": "sync", "name": "members_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
 | `ui.toast` | `{ "level": "info\|warn\|error", "text": "中文提示", "action?": { ... } }` | 统一替代原 `self.sys` 面板气泡提示（如解析失败提示切回网页、管理员模式提示、陌生域名确认提示）。 |

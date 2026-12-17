@@ -18,10 +18,10 @@ from yqk.config import Config
 from yqk.server import Server
 
 
-def make_wave(path):
+def make_wave(path, seconds=30):
     with wave.open(str(path), "wb") as wav:
         wav.setparams((1, 2, 8000, 0, "NONE", ""))
-        wav.writeframes(bytes(8000 * 2 * 30))
+        wav.writeframes(bytes(8000 * 2 * seconds))
     return str(path)
 
 
@@ -119,6 +119,8 @@ class Player(unittest.IsolatedAsyncioTestCase):
         await until(lambda: self.bridge.pos is not None)
         start = await self.bridge.mpv.get("time-pos")
         self.assertAlmostEqual(start, 3.5, delta=1)
+        await until(lambda: self.bridge.playback_state()["ready"])
+        self.assertFalse(self.bridge.playback_state()["has_video"])
         result = await self.command("queue.add", items=[{"input": self.b, "start_pos": 7}])
         await asyncio.sleep(.25)
         self.assertEqual(await self.bridge.mpv.get("path"), self.a)
@@ -133,6 +135,24 @@ class Player(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.bridge.mpv.get("pause"))
         await self.command("control.play")
         self.assertFalse(await self.bridge.mpv.get("pause"))
+
+    async def test_history(self):
+        long = make_wave(self.root / "长片.wav", 90)
+        await self.command("open", input=long, start_pos=40)
+        await until(lambda: (self.bridge.pos or 0) >= 40)
+        await self.command("control.pause")
+        await until(lambda: self.bridge.history.page()["items"])
+        saved = (await self.command("history.list"))["items"]
+        self.assertEqual(len(saved), 1)
+        self.assertAlmostEqual(saved[0]["pos"], 40, delta=2)
+        self.assertNotIn(self.root.name, json.dumps(saved, ensure_ascii=False))
+        await self.command("open", input=self.a)
+        resumed = await self.command("history.resume", id=saved[0]["id"])
+        self.assertEqual(resumed["status"], "loaded")
+        await until(lambda: self.bridge.pos is not None and self.bridge.m.get("path") == long)
+        self.assertAlmostEqual(await self.bridge.mpv.get("time-pos"), 38, delta=1.5)
+        cleared = await self.command("history.clear")
+        self.assertEqual(cleared["items"], [])
 
     async def test_path(self):
         added = await self.command("queue.add", items=[{"input": self.a}])
