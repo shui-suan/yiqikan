@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="dark" />
-  <title>一起看 · 桌面正式 UI 预览（独立模拟入口）</title>
+  <title>一起看 · 桌面正式 UI 预览（Test10 独立模拟入口）</title>
   <link rel="stylesheet" href="theme.css" />
   <link rel="stylesheet" href="ui.css" />
   <link rel="stylesheet" href="controls.css" />
@@ -19,18 +18,18 @@
       justify-content: space-between;
       gap: 8px;
       padding: 6px 14px;
-      background: #0b0c10;
-      border-bottom: 1px solid rgba(255, 146, 78, 0.28);
+      background: var(--yqk-surface-side);
+      border-bottom: 1px solid var(--yqk-line);
       font-size: 12px;
       color: var(--yqk-text-muted);
     }
-    .preview-ribbon-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .preview-ribbon-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .preview-badge {
       padding: 2px 8px;
       border-radius: 999px;
       background: var(--yqk-accent-soft);
       color: var(--yqk-accent);
-      font-weight: 600;
+      font-weight: 500;
       font-size: 11px;
     }
     .preview-btn {
@@ -38,28 +37,35 @@
       background: var(--yqk-surface-card);
       color: var(--yqk-text-secondary);
       border-radius: 6px;
-      padding: 3px 9px;
+      padding: 3px 8px;
       font-size: 11.5px;
       cursor: pointer;
     }
     .preview-btn:hover { border-color: var(--yqk-accent-border); color: var(--yqk-text); }
-    .preview-btn.active { background: var(--yqk-accent); color: var(--yqk-accent-ink); border-color: var(--yqk-accent); font-weight: 600; }
+    .preview-btn.active { background: var(--yqk-accent); color: var(--yqk-accent-ink); border-color: var(--yqk-accent); font-weight: 500; }
     #app-root { flex: 1; min-height: 0; }
   </style>
 </head>
 <body>
   <div class="preview-ribbon" id="preview-ribbon">
     <div class="preview-ribbon-left">
-      <span class="preview-badge">独立预览壳（模拟数据仅由本页注入）</span>
+      <span class="preview-badge">独立预览壳（Test10）</span>
       <button class="preview-btn" data-preset="empty" type="button">1 空状态首页</button>
-      <button class="preview-btn" data-preset="solo" type="button">2 个人观影</button>
-      <button class="preview-btn active" data-preset="room" type="button">3 房间同看</button>
-      <button class="preview-btn" data-preset="private" type="button">4 房间内自己看</button>
-      <button class="preview-btn" data-preset="untrusted" type="button">5 陌生域名确认</button>
-      <button class="preview-btn" data-preset="missing" type="button">6 缺片提示</button>
-      <button class="preview-btn" data-preset="disconnected" type="button">7 断线状态</button>
+      <button class="preview-btn" data-preset="home-resume" type="button">2 续播首页</button>
+      <button class="preview-btn" data-preset="lobby" type="button">3 房间大厅</button>
+      <button class="preview-btn" data-preset="solo" type="button">4 个人观影</button>
+      <button class="preview-btn active" data-preset="room" type="button">5 房间同看</button>
+      <button class="preview-btn" data-preset="private" type="button">6 房间内自己看</button>
+      <button class="preview-btn" data-preset="untrusted" type="button">7 陌生域名确认</button>
+      <button class="preview-btn" data-preset="missing" type="button">8 缺片提示</button>
+      <button class="preview-btn" data-preset="disconnected" type="button">9 断线状态</button>
     </div>
-    <button class="preview-btn" id="btn-hide-ribbon" type="button">收起预览条</button>
+    <div class="preview-ribbon-left">
+      <button class="preview-btn" data-theme-pick="auto" type="button">外观：自动</button>
+      <button class="preview-btn" data-theme-pick="light" type="button">浅色</button>
+      <button class="preview-btn" data-theme-pick="dark" type="button">深色</button>
+      <button class="preview-btn" id="btn-hide-ribbon" type="button">收起预览条</button>
+    </div>
   </div>
   <div id="app-root"></div>
 
@@ -76,17 +82,30 @@
       window.YqkPreview = { mock: mock, app: app };
 
       const buttons = Array.from(document.querySelectorAll("[data-preset]"));
+      const themeBtns = Array.from(document.querySelectorAll("[data-theme-pick]"));
       function markActive(name) {
         buttons.forEach(function (b) {
           b.classList.toggle("active", b.dataset.preset === name);
         });
       }
+      function markTheme(mode) {
+        themeBtns.forEach(function (b) {
+          b.classList.toggle("active", b.dataset.themePick === mode);
+        });
+      }
+      markTheme(app.getState().theme || "auto");
+
+      themeBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          app.setTheme(btn.dataset.themePick);
+          markTheme(btn.dataset.themePick);
+        });
+      });
 
       buttons.forEach(function (btn) {
         btn.addEventListener("click", function () {
           const p = btn.dataset.preset;
           markActive(p);
-          // 切换预览场景前统一清理上一场景残留抽屉与加载状态
           app.closeDrawer();
           const curSt = app.getState();
           curSt.loadingLabel = "";
@@ -111,10 +130,15 @@
             });
             return;
           }
-          if (p === "empty") {
-            mock.loadPreset("empty");
-            const homeBtn = document.querySelector("[data-act='go-home']");
-            if (homeBtn) homeBtn.click();
+          if (p === "empty" || p === "home-resume" || p === "lobby") {
+            mock.loadPreset(p);
+            curSt.view = "home";
+            if (p === "lobby") {
+              curSt.userFolded = false;
+              curSt.sideTab = "room";
+              curSt.listScope = "room";
+            }
+            app.refresh();
             return;
           }
           if (p === "disconnected") {
@@ -130,7 +154,10 @@
           if (p === "room" || p === "private" || p === "missing" || p === "solo") {
             curSt.view = "player";
             curSt.sideTab = p === "solo" ? "list" : "room";
-            if (p === "solo") curSt.listScope = "personal";
+            if (p === "solo") {
+              curSt.listScope = "personal";
+              curSt.folded = false;
+            }
             app.refresh();
           }
         });
