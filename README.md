@@ -1,5 +1,7 @@
 # 一起看（Yiqikan）
 
+[下载 v0.3.0 Windows x64 联网便携版](https://github.com/shui-suan/yiqikan/releases/download/v0.3.0/Yiqikan-v0.3.0-Win64-Online.zip) · [本版更新](https://github.com/shui-suan/yiqikan/releases/tag/v0.3.0) · [全部版本](https://github.com/shui-suan/yiqikan/releases)
+
 基于 **mpv** 的轻量桌面观影与多人同步工具。  
 自己用时，它是一个顺手带片单的 mpv；和朋友同看时，各自取流播放、同步暂停与进度，边看边聊，个人片单与房间彻底隔离。
 
@@ -27,8 +29,8 @@
 
 运行环境：**Windows 10 / 11（x64）**，需系统已安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)（Windows 11 默认自带）。
 
-1. 当前先发布源码。桌面便携包尚未上传，可按[构建指南](packaging/BUILD.md)自行构建，或按下方说明将插件安装到已有的 mpv。拿到便携包后，请完整解压到有写权限的目录，避免转发含个人数据的 `data/` 目录。
-2. 双击根目录下的 `Yiqikan.exe` 启动，可先打开内置的无声测试片 `media/SyncCheck.mkv` 确认画面与播控正常。
+1. 在[版本记录与下载](https://github.com/shui-suan/yiqikan/releases)中选择版本，下载文件名以 `Win64-Online.zip` 结尾的附件，完整解压到可写的新目录。请勿转发使用后的 `data/` 目录。
+2. 首次运行时双击 `Setup.cmd`，联网下载并校验 mpv 和 yt-dlp（约 50 MB）。准备完成后双击 `Yiqikan.exe`，可用 `media/SyncCheck.mkv` 测试播放。以后直接运行 `Yiqikan.exe` 即可。离线准备方法见包内《先读我.txt》。
 3. **和朋友一起看**：
    - **建房**：一方点「创建房间」，选好连接方式并复制整行以 `YQK4-` 开头的邀请，私发给朋友；
    - **加入**：另一方点「加入房间」，填写昵称并粘贴邀请；
