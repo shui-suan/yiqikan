@@ -46,6 +46,7 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct
 python -B -X utf8 tests/test_catchup.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct --catchup
+python -B -X utf8 acceptance/test_desktop_room.py --direct --hold
 python -B -X utf8 acceptance/test_room_transport.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --map --direct
 python -B -X utf8 acceptance/test_desktop_room.py --zip --map --deferred --direct
@@ -58,7 +59,7 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 - 从源码启动的 `test_desktop.py` 和不带 `--zip` 的 `test_desktop_room.py` 另需已构建的 `desktop/host/bin`、mpv 和 `packaging/deps/SyncCheck.mkv`。可以从便携包的 `media/` 复制这段无声测试片。测试借用 `desktop/host/tests/rig.py`，用临时副本启动正式页面。单窗口测试会短暂显示测试窗口及文件选择框，仅操作其所属进程。测试读取画面区域、真实播放推送和片单状态，验证文件名隐藏、静默入队、取消、全屏、暂停、跳转及关闭同步后的单机播放。
 - `test_desktop_controls.py` 会生成第二条无声视频轨，验证暂停时切换清晰度、倍速、亮度、静音、音量、弹幕设置及画中画。闲置测试把测试窗口暂移至屏幕外，以宿主指针消息模拟唤醒，避免干扰正在使用的键鼠。
 - 100%、125%、150% 通过 WebView2 测试启动参数模拟。三档均检查真实播放画面与网页占位区域的对齐，完整操作流程在 100% 下执行。跨屏拖动、真实多机同看和系统鼠标拖文件仍须独立实测。
-- 双窗口验收使用本机局域网或虚拟局域网地址和随机端口临时建房，只把邀请转给第二个测试窗口，不读写剪贴板。默认从源码启动，加 `--zip` 则核对包的 SHA-256 并分别解压两份桌面程序。加 `--direct` 验证直接一起播放，默认验证先加入房间片单再选片。两种方式都检查聊天、暂停、跳转、个人播放、回到房间和散场。
+- 双窗口验收使用本机局域网或虚拟局域网地址和随机端口临时建房，只把邀请转给第二个测试窗口，不读写剪贴板。默认从源码启动，加 `--zip` 则核对包的 SHA-256 并分别解压两份桌面程序。加 `--direct` 验证直接一起播放，默认验证先加入房间片单再选片。加 `--hold` 检查房间播放中长按 → 只让本机临时 2× 并离开房间进度，朋友保持 1×，松开后恢复原倍速，再回到房间进度。两种方式都检查聊天、暂停、跳转、个人播放、回到房间和散场。
 - Test05 的 `test_room_transport.py` 验证地址与邀请格式、密钥文件复用、旧邀请限制、TLS 1.3 协商、错误密钥、明文拒绝，以及重连时的连接重置。需要支持 TLS-PSK 的 Python 3.13+。
 - `--map` 在本机回环地址临时开启不同端口的 TCP 转发，检查邀请只含指定外部入口和转发内容中没有测试聊天明文。`--vpn` 测选卡流程，使用第一块可用网卡，不代替真实虚拟网络测试。
 - `--server` 从服务端压缩包解压 zipapp，在临时目录启动独立服务。可加 `--wrong-key` 先尝试错误连接码，再检查表单保留、原地重新加入和创建者退房后服务继续运行。均不需要真实穿透配置或云端访问。

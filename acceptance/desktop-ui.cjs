@@ -265,3 +265,70 @@ check("窄屏可点击清晰度、弹幕、音量和亮度控件", async (p, act
   assert(await p.locator("#yqk-btn-fs").evaluate(el =>
     el.getBoundingClientRect().right <= document.querySelector("#yqk-stage").getBoundingClientRect().right));
 });
+
+check("画面手势、方向键长按变速，长按时离开房间进度并标出房间位置，锁定后一起锁", async p => {
+  await p.waitForSelector("#yqk-room-members");
+  const host = (kind, x = 0.5, more = {}) => p.evaluate(a => window.YqkPreview.mock.hostEvent("window.gesture", a),
+    Object.assign({ kind, x, y: 0.5, shift: false, ctrl: false }, more));
+  const pb = () => p.evaluate(() => window.YqkPreview.app.getState().playback);
+  const until = (fn, arg) => p.waitForFunction(fn, arg);
+  await until(() => window.YqkPreview.app.getState().playback.loaded);
+  await p.evaluate(() => { localStorage.removeItem("yqk-locked"); document.activeElement?.blur(); });
+
+  const paused = (await pb()).paused;
+  await host("tap");
+  await until(w => window.YqkPreview.app.getState().playback.paused !== w, paused);
+  await host("tap");
+  await until(w => window.YqkPreview.app.getState().playback.paused === w, paused);
+
+  const slot = await p.locator("#video-slot").boundingBox();
+  await host("wheel", 0.8, { step: 1 });
+  assert.equal(await p.getAttribute("#yqk-meter", "data-side"), "right");
+  const vol = await p.locator("#yqk-meter").boundingBox();
+  assert.ok(vol.x > slot.x + slot.width / 2, "音量条在右半边");
+  await host("wheel", 0.2, { step: -1 });
+  assert.equal(await p.getAttribute("#yqk-meter", "data-side"), "left");
+  const bri = await p.locator("#yqk-meter").boundingBox();
+  assert.ok(bri.x + bri.width < slot.x + slot.width / 2, "亮度条在左半边");
+
+  assert.equal(await p.locator("#yqk-seek-room").isVisible(), false);
+  await host("hold_start");
+  await p.locator("#yqk-boost").getByText(/2× 加速播放 · 暂时离开房间进度/).waitFor();
+  await until(() => window.YqkPreview.app.getState().playback.rate === 2);
+  await p.waitForSelector("#yqk-stage-banner.private");
+  await p.waitForSelector("#yqk-seek-room", { state: "visible" });
+  assert.match(await p.innerText("#yqk-time-room"), /房间 \d/);
+  await host("hold_end");
+  await p.waitForSelector("#yqk-boost", { state: "hidden" });
+  await until(() => window.YqkPreview.app.getState().playback.rate === 1);
+
+  const pos = (await pb()).pos;
+  await p.keyboard.press("ArrowRight");
+  await until(x => window.YqkPreview.app.getState().playback.pos >= x + 4, pos);
+  await p.keyboard.down("ArrowLeft");
+  await p.locator("#yqk-boost").getByText(/0\.5× 慢放/).waitFor();
+  await until(() => window.YqkPreview.app.getState().playback.rate === 0.5);
+  await p.keyboard.up("ArrowLeft");
+  await p.waitForSelector("#yqk-boost", { state: "hidden" });
+  await until(() => window.YqkPreview.app.getState().playback.rate === 1);
+
+  await p.keyboard.press("l");
+  const shell = p.locator(".yqk-shell");
+  assert(await shell.evaluate(el => el.classList.contains("locked")));
+  const before = await pb();
+  for (const kind of ["tap", "double", "hold_start"]) await host(kind);
+  await host("wheel", 0.8, { step: 1 });
+  for (const key of ["ArrowRight", " ", "f"]) await p.keyboard.press(key);
+  await p.waitForTimeout(400);
+  const after = await pb();
+  assert.equal(after.paused, before.paused);
+  assert.equal(after.rate, 1);
+  assert.ok(Math.abs(after.pos - before.pos) < 2.5, "锁定时方向键不跳转");
+  assert.equal(await p.locator("#yqk-boost").isVisible(), false);
+  assert.match(await p.innerText("#yqk-meter"), /已锁定/);
+  assert.equal(await p.locator("#yqk-deck").evaluate(el => getComputedStyle(el).pointerEvents), "none");
+  assert.equal(await p.evaluate(() => localStorage.getItem("yqk-locked")), "1");
+  await p.click("#yqk-btn-lock");
+  assert.equal(await shell.evaluate(el => el.classList.contains("locked")), false);
+  assert.equal(await p.evaluate(() => localStorage.getItem("yqk-locked")), "0");
+});

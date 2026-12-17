@@ -106,6 +106,39 @@ async def connection(mode, tmp):
         yield {}
 
 
+async def hold(a, b):
+    """A holds → while the room plays: A alone goes 2x and leaves the room clock, B stays at 1x."""
+    await action(a, "ctrl-toggle")
+    for app in (a, b):
+        await app.until("!last.paused && !room.private", 8)
+    arrow = "document.dispatchEvent(new KeyboardEvent('%s',{key:'ArrowRight',bubbles:true}))"
+    await a.js("document.activeElement?.blur();" + arrow % "keydown")
+    await a.until("room.private && room.boost && last.rate===2 && !document.querySelector('#yqk-boost').hidden", 4)
+    await b.until("room.members.some(m=>m.status==='away')", 6)
+    await asyncio.sleep(2.5)
+    assert await b.js("!room.private && !last.paused && last.rate===1")
+    assert await a.js("!document.querySelector('#yqk-seek-room').hidden && "
+                      "/房间 \\d/.test(document.querySelector('#yqk-time-room').textContent)")
+    await a.js(arrow % "keyup")
+    await a.until("!room.boost && last.rate===1 && room.private && room.replay && "
+                  "document.querySelector('#yqk-boost').hidden && !!document.querySelector('.yqk-replay')", 4)
+    await asyncio.sleep(1.1)                    # playback.updated is sent once a second
+    ahead = await a.js("last.pos") - await b.js("last.pos")
+    assert ahead > 1.2, ahead
+    print("通过  房间播放中长按 →：自己 2× 并离开房间进度，朋友仍 1×；松开恢复 1×，领先 %.1f 秒" % ahead)
+    await action(a, "room-back")
+    await a.until("!room.private && Math.abs(last.pos-room.playback.pos)<0.5", 7)
+    if not await a.js("room.ready"):
+        await action(a, "room-ready")
+        await a.until("room.ready", 4)
+    await action(a, "ctrl-toggle")
+    for app in (a, b):
+        await app.until("last.paused", 8)
+    await playhead(a, 24)
+    await b.until("last.paused && Math.abs(last.pos-24)<0.5", 8)
+    print("通过  回到房间进度后两边重新对齐")
+
+
 async def catchup(a, b):
     """A reviews the shared video locally, B never receives A's replay seeks."""
     await a.until("room.catchup?.gap>14 && !room.catchup.active", 5)
@@ -262,6 +295,8 @@ async def paired(a, b, mode, settings):
     await playhead(a, 24)
     await b.until("last.paused && Math.abs(last.pos-24)<0.5", 8)
     print("通过  双向同步播放、暂停、跳转", await a.js("last.pos"), await b.js("last.pos"))
+    if "--hold" in sys.argv:
+        await hold(a, b)
     await action(a, "mode-solo")
     await a.until("room.private && !document.querySelector('#yqk-stage-banner').hidden", 5)
     await playhead(a, 9)

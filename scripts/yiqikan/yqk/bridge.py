@@ -90,6 +90,7 @@ class Bridge:
         self.plugins = {}               # enabled plugins, in the order they get events
         self.activity = 0               # counts handled events
         self._last_origin = IN_MPV
+        self.held_speed = None          # speed to go back to after a long press (control.boost)
         self._reported = set()
         self._hold = {}
         self._saved_open = None
@@ -746,6 +747,15 @@ class Bridge:
     async def _control(self, what, payload):
         # in a room these look like something the user did in mpv, which is
         # exactly what they are: the sync plugin passes them on
+        if what == "boost" and payload.get("rate") is None:
+            # letting go never fails, even if the video ended while the key was held
+            held, self.held_speed = self.held_speed, None
+            if held is not None:
+                try:
+                    await self.mpv.command("set_property", "speed", held)
+                except MpvError as e:
+                    log.info("control.boost: %s", e)
+            return {"boost": False}
         if not self.m.get("path"):
             raise BridgeError("PLAYER_UNAVAILABLE", "现在没有在放视频")
         try:
@@ -766,7 +776,18 @@ class Bridge:
                 rate = as_pos(payload.get("rate"))
                 if rate is None or not 0.25 <= rate <= 4.0:
                     raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
+                self.held_speed = None          # a speed chosen on purpose is what stays afterwards
                 await self.mpv.command("set_property", "speed", rate)
+            elif what == "boost":
+                # Long press: a temporary speed. {"rate": null} lets go and restores the speed from before.
+                rate = as_pos(payload.get("rate"))
+                if rate is None or not 0.25 <= rate <= 4.0:
+                    raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
+                if self.held_speed is None:
+                    speed = self.m.get("speed")
+                    self.held_speed = speed if type(speed) in (int, float) and speed > 0 else 1.0
+                await self.mpv.command("set_property", "speed", rate)
+                return {"boost": True}
             elif what in ("volume", "brightness"):
                 value = payload.get("value")
                 low = 0 if what == "volume" else -100

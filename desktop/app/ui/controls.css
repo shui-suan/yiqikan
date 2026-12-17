@@ -53,14 +53,66 @@
 #quality-rows button small { overflow: hidden; text-overflow: ellipsis; font-size: var(--yqk-fs-xs); }
 #quality-rows button:not([data-height]) { justify-content: center; color: var(--yqk-text-muted); }
 #yqk-btn-rate, #yqk-btn-quality { color: var(--yqk-text-secondary); }
-#yqk-meter {
+#yqk-meter, #yqk-boost {
   padding: 7px 14px;
   left: 50%;
-  transform: translateX(-50%);
   top: 30%;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+/* Like a phone: brightness on the left half of the picture, volume on the right. */
+#yqk-meter:is([data-side=left],[data-side=right]) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 10px;
+  min-width: 52px;
+}
+#yqk-meter .meter-bar {
+  position: relative;
+  width: 6px;
+  height: min(140px, 22vh);
+  border-radius: 99px;
+  background: var(--yqk-rail-bg);
+  overflow: hidden;
+}
+#yqk-meter .meter-bar i { position: absolute; inset: auto 0 0; background: var(--yqk-accent); }
+#yqk-meter b { font-size: var(--yqk-fs-sm); font-weight: 600; }
+#yqk-boost {
+  position: fixed;
+  z-index: 30;
+  background: var(--yqk-surface-card);
+  color: var(--yqk-accent);
+  font-weight: 600;
+  border: 1px solid var(--yqk-line-strong);
+  border-radius: 99px;
+  box-shadow: var(--yqk-shadow-pop);
+}
+#yqk-meter[hidden], #yqk-boost[hidden] { display: none !important; }
+
+/* Lock: the picture and the transport ignore the mouse, only the lock button answers. */
+.yqk-shell.locked #yqk-deck { pointer-events: none; }
+.yqk-shell.locked #yqk-deck :is(button, input, .yqk-stamp, .yqk-movie-title):not(#yqk-btn-lock) { opacity: 0.35; }
+.yqk-shell.locked #yqk-btn-lock { pointer-events: auto; }
+#yqk-btn-lock.lit { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
+
+/* Watching the room's video alone: where the room is, on the same bar. */
+.yqk-seek-wrap { position: relative; display: flex; align-items: center; }
+#yqk-seek-room {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 13px;
+  margin-left: -1.5px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--yqk-text);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+#yqk-time-room { color: var(--yqk-text-secondary); }
 @container (max-width: 645px) {
   .yqk-deck { padding-inline: 10px; }
   .yqk-play-group { gap: 2px; }

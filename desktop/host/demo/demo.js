@@ -25,6 +25,7 @@ client.onEvent(({ type, payload }) => {
   if (type === "playback.updated") return showPlay(payload);
   if (type === "window.state") { showState(payload); if (payload.bridge) req("hello").then((r) => showPlay(r.snapshot.playback)); }
   else if (type === "window.pointer") document.body.classList.toggle("pointer", payload.active);
+  else if (type === "window.gesture") { if (payload.kind === "tap") document.activeElement.blur(); if (payload.kind === "double") $("full").click(); }
   else if (type === "window.key") { if (payload.key === "click") document.activeElement.blur(); if (payload.key === "chat" && !full) $("say").focus(); }
   log(type + " " + JSON.stringify(payload).slice(0, 160));
 });

@@ -232,6 +232,15 @@ async def alone(tmp):
     check(not A.paused() and abs(A.pos() - 30) < 1, "resume and seek from outside")
     check(await until(lambda: any(abs((p["pos"] or 0) - 30) < 2 and not p["paused"] for p in e.seen("playback.updated"))),
           "position reported to entries")
+    await e.ask("control.rate", rate=1.25)
+    r = await e.ask("control.boost", rate=2)
+    check(r["ok"] and await until(lambda: A.mpv.props["speed"] == 2), "long press: a temporary speed")
+    await e.ask("control.boost", rate=3)
+    await e.ask("control.boost", rate=None)
+    check(await until(lambda: A.mpv.props["speed"] == 1.25), "letting go brings back the speed from before the press")
+    check((await e.ask("control.boost", rate=None))["ok"], "letting go twice does no harm")
+    check(code(await e.ask("control.boost", rate=9)) == "BAD_REQUEST", "speed out of range refused")
+    await e.ask("control.rate", rate=1.0)
 
     # removing the current one: the one after it comes next
     A.chat("/clear")

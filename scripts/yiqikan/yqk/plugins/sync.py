@@ -142,6 +142,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             ctx.post(self._connect)
 
     async def on_disable(self):
+        await self._release_hold()
         self._entered_room(BridgeError("CANCELLED", "同步插件已关闭"))
         await self._leave_room()
 
@@ -157,6 +158,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._on_tick()
 
     async def on_intercept_command(self, kind, payload, origin):
+        if kind == "control.boost":
+            return await self._hold_speed(payload.get("rate"))
         if self._chase and kind in ("control.rate", "control.seek"):
             await self._end_chase()
             self._changed()
@@ -546,6 +549,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if not self._in_room() or self.current is None:
             self.sys("房间现在没有在放视频", "error")
             return
+        await self._release_hold()
         await self._end_chase(joining=True)
         self.private = False
         self.user_seeking = None
@@ -752,6 +756,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if by == self.my_name:
             self._follow_selection = False
         if self.current != old:
+            await self._release_hold()
             await self._end_chase("房间已换片，已停止追赶")
             self._room_clock_at = None
             self.pending_untrusted = self._failed = None
@@ -889,6 +894,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
 
     async def _disconnect(self, quiet=False):
+        await self._release_hold()
         await self._end_chase()
         self._room_clock_at = None
         if self.net is None:

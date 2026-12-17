@@ -12,6 +12,7 @@
     const on = (node, name, fn, opts = {}) =>
       node.addEventListener(name, fn, { ...opts, signal: abort.signal });
     let menu = "", idleTimer, meterTimer, dragging = false, activeMode = "", soundIcon;
+    let holding = null, arrow = null, hintAt = 0;
     let focusButton, qualityRequest = 0, hadPlayback = false;
     const plugin = () => st.plugins.find(p => p.plugin_id === "danmaku");
     const button = (name, glyph, hint) =>
@@ -23,15 +24,20 @@
     sub.title = "弹幕设置";
     sub.setAttribute("aria-label", sub.title);
     rate.insertAdjacentHTML("beforebegin",
-      button("volume", "sound", "音量 · 滚轮调节 / M 静音") +
-      button("brightness", "sun", "亮度 · Shift + 滚轮") +
+      button("volume", "sound", "音量 · 画面右半边滚轮 / M 静音") +
+      button("brightness", "sun", "亮度 · 画面左半边滚轮") +
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
+    $("#yqk-btn-fs").insertAdjacentHTML("beforebegin", button("lock", "lock", "锁定画面操作（L）"));
     shell.insertAdjacentHTML("beforeend",
       '<section id="yqk-tools" role="dialog" hidden></section>' +
-      '<div id="yqk-meter" role="status" hidden></div>');
+      '<div id="yqk-meter" role="status" hidden></div>' +
+      '<div id="yqk-boost" role="status" hidden></div>');
     const panel = $("#yqk-tools");
     const meter = $("#yqk-meter");
+    const boost = $("#yqk-boost");
+    const lock = $("#yqk-btn-lock");
+    const slot = $("#video-slot");
     const volume = $("#yqk-btn-volume");
     const brightness = $("#yqk-btn-brightness");
     const pip = $("#yqk-btn-pip");
@@ -42,6 +48,7 @@
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
     const controls = (kind, data) => client.request("control." + kind, data);
     const insideText = () => document.activeElement?.matches("textarea,input:not([type=range]),select,[contenteditable=true]");
+    try { st.locked = localStorage.getItem("yqk-locked") === "1"; } catch { st.locked = false; }
 
     // Only hide during viewing. Explicit decisions and in-progress input always win.
     function wake() {
@@ -103,8 +110,8 @@
         volume.innerHTML = icon(muted ? "muted" : "sound", 19);
         soundIcon = muted;
       }
-      volume.title = (pb.muted ? "静音" : "音量 " + Math.round(pb.volume ?? 100) + "%") + " · 滚轮调节 / M 静音";
-      brightness.title = "画面亮度 " + (pb.brightness ?? 0) + " · Shift + 滚轮";
+      volume.title = (pb.muted ? "静音" : "音量 " + Math.round(pb.volume ?? 100) + "%") + " · 画面右半边滚轮 / M 静音";
+      brightness.title = "画面亮度 " + (pb.brightness ?? 0) + " · 画面左半边滚轮";
       quality.textContent = pb.height ? pb.height + "P" : "清晰度";
       for (const el of [quality, volume, brightness]) el.disabled = !pb.loaded;
       pip.disabled = !pb.loaded && !st.pip;
@@ -122,6 +129,7 @@
         for (const el of panel.querySelectorAll("[data-rate]"))
           el.setAttribute("aria-pressed", Math.abs(+el.dataset.rate - pb.rate) < .01);
       }
+      placeBoost();
     }
     function event(type, p) {
       if (type === "window.presentation") {
@@ -132,10 +140,11 @@
         update();
       } else if (type === "window.pointer" && p.active) {
         wake();
+      } else if (type === "window.gesture") {
+        gesture(p);
       } else if (type === "window.key") {
         if (p.key === "click") close();
         if (p.key === "chat" && activeMode) { shell.classList.add("peek"); updateSideButton(); }
-        if (p.key?.startsWith("wheel-")) step(p.key.includes("light") ? "brightness" : "volume", p.key.endsWith("up") ? 1 : -1);
         wake();
       }
     }
@@ -265,7 +274,7 @@
       } else if (kind === "volume" || kind === "brightness") {
         const sound = kind === "volume";
         body = slider(kind, sound ? "播放器音量" : "视频亮度", sound ? 0 : -100, 100, 0, sound ? "%" : "") +
-          '<div class="tool-row"><small>' + (sound ? "画面滚轮调节" : "Shift + 滚轮调节") +
+          '<div class="tool-row"><small>' + (sound ? "在画面右半边滚动滚轮" : "在画面左半边滚动滚轮") +
           '</small><button class="yqk-btn sm plain" data-action="reset"></button></div>';
       } else if (kind === "quality") body = '<div id="quality-rows">正在读取片源…</div>';
       else body = danmaku();
@@ -321,17 +330,135 @@
         input.value = wheelValue;
         paint(input);
       } else {
-        meter.textContent = (sound ? "音量 " : "亮度 ") + wheelValue + (sound ? "%" : "");
-        meter.hidden = false;
-        clearTimeout(meterTimer);
-        meterTimer = setTimeout(() => { meter.hidden = true; layout(); }, 950);
-        layout();
+        const level = sound ? wheelValue : (wheelValue + 100) / 2;
+        meter.dataset.side = sound ? "right" : "left";
+        meter.innerHTML = icon(sound ? (wheelValue ? "sound" : "muted") : "sun", 18) +
+          '<span class="meter-bar"><i style="height:' + level + '%"></i></span><b>' + wheelValue + (sound ? "%" : "") + '</b>';
+        flashMeter(950);
       }
+    }
+    // Brightness on the left half of the picture, volume on the right half. Centered for notices.
+    function flashMeter(ms) {
+      meter.hidden = false;
+      const r = slot.getBoundingClientRect(), side = meter.dataset.side;
+      const w = meter.offsetWidth, h = meter.offsetHeight;
+      const gap = Math.min(28, r.width / 12);
+      meter.style.left = (side === "left" ? r.left + gap : side === "right" ? r.right - gap - w : r.left + (r.width - w) / 2) + "px";
+      meter.style.top = (side === "center" ? r.top + r.height * 0.3 - h / 2 : r.top + (r.height - h) / 2) + "px";
+      clearTimeout(meterTimer);
+      meterTimer = setTimeout(() => { meter.hidden = true; layout(); }, ms);
+      layout();
+    }
+    function notice(text, ms = 1400) {
+      meter.dataset.side = "center";
+      meter.textContent = text;
+      flashMeter(ms);
+    }
+
+    // ---------------------------------------------------------------- lock
+    function paintLock() {
+      shell.classList.toggle("locked", !!st.locked);
+      lock.classList.toggle("lit", !!st.locked);
+      lock.innerHTML = icon("lock", 19);
+      lock.title = st.locked ? "已锁定 · 点这里或按 L 解锁" : "锁定画面操作（L）";
+      lock.setAttribute("aria-label", lock.title);
+      lock.setAttribute("aria-pressed", String(!!st.locked));
+    }
+    function setLocked(on) {
+      st.locked = on;
+      try { localStorage.setItem("yqk-locked", on ? "1" : "0"); } catch {}
+      if (on) { endHold(); cancelArrow(); close(); }
+      paintLock();
+      notice(on ? "已锁定画面操作 · 按 L 或点锁形按钮解锁" : "已解锁");
+      wake();
+    }
+    function lockedHint() {
+      wake();                       // bring back the bar so the lock button can be found
+      if (performance.now() - hintAt < 1500) return;
+      hintAt = performance.now();
+      notice("已锁定 · 按 L 或点锁形按钮解锁");
+    }
+
+    // ---------------------------------------------------------------- long press
+    // A temporary speed while the key or the mouse button is held. In a room the backend first
+    // switches to watching alone, so the others are not dragged along.
+    async function startHold(source, rate) {
+      if (holding || !st.playback.loaded || st.locked) return;
+      const leaving = st.room.active && st.room.following;
+      holding = { source, rate };
+      boost.textContent = (rate > 1 ? "▶▶ " + rate + "× 加速播放" : "▶ " + rate + "× 慢放") +
+        (leaving ? " · 暂时离开房间进度" : "");
+      boost.hidden = false;
+      placeBoost();
+      try {
+        await client.request("control.boost", { rate });
+      } catch (err) {
+        if (holding?.source === source) endHold();
+        fail(err);
+      }
+    }
+    // Top of the picture, under the room banner when there is one (it appears once we leave the room clock).
+    function placeBoost() {
+      if (boost.hidden) return;
+      const r = slot.getBoundingClientRect();
+      const banner = $("#yqk-stage-banner"), b = banner && !banner.hidden ? banner.getBoundingClientRect() : null;
+      const top = b && b.height && b.bottom > r.top && b.top < r.top + r.height / 2 ? b.bottom : r.top;
+      const left = Math.round(r.left + (r.width - boost.offsetWidth) / 2) + "px";
+      const y = Math.round(top + Math.min(20, r.height / 12)) + "px";
+      if (boost.style.left === left && boost.style.top === y) return;
+      boost.style.left = left;
+      boost.style.top = y;
+      layout();
+    }
+    function endHold(source) {
+      if (!holding || (source && holding.source !== source)) return;
+      holding = null;
+      boost.hidden = true;
+      layout();
+      client.request("control.boost", { rate: null }).catch(() => {});
+    }
+    function cancelArrow() {
+      if (!arrow) return;
+      clearTimeout(arrow.timer);
+      arrow = null;
+    }
+    const seekBy = delta => client.request("control.seek",
+      { pos: Math.max(0, (Number(st.playback.pos) || 0) + delta), mode: "absolute" }).catch(fail);
+
+    // Clicks on the picture reach the page through the window (mpv owns that part of the screen).
+    function gesture(p) {
+      if (st.view !== "player" || !st.playback.loaded) return;
+      if (p.kind === "hold_end") { endHold("mouse"); return; }
+      if (st.locked) { lockedHint(); return; }
+      if (p.kind === "tap") {
+        document.activeElement?.blur();
+        if (menu) close();                  // a click next to an open panel only closes it
+        else handleAction("ctrl-toggle");
+      } else if (p.kind === "double") {
+        if (st.pip) mode("pip", false);
+        else handleAction("ctrl-fullscreen");
+      } else if (p.kind === "hold_start") {
+        startHold("mouse", 2);
+      } else if (p.kind === "wheel" && !p.ctrl) {
+        step(p.shift || p.x < 0.5 ? "brightness" : "volume", p.step > 0 ? 1 : -1);
+      }
+      wake();
     }
     const mute = () => controls("mute", { muted: !st.playback.muted }).catch(fail);
     function key(e) {
       const k = e.key.toLowerCase();
-      if (k === "p" || ((k === "escape" || k === "f") && st.pip)) {
+      if (k === "l") {
+        if (!e.repeat) setLocked(!st.locked);
+      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "w", "p", "m"].includes(k)) {
+        if (!e.repeat) lockedHint();
+      } else if (k === "arrowleft" || k === "arrowright") {
+        // Short press: 5 seconds. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
+        if (!e.repeat && !arrow && st.playback.loaded) {
+          const fast = k === "arrowright";
+          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false };
+          a.timer = setTimeout(() => { a.held = true; startHold("key", fast ? 2 : 0.5); }, 350);
+        }
+      } else if (k === "p" || ((k === "escape" || k === "f") && st.pip)) {
         if (!e.repeat && !pip.disabled) mode("pip", !st.pip);
       } else if (!st.pip && (k === "w" || (k === "escape" && st.wide))) {
         if (!e.repeat) mode("wide", !st.wide);
@@ -348,6 +475,7 @@
       const kind = e.target.closest("[data-tool]")?.dataset.tool;
       if (!kind) return;
       if (kind === "pip" || kind === "wide") mode(kind, !st[kind]);
+      else if (kind === "lock") setLocked(!st.locked);
       else show(kind);
     });
     on(panel, "input", e => {
@@ -404,8 +532,10 @@
       if (!e.deltaY || !st.playback.loaded || e.ctrlKey) return;
       const target = e.target.closest("[data-tool],#video-slot,#yqk-tools");
       if (!target) return;
-      const kind = target === panel ? menu : target.id === "video-slot" ?
-        (e.shiftKey ? "brightness" : "volume") : target.dataset.tool;
+      if (target === slot && st.locked) { e.preventDefault(); lockedHint(); return; }
+      const half = slot.getBoundingClientRect();
+      const kind = target === panel ? menu : target === slot ?
+        (e.shiftKey || e.clientX < half.left + half.width / 2 ? "brightness" : "volume") : target.dataset.tool;
       if (!["volume", "brightness"].includes(kind)) return;
       e.preventDefault();
       step(kind, e.deltaY < 0 ? 1 : -1);
@@ -424,6 +554,18 @@
       wake();
     }, { capture: true });
     for (const name of ["pointerup", "pointercancel", "blur"]) on(window, name, () => { dragging = false; wake(); });
+    on(document, "keyup", e => {
+      const k = e.key.toLowerCase();
+      if (!arrow || k !== arrow.key) return;
+      const a = arrow;
+      cancelArrow();
+      if (a.held) endHold("key");
+      else if (!st.locked) seekBy(a.dir * 5);
+    }, { capture: true });
+    // A key or button let go somewhere else must not leave the video running fast.
+    const letGo = () => { cancelArrow(); endHold(); };
+    on(window, "blur", letGo);
+    on(document, "visibilitychange", () => { if (document.hidden) letGo(); });
     on(shell, "pointermove", wake);
     on(window, "resize", place);
     const size = new ResizeObserver(() => {
@@ -431,7 +573,9 @@
       place();
     });
     size.observe(deck);
-    return { event, update, updateSideButton, key, toggleSide, show, destroy() {
+    paintLock();
+    return { event, update, updateSideButton, key, toggleSide, show, lockedHint, destroy() {
+      letGo();
       size.disconnect();
       abort.abort();
       clearTimeout(idleTimer);

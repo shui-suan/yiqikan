@@ -167,6 +167,27 @@ def click(x, y, times=1):
             send(i)
 
 
+def mouse(flags, data=0):
+    i = INPUT(type=0)
+    i.u.m = MOUSEIN(0, 0, data & 0xFFFFFFFF, flags, 0, 0)
+    send(i)
+
+
+def press(x, y):
+    u.SetCursorPos(x, y)
+    mouse(2)
+
+
+def release():
+    mouse(4)
+
+
+def wheel(x, y, delta):
+    """One notch is 120; negative scrolls toward the user."""
+    u.SetCursorPos(x, y)
+    mouse(0x0800, delta)
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

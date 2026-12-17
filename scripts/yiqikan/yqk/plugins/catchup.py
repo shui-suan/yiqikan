@@ -42,6 +42,43 @@ class CatchupMixin:
         self._chase = None
         self._review = None
         self._room_clock_at = None
+        self._hold = None       # speed before a long press while in a room
+
+    async def _hold_speed(self, rate):
+        """control.boost while in a room. A long press means "let me go faster or slower for a
+        moment": the room is not touched, so this leaves it the same way "watch alone" does.
+        A catch-up waits while the key is held and goes on from wherever that left us."""
+        if rate is None:
+            if self._hold is None:
+                return False            # started outside the room: the bridge restores it
+            await self._release_hold()
+            self._changed()
+            return True
+        if not self._in_room():
+            return False
+        rate = rate if type(rate) in (int, float) else None
+        if rate is None or not 0.25 <= rate <= 4.0:
+            raise BridgeError("BAD_REQUEST", "倍速要在 0.25 到 4 之间")
+        if not self.m.get("path"):
+            raise BridgeError("PLAYER_UNAVAILABLE", "现在没有在放视频")
+        if not self.private:
+            if self.loading is not None:
+                raise BridgeError("BUSY", "房间影片正在加载，稍后再试")
+            await self._on_private_open()
+            self._set_ready(False)
+        if self._hold is None:
+            speed = self.m.get("speed")
+            self._hold = speed if type(speed) in (int, float) and speed > 0 else 1.0
+        self.expect_speed = rate
+        await self.mpv.set("speed", rate)
+        self._changed()
+        return True
+
+    async def _release_hold(self):
+        hold, self._hold = self._hold, None
+        if hold is not None:
+            self.expect_speed = hold
+            await self.mpv.set("speed", hold)
 
     def _same_video(self):
         if (not self.private or not self._in_room() or self.loading is not None
@@ -108,6 +145,11 @@ class CatchupMixin:
         # Serialized with room changes and user actions. An already posted timer
         # may outlive cancellation, so check identity before touching mpv.
         if self._chase is not ch:
+            return
+        if self._hold is not None:
+            # Held key: leave the speed alone and plan afresh once it is let go.
+            ch.revision = None
+            ch.timer = asyncio.get_running_loop().call_later(0.5, self.ctx.post, self._chase_step, ch)
             return
         pos = await self.mpv.get("time-pos")
         if not self._same_video() or self.current != ch.item or self.bridge.entry != ch.entry:

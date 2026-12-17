@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rig import CHECK_VIDEO, App, click, client, idle_seconds, json, key, pid_of, u, w, windows  # noqa: E402
+from rig import CHECK_VIDEO, App, click, client, idle_seconds, json, key, pid_of, press, release, u, w, wheel, windows  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 passed, failed = 0, []
@@ -282,6 +282,28 @@ async def real_input(tmp):
         key(0x46)
         await asyncio.sleep(0.8)
         check("再按 F 退出", not await app.js("demo.state.fullscreen"))
+
+        # 画面上的滚轮和长按由窗口程序认出来报给页面，左右半边由页面区分
+        async def spot(fx):
+            p = await app.js("(()=>{const r=document.getElementById('video-slot').getBoundingClientRect(),k=devicePixelRatio;"
+                             "return [(r.left+r.width*%s)*k,(r.top+r.height/2)*k].map(Math.round)})()" % fx)
+            return x + p[0], y + p[1]
+        gestures = "demo.events.filter(e=>e[0]==='window.gesture').map(e=>e[1])"
+        await app.js("demo.events.length=0")
+        wheel(*await spot(0.8), 120)
+        await asyncio.sleep(0.3)
+        wheel(*await spot(0.2), -120)
+        await asyncio.sleep(0.5)
+        spun = [g for g in await app.js(gestures) if g["kind"] == "wheel"]
+        check("画面右半边向上滚一格，页面收到右侧 +1", any(g["x"] > .5 and g["step"] == 1 for g in spun), spun)
+        check("画面左半边向下滚一格，页面收到左侧 −1", any(g["x"] < .5 and g["step"] == -1 for g in spun), spun)
+        await app.js("demo.events.length=0")
+        press(*await spot(0.5))
+        await asyncio.sleep(0.7)
+        release()
+        await asyncio.sleep(0.6)
+        kinds = [g["kind"] for g in await app.js(gestures)]
+        check("按住画面报长按、松开报结束，不再算单击", kinds == ["hold_start", "hold_end"], kinds)
         return True
     finally:
         if cursor.x or cursor.y:

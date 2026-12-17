@@ -140,11 +140,19 @@
       sim.playback.rate = sim.room.chase.restore;
       sim.room.chase = null;
     }
+    function sameAsRoom() {
+      return !!(sim.room.active && sim.playback.loaded && sim.room.room_item &&
+        sim.room.room_item.id === sim.playback.item_id);
+    }
     function makeRoomPayload() {
       return {
         active: sim.room.active,
         following: sim.room.following,
         catchup: previewChase(),
+        replay: sameAsRoom() && !sim.room.following,
+        boost: sim.heldRate != null,
+        playback: sim.room.room_item
+          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos, ts: Date.now() / 1000 } : null,
         name: sim.room.name,
         me: sim.room.me,
         invite: sim.room.invite,
@@ -492,6 +500,24 @@
         pushPlayback();
         return { rate: sim.playback.rate };
       }
+      if (type === "control.boost") {
+        if (p.rate == null) {
+          if (sim.heldRate != null) {
+            sim.playback.rate = sim.heldRate;
+            sim.heldRate = null;
+            pushPlayback();
+            if (sim.room.active) pushRoom();
+          }
+          return { boost: false };
+        }
+        if (sim.heldRate == null) sim.heldRate = sim.playback.rate;
+        sim.playback.rate = Math.max(0.25, Math.min(4, Number(p.rate) || 1));
+        // Like the real room: holding leaves the shared clock until you go back.
+        if (sameAsRoom() && sim.room.following) { endChase(); sim.room.following = false; }
+        pushPlayback();
+        if (sim.room.active) pushRoom();
+        return { boost: true };
+      }
       if (type === "control.sub_visibility") {
         sim.playback.sub_visible = Boolean(p.visible);
         pushPlayback();
@@ -736,6 +762,7 @@
     // -------------------------------------------------------- 预览场景一键切换（供 preview.html 调用）
     function loadPreset(presetName) {
       sim.fullscreen = sim.pip = sim.wide = false;
+      sim.heldRate = null;
       emit("window.presentation", { fullscreen: false, wide: false, pip: false });
       sim.connected = true;
       sim.plugins.forEach(function (p) {
@@ -820,6 +847,8 @@
     return {
       request: request,
       onEvent: onEvent,
+      // Preview and tests only: pretend the desktop window sent an event (e.g. window.gesture).
+      hostEvent: emit,
       renderPreviewCanvas: renderPreviewCanvas,
       loadPreset: loadPreset,
     };

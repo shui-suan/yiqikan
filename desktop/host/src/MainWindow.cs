@@ -14,16 +14,172 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace Yiqikan
 {
-    /// <summary>mpv 把自己的窗口建在这个控件里。</summary>
+    /// <summary>
+    /// mpv 把自己的窗口建在这个控件里。mpv 的窗口被设成不接收鼠标，系统就把画面上的鼠标交给这里：
+    /// 单击、双击、长按、滚轮都在这里认出来，再交给网页决定做什么（网页知道锁定、房间这些状态）。
+    /// </summary>
     class VideoSurface : Control
     {
+        public const int HoldMs = 350;
+        /// <summary>kind 是 tap、double、hold_start、hold_end、wheel；wheel 时 step 是 +1 或 -1。</summary>
+        public Action<string, Point, int> Gesture;
+
+        readonly Timer tapTimer = new Timer();
+        readonly Timer holdTimer = new Timer { Interval = HoldMs };
+        readonly Timer idleTimer = new Timer { Interval = 250 };
+        bool down, holding, dragged, swallowUp, pendingTap, cursorHidden;
+        Point downAt, tapAt, lastMove;
+        DateTime lastUp, movedAt = DateTime.UtcNow;
+        int wheelRest;
+
         public VideoSurface()
         {
             SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
-            SetStyle(ControlStyles.Selectable, false);
+            SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
+            // 等系统的双击时间才认单击，否则双击全屏前会先暂停一下；太慢的系统设置也不超过 300 毫秒
+            tapTimer.Interval = (int)Math.Max(150, Math.Min(300, Native.GetDoubleClickTime()));
+            tapTimer.Tick += delegate { tapTimer.Stop(); if (pendingTap) { pendingTap = false; Fire("tap", tapAt, 0); } };
+            holdTimer.Tick += delegate
+            {
+                holdTimer.Stop();
+                if (!down || holding || dragged) return;
+                holding = true;
+                Fire("hold_start", downAt, 0);
+            };
+            idleTimer.Tick += delegate { HideCursorWhenIdle(); };
+            idleTimer.Start();
         }
 
+        void Fire(string kind, Point at, int step) { if (Gesture != null) Gesture(kind, at, step); }
+
         protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Color.Black); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            ShowCursor();
+            if (e.Button != MouseButtons.Left) return;
+            var near = SystemInformation.DoubleClickSize;
+            if (pendingTap && (DateTime.UtcNow - lastUp).TotalMilliseconds <= tapTimer.Interval + 50 &&
+                Math.Abs(e.X - tapAt.X) <= near.Width && Math.Abs(e.Y - tapAt.Y) <= near.Height)
+            {
+                tapTimer.Stop();
+                pendingTap = false;
+                swallowUp = true;           // 第二下的抬起不算单击
+                Fire("double", e.Location, 0);
+                return;
+            }
+            down = true;
+            holding = dragged = false;
+            downAt = e.Location;
+            holdTimer.Stop();
+            holdTimer.Start();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (e.Location != lastMove) { lastMove = e.Location; ShowCursor(); }
+            if (down && !holding && !dragged)
+            {
+                var drag = SystemInformation.DragSize;
+                if (Math.Abs(e.X - downAt.X) > drag.Width * 2 || Math.Abs(e.Y - downAt.Y) > drag.Height * 2)
+                {
+                    dragged = true;         // 按住拖开了：既不是单击也不是长按
+                    holdTimer.Stop();
+                }
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            holdTimer.Stop();
+            if (swallowUp) { swallowUp = false; down = false; return; }
+            if (!down) return;
+            down = false;
+            if (holding) { holding = false; Fire("hold_end", e.Location, 0); return; }
+            if (dragged) return;
+            pendingTap = true;
+            tapAt = e.Location;
+            lastUp = DateTime.UtcNow;
+            tapTimer.Stop();
+            tapTimer.Start();
+        }
+
+        /// <summary>按住时窗口失去焦点、被别的窗口挡住，也要把长按结束掉，免得一直快进。</summary>
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!down || Capture) return;
+            holdTimer.Stop();
+            down = false;
+            if (holding) { holding = false; Fire("hold_end", downAt, 0); }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            ShowCursor();
+            wheelRest += e.Delta;           // 精细滚轮一次不到 120，攒够一格再算
+            while (Math.Abs(wheelRest) >= 120)
+            {
+                int step = Math.Sign(wheelRest);
+                wheelRest -= step * 120;
+                Fire("wheel", PointToClient(Cursor.Position), step);
+            }
+        }
+
+        // ------------------------------------------------------------ 光标
+        void ShowCursor()
+        {
+            movedAt = DateTime.UtcNow;
+            if (!cursorHidden) return;
+            cursorHidden = false;
+            if (Under()) Cursor.Current = Cursors.Default;
+        }
+
+        void HideCursorWhenIdle()
+        {
+            if (cursorHidden || down || !Visible || (DateTime.UtcNow - movedAt).TotalSeconds < 2.5 || !Under()) return;
+            cursorHidden = true;
+            Native.SetCursor(IntPtr.Zero);
+        }
+
+        bool Under()
+        {
+            Native.POINT p;
+            return IsHandleCreated && Native.GetCursorPos(out p) && Native.WindowFromPoint(p) == Handle;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Native.WM_SETCURSOR && cursorHidden)
+            {
+                Native.SetCursor(IntPtr.Zero);
+                m.Result = (IntPtr)1;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        /// <summary>mpv 重开时会新建窗口，所以隔一会儿就看一眼。</summary>
+        public void KeepPlayerOutOfInput()
+        {
+            if (!IsHandleCreated) return;
+            Native.EnumChildWindows(Handle, delegate(IntPtr h, IntPtr l)
+            {
+                if (Native.IsWindowEnabled(h)) Native.EnableWindow(h, false);
+                return true;
+            }, IntPtr.Zero);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { tapTimer.Dispose(); holdTimer.Dispose(); idleTimer.Dispose(); }
+            base.Dispose(disposing);
+        }
     }
 
     class MainWindow : Form
@@ -35,6 +191,7 @@ namespace Yiqikan
         readonly WebView2 web = new WebView2();
         readonly VideoSurface video = new VideoSurface();
         readonly Timer pointer = new Timer { Interval = 100 };
+        readonly Timer guard = new Timer { Interval = 1000 };
         Player player;
         Bridge bridge;
         bool playerRunning, closing, closed;
@@ -67,6 +224,9 @@ namespace Yiqikan
             Controls.Add(web);
             video.BringToFront();
             pointer.Tick += delegate { WatchPointer(); };
+            guard.Tick += delegate { video.KeepPlayerOutOfInput(); };
+            guard.Start();
+            video.Gesture = OnGesture;
         }
 
         double Scale96 { get { return Native.GetDpiForWindow(Handle) / 96.0; } }
@@ -100,7 +260,13 @@ namespace Yiqikan
             bridge.Changed = delegate(bool up) { SendState(); if (up) OpenArguments(); };
             player = new Player(settings, video.Handle);
             player.Message = OnPlayerKey;
-            player.Started = async delegate(int pid) { playerRunning = true; SendState(); await bridge.Connect(pid); };
+            player.Started = async delegate(int pid)
+            {
+                playerRunning = true;
+                video.KeepPlayerOutOfInput();
+                SendState();
+                await bridge.Connect(pid);
+            };
             player.Exited = delegate { playerRunning = false; bridge.Drop(); SendState(); };
             try { await player.Start(); }
             catch (Exception x) { Log.Write("mpv: " + x); }
@@ -291,6 +457,7 @@ namespace Yiqikan
                 CutHoles(Json.Get(p, "holes") as object[], r, k);
             }
             if (video.Visible != show) video.Visible = show;
+            video.KeepPlayerOutOfInput();
         }
 
         static Rectangle ToPixels(Dictionary<string, object> p, double k)
@@ -348,14 +515,24 @@ namespace Yiqikan
                 TrackPointer();
                 SendState();
             }
-            else if (what != null && what.StartsWith("wheel-"))
-                Send("window.key", Json.Obj("key", what));
             else if (what == "close") Close();
             else
             {
                 web.Focus();                    // 键盘一直归网页管，快捷键只有一处处理
                 Send("window.key", Json.Obj("key", what));
             }
+        }
+
+        /// <summary>画面上的鼠标动作。位置按画面宽高折成 0~1，网页按左右半边决定调亮度还是音量。</summary>
+        void OnGesture(string kind, Point at, int step)
+        {
+            if (kind != "wheel") web.Focus();       // 键盘一直归网页管
+            double w = Math.Max(1, video.Width), h = Math.Max(1, video.Height);
+            var p = Json.Obj("kind", kind, "x", Math.Round(Math.Max(0, Math.Min(1, at.X / w)), 3),
+                             "y", Math.Round(Math.Max(0, Math.Min(1, at.Y / h)), 3),
+                             "shift", (ModifierKeys & Keys.Shift) != 0, "ctrl", (ModifierKeys & Keys.Control) != 0);
+            if (kind == "wheel") p["step"] = step;
+            Send("window.gesture", p);
         }
 
         // Keep the existing mpv surface, room and playback state in a resizable tool window.
@@ -492,6 +669,7 @@ namespace Yiqikan
             closing = true;
             Hide();
             pointer.Dispose();
+            guard.Dispose();
             if (bridge != null) bridge.Drop();
             if (player != null)
                 try { await player.Stop(); }

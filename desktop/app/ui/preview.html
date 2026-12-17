@@ -73,6 +73,7 @@
       const mock = window.YqkMockClient.create();
       mock.loadPreset("room");
       const app = window.YqkUI.mount(document.getElementById("app-root"), mock);
+      window.YqkPreview = { mock: mock, app: app };
 
       const buttons = Array.from(document.querySelectorAll("[data-preset]"));
       function markActive(name) {

@@ -126,14 +126,14 @@ namespace Yiqikan
             }
             // 用户自己绑定的级别，比脚本里的默认按键优先
             foreach (var b in new[] {
-                new[] { "f", "fullscreen" }, new[] { "MBTN_LEFT_DBL", "fullscreen" }, new[] { "ESC", "escape" },
+                new[] { "f", "fullscreen" }, new[] { "ESC", "escape" },
                 new[] { "p", "pip" }, new[] { "w", "wide" },
-                new[] { "WHEEL_UP", "wheel-up" }, new[] { "WHEEL_DOWN", "wheel-down" },
-                new[] { "Shift+WHEEL_UP", "wheel-light-up" }, new[] { "Shift+WHEEL_DOWN", "wheel-light-down" },
-                new[] { "ENTER", "chat" }, new[] { "KP_ENTER", "chat" }, new[] { "MBTN_LEFT", "click" },
+                new[] { "ENTER", "chat" }, new[] { "KP_ENTER", "chat" },
                 new[] { "CLOSE_WIN", "close" }, new[] { "ALT+F4", "close" } })
                 await Command("keybind", b[0], "script-message yqk-desktop " + b[1]);
-            foreach (string key in new[] { "q", "Q", "Ctrl+c", "Ctrl+w", "POWER" })
+            // 画面上的鼠标由窗口程序认（见 VideoSurface），万一 mpv 还是收到了，也不让它自己处理
+            foreach (string key in new[] { "q", "Q", "Ctrl+c", "Ctrl+w", "POWER", "MBTN_LEFT", "MBTN_LEFT_DBL", "MBTN_RIGHT",
+                                           "MBTN_MID", "MBTN_BACK", "MBTN_FORWARD", "WHEEL_UP", "WHEEL_DOWN", "WHEEL_LEFT", "WHEEL_RIGHT" })
                 await Command("keybind", key, "ignore");
             if (Started != null) Started(p.Id);
         }

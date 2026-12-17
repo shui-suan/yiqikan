@@ -178,7 +178,8 @@
       if (visible) {
         const shell = root.querySelector("#yqk-shell");
         const selector = shell.classList.contains("cinema")
-          ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-toast,#yqk-stage-banner" : "#yqk-tools,#yqk-meter";
+          ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner"
+          : "#yqk-tools,#yqk-meter,#yqk-boost";
         for (const el of shell.querySelectorAll(selector)) {
           const b = el.getBoundingClientRect();
           if (b.width && b.height && b.left < x + width && b.top < y + height &&
@@ -195,7 +196,7 @@
     }
     videoUpdate = () => { if (!frame) frame = requestAnimationFrame(recalc); };
     const resize = new ResizeObserver(videoUpdate);
-    for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-tools", "yqk-meter"]) {
+    for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-tools", "yqk-meter", "yqk-boost"]) {
       resize.observe(document.getElementById(id));
     }
     root.addEventListener("yqk-layout", videoUpdate);

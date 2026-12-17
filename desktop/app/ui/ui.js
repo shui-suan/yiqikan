@@ -211,13 +211,17 @@
         '</div>' +
         '<div id="yqk-deck-right" style="display:flex;align-items:center;gap:10px;flex:none;"></div>' +
       '</div>' +
-      '<input type="range" id="yqk-seek" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" disabled aria-label="播放进度">' +
+      '<div class="yqk-seek-wrap">' +
+        '<input type="range" id="yqk-seek" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" disabled aria-label="播放进度">' +
+        '<span id="yqk-seek-room" hidden></span>' +
+      '</div>' +
       '<div class="yqk-transport">' +
         '<div class="yqk-play-group">' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-toggle" data-act="ctrl-toggle" title="播放 / 暂停（空格）" disabled>' + icon("play", 22) + '</button>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-back10" data-act="ctrl-back10" title="后退 10 秒" disabled>' + icon("b10", 21) + '</button>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 10 秒" disabled>' + icon("f10", 21) + '</button>' +
-          '<span class="yqk-stamp yqk-num"><strong id="yqk-time-cur">--:--</strong> / <span id="yqk-time-dur">--:--</span></span>' +
+          '<span class="yqk-stamp yqk-num"><strong id="yqk-time-cur">--:--</strong> / <span id="yqk-time-dur">--:--</span>' +
+            '<span id="yqk-time-room" hidden></span></span>' +
         '</div>' +
         '<div class="yqk-play-group">' +
           '<button type="button" class="yqk-btn quiet sm yqk-num" id="yqk-btn-rate" data-act="ctrl-rate" title="切换播放速度" disabled>1×</button>' +
@@ -235,6 +239,8 @@
     const elBtnFwd10 = elDeck.querySelector("#yqk-btn-fwd10");
     const elTimeCur = elDeck.querySelector("#yqk-time-cur");
     const elTimeDur = elDeck.querySelector("#yqk-time-dur");
+    const elSeekRoom = elDeck.querySelector("#yqk-seek-room");
+    const elTimeRoom = elDeck.querySelector("#yqk-time-room");
     const elBtnRate = elDeck.querySelector("#yqk-btn-rate");
     const elBtnSub = elDeck.querySelector("#yqk-btn-sub");
     const elBtnFs = elDeck.querySelector("#yqk-btn-fs");
@@ -334,6 +340,8 @@
       }
       if (r.catchup?.active && r.following) st.sideTab = "room";
       if ("catchup" in data) r.catchup = data.catchup;
+      if ("replay" in data) r.replay = !!data.replay;
+      if ("playback" in data) r.clock = data.playback;
       if (!r.active || r.following) r.catchup = null;
       if (typeof data.room === "string") r.name = data.room;
       if (typeof data.name === "string") r.name = data.name;
@@ -358,6 +366,8 @@
         r.following = false;
         r.missingFile = "";
         r.untrusted = r.failed = null;
+        r.replay = false;
+        r.clock = null;
         if (!r.connecting) { r.invite = ""; r.mapping = null; }
         r.members = [];
         r.playlist = [];
@@ -979,6 +989,18 @@
               (chase.limited ? "片尾前可能追不上" : "约 " + chase.eta + " 秒追上"));
           return;
         }
+        if (st.room.replay) {
+          // Same film as the room, just not on its clock (e.g. after holding for 2x).
+          if (!elStageBanner.querySelector(".yqk-replay")) {
+            elStageBanner.className = "yqk-stage-banner private";
+            elStageBanner.innerHTML =
+              '<div class="yqk-banner-left yqk-replay">' + icon("lock", 15) +
+                '<span><strong>自己看</strong> · 和房间是同一部片，进度条上的白线是房间位置</span></div>' +
+              '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="room-back">' +
+                '回到房间进度</button></div>';
+          }
+          return;
+        }
         elStageBanner.className = "yqk-stage-banner private";
         elStageBanner.innerHTML =
           '<div class="yqk-banner-left">' +
@@ -1089,7 +1111,7 @@
       // 仅在状态变更时更新右侧操作区，减少无意义重绘
       const rightMode = st.room.active && st.room.following
         ? "room"
-        : (isPrivateInRoom() && pb.loaded ? "private" : (!st.room.active && (isPluginEnabled("sync") || !st.plugins.length) ? "solo" : "none"));
+        : (isPrivateInRoom() && pb.loaded ? (st.room.replay ? "replay" : "private") : (!st.room.active && (isPluginEnabled("sync") || !st.plugins.length) ? "solo" : "none"));
       const syncDesc = st.room.syncText || (st.room.members.length > 1 ? "已同步" : "等待朋友加入");
       const latency = typeof st.room.latencyMs === "number" ? " · " + Math.round(st.room.latencyMs) + " ms" : "";
       const rightKey = JSON.stringify([rightMode, st.room.ready, st.room.members.length, syncDesc, latency]);
@@ -1107,6 +1129,11 @@
           elDeckRight.innerHTML =
             '<button type="button" class="yqk-btn primary sm" data-act="drawer-share-current">' +
               icon("share", 15) + '分享到房间' +
+            '</button>';
+        } else if (rightMode === "replay") {
+          elDeckRight.innerHTML =
+            '<button type="button" class="yqk-btn plain sm" data-act="room-back">' +
+              icon("users", 15) + '回到房间进度' +
             '</button>';
         } else if (rightMode === "solo") {
           elDeckRight.innerHTML =
@@ -1127,6 +1154,18 @@
       }
       elTimeCur.textContent = pb.loaded ? fmtTime(shownPos) : "--:--";
       elTimeDur.textContent = hasDur ? fmtTime(pb.dur) : "--:--";
+
+      // 在房间里自己回看或长按变速时，同一条进度条上再标出房间现在放到哪儿
+      const clock = st.room.clock;
+      const roomPos = hasDur && isPrivateInRoom() && st.room.replay && clock && typeof clock.pos === "number"
+        ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts))))
+        : null;
+      elSeekRoom.hidden = elTimeRoom.hidden = roomPos === null;
+      if (roomPos !== null) {
+        elSeekRoom.style.left = (roomPos / pb.dur * 100).toFixed(2) + "%";
+        elSeekRoom.title = "房间进度 " + fmtTime(roomPos);
+        elTimeRoom.textContent = " · 房间 " + fmtTime(roomPos);
+      }
 
       elBtnToggle.disabled = !pb.loaded;
       if (lastTogglePaused !== pb.paused) {
@@ -1855,6 +1894,7 @@
 
         // 播控
         case "ctrl-toggle":
+          if (st.locked) { tools.lockedHint(); return; }
           try {
             await client.request("control.toggle_pause", {});
           } catch (err) {
@@ -1863,6 +1903,7 @@
           return;
         case "ctrl-back10":
         case "ctrl-fwd10":
+          if (st.locked) { tools.lockedHint(); return; }
           try {
             const delta = act === "ctrl-fwd10" ? 10 : -10;
             const target = Math.max(0, (Number(st.playback.pos) || 0) + delta);
@@ -1876,6 +1917,7 @@
           tools.show(act === "ctrl-rate" ? "rate" : "danmaku");
           return;
         case "ctrl-fullscreen":
+          if (st.locked) { tools.lockedHint(); return; }
           try {
             const r = await client.request("window.fullscreen", { enabled: !st.fullscreen });
             if (r && typeof r.enabled === "boolean") st.fullscreen = r.enabled;
@@ -2153,12 +2195,6 @@
         if (active && active.tagName === "BUTTON") return;
         e.preventDefault();
         handleAction("ctrl-toggle");
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        handleAction("ctrl-back10");
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        handleAction("ctrl-fwd10");
       } else if (e.key === "f" || e.key === "F") {
         e.preventDefault();
         if (!e.repeat) handleAction("ctrl-fullscreen");
