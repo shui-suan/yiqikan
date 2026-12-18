@@ -22,6 +22,7 @@ import time
 
 from . import plugin as plugins_
 from . import queue_store
+from . import comments
 from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fmt_time, item_label, now,
                      without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
@@ -86,6 +87,7 @@ class Bridge:
         self.frame_ready = False        # the first picture of this file is on screen (playback-restart)
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
+        self._comment_task = None
         self._redirects = {}
         self.item_id = None             # entry of the personal list that is playing
         self.item_index = None          # its place, for when it gets removed meanwhile
@@ -669,11 +671,40 @@ class Bridge:
         return await self.play(items[j], origin)
 
     # ================================================================== state
+    def _comment_source(self):
+        if self.frame_ready and not self.loading and type(self.entry) is int:
+            return comments.source(self.m.get("path"))
+
+    def _comments(self, entry, origin):
+        src = self._comment_source()
+        if origin != "entry:desktop" or not src or type(entry) is not int or entry != self.entry:
+            raise BridgeError("BAD_REQUEST", "影片已切换，请重新查看评论")
+        if self._comment_task and not self._comment_task.done():
+            raise BridgeError("BUSY", "上一次请求还在进行，请稍后重试")
+
+        async def read():
+            try:
+                result = await asyncio.get_running_loop().run_in_executor(None, comments.fetch, src)
+            except asyncio.CancelledError:
+                return BridgeError("CANCELLED", "评论请求已取消")
+            except Exception:
+                return BridgeError("UNAVAILABLE", "暂时无法读取评论")
+            finally:
+                self._comment_task = None
+            if self.entry != entry or src != self._comment_source():
+                return BridgeError("BAD_REQUEST", "影片已切换，请重新查看评论")
+            return result
+
+        # Return a future, as for open(). Keep the serialized player queue free.
+        self._comment_task = asyncio.ensure_future(read())
+        return self._comment_task
+
     def playback_state(self):
         def num(v):
             return round(v, 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         path = self.m.get("path")
         title = self.m.get("media-title")
+        src = self._comment_source()
         if not path:
             title = ""
         elif self.store.privacy == "hash" and not is_url(path):
@@ -681,6 +712,7 @@ class Bridge:
         elif not isinstance(title, str) or not title:
             title = path if is_url(path) else os.path.basename(path)
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
+                "comments": {"platform": src[0], "entry": self.entry} if src else None,
                 "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,
                 "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
                 "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
@@ -739,6 +771,8 @@ class Bridge:
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
         if kind == "plugin.list":
             return {"plugins": self.plugin_states()}
+        if kind == "comments.list":
+            return self._comments(payload.get("entry"), origin)
         if kind == "plugin.toggle":
             pid = str(payload.get("plugin_id") or "")
             await (self.enable_plugin if payload.get("enabled") else self.disable_plugin)(pid, remember=True)

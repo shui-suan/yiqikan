@@ -1,0 +1,47 @@
+#yqk-btn-comments { flex: none; height: 24px; padding-inline: 6px; }
+#yqk-btn-comments[aria-expanded=true] { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
+@container (max-width: 520px) { #yqk-btn-comments span { display: none; } }
+
+/* The player punches this rectangle through the video surface. Never resize the video. */
+#yqk-comments {
+  position: absolute;
+  z-index: 15;
+  left: 12px;
+  bottom: calc(var(--deck-h) + 8px);
+  width: min(340px, 100% - 24px);
+  height: min(420px, 100% - var(--deck-h) - var(--yqk-topbar-h) - 20px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--yqk-line);
+  border-radius: var(--yqk-radius-lg);
+  box-shadow: var(--yqk-shadow-pop);
+  background: var(--yqk-surface-bar);
+  color: var(--yqk-text);
+  font-size: var(--yqk-fs-sm);
+  overflow: hidden;
+}
+#yqk-comments :is(header, footer) {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 10px 6px 14px;
+  color: var(--yqk-text-secondary);
+}
+#yqk-comments header { border-bottom: 1px solid var(--yqk-line); }
+#yqk-comments footer { border-top: 1px solid var(--yqk-line); }
+#yqk-comments :is(header strong, footer span) { flex: 1; }
+#yqk-comments [role=status]:not(:empty) { padding: 18px 14px; color: var(--yqk-text-secondary); }
+#yqk-comments ol {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px;
+  margin: 0;
+  list-style: none;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+#yqk-comments li { padding: 11px 0; line-height: 1.6; }
+#yqk-comments li + li { border-top: 1px solid var(--yqk-line); }
+#yqk-comments li b { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-xs); font-weight: 500; }
+#yqk-comments li p { margin-top: 3px; }
