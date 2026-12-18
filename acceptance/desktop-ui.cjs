@@ -165,7 +165,7 @@ check("原生拖入时保留画面并显示分区，取消后清掉截图，锁�
   const drag = active => p.evaluate(active => window.YqkPreview.mock.hostEvent("window.drag", {active}), active);
   await drag(true);
   await p.waitForSelector(".yqk-drag-backdrop");
-  assert.equal(await p.locator("#yqk-drop-zone [data-drop-mode]").count(), 2);
+  assert.deepEqual(await p.locator("#yqk-drop-zone [data-drop-mode]").evaluateAll(els => els.map(el => el.dataset.dropMode)), ["play","queue","room"]);
   assert(await p.evaluate(() => {
     const img = document.querySelector(".yqk-drag-backdrop");
     const zone = document.querySelector("#yqk-drop-zone").getBoundingClientRect();
@@ -480,4 +480,104 @@ check("画面手势、方向键长按变速，长按时离开房间进度并标�
   await p.click("#yqk-btn-lock");
   assert.equal(await shell.evaluate(el => el.classList.contains("locked")), false);
   assert.equal(await p.evaluate(() => localStorage.getItem("yqk-locked")), "0");
+});
+
+function pushRoomState(p, data) {
+  return p.evaluate(data => YqkPreview.mock.hostEvent("plugin.event",
+    { plugin_id: "sync", name: "room.state", data }), data);
+}
+
+check("窄窗自己看和重连均能退出房间，切换与重连不清空聊天草稿", async (p, act) => {
+  await p.evaluate(() => { YqkPreview.mock.panelCommand = async () => ({}); });
+  await p.fill("#yqk-chat-input", "草稿");
+  await act("mode-solo");
+  await act("go-home");
+  await p.waitForSelector(".compact .panel-caption");
+  await act("drawer-leave");
+  await p.waitForSelector("[data-act=confirm-leave]");
+  await p.keyboard.press("Escape");
+  await pushRoomState(p, { connected: false, connecting: true });
+  await p.waitForSelector("#yqk-header .yqk-connecting");
+  const spinner = () => p.locator("#yqk-header .yqk-connecting").evaluate(el => getComputedStyle(el, "::before").animationName);
+  assert.equal(await spinner(), "yqkConnect");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await spinner(), "none");
+  assert.equal(await p.inputValue("#yqk-chat-input"), "草稿");
+  await act("drawer-leave");
+  await act("confirm-leave");
+  await p.waitForSelector(".compact [data-act=drawer-join]");
+});
+
+check("首次加入有影片的房间停留在窄窗，主动加入同看才展开", async (p, act, choose) => {
+  await choose("empty");
+  await p.waitForSelector(".compact .panel-pick");
+  await act("drawer-join");
+  await p.fill("#yqk-join-invite", "YQK4-TEST");
+  await p.fill("#yqk-join-nick", "测试");
+  await p.click("#yqk-form-join [type=submit]");
+  await p.waitForSelector(".compact #yqk-stage-banner.waiting [data-act=room-back]");
+  await pushRoomState(p, {current_id:null, waiting:true, private:true});
+  assert.equal(await p.isVisible("#yqk-stage-banner.waiting"), false);
+  await pushRoomState(p, {current_id:"rm_join_1", waiting:true, private:true});
+  assert.equal(await p.isVisible("#video-slot"), false);
+  await act("room-back");
+  await p.waitForSelector("#yqk-shell:not(.compact) #video-slot");
+  assert.equal(await p.isVisible("#yqk-stage-banner.waiting"), false);
+});
+
+check("房间换片保持窗口形态，手动收起后收到播放事件不强制展开", async (p, act) => {
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  for (const compact of [false, true]) {
+    if (compact) await act("go-home");
+    await pushRoomState(p, { loading: true, private: false });
+    const shape = () => p.evaluate(() => document.querySelector("#yqk-shell").classList.contains("compact"));
+    await p.evaluate(() => YqkPreview.mock.hostEvent("playback.updated", {loaded: false}));
+    assert.equal(await shape(), compact);
+    await p.evaluate(() => YqkPreview.mock.hostEvent("playback.updated", {loaded: true, title: "下一部"}));
+    await pushRoomState(p, {loading:false});
+    assert.equal(await shape(), compact);
+  }
+});
+
+check("提示、成员和追赶不挤压画面，折叠侧栏时提示仍可见", async (p, act) => {
+  await p.waitForTimeout(300);
+  const box = await p.locator("#video-slot").boundingBox();
+  await act("mode-solo");
+  await pushRoomState(p, { members: [{ name: "测试" }] });
+  await p.evaluate(() => YqkPreview.mock.hostEvent("ui.toast", { level:"info", text:"加入了房间" }));
+  await p.waitForSelector("#yqk-side #yqk-stage-banner");
+  await p.waitForSelector("#yqk-side #yqk-toast");
+  assert.deepEqual(await p.locator("#video-slot").boundingBox(), box);
+  await act("toggle-fold");
+  await p.waitForSelector("#yqk-shell > #yqk-notices #yqk-stage-banner");
+});
+
+check("房间片单标出播放状态，只有松手命中房间落点才加入且不抢播", async (p, act, choose) => {
+  await choose("lobby");
+  await p.waitForSelector(".compact #yqk-chat-input");
+  await pushRoomState(p, {current_id:"c", playback:{paused:true}, playlist:[
+    {id:"a",title:"一",played:true}, {id:"b",title:"二"}, {id:"c",title:"三"}
+  ]});
+  assert.deepEqual(await p.locator("[data-room-state]").allTextContents(), ["已播放", "未播放", "当前"]);
+  await act("list-personal");
+  await p.waitForSelector("#yqk-landing [data-drag-scope=personal]");
+  await p.evaluate(() => {
+    window.testTransfer = new DataTransfer();
+    document.querySelector("#yqk-landing [data-drag-scope=personal]").dispatchEvent(new DragEvent(
+      "dragstart", { bubbles:true, dataTransfer:window.testTransfer }));
+  });
+  await p.waitForSelector("#yqk-drop-zone.is-open [data-drop-mode=room]");
+  await p.waitForTimeout(200);
+  await p.evaluate(() => {
+    const el = document.querySelector("[data-drop-mode=room]");
+    const {left,top,right,bottom} = el.getBoundingClientRect();
+    const x = (left + right) / 2, y = (top + bottom) / 2;
+    if (YqkPreview.app.resolveDropMode(x, y) !== "room" || YqkPreview.app.resolveDropMode(x, bottom + 10) === "room")
+      throw Error("房间落点越界");
+    el.dispatchEvent(new DragEvent("drop", {cancelable:true, bubbles:true,
+      clientX:x, clientY:y, dataTransfer:window.testTransfer}));
+  });
+  await p.waitForSelector("#yqk-landing [data-drag-scope=room]");
+  assert.equal(await p.locator("[data-drag-scope=room]").count(), 2);
+  assert.equal(await p.isVisible("#video-slot"), false);
 });
