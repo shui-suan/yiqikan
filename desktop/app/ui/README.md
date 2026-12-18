@@ -8,16 +8,21 @@
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
-  { unmount, refresh, closeDrawer, getState, setTheme, openBrowse, openPlayer, openJoinWithInvite, openUrlWithValue }
+  { unmount, refresh, closeDrawer, getState, setTheme, setDropState, resolveDropMode, openBrowse, openPlayer, openJoinWithInvite, openUrlWithValue }
   ```
 - `mock-client.js` & `preview.html`：独立离线演示入口（正式 `desktop/app/index.html` 不引入）。
 
-## Test10 第一阶段组件与接口约定
+## Test10 组件与接口约定（第一、二阶段）
 
 ### 1. 保留的全部稳定 DOM 节点（供 `client.js`、`controls.js` 与宿主使用）
-- 布局与观察节点：`#yqk-shell`、`#yqk-header`、`#yqk-toast`、`#yqk-main`、`#yqk-stage`、`#yqk-stage-banner`、`#yqk-landing`、`#video-slot`、`#yqk-deck`、`#yqk-side`、`#yqk-nav`、`#yqk-drawer`、`#yqk-side-body`、`#yqk-chat-input`、`#yqk-messages`、`#yqk-room-members`。
+- 布局与观察节点：`#yqk-shell`、`#yqk-header`、`#yqk-toast`、`#yqk-main`、`#yqk-stage`、`#yqk-stage-banner`、`#yqk-landing`、`#video-slot`、`#yqk-drop-zone`（标记 `data-video-hole`）、`#yqk-deck`、`#yqk-side`、`#yqk-nav`、`#yqk-drawer`、`#yqk-side-body`、`#yqk-chat-input`、`#yqk-messages`、`#yqk-room-members`。
 - 播控稳定节点：`#yqk-deck-title`、`#yqk-deck-buf`、`#yqk-deck-right`、`#yqk-seek`、`#yqk-seek-room`、`#yqk-btn-toggle`、`#yqk-btn-back10`、`#yqk-btn-fwd10`、`#yqk-time-cur`、`#yqk-time-dur`、`#yqk-time-room`、`#yqk-btn-rate`、`#yqk-btn-sub`、`#yqk-btn-fs`。
-- 第二阶段预留设计：播片切回选片时，直接将**同一个 `#video-slot` 节点**通过 `.yqk-stage.has-mini-video` 定位到右上角 `224×126` 小窗位（`#yqk-landing` 右侧留空 `.yqk-mini-spacer`，控件放左侧 HWND-safe 不重叠），后续拖放分裂浮层标记 `data-video-hole` 供 `client.js` 挖洞。
+- **迷你小窗与截帧过渡（第二阶段）**：
+  - 播片切回选片时，直接将**同一个 `#video-slot` 节点**通过 `.yqk-stage.has-mini-video` 定位到右上角 `224×126` 迷你位，小窗正下方紧贴 `.yqk-mini-dock-ctrl`（`-5 / ▶ / +5`，HWND-safe 不重叠）；
+  - 切换大画面 ↔ 小窗时优先委托 `client.beginVideoTransition({ fromRect, toView, applyLayout })`；若未提供则自动带 80ms 超时调用 `window.snapshot`，用 `.yqk-flip-ghost`（标记 `data-video-hole`）做 220ms 缩放动画，并派发 `yqk-transition-start` / `yqk-transition-end`，失败/超时自动降级，断线与卸载立即释放内存图。
+- **动态分裂拖放区（第二阶段）**：
+  - `client.js` 接管原生文件拖放时，调用 `ui.setDropState({ active, side, scope })` 显示/高亮分裂落点区（大屏/大厅为底部浮岛，小窗态精确贴合右上角小窗），调用 `ui.resolveDropMode(e.clientX, e.clientY)` 取得 `"play"` 或 `"queue"`；
+  - `ui.js` 同时监听 `window.drag` `{ active }` 事件并在 `active` 变化时自动派发 `yqk-layout`。
 
 ### 2. 与后端和客户端对齐的接口（遵循 `docs/TEST10_HOST_API.md` & `docs/TEST10_CLIENT_API.md`）
 - **观看历史**：

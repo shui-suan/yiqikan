@@ -207,6 +207,13 @@
     let historyRequested = false;
     let readyTimeout = null;
     let readyTimedOut = false;
+    let flipGhost = null;
+    let flipTimer = null;
+    let flipSeq = 0;
+    let snapTimer = null;
+    let dropState = { active: false, side: "", scope: "personal" };
+    let dropRenderKey = "";
+    let internalDrag = null;
 
     // -------------------------------------------------------- 一次性稳定骨架
     // 单一空间结构：#yqk-landing、#video-slot、#yqk-deck 同在左主舞台 #yqk-stage 内，
@@ -220,6 +227,7 @@
             '<div class="yqk-stage-banner" id="yqk-stage-banner" hidden></div>' +
             '<section class="yqk-landing" id="yqk-landing"></section>' +
             '<div id="video-slot" aria-label="视频播放区域" hidden></div>' +
+            '<div class="yqk-drop-zone" id="yqk-drop-zone" data-video-hole hidden></div>' +
             '<div class="yqk-deck" id="yqk-deck" hidden></div>' +
           '</section>' +
           '<aside class="yqk-side" id="yqk-side">' +
@@ -238,6 +246,7 @@
     const elStageBanner = root.querySelector("#yqk-stage-banner");
     const elLanding = root.querySelector("#yqk-landing");
     const elVideoSlot = root.querySelector("#video-slot");
+    const elDropZone = root.querySelector("#yqk-drop-zone");
     const elDeck = root.querySelector("#yqk-deck");
     const elSide = root.querySelector("#yqk-side");
     const elNav = root.querySelector("#yqk-nav");
@@ -298,6 +307,215 @@
 
     function notifyLayout() {
       elShell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
+    }
+
+    function prefersReducedMotion() {
+      try {
+        return Boolean(global.matchMedia && global.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // -------------------------------------------------------- 第二阶段：截帧平滑过渡（大画面 ↔ 小窗）
+    function cancelTransition() {
+      flipSeq += 1;
+      clearTimeout(flipTimer);
+      flipTimer = null;
+      if (flipGhost) {
+        flipGhost.innerHTML = "";
+        flipGhost.remove();
+        flipGhost = null;
+      }
+    }
+
+    function requestSnapshotWithTimeout(ms) {
+      return new Promise(function (resolve) {
+        let settled = false;
+        const timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        }, ms || 80);
+        try {
+          Promise.resolve(client.request("window.snapshot", { max_width: 960 }))
+            .then(function (res) {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve(res && res.url ? res : null);
+            })
+            .catch(function () {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve(null);
+            });
+        } catch (e) {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(null);
+          }
+        }
+      });
+    }
+
+    async function transitionView(nextView) {
+      if (st.view === nextView) return;
+      const canFlip = Boolean(
+        st.playback.loaded &&
+        st.playback.has_video !== false &&
+        !elVideoSlot.hidden &&
+        !prefersReducedMotion()
+      );
+      const fromRect = canFlip ? elVideoSlot.getBoundingClientRect() : null;
+      const validFrom = fromRect && fromRect.width > 16 && fromRect.height > 16;
+
+      const applyLayout = function () {
+        st.view = nextView;
+        renderAll();
+      };
+
+      if (!validFrom) {
+        cancelTransition();
+        applyLayout();
+        return;
+      }
+
+      // 若 client.js 提供统一转场编排（含 window.video cover 控制），优先交由其编排
+      if (typeof client.beginVideoTransition === "function") {
+        cancelTransition();
+        try {
+          await client.beginVideoTransition({ fromRect: fromRect, toView: nextView, applyLayout: applyLayout });
+          return;
+        } catch (e) {
+          applyLayout();
+          return;
+        }
+      }
+
+      const seq = ++flipSeq;
+      const snap = await requestSnapshotWithTimeout(80);
+      if (destroyed || seq !== flipSeq) return;
+
+      if (!snap || !snap.url) {
+        applyLayout();
+        return;
+      }
+
+      cancelTransition();
+      flipSeq = seq;
+      const ghost = document.createElement("div");
+      ghost.className = "yqk-flip-ghost";
+      ghost.setAttribute("data-video-hole", "");
+      ghost.style.left = fromRect.left + "px";
+      ghost.style.top = fromRect.top + "px";
+      ghost.style.width = fromRect.width + "px";
+      ghost.style.height = fromRect.height + "px";
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = snap.url;
+      ghost.appendChild(img);
+      document.body.appendChild(ghost);
+      flipGhost = ghost;
+
+      elShell.dispatchEvent(new CustomEvent("yqk-transition-start", { bubbles: true, detail: { toView: nextView } }));
+      applyLayout();
+
+      const toRect = elVideoSlot.getBoundingClientRect();
+      if (toRect.width < 16 || toRect.height < 16) {
+        cancelTransition();
+        elShell.dispatchEvent(new CustomEvent("yqk-transition-end", { bubbles: true, detail: { toView: nextView } }));
+        return;
+      }
+
+      requestAnimationFrame(function () {
+        if (destroyed || seq !== flipSeq || !flipGhost) return;
+        flipGhost.style.left = toRect.left + "px";
+        flipGhost.style.top = toRect.top + "px";
+        flipGhost.style.width = toRect.width + "px";
+        flipGhost.style.height = toRect.height + "px";
+      });
+
+      flipTimer = setTimeout(function () {
+        if (destroyed || seq !== flipSeq) return;
+        elShell.dispatchEvent(new CustomEvent("yqk-transition-end", { bubbles: true, detail: { toView: nextView } }));
+        if (flipGhost) {
+          flipGhost.style.opacity = "0";
+          const doomed = flipGhost;
+          flipGhost = null;
+          setTimeout(function () {
+            doomed.innerHTML = "";
+            doomed.remove();
+          }, 160);
+        }
+      }, 230);
+    }
+
+    // -------------------------------------------------------- 第二阶段：动态分裂拖放分区
+    function renderDropZone() {
+      if (!dropState.active) {
+        elDropZone.classList.remove("is-open");
+        elDropZone.hidden = true;
+        dropRenderKey = "";
+        return;
+      }
+      const isRoomTarget = dropState.scope === "room" && st.room.active;
+      const mini = showMiniVideo();
+      const key = (isRoomTarget ? "room" : "personal") + "|" + (mini ? "mini" : "dock");
+      elDropZone.hidden = false;
+      if (key !== dropRenderKey) {
+        dropRenderKey = key;
+        const playText = isRoomTarget ? "一起播放" : (mini ? "直接播放" : "立即播放");
+        const queueText = isRoomTarget ? "加入房间片单" : (mini ? "添加到列表" : "加入我的片单");
+        const queueSub = isRoomTarget ? "同步给同房成员" : "仅自己可见";
+        elDropZone.innerHTML =
+          '<div class="yqk-drop-half" data-drop-mode="play">' +
+            icon("play", 16) +
+            '<span>' + playText + '</span>' +
+          '</div>' +
+          '<div class="yqk-drop-half" data-drop-mode="queue">' +
+            icon("plus", 16) +
+            '<span>' + queueText + '</span>' +
+            (!mini ? '<small>' + queueSub + '</small>' : "") +
+          '</div>';
+      }
+      const halves = elDropZone.querySelectorAll("[data-drop-mode]");
+      for (let i = 0; i < halves.length; i += 1) {
+        halves[i].classList.toggle("is-hot", halves[i].dataset.dropMode === dropState.side);
+      }
+      requestAnimationFrame(function () {
+        if (dropState.active) elDropZone.classList.add("is-open");
+      });
+    }
+
+    function setDropState(next) {
+      const n = next || {};
+      const wasActive = dropState.active;
+      dropState = {
+        active: Boolean(n.active),
+        side: n.side === "play" || n.side === "queue" ? n.side : "",
+        scope: n.scope === "room" && st.room.active ? "room" : "personal",
+      };
+      renderDropZone();
+      if (wasActive !== dropState.active) notifyLayout();
+    }
+
+    function resolveDropMode(clientX, clientY) {
+      const halves = elDropZone.querySelectorAll("[data-drop-mode]");
+      for (let i = 0; i < halves.length; i += 1) {
+        const r = halves[i].getBoundingClientRect();
+        if (r.width > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+          return halves[i].dataset.dropMode;
+        }
+      }
+      const box = elDropZone.getBoundingClientRect();
+      if (box.width > 0) {
+        return clientX >= box.left + box.width / 2 ? "queue" : "play";
+      }
+      const stageRect = elStage.getBoundingClientRect();
+      return clientX >= stageRect.left + stageRect.width / 2 ? "queue" : "play";
     }
 
     elSide.addEventListener("transitionend", function (e) {
@@ -668,6 +886,12 @@
         if (!showPlayerStage()) renderLanding();
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
+      } else if (type === "window.drag") {
+        setDropState({
+          active: Boolean(payload.active),
+          side: payload.side || "",
+          scope: "personal",
+        });
       } else if (type === "connection.state") {
         const wasDisconnected = !st.connected;
         st.connected = Boolean(payload.connected);
@@ -679,6 +903,8 @@
           showToast("ok", "已重新连接");
           loadInitialState();
         } else if (!st.connected) {
+          cancelTransition();
+          setDropState({ active: false });
           st.loadingLabel = "";
           readyTimedOut = false;
           if (readyTimeout) { clearTimeout(readyTimeout); readyTimeout = null; }
@@ -726,6 +952,7 @@
         showToast("warn", "请输入视频网址或选择本地文件");
         return false;
       }
+      cancelTransition();
       st.view = "player";
       st.loadingLabel = o.title || cleanInput;
       st.lastLoadError = "";
@@ -788,6 +1015,7 @@
     async function requestQueueSelect(id, opts) {
       const o = opts || {};
       const item = st.queue.items.find(function (x) { return x.id === id; });
+      cancelTransition();
       st.view = "player";
       st.loadingLabel = item ? itemLabel(item) : "影片";
       st.lastLoadError = "";
@@ -840,6 +1068,7 @@
       const o = opts || {};
       const entry = st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
+      cancelTransition();
       const prevView = st.view;
       st.loadingLabel = entry.title || "继续观看";
       st.lastLoadError = "";
@@ -1074,7 +1303,7 @@
         const durText = typeof it.dur === "number" && it.dur > 0 ? fmtTime(it.dur) : "";
 
         return (
-          '<div class="yqk-row ' + (isCur ? "chosen" : "") + '" data-row-id="' + esc(it.id) + '">' +
+          '<div class="yqk-row ' + (isCur ? "chosen" : "") + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '">' +
             (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(idx + 1).padStart(2, "0")) + '</span>' : "") +
             '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
               '<span class="yqk-row-main">' +
@@ -1133,7 +1362,7 @@
         ? st.history.filter(function (h) { return !resumable || h.id !== resumable.id; }).slice(0, 7)
         : [];
 
-      // 1. 若正在播放并切回选片：顶部轻播报 + 右侧预留位给同一个 #video-slot 落座
+      // 1. 若正在播放并切回选片：顶部轻播报 + 右侧紧贴小窗槽（上方 #video-slot，下方 -5/▶/+5 HWND-safe）
       if (st.playback.loaded) {
         blocks.push(
           '<section class="yqk-mini-bar">' +
@@ -1145,12 +1374,16 @@
               '</div>' +
               '<div class="yqk-mini-actions">' +
                 '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>' +
-                '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
-                '<button type="button" class="yqk-btn quiet sm" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
-                '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
               '</div>' +
             '</div>' +
-            '<div class="yqk-mini-spacer" aria-hidden="true"></div>' +
+            '<div class="yqk-mini-slot-shell">' +
+              '<div class="yqk-mini-spacer" aria-hidden="true"></div>' +
+              '<div class="yqk-mini-dock-ctrl">' +
+                '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
+                '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
+              '</div>' +
+            '</div>' +
           '</section>'
         );
       } else if (!inRoom && resumable) {
@@ -1983,15 +2216,13 @@
           cycleTheme();
           return;
         case "go-home":
-          // 仅切换视图，绝不暂停或改写房间进度；从播片回列表时按需拉取最新历史
-          st.view = "home";
-          renderAll();
+          // 仅切换视图，绝不暂停或改写房间进度；从播片回列表时走截帧平滑缩进小窗并刷新历史
+          await transitionView("home");
           fetchHistoryQuietly(50);
           return;
         case "go-player":
           if (!hasStageMedia()) return;
-          st.view = "player";
-          renderAll();
+          await transitionView("player");
           return;
         case "toggle-fold":
           if (tools.toggleSide()) return;
@@ -2222,6 +2453,12 @@
             applySyncState(Object.assign({ following: true }, res || {}));
             if (st.playback.loaded) st.view = "player";
             renderAll();
+            const seekWrap = elDeck.querySelector(".yqk-seek-wrap");
+            if (seekWrap) {
+              seekWrap.classList.add("is-snapping");
+              clearTimeout(snapTimer);
+              snapTimer = setTimeout(function () { seekWrap.classList.remove("is-snapping"); }, 320);
+            }
           } catch (err) {
             showToast("error", (err && err.message) || "回到房间失败");
           }
@@ -2401,10 +2638,65 @@
       }
     }
 
-    // -------------------------------------------------------- 事件代理与键盘保护
+    // -------------------------------------------------------- 事件代理、片单拖拽与键盘保护
     elVideoSlot.addEventListener("click", function () {
       if (showMiniVideo()) handleAction("go-player");
     });
+
+    // 应用内片单条目拖拽至分裂落点区（外置文件拖放由 client.js 通过 setDropState / resolveDropMode 驱动）
+    function onRowDragStart(e) {
+      const row = e.target.closest && e.target.closest(".yqk-row[data-row-id]");
+      if (!row || !root.contains(row)) return;
+      const scope = row.dataset.dragScope === "room" ? "room" : "personal";
+      internalDrag = { id: row.dataset.rowId, scope: scope };
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "copyMove";
+        try { e.dataTransfer.setData("text/plain", row.dataset.rowId); } catch (err) {}
+      }
+      setDropState({ active: true, side: "", scope: scope === "room" ? "room" : (st.room.active && st.listScope === "room" ? "room" : "personal") });
+    }
+    function onRowDragEnd() {
+      if (!internalDrag) return;
+      internalDrag = null;
+      setDropState({ active: false });
+    }
+    function onDropZoneDragOver(e) {
+      if (!internalDrag) return;
+      e.preventDefault();
+      const side = resolveDropMode(e.clientX, e.clientY);
+      if (side !== dropState.side) {
+        dropState.side = side;
+        renderDropZone();
+      }
+    }
+    async function onDropZoneDrop(e) {
+      if (!internalDrag) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dragged = internalDrag;
+      const mode = resolveDropMode(e.clientX, e.clientY);
+      const targetScope = dropState.scope;
+      internalDrag = null;
+      setDropState({ active: false });
+
+      if (dragged.scope === "room") {
+        if (mode === "play") await handleAction("pick-room", { dataset: { id: dragged.id } });
+        return;
+      }
+      if (targetScope === "room" && st.room.active) {
+        // 明确拖入房间目标时经分享确认流程，遵守隐私边界
+        await handleAction("drawer-share-item", { dataset: { id: dragged.id } });
+        return;
+      }
+      if (mode === "play") {
+        await requestQueueSelect(dragged.id);
+      }
+    }
+
+    root.addEventListener("dragstart", onRowDragStart);
+    root.addEventListener("dragend", onRowDragEnd);
+    elDropZone.addEventListener("dragover", onDropZoneDragOver);
+    elDropZone.addEventListener("drop", onDropZoneDrop);
 
     function onRootClick(e) {
       const target = e.target.closest("[data-act]");
@@ -2453,10 +2745,16 @@
     return {
       unmount: function () {
         destroyed = true;
+        cancelTransition();
         tools.destroy();
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);
+        clearTimeout(snapTimer);
         root.removeEventListener("click", onRootClick);
+        root.removeEventListener("dragstart", onRowDragStart);
+        root.removeEventListener("dragend", onRowDragEnd);
+        elDropZone.removeEventListener("dragover", onDropZoneDragOver);
+        elDropZone.removeEventListener("drop", onDropZoneDrop);
         document.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("pointerup", endSeekDrag);
         window.removeEventListener("mouseup", endSeekDrag);
@@ -2467,6 +2765,8 @@
       refresh: loadInitialState,
       closeDrawer: closeDrawer,
       setTheme: setTheme,
+      setDropState: setDropState,
+      resolveDropMode: resolveDropMode,
       openBrowse: function () { handleAction("go-home"); },
       openPlayer: function () { handleAction("go-player"); },
       openJoinWithInvite: function (inviteText) { openDrawer({ type: "join", invite: inviteText || "" }); },
