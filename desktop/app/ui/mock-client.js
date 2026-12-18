@@ -149,6 +149,9 @@
       return {
         active: sim.room.active,
         following: sim.room.following,
+        waiting: !!sim.room.waiting,
+        loading: !!sim.room.loading,
+        title: sim.room.room_item?.title || "",
         catchup: previewChase(),
         replay: sameAsRoom() && !sim.room.following,
         boost: sim.heldRate != null,
@@ -600,6 +603,7 @@
         target.enabled = Boolean(p.enabled);
         if (p.plugin_id === "sync" && !target.enabled) {
           sim.room.active = false;
+          sim.room.waiting = false;
           sim.room.following = false;
           sim.room.members = [];
           sim.room.playlist = [];
@@ -667,8 +671,9 @@
           sim.room.me = a.name || "我";
           sim.room.name = "朋友的放映室";
           sim.room.invite = a.invite || "";
-          sim.room.ready = true;
-          sim.room.following = true;
+          sim.room.ready = false;
+          sim.room.waiting = true;
+          sim.room.following = false;
           sim.room.missing_file = "";
           const shared = Object.assign({}, SAMPLE_ITEMS[0], { id: "rm_join_1", by: "阿屿" });
           sim.room.playlist = [shared];
@@ -680,8 +685,7 @@
             { name: sim.room.me, me: true, ready: true, private_viewing: false, lag: 0.05 },
           ];
           sim.room.chat = [{ from: "阿屿", time: "刚刚", text: "来啦！我这边准备好了。" }];
-          loadItemIntoPlayback(shared, 24);
-          pushPlayback();
+          shared.played = true;
           return makeRoomPayload();
         }
         if (act === "room.leave") {
@@ -691,6 +695,7 @@
           sim.room.transport = "";
           sim.room.invite = "";
           sim.room.active = false;
+          sim.room.waiting = false;
           sim.room.following = false;
           sim.room.members = [];
           sim.room.playlist = [];
@@ -723,12 +728,12 @@
           };
           const shared = Object.assign({}, src, { id: "rm_" + (++seq), by: sim.room.me });
           sim.room.playlist.push(shared);
-          if (a.play_now || !sim.room.room_item) {
+          if (a.play_now) {
             sim.room.current_id = shared.id;
             sim.room.room_item = shared;
-            sim.room.room_pos = a.play_now ? sim.playback.pos : 0;
-          }
-          if (a.play_now) {
+            sim.room.room_pos = sim.playback.pos;
+            shared.played = true;
+            sim.room.waiting = false;
             sim.room.following = true;
             loadItemIntoPlayback(shared, sim.room.room_pos);
             pushPlayback();
@@ -763,6 +768,7 @@
           if (!sim.room.room_item) {
             throw { code: "BAD_REQUEST", message: "房间目前还没有正在播放的影片，请先分享一部影片" };
           }
+          sim.room.waiting = false;
           sim.room.following = true;
           loadItemIntoPlayback(sim.room.room_item, sim.room.room_pos);
           pushPlayback();
@@ -772,6 +778,7 @@
         if (act === "room.select") {
           const found = sim.room.playlist.find(function (x) { return x.id === a.id; });
           if (!found) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
+          sim.room.waiting = false;
           sim.room.current_id = found.id;
           sim.room.room_item = found;
           sim.room.room_pos = 0;
