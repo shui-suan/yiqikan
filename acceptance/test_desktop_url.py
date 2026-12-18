@@ -215,11 +215,21 @@ async def main():
                     current = await app.js("last.height")
                     other = next(h for h in heights if h and h != current)
                     print("可选分辨率", heights)
-                    await click(app, '#quality-rows [data-height="%d"]' % other)
-                    await app.until("last.height===%d && !last.paused && !last.buffering" % other, 16)
-                    start = await app.js("last.pos")
-                    await app.until("last.pos>%f" % (start + .6), 12)
-                    print("通过  在线切换分辨率并继续播放", current, other)
+                    bounds = await fit(app)
+                    targets = [other]
+                    if "--cycles" in sys.argv:
+                        targets += [h for h in heights if h and h != other] + [h for h in heights if h] * 2
+                    for index, target in enumerate(targets):
+                        if index:
+                            await click(app, "#yqk-btn-quality")
+                            await app.until("!!document.querySelector('#quality-rows [data-height]')", 6)
+                        await click(app, '#quality-rows [data-height="%d"]' % target)
+                        await app.until("last.height===%d && !last.paused && !last.buffering" % target, 16)
+                        start = await app.js("last.pos")
+                        await app.until("last.pos>%f" % (start + .6), 12)
+                        assert await fit(app) == bounds, "换画质不应改变视频区的尺寸或位置"
+                        print("通过  在线切换分辨率并继续播放", current, target, bounds)
+                        current = target
                     await click(app, "#yqk-btn-sub")
                     await click(app, "#yqk-tools [data-action=plugin]")
                     await app.until("!!document.querySelector('#adjust-size')", 6)

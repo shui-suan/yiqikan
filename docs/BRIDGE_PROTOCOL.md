@@ -209,7 +209,8 @@
 | `control.volume` | 桌面 | `{ "value": 60 }` | 播放器音量 0–100，正值解除静音。 |
 | `control.mute` | 桌面 | `{ "muted": true }` | 只接收布尔值。 |
 | `control.brightness` | 桌面 | `{ "value": 0 }` | 画面亮度 −100 至 100，0 为原值。 |
-| `control.qualities` | 桌面 | `{}` | 返回 `entry` 和 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
+| `control.qualities` | 桌面 | `{}` | 返回 `entry`、`bilibili` 和按分辨率短边、帧率、码率降序排列的 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
+| `comments.list` | 桌面 | `{ "entry": 1 }` | 仅当前播放的 B 站或 AcFun 视频支持，在 `playback.updated.comments` 提供 `platform` 和 `entry`。用户点开时请求公开评论，返回 `items`（最多 12 条作者及正文）和原站 `url`。请求失败时可用 `unavailable` 判断，换片后旧回复作废。 |
 | `control.quality` | 桌面 | `{ "entry": 1, "id": 2 }` | 切换当前片源的视频轨。换片后原选择失效。 |
 | `control.sub_visibility` | 后续 | `{ "visible": true }` | 切换字幕/弹幕轨道可见性。 |
 

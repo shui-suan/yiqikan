@@ -28,13 +28,15 @@ offset = s − (c + rtt/2)，取最近 12 次里往返时间最短的一次。
 
 ```
 C→S  {"t":"ctl","op":"pause"|"play"|"seek","pos":123.4}
+C→S  {"t":"ctl","op":"seek","item":3,"rev":7,"delta":5,"duration":180,"pos":128.4}
 S→C  {"t":"state","rev":7,"paused":false,"pos":123.4,"at":<服务器时钟>,"by":"A","cause":"pause|play|seek|load|snapshot","ref":null}
 S→C  {"t":"sync", ...同上..., "ref":"最慢的人","lags":{"A":0.0,"B":0.3}}       每秒一次
 ```
 
 - 播放中的期望位置 = pos + (现在的服务器时间 − at)。
-- 每个 `ctl` 让 `rev` 加一。客户端发出 `ctl` 后，在收到更新的 `rev` 之前忽略旧的 `sync`。
-- 播放中，房间位置跟随"已同步、在看当前视频、没暂停、没设 noslow"的成员里最慢的那个（和 Syncplay 一样）。
+- 每个生效的 `ctl` 让 `rev` 加一。客户端发出 `ctl` 后，在收到更新的 `rev` 之前忽略旧的 `sync`。
+- Test13 的 `ctl` 可附上 `item` 和 `rev`。服务器丢弃来自旧影片的操作。播放或暂停时若版本已变化，服务器保留最新房间位置。相对跳转在服务器按到达顺序累加 `delta` 秒，按可选的 `duration` 截断。绝对跳转与旧服务器仍使用 `pos`。
+- 播放中，房间位置跟随已同步、在看当前视频、没有暂停或缓冲、没设 noslow 的成员里最慢的那个。
   比它快的成员按阈值放慢 / 回退，慢太多的快进。
 
 ## 成员报告（客户端每秒一次）
@@ -69,13 +71,15 @@ C→S  {"t":"pl_next","from":3,"loop":false}      只有 from 等于当前项时
 C→S  {"t":"pl_prev","from":3,"loop":false}
 C→S  {"t":"pl_clear"}
 C→S  {"t":"pl_title","id":3,"title":"..."}      只在条目还没有标题时生效
-S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"add|select|remove|move|next|prev|clear|title"}
+S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"add|select|remove|move|next|prev|clear|title|played"}
 ```
 
 换当前项时，服务器把状态重置为"暂停在 0 秒"、所有人设为未准备，**先**发 `playlist` **再**发 `state`（cause=load）。
 
 ## 桌面窗口增量（兼容 v1）
 
+- Test13 加入房间后可以在面板等候。房间已有当前影片时，`room_updated.waiting` 表示尚未选择跟播。选择「加入同看」调用 `room.back`，之后按原流程验证来源。已跟播的成员继续同步。房间切换或加载影片时，`loading` 供窗口判断是否需要保持播放尺寸。
+- 明确拖到房间片单时，桌面端调用 `room.add`（网址）或 `room.add_files`（本地文件，最多 20 个）。`pl_add` 使用 `queue_only:true` 和 `select:false`，空片单也不自动开播。本地路径只交给本机插件。房间首次播放条目时更新 `played:true`，只表示这间房放过该条目，个人看完与否仍以本机观看历史为准。
 - Test06 房间条目的网址由各端单独加载。一般直链的参数值、排序、重复字段及已有百分号编码原样保留。支持的 B站和 YouTube 视频页继续归一化。
 - 个人回看同一影片时，桌面端可用同步插件的 `room.catchup` 提交当前房间条目 `id`。用 `room.cancel_catchup` 恢复原倍速并继续自己看，或用 `room.back` 直接同步。本机 `room_updated.catchup` 包含 `active`、`suspended`、`gap`（落后秒数）、`rate`、`eta`（预计追上所需秒数）、`paused`（房间暂停）和 `limited`（可能来不及在片尾前追上），不可用时为 `null`。
 - 追赶只在本机执行，沿用自己看的房间上报规则。以房间时钟为准，接近目标时每 100 毫秒采样，误差不超过 0.3 秒后恢复 1× 并回房。换片、断线、房间时钟超过 5 秒未更新或个人进度领先超过容差时退出追赶。服务端无需升级。
