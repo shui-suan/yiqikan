@@ -90,7 +90,7 @@ async def launch(app):
 
 
 async def open_url(app, url, trusted=False):
-    if not await app.js("!!document.querySelector('#yqk-landing [data-act=drawer-url]')?.offsetWidth"):
+    if not await app.js("!!document.querySelector('#yqk-quick [data-act=drawer-url]')?.offsetWidth"):
         await action(app, "drawer-open")
     await action(app, "drawer-url")
     await app.js("""{result=[];const e=document.querySelector('#yqk-url-input');

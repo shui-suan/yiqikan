@@ -59,6 +59,36 @@ for (const [preset, marker] of [
   });
 }
 
+check("窄窗内可以直接打开、存片单、粘贴、进房和切换主题", async (p, act, choose) => {
+  await choose("empty");
+  await p.waitForSelector(".compact .panel-pick");
+  const box = await p.locator("#yqk-shell").boundingBox();
+  assert.equal(box.width, 360);
+  assert.equal(box.height, 416);
+  const panelActions = ["pick-file-play", "drawer-url", "pick-file-queue", "cycle-theme", "drawer-plugins"];
+  for (const key of panelActions) {
+    const el = p.locator("#yqk-quick [data-act=" + key + "]");
+    assert(await el.evaluate(b => {
+      const r = b.getBoundingClientRect();
+      return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), key);
+  }
+  for (const [key, focus] of [["drawer-url", "yqk-url-input"], ["drawer-join", "yqk-join-invite"]]) {
+    await act(key);
+    assert.equal(await p.evaluate(() => document.activeElement.id), focus);
+    assert.equal((await p.locator("#yqk-shell").boundingBox()).width, 360);
+    await p.keyboard.press("Escape");
+    await p.waitForSelector(".panel-pick");
+  }
+  await choose("lobby");
+  await p.waitForSelector(".compact #yqk-chat-input");
+  assert.equal((await p.locator("#yqk-shell").boundingBox()).width, 360);
+  for (const key of ["room-ready", "drawer-invite", "list-room", "list-personal"]) {
+    assert(await p.locator("[data-act=" + key + "]:visible").count() === 1, key);
+  }
+  assert.equal(await p.locator("#video-slot").isVisible(), false);
+});
+
 check("续播只展示未完播项，最后一条和已完播项都可清理", async (p, act, choose) => {
   await choose("home-resume");
   await p.waitForSelector("#yqk-resume");

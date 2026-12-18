@@ -102,8 +102,8 @@ async def run(app, scale):
     print("通过  点击暂停，进度条跳到 24 秒", await app.js("observed.at(-1).pos"))
 
     await act("toggle-fold")
-    narrow = await fit(app)
-    assert narrow[2] < initial[2]
+    expanded = await fit(app)
+    assert expanded[2] > initial[2]
     await act("toggle-fold")
     assert await fit(app) == initial
     await act("ctrl-fullscreen")
@@ -113,7 +113,6 @@ async def run(app, scale):
     assert await fit(app) == initial
     print("通过  收放侧栏、进出全屏、还原画面")
 
-    await act("toggle-fold")
     await act("drawer-open")
     await act("drawer-url")
     await app.js("""document.querySelector('#yqk-drawer input').value = 'https://test.example.invalid/movie';
@@ -129,9 +128,9 @@ async def run(app, scale):
     print("通过  静默入队、陌生网站提示、取消后原片仍暂停在 24 秒")
 
     await act("go-home")
-    await app.until("!!document.querySelector('.has-mini-video')")
+    await app.until("!!document.querySelector('.has-mini-video') && !document.querySelector('.yqk-flip-ghost') && innerWidth===360")
     mini = await fit(app)
-    assert mini[2] - mini[0] == 224 and mini[3] - mini[1] == 126
+    assert mini[2] - mini[0] == 176 and mini[3] - mini[1] == 99, mini
     assert await app.js("observed.at(-1).paused && Math.abs(observed.at(-1).pos - 24)<0.25")
     await act("go-player")
     await app.until("!document.querySelector('.has-mini-video')")

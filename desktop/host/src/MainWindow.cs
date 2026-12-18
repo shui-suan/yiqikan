@@ -229,6 +229,11 @@ namespace Yiqikan
         bool playerRunning, closing, closed;
 
         bool fullscreen, pip, wide, normalWide;
+        bool compact, panelPinned;
+        int panelHeight = 416;
+        bool? pendingCompact;
+        Size playerSize96 = new Size(1280, 800);
+        Rectangle panelBefore, playerAfter;
         Rectangle pipBefore;
         FormWindowState pipBeforeState;
         bool returnToFullscreen;
@@ -279,7 +284,14 @@ namespace Yiqikan
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
             Location = area.Location;                                          // 先到那块屏幕上，缩放比例才对
             int w = Math.Min((int)(1280 * Scale96), area.Width), h = Math.Min((int)(800 * Scale96), area.Height);
-            Bounds = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+            if (File.Exists(Path.Combine(settings.Ui, "client.js")) && settings.Open.Count == 0)
+            {
+                compact = true;
+                PanelFrame(true);
+                int gap = (int)(24 * Scale96);
+                Bounds = Anchored(area, area.Right - gap, area.Top + gap, PanelSize96);
+            }
+            else Bounds = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
             try { await StartWeb(); }
             catch (Exception x)
             {
@@ -361,7 +373,7 @@ namespace Yiqikan
 
         Dictionary<string, object> State()
         {
-            return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "maximized", WindowState == FormWindowState.Maximized,
+            return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready);
         }
@@ -438,6 +450,25 @@ namespace Yiqikan
             switch (type)
             {
                 case "window.state": return State();
+                case "window.compact":
+                    int height = (int)Math.Max(360, Math.Min(700, Json.Num(p, "height", 700)));
+                    bool resizePanel = compact && panelHeight != height;
+                    panelHeight = height;
+                    SetCompact(Json.Bool(p, "on"), resizePanel);
+                    return State();
+                case "window.panel_pin":
+                    if (compact) TopMost = panelPinned = !panelPinned;
+                    return Json.Obj("pinned", panelPinned);
+                case "window.panel_move":
+                    if (compact && (Native.GetAsyncKeyState(1) & 0x8000) != 0)
+                    {
+                        var pt = Cursor.Position;
+                        Native.ReleaseCapture();
+                        Native.PostMessage(Handle, 0x00A1, (IntPtr)2, (IntPtr)((pt.Y << 16) | (pt.X & 65535)));
+                    }
+                    return null;
+                case "window.minimize": WindowState = FormWindowState.Minimized; return null;
+                case "window.close": BeginInvoke(new Action(Close)); return null;
                 case "window.networks": return NetworkChoices();
                 case "window.video": await PlaceVideo(p); return null;
                 case "window.snapshot": return await Snapshot(p);
@@ -724,6 +755,7 @@ namespace Yiqikan
         // ============================================================== 按键和全屏
         void OnPlayerKey(string what)
         {
+            if (compact && (what == "fullscreen" || what == "wide" || what == "pip")) return;
             if (what == "fullscreen")
             {
                 if (pip) SetPip(false);
@@ -762,7 +794,64 @@ namespace Yiqikan
             Send("window.gesture", p);
         }
 
-        // Keep the existing mpv surface, room and playback state in a resizable tool window.
+        // 面板与放映共用一个 HWND 和同一播放器。尺寸用逻辑像素，位置用工作区物理坐标。
+        Size PanelSize96 { get { return new Size(360, panelHeight); } }
+
+        Rectangle Anchored(Rectangle area, int right, int top, Size size96)
+        {
+            int w = Math.Min(area.Width, (int)Math.Round(size96.Width * Scale96));
+            int h = Math.Min(area.Height, (int)Math.Round(size96.Height * Scale96));
+            return new Rectangle(Math.Max(area.Left, Math.Min(area.Right, right) - w),
+                                 Math.Max(area.Top, Math.Min(area.Bottom - h, top)), w, h);
+        }
+
+        void PanelFrame(bool on)
+        {
+            FormBorderStyle = on ? FormBorderStyle.None : FormBorderStyle.Sizable;
+            TopMost = on && panelPinned;
+            int corners = on ? 2 : 0; // DWMWCP_ROUND，旧系统忽略
+            Native.DwmSetWindowAttribute(Handle, 33, ref corners, sizeof(int));
+        }
+
+        void SetCompact(bool on, bool resizePanel = false)
+        {
+            pendingCompact = null;
+            if (closing || (compact == on && !resizePanel)) return;
+            if (WindowState == FormWindowState.Minimized)
+            {
+                pendingCompact = on; // 后台开播不能把用户的最小化窗口抢回来
+                return;
+            }
+            if (pip) SetPip(false);
+            if (fullscreen) SetFullscreen(false);
+            var size = PanelSize96;
+            if (on && compact)
+            {
+                Bounds = Anchored(Screen.FromHandle(Handle).WorkingArea, Right, Top, size);
+                return;
+            }
+            changingMode = true;
+            WindowState = FormWindowState.Normal;
+            wide = normalWide = false;
+            var old = Bounds;
+            var area = Screen.FromHandle(Handle).WorkingArea;
+            if (on)
+            {
+                playerSize96 = new Size((int)Math.Round(old.Width / Scale96), (int)Math.Round(old.Height / Scale96));
+                // 靠左或靠下展开时可能被工作区推开，收回时仍回到原面板位置。
+                if (old.Location == playerAfter.Location && old.Right == playerAfter.Right && !panelBefore.IsEmpty)
+                    old = panelBefore;
+            }
+            else panelBefore = old;
+            compact = on;
+            PanelFrame(on);
+            Bounds = Anchored(area, old.Right, old.Top, on ? size : playerSize96);
+            if (!on) playerAfter = Bounds;
+            changingMode = false;
+            TrackPointer();
+            SendState();
+        }
+
         void SetPip(bool on)
         {
             if (pip == on) return;
@@ -863,6 +952,8 @@ namespace Yiqikan
                     wide = normalWide;
             }
             shown = WindowState;
+            if (pendingCompact.HasValue && shown != FormWindowState.Minimized && !closing)
+                BeginInvoke(new Action(delegate { if (pendingCompact.HasValue) SetCompact(pendingCompact.Value, compact); }));
             if (!closing && IsHandleCreated && pointer != null) { TrackPointer(); SendState(); }
         }
 
@@ -878,8 +969,8 @@ namespace Yiqikan
             {
                 base.WndProc(ref m);
                 var i = (Native.MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(Native.MINMAXINFO));
-                i.MinTrack.X = (int)((pip ? 300 : 720) * Scale96);
-                i.MinTrack.Y = (int)((pip ? 192 : 480) * Scale96);
+                i.MinTrack.X = (int)((pip || compact ? 300 : 720) * Scale96);
+                i.MinTrack.Y = (int)((pip ? 192 : compact ? 360 : 480) * Scale96);
                 Marshal.StructureToPtr(i, m.LParam, false);
                 return;
             }

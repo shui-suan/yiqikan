@@ -1,5 +1,5 @@
 /* ============================================================================
- * 一起看（Yiqikan）桌面主界面（ui.js · Test10 第一阶段重构）
+ * 一起看（Yiqikan）桌面主界面（ui.js · Test11 桌面面板）
  * ----------------------------------------------------------------------------
  * 导出：window.YqkUI.mount(root, client) ->
  *       { unmount, refresh, closeDrawer, getState, setTheme, openBrowse, openPlayer }
@@ -7,8 +7,8 @@
  * 核心原则（详见 desktop/app/ui/README.md）：
  * 1. 浏览界面、播放状态、房间状态相互独立：切视图绝不暂停或改写房间进度；
  * 2. 未加载影片时不呈现黑屏与灰掉的播控栏，左主区自动作为单人首页或房间大厅；
- * 3. 单一固定入口：顶栏右为唯一房间入口、片单头为唯一添加入口、横幅为唯一回房入口；
- * 4. 右侧社交栏进房后原地锚定，切换大厅/放映时聊天草稿与焦点不丢失；
+ * 3. 房间入口在顶栏，窄窗下方可打开文件、粘贴或加入片单；
+ * 4. 聊天区复用同一节点，切换大厅和放映时保留聊天草稿与焦点；
  * 5. 零模拟数据、零硬编码本机路径；保留全部稳定 DOM ID 供 client.js / controls.js 挂接。
  * ========================================================================== */
 (function (global) {
@@ -207,6 +207,7 @@
     let unsubEvents = null;
     let historyRevision = 0;
     let readyTimeout = null;
+    let endTimer, panelPinned = false;
     let readyTimedOut = false;
     let flipGhost = null;
     let flipTimer = null;
@@ -220,7 +221,7 @@
 
     // -------------------------------------------------------- 一次性稳定骨架
     // 单一空间结构：#yqk-landing、#video-slot、#yqk-deck 同在左主舞台 #yqk-stage 内，
-    // #yqk-side 固定在右侧，彻底避免切页时销毁聊天框或重建 #video-slot。
+    // #yqk-side 在窄窗下方和放映右侧切换，两种布局共用同一聊天框和 #video-slot。
     root.innerHTML =
       '<div class="yqk-shell folded" id="yqk-shell">' +
         '<header class="yqk-header" id="yqk-header"></header>' +
@@ -239,7 +240,9 @@
             '<div class="yqk-side-body" id="yqk-side-body"></div>' +
           '</aside>' +
         '</main>' +
+        '<footer id="yqk-quick" hidden></footer>' +
       '</div>';
+    const quick = root.querySelector("#yqk-quick");
 
     const elShell = root.querySelector("#yqk-shell");
     const elHeader = root.querySelector("#yqk-header");
@@ -364,6 +367,7 @@
 
     async function transitionView(nextView) {
       if (st.view === nextView) return;
+      clearTimeout(endTimer);
       const canFlip = Boolean(
         st.playback.loaded &&
         st.playback.ready && st.playback.has_video !== false &&
@@ -409,8 +413,14 @@
       flipGhost = ghost;
 
       // 先将画面一次摆到终点并遮盖。只移动网页里的静帧，不逐帧调整原生窗口。
-      applyLayout();
       if (client.setVideoCover) client.setVideoCover(true);
+      applyLayout();
+      if (windowResize) {
+        await windowResize;
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (destroyed || seq !== flipSeq) return;
+        if (client.setVideoCover) client.setVideoCover(true);
+      }
       const toRect = elVideoSlot.getBoundingClientRect();
       if (toRect.width < 16 || toRect.height < 16) {
         cancelTransition();
@@ -544,7 +554,7 @@
     }
 
     function showPlayerStage() {
-      return st.view === "player" && hasStageMedia();
+      return st.view === "player" && (st.playback.loaded || st.playback.replacing);
     }
 
     function showMiniVideo() {
@@ -554,9 +564,10 @@
     function applyTheme() {
       const docEl = document.documentElement;
       docEl.dataset.theme = st.theme;
-      const shouldDim = showPlayerStage() && Boolean(st.playback.loaded || st.loadingLabel);
+      const shouldDim = showPlayerStage();
       docEl.classList.toggle("yqk-dim", shouldDim);
       elShell.classList.toggle("is-playing", shouldDim);
+      elShell.classList.toggle("compact", !shouldDim);
     }
 
     function setTheme(mode) {
@@ -597,35 +608,46 @@
       return Boolean(st.room.active && !st.room.following);
     }
 
-    function syncSideVisibility() {
-      // 有抽屉时强制展开右侧栏；在房间中默认保持展开（除非用户手动折叠）；
-      // 单人未播无抽屉时自动收起，把 100% 空间留给首页选片。
-      let shouldOpen = false;
+    let windowResize;
+    function syncWindow() {
+      if (!client.setWindowMode || !st.connected) return;
+      const compact = !showPlayerStage();
+      if (compact && st.playback.loading) return;
+      let height = 700;
       if (st.drawer) {
-        shouldOpen = true;
-      } else if (st.room.active) {
-        shouldOpen = !st.userFolded;
-      } else if (showPlayerStage()) {
-        shouldOpen = !st.folded;
-      } else {
-        shouldOpen = false;
+        height = ({ url: 360, leave: 360, trust: 416, join: 460, create: 565 })[st.drawer.type] || 620;
+      } else if (!st.room.active && !st.historyExpanded) {
+        height = Math.min(700, Math.max(416, 210 + st.queue.items.length * 52 +
+          (st.playback.loaded ? 164 : st.history.length ? 130 : 0)));
       }
+      windowResize = client.setWindowMode(compact, height, compact && !st.playback.loaded && !st.drawer);
+    }
+
+    function syncSideVisibility() {
+      const shouldOpen = st.drawer || (showPlayerStage() ? !st.userFolded : st.room.active);
       st.folded = !shouldOpen;
       elShell.classList.toggle("folded", st.folded);
+      elShell.classList.toggle("has-form", !!st.drawer);
+      elShell.classList.toggle("in-room", !!st.room.active);
       tools.updateSideButton();
     }
 
     function openDrawer(drawer) {
       st.drawer = drawer;
+      syncWindow();
       syncSideVisibility();
       renderDrawer(true);
       renderNav();
+      if (drawer.type === "url" || drawer.type === "join") {
+        elDrawer.querySelector(drawer.type === "url" ? "#yqk-url-input" : "#yqk-join-invite")?.focus();
+      }
       tools.update();
       notifyLayout();
     }
 
     function closeDrawer() {
       st.drawer = null;
+      syncWindow();
       drawerKey = "";
       renderDrawer(true);
       syncSideVisibility();
@@ -722,6 +744,16 @@
       );
       const nextLoaded = pb.loaded !== undefined ? Boolean(pb.loaded) : hasContent;
       const nextLoading = pb.loading !== undefined ? Boolean(pb.loading) : false;
+      const replacing = nextLoading && showPlayerStage();
+      // 只处理真正的片尾边沿。自动连播、拖回重看或手动放大最后一帧时不重复收起。
+      if (!pb.ended || !nextLoaded || nextLoading || pb.item_id !== prev.item_id) clearTimeout(endTimer);
+      if (pb.ended && !prev.ended && nextLoaded && !nextLoading && showPlayerStage()) {
+        endTimer = setTimeout(function () {
+          if (!destroyed && st.connected && st.playback.ended && showPlayerStage() && !st.drawer) {
+            handleAction("go-home");
+          }
+        }, 1200);
+      }
       const nextReady = pb.ready !== false;
       if (!nextLoaded || (pb.item_id !== undefined && pb.item_id !== prev.item_id)) {
         cancelTransition();
@@ -740,6 +772,8 @@
         vid: pb.vid !== undefined ? pb.vid : prev.vid,
         loaded: nextLoaded,
         loading: nextLoading,
+        replacing: replacing,
+        ended: !!pb.ended,
         ready: nextReady,
         has_video: pb.has_video !== false,
         title: pb.title !== undefined ? String(pb.title || "") : prev.title,
@@ -845,15 +879,16 @@
         renderAll();
       } else if (type === "playback.updated") {
         const wasLoaded = st.playback.loaded;
+        const wasLoading = st.playback.loading;
         applyPlayback(payload);
-        if (!wasLoaded && st.playback.loaded && st.view === "home" && !st.drawer) {
+        if (!wasLoaded && st.playback.loaded && st.view === "home" && (!st.drawer || st.room.following)) {
           // 外部/房间自动开始放映时自然切入播放视图
           st.view = "player";
           renderAll();
           return;
         }
-        if (wasLoaded !== st.playback.loaded) {
-          if (!st.playback.loaded && !st.loadingLabel) {
+        if (wasLoaded !== st.playback.loaded || wasLoading !== st.playback.loading) {
+          if (!st.playback.loaded && !st.loadingLabel && !st.playback.replacing) {
             st.view = "home";
           }
           renderAll();
@@ -1249,6 +1284,32 @@
           '<button type="button" class="yqk-btn plain sm" data-act="drawer-create"' + (!syncEnabled ? " disabled" : "") + '>创建房间</button>';
       }
 
+      quick.hidden = inPlayer;
+      if (!inPlayer) {
+        const top = '<div class="panel-grip" title="按住拖动窗口">' + logo(19) +
+          '<span>' + esc(inRoom ? st.room.name || "放映室" : "一起看") + '</span></div>' +
+          '<div class="panel-room">' + rightRoomHtml + '</div>' +
+          (client.panelCommand ? '<div class="panel-caption">' +
+            '<button type="button" class="yqk-btn icon sm" data-act="win-pin" title="' + (panelPinned ? '取消面板置顶' : '面板置顶') + '" aria-label="面板置顶" aria-pressed="' + panelPinned + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3l8 8-3 1-4 4-1 4-9-9 4-1 4-4zM9 15l-6 6"/></svg></button>' +
+            '<button type="button" class="yqk-btn icon sm" data-act="win-min" title="最小化" aria-label="最小化"><svg width="12" height="12"><path d="M1 6h10" stroke="currentColor"/></svg></button>' +
+            '<button type="button" class="yqk-btn icon sm" data-act="win-close" title="关闭" aria-label="关闭">' + icon("close", 14) + '</button></div>' : '');
+        if (headerContent !== top) {
+          headerContent = top;
+          elHeader.innerHTML = top;
+        }
+        if (quick.dataset.theme !== st.theme) {
+          quick.dataset.theme = st.theme;
+          quick.innerHTML =
+            '<button type="button" class="yqk-btn sm" data-act="pick-file-play" title="打开本地影片">' + icon("folder", 16) + '打开文件</button>' +
+            '<button type="button" class="yqk-btn sm" data-act="drawer-url" title="粘贴视频链接（Ctrl+V）">' + icon("link", 15) + '链接</button>' +
+            '<button type="button" class="yqk-btn sm" data-act="pick-file-queue" title="添加本地文件到我的片单">' + icon("plus", 14) + '存片单</button>' +
+            '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' + icon(themeIconName(), 16) + '</button>' +
+            '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' + icon("plug", 16) + '</button>';
+        }
+        return;
+      }
+      quick.replaceChildren();
+      delete quick.dataset.theme;
       const showSideToggle = inRoom || inPlayer;
       const rightHtml =
         '<div class="yqk-header-group">' +
@@ -1284,7 +1345,7 @@
       if (!items.length) {
         return (
           '<div class="yqk-list-empty">' +
-            '<span>' + (showRoom ? "房间片单还是空的，从「我的片单」分享一部或点右上添加" : "片单还是空的") + '</span>' +
+            '<span>' + (showRoom ? "房间片单还是空的，从「我的片单」分享一部或点下方添加" : "片单还是空的") + '</span>' +
           '</div>'
         );
       }
@@ -1346,6 +1407,7 @@
     }
 
     function renderLanding() {
+      syncWindow();
       const visible = !showPlayerStage();
       if (!showMiniVideo() && elVideoSlot.parentElement !== elStage) {
         elDeck.before(elVideoSlot, elDropZone);
@@ -1370,7 +1432,7 @@
         blocks.push(
           '<section class="yqk-mini-bar">' +
             '<div class="yqk-mini-meta">' +
-              '<span class="yqk-kicker">' + (inRoom && st.room.following ? "房间正在放映" : "正在播放") + '</span>' +
+              '<span class="yqk-kicker">' + (st.playback.ended ? "已播完" : inRoom && st.room.following ? "房间正在放映" : "正在播放") + '</span>' +
               '<div class="yqk-hero-title">' + esc(st.playback.title || "当前影片") + '</div>' +
               '<div class="yqk-hero-sub yqk-num">' +
                 (st.playback.dur ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur) : "正在播放") +
@@ -1445,13 +1507,11 @@
       if (!inRoom && !st.playback.loaded && !hasHistory && !st.queue.items.length) {
         blocks.push(
           '<section class="yqk-empty-hero">' +
-            logo(38) +
-            '<h1>拖入影片，或点下方开始看</h1>' +
-            '<p>支持本地文件与视频链接 · 也可直接按 Ctrl+V 粘贴网址或房间邀请</p>' +
-            '<div class="yqk-empty-actions">' +
-              '<button type="button" class="yqk-btn primary" data-act="pick-file-play">' + icon("folder", 15) + '打开本地影片</button>' +
-              '<button type="button" class="yqk-btn plain" data-act="drawer-url">' + icon("link", 15) + '粘贴链接</button>' +
-            '</div>' +
+            '<button class="panel-pick" type="button" data-act="pick-file-play" title="选择本地影片">' +
+              '<span class="panel-mark">' + icon("film", 28) + '</span>' +
+              '<h1>拖入影片</h1><span>直接播放，或留到稍后看</span>' +
+            '</button>' +
+            '<p><kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴视频网址或房间邀请</p>' +
           '</section>'
         );
       } else {
@@ -1475,18 +1535,16 @@
                 (scope === "personal" && st.queue.items.length > 1
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
                   : "") +
-                '<button type="button" class="yqk-btn sm ' + (!st.playback.loaded && !resumable ? "primary" : "plain") + '" data-act="drawer-open">' +
-                  icon("plus", 14) + '添加</button>' +
               '</div>' +
             '</div>' +
             buildUnifiedPlaylistHtml(items, scope, { compact: false }) +
-            '<div class="yqk-drop-hint">拖入本地文件可直接打开</div>' +
+            '<div class="yqk-drop-hint">拖入文件，或按 Ctrl+V 粘贴链接与邀请</div>' +
           '</section>'
         );
       }
 
       const miniBar = showMiniVideo() ? blocks.shift() : "";
-      const rest = blocks.join("");
+      const rest = (st.loadingLabel ? '<div class="panel-loading" role="status">正在打开 ' + esc(st.loadingLabel) + '</div>' : '') + blocks.join("");
       const html = '<div class="yqk-landing-wrap">' + (miniBar
         ? miniBar + '<div class="yqk-mini-list">' + rest + '</div>'
         : rest) + '</div>';
@@ -1608,7 +1666,7 @@
         if (elVideoSlot.firstChild) elVideoSlot.innerHTML = "";
         return;
       }
-      if (st.loadingLabel || (st.playback.loaded && st.playback.has_video && st.playback.ready === false && !readyTimedOut)) {
+      if (st.loadingLabel || st.playback.replacing || (st.playback.loaded && st.playback.has_video && st.playback.ready === false && !readyTimedOut)) {
         elVideoSlot.innerHTML =
           '<div class="yqk-slot-empty">' +
             icon("film", miniVisible ? 20 : 30) +
@@ -2103,6 +2161,11 @@
 
     function renderSideBody() {
       // 大厅态有房时固定展示成员与聊天；放映态按 sideTab 展示
+      if (!showPlayerStage() && !st.room.active) {
+        chatMounted = false;
+        elSideBody.replaceChildren();
+        return;
+      }
       const activeTab = (!showPlayerStage() && st.room.active) ? "room" : st.sideTab;
 
       // 保持聊天框稳定不销毁（跨大厅 ↔ 放映切换不断输入焦点与草稿）
@@ -2210,6 +2273,21 @@
       const id = target && target.dataset ? target.dataset.id : "";
 
       switch (act) {
+        case "win-pin": {
+          const result = await client.panelCommand("panel_pin");
+          if (result && !destroyed) {
+            panelPinned = !!result.pinned;
+            if (target) {
+              target.setAttribute("aria-pressed", String(panelPinned));
+              target.title = panelPinned ? "取消面板置顶" : "面板置顶";
+            }
+          }
+          return;
+        }
+        case "win-min":
+        case "win-close":
+          if (client.panelCommand) client.panelCommand(act === "win-min" ? "minimize" : "close");
+          return;
         case "dismiss-toast":
           st.toast = null;
           renderToast();
@@ -2232,11 +2310,7 @@
             closeDrawer();
             return;
           }
-          if (st.room.active) {
-            st.userFolded = !st.userFolded;
-          } else {
-            st.folded = !st.folded;
-          }
+          st.userFolded = !st.userFolded;
           syncSideVisibility();
           renderHeader();
           notifyLayout();
@@ -2707,6 +2781,14 @@
       handleAction(target.dataset.act, target);
     }
 
+    function movePanel(e) {
+      if (e.button === 0 && !showPlayerStage() && !e.target.closest("button") && client.panelCommand) {
+        e.preventDefault();
+        client.panelCommand("panel_move");
+      }
+    }
+    elHeader.addEventListener("mousedown", movePanel);
+
     function onKeyDown(e) {
       if (destroyed || e.defaultPrevented || e.isComposing) return;
       if (e.key === "Escape" && st.drawer) {
@@ -2751,10 +2833,12 @@
         cancelTransition();
         clearDragBackdrop();
         tools.destroy();
+        clearTimeout(endTimer);
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);
         clearTimeout(snapTimer);
         root.removeEventListener("click", onRootClick);
+        elHeader.removeEventListener("mousedown", movePanel);
         root.removeEventListener("dragstart", onRowDragStart);
         root.removeEventListener("dragend", onRowDragEnd);
         elDropZone.removeEventListener("dragover", onDropZoneDragOver);

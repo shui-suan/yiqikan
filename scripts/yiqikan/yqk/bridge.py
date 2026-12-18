@@ -686,6 +686,7 @@ class Bridge:
                 "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
                 "vid": num(self.m.get("vid")), "sub_visible": self.m.get("sub-visibility") is not False,
                 "buffering": bool(self.m.get("paused-for-cache")), "loading": self.loading is not None,
+                "ended": bool(path and self.m.get("eof-reached") and not self.loading),
                 "ready": bool(path) and self.frame_ready, "has_video": self.m.get("vid") is not False,
                 "item_id": self.item_id, "origin": self._last_origin, "ts": int(time.time())}
 

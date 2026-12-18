@@ -1,10 +1,10 @@
 /* ============================================================================
- * 一起看（Yiqikan）桌面主界面样式（ui.css · Test10 轻量化重构）
+ * 一起看（Yiqikan）桌面主界面样式（ui.css · Test11 桌面面板）
  * ----------------------------------------------------------------------------
  * 关键架构约束（兼容 Windows 单窗口嵌入 mpv 与 controls.css）：
  * 1. 单一空间骨架：#yqk-main 始终承载左主区(#yqk-stage) + 右侧栏(#yqk-side)。
  * 2. 未播放/选片/房间大厅时在 #yqk-stage 内显示 #yqk-landing，隐藏 #video-slot 与 #yqk-deck；
- *    开播时切换显示 #video-slot 与 #yqk-deck，右侧栏原地不动，输入草稿与焦点不断裂。
+ *    开播时切换显示 #video-slot 与 #yqk-deck，聊天区从面板下方移到画面右侧。
  * 3. 绝不覆写 controls.css 中 .cinema / .idle / .mini / .peek / .locked 行为。
  * ========================================================================== */
 
@@ -449,7 +449,7 @@ h1, h2, h3, p { margin: 0; }
   pointer-events: auto;
   transform: translateX(-50%) translateY(0) scale(1);
 }
-/* 播片回选片态：分裂拖放层精确贴合右上角 224×126 迷你小窗 */
+/* 选片时让分裂拖放层贴合迷你画面 */
 .yqk-stage.has-mini-video .yqk-drop-zone {
   inset: 0;
   width: 100%;
@@ -1242,6 +1242,107 @@ h1, h2, h3, p { margin: 0; }
     height: 0;
     border-top-width: 0;
   }
+}
+
+/* 桌面面板与放映共用片单、聊天和原生画面，窄窗模式由实际观看状态决定。 */
+.yqk-shell.compact {
+  --yqk-pad-side: 15px;
+  --yqk-fs-md: 13px;
+  --yqk-fs-sm: 12px;
+  --yqk-fs-xs: 11px;
+  background: linear-gradient(160deg, var(--panel-top), var(--panel-mid) 53%, var(--panel-base));
+}
+:root:not([data-theme=dark]) .yqk-shell.compact {
+  --panel-top: #eef0fc;
+  --panel-mid: #ececf5;
+  --panel-base: #fafafb;
+  --yqk-text: #1c202c;
+  --yqk-text-secondary: #454b5d;
+  --yqk-text-muted: #656b7c;
+  --yqk-accent: #343b52;
+  --yqk-accent-hover: #202842;
+  --yqk-accent-soft: #303e6410;
+  --yqk-accent-border: #303e6436;
+  --yqk-surface-card: #ffffff68;
+  --yqk-surface-card-hover: #ffffff90;
+  --yqk-surface-side: #f4f5fa;
+}
+:root[data-theme=dark] .yqk-shell.compact {
+  --panel-top: #252a39;
+  --panel-mid: #202532;
+  --panel-base: #181b22;
+  --yqk-accent: #bbcafa;
+  --yqk-accent-ink: #191f30;
+  --yqk-accent-hover: #d3ddff;
+  --yqk-accent-soft: #bbccff14;
+}
+.compact :is(.yqk-stage,.yqk-header,.yqk-landing,.yqk-side,.yqk-drawer) { background: transparent; }
+.compact .yqk-header { height: 48px; gap: 8px; padding: 4px 9px 0 15px; border: 0; cursor: move; }
+.panel-grip,.panel-room,.panel-caption,#yqk-quick { display: flex; align-items: center; }
+.panel-grip { gap: 7px; flex: 1; height: 100%; min-width: 0; font-size: 14px; font-weight: 600; }
+.panel-grip span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.panel-room { padding: 2px; border: 1px solid var(--yqk-line); border-radius: 9px; background: var(--yqk-surface-input); }
+.panel-room .yqk-peers { display: none; }
+.panel-room .yqk-btn.sm { background: transparent; border: none; padding: 0 8px; height: 24px; font-size: 12px; }
+.panel-room .yqk-btn:hover { background: var(--yqk-surface-pill-active); }
+.panel-caption .yqk-btn.icon.sm { width: 26px; height: 26px; }
+.panel-caption [aria-pressed=true] { background: var(--yqk-accent); color: var(--yqk-accent-ink); }
+.panel-caption [data-act=win-close]:hover { color: white; background: #c84448; }
+#yqk-quick { flex: none; margin: 0 12px; padding: 10px 0 12px; border-top: 1px solid var(--yqk-line); gap: 2px; }
+#yqk-quick .yqk-btn.sm { font-size: 12px; padding: 0 7px; height: 30px; gap: 4px; }
+#yqk-quick .yqk-btn:first-child { background: var(--yqk-surface-card); border-color: var(--yqk-line-strong); color: var(--yqk-text); }
+#yqk-quick .yqk-btn:first-child:hover { background: var(--yqk-surface-hover); }
+#yqk-quick [data-act=cycle-theme] { margin-left: auto; }
+.compact .yqk-main { flex-direction: column; position: relative; }
+.compact .yqk-landing { padding: 10px 15px 12px; }
+.compact .yqk-landing-wrap { gap: 14px; }
+.compact .yqk-landing-wrap:has(.yqk-empty-hero) { min-height: 100%; justify-content: center; }
+.compact .yqk-empty-hero { padding: 0; gap: 28px; }
+.panel-pick { background: transparent; border: 0; display: grid; justify-items: center; gap: 6px; cursor: pointer; font-size: 13px; color: var(--yqk-text-secondary); }
+.panel-pick h1 { font-size: 25px; font-weight: 600; letter-spacing: .03em; }
+.panel-mark { height: 54px; width: 54px; display: grid; place-items: center; border-radius: 18px; background: var(--yqk-surface-card); box-shadow: 0 4px 18px #32355b0d; transition: transform .18s; }
+.panel-pick:hover .panel-mark { transform: translateY(-3px); }
+.compact kbd { border: 1px solid var(--yqk-line-strong); border-radius: 4px; padding: 1px 4px; }
+.compact .yqk-resume-card { background: transparent; padding: 10px 0 18px; border-radius: 0; border-bottom: 1px solid var(--yqk-line); gap: 8px; }
+.compact .yqk-resume-info { gap: 8px; }
+.compact .yqk-resume-info .yqk-hero-title { font-size: 21px; font-weight: 600; }
+.compact .yqk-resume-actions button { font-size: 12px; padding-inline: 10px; }
+.compact .yqk-list-head { padding-bottom: 5px; gap: 6px; }
+.compact .yqk-scope-tab.on::after { display: none; }
+.compact .yqk-list-head-ops { gap: 0; }
+.compact .yqk-list-head-ops button { font-size: 12px; padding-inline: 6px; }
+.compact .yqk-row { padding: 4px 0; gap: 6px; }
+.compact .yqk-row-idx { font-size: 11px; width: 19px; }
+.compact .yqk-row-title { font-size: 13px; }
+.compact .yqk-row-actions { gap: 0; }
+.compact .yqk-drop-hint { padding: 14px 0; font-size: 11px; color: var(--yqk-text-muted); }
+.compact .yqk-list-empty { padding: 18px 10px; }
+.compact .yqk-mini-bar { min-height: 131px; gap: 10px; padding: 0; border-radius: 0; background: transparent; }
+.compact .yqk-mini-meta { gap: 4px; }
+.compact .yqk-mini-meta .yqk-hero-title { font-size: 15px; }
+.compact .yqk-mini-meta .yqk-hero-sub { font-size: 11px; }
+.compact .yqk-mini-slot-shell, .compact .yqk-mini-spacer { width: 176px; }
+.compact .yqk-mini-spacer { height: 99px; }
+.compact .yqk-mini-dock-ctrl { height: 26px; }
+.compact .yqk-stage-banner { height: auto; flex-wrap: wrap; gap: 5px; padding: 8px 12px; max-height: 40%; overflow: auto; }
+.compact .yqk-side { width: 100%; height: auto; flex: 1.1; border: 0; border-top: 1px solid var(--yqk-line); transition: none; }
+.compact.folded .yqk-side { display: none; }
+.compact.in-room .yqk-stage { flex: .9; }
+.compact.in-room .yqk-stage.has-mini-video { flex: 1.35; }
+.compact.in-room .yqk-drop-hint { display: none; }
+.compact.in-room .yqk-room-members { padding-block: 6px; gap: 4px; }
+.compact.in-room .yqk-member-list { max-height: 65px; }
+.compact.in-room .yqk-chat-head { padding-block: 5px; }
+.compact.in-room .yqk-chat-form { padding-block: 6px; }
+.compact.has-form .yqk-stage, .compact.has-form .yqk-side-body, .compact.has-form #yqk-quick { display: none; }
+.compact .yqk-drawer { flex: 1; min-height: 0; max-height: none; border: 0; }
+.panel-loading { color: var(--yqk-text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-height: 600px) {
+  .compact.in-room .yqk-member-list { max-height: 36px; }
+  .compact.in-room .yqk-main { overflow-y: auto; }
+  .compact.in-room:not(.has-form) .yqk-side { min-height: 210px; }
+  .compact.in-room .yqk-stage { min-height: 146px; }
+  .compact.in-room .yqk-stage.has-mini-video { min-height: 266px; }
 }
 
 /* 尊重系统减少动态效果偏好 */

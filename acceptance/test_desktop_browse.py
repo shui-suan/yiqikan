@@ -1,5 +1,7 @@
-"""Test10 首页及小窗，正式 WebView2 + mpv，测试数据和剪贴板事件均局限于临时窗口。"""
+"""Test11 首页及小窗，正式 WebView2 + mpv，测试数据和剪贴板事件均局限于临时窗口。"""
 import asyncio
+import ctypes
+import ctypes.wintypes as w
 import shutil
 import subprocess
 import sys
@@ -7,6 +9,12 @@ import tempfile
 from pathlib import Path
 
 from test_desktop_room import ROOT, rig, action, fit, playhead, released
+
+
+def bounds(app):
+    r = w.RECT()
+    assert rig.u.GetWindowRect(app.hwnd, ctypes.byref(r))
+    return r.right, r.top, r.right - r.left, r.bottom - r.top
 
 
 async def launch(app):
@@ -60,19 +68,34 @@ async def check(app, clip):
     app.args = []
     await launch(app)
     await app.until("!!q('#yqk-resume')", 6)
+    await app.until("innerWidth===360 && !!q('#yqk-quick [data-act=drawer-url]')?.offsetWidth")
+    idle = bounds(app)
+    dpi = rig.u.GetDpiForWindow(w.HWND(app.hwnd)) / 96
+    assert abs(idle[2] - 360 * dpi) <= 1 and idle[3] <= 700 * dpi + 1, idle
+    await action(app, "win-pin")
+    await app.until("q('[data-act=win-pin]').getAttribute('aria-pressed')==='true'")
+    assert rig.u.GetWindowLongW(w.HWND(app.hwnd), -20) & 8
+    await action(app, "win-pin")
+    await app.until("q('[data-act=win-pin]').getAttribute('aria-pressed')==='false'")
     assert await app.js("q('#video-slot').hidden && q('#yqk-deck').hidden && !document.body.innerText.includes('\\\\')")
     assert await app.js("!pasteInto(document.body,'YQK4-lan local test') && q('#yqk-join-invite').value==='YQK4-lan local test'")
     assert await app.js("pasteInto(q('#yqk-join-nick'),'https://local.invalid/') && !q('#yqk-url-input')")
     await action(app, "drawer-close")
     assert await app.js("!pasteInto(document.body,'https://local.invalid/demo') && q('#yqk-url-input').value.endsWith('/demo')")
+    assert bounds(app)[2] == idle[2]
     await action(app, "drawer-close")
     await action(app, "history-resume")
     await app.until("last.ready && !last.paused && last.pos>20 && last.pos<28", 6)
     await action(app, "ctrl-toggle")
     await app.until("last.paused")
+    await app.until("innerWidth>650 && !!q('#yqk-side').offsetWidth")
+    expanded = bounds(app)
+    assert expanded[2] > idle[2] and expanded[:2] == idle[:2], (idle, expanded)
+    print("通过  窄窗置顶、表单、开播左展、暂停保持，右上角与宽高", idle, expanded)
     print("通过  重启后显示续播，粘贴邀请和网址，输入框保留原生粘贴，从上次位置前约 2 秒继续")
     await action(app, "go-home")
     await app.until("!!q('.has-mini-video') && !q('.yqk-flip-ghost')")
+    assert bounds(app)[:3] == idle[:3], bounds(app)
     x, y, r, b = await fit(app)
     assert app.shot().colors(x+4, y+4, r-x-8, b-y-8) > 6
     before = await app.js("last.pos")
@@ -88,6 +111,7 @@ async def check(app, clip):
     assert abs(await app.js("last.pos") - before) < .2
     await action(app, "go-player")
     await app.until("!q('.has-mini-video') && !q('.yqk-flip-ghost')")
+    assert bounds(app) == expanded, bounds(app)
     await fit(app)
     print("通过  网址与本地文件入队不打断个人播放，收到有效转场截图", await app.js("snapshots"))
     await action(app, "go-home")
@@ -101,6 +125,28 @@ async def check(app, clip):
     await drag(app, {"items": [], "files": [str(other)]}, "play")
     await app.until("last.ready && last.pos>0 && !q('#yqk-deck').hidden", 6)
     print("通过  播放中清除历史后重启不回写，拖入本地文件直接播放")
+    await playhead(app, 88)
+    await app.until("last.ended && innerWidth===360 && !!q('.has-mini-video') && !q('.yqk-flip-ghost')", 8)
+    await action(app, "go-player")
+    await app.until("innerWidth>650 && !q('.yqk-flip-ghost')")
+    await asyncio.sleep(1.5)
+    assert bounds(app)[2] == expanded[2]
+    print("通过  片尾自动缩回，手动展开末帧不反复收起")
+    await action(app, "go-home")
+    await app.until("innerWidth===360 && !q('.yqk-flip-ghost')")
+    # 只移动测试窗口。面板放在左侧时，大窗须留在工作区内，收回后须回原位。
+    work = w.RECT()
+    assert rig.u.SystemParametersInfoW(0x0030, 0, ctypes.byref(work), 0)
+    assert rig.u.SetWindowPos(app.hwnd, None, work.left + 12, work.top + 12, 0, 0, 0x15)
+    corner = bounds(app)
+    await action(app, "go-player")
+    await app.until("innerWidth>650 && !q('.yqk-flip-ghost')")
+    right, top, width, height = bounds(app)
+    assert right - width == work.left and right <= work.right and top >= work.top and top + height <= work.bottom
+    await action(app, "go-home")
+    await app.until("innerWidth===360 && !q('.yqk-flip-ghost')")
+    assert bounds(app) == corner, (bounds(app), corner)
+    print("通过  贴左边展开未越界，收回到原位", corner)
 
 
 async def main():

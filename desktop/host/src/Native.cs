@@ -43,6 +43,8 @@ namespace Yiqikan
         [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
         public const uint PW_RENDERFULLCONTENT = 2;
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+        [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 
         // ------------------------------------------------------------ 作业对象

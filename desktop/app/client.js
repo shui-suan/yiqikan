@@ -156,8 +156,25 @@
     return res;
   }
 
+  let layoutKey = "", shrinkTimer;
   const client = {
     request,
+    panelCommand: name => send("window." + name).catch(e => toast(e.message, "error")),
+    setWindowMode(on, height, delay) {
+      const key = on ? "panel-" + height : "player";
+      clearTimeout(shrinkTimer);
+      if (layoutKey === key) return;
+      const resize = () => {
+        layoutKey = key;
+        return send("window.compact", { on, height }).catch(e => {
+          if (layoutKey === key) layoutKey = "";
+          toast(e.message, "error");
+        });
+      };
+      // 切片时 mpv 可能短暂报告空闲，避免窗口先收后放。
+      if (delay && (layoutKey === "player" || !layoutKey)) shrinkTimer = setTimeout(resize, 450);
+      else return resize();
+    },
     onEvent(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
