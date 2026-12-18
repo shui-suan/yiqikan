@@ -418,6 +418,28 @@ async def drag_onto_picture(app, tmp):
               (region(surface), await app.js(drags)))
         release()
         await asyncio.sleep(0.3)
+        src.kill()
+
+        # 像从浏览器里拖视频链接（B 站封面也是这样带着链接）：同样挖空，链接落到网页上
+        link = "https://www.bilibili.com/video/BV1xx411c7mD/"
+        src = subprocess.Popen([exe, link, str(wr.left), str(wr.top)])
+        for _ in range(100):
+            hs = next((h for h in windows() if pid_of(h) == src.pid and u.IsWindowVisible(h)), None)
+            if hs:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        await app.js("demo.events.length=0;__d.length=0;window.__links=[];"
+                     "addEventListener('drop',e=>__links.push(e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain')))")
+        await drag_in()
+        check("链接拖到画面上：画面同样挖空", region(surface) == 1 and await app.js(drags) == [True], (region(surface), await app.js(drags)))
+        release()
+        await asyncio.sleep(0.15)
+        check("松手后先留一会儿，等网页处理完拖放再恢复画面", region(surface) == 1, region(surface))
+        await asyncio.sleep(0.8)
+        got = await app.js("__links")
+        check("网页收到了链接，画面恢复", link in got and region(surface) == 0 and await app.js(drags) == [True, False],
+              (got, region(surface), await app.js(drags)))
     finally:
         release()
         src.kill()

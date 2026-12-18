@@ -146,8 +146,17 @@ namespace Yiqikan
         {
             base.OnDragEnter(e);
             if (DropBlocked) { e.Effect = DragDropEffects.None; return; }
-            e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            // 文件和网页链接（比如从 B 站拖封面）都交给网页处理；这里只决定挖空前那一下的光标样子
+            e.Effect = Carries(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
             if (DragIn != null) DragIn();
+        }
+
+        static bool Carries(IDataObject d)
+        {
+            foreach (string f in new[] { DataFormats.FileDrop, "UniformResourceLocatorW", "UniformResourceLocator",
+                                         DataFormats.UnicodeText, DataFormats.Text, DataFormats.Html })
+                if (d.GetDataPresent(f)) return true;
+            return false;
         }
 
         protected override void OnDragDrop(DragEventArgs e)
@@ -695,13 +704,20 @@ namespace Yiqikan
         void WatchDrag()
         {
             bool pressed = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
-            if (!pressed || !Bounds.Contains(Cursor.Position)) EndDrag();
+            if (!Bounds.Contains(Cursor.Position)) { EndDrag(); return; }
+            if (pressed) { releasedAt = DateTime.MinValue; return; }
+            // 松手后网页的 drop 还要绕一圈才到这里（收到 window.drop 会马上收尾）。先等一会儿再恢复画面，
+            // 免得拖放分区在松手那一瞬间先消失，页面按错了左右半边。
+            if (releasedAt == DateTime.MinValue) releasedAt = DateTime.UtcNow;
+            else if ((DateTime.UtcNow - releasedAt).TotalMilliseconds >= 400) EndDrag();
         }
+        DateTime releasedAt = DateTime.MinValue;
 
         void EndDrag()
         {
             if (!dragging) return;
             dragging = false;
+            releasedAt = DateTime.MinValue;
             dragWatch.Stop();
             ApplyRegion();
             Send("window.drag", Json.Obj("active", false));
