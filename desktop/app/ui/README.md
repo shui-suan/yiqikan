@@ -19,10 +19,10 @@
 - 播控稳定节点：`#yqk-deck-title`、`#yqk-deck-buf`、`#yqk-deck-right`、`#yqk-seek`、`#yqk-seek-room`、`#yqk-btn-toggle`、`#yqk-btn-back10`、`#yqk-btn-fwd10`、`#yqk-time-cur`、`#yqk-time-dur`、`#yqk-time-room`、`#yqk-btn-rate`、`#yqk-btn-sub`、`#yqk-btn-fs`。
 - **迷你小窗与截帧过渡（第二阶段）**：
   - 播片切回选片时，直接将**同一个 `#video-slot` 节点**通过 `.yqk-stage.has-mini-video` 定位到右上角 `224×126` 迷你位，小窗正下方紧贴 `.yqk-mini-dock-ctrl`（`-5 / ▶ / +5`，HWND-safe 不重叠）；
-  - 切换大画面 ↔ 小窗时优先委托 `client.beginVideoTransition({ fromRect, toView, applyLayout })`；若未提供则自动带 80ms 超时调用 `window.snapshot`，用 `.yqk-flip-ghost`（标记 `data-video-hole`）做 220ms 缩放动画，并派发 `yqk-transition-start` / `yqk-transition-end`，失败/超时自动降级，断线与卸载立即释放内存图。
+  - 切换大画面 ↔ 小窗时优先委托 `client.beginVideoTransition({ fromRect, toView, applyLayout })`；若未提供则自动按四步执行：80ms 超时调 `window.snapshot` 盖住起点 → `await client.coverVideo?.(true)` → 切换布局并用 `.yqk-flip-ghost`（标记 `data-video-hole`）做 220ms 缩放位移 → `await client.coverVideo?.(false)` 收到回执后再淡出撤图（并派发 `yqk-transition-start` / `yqk-transition-end`），超时/失败或开启「减少动态效果」自动降级，换片/断线/卸载立即释放内存图。
 - **动态分裂拖放区（第二阶段）**：
   - `client.js` 接管原生文件拖放时，调用 `ui.setDropState({ active, side, scope })` 显示/高亮分裂落点区（大屏/大厅为底部浮岛，小窗态精确贴合右上角小窗），调用 `ui.resolveDropMode(e.clientX, e.clientY)` 取得 `"play"` 或 `"queue"`；
-  - `ui.js` 同时监听 `window.drag` `{ active }` 事件并在 `active` 变化时自动派发 `yqk-layout`。
+  - `ui.js` 监听 `window.drag` `{ active }` 事件：`active: true` 时自动以 80ms 超时取 `window.snapshot` 垫在 `.yqk-drag-backdrop`（位于 `#yqk-drop-zone` 之下且不拦截拖放事件），`active: false` / 断线 / 换片立即释放，确保挖空期间画面不发黑。
 
 ### 2. 与后端和客户端对齐的接口（遵循 `docs/TEST10_HOST_API.md` & `docs/TEST10_CLIENT_API.md`）
 - **观看历史**：

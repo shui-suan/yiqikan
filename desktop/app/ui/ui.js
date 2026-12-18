@@ -210,6 +210,8 @@
     let flipGhost = null;
     let flipTimer = null;
     let flipSeq = 0;
+    let dragBackdrop = null;
+    let dragBackdropSeq = 0;
     let snapTimer = null;
     let dropState = { active: false, side: "", scope: "personal" };
     let dropRenderKey = "";
@@ -329,6 +331,49 @@
       }
     }
 
+    function clearDragBackdrop() {
+      dragBackdropSeq += 1;
+      if (dragBackdrop) {
+        dragBackdrop.innerHTML = "";
+        dragBackdrop.remove();
+        dragBackdrop = null;
+      }
+    }
+
+    async function showDragBackdrop() {
+      if (!st.playback.loaded || st.playback.has_video === false || elVideoSlot.hidden) return;
+      const rect = elVideoSlot.getBoundingClientRect();
+      if (rect.width < 16 || rect.height < 16) return;
+      const seq = ++dragBackdropSeq;
+      const snap = await requestSnapshotWithTimeout(80);
+      if (destroyed || seq !== dragBackdropSeq || !dropState.active || !snap || !snap.url) return;
+      clearDragBackdrop();
+      dragBackdropSeq = seq;
+      const box = document.createElement("div");
+      box.className = "yqk-drag-backdrop";
+      box.style.left = rect.left + "px";
+      box.style.top = rect.top + "px";
+      box.style.width = rect.width + "px";
+      box.style.height = rect.height + "px";
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = snap.url;
+      box.appendChild(img);
+      document.body.appendChild(box);
+      dragBackdrop = box;
+    }
+
+    function awaitWithTimeout(promise, ms) {
+      return new Promise(function (resolve) {
+        let done = false;
+        const t = setTimeout(function () { if (!done) { done = true; resolve(); } }, ms);
+        Promise.resolve(promise).then(
+          function () { if (!done) { done = true; clearTimeout(t); resolve(); } },
+          function () { if (!done) { done = true; clearTimeout(t); resolve(); } }
+        );
+      });
+    }
+
     function requestSnapshotWithTimeout(ms) {
       return new Promise(function (resolve) {
         let settled = false;
@@ -421,11 +466,16 @@
       flipGhost = ghost;
 
       elShell.dispatchEvent(new CustomEvent("yqk-transition-start", { bubbles: true, detail: { toView: nextView } }));
+      if (typeof client.coverVideo === "function") {
+        await awaitWithTimeout(client.coverVideo(true), 120);
+        if (destroyed || seq !== flipSeq) return;
+      }
       applyLayout();
 
       const toRect = elVideoSlot.getBoundingClientRect();
       if (toRect.width < 16 || toRect.height < 16) {
         cancelTransition();
+        if (typeof client.coverVideo === "function") client.coverVideo(false);
         elShell.dispatchEvent(new CustomEvent("yqk-transition-end", { bubbles: true, detail: { toView: nextView } }));
         return;
       }
@@ -438,8 +488,12 @@
         flipGhost.style.height = toRect.height + "px";
       });
 
-      flipTimer = setTimeout(function () {
+      flipTimer = setTimeout(async function () {
         if (destroyed || seq !== flipSeq) return;
+        if (typeof client.coverVideo === "function") {
+          await awaitWithTimeout(client.coverVideo(false), 400);
+          if (destroyed || seq !== flipSeq) return;
+        }
         elShell.dispatchEvent(new CustomEvent("yqk-transition-end", { bubbles: true, detail: { toView: nextView } }));
         if (flipGhost) {
           flipGhost.style.opacity = "0";
@@ -498,6 +552,7 @@
         side: n.side === "play" || n.side === "queue" ? n.side : "",
         scope: n.scope === "room" && st.room.active ? "room" : "personal",
       };
+      if (!dropState.active) clearDragBackdrop();
       renderDropZone();
       if (wasActive !== dropState.active) notifyLayout();
     }
@@ -887,11 +942,14 @@
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {
+        const active = Boolean(payload.active);
         setDropState({
-          active: Boolean(payload.active),
+          active: active,
           side: payload.side || "",
           scope: "personal",
         });
+        if (active) showDragBackdrop();
+        else clearDragBackdrop();
       } else if (type === "connection.state") {
         const wasDisconnected = !st.connected;
         st.connected = Boolean(payload.connected);
@@ -904,6 +962,7 @@
           loadInitialState();
         } else if (!st.connected) {
           cancelTransition();
+          clearDragBackdrop();
           setDropState({ active: false });
           st.loadingLabel = "";
           readyTimedOut = false;
@@ -953,6 +1012,7 @@
         return false;
       }
       cancelTransition();
+      clearDragBackdrop();
       st.view = "player";
       st.loadingLabel = o.title || cleanInput;
       st.lastLoadError = "";
@@ -1016,6 +1076,7 @@
       const o = opts || {};
       const item = st.queue.items.find(function (x) { return x.id === id; });
       cancelTransition();
+      clearDragBackdrop();
       st.view = "player";
       st.loadingLabel = item ? itemLabel(item) : "影片";
       st.lastLoadError = "";
@@ -1069,6 +1130,7 @@
       const entry = st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
       cancelTransition();
+      clearDragBackdrop();
       const prevView = st.view;
       st.loadingLabel = entry.title || "继续观看";
       st.lastLoadError = "";
@@ -2746,6 +2808,7 @@
       unmount: function () {
         destroyed = true;
         cancelTransition();
+        clearDragBackdrop();
         tools.destroy();
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);
