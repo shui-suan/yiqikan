@@ -51,6 +51,8 @@ u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
 u.SetWindowPos.argtypes = [w.HWND, w.HWND] + [ctypes.c_int] * 4 + [w.UINT]
 u.SetForegroundWindow.argtypes = [w.HWND]
+u.GetWindowRgn.argtypes = [w.HWND, w.HANDLE]
+g.CreateRectRgn.restype = w.HANDLE
 ENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 
 
@@ -180,6 +182,26 @@ def press(x, y):
 
 def release():
     mouse(4)
+
+
+def glide(x0, y0, x1, y1, steps=20):
+    """按住键慢慢移过去（拖放要一路收到移动才认目标）。"""
+    import time
+    sw, sh = u.GetSystemMetrics(0) - 1, u.GetSystemMetrics(1) - 1
+    for i in range(1, steps + 1):
+        m = INPUT(type=0)
+        m.u.m = MOUSEIN(int((x0 + (x1 - x0) * i / steps) * 65535 / sw), int((y0 + (y1 - y0) * i / steps) * 65535 / sh),
+                        0, 0x8001, 0, 0)                                   # MOVE | ABSOLUTE
+        send(m)
+        time.sleep(0.015)
+
+
+def region(h):
+    """窗口挖空的情况：0 没挖，1 整块挖空，2/3 挖了几块。"""
+    r = g.CreateRectRgn(0, 0, 0, 0)
+    kind = u.GetWindowRgn(h, r)
+    g.DeleteObject(r)
+    return kind
 
 
 def wheel(x, y, delta):

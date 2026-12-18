@@ -2,7 +2,7 @@
 """桌面窗口 + 真 mpv 的自动测试。窗口不抢前台，只拍自己的窗口。
 
     python tests/test_window.py            全部自动项目
-    python tests/test_window.py --input    只测真实鼠标键盘（等电脑空闲 20 秒才开始，大约占用 8 秒）
+    python tests/test_window.py --input    只测真实鼠标键盘和拖文件到画面上（等电脑空闲 20 秒才开始，大约占用 12 秒）
 """
 import asyncio
 import ctypes
@@ -13,7 +13,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rig import CHECK_VIDEO, App, click, client, idle_seconds, json, key, pid_of, press, release, u, w, wheel, windows  # noqa: E402
+from rig import (CHECK_VIDEO, HOST, App, click, client, glide, idle_seconds, json, key, mouse, pid_of,  # noqa: E402
+                 press, region, release, u, w, wheel, windows)
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 passed, failed = 0, []
@@ -208,6 +209,51 @@ async def crash(tmp):
     check("窗口程序被强行结束时，mpv 等 %d 个进程也一起结束" % len(kids), kids and not alive(kids), alive(kids))
 
 
+async def transition(tmp):
+    print("\n--- 大画面和小窗之间的过渡：截图、整块挖空、等画面画好")
+    app = await ready(App(tmp, "t"))
+    try:
+        await asyncio.sleep(0.5)
+        surface = u.GetParent(app.mpv_window())
+        snap = "(async(p)=>{const t=performance.now();const s=await demo.client.request('window.snapshot',p);" \
+               "return {ms:performance.now()-t,width:s.width,height:s.height,size:s.url.length,jpeg:s.url.startsWith('data:image/jpeg;base64,')}})"
+        shots = [await app.js(snap + "({})") for _ in range(3)]
+        s0 = shots[-1]
+        check("截图是内存里的 JPEG，最宽 960", s0["jpeg"] and s0["width"] == 960 and 400 < s0["height"] < 700, s0)
+        check("截图有内容（不是一片黑）", s0["size"] > 20000, s0["size"])
+        check("截图够快（页面 80 毫秒没拿到就改用淡入淡出）", min(x["ms"] for x in shots) < 80, [round(x["ms"]) for x in shots])
+        small = await app.js(snap + "({max_width:320})")
+        check("max_width 生效", small["width"] == 320, small)
+
+        slot = await app.js("(()=>{const r=document.getElementById('video-slot').getBoundingClientRect();"
+                            "return {x:r.x,y:r.y,width:r.width,height:r.height,dpr:devicePixelRatio,visible:true}})()")
+        corner = dict(slot, x=slot["x"] + slot["width"] - 332, y=slot["y"] + 12, width=320, height=180)
+        place = "(async(p)=>{const t=performance.now();await demo.client.request('window.video',p);return performance.now()-t})(%s)"
+        await app.js(place % json.dumps(dict(corner, cover=True)))
+        check("cover:true 整块挖空，mpv 照常在终点", region(surface) == 1)
+        held = await app.js(snap + "({})")
+        check("挖空期间截图给的是挖空前的大画面", held["width"] == 960 and held["size"] > 20000, held)
+        ms = await app.js(place % json.dumps(dict(corner, cover=False)))
+        mx, my, mw, mh = client(app.mpv_window())
+        k = slot["dpr"]
+        check("cover:false 露出画面，大小是小窗", region(surface) == 0 and abs(mw - round(320 * k)) <= 1, (region(surface), mw, mh))
+        check("露出画面的请求在 300 毫秒内返回", ms < 300, ms)
+        sh = app.shot()
+        ox, oy, *_ = client(app.hwnd)
+        sx, sy, sw, shh = client(surface)
+        check("小窗里有画面", sh.colors(sx - ox + 2, sy - oy + 2, sw - 4, shh - 4, 4) > 6)
+        ms = await app.js(place % json.dumps(dict(slot, cover=False)))
+        mx, my, mw, mh = client(app.mpv_window())
+        check("换回大画面也等画好才返回", abs(mw - round(slot["width"] * k)) <= 1 and ms < 300, (mw, ms))
+        await app.js(place % json.dumps(slot))
+        await app.js("document.getElementById('home').click()")
+        await asyncio.sleep(0.3)
+        code = await app.js("demo.client.request('window.snapshot',{}).then(()=>'ok',e=>e.code)")
+        check("没有画面时截图返回 NO_VIDEO", code == "NO_VIDEO", code)
+    finally:
+        await app.close()
+
+
 async def scales(tmp):
     print("\n--- 界面缩放（用浏览器的强制缩放模拟，没有改系统设置）")
     for scale in (1.25, 1.5, 1.75, 2):
@@ -304,11 +350,77 @@ async def real_input(tmp):
         await asyncio.sleep(0.6)
         kinds = [g["kind"] for g in await app.js(gestures)]
         check("按住画面报长按、松开报结束，不再算单击", kinds == ["hold_start", "hold_end"], kinds)
+        await drag_onto_picture(app, tmp)
         return True
     finally:
         if cursor.x or cursor.y:
             u.SetCursorPos(cursor.x, cursor.y)
         await app.close()
+
+
+async def drag_onto_picture(app, tmp):
+    """从别的窗口拖文件到画面上：窗口程序挖空画面，拖放交给网页，松手或拖出窗口后恢复。"""
+    exe = os.path.join(tmp, "dragsource.exe")
+    sys.path.insert(0, HOST)
+    from build import CSC
+    r = subprocess.run([CSC, "/nologo", "/target:winexe", "/out:" + exe, "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "dragsource.cs")], capture_output=True)
+    if r.returncode:
+        check("编译测试用拖放源", False, r.stdout.decode("utf-8", "replace")[-400:])
+        return
+    media = os.path.join(tmp, "拖进来的.mkv")
+    shutil.copyfile(CHECK_VIDEO, media)
+    wr = w.RECT()
+    u.GetWindowRect(app.hwnd, ctypes.byref(wr))
+    src = subprocess.Popen([exe, media, str(wr.right + 60), str(wr.top + 80)])
+    try:
+        hs = None
+        for _ in range(100):
+            hs = next((h for h in windows() if pid_of(h) == src.pid and u.IsWindowVisible(h)), None)
+            if hs:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)
+        u.GetWindowRect(hs, ctypes.byref(wr))
+        source = ((wr.left + wr.right) // 2, (wr.top + wr.bottom) // 2)
+        surface = u.GetParent(app.mpv_window())
+        sx, sy, sw, sh = client(surface)
+        pic = (sx + sw // 2, sy + sh // 2)
+        await app.js("demo.events.length=0;window.__d=[];['dragenter','dragleave','drop'].forEach(t=>addEventListener(t,()=>__d.push(t)))")
+        drags = "demo.events.filter(e=>e[0]==='window.drag').map(e=>e[1].active)"
+
+        async def drag_in():
+            u.SetCursorPos(*source)
+            await asyncio.sleep(0.1)
+            mouse(2)
+            await asyncio.sleep(0.3)
+            glide(*source, *pic)
+            await asyncio.sleep(0.2)
+            glide(*pic, pic[0] + 30, pic[1] + 20, 6)
+            await asyncio.sleep(0.3)
+
+        await drag_in()
+        check("文件拖到画面上：画面整块挖空，页面收到 window.drag 和网页拖放事件",
+              region(surface) == 1 and await app.js(drags) == [True] and "dragenter" in await app.js("__d"),
+              (region(surface), await app.js(drags), await app.js("__d")))
+        release()
+        await asyncio.sleep(1.0)
+        check("松手：走网页的 window.drop，画面恢复", region(surface) == 0 and await app.js(drags) == [True, False]
+              and "drop" in await app.js("__d"), (region(surface), await app.js(drags), await app.js("__d")))
+        await app.until("demo.play.title === '拖进来的.mkv'", 10)
+        check("拖进来的文件开始播放", True)
+
+        await app.js("demo.events.length=0;__d.length=0")
+        await drag_in()
+        glide(pic[0] + 30, pic[1] + 20, *source)
+        await asyncio.sleep(0.4)
+        check("还按着就拖出窗口：画面马上恢复", region(surface) == 0 and await app.js(drags) == [True, False],
+              (region(surface), await app.js(drags)))
+        release()
+        await asyncio.sleep(0.3)
+    finally:
+        release()
+        src.kill()
 
 
 async def main():
@@ -318,6 +430,7 @@ async def main():
             await real_input(tmp)
         else:
             await layout(tmp)
+            await transition(tmp)
             await crash(tmp)
             await scales(tmp)
     finally:
