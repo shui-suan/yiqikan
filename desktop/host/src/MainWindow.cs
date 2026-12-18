@@ -23,6 +23,10 @@ namespace Yiqikan
         public const int HoldMs = 350;
         /// <summary>kind 是 tap、double、hold_start、hold_end、wheel；wheel 时 step 是 +1 或 -1。</summary>
         public Action<string, Point, int> Gesture;
+        /// <summary>有东西拖到画面上了。窗口会把画面挖空，之后的拖放交给底下的网页。</summary>
+        public Action DragIn;
+        /// <summary>挖空前就松手了（很少见），文件直接交给窗口。</summary>
+        public Action<string[]> Dropped;
 
         readonly Timer tapTimer = new Timer();
         readonly Timer holdTimer = new Timer { Interval = HoldMs };
@@ -36,6 +40,7 @@ namespace Yiqikan
         {
             SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
             SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
+            AllowDrop = true;
             // 等系统的双击时间才认单击，否则双击全屏前会先暂停一下；太慢的系统设置也不超过 300 毫秒
             tapTimer.Interval = (int)Math.Max(150, Math.Min(300, Native.GetDoubleClickTime()));
             tapTimer.Tick += delegate { tapTimer.Stop(); if (pendingTap) { pendingTap = false; Fire("tap", tapAt, 0); } };
@@ -135,6 +140,21 @@ namespace Yiqikan
             }
         }
 
+        // ------------------------------------------------------------ 拖放
+        protected override void OnDragEnter(DragEventArgs e)
+        {
+            base.OnDragEnter(e);
+            e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            if (DragIn != null) DragIn();
+        }
+
+        protected override void OnDragDrop(DragEventArgs e)
+        {
+            base.OnDragDrop(e);
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files != null && files.Length > 0 && Dropped != null) Dropped(files);
+        }
+
         // ------------------------------------------------------------ 光标
         void ShowCursor()
         {
@@ -196,6 +216,7 @@ namespace Yiqikan
         readonly VideoSurface video = new VideoSurface();
         readonly Timer pointer = new Timer { Interval = 100 };
         readonly Timer guard = new Timer { Interval = 1000 };
+        readonly Timer dragWatch = new Timer { Interval = 50 };
         Player player;
         Bridge bridge;
         bool playerRunning, closing, closed;
@@ -231,6 +252,9 @@ namespace Yiqikan
             guard.Tick += delegate { video.KeepPlayerOutOfInput(); };
             guard.Start();
             video.Gesture = OnGesture;
+            video.DragIn = StartDrag;
+            video.Dropped = OnSurfaceDrop;
+            dragWatch.Tick += delegate { WatchDrag(); };
         }
 
         double Scale96 { get { return Native.GetDpiForWindow(Handle) / 96.0; } }
@@ -345,9 +369,13 @@ namespace Yiqikan
             string type = Json.Str(msg, "type") ?? "";
             var payload = Json.Dict(Json.Get(msg, "payload"));
             var dropped = new List<string>();
-            if (type == "window.drop" && e.AdditionalObjects != null)
-                foreach (object o in e.AdditionalObjects)
-                    if (o is CoreWebView2File) dropped.Add(((CoreWebView2File)o).Path);
+            if (type == "window.drop")
+            {
+                EndDrag();
+                if (e.AdditionalObjects != null)
+                    foreach (object o in e.AdditionalObjects)
+                        if (o is CoreWebView2File) dropped.Add(((CoreWebView2File)o).Path);
+            }
             object data = null, error = null;
             try
             {
@@ -404,7 +432,8 @@ namespace Yiqikan
             {
                 case "window.state": return State();
                 case "window.networks": return NetworkChoices();
-                case "window.video": PlaceVideo(p); return null;
+                case "window.video": await PlaceVideo(p); return null;
+                case "window.snapshot": return await Snapshot(p);
                 case "window.pip":
                     SetPip(Json.Bool(p, "on"));
                     return State();
@@ -448,20 +477,206 @@ namespace Yiqikan
         }
 
         // ============================================================== 画面
-        void PlaceVideo(Dictionary<string, object> p)
+        // 画面窗口有三种「挖空」：网页要盖在画面上的小块（holes）、过渡动画期间整块挖空（cover），
+        // 和有东西拖到画面上时整块挖空（dragging）。整块挖空时 mpv 照常播放，只是不显示。
+        object[] holes;
+        Rectangle holesIn;
+        double holesK = 1;
+        bool covered, dragging;
+        Bitmap held;            // 整块挖空那一刻的画面：挖空后截不到 mpv，这期间要截图就给这一帧
+
+        async Task PlaceVideo(Dictionary<string, object> p)
         {
+            int mine = ++placing;
             double k = Json.Num(p, "dpr", Scale96);
             if (k < 0.5 || k > 8) k = Scale96;
             Rectangle r = ToPixels(p, k);
             bool show = Json.Bool(p, "visible") && r.Width > 1 && r.Height > 1;
+            if (show) r.Intersect(new Rectangle(Point.Empty, ClientSize));
+            object cover = Json.Get(p, "cover");
+            bool coverNow = show && cover is bool && (bool)cover;
+            // 明确说了 cover: false 是过渡收尾：画面换了大小或刚出现时，先挖空着等 mpv 在新位置画好再露，
+            // 页面收到返回再撤截图。不带 cover 的普通摆放（跟着网页布局走）照旧马上返回。
+            bool reveal = show && cover is bool && !coverNow;
+            bool settle = reveal && (!video.Visible || video.Size != r.Size);
+            if (coverNow || settle) SetCovered(true);       // 先在原处挖空（顺便留下这一帧）再挪，画面不会先跳到终点闪一下
             if (show)
             {
-                r.Intersect(new Rectangle(Point.Empty, ClientSize));
                 if (video.Bounds != r) video.Bounds = r;
-                CutHoles(Json.Get(p, "holes") as object[], r, k);
+                holes = Json.Get(p, "holes") as object[];
+                holesIn = r;
+                holesK = k;
             }
             if (video.Visible != show) video.Visible = show;
             video.KeepPlayerOutOfInput();
+            if (settle)
+            {
+                await Redrawn();
+                if (mine != placing) return;                // 等的时候页面又摆了一次，听新的
+            }
+            if (!coverNow) SetCovered(false);
+            if (reveal && !dragging) await Task.Run(delegate { Native.DwmFlush(); });   // 露出来的这一下也上屏了再返回
+        }
+        int placing;
+
+        void SetCovered(bool on)
+        {
+            if (on && !covered) Hold();
+            covered = on;
+            ApplyRegion();
+        }
+
+        void ApplyRegion()
+        {
+            if (covered || dragging)
+            {
+                Native.SetWindowRgn(video.Handle, Native.CreateRectRgn(0, 0, 0, 0), true);
+                cut = true;
+                return;
+            }
+            ReleaseHeld();
+            CutHoles(holes, holesIn, holesK);
+        }
+
+        /// <summary>等 mpv 的窗口跟上新尺寸，再等两次屏幕合成，新尺寸的画面就上屏了。最多等 300 毫秒。</summary>
+        async Task Redrawn()
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 300)
+            {
+                IntPtr m = MpvWindow();
+                if (m == IntPtr.Zero || !video.Visible) return;
+                Native.RECT c;
+                if (Native.GetClientRect(m, out c) && c.Right == video.ClientSize.Width && c.Bottom == video.ClientSize.Height) break;
+                await Task.Delay(4);
+            }
+            await Task.Run(delegate { Native.DwmFlush(); Native.DwmFlush(); });
+            if (settings.Debug) Log.Write("video redrawn after " + clock.ElapsedMilliseconds + " ms");
+        }
+
+        IntPtr MpvWindow() { return video.IsHandleCreated ? Native.FindWindowEx(video.Handle, IntPtr.Zero, "mpv", null) : IntPtr.Zero; }
+
+        /// <summary>只拍 mpv 自己的窗口（被别的窗口挡住也一样），拍不到返回 null。</summary>
+        Bitmap GrabPicture()
+        {
+            IntPtr m = MpvWindow();
+            Native.RECT c;
+            if (!playerRunning || !video.Visible || m == IntPtr.Zero || !Native.GetClientRect(m, out c) || c.Right < 2 || c.Bottom < 2) return null;
+            var bmp = new Bitmap(c.Right, c.Bottom, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            bool ok;
+            using (var g = Graphics.FromImage(bmp))
+            {
+                IntPtr dc = g.GetHdc();
+                ok = Native.PrintWindow(m, dc, Native.PW_RENDERFULLCONTENT);
+                g.ReleaseHdc(dc);
+            }
+            if (ok) return bmp;
+            bmp.Dispose();
+            return null;
+        }
+
+        void Hold()
+        {
+            if (!video.Visible || covered || dragging) return;      // 已经挖空了，留着的那帧还是最新的
+            ReleaseHeld();
+            held = GrabPicture();
+        }
+
+        void ReleaseHeld() { if (held != null) { held.Dispose(); held = null; } }
+
+        /// <summary>给过渡动画用的截图：缩到不超过 max_width 的 JPEG，只在内存里。</summary>
+        async Task<object> Snapshot(Dictionary<string, object> p)
+        {
+            int max = (int)Math.Max(64, Math.Min(1920, Json.Num(p, "max_width", 960)));
+            Bitmap source = (covered || dragging) ? held : GrabPicture();
+            if (source == null) throw new AppError("NO_VIDEO", "现在没有画面");
+            Bitmap small;
+            try
+            {
+                int w = Math.Min(max, source.Width), h = Math.Max(1, (int)Math.Round(source.Height * (double)w / source.Width));
+                small = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                using (var g = Graphics.FromImage(small))
+                {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                    g.DrawImage(source, new Rectangle(0, 0, w, h));
+                }
+            }
+            finally { if (source != held) source.Dispose(); }
+            if (Blank(small))
+            {
+                small.Dispose();
+                throw new AppError("NO_VIDEO", "现在没有画面");
+            }
+            int width = small.Width, height = small.Height;
+            string data = await Task.Run(delegate
+            {
+                using (small)
+                using (var mem = new MemoryStream())
+                {
+                    var args = new System.Drawing.Imaging.EncoderParameters(1);
+                    args.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 80L);
+                    small.Save(mem, Jpeg, args);
+                    return Convert.ToBase64String(mem.ToArray());
+                }
+            });
+            return Json.Obj("url", "data:image/jpeg;base64," + data, "width", width, "height", height);
+        }
+
+        static readonly System.Drawing.Imaging.ImageCodecInfo Jpeg =
+            Array.Find(System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders(), c => c.MimeType == "image/jpeg");
+
+        /// <summary>整张一个颜色（纯音频的黑窗口、还没出画面）就当没有画面，页面改用淡入淡出。</summary>
+        static bool Blank(Bitmap b)
+        {
+            Color first = b.GetPixel(0, 0);
+            for (int j = 0; j < 9; j++)
+                for (int i = 0; i < 9; i++)
+                {
+                    Color c = b.GetPixel(b.Width * (2 * i + 1) / 18, b.Height * (2 * j + 1) / 18);
+                    if (Math.Abs(c.R - first.R) + Math.Abs(c.G - first.G) + Math.Abs(c.B - first.B) > 24) return false;
+                }
+            return true;
+        }
+
+        // ------------------------------------------------------------ 拖到画面上
+        // 画面是 mpv 的窗口，网页本来收不到拖到画面上的文件。拖进来时把画面整块挖空，
+        // 之后的拖放就落到底下的网页上，页面照常显示「立即播放 | 加入片单」，松手后走 window.drop。
+        void StartDrag()
+        {
+            if (dragging) return;
+            Hold();
+            dragging = true;
+            ApplyRegion();
+            dragWatch.Start();
+            Send("window.drag", Json.Obj("active", true));
+        }
+
+        /// <summary>松开了鼠标，或者拖出了窗口：恢复画面。</summary>
+        void WatchDrag()
+        {
+            bool pressed = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
+            if (!pressed || !Bounds.Contains(Cursor.Position)) EndDrag();
+        }
+
+        void EndDrag()
+        {
+            if (!dragging) return;
+            dragging = false;
+            dragWatch.Stop();
+            ApplyRegion();
+            Send("window.drag", Json.Obj("active", false));
+        }
+
+        async void OnSurfaceDrop(string[] files)
+        {
+            EndDrag();
+            try { await Open(files, true); }
+            catch (Exception x)
+            {
+                Log.Write("drop: " + x.Message);
+                Send("ui.toast", Json.Obj("level", "error", "text", x is AppError || x is BridgeFailure ? x.Message : "打不开拖进来的文件"));
+            }
         }
 
         static Rectangle ToPixels(Dictionary<string, object> p, double k)
@@ -674,6 +889,8 @@ namespace Yiqikan
             Hide();
             pointer.Dispose();
             guard.Dispose();
+            dragWatch.Dispose();
+            ReleaseHeld();
             if (bridge != null) bridge.Drop();
             if (player != null)
                 try { await player.Stop(); }

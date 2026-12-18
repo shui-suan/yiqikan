@@ -38,6 +38,12 @@ namespace Yiqikan
         public delegate bool EnumProc(IntPtr hwnd, IntPtr param);
         [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc fn, IntPtr param);
         public const int WM_SETCURSOR = 0x0020;
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out RECT r);
+        [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+        public const uint PW_RENDERFULLCONTENT = 2;
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int key);
+        [DllImport("dwmapi.dll")] public static extern int DwmFlush();
 
         // ------------------------------------------------------------ 作业对象
         // 窗口程序不管怎么结束（包括崩溃），Windows 都会顺手结束它启动的 mpv 和伴随程序。
