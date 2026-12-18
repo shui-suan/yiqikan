@@ -211,6 +211,8 @@
     let flipGhost = null;
     let flipTimer = null;
     let flipSeq = 0;
+    let dragBackdrop = null;
+    let dragBackdropSeq = 0;
     let snapTimer = null;
     let dropState = { active: false, side: "", scope: "personal" };
     let dropRenderKey = "";
@@ -328,6 +330,38 @@
       if (client.setVideoCover) client.setVideoCover(false);
     }
 
+    async function requestSnapshot() {
+      const snap = await Promise.race([
+        client.request("window.snapshot", { max_width: 960 }).catch(() => null),
+        new Promise(resolve => setTimeout(resolve, 80)),
+      ]);
+      return snap && /^data:image\/jpeg;base64,/.test(snap.url) ? snap : null;
+    }
+
+    function clearDragBackdrop() {
+      ++dragBackdropSeq;
+      if (dragBackdrop) dragBackdrop.remove();
+      dragBackdrop = null;
+    }
+
+    async function showDragBackdrop() {
+      clearDragBackdrop();
+      if (elVideoSlot.hidden || !st.playback.loaded || !st.playback.has_video) return;
+      const seq = dragBackdropSeq;
+      const snap = await requestSnapshot();
+      if (!snap || destroyed || seq !== dragBackdropSeq || !dropState.active) return;
+      // 跟分裂区放在同一层级，避免图片遮挡投放按钮或触发首帧遮盖。
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = snap.url;
+      img.className = "yqk-drag-backdrop";
+      for (const name of ["Left", "Top", "Width", "Height"]) {
+        img.style[name.toLowerCase()] = elVideoSlot["offset" + name] + "px";
+      }
+      elVideoSlot.after(img);
+      dragBackdrop = img;
+    }
+
     async function transitionView(nextView) {
       if (st.view === nextView) return;
       const canFlip = Boolean(
@@ -353,12 +387,9 @@
       cancelTransition();
       const seq = flipSeq;
       // 只用宿主返回的本影片画面，切片或断线后丢弃迟到的截图。
-      const snap = await Promise.race([
-        client.request("window.snapshot", { max_width: 960 }).catch(() => null),
-        new Promise(resolve => setTimeout(resolve, 80)),
-      ]);
+      const snap = await requestSnapshot();
       if (destroyed || seq !== flipSeq) return;
-      if (!snap || !/^data:image\/jpeg;base64,/.test(snap.url)) {
+      if (!snap) {
         applyLayout();
         return;
       }
@@ -449,6 +480,7 @@
         side: n.side === "play" || n.side === "queue" ? n.side : "",
         scope: n.scope === "room" && st.room.active ? "room" : "personal",
       };
+      if (!dropState.active) clearDragBackdrop();
       renderDropZone();
       if (wasActive !== dropState.active) notifyLayout();
     }
@@ -693,6 +725,7 @@
       const nextReady = pb.ready !== false;
       if (!nextLoaded || (pb.item_id !== undefined && pb.item_id !== prev.item_id)) {
         cancelTransition();
+        clearDragBackdrop();
         clearTimeout(readyTimeout);
         readyTimeout = null;
         readyTimedOut = false;
@@ -843,11 +876,13 @@
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {
+        const active = Boolean(payload.active) && !st.drawer && !st.locked;
         setDropState({
-          active: Boolean(payload.active),
+          active: active,
           side: payload.side || "",
           scope: "personal",
         });
+        if (active) showDragBackdrop();
       } else if (type === "connection.state") {
         const wasDisconnected = !st.connected;
         st.connected = Boolean(payload.connected);
@@ -860,6 +895,7 @@
           loadInitialState();
         } else if (!st.connected) {
           cancelTransition();
+          clearDragBackdrop();
           setDropState({ active: false });
           st.loadingLabel = "";
           readyTimedOut = false;
@@ -911,6 +947,7 @@
       }
       const previousView = st.view;
       cancelTransition();
+      clearDragBackdrop();
       st.view = "player";
       st.loadingLabel = o.title || extractHost(cleanInput) || "影片";
       st.lastLoadError = "";
@@ -977,6 +1014,7 @@
       const item = st.queue.items.find(function (x) { return x.id === id; });
       const previousView = st.view;
       cancelTransition();
+      clearDragBackdrop();
       st.view = "player";
       st.loadingLabel = item ? itemLabel(item) : "影片";
       st.lastLoadError = "";
@@ -1032,6 +1070,7 @@
       const entry = st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
       cancelTransition();
+      clearDragBackdrop();
       const prevView = st.view;
       st.loadingLabel = entry.title || "继续观看";
       st.lastLoadError = "";
@@ -2710,6 +2749,7 @@
       unmount: function () {
         destroyed = true;
         cancelTransition();
+        clearDragBackdrop();
         tools.destroy();
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);

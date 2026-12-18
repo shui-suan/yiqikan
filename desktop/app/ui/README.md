@@ -22,7 +22,7 @@
   - 切换时向宿主请求 `window.snapshot`，超出 80ms 或启用减少动态效果就直接切换。页面通过 `client.setVideoCover(true)` 将原生窗口一次定位到终点并遮盖，只在页面内缩放静帧。220ms 后请求解除遮盖，收到回执或额外等待 350ms 后撤销静帧。换片、断线和卸载时中止过渡。
 - **动态分裂拖放区（第二阶段）**：
   - `client.js` 接管原生文件拖放时，调用 `ui.setDropState({ active, side, scope })` 显示/高亮分裂落点区（大屏/大厅为底部浮岛，小窗态精确贴合右上角小窗），调用 `ui.resolveDropMode(e.clientX, e.clientY)` 取得 `"play"` 或 `"queue"`；
-  - `ui.js` 同时监听 `window.drag` `{ active }` 事件并在 `active` 变化时自动派发 `yqk-layout`。
+  - `ui.js` 监听 `window.drag` `{ active }` 事件：`active: true` 时自动以 80ms 超时取 `window.snapshot` 垫在 `.yqk-drag-backdrop`（位于 `#yqk-drop-zone` 之下且不拦截拖放事件），`active: false` / 断线 / 换片立即释放，确保挖空期间画面不发黑。
 
 ### 2. 与后端和客户端对齐的接口（遵循 `docs/TEST10_HOST_API.md` & `docs/TEST10_CLIENT_API.md`）
 - **观看历史**：

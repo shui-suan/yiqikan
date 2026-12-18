@@ -521,6 +521,16 @@ h1, h2, h3, p { margin: 0; }
   display: block;
 }
 
+/* 拖放文件到画面挖空期间的垫底截图（位于 #yqk-drop-zone 之下，不拦截拖放事件） */
+.yqk-drag-backdrop {
+  position: absolute;
+  z-index: 2;
+  border-radius: var(--yqk-radius-sm);
+  pointer-events: none;
+  object-fit: cover;
+  filter: brightness(0.76);
+}
+
 /* 回房同步时进度条轻闪反馈 */
 .yqk-seek-wrap.is-snapping .yqk-range::-webkit-slider-runnable-track {
   box-shadow: 0 0 0 2px var(--yqk-accent-soft);
