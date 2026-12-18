@@ -12,6 +12,7 @@ yqk/__init__.py
 yqk/bridge.py
 yqk/cdp.py
 yqk/common.py
+yqk/comments.py
 yqk/config.py
 yqk/control.py
 yqk/danmaku.py

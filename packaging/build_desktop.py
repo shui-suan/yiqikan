@@ -1,4 +1,4 @@
-"""Build Test12 from a merged checkout or source archive. Never contacts GitHub."""
+"""Build Test13 from a merged checkout or source archive. Never contacts GitHub."""
 from __future__ import annotations
 
 import argparse
@@ -16,9 +16,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DESKTOP = ROOT / "desktop"
-APP = "Yiqikan-Win64-UI-Test12"
-SERVER = "Yiqikan-Server-Test04"
-PAGES = ("index.html", "client.js", "network.js", "network.css",
+APP = "Yiqikan-Win64-UI-Test13"
+SERVER = "Yiqikan-Server-Test13"
+PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/controls.js", "ui/controls.css", "ui/ui.js")
 NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",
            "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
@@ -109,7 +109,7 @@ def make_desktop(tmp, scripts, deps):
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
-                "data": "data", "title": "一起看 · UI Test12"}
+                "data": "data", "title": "一起看 · UI Test13"}
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
     for name in NOTICES:
         copy(HERE / "notices" / name, folder / "licenses" / name)

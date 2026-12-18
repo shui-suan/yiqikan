@@ -1,4 +1,4 @@
-"""Test12 首页及小窗，正式 WebView2 + mpv，测试数据和剪贴板事件均局限于临时窗口。"""
+"""Test13 首页及小窗，正式 WebView2 + mpv，测试数据和剪贴板事件均局限于临时窗口。"""
 import asyncio
 import ctypes
 import ctypes.wintypes as w
@@ -45,10 +45,11 @@ async def drag(app, data, side, mask=1):
     await dispatch("dragEnter", 100, 160)
     await dispatch("dragOver", 100, 160)
     await app.until("!!q('#yqk-drop-zone.is-open')", 4)
+    await asyncio.sleep(.22)
     x, y = await app.js("""(() => {
-        const b=q('#yqk-drop-zone').getBoundingClientRect();
-        return [b.x+b.width*%s,b.y+b.height/2]
-    })()""" % (0.85 if side == "queue" else 0.15))
+        const b=q('#yqk-drop-zone [data-drop-mode=%s]').getBoundingClientRect();
+        return [b.x+b.width/2,b.y+b.height/2]
+    })()""" % side)
     # 目标变化后的第一条消息只触发 dragenter，下一条才是 dragover。
     await dispatch("dragOver", x, y)
     await dispatch("dragOver", x, y)

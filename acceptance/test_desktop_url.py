@@ -137,6 +137,10 @@ async def sharing(a, b, base, hits, late=False):
     assert bili or await a.js("room.current.uri.includes('timestamp=123')")
     if late:
         await join()
+    if "--test05" not in sys.argv:
+        await b.until("room.waiting && !!document.querySelector('[data-act=room-back]')?.offsetWidth", 6)
+        assert await b.js("innerWidth===360 && !room.untrusted && !room.loading && !last.dur")
+        await action(b, "room-back")
     if bili:
         await b.until("last.dur>30 && last.paused && !room.failed && !room.untrusted", 35)
         await fit(b)

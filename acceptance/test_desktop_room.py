@@ -19,7 +19,7 @@ RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
 def released(tmp):
     apps = []
     for name in ["甲", "乙"]:
-        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test12")
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test13")
         archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         print("窗口", name, version)
@@ -56,7 +56,7 @@ async def playhead(app, pos):
 @contextlib.asynccontextmanager
 async def connection(mode, tmp):
     if mode == "server":
-        archive = RELEASES / "Yiqikan-Server-Test04.zip"
+        archive = RELEASES / "Yiqikan-Server-Test13.zip"
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         with zipfile.ZipFile(archive) as z:
             z.extract("yiqikan-room.pyz", tmp)
@@ -211,9 +211,11 @@ async def paired(a, b, mode, settings):
         await app.start()
         await app.until("!!document.querySelector('#yqk-landing')")
         await app.js("""window.last={};window.faults=[];window.room={};window.changes=0;
+          window.q=s=>document.querySelector(s);window.entriesSeen=[];
           chrome.webview.addEventListener("message", ({data:m})=>{
             if(!m.event && m.error) faults.push(m.error.code);
             if(m.type==='playback.updated') last=m.payload;
+            if(m.type==='plugin.event' && m.payload.name==='playlist_updated')entriesSeen=m.payload.data.items;
             if(m.type==='plugin.event' && m.payload.name==='room_updated'){
               room=m.payload.data;changes++;
             }
@@ -302,6 +304,21 @@ async def paired(a, b, mode, settings):
         await action(a, "go-home")
         await a.until("!!document.querySelector('#yqk-landing [data-act=pick-room]')?.offsetWidth")
         await action(a, "pick-room")
+    if "--guest04" not in sys.argv and "--test05" not in sys.argv:
+        await b.until("room.waiting && !!document.querySelector('[data-act=room-back]')?.offsetWidth", 6)
+        assert await b.js("innerWidth===360 && !last.dur && !room.loading && draft.value==='这条还没发'")
+        if "--actions" in sys.argv:
+            from test_desktop_browse import drag
+            await drag(b, {"items": [{"mimeType": "text/uri-list", "data": "https://example.invalid/news.mp4"}]}, "room")
+            extra = Path(b.dir) / "room-extra.mkv"
+            shutil.copyfile(rig.CHECK_VIDEO, extra)
+            await drag(b, {"items": [], "files": [str(extra)]}, "room")
+            await a.until("entriesSeen.length===3", 6)
+            assert await a.js("entriesSeen[1].kind==='url' && entriesSeen[2].kind==='file' && !entriesSeen.some(x=>x.played)")
+            assert await b.js("room.waiting && innerWidth===360 && !last.dur")
+            print("通过  在小面板直接拖网址和文件进房，未替换当前片，未自动展开")
+        await action(b, "room-back")
+        print("通过  对方开片时留在小面板，保留聊天草稿，点加入后才加载影片")
     for app in (a, b):
         await app.until("!!room.current && document.querySelector('#yqk-seek')?.max>30 && last.paused")
         await fit(app)
@@ -318,6 +335,20 @@ async def paired(a, b, mode, settings):
     await a.until("last.paused", 8)
     await a.until("room.members.every(m=>m.status==='watching')", 6)
     await asyncio.sleep(1.1)
+    if "--actions" in sys.argv:
+        await a.until("entriesSeen[0].played && !entriesSeen[1].played")
+        await playhead(a, 4)
+        await b.until("last.paused && Math.abs(last.pos-4)<0.5", 8)
+        taps = """document.activeElement?.blur();
+          for(let n=0;n<2;n++)for(let t of ['keydown','keyup'])
+            document.dispatchEvent(new KeyboardEvent(t,{key:'ArrowRight',bubbles:true}))"""
+        await asyncio.gather(a.js(taps), b.js(taps))
+        for app in (a, b):
+            await app.until("last.paused && Math.abs(last.pos-24)<0.35", 6)
+        await asyncio.sleep(1.1)
+        for app in (a, b):
+            assert await app.js("last.paused && Math.abs(last.pos-24)<0.35")
+        print("通过  两人各快进两次，4 秒跳到 24 秒，已播放标记同步")
     await playhead(a, 24)
     await b.until("last.paused && Math.abs(last.pos-24)<0.5", 8)
     print("通过  双向同步播放、暂停、跳转", await a.js("last.pos"), await b.js("last.pos"))
@@ -335,6 +366,9 @@ async def paired(a, b, mode, settings):
     await action(a, "room-back")
     await a.until("!room.private && Math.abs(last.pos-room.playback.pos)<0.5", 7)
     print("通过  自己看时跳到 9 秒不改变对方的 24 秒，回到房间重新对齐")
+    if "--actions" in sys.argv:
+        await action(a, "go-home")
+        await a.until("innerWidth===360 && !q('.yqk-flip-ghost') && !!q('[data-act=drawer-leave]')?.offsetWidth")
     await action(a, "drawer-leave")
     await action(a, "confirm-leave")
     if relay:
@@ -352,8 +386,9 @@ async def paired(a, b, mode, settings):
         await action(b, "drawer-leave")
         await action(b, "confirm-leave")
     await b.until("room.connected===false && !room.connecting", 7)
-    await a.until("!room.connected && !!document.querySelector('#yqk-side [data-act=pick-personal]')")
-    assert await a.js("document.querySelectorAll('#yqk-side [data-act=pick-personal]').length===1")
+    personal = ("#yqk-landing" if "--actions" in sys.argv else "#yqk-side") + " [data-act=pick-personal]"
+    await a.until("!room.connected && !!document.querySelector('%s')" % personal)
+    assert await a.js("document.querySelectorAll('%s').length===1" % personal)
     for app in (a, b):
         assert not await app.js("faults.length")
         assert invite.split()[2] not in app.log()

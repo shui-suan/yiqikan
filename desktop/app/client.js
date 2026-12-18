@@ -82,6 +82,10 @@
   }
 
   async function roomRequest(action, args) {
+    if (action === "room.add" || action === "add") {
+      checkUrl(args?.input);
+      args = { input: args.input, play: !!args.play };
+    }
     if (action === "room.select" || action === "room.remove") args = { ...args, id: Number(args.id) };
     const result = roomState(await sync(action, args));
     if (action === "room.create" || action === "room.join") {
@@ -156,15 +160,18 @@
     return res;
   }
 
-  let layoutKey = "", shrinkTimer;
+  let layoutKey = "", shrinkTimer, pendingLayout = "";
   const client = {
     request,
     panelCommand: name => send("window." + name).catch(e => toast(e.message, "error")),
     setWindowMode(on, height, delay) {
       const key = on ? "panel-" + height : "player";
+      if (delay && pendingLayout === key) return;
       clearTimeout(shrinkTimer);
+      pendingLayout = "";
       if (layoutKey === key) return;
       const resize = () => {
+        pendingLayout = "";
         layoutKey = key;
         return send("window.compact", { on, height }).catch(e => {
           if (layoutKey === key) layoutKey = "";
@@ -172,8 +179,16 @@
         });
       };
       // 切片时 mpv 可能短暂报告空闲，避免窗口先收后放。
-      if (delay && (layoutKey === "player" || !layoutKey)) shrinkTimer = setTimeout(resize, 450);
-      else return resize();
+      if (delay && (layoutKey === "player" || !layoutKey)) {
+        pendingLayout = key;
+        shrinkTimer = setTimeout(() => {
+          pendingLayout = "";
+          const state = ui.getState();
+          if (!online || state.playback.loading || state.room.loading ||
+              state.view === "player" && state.playback.loaded) return;
+          resize();
+        }, 450);
+      } else return resize();
     },
     onEvent(fn) {
       listeners.add(fn);
@@ -249,9 +264,12 @@
     if (!ui && online) {
       clearTimeout(startupTimer);
       ui = window.YqkUI.mount(root, client);
+      window.YqkComments?.mount(root, client, ui);
       followVideo(document.getElementById("video-slot"));
     } else if (ui && online !== wasOnline) {
       if (!online) {
+        clearTimeout(shrinkTimer);
+        pendingLayout = layoutKey = "";
         for (const [id, item] of pending) {
           if (!item.type.startsWith("window.")) {
             settle(id, null, failure("PLAYER_UNAVAILABLE", "本机播放器已断开。"));
@@ -308,6 +326,7 @@
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
       const result = await send("window.drop", { mode }, files);
+      if (mode === "room") return toast("已加入房间片单");
       if (mode === "queue") {
         toast("已加入我的片单");
         return;
@@ -410,8 +429,16 @@
     if (!ui || !online || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
     const mode = ui.resolveDropMode(e.clientX, e.clientY);
     endDrop();
+    if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
     const { url, cover } = readDropLink(e.dataTransfer);
     if (url) {
+      if (mode === "room") {
+        try {
+          await roomRequest("room.add", { input: url, play: false });
+          toast("已加入房间片单");
+        } catch (err) { toast(err.message, "error"); }
+        return;
+      }
       const ok = await ui.dropUrl(url, mode);
       if (ok && mode === "queue") toast("已加入我的片单");
       return;

@@ -410,7 +410,16 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
-                if (type == "window.drop") data = await Open(dropped, Json.Str(payload, "mode") != "queue");
+                if (type == "window.drop" && Json.Str(payload, "mode") == "room")
+                {
+                    if (dropped.Count == 0 || dropped.Count > 20)
+                        throw new AppError("INVALID_MEDIA", "请一次拖入 1 到 20 个视频文件");
+                    if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+                    // Only WebView2-provided files; paths stay between the host and local bridge.
+                    data = await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync",
+                        "action", "room.add_files", "args", Json.Obj("files", dropped)));
+                }
+                else if (type == "window.drop") data = await Open(dropped, Json.Str(payload, "mode") != "queue");
                 else if (type.StartsWith("window.")) data = await OnWindowRequest(type, payload);
                 else if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
                 else data = await bridge.Request(type, payload);
