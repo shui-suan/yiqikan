@@ -290,6 +290,8 @@ async def paired(a, b, mode, settings):
     await b.js("""document.querySelector('#yqk-chat-input').value='可以开始了';
         document.querySelector('#yqk-chat-form').requestSubmit()""")
     await a.until("document.querySelector('#yqk-messages')?.innerText.includes('可以开始了')", 5)
+    await b.js("""window.draft=document.querySelector('#yqk-chat-input');
+        draft.value='这条还没发'; draft.focus()""")
     await action(a, "drawer-share-current")
     if "--direct" in sys.argv:
         await action(a, "share-now")
@@ -297,10 +299,15 @@ async def paired(a, b, mode, settings):
         await action(a, "share-queue")
         for app in (a, b):
             await app.until("room.count===1 && !room.current", 5)
+        await action(a, "go-home")
+        await a.until("!!document.querySelector('#yqk-landing [data-act=pick-room]')?.offsetWidth")
         await action(a, "pick-room")
     for app in (a, b):
         await app.until("!!room.current && document.querySelector('#yqk-seek')?.max>30 && last.paused")
         await fit(app)
+        if app is b and "--guest04" not in sys.argv and "--test05" not in sys.argv:
+            assert await b.js("draft===document.querySelector('#yqk-chat-input') && draft.value==='这条还没发'")
+            await b.js("draft.blur()")
         if not await app.js("room.ready"):
             await action(app, "room-ready")
     await a.until("room.members.every(m=>m.ready)")
@@ -376,7 +383,7 @@ async def main():
                 await paired(*apps, mode, settings)
         except Exception:
             for app in apps:
-                if app.cdp:
+                if app.cdp and not app.cdp.closed.is_set():
                     print(await app.js("""({errors:window.faults,updates:window.changes,
                         active:window.room?.connected,ready:window.room?.ready,
                         private:window.room?.private,count:window.room?.count,

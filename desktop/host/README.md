@@ -36,7 +36,7 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | 请求 | 参数 | 作用 |
 |---|---|---|
 | `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线 |
-| `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回 |
+| `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回 |
 | `window.snapshot` | `{max_width?: 960}` | 截播放器窗口当前的样子，返回 `{url: "data:image/jpeg;base64,…", width, height}`，只在内存里。整块挖空期间给挖空那一刻的画面；没画面或整张一个颜色时返回 `NO_VIDEO` |
 | `window.wide` | `{on}` | 切换宽屏，最大化时默认进入宽屏 |
 | `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
@@ -51,7 +51,7 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.pointer` | `{active}`，全屏、宽屏或画中画时鼠标移动，或停止 2.5 秒 |
 | `window.gesture` | `{kind, x, y, shift, ctrl, step?}`，画面上的鼠标动作。`kind` 为 `tap`（单击）、`double`（双击）、`hold_start` / `hold_end`（按住 350 毫秒起算，松开或失去捕获时结束）、`wheel`（每格一次，`step` 为 ±1）。`x`、`y` 是按画面宽高折算的 0~1 位置。窗口只报告动作，做什么由页面决定，所以锁定、左右半边区分都在页面里 |
 | `window.key` | `{key: "chat"}`，播放器有焦点时按了回车；键盘焦点始终归页面 |
-| `window.drag` | `{active}`，有东西拖到画面上时为 `true`：画面整块挖空，之后的拖放落到页面上，页面照常处理 HTML5 拖放并用 `window.drop` 交文件。松手、拖出窗口或收到 `window.drop` 时恢复画面并推 `false`。挖空前就松手的话，窗口直接把文件当「立即播放」打开 |
+| `window.drag` | `{active}`，有东西拖到画面上时为 `true`：画面整块挖空，之后的拖放落到页面上，页面照常处理 HTML5 拖放并用 `window.drop` 交文件。松手、拖出窗口或收到 `window.drop` 时恢复画面并推 `false`。快速松手时也按画面左侧播放、右侧入队处理。锁定或打开抽屉时，页面发送 `drop_blocked: true` 禁用原生拖放 |
 
 画面上的鼠标：mpv 的子窗口会被禁用，系统把鼠标交给承载画面的控件，由窗口程序识别手势后推给页面，mpv 自己不再响应鼠标。光标停 2.5 秒自动隐藏，一动就出来。
 

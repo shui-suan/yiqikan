@@ -131,6 +131,43 @@ check("小窗与放映切换保留房间状态、输入焦点、草稿和聊天�
   assert.equal(await p.locator("#yqk-messages").evaluate(el => el.scrollTop), 30);
 });
 
+check("原生拖入时保留画面并显示分区，取消后清掉截图，锁定时不弹出", async p => {
+  const drag = active => p.evaluate(active => window.YqkPreview.mock.hostEvent("window.drag", {active}), active);
+  await drag(true);
+  await p.waitForSelector(".yqk-drag-backdrop");
+  assert.equal(await p.locator("#yqk-drop-zone [data-drop-mode]").count(), 2);
+  assert(await p.evaluate(() => {
+    const img = document.querySelector(".yqk-drag-backdrop");
+    const zone = document.querySelector("#yqk-drop-zone").getBoundingClientRect();
+    return getComputedStyle(img).pointerEvents === "none" &&
+      document.elementFromPoint(zone.left + 50, zone.top + 40).closest("[data-drop-mode]")?.dataset.dropMode === "play";
+  }));
+  await drag(false);
+  await drag(true);
+  await drag(false);
+  await p.waitForTimeout(110);
+  assert.equal(await p.locator(".yqk-drag-backdrop").count(), 0);
+  await p.click("#yqk-btn-lock");
+  await drag(true);
+  assert.equal(await p.locator("#yqk-drop-zone").isVisible(), false);
+});
+
+check("禁用历史不展示旧记录，首帧就绪和纯音频状态独立", async (p, act, choose) => {
+  await choose("home-resume");
+  await p.waitForSelector("#yqk-resume");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("history.updated", {enabled:false, items:YqkPreview.app.getState().history}));
+  assert.equal(await p.locator("#yqk-resume,[data-act=toggle-history]").count(), 0);
+  const update = data => p.evaluate(fields => YqkPreview.mock.hostEvent("playback.updated", {
+    loaded:true, title:"片段", paused:true, dur:75, ...fields,
+  }), data);
+  await update({ready:false, has_video:true});
+  assert.match(await p.innerText("#video-slot"), /首帧/);
+  await update({ready:true, has_video:true});
+  assert.equal(await p.locator("#video-slot .yqk-slot-empty").count(), 0);
+  await update({ready:true, has_video:false});
+  assert.match(await p.innerText("#video-slot"), /纯音频/);
+});
+
 check("聊天空格、发消息、私人选片、取消分享、回房、退房保留片单", async (p, act) => {
   const input = p.locator("#yqk-chat-input");
   await input.fill("测试");
