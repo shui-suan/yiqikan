@@ -244,7 +244,8 @@ namespace Yiqikan
         bool compact, panelPinned;
         int panelHeight = 416;
         bool? pendingCompact;
-        Size playerSize96 = new Size(1280, 800);
+        SizeF playerSize96 = new SizeF(1280, 800);
+        bool playerMaximized, playerWide;
         Rectangle panelBefore, playerAfter;
         Rectangle pipBefore;
         FormWindowState pipBeforeState;
@@ -267,7 +268,8 @@ namespace Yiqikan
 
             web.Dock = DockStyle.Fill;
             web.DefaultBackgroundColor = Dark;
-            video.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
+            // 画面的位置和大小只由 window.video 决定。面板右上角的小画面不会随窗体高度拉伸。
+            video.Anchor = AnchorStyles.Left | AnchorStyles.Top;
             video.Visible = false;
             Controls.Add(video);
             Controls.Add(web);
@@ -494,15 +496,17 @@ namespace Yiqikan
                 case "window.video": await PlaceVideo(p); return null;
                 case "window.snapshot": return await Snapshot(p);
                 case "window.pip":
-                    SetPip(Json.Bool(p, "on"));
+                    if (!compact) SetPip(Json.Bool(p, "on"));
                     return State();
                 case "window.wide":
+                    if (compact) return State();
                     if (fullscreen) SetFullscreen(false);
                     wide = Json.Bool(p, "on");
                     TrackPointer();
                     SendState();
                     return State();
                 case "window.fullscreen":
+                    if (compact) return State();
                     if (pip) SetPip(false);
                     object on = Json.Get(p, "on");
                     SetFullscreen(on is bool ? (bool)on : !fullscreen);
@@ -825,7 +829,7 @@ namespace Yiqikan
         // 面板与放映共用一个 HWND 和同一播放器。尺寸用逻辑像素，位置用工作区物理坐标。
         Size PanelSize96 { get { return new Size(360, panelHeight); } }
 
-        Rectangle Anchored(Rectangle area, int right, int top, Size size96)
+        Rectangle Anchored(Rectangle area, int right, int top, SizeF size96)
         {
             int w = Math.Min(area.Width, (int)Math.Round(size96.Width * Scale96));
             int h = Math.Min(area.Height, (int)Math.Round(size96.Height * Scale96));
@@ -859,13 +863,19 @@ namespace Yiqikan
                 return;
             }
             changingMode = true;
+            if (on)
+            {
+                playerMaximized = WindowState == FormWindowState.Maximized;
+                playerWide = playerMaximized ? normalWide : wide;
+            }
             WindowState = FormWindowState.Normal;
             wide = normalWide = false;
             var old = Bounds;
             var area = Screen.FromHandle(Handle).WorkingArea;
             if (on)
             {
-                playerSize96 = new Size((int)Math.Round(old.Width / Scale96), (int)Math.Round(old.Height / Scale96));
+                // 保留小数，在非整数 DPI 下反复收放也能还原原来的物理像素。
+                playerSize96 = new SizeF((float)(old.Width / Scale96), (float)(old.Height / Scale96));
                 // 靠左或靠下展开时可能被工作区推开，收回时仍回到原面板位置。
                 if (old.Location == playerAfter.Location && old.Right == playerAfter.Right && !panelBefore.IsEmpty)
                     old = panelBefore;
@@ -874,7 +884,13 @@ namespace Yiqikan
             compact = on;
             PanelFrame(on);
             Bounds = Anchored(area, old.Right, old.Top, on ? size : playerSize96);
-            if (!on) playerAfter = Bounds;
+            if (!on)
+            {
+                playerAfter = Bounds;
+                normalWide = playerWide;
+                wide = playerMaximized || playerWide;
+                if (playerMaximized) WindowState = FormWindowState.Maximized;
+            }
             changingMode = false;
             TrackPointer();
             SendState();
@@ -982,7 +998,7 @@ namespace Yiqikan
             shown = WindowState;
             if (pendingCompact.HasValue && shown != FormWindowState.Minimized && !closing)
                 BeginInvoke(new Action(delegate { if (pendingCompact.HasValue) SetCompact(pendingCompact.Value, compact); }));
-            if (!closing && IsHandleCreated && pointer != null) { TrackPointer(); SendState(); }
+            if (!changingMode && !closing && IsHandleCreated && pointer != null) { TrackPointer(); SendState(); }
         }
 
         protected override void WndProc(ref Message m)

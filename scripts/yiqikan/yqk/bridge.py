@@ -844,8 +844,16 @@ class Bridge:
             if row["selected"] and not row.get("height") and type(self.m.get("height")) is int:
                 row["height"] = self.m["height"]
             result.append(row)
-        result.sort(key=lambda r: (r.get("height", 0), r.get("bitrate", 0)), reverse=True)
-        return {"entry": self.entry, "tracks": result[:128]}
+        # Same priority as the desktop extractor. For vertical clips use the
+        # short edge, so a 1080 × 1920 clip is still in the 1080P group.
+        def rank(row):
+            h = row.get("height", 0)
+            return min(h, row.get("width", h)), row.get("fps", 0), row.get("bitrate", 0)
+
+        result.sort(key=rank, reverse=True)
+        path = self.m.get("path")
+        bili = is_url(path) and is_trusted(path, ["bilibili.com", "b23.tv"])
+        return {"entry": self.entry, "tracks": result[:128], "bilibili": bili}
 
     async def _control(self, what, payload):
         # in a room these look like something the user did in mpv, which is
