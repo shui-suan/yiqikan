@@ -1,4 +1,4 @@
-"""Build Test09 from a merged checkout or source archive. Never contacts GitHub."""
+"""Build Test10 from a merged checkout or source archive. Never contacts GitHub."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DESKTOP = ROOT / "desktop"
-APP = "Yiqikan-Win64-UI-Test09"
+APP = "Yiqikan-Win64-UI-Test10"
 SERVER = "Yiqikan-Server-Test04"
 PAGES = ("index.html", "client.js", "network.js", "network.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/controls.js", "ui/controls.css", "ui/ui.js")
@@ -109,7 +109,7 @@ def make_desktop(tmp, scripts, deps):
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
-                "data": "data", "title": "一起看 · UI Test09"}
+                "data": "data", "title": "一起看 · UI Test10"}
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
     for name in NOTICES:
         copy(HERE / "notices" / name, folder / "licenses" / name)
@@ -135,7 +135,7 @@ def make_desktop(tmp, scripts, deps):
             rel = file.relative_to(folder)
             if (set(rel.parts) & {".git", "data", "webview", "__pycache__", "tests", "yiqikan-browser"}
                     or file.suffix.lower() in {".log", ".pyc", ".key", ".bak"}
-                    or file.name in {"profile.json", "queue.json", "runtime.json", "mock-client.js", "preview.html"}):
+                    or file.name in {"profile.json", "queue.json", "history.json", "runtime.json", "mock-client.js", "preview.html"}):
                 raise ValueError(f"意外的生成文件 {rel}")
             z.write(file, Path(APP) / rel)
 

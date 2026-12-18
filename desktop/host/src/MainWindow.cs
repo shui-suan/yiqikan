@@ -26,7 +26,8 @@ namespace Yiqikan
         /// <summary>有东西拖到画面上了。窗口会把画面挖空，之后的拖放交给底下的网页。</summary>
         public Action DragIn;
         /// <summary>挖空前就松手了（很少见），文件直接交给窗口。</summary>
-        public Action<string[]> Dropped;
+        public Action<string[], bool> Dropped;
+        public bool DropBlocked;
 
         readonly Timer tapTimer = new Timer();
         readonly Timer holdTimer = new Timer { Interval = HoldMs };
@@ -144,6 +145,7 @@ namespace Yiqikan
         protected override void OnDragEnter(DragEventArgs e)
         {
             base.OnDragEnter(e);
+            if (DropBlocked) { e.Effect = DragDropEffects.None; return; }
             e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             if (DragIn != null) DragIn();
         }
@@ -152,7 +154,12 @@ namespace Yiqikan
         {
             base.OnDragDrop(e);
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files != null && files.Length > 0 && Dropped != null) Dropped(files);
+            if (!DropBlocked && files != null && files.Length > 0 && Dropped != null)
+            {
+                // 极快松手时 WebView 还没接管拖放，仍按画面左右分区处理。
+                Point at = PointToClient(new Point(e.X, e.Y));
+                if (ClientRectangle.Contains(at)) Dropped(files, at.X * 2 < ClientSize.Width);
+            }
         }
 
         // ------------------------------------------------------------ 光标
@@ -488,6 +495,7 @@ namespace Yiqikan
         async Task PlaceVideo(Dictionary<string, object> p)
         {
             int mine = ++placing;
+            video.DropBlocked = Json.Bool(p, "drop_blocked");
             double k = Json.Num(p, "dpr", Scale96);
             if (k < 0.5 || k > 8) k = Scale96;
             Rectangle r = ToPixels(p, k);
@@ -668,10 +676,10 @@ namespace Yiqikan
             Send("window.drag", Json.Obj("active", false));
         }
 
-        async void OnSurfaceDrop(string[] files)
+        async void OnSurfaceDrop(string[] files, bool play)
         {
             EndDrag();
-            try { await Open(files, true); }
+            try { await Open(files, play); }
             catch (Exception x)
             {
                 Log.Write("drop: " + x.Message);

@@ -40,11 +40,14 @@ python -B acceptance/test_player.py Player.test_queue_request_limit
 ~~~powershell
 node --test --test-reporter=spec acceptance/desktop-ui.cjs
 python -B -X utf8 acceptance/test_desktop.py
+python -B -X utf8 acceptance/test_desktop_browse.py
+python -B -X utf8 acceptance/test_desktop_browse.py --zip
 python -B -X utf8 acceptance/test_desktop_controls.py
 python -B -X utf8 acceptance/test_surface_input.py
 python -B -X utf8 acceptance/test_desktop_room.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct
+python -B -X utf8 tests/test_history.py
 python -B -X utf8 tests/test_catchup.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct --catchup
 python -B -X utf8 acceptance/test_desktop_room.py --direct --hold
@@ -57,8 +60,9 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --vpn --direct
 python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 ~~~
 
-- 浏览器回归测试使用 Edge 和 `playwright-core`。优先查找本地 Node 依赖，也支持本机临时目录下已有的 `yiqikan-ui-gpt-playwright` 环境。检查正式入口和独立预览，覆盖七种场景、聊天、个人片单隔离、输入焦点、持续拖动进度条、窗口变窄和授权框清理。模拟预览不能证明真实联机已通过。
+- 浏览器回归测试使用 Edge 和 `playwright-core`。优先查找本地 Node 依赖，也支持本机临时目录下已有的 `yiqikan-ui-gpt-playwright` 环境。检查正式入口和独立预览，覆盖九种场景、观看历史、选片小窗、聊天、个人片单隔离、输入焦点、持续拖动进度条、窗口变窄和授权框清理。模拟预览不能证明真实联机已通过。
 - 从源码启动的 `test_desktop.py` 和不带 `--zip` 的 `test_desktop_room.py` 另需已构建的 `desktop/host/bin`、mpv 和 `packaging/deps/SyncCheck.mkv`。可以从便携包的 `media/` 复制这段无声测试片。测试借用 `desktop/host/tests/rig.py`，用临时副本启动正式页面。单窗口测试会短暂显示测试窗口及文件选择框，仅操作其所属进程。测试读取画面区域、真实播放推送和片单状态，验证文件名隐藏、静默入队、取消、全屏、暂停、跳转及关闭同步后的单机播放。
+- `test_desktop_browse.py` 使用临时生成的 90 秒影片。检查关闭重开、首页续播、清除记录、粘贴分流及保留暂停状态的选片小窗。通过测试窗口的调试接口向 WebView2 投放链接和本地文件，不移动桌面鼠标。加 `--zip` 后改用解压版。
 - `test_surface_input.py` 只对测试进程的视频窗口投递 Win32 鼠标消息，验证左右分区、长按复原、双击全屏和统一锁定。不移动系统鼠标。硬件命中与焦点路由另用 `desktop/host/tests/test_window.py --input` 验证。
 - `test_desktop_controls.py` 会生成第二条无声视频轨，验证暂停时切换清晰度、倍速、亮度、静音、音量、弹幕设置及画中画。闲置测试把测试窗口暂移至屏幕外，以宿主指针消息模拟唤醒，避免干扰正在使用的键鼠。
 - 100%、125%、150% 通过 WebView2 测试启动参数模拟。三档均检查真实播放画面与网页占位区域的对齐，完整操作流程在 100% 下执行。跨屏拖动、真实多机同看和系统鼠标拖文件仍须独立实测。
@@ -70,7 +74,7 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 
 ## 桌面网址验收
 
-使用正式 Test09 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。最后两条带 `--bili` 的命令会请求公开网站，其他命令只需本机服务。
+使用正式 Test10 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。最后两条带 `--bili` 的命令会请求公开网站，其他命令只需本机服务。
 
 ~~~powershell
 python -B -X utf8 acceptance/test_desktop_url.py --formats

@@ -42,7 +42,7 @@
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
       if (type !== "window.open_files") {
         entry.timer = setTimeout(() => settle(id, null,
-          failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")), 50000);
+          failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")), type === "window.snapshot" ? 80 : 50000);
       }
       try {
         if (files) host.postMessageWithAdditionalObjects(msg, files);
@@ -166,21 +166,26 @@
 
   // 仅在几何位置、可见性或缩放改变时通知宿主。空状态、正在加载和错误页都需露出网页。
   function followVideo(slot) {
-    let frame = 0, last = "";
+    let frame = 0, last = "", transitioning = false, needsReveal = true;
+    let placed = Promise.resolve();
     function recalc() {
       frame = 0;
       const { x, y, width, height } = slot.getBoundingClientRect();
-      const visible = online && !document.hidden && !slot.firstElementChild &&
-        width > 1 && height > 1 && ui.getState().playback.loaded;
-      const rect = { x, y, width, height, dpr: window.devicePixelRatio, visible: !!visible };
+      const state = ui.getState();
+      const pb = state.playback;
+      const visible = online && !document.hidden && pb.has_video !== false &&
+        width > 1 && height > 1 && pb.loaded;
+      const rect = { x, y, width, height, dpr: window.devicePixelRatio, visible: !!visible,
+        drop_blocked: !!state.drawer || !!(state.locked && pb.loaded),
+        cover: !!visible && (transitioning || !!slot.firstElementChild) };
       // mpv has its own HWND. Clip only the visible controls, keeping video geometry stable.
       rect.holes = [];
-      if (visible) {
+      if (visible && !rect.cover) {
         const shell = root.querySelector("#yqk-shell");
         const selector = shell.classList.contains("cinema")
           ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner"
           : "#yqk-tools,#yqk-meter,#yqk-boost";
-        for (const el of shell.querySelectorAll(selector)) {
+        for (const el of shell.querySelectorAll(selector + ",[data-video-hole]")) {
           const b = el.getBoundingClientRect();
           if (b.width && b.height && b.left < x + width && b.top < y + height &&
               b.right > x && b.bottom > y) {
@@ -190,16 +195,31 @@
         }
       }
       const key = JSON.stringify(rect);
-      if (key === last) return;
+      if (key === last) return placed;
+      const reveal = rect.visible && needsReveal;
+      needsReveal = !rect.visible || rect.cover;
       last = key;
-      send("window.video", rect).catch(e => { last = ""; toast(e.message, "error"); });
+      // 普通布局变化不等待重绘，首次露出和过渡收尾才需要宿主的显示回执。
+      if (!rect.cover && !reveal) delete rect.cover;
+      placed = send("window.video", rect).catch(e => {
+        if (last === key) { last = ""; needsReveal = true; toast(e.message, "error"); }
+      });
+      return placed;
     }
-    videoUpdate = () => { if (!frame) frame = requestAnimationFrame(recalc); };
+    client.setVideoCover = on => {
+      transitioning = on;
+      cancelAnimationFrame(frame);
+      return recalc();
+    };
+    videoUpdate = () => { if (!frame && !transitioning) frame = requestAnimationFrame(recalc); };
     const resize = new ResizeObserver(videoUpdate);
     for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-tools", "yqk-meter", "yqk-boost"]) {
       resize.observe(document.getElementById(id));
     }
     root.addEventListener("yqk-layout", videoUpdate);
+    root.addEventListener("transitionend", e => {
+      if (e.target.hasAttribute("data-video-hole")) videoUpdate();
+    });
     new MutationObserver(videoUpdate).observe(slot, { childList: true });
     window.addEventListener("resize", videoUpdate);
     document.addEventListener("visibilitychange", videoUpdate);
@@ -231,13 +251,6 @@
     videoUpdate();
   }
 
-  function clickAction(name) {
-    const buttons = root.querySelectorAll('[data-act="' + name + '"]');
-    for (const button of buttons) {
-      if (button.getClientRects().length) { button.click(); return; }
-    }
-  }
-
   function bridgeEvent(type, data) {
     const st = ui.getState();
     if (type === "state.snapshot") data = snapshot(data);
@@ -248,10 +261,7 @@
     }
     if (type === "playback.updated") {
       data = playback(data, st.queue.items);
-      const firstLoad = !st.playback.loaded && data.loaded;
       emit(type, data);
-      // 从命令行打开的影片也要进入播放界面。普通进度更新不能把用户从首页拉走。
-      if (firstLoad && st.view === "home" && !st.drawer) clickAction("go-player");
       videoUpdate();
       return;
     }
@@ -277,21 +287,70 @@
     }
   });
 
-  async function dropFiles(files) {
+  async function dropFiles(files, mode) {
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
-      const result = await send("window.drop", { mode: "play" }, files);
+      const result = await send("window.drop", { mode }, files);
+      if (mode === "queue") {
+        if (ui.getState().view === "player") toast("已加入我的片单");
+        return;
+      }
       if (result.opened?.status !== "loaded") return toast("播放器未确认加载。", "error");
       if (ui.getState().drawer?.type === "open") ui.closeDrawer();
       await ui.refresh();
     } catch (err) { toast(err.message, "error"); }
   }
 
-  window.addEventListener("dragover", e => e.preventDefault());
-  window.addEventListener("drop", e => {
+  // 只处理用户主动粘贴的内容。输入框、聊天和正在确认的请求保持原状。
+  const editing = e => e.target?.isContentEditable || e.target?.closest?.("input,textarea,select");
+  const mediaUrl = text => /^https?:\/\/[^\s]+$/i.test(text) && URL.canParse(text);
+  window.addEventListener("paste", e => {
+    if (!online || !ui || e.defaultPrevented || editing(e) || ui.getState().drawer) return;
+    const text = e.clipboardData?.getData("text/plain").trim() || "";
+    if (/^YQK4-/i.test(text) && !ui.getState().room.active) ui.openJoinWithInvite(text);
+    else if (mediaUrl(text)) ui.openUrlWithValue(text);
+    else return;
     e.preventDefault();
+  });
+
+  // 内部片单拖放由列表自己处理。外部投放永远走个人片单，分享另行确认。
+  let dragging = false;
+  function endDrop() {
+    if (dragging) ui.setDropState({ active: false });
+    dragging = false;
+  }
+  function updateDrop(e) {
+    const types = Array.from(e.dataTransfer.types);
+    if (types.includes("application/x-yiqikan-item") || e.defaultPrevented) return;
+    if (editing(e) && !types.includes("Files")) { endDrop(); return; }
+    e.preventDefault();
+    if (!online || !ui || ui.getState().drawer || (ui.getState().locked && ui.getState().playback.loaded) ||
+        !types.some(t => ["Files", "text/uri-list", "text/plain"].includes(t))) {
+      e.dataTransfer.dropEffect = "none";
+      return;
+    }
+    e.dataTransfer.dropEffect = "copy";
+    if (!dragging) ui.setDropState({ active: true });
+    dragging = true;
+    ui.setDropState({ active: true, side: ui.resolveDropMode(e.clientX, e.clientY) });
+  }
+  window.addEventListener("dragenter", updateDrop);
+  window.addEventListener("dragover", updateDrop);
+  window.addEventListener("dragleave", e => { if (!e.relatedTarget) endDrop(); });
+  window.addEventListener("dragend", endDrop);
+  window.addEventListener("blur", endDrop);
+  window.addEventListener("drop", e => {
     const files = Array.from(e.dataTransfer.files);
-    if (ui && files.length) dropFiles(files);
+    if (editing(e) && !files.length) { endDrop(); return; }
+    e.preventDefault();
+    if (!ui || !online || !dragging || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
+    const mode = ui.resolveDropMode(e.clientX, e.clientY);
+    endDrop();
+    if (files.length) return dropFiles(files, mode);
+    const link = e.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(s => s && !s.startsWith("#"));
+    const text = (link || e.dataTransfer.getData("text/plain")).trim();
+    if (mediaUrl(text)) ui.dropUrl(text, mode);
+    else toast("请拖入视频文件或完整的 HTTP / HTTPS 链接。", "warn");
   });
   window.addEventListener("keydown", e => {
     if (!ui || e.isComposing || ui.getState().drawer || !document.getElementById("yqk-tools").hidden ||

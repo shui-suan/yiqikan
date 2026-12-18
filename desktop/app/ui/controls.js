@@ -381,6 +381,7 @@
       try { localStorage.setItem("yqk-locked", on ? "1" : "0"); } catch {}
       if (on) { endHold(); cancelArrow(); close(); st.draggingSeek = false; }
       paintLock();
+      layout();
       notice(on ? "已锁定画面操作 · 按 L 或点锁形按钮解锁" : "已解锁");
       wake();
     }
@@ -440,7 +441,11 @@
     // Clicks on the picture reach the page through the window (mpv owns that part of the screen).
     function gesture(p) {
       if (p.kind === "hold_end") { endHold("mouse"); return; }
-      if (st.view !== "player" || !st.playback.loaded) return;
+      if (!st.playback.loaded) return;
+      if (st.view !== "player") {
+        if (!st.drawer && (p.kind === "tap" || p.kind === "double")) handleAction("go-player");
+        return;
+      }
       if (st.locked) { lockedHint(); return; }
       if (p.kind === "tap") {
         document.activeElement?.blur();

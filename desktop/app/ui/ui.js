@@ -115,7 +115,7 @@
       connectionError: "",
       view: "home",          // "home"（选片/房间大厅） | "player"（大画面放映）
       theme: readStoredTheme(),
-      sideTab: "room",       // "room" | "list" | "plugins"
+      sideTab: "room",       // "room" | "list"
       listScope: "personal", // "personal" | "room"
       folded: true,
       userFolded: false,
@@ -202,9 +202,10 @@
     let toastTimer = null;
     let drawerKey = "";
     let headerContent = "";
+    let landingHtml = "";
     let chatMounted = false;
     let unsubEvents = null;
-    let historyRequested = false;
+    let historyRevision = 0;
     let readyTimeout = null;
     let readyTimedOut = false;
     let flipGhost = null;
@@ -319,53 +320,19 @@
 
     // -------------------------------------------------------- 第二阶段：截帧平滑过渡（大画面 ↔ 小窗）
     function cancelTransition() {
-      flipSeq += 1;
+      ++flipSeq;
       clearTimeout(flipTimer);
-      flipTimer = null;
-      if (flipGhost) {
-        flipGhost.innerHTML = "";
-        flipGhost.remove();
-        flipGhost = null;
-      }
-    }
-
-    function requestSnapshotWithTimeout(ms) {
-      return new Promise(function (resolve) {
-        let settled = false;
-        const timer = setTimeout(function () {
-          if (settled) return;
-          settled = true;
-          resolve(null);
-        }, ms || 80);
-        try {
-          Promise.resolve(client.request("window.snapshot", { max_width: 960 }))
-            .then(function (res) {
-              if (settled) return;
-              settled = true;
-              clearTimeout(timer);
-              resolve(res && res.url ? res : null);
-            })
-            .catch(function () {
-              if (settled) return;
-              settled = true;
-              clearTimeout(timer);
-              resolve(null);
-            });
-        } catch (e) {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timer);
-            resolve(null);
-          }
-        }
-      });
+      if (!flipGhost) return;
+      flipGhost.remove();
+      flipGhost = null;
+      if (client.setVideoCover) client.setVideoCover(false);
     }
 
     async function transitionView(nextView) {
       if (st.view === nextView) return;
       const canFlip = Boolean(
         st.playback.loaded &&
-        st.playback.has_video !== false &&
+        st.playback.ready && st.playback.has_video !== false &&
         !elVideoSlot.hidden &&
         !prefersReducedMotion()
       );
@@ -383,29 +350,19 @@
         return;
       }
 
-      // 若 client.js 提供统一转场编排（含 window.video cover 控制），优先交由其编排
-      if (typeof client.beginVideoTransition === "function") {
-        cancelTransition();
-        try {
-          await client.beginVideoTransition({ fromRect: fromRect, toView: nextView, applyLayout: applyLayout });
-          return;
-        } catch (e) {
-          applyLayout();
-          return;
-        }
-      }
-
-      const seq = ++flipSeq;
-      const snap = await requestSnapshotWithTimeout(80);
+      cancelTransition();
+      const seq = flipSeq;
+      // 只用宿主返回的本影片画面，切片或断线后丢弃迟到的截图。
+      const snap = await Promise.race([
+        client.request("window.snapshot", { max_width: 960 }).catch(() => null),
+        new Promise(resolve => setTimeout(resolve, 80)),
+      ]);
       if (destroyed || seq !== flipSeq) return;
-
-      if (!snap || !snap.url) {
+      if (!snap || !/^data:image\/jpeg;base64,/.test(snap.url)) {
         applyLayout();
         return;
       }
 
-      cancelTransition();
-      flipSeq = seq;
       const ghost = document.createElement("div");
       ghost.className = "yqk-flip-ghost";
       ghost.setAttribute("data-video-hole", "");
@@ -420,40 +377,34 @@
       document.body.appendChild(ghost);
       flipGhost = ghost;
 
-      elShell.dispatchEvent(new CustomEvent("yqk-transition-start", { bubbles: true, detail: { toView: nextView } }));
+      // 先将画面一次摆到终点并遮盖。只移动网页里的静帧，不逐帧调整原生窗口。
       applyLayout();
-
+      if (client.setVideoCover) client.setVideoCover(true);
       const toRect = elVideoSlot.getBoundingClientRect();
       if (toRect.width < 16 || toRect.height < 16) {
         cancelTransition();
-        elShell.dispatchEvent(new CustomEvent("yqk-transition-end", { bubbles: true, detail: { toView: nextView } }));
         return;
       }
-
       requestAnimationFrame(function () {
-        if (destroyed || seq !== flipSeq || !flipGhost) return;
-        flipGhost.style.left = toRect.left + "px";
-        flipGhost.style.top = toRect.top + "px";
-        flipGhost.style.width = toRect.width + "px";
-        flipGhost.style.height = toRect.height + "px";
+        if (destroyed || seq !== flipSeq) return;
+        ghost.style.left = toRect.left + "px";
+        ghost.style.top = toRect.top + "px";
+        ghost.style.width = toRect.width + "px";
+        ghost.style.height = toRect.height + "px";
       });
 
-      flipTimer = setTimeout(function () {
+      flipTimer = setTimeout(async function () {
         if (destroyed || seq !== flipSeq) return;
-        elShell.dispatchEvent(new CustomEvent("yqk-transition-end", { bubbles: true, detail: { toView: nextView } }));
-        if (flipGhost) {
-          flipGhost.style.opacity = "0";
-          const doomed = flipGhost;
-          flipGhost = null;
-          setTimeout(function () {
-            doomed.innerHTML = "";
-            doomed.remove();
-          }, 160);
+        if (client.setVideoCover) {
+          await Promise.race([client.setVideoCover(false), new Promise(resolve => setTimeout(resolve, 350))]);
         }
+        if (destroyed || seq !== flipSeq) return;
+        ghost.remove();
+        flipGhost = null;
       }, 230);
     }
 
-    // -------------------------------------------------------- 第二阶段：动态分裂拖放分区
+    // -------------------------------------------------------- 拖放分区
     function renderDropZone() {
       if (!dropState.active) {
         elDropZone.classList.remove("is-open");
@@ -514,7 +465,7 @@
       if (box.width > 0) {
         return clientX >= box.left + box.width / 2 ? "queue" : "play";
       }
-      const stageRect = elStage.getBoundingClientRect();
+      const stageRect = (showMiniVideo() ? elVideoSlot : elStage).getBoundingClientRect();
       return clientX >= stageRect.left + stageRect.width / 2 ? "queue" : "play";
     }
 
@@ -557,7 +508,7 @@
 
     // -------------------------------------------------------- 主题与辅助判断
     function hasStageMedia() {
-      return Boolean(st.playback.loaded || st.loadingLabel || st.lastLoadError);
+      return Boolean(st.playback.loaded || st.loadingLabel);
     }
 
     function showPlayerStage() {
@@ -739,7 +690,13 @@
       );
       const nextLoaded = pb.loaded !== undefined ? Boolean(pb.loaded) : hasContent;
       const nextLoading = pb.loading !== undefined ? Boolean(pb.loading) : false;
-      const nextReady = pb.ready !== undefined ? Boolean(pb.ready) : (nextLoaded ? prev.ready : true);
+      const nextReady = pb.ready !== false;
+      if (!nextLoaded || (pb.item_id !== undefined && pb.item_id !== prev.item_id)) {
+        cancelTransition();
+        clearTimeout(readyTimeout);
+        readyTimeout = null;
+        readyTimedOut = false;
+      }
       if (pb.ready === false && prev.ready !== false) readyTimedOut = false;
       if (pb.ready === true || !nextLoaded) readyTimedOut = false;
       st.playback = {
@@ -751,7 +708,7 @@
         loaded: nextLoaded,
         loading: nextLoading,
         ready: nextReady,
-        has_video: pb.has_video !== undefined ? Boolean(pb.has_video) : prev.has_video,
+        has_video: pb.has_video !== false,
         title: pb.title !== undefined ? String(pb.title || "") : prev.title,
         kind: pb.kind !== undefined ? pb.kind : prev.kind,
         source_hint: pb.source_hint !== undefined ? pb.source_hint : prev.source_hint,
@@ -770,9 +727,11 @@
     }
 
     function applyHistory(raw) {
+      historyRevision++;
       const norm = normalizeHistoryState(raw);
       st.historyEnabled = norm.enabled;
       st.history = norm.enabled ? norm.items : [];
+      if (!st.history.length) st.historyExpanded = false;
     }
 
     function applySnapshot(snap) {
@@ -780,7 +739,7 @@
       if (snap.playback) applyPlayback(snap.playback);
       if (snap.queue !== undefined) st.queue = normalizeQueuePage(snap.queue);
       if (snap.current_id !== undefined) st.currentId = snap.current_id;
-      if (snap.history !== undefined) applyHistory(snap.history);
+      applyHistory(snap.history || { enabled: false, items: [] });
       if (Array.isArray(snap.plugins)) {
         st.plugins = snap.plugins.slice();
         const syncPlg = pluginById("sync");
@@ -795,8 +754,9 @@
     async function fetchHistoryQuietly(limit) {
       if (!st.connected || !st.historyEnabled) return;
       try {
+        const revision = ++historyRevision;
         const res = await client.request("history.list", { limit: limit || 50 });
-        if (res) {
+        if (res && st.connected && !destroyed && revision === historyRevision) {
           applyHistory(res);
           if (!showPlayerStage()) renderLanding();
         }
@@ -830,10 +790,6 @@
           }
         }
         renderAll();
-        if (!historyRequested && !st.history.length && st.historyEnabled) {
-          historyRequested = true;
-          fetchHistoryQuietly(20);
-        }
       } catch (err) {
         st.connected = false;
         st.connectionError = (err && err.message) || "无法连接到本机桥服务";
@@ -864,7 +820,7 @@
           return;
         }
         if (wasLoaded !== st.playback.loaded) {
-          if (!st.playback.loaded && !st.loadingLabel && !st.lastLoadError) {
+          if (!st.playback.loaded && !st.loadingLabel) {
             st.view = "home";
           }
           renderAll();
@@ -899,7 +855,7 @@
         renderStageBanner();
         renderHeader();
         if (st.connected && wasDisconnected) {
-          historyRequested = false;
+          historyRevision++;
           showToast("ok", "已重新连接");
           loadInitialState();
         } else if (!st.connected) {
@@ -908,7 +864,8 @@
           st.loadingLabel = "";
           readyTimedOut = false;
           if (readyTimeout) { clearTimeout(readyTimeout); readyTimeout = null; }
-          showToast("error", st.connectionError);
+          st.toast = null;
+          renderToast();
         }
       } else if (type === "window.fullscreen_changed") {
         st.fullscreen = Boolean(payload.enabled);
@@ -952,9 +909,10 @@
         showToast("warn", "请输入视频网址或选择本地文件");
         return false;
       }
+      const previousView = st.view;
       cancelTransition();
       st.view = "player";
-      st.loadingLabel = o.title || cleanInput;
+      st.loadingLabel = o.title || extractHost(cleanInput) || "影片";
       st.lastLoadError = "";
       renderAll();
 
@@ -974,7 +932,7 @@
         const data = await client.request("open", payload);
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
-          if (data.item_id) st.currentId = data.item_id;
+          st.currentId = data.item_id || null;
           st.playback.loaded = true;
           if (st.room.active) {
             st.room.following = false;
@@ -985,12 +943,14 @@
           renderAll();
           return true;
         }
+        st.view = previousView;
         st.lastLoadError = "播放器未确认加载完成";
         showToast("error", st.lastLoadError);
         renderAll();
         return false;
       } catch (err) {
         st.loadingLabel = "";
+        st.view = previousView;
         if (err && err.code === "UNTRUSTED_DOMAIN") {
           const host = err.host || extractHost(cleanInput) || "未知网站";
           openDrawer({
@@ -1015,6 +975,7 @@
     async function requestQueueSelect(id, opts) {
       const o = opts || {};
       const item = st.queue.items.find(function (x) { return x.id === id; });
+      const previousView = st.view;
       cancelTransition();
       st.view = "player";
       st.loadingLabel = item ? itemLabel(item) : "影片";
@@ -1038,12 +999,14 @@
           renderAll();
           return true;
         }
+        st.view = previousView;
         st.lastLoadError = "播放器未确认加载完成";
         showToast("error", st.lastLoadError);
         renderAll();
         return false;
       } catch (err) {
         st.loadingLabel = "";
+        st.view = previousView;
         if (err && err.code === "UNTRUSTED_DOMAIN") {
           const host = err.host || (item && extractHost(item.uri)) || "未知网站";
           openDrawer({
@@ -1082,7 +1045,7 @@
         const data = await client.request("history.resume", payload);
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
-          if (data.item_id) st.currentId = data.item_id;
+          st.currentId = data.item_id || null;
           st.playback.loaded = true;
           st.view = "player";
           if (st.room.active) st.room.following = false;
@@ -1109,10 +1072,6 @@
           });
           renderAll();
           return false;
-        }
-        // 兼容并行开发期：若 history.resume 尚未接入但片单里有对应条目，尝试直接选片
-        if (entry.item_id && st.queue.items.some(function (q) { return q.id === entry.item_id; })) {
-          return requestQueueSelect(entry.item_id);
         }
         // 失败时保留原列表和房间同步状态，不强制踢离
         st.view = prevView;
@@ -1349,8 +1308,15 @@
 
     function renderLanding() {
       const visible = !showPlayerStage();
+      if (!showMiniVideo() && elVideoSlot.parentElement !== elStage) {
+        elDeck.before(elVideoSlot, elDropZone);
+      }
       elLanding.hidden = !visible;
-      if (!visible) return;
+      if (!visible) {
+        landingHtml = "";
+        elLanding.replaceChildren();
+        return;
+      }
 
       const inRoom = st.room.active;
       const scope = inRoom ? st.listScope : "personal";
@@ -1358,9 +1324,7 @@
       const blocks = [];
 
       const resumable = st.historyEnabled ? st.history.find(function (h) { return !h.done && h.pos > 0; }) : null;
-      const otherHistory = st.historyEnabled
-        ? st.history.filter(function (h) { return !resumable || h.id !== resumable.id; }).slice(0, 7)
-        : [];
+      const hasHistory = !inRoom && st.historyEnabled && st.history.length > 0;
 
       // 1. 若正在播放并切回选片：顶部轻播报 + 右侧紧贴小窗槽（上方 #video-slot，下方 -5/▶/+5 HWND-safe）
       if (st.playback.loaded) {
@@ -1377,7 +1341,7 @@
               '</div>' +
             '</div>' +
             '<div class="yqk-mini-slot-shell">' +
-              '<div class="yqk-mini-spacer" aria-hidden="true"></div>' +
+              '<div class="yqk-mini-spacer"></div>' +
               '<div class="yqk-mini-dock-ctrl">' +
                 '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
                 '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
@@ -1401,45 +1365,45 @@
                 '</div>' +
               '</div>' +
               '<div class="yqk-resume-actions">' +
-                (otherHistory.length
-                  ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
-                  : "") +
                 '<button type="button" class="yqk-btn primary" data-act="history-resume" data-id="' + esc(resumable.id) + '">' + icon("play", 15) + '继续播放</button>' +
               '</div>' +
             '</div>' +
-            (st.historyExpanded && otherHistory.length
-              ? '<div class="yqk-history-more">' +
-                  '<div class="yqk-history-head">' +
-                    '<span>最近看过（仅存本机）</span>' +
-                    '<button type="button" class="yqk-btn quiet sm" data-act="history-clear">清除记录</button>' +
-                  '</div>' +
-                  '<div class="yqk-rows">' +
-                    otherHistory.map(function (h) {
-                      const stateText = h.done ? "已看完" : ("看到 " + fmtTime(h.pos));
-                      return (
-                        '<div class="yqk-row" data-row-id="' + esc(h.id) + '">' +
-                          '<button type="button" class="yqk-row-pick" data-act="history-resume" data-id="' + esc(h.id) + '">' +
-                            '<span class="yqk-row-main">' +
-                              '<span class="yqk-row-title">' + esc(h.title) + '</span>' +
-                              '<span class="yqk-row-meta yqk-num">' + esc(sourceLabel(h)) + ' · ' + stateText + '</span>' +
-                            '</span>' +
-                            (h.dur > 0 ? '<span class="yqk-row-dur yqk-num">' + fmtTime(h.dur) + '</span>' : "") +
-                          '</button>' +
-                          '<div class="yqk-row-actions">' +
-                            '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="history-remove" data-id="' + esc(h.id) + '" title="移除记录">' + icon("trash", 14) + '</button>' +
-                          '</div>' +
-                        '</div>'
-                      );
-                    }).join("") +
+          '</section>'
+        );
+      }
+      // 只剩一条、全部看完或正在小窗播放时也可以清理本机记录。
+      if (hasHistory && st.historyExpanded) {
+        blocks.push(
+          '<div class="yqk-history-more">' +
+          '<div class="yqk-history-head">' +
+            '<span>最近看过（仅存本机）</span>' +
+            '<button type="button" class="yqk-btn quiet sm" data-act="history-clear">清除记录</button>' +
+          '</div>' +
+          '<div class="yqk-rows">' +
+            st.history.map(function (h) {
+              const stateText = h.done ? "已看完" : ("看到 " + fmtTime(h.pos));
+              return (
+                '<div class="yqk-row" data-row-id="' + esc(h.id) + '">' +
+                  '<button type="button" class="yqk-row-pick" data-act="history-resume" data-id="' + esc(h.id) + '">' +
+                    '<span class="yqk-row-main">' +
+                      '<span class="yqk-row-title">' + esc(h.title) + '</span>' +
+                      '<span class="yqk-row-meta yqk-num">' + esc(sourceLabel(h)) + ' · ' + stateText + '</span>' +
+                    '</span>' +
+                    (h.dur > 0 ? '<span class="yqk-row-dur yqk-num">' + fmtTime(h.dur) + '</span>' : "") +
+                  '</button>' +
+                  '<div class="yqk-row-actions">' +
+                    '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="history-remove" data-id="' + esc(h.id) + '" title="移除记录">' + icon("trash", 14) + '</button>' +
                   '</div>' +
                 '</div>'
-              : "") +
-          '</section>'
+              );
+            }).join("") +
+          '</div>' +
+        '</div>'
         );
       }
 
       // 3. 冷启动极简引导（未进房 + 无可续播 + 无片单 + 未播放）或 统一片单区
-      if (!inRoom && !st.playback.loaded && !resumable && !st.queue.items.length) {
+      if (!inRoom && !st.playback.loaded && !hasHistory && !st.queue.items.length) {
         blocks.push(
           '<section class="yqk-empty-hero">' +
             logo(38) +
@@ -1466,6 +1430,9 @@
             '<div class="yqk-list-head">' +
               tabsHtml +
               '<div class="yqk-list-head-ops">' +
+                (hasHistory
+                  ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history" aria-expanded="' + st.historyExpanded + '">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
+                  : "") +
                 (scope === "personal" && st.queue.items.length > 1
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
                   : "") +
@@ -1479,7 +1446,18 @@
         );
       }
 
-      elLanding.innerHTML = '<div class="yqk-landing-wrap">' + blocks.join("") + '</div>';
+      const miniBar = showMiniVideo() ? blocks.shift() : "";
+      const rest = blocks.join("");
+      const html = '<div class="yqk-landing-wrap">' + (miniBar
+        ? miniBar + '<div class="yqk-mini-list">' + rest + '</div>'
+        : rest) + '</div>';
+      if (html !== landingHtml) {
+        landingHtml = html;
+        elLanding.innerHTML = html;
+      }
+      // 复用真实节点并跟随布局，侧栏、横幅、滚动和 DPI 变化无需猜测坐标。
+      const dock = miniBar && elLanding.querySelector(".yqk-mini-spacer");
+      if (dock && elVideoSlot.parentElement !== dock) dock.append(elVideoSlot, elDropZone);
     }
 
     function renderStageBanner() {
@@ -1492,6 +1470,14 @@
           '<div class="yqk-banner-actions">' +
             '<button type="button" class="yqk-btn danger sm" data-act="reconnect">' + icon("refresh", 13) + '重新连接</button>' +
           '</div>';
+        return;
+      }
+      if (isPrivateInRoom() && !st.playback.loaded && st.room.currentItemId != null) {
+        elStageBanner.hidden = false;
+        elStageBanner.className = "yqk-stage-banner private";
+        elStageBanner.innerHTML =
+          '<div class="yqk-banner-left">已暂停跟随房间</div>' +
+          '<button type="button" class="yqk-btn primary sm" data-act="room-back">回到房间进度</button>';
         return;
       }
       if (isPrivateInRoom() && st.playback.loaded) {
@@ -1601,19 +1587,6 @@
           '</div>';
         return;
       }
-      if (st.lastLoadError && !st.playback.loaded) {
-        elVideoSlot.innerHTML =
-          '<div class="yqk-slot-empty">' +
-            icon("alert", 30) +
-            '<strong>影片加载失败</strong>' +
-            '<span>' + esc(st.lastLoadError) + '</span>' +
-            '<div style="display:flex;gap:8px;margin-top:4px;">' +
-              '<button type="button" class="yqk-btn plain sm" data-act="go-home">返回选片</button>' +
-              '<button type="button" class="yqk-btn primary sm" data-act="drawer-open">换一部影片</button>' +
-            '</div>' +
-          '</div>';
-        return;
-      }
       if (typeof client.renderPreviewCanvas === "function") {
         client.renderPreviewCanvas(elVideoSlot, st);
       } else if (elVideoSlot.firstChild) {
@@ -1693,21 +1666,13 @@
     }
 
     function renderNav() {
-      // 仅在放映态展开侧栏时提供「放映室 / 片单 / 插件」切换；
-      // 大厅态下左主区已经是片单，右侧栏专注成员与聊天（隐藏冗余 Tab 栏）
+      // 选片页左边已有片单，插件只保留顶栏入口。
       const inPlayer = showPlayerStage();
-      if (!inPlayer && st.room.active) {
-        elNav.hidden = true;
-        return;
-      }
-      if (!inPlayer && !st.room.active) {
-        elNav.hidden = true;
-        return;
-      }
-      elNav.hidden = false;
-      const tabs = st.room.active
-        ? [["room", "users", "放映室"], ["list", "list", "片单"]]
-        : [["list", "list", "片单"], ["plugins", "plug", "插件"]];
+      elSideBody.hidden = !inPlayer && !st.room.active;
+      elNav.hidden = !inPlayer || !st.room.active;
+      if (!st.room.active) st.sideTab = "list";
+      if (elNav.hidden) return;
+      const tabs = [["room", "users", "放映室"], ["list", "list", "片单"]];
       if (!tabs.some(function (t) { return t[0] === st.sideTab; })) {
         st.sideTab = tabs[0][0];
       }
@@ -2020,7 +1985,8 @@
         box.innerHTML = '<div class="yqk-msg sys">房间已就绪</div>';
         return;
       }
-      box.innerHTML = st.room.chat.map(function (m) {
+      const follow = box.scrollHeight - box.clientHeight - box.scrollTop <= 8;
+      const messages = st.room.chat.map(function (m) {
         if (m.kind === "sys" || m.kind === "error") {
           return '<div class="yqk-msg sys">' + esc(m.text) + '</div>';
         }
@@ -2034,7 +2000,9 @@
           '</div>'
         );
       }).join("");
-      box.scrollTop = box.scrollHeight;
+      if (box.innerHTML === messages) return;
+      box.innerHTML = messages;
+      if (follow) box.scrollTop = box.scrollHeight;
     }
 
     function memberStateHtml(m) {
@@ -2167,11 +2135,6 @@
             headHtml +
             buildUnifiedPlaylistHtml(rows, showRoom ? "room" : "personal", { compact: true }) +
           '</div>';
-        return;
-      }
-
-      if (activeTab === "plugins") {
-        elSideBody.innerHTML = '<div class="yqk-side-scroll">' + buildPluginsListHtml() + '</div>';
         return;
       }
 
@@ -2445,7 +2408,6 @@
             showToast("error", (err && err.message) || "未能切换到自己看");
           }
           return;
-        case "mode-room":
         case "room-back":
           if (!st.room.active) return;
           try {
@@ -2481,7 +2443,9 @@
         case "cancel-catchup":
           if (!st.room.active) return;
           try {
-            const res = await syncCall(act === "room-catchup" ? "room.catchup" : "room.cancel_catchup", {});
+            const start = act === "room-catchup";
+            const res = await syncCall(start ? "room.catchup" : "room.cancel_catchup",
+              start ? { id: st.room.currentItemId } : {});
             applySyncState(res || {});
             renderAll();
           } catch (err) {
@@ -2533,7 +2497,7 @@
         case "drawer-share-current":
           openDrawer({
             type: "share",
-            item_id: st.currentId || "",
+            item_id: st.playback.item_id || "",
             title: st.playback.title || "当前影片",
             kind: st.playback.kind || "url",
             source: sourceLabel(st.playback),
@@ -2646,12 +2610,12 @@
     // 应用内片单条目拖拽至分裂落点区（外置文件拖放由 client.js 通过 setDropState / resolveDropMode 驱动）
     function onRowDragStart(e) {
       const row = e.target.closest && e.target.closest(".yqk-row[data-row-id]");
-      if (!row || !root.contains(row)) return;
+      if (!row || !root.contains(row) || st.locked || st.drawer) return;
       const scope = row.dataset.dragScope === "room" ? "room" : "personal";
       internalDrag = { id: row.dataset.rowId, scope: scope };
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "copyMove";
-        try { e.dataTransfer.setData("text/plain", row.dataset.rowId); } catch (err) {}
+        e.dataTransfer.setData("application/x-yiqikan-item", row.dataset.rowId);
       }
       setDropState({ active: true, side: "", scope: scope === "room" ? "room" : (st.room.active && st.listScope === "room" ? "room" : "personal") });
     }
@@ -2770,6 +2734,7 @@
       openBrowse: function () { handleAction("go-home"); },
       openPlayer: function () { handleAction("go-player"); },
       openJoinWithInvite: function (inviteText) { openDrawer({ type: "join", invite: inviteText || "" }); },
+      dropUrl: function (url, mode) { return mode === "queue" ? requestQueueAdd(url) : requestOpen(url); },
       openUrlWithValue: function (urlText) { openDrawer({ type: "url", queueOnly: false, value: urlText || "" }); },
       getState: function () { return st; },
     };

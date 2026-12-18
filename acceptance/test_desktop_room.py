@@ -19,7 +19,7 @@ RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
 def released(tmp):
     apps = []
     for name in ["甲", "乙"]:
-        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test09")
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test10")
         archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         print("窗口", name, version)
@@ -154,7 +154,7 @@ async def catchup(a, b):
     await action(a, "cancel-catchup")
     await a.until("room.private && !room.catchup.active && last.rate===1.5", 4)
     print("通过  倍速菜单、暂停、取消恢复 1.5×，朋友仍暂停在 24 秒")
-    await action(a, "mode-room")
+    await action(a, "room-catchup")
     await a.until("room.private && room.catchup.active && !last.paused", 5)
     if "--hold" in sys.argv:
         # Interrupt automatic catch-up with a slow press, then let the same
@@ -269,7 +269,7 @@ async def paired(a, b, mode, settings):
     if "--wrong-key" in sys.argv:
         pieces = invite.split()
         pieces[2] = ("A" if pieces[2][0] != "A" else "B") + pieces[2][1:]
-        await b.js("""{const form=document.querySelector('#yqk-landing form');
+        await b.js("""{const form=document.querySelector('#yqk-form-join');
             form.querySelector('#yqk-join-nick').value='观众乙';
             form.querySelector('#yqk-join-invite').value=%s;
             form.requestSubmit()}""" % json.dumps(" ".join(pieces)))
@@ -279,7 +279,7 @@ async def paired(a, b, mode, settings):
             !document.querySelector('#yqk-form-join [type=submit]').disabled""")
         assert await b.js("faults.splice(0).join() === 'AUTH_FAILED'")
         print("通过  拒绝错误连接码，保留加入表单，允许原地重试")
-    await b.js("""const form=document.querySelector('#yqk-landing form');
+    await b.js("""const form=document.querySelector('#yqk-form-join');
         form.querySelector('#yqk-join-nick').value='观众乙';
         form.querySelector('#yqk-join-invite').value=%s;
         form.requestSubmit()""" % json.dumps(invite))

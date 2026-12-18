@@ -36,6 +36,7 @@ check("正式入口在普通浏览器中提示使用桌面程序，不载入演�
 }, "index.html");
 
 for (const [preset, marker] of [
+  ["home-resume", "#yqk-resume"], ["lobby", "#yqk-room-members"],
   ["empty", "#yqk-landing"], ["solo", "#yqk-side [data-act=pick-personal]"],
   ["room", "#yqk-room-members"], ["private", "#yqk-stage-banner.private"],
   ["untrusted", "#yqk-drawer [data-act=trust-confirm]"],
@@ -46,14 +47,89 @@ for (const [preset, marker] of [
     await choose(preset);
     await p.waitForSelector(marker);
     assert(await slot.evaluate(el => el === document.getElementById("video-slot")));
-    assert.equal(await slot.isVisible(), preset !== "empty");
+    const playing = !["empty", "home-resume", "missing", "lobby"].includes(preset);
+    assert.equal(await slot.isVisible(), playing);
+    assert.equal(await p.locator("#yqk-deck").isVisible(), playing);
     if (preset === "untrusted") {
       await act("trust-confirm");
       await p.waitForSelector("#yqk-drawer[hidden]", { state: "attached" });
+      await p.waitForFunction(() => document.querySelector(".yqk-movie-title")?.textContent.includes("indie.example.org"));
       assert.match(await p.innerText(".yqk-movie-title"), /indie\.example\.org/);
     }
   });
 }
+
+check("续播只展示未完播项，最后一条和已完播项都可清理", async (p, act, choose) => {
+  await choose("home-resume");
+  await p.waitForSelector("#yqk-resume");
+  const count = await p.locator("#yqk-landing [data-act=pick-personal]").count();
+  await act("toggle-history");
+  assert.equal(await p.locator("[data-act=history-remove]").count(), 2);
+  await p.locator('[data-act=history-remove][data-id=h_1]').click();
+  await p.waitForSelector("#yqk-resume", {state: "detached"});
+  await act("toggle-history");
+  await act("toggle-history");
+  assert.equal(await p.locator("[data-act=history-remove]").count(), 1);
+  await act("history-clear");
+  await p.waitForSelector("[data-act=toggle-history]", {state: "detached"});
+  assert.equal(await p.locator("#yqk-landing [data-act=pick-personal]").count(), count);
+});
+
+check("继续观看使用同一个历史 ID 重新确认域名，取消和失败保留选片页", async (p, act, choose) => {
+  await choose("home-resume");
+  await p.waitForSelector("#yqk-resume");
+  await p.evaluate(() => {
+    const mock = window.YqkPreview.mock, request = mock.request;
+    window.attempts = [];
+    mock.request = async (name, data) => {
+      if (name !== "history.resume") return request(name, data);
+      window.attempts.push(data);
+      if (!data.trust_once) throw {code: "UNTRUSTED_DOMAIN", host: "new.example.org"};
+      if (window.attempts.length === 3) throw {code: "BAD_REQUEST", message: "文件不可用"};
+      return request(name, data);
+    };
+  });
+  await act("history-resume");
+  await act("trust-cancel");
+  await act("history-resume");
+  await act("trust-confirm");
+  await p.waitForSelector("#yqk-resume");
+  assert.equal(await p.locator("#video-slot").isVisible(), false);
+  assert.deepEqual(await p.evaluate(() => window.attempts[2]), {id:"h_1", trust_once:true, trust_host:"new.example.org"});
+  await act("history-resume");
+  await act("trust-confirm");
+  await p.waitForFunction(() => window.YqkPreview.app.getState().playback.pos >= 310);
+  assert(await p.locator("#video-slot").isVisible());
+});
+
+check("小窗与放映切换保留房间状态、输入焦点、草稿和聊天阅读位置", async p => {
+  const input = await p.waitForSelector("#yqk-chat-input");
+  const slot = await p.waitForSelector("#video-slot");
+  await input.fill("还没发出去");
+  await p.evaluate(() => {
+    const {app, mock} = window.YqkPreview;
+    for (let i = 0; i < 30; i++) mock.hostEvent("plugin.event", {
+      plugin_id: "sync", name: "room.chat", data: {from:"朋友", text:"消息" + i},
+    });
+    document.querySelector("#yqk-messages").scrollTop = 30;
+    app.openBrowse();
+  });
+  await p.waitForSelector(".has-mini-video");
+  await p.waitForSelector(".yqk-flip-ghost", {state:"detached"});
+  for (const width of [1280, 749]) {
+    await p.setViewportSize({width, height:600});
+    assert(await slot.evaluate(el => {
+      const r = el.getBoundingClientRect(), ctrl = document.querySelector(".yqk-mini-dock-ctrl").getBoundingClientRect();
+      return r.width >= 150 && r.bottom <= ctrl.top && Math.abs(r.right - ctrl.right) < 1;
+    }));
+  }
+  await p.evaluate(() => window.YqkPreview.mock.hostEvent("window.gesture", {kind:"tap"}));
+  await p.waitForSelector("#yqk-deck");
+  assert(await slot.evaluate(el => el === document.querySelector("#video-slot")));
+  assert(await input.evaluate(el => el === document.activeElement && el.value === "还没发出去"));
+  assert(await p.evaluate(() => window.YqkPreview.app.getState().room.following));
+  assert.equal(await p.locator("#yqk-messages").evaluate(el => el.scrollTop), 30);
+});
 
 check("聊天空格、发消息、私人选片、取消分享、回房、退房保留片单", async (p, act) => {
   const input = p.locator("#yqk-chat-input");
@@ -91,7 +167,7 @@ check("同片回看可智能追赶、取消和立即同步，换片不显示追�
   await p.click("#yqk-btn-rate");
   await p.click("[data-action=catchup]");
   await act("cancel-catchup");
-  await act("mode-room");
+  await act("room-catchup");
   await p.waitForSelector("[data-act=cancel-catchup]");
   await act("room-back");
   await p.waitForSelector("#yqk-room-members");
@@ -105,7 +181,7 @@ check("首页建房时，播放进度刷新后保留输入值和焦点", async (
   await p.waitForSelector("#yqk-side [data-act=pick-personal]");
   await act("go-home");
   await act("drawer-create");
-  const nick = p.locator("#yqk-landing #yqk-create-nick");
+  const nick = p.locator("#yqk-drawer #yqk-create-nick");
   await nick.fill("昵称修改中");
   const time = p.locator(".yqk-hero-sub");
   const before = await time.innerText();
@@ -122,7 +198,7 @@ check("切换预览场景后不会留下上一条域名授权按钮", async (p, 
   assert.equal(await p.locator("[data-act=trust-confirm]:visible").count(), 0);
 });
 
-for (const [preset, scope] of [["empty", "#yqk-landing"], ["solo", "#yqk-drawer"]]) {
+for (const [preset, scope] of [["empty", "#yqk-drawer"], ["solo", "#yqk-drawer"]]) {
   check("建房切换网卡、端口映射和独立服务器 " + preset, async (p, act, choose) => {
     await p.setViewportSize({width: 840, height: 565});
     await choose(preset);
@@ -156,7 +232,7 @@ for (const [preset, scope] of [["empty", "#yqk-landing"], ["solo", "#yqk-drawer"
 check("先监听再填外部地址，允许稍后填写、修改和取消", async (p, act, choose) => {
   await choose("empty");
   await act("drawer-create");
-  const create = p.locator("#yqk-landing #yqk-form-create");
+  const create = p.locator("#yqk-drawer #yqk-form-create");
   await create.locator("#yqk-create-nick").fill("小夏");
   await create.locator("[name=network][value=map] + span").click();
   assert.equal(await create.locator("[name=external]").evaluate(e => e.required), false);

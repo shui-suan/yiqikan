@@ -745,6 +745,9 @@
           return makeRoomPayload();
         }
         if (act === "room.catchup" || act === "room.cancel_catchup") {
+          if (act === "room.catchup" && (!a.id || a.id !== sim.room.current_id)) {
+            throw { code: "BAD_REQUEST", message: "请确认房间当前影片" };
+          }
           const c = previewChase();
           if (act === "room.cancel_catchup") endChase();
           else if (c && !c.active) {
@@ -814,6 +817,11 @@
     // 仅在预览模式下给 #video-slot 渲染一个克制的占位画面；正式宿主不注入此函数，#video-slot 保持空白给 mpv
     function renderPreviewCanvas(slotEl, uiState) {
       const pb = uiState.playback;
+      if (uiState.view === "home") {
+        slotEl.innerHTML = '<div style="height:100%;display:grid;place-content:center;text-align:center;background:linear-gradient(145deg,#1d2639,#44332e);color:#fff;font-size:13px">' +
+          (pb.paused ? "已暂停" : "播放中 · " + escText(pb.rate) + "×") + '</div>';
+        return;
+      }
       const modeText = uiState.room.active
         ? (uiState.room.following ? "房间同看画面（真实运行由 mpv 嵌入此槽位）" : "私人预览画面（仅自己可见 · 真实运行由 mpv 嵌入此槽位）")
         : "单机播放画面（真实运行由 mpv 嵌入此槽位）";

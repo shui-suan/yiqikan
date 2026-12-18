@@ -16,5 +16,7 @@ tests/panel_*.png
 *.key
 profile.json
 queue.json
+history.json
+history.lock
 runtime.json
 yiqikan-browser/

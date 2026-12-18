@@ -53,6 +53,8 @@ async def fit(app):
     """比较宿主客户区内的真实 mpv 窗口和网页占位区域，按设备像素计算。"""
     for _ in range(40):
         await asyncio.sleep(.08)
+        if await app.js("document.querySelector('#yqk-side').getAnimations().some(a => a.playState==='running')"):
+            continue
         rect = await app.js("""(() => {
           const r = document.getElementById('video-slot').getBoundingClientRect();
           return [r.left,r.top,r.right,r.bottom].map(x => Math.round(x*devicePixelRatio))
@@ -100,8 +102,8 @@ async def run(app, scale):
     print("通过  点击暂停，进度条跳到 24 秒", await app.js("observed.at(-1).pos"))
 
     await act("toggle-fold")
-    wide = await fit(app)
-    assert wide[2] > initial[2]
+    narrow = await fit(app)
+    assert narrow[2] < initial[2]
     await act("toggle-fold")
     assert await fit(app) == initial
     await act("ctrl-fullscreen")
@@ -111,9 +113,11 @@ async def run(app, scale):
     assert await fit(app) == initial
     print("通过  收放侧栏、进出全屏、还原画面")
 
-    await act("drawer-url-queue")
+    await act("toggle-fold")
+    await act("drawer-open")
+    await act("drawer-url")
     await app.js("""document.querySelector('#yqk-drawer input').value = 'https://test.example.invalid/movie';
-        document.querySelector('#yqk-drawer form').requestSubmit()""")
+        document.querySelector('#yqk-drawer [data-act=url-queue]').click()""")
     await app.until("document.querySelectorAll('#yqk-side [data-act=pick-personal]').length===2")
     await app.js("document.querySelectorAll('#yqk-side [data-act=pick-personal]')[1].click()")
     await app.until("!!document.querySelector('#yqk-drawer [data-act=trust-cancel]')")
@@ -125,25 +129,28 @@ async def run(app, scale):
     print("通过  静默入队、陌生网站提示、取消后原片仍暂停在 24 秒")
 
     await act("go-home")
-    for _ in range(30):
-        await asyncio.sleep(.05)
-        if not rig.u.IsWindowVisible(app.mpv_window()):
-            break
-    assert not rig.u.IsWindowVisible(app.mpv_window())
+    await app.until("!!document.querySelector('.has-mini-video')")
+    mini = await fit(app)
+    assert mini[2] - mini[0] == 224 and mini[3] - mini[1] == 126
+    assert await app.js("observed.at(-1).paused && Math.abs(observed.at(-1).pos - 24)<0.25")
     await act("go-player")
+    await app.until("!document.querySelector('.has-mini-video')")
     await fit(app)
-    await click(app, '[data-tab=plugins]')
+    if await app.js("document.getElementById('yqk-shell').classList.contains('folded')"):
+        await act("toggle-fold")
+    await act("drawer-plugins")
     await click(app, '[data-act=toggle-plugin][data-id=sync]')
     await app.until("!document.querySelector('[data-id=sync] .yqk-toggle').classList.contains('yes')")
-    await click(app, '[data-tab=list]')
+    await act("drawer-close")
     await act("pick-personal")
     await app.until("observed.at(-1).paused === false && observed.at(-1).pos < 10 && !observed.at(-1).loading")
     await fit(app)
-    print("通过  返回首页隐藏画面、恢复播放器、关闭同步后从个人片单重播")
+    print("通过  选片小窗保留进度、恢复播放器、关闭同步后从个人片单重播")
 
     local = Path(app.dir) / "本地测试 副片.mkv"
     shutil.copyfile(rig.CHECK_VIDEO, local)
-    queue_button = "#yqk-side [data-act=pick-file-queue]"
+    await act("drawer-open")
+    queue_button = "#yqk-drawer [data-act=pick-file-queue]"
     count = "document.querySelectorAll('#yqk-side [data-act=pick-personal]').length"
     await pick(app, queue_button)
     assert await app.js(count) == 2

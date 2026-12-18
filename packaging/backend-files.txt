@@ -15,6 +15,7 @@ yqk/common.py
 yqk/config.py
 yqk/control.py
 yqk/danmaku.py
+yqk/history.py
 yqk/media.py
 yqk/mpvipc.py
 yqk/netclient.py
