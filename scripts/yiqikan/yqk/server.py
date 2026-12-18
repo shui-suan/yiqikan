@@ -388,15 +388,36 @@ class Server:
 
     def _on_ctl(self, m, msg):
         room = m.room
+        # Older clients omit item/rev. A delayed action from the previous
+        # film must never seek, play or pause its successor.
+        if "item" in msg and as_int(msg["item"]) != room.current:
+            return
         op = msg.get("op")
         pos = as_pos(msg.get("pos"))
         if op not in ("pause", "play", "seek") or pos is None:
             return
         t = now()
+        if op == "seek" and "delta" in msg:
+            # Apply each tap once on the room clock, including overlapping taps
+            # from different members. pos is the fallback for older servers.
+            delta = msg["delta"]
+            if type(delta) not in (int, float) or not -1e7 <= delta <= 1e7:
+                return
+            pos = min(1e7, max(0.0, room.pos_now(t) + delta))
+            duration = as_pos(msg.get("duration"))
+            if duration:
+                pos = min(duration, pos)
+        elif op != "seek" and "rev" in msg and as_int(msg["rev"]) != room.rev:
+            # A pause in flight must not undo another member's seek.
+            pos = room.pos_now(t)
         if op == "pause":
             room.paused = True
         elif op == "play":
             room.paused = False
+            index = room.find(room.current)
+            if index >= 0 and not room.items[index].get("played"):
+                room.items[index]["played"] = True
+                self._publish_playlist(room, m.name, "played", False)
         room.pos = pos
         room.at = t
         room.rev += 1
@@ -570,7 +591,8 @@ class Server:
     def _eligible(self, room, m, t):
         r = m.report
         return (r is not None and r["item"] == room.current and r["rev"] == room.rev
-                and r["pos"] is not None and not r["paused"] and t - r["recv"] <= REPORT_FRESH)
+                and r["pos"] is not None and not r["paused"] and not r["buffering"]
+                and t - r["recv"] <= REPORT_FRESH)
 
     def _sync_room(self, room, t):
         lags = {}

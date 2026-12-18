@@ -85,6 +85,7 @@ class RoomApi:
         self._desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
         self._osd_chat = True
         self._follow_selection = False
+        self.waiting = False           # desktop lobby, no playback until the member opts in
         if self._desktop:
             try:
                 with open(self._profile(), "r", encoding="utf-8") as f:
@@ -361,14 +362,34 @@ class RoomApi:
 
     _do_share_item = _do_share
 
+    async def _do_add_files(self, args):
+        """A deliberate drop onto the room queue. Never select, open or upload."""
+        from ..queue_store import make_item
+        self._need_room()
+        paths = args.get("files")
+        if not isinstance(paths, list) or not 1 <= len(paths) <= 20:
+            raise BridgeError("BAD_REQUEST", "请一次拖入 1 到 20 个视频文件")
+        items = []
+        for path in paths:
+            if not isinstance(path, str) or not os.path.isabs(path):
+                raise BridgeError("INVALID_MEDIA", "需要本地视频文件")
+            raw = make_item({"input": path})
+            items.append(await self._make_item(raw["local_path"]))
+        self._tell({"t": "pl_add", "items": items, "select": False, "queue_only": True})
+        return {"added": len(items)}
+
     async def _do_add(self, args):
         """{"input", "title"?, "play": false}: straight into the room's list."""
         from ..queue_store import make_item
+        self._need_room()
         raw = make_item(args)           # checks it like the personal list does
         item = await self._make_item(raw["uri"] if raw["kind"] == "url" else raw["local_path"])
         if raw["kind"] == "url" and raw.get("title"):
             item["title"] = raw["title"]
-        self._tell({"t": "pl_add", "items": [item], "select": bool(args.get("play"))})
+        play = bool(args.get("play"))
+        self._tell({"t": "pl_add", "items": [item], "select": play, "queue_only": not play})
+        if play:
+            self._follow_selection = item_key(item)
         return {"label": item_label(item)}
 
     def _playlist_page(self, offset=0, limit=PAGE_ITEMS):
@@ -377,7 +398,7 @@ class RoomApi:
         out, size = [], 0
         for it in self.items[offset:offset + limit]:
             x = {"id": it.get("id"), "kind": it.get("kind"), "label": item_label(it), "by": it.get("by"),
-                 "mine": it.get("by") == self.my_name}
+                 "mine": it.get("by") == self.my_name, "played": bool(it.get("played"))}
             for k in ("uri", "dur", "size"):
                 if it.get(k) is not None:
                     x[k] = it[k]
@@ -421,6 +442,7 @@ class RoomApi:
         if i < 0 or not (loop or 0 <= i + step < len(self.items)):
             raise BridgeError("BAD_REQUEST", "已经是最后一个了" if step > 0 else "已经是第一个了")
         self._tell({"t": t, "from": self.current, "loop": loop})
+        self._follow_selection = self.items[(i + step) % len(self.items)]["id"]
 
     # ================================================================== state
     def _status_of(self, name, mm):
@@ -463,6 +485,8 @@ class RoomApi:
                 "replay": bool(self.private and self._in_room() and self._same_video()),
                 "boost": self._hold is not None,
                 "private": self.private and self._in_room(), "members": members,
+                "waiting": bool(self.waiting and it and self._in_room()),
+                "loading": self.loading is not None,
                 "title": item_label(it) if it else "", "count": len(self.items),
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": item_label(it),
                                                     "uri": it.get("uri")},

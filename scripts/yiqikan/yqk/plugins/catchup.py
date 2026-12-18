@@ -152,6 +152,10 @@ class CatchupMixin:
         self._review = None
         if ch is None:
             await self._release_hold()
+            if joining and (self.user_speed != 1.0 or self.m.get("speed", 1.0) != 1.0):
+                self.user_speed = self.expect_speed = 1.0
+                self.slowing = False
+                await self.mpv.set("speed", 1.0)
             return
         # Cancelling the replay also retires its temporary override. A later
         # key-up must not restore the now-obsolete catch-up rate.
@@ -162,6 +166,14 @@ class CatchupMixin:
         await self.mpv.set("speed", self.user_speed)
         if reason:
             self.ctx.toast("info", reason)
+
+    async def _replan_chase(self):
+        """Invalidate queued ticks when the room clock changes under a replay."""
+        old = self._chase
+        if old.timer is not None:
+            old.timer.cancel()
+        replacement = self._chase = Replay(old.item, old.entry, old.restore, rate=old.rate)
+        await self._chase_step(replacement)
 
     async def _chase_step(self, ch, start=False):
         # Serialized with room changes and user actions. An already posted timer

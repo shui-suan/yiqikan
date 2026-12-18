@@ -205,16 +205,16 @@ class Bridge:
 
     async def _intercept(self, kind, payload, origin):
         for p in list(self.plugins.values()):
-            if kind == "control.boost" and p.plugin_id == "sync":
-                # A refused room press must not fall through to the standalone
-                # speed control and change playback while still synchronized.
+            if kind in ("control.boost", "control.seek", "control.rate") and p.plugin_id == "sync":
+                # A refused room operation must not fall through to the
+                # standalone player and change it while still synchronized.
                 try:
                     intercepted = await p.on_intercept_command(kind, payload, origin)
                 except BridgeError:
                     raise
                 except Exception as e:
-                    log.exception("room boost failed")
-                    raise BridgeError("PLAYER_UNAVAILABLE", "暂时无法变速") from e
+                    log.exception("room control failed")
+                    raise BridgeError("PLAYER_UNAVAILABLE", "暂时无法调整播放进度或倍速") from e
             else:
                 intercepted = await self._guard(p, p.on_intercept_command, kind, payload, origin)
             if intercepted is True:

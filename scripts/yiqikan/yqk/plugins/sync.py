@@ -18,7 +18,7 @@ import os
 import secrets
 import socket
 
-from ..common import DEFAULT_PORT, BridgeError, fmt_time, item_key, item_label, now
+from ..common import DEFAULT_PORT, BridgeError, as_pos, fmt_time, item_key, item_label, now
 from ..config import parse_hostport
 from ..media import (FileFinder, expand_short_url, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
@@ -163,6 +163,17 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if (self._chase or self._hold is not None) and kind in ("control.rate", "control.seek"):
             await self._end_chase()
             self._changed()
+        if kind in ("control.seek", "control.rate") and not self.private and self._on_current():
+            if kind == "control.seek":
+                self._room_seek(payload)
+                return True
+            rate = as_pos(payload.get("rate"))
+            if rate is not None and 0.25 <= rate <= 4 and rate != 1:
+                # The shared clock runs at 1x. A local override cannot also
+                # supply a position for the room's drift correction.
+                await self._on_private_open()
+                self._set_ready(False)
+                self._changed()
         if kind == "lua.command":
             return await self._command(payload["cmd"], payload["arg"])
         if kind == "lua.chat":
@@ -271,11 +282,33 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if self._in_room():
             self.net.send({"t": "ready", "ready": value})
 
-    def _send_ctl(self, op, pos):
+    def _send_ctl(self, op, pos, **extra):
         """Send a play-state change; until the server confirms it with a newer
         revision, older sync messages are ignored so they cannot undo it."""
-        self.pending_ctl = (self.rs["rev"], now() + 3.0)
-        self.net.send({"t": "ctl", "op": op, "pos": pos})
+        if not self.net.send({"t": "ctl", "op": op, "pos": pos, "item": self.current,
+                              "rev": self.rs["rev"], **extra}):
+            return False
+        self.pending_ctl = (self.rs["rev"], now() + 3.0, pos)
+        return True
+
+    def _room_seek(self, payload):
+        """Send the intent once. Only the ordered server reply seeks mpv."""
+        pos = payload.get("pos")
+        extra = {}
+        duration = as_pos(self.m.get("duration"))
+        if payload.get("mode") == "relative":
+            if type(pos) not in (int, float) or not -1e7 <= pos <= 1e7:
+                raise BridgeError("BAD_REQUEST", "跳转的位置不对")
+            extra["delta"] = pos
+            if duration:
+                extra["duration"] = duration
+            pending = self.pending_ctl
+            base = pending[2] if pending and pending[1] > now() else self._expected()
+            pos = max(0.0, base + pos)
+        elif as_pos(pos) is None:
+            raise BridgeError("BAD_REQUEST", "跳转的位置不对")
+        if not self._send_ctl("seek", min(duration or 1e7, pos), **extra):
+            raise BridgeError("NOT_IN_ROOM", "连接已断开，未改变房间进度")
 
     def _send(self, msg):
         if self._in_room():
@@ -296,6 +329,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             # it finishes, otherwise a sync message could undo the user's seek
             if self.own_seek is None or now() > self.own_seek[1]:
                 self.user_seeking = now()
+                self.seek_revision = self.rs["rev"]
         elif name == "playback-restart":
             await self._on_restart()
         elif name == "end-file":
@@ -341,9 +375,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.loaded_item = None
         self.synced = False
         self.private = True
+        self.waiting = False
         self._follow_selection = False
         self.pending_untrusted = None
-        self.user_seeking = self.pending_ctl = None
+        self.user_seeking = self.pending_ctl = self.own_seek = None
         await self._set_slow(False)
         self._changed()
 
@@ -397,7 +432,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.sys("房间影片加载失败（%s）" % reason, "error")
 
     async def _on_restart(self):
-        self.user_seeking = None
+        seeking, self.user_seeking = self.user_seeking, None
         pos = await self.mpv.get("time-pos")
         if self.private and not self._chase:
             self._review_sample(pos)
@@ -407,7 +442,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._apply("load")
             return
         own, self.own_seek = self.own_seek, None
-        if own and now() < own[1] and (pos is None or abs(pos - own[0]) < 2.5):
+        if own and now() < own[1]:
+            return
+        # playback-restart is also sent after buffering and changing tracks.
+        # Only an actual user seek on this revision can move everyone else.
+        if seeking is None:
+            return
+        if self.seek_revision != self.rs["rev"]:
+            await self._apply("seek")
             return
         if not self._on_current() or not self.synced or pos is None:
             return
@@ -553,6 +595,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         await self._end_chase(joining=True)
         self.private = False
+        self.waiting = False
         self.user_seeking = None
         self._follow_selection = False
         await self._ensure_loaded()
@@ -560,7 +603,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     # ===================================================== applying room state
     async def _ensure_loaded(self, confirmed_uri=None):
         item = self._current_item()
-        if item is None:
+        if item is None or self.waiting or (self.private and self._desktop):
             return
         if self.loaded_item == item["id"]:
             return
@@ -619,6 +662,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if pos is None:
             return
         exp = self._expected()
+        if cause == "seek":
+            await self._set_slow(False)
+            self.synced = False
         if self.rs["paused"]:
             await self._set_slow(False)
             if not self.m.get("pause"):
@@ -632,7 +678,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._set_pause(False)
         diff = pos - exp
         if cause in ("seek", "snapshot", "load", "resume") or not self.synced:
-            if abs(diff) > (0.5 if cause == "seek" else 1.0):
+            if abs(diff) > (0.15 if cause == "seek" else 0.3 if cause == "load" else 1.0):
                 await self._seek(exp)
                 return
             if not self.synced or cause != "sync":
@@ -676,6 +722,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif t == "room":
             await self._on_snapshot(msg)
         elif t == "state":
+            if int(msg.get("rev") or 0) < self.rs["rev"]:
+                return
             self._take_state(msg)
             if self.pending_ctl and self.rs["rev"] > self.pending_ctl[0]:
                 self.pending_ctl = None
@@ -687,7 +735,15 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     self.notify("%s 继续播放" % by)
                 elif cause == "seek":
                     self.notify("%s 跳转到 %s" % (by, fmt_time(self.rs["pos"])))
+            if cause == "play":
+                # Also handle older servers that do not tag playlist entries.
+                item = self._current_item()
+                if item and not item.get("played"):
+                    item["played"] = True
+                    self._list_changed()
             await self._apply(cause)
+            if self._chase and cause in ("pause", "play", "seek"):
+                await self._replan_chase()
         elif t == "sync":
             try:
                 rev = int(msg.get("rev") or 0)
@@ -725,6 +781,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
         self.current = msg.get("current")
+        if self._desktop and (not again or self.waiting):
+            # Joining the lobby is not permission to replace what is playing.
+            if not again:
+                self.waiting = not self.private
+            self.private = bool(self.current is not None or not self.waiting)
+        self.pending_ctl = self.user_seeking = self.own_seek = None
         self._take_state(msg.get("state") or {})
         self.sys("已加入房间「%s」（%d 人）：%s" % (self.room_name, len(self.members), "、".join(self.members)))
         if self.ready or self.cfg.bool("ready_at_start"):
@@ -736,7 +798,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._entered_room()
         if self.current is None:
             return
-        if again and self.private and (self._desktop or self.current == before):
+        if self.private and (self._desktop or (again and self.current == before)):
             return                      # a short disconnect does not pull him away
         if self.loaded_item == self.current:
             await self._apply("snapshot")
@@ -747,17 +809,22 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _on_playlist(self, msg):
         old = self.current
+        played = {it["id"] for it in self.items if it.get("played") and "id" in it}
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
+        for item in self.items:
+            if item.get("id") in played:
+                item["played"] = True
         self.current = msg.get("current")
         by, cause = msg.get("by"), msg.get("cause")
         self._list_changed()
         selected = self._current_item()
         follow = (by == self.my_name and selected and self._follow_selection
                   and self._follow_selection in (self.current, item_key(selected)))
-        if by == self.my_name:
+        if by == self.my_name and cause in ("add", "select", "next", "prev"):
             self._follow_selection = False
         if self.current != old:
             await self._end_chase("房间已换片，已停止追赶")
+            self.pending_ctl = self.user_seeking = self.own_seek = None
             self._room_clock_at = None
             self.pending_untrusted = self._failed = None
             # the server resets the play state on every switch; mirror it now so
@@ -777,7 +844,15 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self.notify("%s 切换到：%s" % (by, item_label(it)))
             # Choosing "自己看" in the desktop window lasts until an explicit
             # share / selection or a return to the room, even if a friend changes film.
+            if self._desktop and it is None and (not self.private or self.waiting):
+                self.waiting, self.private = True, False
+            elif self._desktop and self.waiting and not follow:
+                self.private = True
             if follow or not (self._desktop and self.private):
+                if it is not None:
+                    self.waiting = False
+                if follow:
+                    await self._end_chase(joining=True)
                 self.private = False
                 await self._ensure_loaded()
         elif follow and self.private:
@@ -843,7 +918,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
         on_cur = self._on_current()
         if on_cur and not self.synced and pos is not None and not self.after_load:
-            if self.rs["paused"] or abs(pos - self._expected()) < 1.0:
+            if abs(pos - self._expected()) < 1.0 and not self.m.get("paused-for-cache"):
                 self.synced = True
         path = self.m.get("path")
         f = None
@@ -859,7 +934,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             "t": "report", "rev": self.rs["rev"], "pos": pos,
             "paused": bool(self.m.get("pause")) or bool(self.m.get("eof-reached")),
             "buffering": bool(self.m.get("paused-for-cache")),
-            "synced": bool(self.synced and on_cur), "item": self.current if on_cur else None,
+            "synced": bool(self.synced and on_cur and self.user_seeking is None
+                           and not (self.own_seek and now() < self.own_seek[1])
+                           and not (self.pending_ctl and now() < self.pending_ctl[1])),
+            "item": self.current if on_cur else None,
             "loading": self.loading["id"] if self.loading else None,
             "missing": self.current if self._missing_now() else None,
             "file": f, "noslow": self.cfg.bool("dont_slow_down_with_me"), "at": self.net.server_now(),
@@ -895,6 +973,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _disconnect(self, quiet=False):
         await self._end_chase()
+        self.waiting = False
+        self.pending_ctl = self.user_seeking = self.own_seek = None
         self._room_clock_at = None
         if self.net is None:
             return
