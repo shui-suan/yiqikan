@@ -221,7 +221,7 @@ namespace Yiqikan
                         try
                         {
                             await Request("hello", new Dictionary<string, object>());
-                            await Request("subscribe", Json.Obj("topics", new[] { "playback", "queue", "plugins", "toast" }));
+                            await Request("subscribe", Json.Obj("topics", new[] { "playback", "queue", "plugins", "toast", "history" }));
                         }
                         catch (Exception e)
                         {
