@@ -1,4 +1,4 @@
-"""Test11 首页及小窗，正式 WebView2 + mpv，测试数据和剪贴板事件均局限于临时窗口。"""
+"""Test12 首页及小窗，正式 WebView2 + mpv，测试数据和剪贴板事件均局限于临时窗口。"""
 import asyncio
 import ctypes
 import ctypes.wintypes as w
@@ -36,11 +36,11 @@ async def launch(app):
     """)
 
 
-async def drag(app, data, side):
+async def drag(app, data, side, mask=1):
     """在测试用 WebView2 内投放，不接管桌面鼠标。"""
     async def dispatch(kind, x, y):
         await app.cdp.send("Input.dispatchDragEvent",
-                           {"type": kind, "x": x, "y": y, "data": {**data, "dragOperationsMask": 1}},
+                           {"type": kind, "x": x, "y": y, "data": {**data, "dragOperationsMask": mask}},
                            session=app.session)
     await dispatch("dragEnter", 100, 160)
     await dispatch("dragOver", 100, 160)

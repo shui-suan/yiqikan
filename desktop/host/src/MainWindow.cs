@@ -147,7 +147,10 @@ namespace Yiqikan
             base.OnDragEnter(e);
             if (DropBlocked) { e.Effect = DragDropEffects.None; return; }
             // 文件和网页链接（比如从 B 站拖封面）都交给网页处理；这里只决定挖空前那一下的光标样子
-            e.Effect = Carries(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+            // 部分浏览器只允许 Link，移动源文件不在播放器支持的操作之内。
+            var allowed = e.AllowedEffect & (DragDropEffects.Copy | DragDropEffects.Link);
+            e.Effect = !Carries(e.Data) ? DragDropEffects.None :
+                       (allowed & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : allowed;
             if (DragIn != null) DragIn();
         }
 

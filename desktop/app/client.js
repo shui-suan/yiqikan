@@ -309,7 +309,7 @@
     try {
       const result = await send("window.drop", { mode }, files);
       if (mode === "queue") {
-        if (ui.getState().view === "player") toast("已加入我的片单");
+        toast("已加入我的片单");
         return;
       }
       if (result.opened?.status !== "loaded") return toast("播放器未确认加载。", "error");
@@ -331,6 +331,52 @@
   });
 
   // 内部片单拖放由列表自己处理。外部投放永远走个人片单，分享另行确认。
+  const dropTypes = ["Files", "text/uri-list", "text/plain", "text/html", "text/x-moz-url"];
+  const imageName = /\.(?:jpe?g|png|gif|webp|avif|bmp|svg)(?:@.*)?$/i;
+  function readDropLink(data) {
+    // 浏览器拖动带链接的封面时会同时交付视频网址和一份图片文件。
+    // 只校验地址，保留签名参数的顺序和原始转义。
+    let cover = false;
+    function candidate(raw) {
+      let url = raw.trim();
+      if (url.startsWith("//")) url = "https:" + url;
+      if (!mediaUrl(url)) return "";
+      const { hostname, pathname } = new URL(url);
+      if (imageName.test(pathname) || (/(^|\.)hdslb\.com$/i.test(hostname) && pathname.startsWith("/bfs/"))) {
+        cover = true;
+        return "";
+      }
+      return url;
+    }
+    for (const type of ["text/uri-list", "text/x-moz-url", "text/plain"]) {
+      const text = data.getData(type);
+      if (!text || text.length > 256 * 1024) continue;
+      const lines = text.split(/\r\n?|\n/);
+      for (const line of lines) {
+        const url = candidate(line);
+        if (url) return { url };
+      }
+      // B 站分享文字有时把标题和链接放在同一行。
+      if (type === "text/plain") {
+        const match = text.match(/\s(https?:\/\/(?:(?:www\.|m\.)?bilibili\.com\/(?:video|bangumi\/play)|b23\.tv)\/\S+)$/i);
+        if (match && candidate(match[1])) return { url: match[1] };
+      }
+    }
+    // 部分浏览器仅在 HTML 片段里保留链接。模板永不插入文档，不加载图片或执行脚本。
+    const html = data.getData("text/html");
+    if (html && html.length <= 256 * 1024) {
+      const template = document.createElement("template");
+      template.innerHTML = html;
+      for (const anchor of template.content.querySelectorAll("a[href]")) {
+        let href = anchor.getAttribute("href").trim();
+        if (/^\/video\/(?:BV[\da-z]{10}|av\d+)(?:[/?#]|$)/i.test(href)) href = "https://www.bilibili.com" + href;
+        const url = candidate(href);
+        if (url) return { url };
+      }
+      cover ||= !!template.content.querySelector("img");
+    }
+    return { cover };
+  }
   let dragging = false;
   function endDrop() {
     if (dragging) ui.setDropState({ active: false });
@@ -342,11 +388,11 @@
     if (editing(e) && !types.includes("Files")) { endDrop(); return; }
     e.preventDefault();
     if (!online || !ui || ui.getState().drawer || (ui.getState().locked && ui.getState().playback.loaded) ||
-        !types.some(t => ["Files", "text/uri-list", "text/plain"].includes(t))) {
+        !types.some(t => dropTypes.includes(t))) {
       e.dataTransfer.dropEffect = "none";
       return;
     }
-    e.dataTransfer.dropEffect = "copy";
+    e.dataTransfer.dropEffect = ["link", "linkMove"].includes(e.dataTransfer.effectAllowed) ? "link" : "copy";
     if (!dragging) ui.setDropState({ active: true });
     dragging = true;
     ui.setDropState({ active: true, side: ui.resolveDropMode(e.clientX, e.clientY) });
@@ -356,18 +402,25 @@
   window.addEventListener("dragleave", e => { if (!e.relatedTarget) endDrop(); });
   window.addEventListener("dragend", endDrop);
   window.addEventListener("blur", endDrop);
-  window.addEventListener("drop", e => {
+  window.addEventListener("drop", async e => {
+    if (e.defaultPrevented || e.dataTransfer.types.includes("application/x-yiqikan-item")) return;
     const files = Array.from(e.dataTransfer.files);
     if (editing(e) && !files.length) { endDrop(); return; }
     e.preventDefault();
-    if (!ui || !online || !dragging || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
+    if (!ui || !online || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
     const mode = ui.resolveDropMode(e.clientX, e.clientY);
     endDrop();
+    const { url, cover } = readDropLink(e.dataTransfer);
+    if (url) {
+      const ok = await ui.dropUrl(url, mode);
+      if (ok && mode === "queue") toast("已加入我的片单");
+      return;
+    }
+    if (cover || (files.length && files.every(f => f.type.startsWith("image/") || imageName.test(f.name)))) {
+      return toast("只收到封面图片，请拖动视频标题或复制视频链接。", "warn");
+    }
     if (files.length) return dropFiles(files, mode);
-    const link = e.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(s => s && !s.startsWith("#"));
-    const text = (link || e.dataTransfer.getData("text/plain")).trim();
-    if (mediaUrl(text)) ui.dropUrl(text, mode);
-    else toast("请拖入视频文件或完整的 HTTP / HTTPS 链接。", "warn");
+    toast("请拖入视频文件或完整的 HTTP / HTTPS 链接。", "warn");
   });
   window.addEventListener("keydown", e => {
     if (!ui || e.isComposing || ui.getState().drawer || !document.getElementById("yqk-tools").hidden ||

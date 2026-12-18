@@ -74,9 +74,10 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 
 ## 桌面网址验收
 
-使用正式 Test11 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。最后两条带 `--bili` 的命令会请求公开网站，其他命令只需本机服务。
+使用正式 Test12 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。最后两条带 `--bili` 的命令会请求公开网站，其他命令只需本机服务。
 
 ~~~powershell
+python -B -X utf8 acceptance/test_desktop_drop.py
 python -B -X utf8 acceptance/test_desktop_url.py --formats
 python -B -X utf8 acceptance/test_desktop_url.py --room --retry
 python -B -X utf8 acceptance/test_desktop_url.py --room --late
@@ -84,6 +85,7 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --quality
 python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 ~~~
 
+- 拖放验收在 WebView2 里模拟浏览器交付封面和视频页链接，核对实际片单内容，验证图片提示、链接拖放以及立即播放时的域名确认。无需使用系统鼠标。
 - 正常用例只连接本机临时 HTTP 视频服务，普通 MKV、无扩展名 URL 和带重复参数及特殊编码的测试网址都要通过。服务端按原始请求目标比对签名样例。加 `--formats` 时用包中 mpv 生成临时 MP4、TS 和 m3u8，检查实际分片读取及画面。
 - `--room` 检查先加入后分享，`--late` 改为先分享后加入。拒绝后回房、授权前不请求、确认后取流、换同域新片再次确认均需通过。`--retry` 还会模拟 403 后恢复。
 - `--bili` 使用项目中已有的公开 B 站测试网址。该命令依赖网站网络条件，叠加 `--room` 时确认两端均完成独立解析。可以加 `--test05` 复现上一版故障。
