@@ -328,6 +328,34 @@
         return { copied: true };
       }
 
+      if (type === "window.snapshot") {
+        if (!sim.playback.loaded) throw { code: "NO_VIDEO", message: "当前没有可截取的画面" };
+        const w = Math.min(960, Math.max(320, Number(p.max_width) || 960));
+        const h = Math.round(w * 9 / 16);
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          const g = ctx.createLinearGradient(0, 0, w, h);
+          g.addColorStop(0, "#151923");
+          g.addColorStop(0.55, "#2a1e18");
+          g.addColorStop(1, "#0d0f14");
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = "rgba(244,245,247,0.88)";
+          ctx.font = "500 " + Math.round(h * 0.06) + "px Segoe UI,Microsoft YaHei UI,sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(sim.playback.title || "正在播放", w / 2, h * 0.48);
+          ctx.fillStyle = "#e88954";
+          ctx.font = Math.round(h * 0.036) + "px Bahnschrift,Segoe UI,sans-serif";
+          ctx.fillText(sim.playback.paused ? "已暂停" : "播放中 · " + sim.playback.rate + "×", w / 2, h * 0.58);
+          return { url: canvas.toDataURL("image/jpeg", 0.82), width: w, height: h };
+        } catch (e) {
+          throw { code: "NO_VIDEO", message: "预览环境无法生成截图" };
+        }
+      }
+
       if (type === "queue.list") {
         return queuePage(p.offset, p.limit);
       }

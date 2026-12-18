@@ -382,16 +382,39 @@ h1, h2, h3, p { margin: 0; }
 }
 
 /* 同一个 #video-slot 在播片回选片态直接落入右上角迷你小窗位（仅变布局，不销毁重建） */
+.yqk-mini-slot-shell {
+  width: 224px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .yqk-mini-spacer {
   width: 224px;
   height: 126px;
   flex: none;
+  border-radius: var(--yqk-radius-sm);
   pointer-events: none;
+}
+.yqk-mini-dock-ctrl {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 28px;
+  border-radius: var(--yqk-radius-sm);
+  background: var(--yqk-surface-input);
+}
+.yqk-mini-dock-ctrl .yqk-btn {
+  height: 24px;
+  min-width: 28px;
+  padding: 0 6px;
+  font-size: var(--yqk-fs-xs);
 }
 .yqk-stage.has-mini-video #video-slot {
   position: absolute;
-  top: 30px;
-  right: max(28px, calc(50% - 392px));
+  top: 38px;
+  right: max(36px, calc(50% - 392px));
   width: 224px;
   height: 126px;
   min-height: 0;
@@ -399,43 +422,117 @@ h1, h2, h3, p { margin: 0; }
   border-radius: var(--yqk-radius-sm);
   box-shadow: var(--yqk-shadow-pop);
   z-index: 6;
+  cursor: pointer;
 }
 .yqk-stage.has-mini-video:has(#yqk-stage-banner:not([hidden])) #video-slot {
-  top: 76px;
+  top: 84px;
 }
 
-/* 第二阶段预留：拖放分裂落点层（标记 data-video-hole 供 client.js 挖洞） */
-.yqk-split-drop {
+/* 第二阶段：动态分裂拖放落点层（标记 data-video-hole 供 client.js 挖洞） */
+.yqk-drop-zone {
   position: absolute;
-  inset: 0;
-  z-index: 12;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(12px) scale(0.96);
+  width: min(420px, calc(100% - 36px));
+  height: 84px;
+  z-index: 25;
   display: flex;
-  border-radius: inherit;
-  background: rgba(16, 18, 22, 0.9);
+  border-radius: var(--yqk-radius-lg);
+  background: var(--yqk-surface-card);
+  border: 1px solid var(--yqk-line-strong);
+  box-shadow: var(--yqk-shadow-pop);
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--yqk-ease);
+  transition: opacity var(--yqk-ease), transform var(--yqk-ease-out);
 }
-.yqk-split-drop.is-open {
+.yqk-drop-zone.is-open {
   opacity: 1;
   pointer-events: auto;
+  transform: translateX(-50%) translateY(0) scale(1);
 }
-.yqk-split-half {
+/* 播片回选片态：分裂拖放层精确贴合右上角 224×126 迷你小窗 */
+.yqk-stage.has-mini-video .yqk-drop-zone {
+  left: auto;
+  bottom: auto;
+  top: 38px;
+  right: max(36px, calc(50% - 392px));
+  width: 224px;
+  height: 126px;
+  border-radius: var(--yqk-radius-sm);
+  background: rgba(18, 20, 24, 0.92);
+  border-color: rgba(255, 255, 255, 0.16);
+  transform: scale(0.96);
+}
+.yqk-stage.has-mini-video:has(#yqk-stage-banner:not([hidden])) .yqk-drop-zone {
+  top: 84px;
+}
+.yqk-stage.has-mini-video .yqk-drop-zone.is-open {
+  transform: scale(1);
+}
+.yqk-drop-half {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  font-size: var(--yqk-fs-xs);
-  color: rgba(255, 255, 255, 0.88);
-  transition: flex var(--yqk-ease), background-color var(--yqk-ease), color var(--yqk-ease);
+  gap: 5px;
+  padding: 8px;
+  font-size: var(--yqk-fs-sm);
+  font-weight: 500;
+  color: var(--yqk-text-secondary);
+  text-align: center;
+  transition: flex var(--yqk-ease-out), background-color var(--yqk-ease), color var(--yqk-ease);
 }
-.yqk-split-half + .yqk-split-half { border-left: 1px solid rgba(255, 255, 255, 0.16); }
-.yqk-split-half.is-hot {
-  flex: 1.3;
+.yqk-stage.has-mini-video .yqk-drop-half {
+  color: rgba(242, 244, 248, 0.88);
+  font-size: var(--yqk-fs-xs);
+}
+.yqk-drop-half + .yqk-drop-half {
+  border-left: 1px solid var(--yqk-line);
+}
+.yqk-stage.has-mini-video .yqk-drop-half + .yqk-drop-half {
+  border-left-color: rgba(255, 255, 255, 0.16);
+}
+.yqk-drop-half small {
+  font-size: var(--yqk-fs-xs);
+  font-weight: 400;
+  opacity: 0.72;
+}
+.yqk-drop-half.is-hot {
+  flex: 1.32;
   background: var(--yqk-accent);
   color: var(--yqk-accent-ink);
+}
+.yqk-drop-half.is-hot small { opacity: 0.88; }
+
+/* 第二阶段：大画面 ↔ 迷你小窗 FLIP 截帧平滑过渡幽灵层（仅内存图，动画完即销毁） */
+.yqk-flip-ghost {
+  position: fixed;
+  z-index: 40;
+  border-radius: var(--yqk-radius-sm);
+  overflow: hidden;
+  background: var(--yqk-bg-stage);
+  box-shadow: var(--yqk-shadow-pop);
+  pointer-events: none;
+  will-change: left, top, width, height, opacity;
+  transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              top 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.16s ease;
+}
+.yqk-flip-ghost img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 回房同步时进度条轻闪反馈 */
+.yqk-seek-wrap.is-snapping .yqk-range::-webkit-slider-runnable-track {
+  box-shadow: 0 0 0 2px var(--yqk-accent-soft);
 }
 
 /* 继续观看（仅在有真实本机历史记录时展示，去边框轻底色） */
@@ -1122,6 +1219,7 @@ h1, h2, h3, p { margin: 0; }
     --yqk-pad-deck: 10px;
   }
   .yqk-mini-bar { flex-direction: column; align-items: stretch; }
+  .yqk-mini-slot-shell { width: 100%; }
   .yqk-mini-spacer { display: none; }
   .yqk-stage.has-mini-video #video-slot { display: none !important; }
 }
