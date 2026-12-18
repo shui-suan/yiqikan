@@ -200,17 +200,26 @@
         const tracks = data.tracks;
         const rows = $("#quality-rows");
         rows.textContent = "";
+        const resolution = t => t.height && Math.min(t.height, t.width || t.height);
+        const best = tracks[0] && resolution(tracks[0]);
+        const codec = t => ({ h264: "H.264", hevc: "HEVC", av1: "AV1" })[t.codec] || t.codec?.toUpperCase();
+        if (data.bilibili) {
+          const note = document.createElement("small");
+          note.className = "quality-note";
+          note.textContent = (best ? "本片最高 " + best + "P。" : "") +
+            "可选画质取决于 B 站当前提供的片源和播放权限。";
+          rows.before(note);
+        }
         if (tracks.length < 2) {
-          const height = tracks[0]?.height || st.playback.height;
-          rows.textContent = (height ? "原画 " + height + "P" : "当前片源") + " · 没有其他清晰度可选";
+          const description = tracks.length ? [best && best + "P", codec(tracks[0])].filter(Boolean).join(" · ") : "";
+          rows.textContent = (description || "当前片源") + " · 没有其他清晰度可选";
         } else {
-          const selected = tracks.find(t => t.selected);
           const grouped = new Map();
           for (const t of tracks) {
-            const group = t.height || "track" + t.id;
-            const prior = grouped.get(group);
-            if (!prior || t.selected || (!prior.selected && selected?.codec && t.codec === selected.codec &&
-                prior.codec !== selected.codec)) grouped.set(group, t);
+            const group = resolution(t) || "track" + t.id;
+            // Each group starts with its highest frame rate / bitrate. Keep a
+            // manually selected encoding visible until the user changes it.
+            if (!grouped.has(group) || t.selected) grouped.set(group, t);
           }
           function draw(expanded) {
             rows.replaceChildren();
@@ -220,12 +229,14 @@
               choice.type = "button";
               choice.className = "yqk-btn sm";
               choice.setAttribute("aria-pressed", t.selected);
-              choice.dataset.height = t.height || "";
+              choice.dataset.height = resolution(t) || "";
+              if (best && t === tracks[0]) choice.dataset.best = "true";
               const label = document.createElement("b");
-              label.textContent = t.height ? t.height + "P" : "轨道 " + t.id;
+              label.textContent = t.height ? resolution(t) + "P" : "轨道 " + t.id;
               const info = document.createElement("small");
-              info.textContent = [t.codec?.toUpperCase(), t.fps && t.fps + " fps",
+              info.textContent = [codec(t), t.fps && t.fps + " fps",
                 t.bitrate && Math.round(t.bitrate / 1000) + " kbps"].filter(Boolean).join(" · ") || "轨道 " + t.id;
+              choice.title = [t.width && t.height && t.width + " × " + t.height, info.textContent].filter(Boolean).join(" · ");
               choice.append(label, info);
               choice.onclick = () => {
                 close();

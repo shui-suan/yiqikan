@@ -48,8 +48,10 @@
 #yqk-tools output { font-variant-numeric: tabular-nums; color: var(--yqk-accent); }
 #yqk-tools .tool-range input { grid-column: 1 / -1; }
 #quality-rows { display: grid; gap: 4px; }
+#yqk-tools .quality-note { font-size: var(--yqk-fs-xs); line-height: 1.55; color: var(--yqk-text-secondary); }
 #quality-rows button { justify-content: space-between; padding: 0 7px; color: var(--yqk-text); }
-#quality-rows button b { font-variant-numeric: tabular-nums; }
+#quality-rows button b { flex: none; font-variant-numeric: tabular-nums; }
+#quality-rows button[data-best] b::after { content: "最高"; margin-left: 4px; font-weight: 400; font-size: 10px; color: var(--yqk-accent); }
 #quality-rows button small { overflow: hidden; text-overflow: ellipsis; font-size: var(--yqk-fs-xs); }
 #quality-rows button:not([data-height]) { justify-content: center; color: var(--yqk-text-muted); }
 #yqk-btn-rate, #yqk-btn-quality { color: var(--yqk-text-secondary); }
