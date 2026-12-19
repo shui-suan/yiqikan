@@ -5,13 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
 import logging
 import os
 
-from .. import danmaku
+from .. import danmaku, preferences
 from ..common import BridgeError
-from ..queue_store import write_json
 from ..media import is_url
 from ..plugin import BridgePlugin
 
@@ -42,13 +40,9 @@ class DanmakuPlugin(BridgePlugin):
         self.cfg = ctx.bridge.cfg
         self.cache = os.path.normpath(os.path.join(ctx.bridge.script_dir, "..", "..", "yiqikan-cache", "danmaku"))
         self.settings_file = os.path.join(ctx.data_dir, "settings.json")
-        self.options = {key: self.cfg.float("danmaku_" + key) for key in self.limits}
-        self.options["size"] = self.cfg.int("danmaku_size")
-        try:
-            with open(self.settings_file, encoding="utf-8") as f:
-                self.options.update(self._validate(json.load(f)))
-        except (OSError, ValueError, BridgeError):
-            pass
+        self.defaults = {key: self.cfg.float("danmaku_" + key) for key in self.limits}
+        self.defaults["size"] = self.cfg.int("danmaku_size")
+        self.options = self._settings(preferences.load(self.settings_file))
         self.token = 0
         self.url = self.source = self.gate = None
         self.count = None
@@ -83,16 +77,27 @@ class DanmakuPlugin(BridgePlugin):
                 raise BridgeError("BAD_REQUEST", "弹幕参数超出范围")
         return args
 
+    def _settings(self, data):
+        result = dict(self.defaults)
+        for key in self.limits:
+            if key in data:
+                try:
+                    result.update(self._validate({key: data[key]}))
+                except BridgeError:
+                    continue
+        return result
+
     async def on_call(self, action, args):
         if action != "settings":
             return await super().on_call(action, args)
         if self._preset():
             raise BridgeError("PRESET_ACTIVE", "当前使用弹幕预设，请在插件市场里调整或停用")
-        options = dict(self.options, **self._validate(args))
-        write_json(self.settings_file, options)
-        self.options = options
+        stored = preferences.update(self.settings_file, self._validate(args), normalize=self._settings)
+        self.options = self._settings(stored)
         self._start(self.ctx.bridge.m.get("path"))
-        return self.get_ui_state()
+        ui = self.get_ui_state()
+        self.ctx.emit_plugin_event("settings", ui)
+        return ui
 
     def _preset(self):
         runtime = getattr(self.ctx.bridge, "market", None)

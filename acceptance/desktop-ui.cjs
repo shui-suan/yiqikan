@@ -500,6 +500,36 @@ check("宽屏静置隐藏三边，唤回后不打断输入，画中画可还原"
   await p.waitForSelector("#yqk-shell:not(.cinema)");
 });
 
+check("弹幕设置只提交改动过的滑条，保留其他窗口保存的值", async (p, act, choose) => {
+  await choose("solo");
+  await p.click("#btn-hide-ribbon");
+  await p.evaluate(() => {
+    const mock = YqkPreview.mock, request = mock.request.bind(mock);
+    window.edits = [];
+    mock.request = (type, body) => {
+      if (type === "plugin.call" && body.plugin_id === "danmaku" && body.action === "settings") {
+        window.edits.push(body.args);
+      }
+      return request(type, body);
+    };
+  });
+  await act("ctrl-sub");
+  await p.locator("#adjust-size").press("Home");
+  await p.click("[data-action=apply]");
+  await act("ctrl-sub");
+  await p.locator("#adjust-area").press("End");
+  await p.click("[data-action=apply]");
+  assert.deepEqual(await p.evaluate(() => window.edits), [{size:20}, {area:1}]);
+  await act("ctrl-sub");
+  assert.equal(await p.locator("#adjust-size").inputValue(), "20");
+  await p.click("[data-action=apply]");
+  assert.equal(await p.evaluate(() => window.edits.length), 2);
+  await act("ctrl-sub");
+  await p.click("[data-action=defaults]");
+  await p.click("[data-action=apply]");
+  assert.deepEqual(await p.evaluate(() => window.edits[2]), {size:46, area:0.75, opacity:0.85, duration:9});
+});
+
 check("窄屏可点击清晰度、弹幕、音量和亮度控件", async (p, act, choose) => {
   await choose("solo");
   await p.click("#btn-hide-ribbon");

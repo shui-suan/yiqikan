@@ -16,11 +16,10 @@ Events a plugin gets in on_event():
 from __future__ import annotations
 
 import importlib
-import json
 import logging
 import os
 
-from .queue_store import file_lock, write_json
+from . import preferences
 
 log = logging.getLogger("yiqikan.plugin")
 
@@ -34,19 +33,12 @@ BUILTIN = {
 
 def choices(data_dir):
     """What the user switched on or off by hand; wins over the config file."""
-    try:
-        with open(os.path.join(data_dir, "plugins.json"), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return {k: v for k, v in data.items() if isinstance(v, bool)}
-    except (OSError, ValueError, AttributeError):
-        return {}
+    data = preferences.load(os.path.join(data_dir, "plugins.json"))
+    return {k: v for k, v in data.items() if isinstance(v, bool)}
 
 
 def remember(data_dir, plugin_id, enabled):
-    with file_lock(os.path.join(data_dir, "plugins.lock")):
-        data = choices(data_dir)
-        data[plugin_id] = bool(enabled)
-        write_json(os.path.join(data_dir, "plugins.json"), data)
+    preferences.update(os.path.join(data_dir, "plugins.json"), {plugin_id: bool(enabled)})
 
 
 def enabled_at_start(cfg, script_dir, data_dir):

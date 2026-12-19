@@ -454,7 +454,10 @@
         '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">×</button></div>' + body;
       panel.setAttribute("aria-label", textTracks ? "字幕与弹幕" : titles[kind]);
       panel.hidden = false;
-      for (const input of panel.querySelectorAll("input")) paint(input);
+      for (const input of panel.querySelectorAll("input")) {
+        input.dataset.initial = input.value;
+        paint(input);
+      }
       update();
       place();
       if (kind === "quality") qualities();
@@ -749,13 +752,20 @@
             for (const [name, val] of Object.entries(defaults)) {
               const el = $("#adjust-" + name);
               el.value = el.dataset.unit === "%" ? val * 100 : val;
+              // Reset is an explicit edit of all four fields.
+              delete el.dataset.initial;
               paint(el);
             }
             break;
           case "apply": {
             target.disabled = true;
-            const args = { size: +$("#adjust-size").value, area: $("#adjust-area").value / 100,
-              opacity: $("#adjust-opacity").value / 100, duration: +$("#adjust-duration").value };
+            // Other windows may have edited the same preferences since opening.
+            const args = {};
+            for (const name of Object.keys(defaults)) {
+              const el = $("#adjust-" + name);
+              if (el.value !== el.dataset.initial) args[name] = el.dataset.unit === "%" ? el.value / 100 : +el.value;
+            }
+            if (!Object.keys(args).length) { close(); break; }
             const ui = await client.request("plugin.call", { plugin_id: "danmaku", action: "settings", args });
             if (plugin()) plugin().ui = ui;
             if (menu === "danmaku") close();

@@ -34,6 +34,7 @@ yqk/plugins/danmaku.py
 yqk/plugins/panel.py
 yqk/plugins/room_api.py
 yqk/plugins/sync.py
+yqk/preferences.py
 yqk/quality.py
 yqk/queue_store.py
 yqk/room_transport.py

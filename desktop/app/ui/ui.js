@@ -1423,6 +1423,10 @@
         if (changed) renderAll();
       } else if (type === "plugin.event" && payload.plugin_id === "market") {
         if (marketView) marketView.changed();
+      } else if (type === "plugin.event" && payload.plugin_id === "danmaku" && payload.name === "settings") {
+        // Keep edits in the open popover intact. The next open sees both windows' changes.
+        const dm = pluginById("danmaku");
+        if (dm && dm.enabled && payload.data?.settings) dm.ui = payload.data;
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {

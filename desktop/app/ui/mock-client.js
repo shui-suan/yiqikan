@@ -745,7 +745,9 @@
         return {};
       }
       if (type === "plugin.call" && p.plugin_id === "danmaku" && p.action === "settings") {
-        return sim.plugins.find(x => x.plugin_id === "danmaku").ui = { settings: p.args };
+        const plugin = sim.plugins.find(x => x.plugin_id === "danmaku");
+        plugin.ui = { settings: { ...plugin.ui?.settings, ...p.args } };
+        return plugin.ui;
       }
       if (type === "control.rate") {
         if (sim.room.chase) { endChase(); pushRoom(); }

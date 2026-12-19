@@ -25,7 +25,8 @@ from urllib.parse import quote, unquote
 from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, item_label, now, room_title
 from .. import room_transport as transport
 from ..media import host_of
-from ..queue_store import PAGE_BYTES, PAGE_ITEMS, write_json
+from .. import preferences
+from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
 log = logging.getLogger("yiqikan.sync")
 
@@ -94,9 +95,8 @@ class RoomApi:
         self.waiting = False           # desktop lobby, no playback until the member opts in
         if self._desktop:
             try:
-                with open(self._profile(), "r", encoding="utf-8") as f:
-                    name = clean_text(json.load(f).get("name"), MAX_NAME)
-            except (OSError, ValueError, AttributeError):
+                name = clean_text(preferences.load(self._profile()).get("name"), MAX_NAME)
+            except OSError:
                 name = ""
             self._named = bool(name)
             # the Windows user name is nobody's business
@@ -112,9 +112,10 @@ class RoomApi:
         self.my_name, self._named = name, True
         if self._desktop:
             try:
-                write_json(self._profile(), {"name": name})
-            except OSError as e:
-                log.error("name not saved: %s", e)
+                preferences.update(self._profile(), {"name": name})
+            except (OSError, BridgeError):
+                log.warning("profile name not saved")
+                self.ctx.bridge.toast("warn", "昵称仅本次生效，未能保存到本机")
 
     # =============================================================== requests
     async def on_call(self, action, args):

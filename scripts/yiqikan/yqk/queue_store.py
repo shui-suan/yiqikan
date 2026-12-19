@@ -118,9 +118,13 @@ def read_personal(path, max_bytes):
     for attempt in range(4):
         try:
             with open(path, "rb") as f:
-                if os.fstat(f.fileno()).st_size > max_bytes:
+                size = os.fstat(f.fileno()).st_size
+                if size > max_bytes:
                     raise BridgeError("STORAGE_ERROR", "本机存档超出大小限制，已保留原文件")
-                return f.read()
+                data = f.read(size + 1)
+                if len(data) != size:
+                    raise OSError("file changed during read")
+                return data
         except FileNotFoundError:
             return None
         except OSError:

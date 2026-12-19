@@ -311,9 +311,9 @@ class Bridge:
     async def enable_plugin(self, pid, remember=False):
         if pid not in plugins_.BUILTIN:
             raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
-        if remember:
-            plugins_.remember(self.store.dir, pid, True)
         if pid in self.plugins:
+            if remember:
+                plugins_.remember(self.store.dir, pid, True)
             return
         p = None
         try:
@@ -325,15 +325,27 @@ class Bridge:
             await p.on_enable(plugins_.PluginContext(self, pid))
         except Exception:
             log.exception("plugin %s did not start", pid)
-            self.plugins.pop(pid, None)
+            if pid in self.plugins:
+                # on_enable may already have started a task or attached an
+                # overlay. Invalidate callbacks and release those resources.
+                await self.disable_plugin(pid)
             raise BridgeError("INTERNAL_ERROR", "插件「%s」启动失败（详情见 yiqikan.log）" % (p.name if p else pid))
+        if remember:
+            try:
+                plugins_.remember(self.store.dir, pid, True)
+            except BridgeError:
+                await self.disable_plugin(pid)
+                raise
         self._push_snapshot()
 
     async def disable_plugin(self, pid, remember=False):
         if pid not in plugins_.BUILTIN:
             raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
         if remember:
-            plugins_.remember(self.store.dir, pid, False)
+            try:
+                plugins_.remember(self.store.dir, pid, False)
+            except BridgeError:
+                self.toast("warn", "本次已停用插件，但未能保存设置。下次启动请检查开关。")
         if pid not in self.plugins:
             return
         for other in list(self.plugins.values()):
@@ -910,7 +922,9 @@ class Bridge:
                 raise BridgeError("BAD_REQUEST", "请在桌面播放器中设置字幕")
             return await subtitles.control(self, kind, payload)
         if kind == "plugin.toggle":
-            pid = str(payload.get("plugin_id") or "")
+            pid = payload.get("plugin_id")
+            if not isinstance(pid, str) or type(payload.get("enabled")) is not bool:
+                raise BridgeError("BAD_REQUEST", "需要插件标识和开关状态")
             await (self.enable_plugin if payload.get("enabled") else self.disable_plugin)(pid, remember=True)
             return {"plugins": self.plugin_states()}
         if kind == "plugin.call":
