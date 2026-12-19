@@ -485,10 +485,16 @@ else:
         self.assertIsNone(self.proc.poll())
         self.assertGreater(await self.bridge.mpv.get("time-pos"), before)
 
-    async def delayed_media(self):
+    async def delayed_media(self, selected=False, title=None):
         # 仅在本机提供合成音频，主动控制何时返回首个文件，避免依赖外部网络。
         started, release = asyncio.Event(), asyncio.Event()
         body = Path(self.a).read_bytes()
+        if title:
+            def chunk(name, data):
+                return name + len(data).to_bytes(4, "little") + data + b"\0" * (len(data) % 2)
+            info = chunk(b"LIST", b"INFO" + chunk(b"INAM", title.encode("utf-8") + b"\0"))
+            offset = body.index(b"data")
+            body = chunk(b"RIFF", body[8:offset] + info + body[offset:])
 
         async def serve(reader, writer):
             try:
@@ -510,7 +516,11 @@ else:
         self.addCleanup(server.close)
         self.addCleanup(release.set)
         base = "http://127.0.0.1:%d/" % server.sockets[0].getsockname()[1]
-        rid = self.send("open", input=base + "a.wav", trust_once=True)
+        if selected:
+            stored = await self.command("queue.add", items=[{"input": base + "a.wav"}])
+            rid = self.send("queue.select", id=stored["ids"][0], trust_once=True)
+        else:
+            rid = self.send("open", input=base + "a.wav", trust_once=True)
         await asyncio.wait_for(started.wait(), 4)
         return rid, release, base
 
@@ -522,6 +532,26 @@ else:
         result = await self.response()
         self.assertEqual(result["id"], rid)
         self.assertEqual(result["data"]["status"], "loaded")
+
+    async def test_url_title_and_removal_while_waiting(self):
+        await self.command("open", input=self.b)
+        rid, release, base = await self.delayed_media(selected=True, title="Track A")
+        page = await self.command("queue.list")
+        row = next(it for it in page["items"] if it.get("uri") == base + "a.wav")
+        await self.command("queue.remove", id=row["id"])
+        release.set()
+        answer = await self.response()
+        self.assertEqual(answer["id"], rid)
+        self.assertEqual(answer["data"]["status"], "loaded")
+        self.assertIsNone(answer["data"]["item_id"])
+        self.assertEqual((await self.command("queue.list"))["total"], 1)
+        trash = await self.command("queue.trash.list", _origin="entry:desktop")
+        self.assertEqual(trash["items"][0]["id"], row["id"])
+        await self.command("open", input=self.b)
+        opened = await self.command("open", input=base + "b.wav", trust_once=True)
+        await until(lambda: self.bridge.store.get(opened["item_id"]).get("title") == "Track A")
+        self.assertEqual(self.bridge.history.session["title"], "Track A")
+        self.assertEqual(self.bridge.playback_state()["title"], "Track A")
 
     async def test_other_media_cannot_confirm_pending_open(self):
         rid, release, base = await self.delayed_media()

@@ -24,8 +24,8 @@ from . import plugin as plugins_
 from . import queue_store
 from . import comments
 from . import subtitles
-from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fmt_time, item_label, now,
-                     web_label, without_paths)
+from .common import (APP_VERSION, BridgeError, as_pos, fmt_time, item_label, now,
+                     room_title, web_label, without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
 from .history import PAGE as HISTORY_PAGE
@@ -93,6 +93,7 @@ class Bridge:
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
         self._share_source = None       # (mpv id, confirmed path, original target), never serialized
+        self._needs_title = False
         self._quality = QualitySwitch(self)
         self.market = None
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
@@ -442,8 +443,12 @@ class Bridge:
             self.m[prop] = value
             if prop in ("path", "media-title"):
                 await self._check_title()
-                if prop == "media-title":
-                    self.history.learn_title(self.m.get("media-title"))
+                if prop == "media-title" and self._share_source and not self.loading:
+                    entry, path, _ = self._share_source
+                    if entry == self.entry and path == self.m.get("path") and is_url(path):
+                        title = self.m.get("media-title")
+                        self.history.learn_title(title)
+                        self._late_title(title, path)
             await self.emit("mpv.event", dict(e, old=old))
             if prop == "focused":
                 if value and self.control:
@@ -474,6 +479,9 @@ class Bridge:
             return
         if name == "start-file":
             self._share_source = None
+            self._needs_title = False
+            self.m["media-title"] = None
+            self.pos = None
             self._quality.reset()
             self._comment_feed = None
             self.entry = e.get("playlist_entry_id")
@@ -484,7 +492,8 @@ class Bridge:
         elif name == "playback-restart":
             self.frame_ready = True        # also after seeks; the page only waits after start-file
         elif name == "file-loaded":
-            await self._on_file_loaded()
+            if not await self._on_file_loaded():
+                return
         elif name == "end-file":
             await self._on_end_file(e)
         await self.emit("mpv.event", e)
@@ -496,7 +505,7 @@ class Bridge:
     async def _check_title(self):
         """mpv reports path and title one after the other. Hidden file names
         must not show up for a moment as the title of the web video after them."""
-        if self.store.privacy != "hash":
+        if self.store.privacy != "hash" and not is_url(self.m.get("path") or ""):
             return
         title = await self.mpv.get("media-title")
         self.m["media-title"] = title if await self.mpv.get("path") == self.m.get("path") else None
@@ -522,6 +531,12 @@ class Bridge:
         return entry is None or ld.get("entry") is None or self._entry_now(ld["entry"]) == entry
 
     async def _on_file_loaded(self):
+        ld = self.loading
+        if ld and self.entry is not None and ld.get("entry") is not None:
+            # An already queued file-loaded for the previous entry can run
+            # after loadfile has accepted the replacement, before its start.
+            if self._entry_now(ld["entry"]) != self.entry and self.entry in ld.get("replaced", ()):
+                return False
         path = await self.mpv.get("path")
         self.m["path"] = path
         await self._check_title()
@@ -544,7 +559,6 @@ class Bridge:
         await self.emit("media.loaded", {"path": path, "origin": origin})
         if ld is not None:
             self._remember_item(ld)
-            await self._learn_title()
             self._settle(ld, {"status": "loaded", "item_id": self.item_id, "driver": "mpv"})
         elif not self._owned():
             self._match_item(path)
@@ -554,25 +568,37 @@ class Bridge:
                            self.m.get("media-title"))
         if self.m.get("vid") is False:
             self.frame_ready = True
+        return True
 
-    async def _learn_title(self):
-        """An address typed in by hand has no title; mpv knows it by now."""
-        item = self.store.get(self.item_id)
-        if item is None or item["kind"] != "url" or item.get("title"):
+    def _late_title(self, title, path):
+        if not self._needs_title or not self.item_id:
             return
-        title = clean_text(await self.mpv.get("media-title"), MAX_TITLE)
-        if title and title not in item["uri"]:          # not just a piece of the address
-            self.store.update(self.item_id, title=title)
-            self._queue_changed()
+        title = room_title(title, path)
+        if not title or title in path:
+            return
+        try:
+            if self.store.fill_title(self.item_id, title):
+                self._queue_changed()
+            self._needs_title = False
+        except (BridgeError, OSError) as exc:
+            log.warning("could not save the media title: %s", type(exc).__name__)
 
     def _remember_item(self, ld):
         self.item_id = None
+        self._needs_title = False
         if ld["keep"]:
+            item = ld["item"]
+            if item["kind"] == "url" and not item.get("title"):
+                title = room_title(self.m.get("media-title"), item["uri"])
+                if title and title not in item["uri"]:
+                    item = dict(item, title=title)
+                else:
+                    self._needs_title = True
             try:
-                self.item_id = self.store.add_playing(ld["item"])
+                self.item_id = self.store.add_playing(item, ld.get("selected"))
             except (BridgeError, OSError) as e:
-                log.error("queue not updated: %s", e)
-                self.sys("待播列表没有保存：%s" % e, "error")
+                log.error("queue not updated: %s", type(e).__name__)
+                self.sys("待播列表没有保存：" + (e.message if isinstance(e, BridgeError) else "请检查写入权限"), "error")
             self._queue_changed()
 
     def _match_item(self, path, prefer_current=False):
@@ -735,7 +761,7 @@ class Bridge:
         listed = [] if is_short_link(uri) else self.cfg.list("trusted_domains", ",;")
         return is_trusted(uri, listed, self.session_trusted)
 
-    async def play(self, item, origin, confirmed=None, keep=True):
+    async def play(self, item, origin, confirmed=None, keep=True, selected=None):
         """Load an item for this user only. `confirmed` is the site the user has
         agreed to, see confirmed_host(). Returns a future that gives the
         result ({"status": "loaded", ...} or a BridgeError) once mpv knows it.
@@ -754,6 +780,8 @@ class Bridge:
             raise BridgeError("FILE_NOT_FOUND", "找不到文件：%s" % self.public_label(item),
                               local="找不到文件：%s" % item["name"])
         self.pending_trust = None
+        previous = self.loading or {}
+        replaced = (*previous.get("replaced", ()), previous.get("entry"), self.entry)[-16:]
         self.cancel_open("换成了别的视频")
         self._quality.reset()
         target = target_of(item)
@@ -762,6 +790,7 @@ class Bridge:
         await self.hold_open("queue")
         self.item_id = None
         self.loading = {"target": target, "item": item, "origin": origin, "keep": keep, "entry": None,
+                        "selected": selected, "replaced": replaced,
                         "future": asyncio.get_running_loop().create_future(), "deadline": now() + LOAD_TIMEOUT}
         ld = self.loading
         try:
@@ -784,7 +813,8 @@ class Bridge:
         item = self.store.get(item_id)
         if item is None:
             raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
-        return await self.play(item, origin, confirmed=confirmed_host(payload or {}, item.get("uri") or ""))
+        return await self.play(item, origin, confirmed=confirmed_host(payload or {}, item.get("uri") or ""),
+                               selected=target_of(item))
 
     async def _step(self, step, auto=False, origin=IN_MPV):
         data = self.store.load()
@@ -803,7 +833,7 @@ class Bridge:
                 raise BridgeError("BAD_REQUEST", "待播列表是空的" if not items
                                   else "已经是最后一个了" if step > 0 else "已经是第一个了")
             return None
-        return await self.play(items[j], origin)
+        return await self.play(items[j], origin, selected=target_of(items[j]))
 
     # ================================================================== state
     def _comment_source(self):

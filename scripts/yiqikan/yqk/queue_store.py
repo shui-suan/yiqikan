@@ -560,22 +560,38 @@ class QueueStore:
                     known[cid] = new["id"]
         return {"ids": ids, "deduped": deduped, "total": len(data["items"]), "rev": data["rev"]}
 
-    def add_playing(self, item):
+    def add_playing(self, item, selected=None):
         """A video that has just been opened becomes the current entry. It goes
         after the previous current one, so the rest of the list still follows.
-        Opening something that is already listed reuses that entry."""
+        Opening something that is already listed reuses that entry. An explicit
+        queue selection is bound to the exact row, even if the URL was resolved
+        while loading. Never revive a removed selection or pick a duplicate."""
         with self._edit() as data:
             items = data["items"]
-            old = next((it for it in items if it["id"] == item["id"]), None) \
-                or next((it for it in items if same_media(it, item)), None)
+            old = next((it for it in items if it["id"] == item["id"]), None)
+            if selected is not None and (old is None or target_of(old) != selected):
+                return None
+            if old is None:
+                old = next((it for it in items if same_media(it, item)), None)
             if old is None:
                 if len(items) >= MAX_ITEMS:
                     raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
                 at = next((i + 1 for i, it in enumerate(items) if it["id"] == data["current_id"]), len(items))
                 items.insert(at, item)
                 old = item
+            elif old["kind"] == "url" and not old.get("title") and item.get("title"):
+                old["title"] = item["title"]
             data["current_id"] = old["id"]
             return old["id"]
+
+    def fill_title(self, item_id, title):
+        """A late mpv title must not overwrite edits or resurrect removed rows."""
+        with self._edit() as data:
+            for it in data["items"]:
+                if it["id"] == item_id and it["kind"] == "url" and not it.get("title"):
+                    it["title"] = title
+                    return True
+        return False
 
     def set_current(self, item_id):
         with self._edit() as data:

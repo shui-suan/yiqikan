@@ -13,7 +13,7 @@ import logging
 import os
 import time
 
-from .common import MAX_TITLE, BridgeError, as_number, as_pos, clean_text, without_paths
+from .common import BridgeError, as_number, as_pos, room_title, without_paths
 from .media import host_of, is_url, normalize_url
 from .queue_store import file_lock, personal_json, preserve_damaged, public_label, read_personal, write_json
 
@@ -203,13 +203,14 @@ class History:
             return
         self.session = {"key": key, "item": kept, "title": None, "saved": False, "at": 0.0, "dropped": False,
                         "pos": None, "dur": None}
-        self.learn_title(title or item.get("title"))
+        self.learn_title(title)
+        self.learn_title(item.get("title"))
 
     def learn_title(self, title):
         s = self.session
         if s is None or s["title"] or s["item"]["kind"] != "url":
             return
-        title = clean_text(title, MAX_TITLE) if isinstance(title, str) else ""
+        title = room_title(title, s["item"]["uri"])
         if title and title not in s["item"]["uri"]:
             s["title"] = title
 
