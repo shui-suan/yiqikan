@@ -1,0 +1,214 @@
+# -*- coding: utf-8 -*-
+"""Personal queue editing and recovery. Run: python tests/test_personal_trash.py"""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
+
+from yqk import queue_store as Q  # noqa: E402
+from yqk.common import BridgeError, MAX_LINE  # noqa: E402
+from yqk.history import History  # noqa: E402
+
+
+def entry(name):
+    return {"input": "https://example.org/" + name, "client_item_id": name}
+
+
+class PersonalQueueTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="yqk-trash-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = Q.QueueStore(tmp.name)
+
+    def ask(self, action, **payload):
+        return Q.handle(self.store, "queue." + action, payload)
+
+    def add(self, *names, **options):
+        return self.ask("add", items=[entry(name) for name in names], **options)["ids"]
+
+    def ids(self, action="list"):
+        return [item["id"] for item in self.ask(action)["items"]]
+
+    def test_restore_across_restart_and_upgrade(self):
+        a, b, c = self.add("a", "b", "c")
+        self.store.set_current(b)
+        # The previous queue.json format has no trash field.
+        legacy = self.store.load()
+        Q.write_json(self.store.path, legacy)
+        self.assertEqual(self.ask("trash.list"), {"items": [], "total": 0})
+        rev = self.ask("remove", id=b)["rev"]
+        self.assertEqual(rev, legacy["rev"] + 1)
+        self.assertEqual(self.ids(), [a, c])
+        self.assertIsNone(self.store.load()["current_id"])
+        self.assertIsNone(self.store.get(b))
+        self.store = Q.QueueStore(self.root)
+        self.store.set_current(c)
+        self.assertEqual(self.ids("trash.list"), [b])
+        self.assertEqual(self.ask("trash.restore", id=b), {"items": [], "total": 0})
+        self.assertEqual(self.store.load()["items"], legacy["items"])
+        self.assertEqual(self.store.load()["current_id"], c)
+        with self.assertRaises(BridgeError):
+            self.ask("trash.restore", id=b)
+
+    def test_clear_and_restore_out_of_order(self):
+        a, b, c, d, e = self.add("a", "b", "c", "d", "e")
+        self.ask("remove", id=c)
+        self.ask("remove", id=b)
+        self.ask("clear")
+        self.assertEqual(self.ids(), [])
+        self.assertEqual(self.ids("trash.list"), [a, d, e, b, c])
+        self.assertEqual(self.ask("trash.restore", id=e)["total"], 4)
+        self.assertEqual(self.ask("trash.purge", id=b)["total"], 3)
+        for item_id in (c, a, d):
+            self.ask("trash.restore", id=item_id)
+        self.assertEqual(self.ids(), [a, c, d, e])
+        self.assertEqual(self.ids("trash.list"), [])
+
+    def test_conflict_and_full_queue_do_not_lose_records(self):
+        old, = self.add("a")
+        item = self.store.get(old)
+        self.ask("remove", id=old)
+        new, = self.add("a")  # different id, same retry token
+        with self.assertRaises(BridgeError):
+            self.ask("trash.restore", id=old)
+        self.assertEqual(self.ids(), [new])
+        self.assertEqual(self.ids("trash.list"), [old])
+        self.ask("remove", id=new)
+        self.store.add_playing(item)  # the same id finished opening after removal
+        with self.assertRaises(BridgeError):
+            self.ask("trash.restore", id=old)
+        self.ask("remove", id=old)
+        self.assertEqual(self.ids("trash.list"), [old, new])
+        other, = self.add("other")
+        with patch.object(Q, "MAX_ITEMS", 1), self.assertRaises(BridgeError):
+            self.ask("trash.restore", id=old)
+        self.assertEqual(self.ids(), [other])
+        self.assertEqual(self.ids("trash.list"), [old, new])
+        self.ask("trash.restore", id=old)
+        self.assertEqual(self.ids(), [old, other])
+
+    def test_same_video_at_different_positions(self):
+        a, b = self.ask("add", items=[{"input": "https://example.org/video", "start_pos": pos}
+                                      for pos in (100, 300)])["ids"]
+        self.ask("remove", id=a)
+        self.ask("trash.restore", id=a)
+        self.assertEqual(self.ids(), [a, b])
+        self.assertEqual([i["start_pos"] for i in self.ask("list")["items"]], [100, 300])
+
+    def test_expiry_persisted_on_next_read(self):
+        a, b, c = self.add("a", "b", "c")
+        now = 1700000000
+        with patch.object(Q.time, "time", return_value=now):
+            self.ask("remove", id=a)
+            self.assertEqual(self.ask("trash.list")["items"][0]["deleted_at"], now)
+        with patch.object(Q.time, "time", return_value=now + 30 * 86400 - 1):
+            self.ask("remove", id=b)
+            self.assertEqual(self.ids("trash.list"), [b, a])
+        with patch.object(Q.time, "time", return_value=now + 30 * 86400):
+            self.assertEqual(self.ids(), [c])
+            self.assertNotIn(a, Path(self.store.path).read_text(encoding="utf-8"))
+            self.assertEqual(self.ids("trash.list"), [b])
+            with self.assertRaises(BridgeError):
+                self.ask("trash.restore", id=a)
+            self.ask("trash.restore", id=b)
+            self.assertEqual(self.ids(), [b, c])
+
+    def test_bounded_trash_and_frame_size(self):
+        with patch.object(Q, "TRASH_LIMIT", 2):
+            a, b, c = self.add("a", "b", "c")
+            for item_id in (a, c, b):
+                self.ask("remove", id=item_id)
+            self.assertEqual(self.ids("trash.list"), [b, c])
+        self.ask("trash.clear")
+        ids = self.ask("add", items=[{"input": "https://example.org/" + "x" * 1900,
+                                      "title": "标题" * 100}] * Q.PAGE_ITEMS)["ids"]
+        self.ask("clear")
+        collected = []
+        while len(collected) < len(ids):
+            page = self.ask("trash.list", offset=len(collected))
+            self.assertEqual(page["total"], len(ids))
+            self.assertTrue(page["items"])
+            self.assertLess(len(json.dumps(page, ensure_ascii=False).encode("utf-8")), MAX_LINE)
+            collected.extend(it["id"] for it in page["items"])
+        self.assertEqual(collected, ids)
+
+    def test_private_files_purge_and_history(self):
+        movie = self.root / "私人文件夹" / "秘密.mkv"
+        movie.parent.mkdir()
+        movie.write_bytes(b"movie")
+        item_id, = self.ask("add", items=[{"input": str(movie), "title": "秘密片名",
+                                           "client_item_id": movie.name}])["ids"]
+        history = History(self.root)
+        history.begin(self.store.get(item_id))
+        history.track(100, 900)
+        history.note()
+        self.ask("clear")
+        self.assertEqual(len(history.load()), 1)
+        history.clear()
+        self.store = Q.QueueStore(self.root, privacy="hash")
+        page = self.ask("trash.list")
+        self.assertEqual(page["items"][0]["id"], item_id)
+        self.assertTrue(page["items"][0]["name"].startswith("#"))
+        for leak in ("秘密", "私人文件夹", "local_path", "slot"):
+            self.assertNotIn(leak, json.dumps(page, ensure_ascii=False))
+        self.ask("trash.restore", id=item_id)
+        self.assertEqual(self.store.get(item_id)["local_path"], str(movie))
+        history.track(110, 900)
+        history.note()
+        self.assertEqual(history.load(), [])
+        for action in ("trash.purge", "trash.clear"):
+            self.ask("remove", id=item_id)
+            self.assertEqual(self.ask(action, id=item_id), {"items": [], "total": 0})
+            self.assertEqual(movie.read_bytes(), b"movie")
+            self.assertNotIn(movie.name, Path(self.store.path).read_text(encoding="utf-8"))
+            item_id, = self.ask("add", items=[{"input": str(movie)}])["ids"]
+
+    def test_paths_in_metadata_and_unknown_requests(self):
+        self.ask("add", items=[dict(entry("a"), title=r"C:\secret\film.mp4"),
+                               dict(entry("b"), client_item_id=r"\\server\secret\url.txt")])
+        self.ask("clear")
+        page = self.ask("trash.list")
+        self.assertNotIn("secret", json.dumps(page))
+        for action in ("trash.restore", "trash.purge", "trash.unknown"):
+            with self.assertRaises(BridgeError):
+                self.ask(action, id="missing")
+        self.assertEqual(self.ask("trash.list"), page)
+
+    def test_storage_failure_keeps_the_previous_snapshot(self):
+        item_id, = self.add("a")
+        with patch.object(Q, "write_json", side_effect=OSError), self.assertRaises(OSError):
+            self.ask("remove", id=item_id)
+        self.assertEqual(self.ids(), [item_id])
+        self.assertEqual(self.ids("trash.list"), [])
+        self.ask("clear")
+        with patch.object(Q, "write_json", side_effect=OSError), self.assertRaises(OSError):
+            self.ask("trash.restore", id=item_id)
+        self.assertEqual(self.ids(), [])
+        self.assertEqual(self.ids("trash.list"), [item_id])
+
+    def test_positioned_batch_add_preserves_dedup_and_insert_next(self):
+        a, b = self.add("a", "b")
+        self.store.set_current(b)
+        result = self.ask("add", items=[entry(n) for n in ("c", "a", "d")], to=1, insert_next=True)
+        c, _, d = result["ids"]
+        self.assertEqual(result["deduped"], [a])
+        self.assertEqual(self.ids(), [a, c, d, b])
+        first, = self.add("first", to=-10)
+        last, = self.add("last", to=100)
+        nxt, = self.add("next", insert_next=True)
+        start, = self.add("start", to=0)
+        self.assertEqual(self.ids(), [start, first, a, c, d, b, nxt, last])
+        before = self.store.load()
+        for invalid in (True, None, 0.5, "2"):
+            with self.assertRaises(BridgeError):
+                self.add("bad", to=invalid)
+        self.assertEqual(self.store.load(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

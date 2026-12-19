@@ -8,6 +8,7 @@ an item explicitly.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 import contextlib
 import json
 import logging
@@ -22,6 +23,9 @@ from .media import is_url, normalize_url, privacy_name
 log = logging.getLogger("yiqikan.queue")
 
 MAX_ITEMS = 1000
+TRASH_LIMIT = MAX_ITEMS        # even a full queue can be cleared in one go
+TRASH_AGE = 30 * 24 * 60 * 60
+TRASH_REQUESTS = ("queue.trash.list", "queue.trash.restore", "queue.trash.purge", "queue.trash.clear")
 PAGE_ITEMS = 50                # most items in one message ...
 PAGE_BYTES = 40 * 1024         # ... and most bytes: one frame has to stay below 64 KB
 
@@ -149,16 +153,71 @@ def public_item(item, privacy="raw"):
     """What may leave the bridge: never the path on this computer, and the name
     of a file only if the user does not hide it (filename_privacy)."""
     out = {k: v for k, v in item.items() if k != "local_path"}
+    # A title or an opaque client token can also contain a pasted file path.
+    for key in ("title", "client_item_id"):
+        value = out.get(key)
+        if isinstance(value, str) and (without_paths(value) != value or os.path.isabs(value)):
+            del out[key]
     if item.get("kind") == "file":
-        out["name"] = privacy_name(item.get("name") or "", privacy)
-        title = out.get("title")
-        if title and (out["name"] != item.get("name") or without_paths(title) != title):
-            del out["title"]            # says what the name was supposed to hide
+        name = item.get("name") or ""
+        out["name"] = privacy_name(name, privacy)
+        if out["name"] != name:
+            out.pop("title", None)       # says what the name was supposed to hide
+            if name and name.casefold() in str(out.get("client_item_id", "")).casefold():
+                del out["client_item_id"]
     return out
 
 
 def public_label(item, privacy="raw"):
     return item_label(public_item(item, privacy))
+
+
+def _valid_record(record):
+    if not isinstance(record, dict):
+        return False
+    item = record.get("item")
+    slot = as_int(record.get("slot"))
+    if not isinstance(item, dict) or slot is None or slot < 0 or as_int(record.get("deleted_at")) is None:
+        return False
+    target = target_of(item)
+    return (isinstance(item.get("id"), str) and bool(item["id"]) and item.get("kind") in ("url", "file")
+            and isinstance(target, str) and bool(target)
+            and isinstance(item.get("name", ""), str) and isinstance(item.get("title", ""), str))
+
+
+def _trim(data, purge=None):
+    """Drop old records, closing the gaps left by permanently forgotten items."""
+    if not data["trash"]:
+        return False
+    cutoff = int(time.time()) - TRASH_AGE
+    kept, gaps, seen = [], [], set()
+    for record in data["trash"]:
+        if not _valid_record(record):
+            continue
+        item_id = record["item"]["id"]
+        if record["deleted_at"] <= cutoff or item_id == purge or item_id in seen or len(kept) >= TRASH_LIMIT:
+            gaps.append(record["slot"])
+        else:
+            kept.append(record)
+            seen.add(item_id)
+    if gaps:
+        gaps.sort()
+        for record in kept:
+            record["slot"] -= bisect_left(gaps, record["slot"])
+    changed = len(kept) != len(data["trash"])
+    data["trash"] = kept
+    return changed
+
+
+def _recycle(data, indices):
+    """A slot counts both live and deleted items, so even after a clear the
+    user can restore entries in any order. Only the queue file is touched."""
+    trash = data["trash"]
+    taken = {r["slot"] for r in trash}
+    slots = [i for i in range(len(data["items"]) + len(trash)) if i not in taken]
+    now = int(time.time())
+    trash[:0] = [{"item": data["items"][i], "slot": slots[i], "deleted_at": now} for i in indices]
+    _trim(data)
 
 
 class QueueStore:
@@ -169,8 +228,8 @@ class QueueStore:
         self.lock = os.path.join(self.dir, "queue.lock")
 
     # ------------------------------------------------------------- reading
-    def load(self):
-        empty = {"v": 1, "rev": 0, "current_id": None, "items": []}
+    def _read(self):
+        empty = {"v": 1, "rev": 0, "current_id": None, "items": [], "trash": []}
         for attempt in range(40):
             try:
                 with open(self.path, "r", encoding="utf-8") as f:
@@ -188,8 +247,24 @@ class QueueStore:
             return self._broken("unexpected content", empty)
         items = [it for it in data["items"] if isinstance(it, dict) and it.get("id") and target_of(it)]
         rev = data.get("rev")
+        trash = data.get("trash")
         return {"v": 1, "rev": rev if isinstance(rev, int) else 0,
-                "current_id": data.get("current_id"), "items": items}
+                "current_id": data.get("current_id"), "items": items,
+                "trash": trash if isinstance(trash, list) else []}
+
+    def _snapshot(self):
+        data = self._read()
+        if _trim(data):
+            # Re-read under the lock before committing expiry. A second process
+            # may have added items since our first read.
+            with self._edit() as fresh:
+                return fresh
+        return data
+
+    def load(self):
+        data = self._snapshot()
+        del data["trash"]
+        return data
 
     def _broken(self, why, empty):
         """Never throw the user's list away: keep the unreadable file aside."""
@@ -212,15 +287,18 @@ class QueueStore:
     def get(self, item_id):
         return next((it for it in self.load()["items"] if it["id"] == item_id), None)
 
-    def page(self, offset=0, limit=PAGE_ITEMS, data=None):
+    def page(self, offset=0, limit=PAGE_ITEMS, data=None, trash=False):
         """Part of the list, small enough for one message."""
-        data = data or self.load()
-        items = data["items"]
+        data = data or self._snapshot()
+        items = data["trash" if trash else "items"]
         offset = min(max(0, as_int(offset) or 0), len(items))
         limit = min(max(1, as_int(limit) or PAGE_ITEMS), PAGE_ITEMS)
         out, size = [], 0
         for it in items[offset:offset + limit]:
-            it = public_item(it, self.privacy)
+            if trash:
+                it = dict(public_item(it["item"], self.privacy), deleted_at=it["deleted_at"])
+            else:
+                it = public_item(it, self.privacy)
             size += len(json.dumps(it, ensure_ascii=False).encode("utf-8"))
             if out and size > PAGE_BYTES:
                 break
@@ -232,14 +310,15 @@ class QueueStore:
     @contextlib.contextmanager
     def _edit(self):
         with file_lock(self.lock):
-            data = self.load()
+            data = self._read()
             before = json.dumps(data, sort_keys=True)
+            _trim(data)
             yield data
             if json.dumps(data, sort_keys=True) != before:
                 data["rev"] += 1
                 write_json(self.path, data)
 
-    def add(self, new_items, insert_next=False):
+    def add(self, new_items, insert_next=False, to=None):
         """Returns {"ids", "deduped", "total", "rev"}.
 
         Sending the same entry again (same client_item_id, e.g. a retry after a
@@ -250,7 +329,9 @@ class QueueStore:
             items = data["items"]
             known = {it["client_item_id"]: it["id"] for it in items if it.get("client_item_id")}
             at = len(items)
-            if insert_next:
+            if to is not None:
+                at = max(0, min(to, len(items)))
+            elif insert_next:
                 at = next((i + 1 for i, it in enumerate(items) if it["id"] == data["current_id"]), len(items))
             for new in new_items:
                 cid = new.get("client_item_id")
@@ -296,12 +377,14 @@ class QueueStore:
 
     def remove(self, item_id):
         with self._edit() as data:
-            left = [it for it in data["items"] if it["id"] != item_id]
-            found = len(left) != len(data["items"])
-            data["items"] = left
+            index = next((i for i, it in enumerate(data["items"]) if it["id"] == item_id), None)
+            if index is None:
+                return False
+            _recycle(data, [index])
+            del data["items"][index]
             if data["current_id"] == item_id:
                 data["current_id"] = None
-        return found
+        return True
 
     def move(self, item_id, to):
         with self._edit() as data:
@@ -315,15 +398,55 @@ class QueueStore:
 
     def clear(self):
         with self._edit() as data:
+            _recycle(data, range(len(data["items"])))
             data["items"] = []
             data["current_id"] = None
+
+    def trash(self, kind, payload):
+        if kind == "queue.trash.list":
+            data = self._snapshot()
+        else:
+            with self._edit() as data:
+                self._edit_trash(data, kind, payload.get("id"))
+        page = self.page(payload.get("offset"), payload.get("limit"), data, trash=True)
+        return {"items": page["items"], "total": page["total"]}
+
+    def _edit_trash(self, data, kind, item_id):
+        if kind == "queue.trash.clear":
+            data["trash"].clear()
+            return
+        record = next((r for r in data["trash"] if r["item"]["id"] == item_id), None)
+        if record is None:
+            raise BridgeError("BAD_REQUEST", "回收站里没有这一项")
+        if kind == "queue.trash.purge":
+            _trim(data, purge=item_id)
+            return
+        if kind != "queue.trash.restore":
+            raise BridgeError("BAD_REQUEST", "不认识的回收站请求")
+
+        # Restore the exact entry, never merging different starts of one video.
+        item, items = record["item"], data["items"]
+        cid = item.get("client_item_id")
+        if any(it["id"] == item["id"] or (cid and it.get("client_item_id") == cid) for it in items):
+            raise BridgeError("BAD_REQUEST", "待播列表里已有这一项")
+        if len(items) >= MAX_ITEMS:
+            raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
+        data["trash"].remove(record)
+        slot = record["slot"]
+        at = slot - sum(r["slot"] < slot for r in data["trash"])
+        items.insert(max(0, min(at, len(items))), item)
 
 
 def handle(store, kind, payload):
     """The queue.* requests that work with or without a running player."""
     if kind == "queue.list":
         return store.page(payload.get("offset"), payload.get("limit"))
+    if kind in TRASH_REQUESTS:
+        return store.trash(kind, payload)
     if kind == "queue.add":
+        to = as_int(payload.get("to"))
+        if "to" in payload and to is None:
+            raise BridgeError("BAD_REQUEST", "插入位置必须是整数")
         raw = payload.get("items")
         if not isinstance(raw, list) or not raw or len(raw) > PAGE_ITEMS:
             raise BridgeError("BAD_REQUEST", "一次可以加入 1 到 %d 项" % PAGE_ITEMS)
@@ -334,7 +457,7 @@ def handle(store, kind, payload):
             except BridgeError as e:
                 e.extra["index"] = i        # nothing is added; tell which one is wrong
                 raise
-        return store.add(items, insert_next=bool(payload.get("insert_next")))
+        return store.add(items, insert_next=bool(payload.get("insert_next")), to=to)
     if kind == "queue.remove":
         if not store.remove(payload.get("id")):
             raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
