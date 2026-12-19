@@ -7,7 +7,7 @@ from pathlib import Path
 from ..common import BridgeError
 from . import schema as s
 from .catalog import Catalog
-from .state import LocalState, enable, make_release, metadata, options
+from .state import BLOCKED, LocalState, enable, make_release, metadata, options
 
 PAGE = 12
 ACTIONS = ("install", "update", "toggle", "permissions", "settings", "configure",
@@ -241,7 +241,7 @@ class Market:
             state = self.local.transaction(lambda data: _change(action, payload, catalog, data),
                                            payload.get("revision"), repair=action == "repair")
             return {"revision": state["revision"]}, state
-        state, rejected = self.local.load()
+        state, issue = self.local.load()
         if action == "list":
             if self.summaries[0] is not catalog:
                 self.summaries = (catalog, {})
@@ -251,7 +251,8 @@ class Market:
             result = _detail(local["id"], state, catalog, payload, local)
         else:
             result = _detail(s.identifier(payload.get("id")), state, catalog, payload)
-        result.update(revision=state["revision"], api=s.API, damaged=bool(rejected), warnings=warnings)
+        result.update(revision=state["revision"], api=s.API, damaged=bool(issue),
+                      issue=issue, blocked=BLOCKED.get(issue), warnings=warnings)
         # The response must not give the caller a mutable reference into a
         # previously verified package, including the nested permission array.
         return deepcopy(result), state

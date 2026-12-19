@@ -6,7 +6,7 @@ import logging
 
 from ..common import BridgeError, now
 from .service import ACTIONS, Market
-from .state import active
+from .state import BLOCKED, active, empty
 
 log = logging.getLogger("yiqikan.market")
 
@@ -43,7 +43,8 @@ class Runtime:
         self.refreshing = False
         self.style = self.clock = self.clock_id = None
         self.revision = -1
-        self.damaged = False
+        self.issue = None
+        self.retry_at = None
         self.last_query = None
 
     def request(self, action, payload):
@@ -64,23 +65,31 @@ class Runtime:
                 self._changed()
                 return result
             async with self.lock:
-                previous = self.revision, self.damaged
+                previous = self.revision, self.issue
                 if action == "_startup":
-                    state, damaged = await loop.run_in_executor(None, self.service.local.load)
-                    self.damaged = bool(damaged)
-                    if damaged:
-                        log.warning("ignoring unreadable plugin records")
+                    state, issue = await loop.run_in_executor(None, self.service.local.load)
                     result = {}
                 else:
                     result, state = await loop.run_in_executor(None, self.service.dispatch, action, payload)
-                    self.damaged = bool(result.get("damaged"))
+                    issue = result.get("issue")
+                self.issue = issue
+                self.retry_at = now() + 3 if issue == "STORAGE_ERROR" else None
+                if issue and issue != previous[1]:
+                    log.warning("plugin records unavailable (%s)", issue)
                 self._apply(state)
-                if action in ACTIONS or action == "_startup" and previous != (self.revision, self.damaged):
+                if action in ACTIONS or previous != (self.revision, self.issue):
                     self._changed()
                 return result
         except asyncio.CancelledError:
             return BridgeError("CANCELLED", "插件操作已取消")
         except BridgeError as e:
+            # A write may be the first operation to encounter an unreadable
+            # permission store. Never run the previous settings on that basis.
+            if e.code in BLOCKED and action in ACTIONS:
+                self.issue = e.code
+                self.retry_at = now() + 3 if e.code == "STORAGE_ERROR" else None
+                self._apply(empty())
+                self._changed()
             return e
         except OSError:
             return BridgeError("STORAGE_ERROR", "插件存档读写失败，请检查磁盘空间和写入权限")

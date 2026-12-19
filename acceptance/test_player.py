@@ -151,6 +151,27 @@ else:
         self.assertIsNone(self.bridge.market)
         await other("install")
         await until(lambda: plugin.get_ui_state().get("preset"), 4)
+        if sys.platform == "win32":
+            # An OS sharing lock can block file reads while stat still works.
+            # On release the saved timestamp/size/identity are all unchanged.
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+            kernel.CreateFileW.restype = wintypes.HANDLE
+            kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+            installed = self.root / "market/installed.json"
+            handle = kernel.CreateFileW(str(installed), 0x80000000, 0, None, 3, 0, None)
+            if handle == wintypes.HANDLE(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                page = await self.market("list")
+                self.assertTrue(page.get("blocked"))
+                await until(lambda: plugin.get_ui_state() == original, 3)
+            finally:
+                kernel.CloseHandle(handle)
+            await until(lambda: plugin.get_ui_state().get("preset"), 7)
         await other("revoke")
         await until(lambda: plugin.get_ui_state() == original, 4)
         await self.install("yiqikan.break")

@@ -12,6 +12,10 @@ from ..queue_store import file_lock, write_json
 from . import schema as s
 
 SOURCES = ("catalog", "local")
+BLOCKED = {
+    "STORAGE_ERROR": "暂时读不到插件存档，已暂停插件并会自动重试。请检查文件占用和读取权限。",
+    "NEWER_FORMAT": "该存档需要新版播放器，插件已暂停。原文件已保留。",
+}
 
 
 def empty():
@@ -90,16 +94,20 @@ class LocalState:
     def load(self):
         try:
             state = s.loads(s.read_file(self.path, s.MAX_STATE), s.MAX_STATE)
+            if isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] > 1:
+                return empty(), "NEWER_FORMAT"
             s.fields(state, ("schema", "revision", "installed"))
             if (type(state["schema"]) is not int or state["schema"] != 1 or
                     type(state["revision"]) is not int or not 0 <= state["revision"] < 2**52 or
                     not isinstance(state["installed"], dict) or len(state["installed"]) > s.MAX_INSTALLED):
                 s.invalid()
         except FileNotFoundError:
-            return empty(), 0
-        except (OSError, BridgeError):
-            return empty(), -1
-        rejected = 0
+            return empty(), None
+        except OSError:
+            return empty(), "STORAGE_ERROR"
+        except BridgeError:
+            return empty(), "DAMAGED"
+        issue = None
         enabled = set()
         for pid, row in list(state["installed"].items()):
             try:
@@ -109,19 +117,21 @@ class LocalState:
                         s.invalid()
                     enabled.add(obj["kind"])
             except BridgeError:
-                rejected += 1
+                issue = "DAMAGED"
                 del state["installed"][pid]
-        return state, rejected
+        return state, issue
 
     def transaction(self, operation, revision=None, repair=False):
         with file_lock(self.lock, timeout=.5):
-            state, rejected = self.load()
+            state, issue = self.load()
+            if issue in BLOCKED:
+                raise BridgeError(issue, BLOCKED[issue])
             if revision is not None and (type(revision) is not int or state["revision"] != revision):
                 raise BridgeError("STALE", "插件状态已在其他窗口更新，请重试")
-            if rejected and not repair:
+            if issue and not repair:
                 raise BridgeError("DAMAGED", "插件存档有损坏，请先备份修复")
             if repair:
-                if not rejected:
+                if not issue:
                     raise BridgeError("STALE", "存档正常，无需修复")
                 # Explicit recovery only. Preserve the original file and valid records.
                 with self.path.open("rb") as src:
@@ -132,7 +142,7 @@ class LocalState:
                         dst.flush()
                         os.fsync(dst.fileno())
             operation(state)
-            state["revision"] += 1
+            state["revision"] = (state["revision"] + 1) % 2**52 or 1
             if len(state["installed"]) > s.MAX_INSTALLED:
                 raise BridgeError("LIMIT", "最多安装 %d 个插件" % s.MAX_INSTALLED)
             for pid, row in state["installed"].items():

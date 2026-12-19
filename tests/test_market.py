@@ -250,6 +250,42 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), original)
         self.assertEqual(self.cmd("list", filter="enabled")["total"], 1)
 
+    def test_future_schema_is_read_only_even_after_confirmed_repair(self):
+        self.install()
+        path = self.market.local.path
+        future = as_file(dict(schema=2, installed={}, unknown="leave intact")).encode()
+        path.write_bytes(future)
+        page = self.cmd("list")
+        self.assertTrue(page["damaged"])
+        self.assertIn("新版", page["blocked"])
+        with self.assertRaises(BridgeError) as failure:
+            self.cmd("repair", confirm=True)
+        self.assertEqual(failure.exception.code, "NEWER_FORMAT")
+        self.assertEqual(path.read_bytes(), future)
+        self.assertFalse(list(path.parent.glob("*.bak")))
+
+    def test_io_error_does_not_offer_to_erase_installed_data(self):
+        self.install()
+        path = self.market.local.path
+        previous = path.read_bytes()
+        read = s.read_file
+
+        def locked(p, limit):
+            if p == path:
+                raise PermissionError("private example folder")
+            return read(p, limit)
+
+        with patch.object(s, "read_file", locked):
+            page = self.cmd("list")
+            self.assertIn("重试", page["blocked"])
+            self.assertNotIn("private example", as_file(page))
+            with self.assertRaises(BridgeError) as failure:
+                self.cmd("repair", confirm=True)
+            self.assertEqual(failure.exception.code, "STORAGE_ERROR")
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertFalse(list(path.parent.glob("*.bak")))
+        self.assertEqual(self.cmd("list", filter="enabled")["total"], 1)
+
     def test_corrupt_save_and_interrupted_write(self):
         self.install()
         path = self.market.local.path
@@ -357,6 +393,25 @@ class StoreTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_write_with_unreadable_permission_store_suspends_existing_effect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = Mock()
+            bridge.store.dir = tmp
+            runtime = Runtime(bridge)
+            info = await runtime.request("detail", {"id": REST})
+            obj = info["manifest"]
+            await runtime.request("install", dict(id=REST, version=obj["version"],
+                                                  grants=obj["permissions"], sha256=info["sha256"]))
+            self.assertIsNotNone(runtime.clock)
+            with patch.object(s, "read_file", side_effect=PermissionError):
+                error = await runtime.request("toggle", dict(id=REST, enabled=False))
+            self.assertEqual(error.code, "STORAGE_ERROR")
+            self.assertIsNone(runtime.clock)
+            self.assertIsNotNone(runtime.retry_at)
+            await runtime.request("_startup", {})
+            self.assertIsNotNone(runtime.clock)
+            self.assertIsNone(runtime.retry_at)
+
     async def test_cache_expires_without_disabling_the_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:
             bridge = Mock()

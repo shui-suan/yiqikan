@@ -114,7 +114,8 @@
           <p>${esc(row.description)}</p></article>`;
       }).join("");
       const footer = `<p class="mk-note">${glyph("shield", 14)}<span>插件只使用列出的权限。仅手动刷新时连接 GitHub。</span></p>`;
-      content.innerHTML = (page.damaged ? `<div class="mk-warning">插件存档损坏，已隔离异常记录。${btn("repair", "备份并修复")}</div>` : "") +
+      const issue = page.blocked ? esc(page.blocked) : `插件存档损坏，已隔离异常记录。${btn("repair", "备份并修复")}`;
+      content.innerHTML = (page.damaged ? `<div class="mk-warning">${issue}</div>` : "") +
         page.warnings.map(w => `<p class="mk-warning">${esc(w)}</p>`).join("") +
         (rows || `<div class="mk-empty">${query || category !== "all" ? "没有符合条件的插件" :
           tab === "installed" ? (filter === "updates" ? "已安装的插件均为最新兼容版本" : "没有符合条件的已安装插件") : "暂无可用插件"}
@@ -202,7 +203,7 @@
       if (!d.compatible) {
         action = `<span class="mk-warning">不兼容 · 需要 API ${obj.api.min}–${obj.api.max}，当前 ${d.api}</span>`;
       } else if (d.damaged) {
-        action = '<span class="mk-warning">请先返回列表修复插件存档</span>';
+        action = `<span class="mk-warning">${esc(d.blocked || "请先返回列表修复插件存档")}</span>`;
       } else if (!d.installed) {
         action = btn("install", "允许并安装", "mk-install");
       } else if (current) {

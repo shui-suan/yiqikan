@@ -296,7 +296,8 @@ class Bridge:
             stamp = None
         # An install and an external deletion may both fit between two ticks.
         missing = stamp is None and self.market and self.market.revision > 0
-        if not missing and stamp == self._market_stamp:
+        retry = self.market and self.market.retry_at is not None and now() >= self.market.retry_at
+        if not missing and not retry and stamp == self._market_stamp:
             return False
         try:
             self._market().request("_startup", {})
