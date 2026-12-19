@@ -162,7 +162,7 @@ async def layout(tmp):
         u.ShowWindow(app.hwnd, 7)                                           # 最小化，不激活
         await asyncio.sleep(0.5)
         a = await app.js("demo.client.request('hello').then(r=>r.snapshot.playback.pos)")
-        await asyncio.sleep(0.8)
+        await asyncio.sleep(1.3)                                            # 桥里的进度每秒更新一次
         b = await app.js("demo.client.request('hello').then(r=>r.snapshot.playback.pos)")
         check("最小化后继续播放", b > a, (a, b))
         u.ShowWindow(app.hwnd, 4)
@@ -252,6 +252,88 @@ async def transition(tmp):
         check("没有画面时截图返回 NO_VIDEO", code == "NO_VIDEO", code)
     finally:
         await app.close()
+
+
+u.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+u.SendMessageW.restype = ctypes.c_ssize_t
+u.GetDpiForWindow.argtypes = [w.HWND]
+
+
+def size_of(h):
+    r = w.RECT()
+    u.GetWindowRect(h, ctypes.byref(r))
+    return r.right - r.left, r.bottom - r.top
+
+
+def user_resize(h, width, height):
+    """和用户拖边框一样：系统先发 WM_ENTERSIZEMOVE，拖完发 WM_EXITSIZEMOVE。"""
+    u.SendMessageW(h, 0x0231, 0, 0)
+    u.SetWindowPos(h, None, 0, 0, width, height, 0x16)
+    u.SendMessageW(h, 0x0232, 0, 0)
+
+
+def near(a, b):
+    return all(abs(x - y) <= 1 for x, y in zip(a, b))
+
+
+async def sizes(tmp):
+    print("\n--- 窗口大小只听用户的：收放、页面给的高度、记住大小")
+    app = await ready(App(tmp, "s"))
+    hw = app.hwnd
+    k = u.GetDpiForWindow(hw) / 96
+    px = lambda a, b: (round(a * k), round(b * k))   # noqa: E731
+    saved = os.path.join(app.data, "window.json")
+
+    def layout():
+        with open(saved, encoding="utf-8-sig") as f:
+            return json.load(f)
+
+    async def req(kind, payload):
+        r = await app.js("demo.client.request(%s,%s)" % (json.dumps(kind), json.dumps(payload)))
+        await asyncio.sleep(0.3)
+        return r
+    try:
+        user_resize(hw, *px(1100, 700))
+        await asyncio.sleep(0.3)
+        check("用户拖完边框记下播放器大小", os.path.exists(saved) and near((layout()["player_w"], layout()["player_h"]), (1100, 700)),
+              os.path.exists(saved) and layout())
+        await req("window.compact", {"on": True, "height": 500})
+        check("收起成面板，高度用页面给的默认值", near(size_of(hw), px(360, 500)), size_of(hw))
+        st = await req("window.compact", {"on": True, "height": 600})
+        check("用户没拖过面板时，页面可以改高度", near(size_of(hw), px(360, 600)) and not st["panel_height_fixed"], (size_of(hw), st))
+        x, y, cw, ch = client(hw)
+        bottom = u.SendMessageW(hw, 0x84, 0, ((y + ch - 1) << 16) | ((x + cw // 2) & 0xFFFF))
+        middle = u.SendMessageW(hw, 0x84, 0, ((y + ch // 2) << 16) | ((x + cw // 2) & 0xFFFF))
+        check("无边框面板最下面一条能拖高度，中间不能", bottom == 15 and middle == 1, (bottom, middle))
+        user_resize(hw, *px(360, 640))
+        await asyncio.sleep(0.3)
+        check("用户拖完面板记下高度", abs(layout()["panel_h"] - 640) <= 1, layout())
+        st = await req("window.compact", {"on": True, "height": 420})
+        check("用户拖过以后，页面改不了面板高度", near(size_of(hw), px(360, 640)) and st["panel_height_fixed"]
+              and abs(st["panel_height"] - 640) <= 1, (size_of(hw), st))
+        await req("window.compact", {"on": False})
+        check("展开回到用户拖的播放器大小", near(size_of(hw), px(1100, 700)), size_of(hw))
+        u.SetWindowPos(hw, None, 0, 0, *px(900, 600), 0x16)          # 程序改的（比如贴边被挤小），不是用户拖的
+        await req("window.compact", {"on": True})
+        check("再收起还是用户的面板高度", near(size_of(hw), px(360, 640)), size_of(hw))
+        await req("window.compact", {"on": False})
+        check("程序改的大小不会记成下次展开的大小", near(size_of(hw), px(1100, 700)), size_of(hw))
+        st = await req("window.state", {})
+        check("window.state 说明自己是单窗口（combined）", st.get("role") == "combined", st)
+        log = app.log()
+        check("日志里每次尺寸变化都写了原因", all(t in log for t in ("window 收起", "window 展开", "window 用户拖动", "layout saved")),
+              log[-800:])
+        check("日志里写了画面尺寸变化", "video " in log, log[-400:])
+    finally:
+        await app.close()
+    again = App(tmp, "s2")
+    shutil.copy(saved, os.path.join(again.data, "window.json"))
+    await again.start()
+    try:
+        await asyncio.sleep(0.5)
+        check("重开后用记下的播放器大小", near(size_of(again.hwnd), px(1100, 700)), size_of(again.hwnd))
+    finally:
+        await again.close()
 
 
 async def scales(tmp):
@@ -452,6 +534,7 @@ async def main():
             await real_input(tmp)
         else:
             await layout(tmp)
+            await sizes(tmp)
             await transition(tmp)
             await crash(tmp)
             await scales(tmp)

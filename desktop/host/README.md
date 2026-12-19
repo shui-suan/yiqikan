@@ -35,14 +35,17 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 
 | 请求 | 参数 | 作用 |
 |---|---|---|
-| `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线 |
-| `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回 |
+| `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线；`role`（现在是 `combined`）、`docked`、`panel_height`、`panel_height_fixed` |
+| `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?, reason?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回。画面尺寸变化写进 `desktop.log`，原因取 `reason` |
 | `window.snapshot` | `{max_width?: 960}` | 截播放器窗口当前的样子，返回 `{url: "data:image/jpeg;base64,…", width, height}`，只在内存里。整块挖空期间给挖空那一刻的画面；没画面或整张一个颜色时返回 `NO_VIDEO` |
 | `window.wide` | `{on}` | 切换宽屏，最大化时默认进入宽屏 |
 | `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
 | `window.fullscreen` | `{on}` | 进出全屏 |
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
-| `window.drop` | `{mode}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取；画面因拖放挖空的话顺便恢复 |
+| `window.drop` | `{mode, to?}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取；`to` 是片单里的零基插入位置。画面因拖放挖空的话顺便恢复 |
+| `window.compact` | `{on, height?}` | 收成面板或展开播放器。`height` 只是面板默认高度，用户拖过面板边框后不再生效 |
+| `window.panel_move` / `window.panel_resize` | `{edge?: "bottom" 或 "top"}` | 按住页面上的标题区或拖动条时调用，交给系统移动窗口或拖边框 |
+| `window.layout_reset` | | 忘掉记下的播放器大小和面板高度 |
 | `window.networks` | | 建房时可选的本机网络 |
 
 | 推送 | 内容 |
@@ -56,6 +59,10 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 画面上的鼠标：mpv 的子窗口会被禁用，系统把鼠标交给承载画面的控件，由窗口程序识别手势后推给页面，mpv 自己不再响应鼠标。光标停 2.5 秒自动隐藏，一动就出来。
 
 最小示例在 `demo/`：`host-client.js` 包装成 `client.request(type, payload)` 和 `client.onEvent(fn)`，`demo.js` 演示画面跟随占位元素。
+
+## 窗口大小
+
+播放器大小和面板高度只在用户拖边框松手时记下，存在数据目录的 `window.json`。收起、展开、贴边被挤小、换屏缩放都不改它。无边框面板最下面 4 px 可以拖高度。每次窗口尺寸变化都会在 `desktop.log` 里写一行原因（收起、展开、用户拖动、最大化、换屏缩放、系统……），排查「窗口自己变大小」时先看这里。双窗口的约定见 `docs/TEST14_HOST_API.md`。
 
 ## 进程
 
