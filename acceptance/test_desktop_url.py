@@ -217,6 +217,24 @@ async def main():
                 await sharing(*apps, base, hits, "--late" in sys.argv)
                 return
             await launch(app)
+            if "--personal-retry" in sys.argv:
+                hits.blocked = True
+                assert not await open_url(app, base + SIGNED)
+                assert await app.js("result.at(-1)==='LOAD_FAILED'")
+                await app.until("!!document.querySelector('[data-act=retry-open]')?.offsetWidth", 4)
+                assert not await app.js("document.body.innerText.includes('token=')")
+                hits.blocked = False
+                hits.clear()
+                await action(app, "retry-open")
+                await app.until("!!document.querySelector('[data-act=trust-confirm]')?.offsetWidth", 5)
+                assert not hits, "retry may not reuse trust_once"
+                await action(app, "trust-confirm")
+                await app.until("last.pos>.3 && last.dur>20 && !last.paused && last.ready", 12)
+                assert hits and all(x == SIGNED for x in hits)
+                assert not await app.js("!!document.querySelector('[data-act=retry-open]')?.offsetWidth")
+                await fit(app)
+                print("通过  个人链接遇到 403 后手动重试，重新确认域名，签名完整且未出现在提示中")
+                return
             if "--interrupted" in sys.argv:
                 assert await open_url(app, base + "/interrupted.mkv")
                 await app.until("last.pos>3 && !last.buffering && last.ready", 12)

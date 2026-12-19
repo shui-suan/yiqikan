@@ -79,7 +79,9 @@
 
   function itemLabel(item) {
     if (!item) return "未命名影片";
-    return item.title || item.label || item.name || item.uri || "未命名影片";
+    const title = item.title || item.label || item.name;
+    if (title && !/^https?:\/\//i.test(title)) return title;
+    return extractHost(item.uri || title) || "未命名影片";
   }
 
   function trashLabel(item) {
@@ -272,6 +274,9 @@
     const st = createEmptyState(client);
     let destroyed = false;
     let toastTimer = null;
+    // Keep the signed URL in a short-lived closure, never on the toast, DOM or disk.
+    let retryOpen = null;
+    let loadAttempt = 0;
     let drawerKey = "";
     let marketView = null;
     let libraryView = null;
@@ -904,15 +909,37 @@
       } catch (e) {}
     }
 
+    function discardRetry() {
+      retryOpen = null;
+      if (st.toast?.action?.act === "retry-open") {
+        clearTimeout(toastTimer);
+        st.toast = null;
+        renderToast();
+      }
+    }
+
+    function offerRetry(err, fallback, retry) {
+      const message = err?.message || fallback;
+      if (!st.connected || !["LOAD_FAILED", "LOAD_TIMEOUT", "FILE_NOT_FOUND"].includes(err?.code)) {
+        showToast("error", message);
+        return;
+      }
+      if (st.drawer?.type === "url") closeDrawer();
+      retryOpen = retry;
+      showToast("error", message, { act: "retry-open", label: "重试" });
+    }
+
     function showToast(level, text, action) {
       if (!text) return;
+      if (action?.act !== "retry-open") retryOpen = null;
       st.toast = { level: level || "info", text: String(text), action: action || null };
       renderToast();
       clearTimeout(toastTimer);
       toastTimer = setTimeout(function () {
         st.toast = null;
+        retryOpen = null;
         renderToast();
-      }, action ? 5000 : 3800);
+      }, retryOpen ? 20000 : action ? 5000 : 3800);
     }
 
     function pluginById(id) {
@@ -1000,6 +1027,7 @@
         r.active = true;
         return;
       }
+      if (wasActive !== r.active) discardRetry();
       if (typeof data.loading === "boolean") r.loading = data.loading;
       if (typeof data.waiting === "boolean") r.waiting = data.waiting;
       if (typeof data.title === "string") r.title = data.title;
@@ -1276,7 +1304,10 @@
       } else if (type === "playback.updated") {
         const wasLoaded = st.playback.loaded;
         const wasLoading = st.playback.loading;
+        const previousItem = st.playback.item_id;
         applyPlayback(payload);
+        if (st.playback.loading || (!wasLoaded && st.playback.loaded) ||
+            (st.playback.item_id && previousItem !== st.playback.item_id)) discardRetry();
         if (!wasLoaded && st.playback.loaded && st.view === "home" && !st.room.waiting &&
             !(st.room.following && compactByChoice) && (!st.drawer || st.room.following)) {
           // 仅主动点播或已选择跟随的成员展开，保留用户手动收起的视图。
@@ -1368,6 +1399,8 @@
           showToast("ok", "已重新连接");
           loadInitialState();
         } else if (!st.connected) {
+          loadAttempt++;
+          discardRetry();
           cancelTransition();
           clearDragBackdrop();
           setDropState({ active: false });
@@ -1428,6 +1461,8 @@
         return false;
       }
       const previousView = st.view;
+      const attempt = ++loadAttempt;
+      discardRetry();
       cancelTransition();
       clearDragBackdrop();
       st.view = "player";
@@ -1449,6 +1484,7 @@
 
       try {
         const data = await client.request("open", payload);
+        if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
           st.currentId = data.item_id || null;
@@ -1468,6 +1504,7 @@
         renderAll();
         return false;
       } catch (err) {
+        if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         st.view = previousView;
         if (err && err.code === "UNTRUSTED_DOMAIN") {
@@ -1484,8 +1521,9 @@
           renderAll();
           return false;
         }
-        st.lastLoadError = (err && err.message) || "加载失败";
-        showToast("error", st.lastLoadError);
+        offerRetry(err, "加载失败", () => requestOpen(cleanInput, {
+          title: payload.title, start_pos: payload.start_pos, add_to_queue: payload.add_to_queue
+        }));
         renderAll();
         return false;
       }
@@ -1495,6 +1533,8 @@
       const o = opts || {};
       const item = st.queue.items.find(function (x) { return x.id === id; }) || o.item;
       const previousView = st.view;
+      const attempt = ++loadAttempt;
+      discardRetry();
       cancelTransition();
       clearDragBackdrop();
       st.view = "player";
@@ -1508,6 +1548,7 @@
       }
       try {
         const data = await client.request("queue.select", payload);
+        if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
           st.currentId = id;
@@ -1525,6 +1566,7 @@
         renderAll();
         return false;
       } catch (err) {
+        if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         st.view = previousView;
         if (err && err.code === "UNTRUSTED_DOMAIN") {
@@ -1540,8 +1582,7 @@
           renderAll();
           return false;
         }
-        st.lastLoadError = (err && err.message) || "切换播放失败";
-        showToast("error", st.lastLoadError);
+        offerRetry(err, "切换播放失败", () => requestQueueSelect(id));
         renderAll();
         return false;
       }
@@ -1551,6 +1592,8 @@
       const o = opts || {};
       const entry = st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
+      const attempt = ++loadAttempt;
+      discardRetry();
       cancelTransition();
       clearDragBackdrop();
       const prevView = st.view;
@@ -1564,6 +1607,7 @@
       }
       try {
         const data = await client.request("history.resume", payload);
+        if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
           st.currentId = data.item_id || null;
@@ -1579,6 +1623,7 @@
         renderAll();
         return false;
       } catch (err) {
+        if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         if (err && err.code === "UNTRUSTED_DOMAIN") {
           st.view = prevView;
@@ -1596,7 +1641,7 @@
         }
         // 失败时保留原列表和房间同步状态，不强制踢离
         st.view = prevView;
-        showToast("error", (err && err.message) || "续播失败，请确认文件仍在原位置");
+        offerRetry(err, "续播失败，请确认文件仍在原位置", () => requestHistoryResume(historyId));
         renderAll();
         return false;
       }
@@ -1672,6 +1717,7 @@
     function renderToast() {
       if (!st.toast) {
         elToast.hidden = true;
+        elToast.textContent = "";
         return;
       }
       const act = st.toast.action;
@@ -3227,7 +3273,15 @@
         case "win-close":
           if (client.panelCommand) client.panelCommand(act === "win-min" ? "minimize" : "close");
           return;
+        case "retry-open": {
+          const retry = retryOpen;
+          discardRetry();
+          if (retry && st.connected && !st.loadingLabel) await retry();
+          return;
+        }
         case "dismiss-toast":
+          clearTimeout(toastTimer);
+          retryOpen = null;
           st.toast = null;
           renderToast();
           return;
@@ -4156,6 +4210,7 @@
         if (marketView) marketView.destroy();
         if (libraryView) libraryView.destroy();
         clearTimeout(endTimer);
+        retryOpen = null;
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);
         clearTimeout(snapTimer);

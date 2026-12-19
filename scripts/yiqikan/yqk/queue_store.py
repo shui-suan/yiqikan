@@ -18,7 +18,7 @@ import tempfile
 import time
 
 from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
-                     without_paths)
+                     web_label, without_paths)
 from .media import host_of, is_url, normalize_url, privacy_name
 
 log = logging.getLogger("yiqikan.queue")
@@ -164,6 +164,8 @@ def public_item(item, privacy="raw"):
     of a file only if the user does not hide it (filename_privacy)."""
     out = {k: v for k, v in item.items() if k != "local_path"}
     out["played"] = item.get("played") is True
+    if out.get("kind") == "url" and out.get("title"):
+        out["title"] = web_label(out.get("uri", ""), out["title"])
     # A title or an opaque client token can also contain a pasted file path.
     for key in ("title", "client_item_id"):
         value = out.get(key)

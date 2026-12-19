@@ -839,3 +839,65 @@ check("个人片单搜索保留焦点，窄窗可恢复，外部更新不会覆�
   await query.waitFor();
   assert.equal(await query.inputValue(), "");
 });
+
+check("链接重试只消费一次，陌生域名重新确认，切换影片会取消旧操作", async (p, act, preset) => {
+  await preset("empty");
+  await p.evaluate(async () => {
+    const { mock, app } = YqkPreview, request = mock.request;
+    window.opens = [];
+    mock.request = async (name, payload) => {
+      if (name !== "open") return request(name, payload);
+      window.opens.push(payload);
+      if (!payload.trust_once) throw {code:"UNTRUSTED_DOMAIN", host:"video.invalid"};
+      throw {code:"LOAD_FAILED", message:"网络未能完成播放"};
+    };
+    await app.dropUrl("https://video.invalid/clip?key=confidential", "play");
+  });
+  await act("trust-confirm");
+  await p.waitForSelector("[data-act=retry-open]");
+  assert.equal(await p.locator("#yqk-toast").innerHTML().then(html => html.includes("confidential")), false);
+  await act("retry-open");
+  await p.waitForSelector("[data-act=trust-confirm]");
+  assert.deepEqual(await p.evaluate(() => opens.map(r => r.trust_once)), [false, true, false]);
+  await act("trust-confirm");
+  await p.waitForSelector("[data-act=retry-open]");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("playback.updated", {loaded:true,ready:true,item_id:"replacement"}));
+  await p.waitForSelector("[data-act=retry-open]", {state:"detached"});
+});
+
+check("继续看失败允许按原 ID 再试，断线时清掉重试", async (p, act, preset) => {
+  await preset("home-resume");
+  await p.evaluate(() => {
+    const mock = YqkPreview.mock, request = mock.request;
+    window.tries = [];
+    mock.request = async (name, data) => {
+      if (name !== "history.resume") return request(name,data);
+      window.tries.push(data.id);
+      throw {code:"LOAD_TIMEOUT", message:"请求超时"};
+    };
+  });
+  await act("history-resume");
+  await act("retry-open");
+  await p.waitForFunction(() => tries.length === 2);
+  assert.deepEqual(await p.evaluate(() => tries), ["h_1","h_1"]);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("connection.state",{connected:false}));
+  await p.waitForSelector("[data-act=retry-open]", {state:"hidden"});
+});
+
+check("连续打开时前一次延迟返回的错误不会覆盖新片", async (p, act, preset) => {
+  await preset("empty");
+  await p.evaluate(async () => {
+    const { mock, app } = YqkPreview, request = mock.request;
+    let rejectOld;
+    mock.request = (name, data) => name === "open" && data.input.endsWith("/old")
+      ? new Promise((resolve,reject) => { rejectOld = reject; })
+      : request(name,data);
+    const first = app.dropUrl("https://www.bilibili.com/old", "play");
+    await app.dropUrl("https://www.bilibili.com/video/BV1GJ411x7h7/", "play");
+    rejectOld({code:"LOAD_FAILED", message:"旧请求已取消"});
+    await first;
+  });
+  await p.waitForSelector("#video-slot:visible");
+  assert.equal(await p.locator("[data-act=retry-open]").count(),0);
+  assert.equal((await p.locator("body").innerText()).includes("旧请求已取消"),false);
+});

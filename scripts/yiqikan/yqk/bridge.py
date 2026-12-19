@@ -24,7 +24,7 @@ from . import plugin as plugins_
 from . import queue_store
 from . import comments
 from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fmt_time, item_label, now,
-                     without_paths)
+                     web_label, without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
 from .history import PAGE as HISTORY_PAGE
@@ -590,7 +590,10 @@ class Bridge:
         if ld is None:
             return
         self.item_id = None
-        e = BridgeError(code, text % self.public_label(ld["item"]), local=text % item_label(ld["item"]))
+        # A diagnostic can contain a percent sign or a redirected URL of its own.
+        text = web_label("", text)
+        e = BridgeError(code, text.replace("%s", self.public_label(ld["item"]), 1),
+                        local=text.replace("%s", item_label(ld["item"]), 1))
         # an entry that waits for the answer shows the error itself
         self.sys(e.local, "error", toast=e.message if ld["origin"] == IN_MPV else False)
         self._settle(ld, e)
@@ -768,10 +771,12 @@ class Bridge:
         src = self._comment_source()
         if not path:
             title = ""
-        elif self.store.privacy == "hash" and not is_url(path):
+        elif is_url(path):
+            title = web_label(path, title)
+        elif self.store.privacy == "hash":
             title = self.public_label({"kind": "file", "name": os.path.basename(path)})
         elif not isinstance(title, str) or not title:
-            title = path if is_url(path) else os.path.basename(path)
+            title = os.path.basename(path)
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "comments": {"platform": src[0], "entry": self.entry} if src else None,
                 "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,

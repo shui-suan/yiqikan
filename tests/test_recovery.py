@@ -1,4 +1,5 @@
 """Companion reattachment must not share a file or resurrect cleared history."""
+import asyncio
 import json
 from pathlib import Path
 import sys
@@ -10,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 from yqk import runtime
 from yqk.bridge import Bridge
+from yqk.common import item_label
 from yqk.config import Config
 from yqk.history import item_for
 from yqk.queue_store import make_item
@@ -113,6 +115,32 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
         await self.b._adopt()
         self.assertFalse(self.b.frame_ready)
         self.assertIsNone(self.b.item_id)
+
+    async def test_failed_url_only_displays_domains_even_with_percent_in_diagnostic(self):
+        url = "https://cdn.example.net/play?token=private%20value"
+        b = self.b
+        original = make_item({"input": url})
+        self.assertEqual(item_label(original), "cdn.example.net")
+        b.sys = Mock()
+        done = asyncio.get_running_loop().create_future()
+        b.loading = {"item": original, "origin": "entry:desktop", "future": done}
+        await b._load_failed("LOAD_FAILED", "加载失败：%s（https://edge.example.org/next?sig=hidden 0%）")
+        error = await done
+        self.assertEqual(error.message, "加载失败：cdn.example.net（edge.example.org 0%）")
+        self.assertNotIn("token", str(b.sys.call_args))
+        self.assertEqual(original["uri"], url)
+
+    async def test_fallback_titles_do_not_echo_query_or_userinfo(self):
+        url = "https://signed.example.org/a?key=local#extra"
+        self.b.m["path"] = url
+        for title in (None, url, "a?key=local", "Title of https://user:secret@signed.example.org/clip?key=local"):
+            self.b.m["media-title"] = title
+            shown = self.b.playback_state()["title"]
+            self.assertNotIn("local", shown)
+            self.assertNotIn("secret", shown)
+            self.assertIn("signed.example.org", shown)
+        self.b.m["media-title"] = "Why? 第一集"
+        self.assertEqual(self.b.playback_state()["title"], "Why? 第一集")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import json
 import math
 import re
 import time
+from urllib.parse import urlsplit
 
 PROTO_VERSION = 1
 APP_VERSION = "0.1.0"
@@ -153,13 +154,32 @@ def item_key(item):
     return ("file", item.get("name", "").lower())
 
 
+_WEB_ADDRESS = re.compile(r"""https?://[^\s"'<>（）]+""", re.I)
+
+
+def web_label(uri, title=None):
+    """For display only. A signed request target is not a human-readable title."""
+    def domain(address):
+        try:
+            return urlsplit(address).hostname or "在线视频"
+        except (ValueError, TypeError):
+            return "在线视频"
+
+    if not isinstance(title, str) or not title or "?" in title and title in uri:
+        return domain(uri)
+    # Some demuxers supply the entire URL with an extra prefix or suffix.
+    if "://" in title:
+        return _WEB_ADDRESS.sub(lambda m: domain(m[0]), title)
+    return title
+
+
 def item_label(item) -> str:
     if not item:
         return "（无）"
+    if item.get("kind") == "url":
+        return web_label(item.get("uri") or "", item.get("title"))
     if item.get("title"):
         return item["title"]
-    if item.get("kind") == "url":
-        return item.get("uri", "")
     name = item.get("name", "")
     if name.startswith("#"):
         return "（隐藏的文件名）"
