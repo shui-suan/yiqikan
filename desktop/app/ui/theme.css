@@ -60,6 +60,8 @@
   --yqk-private-border: rgba(43, 116, 199, 0.25);
 
   --yqk-rail-bg: rgba(28, 30, 34, 0.15);
+  --yqk-scroll-thumb: rgba(28, 30, 34, 0.16);
+  --yqk-scroll-thumb-hover: rgba(28, 30, 34, 0.28);
 
   /* ---------- 5. 字体与字号 ---------- */
   --yqk-font-sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
@@ -156,6 +158,8 @@
   --yqk-private-border: rgba(124, 185, 248, 0.30);
 
   --yqk-rail-bg: rgba(255, 255, 255, 0.20);
+  --yqk-scroll-thumb: rgba(255, 255, 255, 0.16);
+  --yqk-scroll-thumb-hover: rgba(255, 255, 255, 0.30);
 
   --yqk-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.28);
   --yqk-shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.44);

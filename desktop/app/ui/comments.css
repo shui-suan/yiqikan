@@ -19,6 +19,7 @@
   color: var(--yqk-text);
   font-size: var(--yqk-fs-sm);
   overflow: hidden;
+  animation: yqkSlideDown 0.16s var(--yqk-ease-out);
 }
 #yqk-comments :is(header, footer) {
   display: flex;

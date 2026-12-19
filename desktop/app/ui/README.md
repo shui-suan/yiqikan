@@ -1,16 +1,28 @@
-# 一起看桌面 UI（`desktop/app/ui/` · Test11 桌面面板）
+# 一起看桌面 UI（`desktop/app/ui/` · Test14）
 
-本目录为桌面版前端正式页面模块，遵循 [BRIDGE_PROTOCOL.md](../../../docs/BRIDGE_PROTOCOL.md) v1.4。
+本目录为桌面版前端正式页面模块，遵循 [BRIDGE_PROTOCOL.md](../../../docs/BRIDGE_PROTOCOL.md) 与 [TEST14_API.md](../../../docs/TEST14_API.md)。
 
 ## 文件清单
-- `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观，兼容 `controls.css` 与 `network.css`。
-- `ui.css`：单一空间骨架样式。`#yqk-landing`、`#video-slot` 与 `#yqk-deck` 共处于 `#yqk-stage`，`#yqk-side` 在窄窗位于下方，开播后位于右侧，切视图不销毁聊天栏。
+- `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观及细滚动条变量，兼容 `controls.css` 与 `network.css`。
+- `ui.css`：单一空间骨架样式，同时支持一体化窗口（`role="combined"`）与独立播放器/控制面板双窗口（`role="player"` / `role="panel"`），包含精准插入线、底部隐身回收站投放条、偏好设置与独立回收站抽屉。
+- `controls.js` & `controls.css`：播控栏浮动工具（一级点击静音 + 悬停音量滑条、个人/房间双倍速分段切换、双向追赶/领先等待、按需双进度条与冷蓝个人态、画质/亮度/弹幕、`Shift+←/→` 个人微调）。
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
-  { unmount, refresh, closeDrawer, getState, setTheme, setDropState, resolveDropMode, openBrowse, openPlayer, openJoinWithInvite, openUrlWithValue }
+  { unmount, refresh, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, openJoinWithInvite, openUrlWithValue }
   ```
 - `mock-client.js` & `preview.html`：独立离线演示入口（正式 `desktop/app/index.html` 不引入）。
+
+## Test14 新增与升级能力
+
+- **按需双进度条与控权清晰化**：单人或同看保持清爽单轨；房间内回看/偏离同影片时自动展开「房间进度」副轨（主轨切换冷蓝个人态），播控栏右侧清晰区分「房间同看 / 仅房主可控 / 仅个人进度」，支持按住 `Shift` 拖主轨或按 `Shift+←/→` 仅调个人进度。
+- **一级静音与个人/房间双倍速**：点击喇叭图标直接切换静音，悬停平滑展开音量滑条（含 `#adjust-volume`）；倍速弹窗在房间内提供「个人倍速 / 房间倍速」分段切换，房间倍速受 `can_control` 权限与 `2×` 上限约束。
+- **9 态成员与房主控权**：完整映射 `waiting`、`ready`、`watching`、`buffering`（支持点「等一下」触发 `room.pause_wait`）、`loading`、`catching_up`、`away`、`missing`、`idle`；房主带皇冠标记并可一键切换 `room.control_mode`（`free` / `host`）；领先房间时支持 `room.wait_sync` 暂停等待房间追上。
+- **全局直观拖动与独立回收站**：
+  - 列表条目支持同表拖动排序（`queue.move` / `room.move`，按移动后零基下标）、跨栏悬停 350ms 自动切 Tab 分享/收藏（`room.share` / `room.collect`）、拖入底部隐身回收站移出并弹 5 秒可撤销提示；
+  - 外部拖放通过 `ui.resolveDropTarget(x, y)` 统一支持投放浮岛和列表缝隙精准插入；
+  - 个人回收站（`trash.*`）与房间回收站（`room.trash_*`）独立管理，条目不展示本机路径，支持按钮恢复或直接拖回片单，清空前需二次确认，房间回收站永久删除/清空仅限房主。
+- **偏好设置与播完行为**：新增设置抽屉（`drawer-settings`），支持配置播完行为（`stay` / `compact` / `next`，仅 `compact` 在片尾 1.2s 自动收起）、房间开播跟随（`ready` / `always` / `manual`）、独立面板吸附侧（`window.panel_dock`）与界面外观。
 
 ## Test11 桌面窗口
 

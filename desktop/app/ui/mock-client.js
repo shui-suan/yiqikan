@@ -63,8 +63,12 @@
     const sim = {
       connected: true,
       fullscreen: false,
+      role: "combined",
+      docked: "right",
+      prefs: { end: "stay", follow: "ready" },
       queueRev: 1,
       queue: [],
+      trash: [],
       history: [],
       currentId: null,
       playback: {
@@ -99,9 +103,15 @@
         current_id: null,
         room_item: null,
         room_pos: 0,
+        room_rate: 1.0,
         room_paused: false,
+        control_mode: "free",
+        is_host: true,
+        owner: "小明",
+        wait_sync: false,
         members: [],
         playlist: [],
+        trash: [],
         chat: [],
       },
     };
@@ -130,13 +140,36 @@
       const r = sim.room, p = sim.playback;
       const gap = r.room_pos - p.pos;
       if (!r.active || r.following || !p.loaded || !r.room_item ||
-          r.room_item.id !== p.item_id || (!r.chase && gap <= .3)) return null;
-      const pace = r.room_paused ? 0 : 1;
-      const rate = r.chase?.rate || Math.min(2, Math.max(pace ? 1.25 : 1, pace + Math.round(gap) / 20));
-      return { active: !!r.chase, suspended: !!r.chase && p.paused, paused: r.room_paused,
-        gap: +gap.toFixed(1), rate, eta: Math.ceil(gap / (rate - pace)) };
+          r.room_item.id !== p.item_id) return null;
+      if (gap < -0.5 || r.wait_sync) {
+        const lead = Math.max(0, -gap);
+        const roomPace = r.room_paused ? 0 : (r.room_rate || 1);
+        return {
+          direction: "ahead",
+          active: !!r.wait_sync,
+          waiting: !!r.wait_sync,
+          suspended: false,
+          paused: !!r.room_paused,
+          gap: +lead.toFixed(1),
+          rate: 0,
+          eta: roomPace > 0 ? Math.ceil(lead / roomPace) : 0,
+        };
+      }
+      if (!r.chase && gap <= .3) return null;
+      const pace = r.room_paused ? 0 : (r.room_rate || 1);
+      const rate = r.chase?.rate || Math.min(2, Math.max(pace ? Math.min(2, pace + 0.25) : 1.25, pace + Math.round(gap) / 20));
+      return {
+        direction: "behind",
+        active: !!r.chase,
+        suspended: !!r.chase && p.paused,
+        paused: r.room_paused,
+        gap: +gap.toFixed(1),
+        rate: rate,
+        eta: rate > pace ? Math.ceil(gap / (rate - pace)) : 0,
+      };
     }
     function endChase() {
+      if (sim.room.wait_sync) sim.room.wait_sync = false;
       if (!sim.room.chase) return;
       sim.playback.rate = sim.room.chase.restore;
       sim.room.chase = null;
@@ -146,6 +179,7 @@
         sim.room.room_item.id === sim.playback.item_id);
     }
     function makeRoomPayload() {
+      const canControl = sim.room.control_mode !== "host" || !!sim.room.is_host || !!sim.room.hosting;
       return {
         active: sim.room.active,
         following: sim.room.following,
@@ -155,8 +189,13 @@
         catchup: previewChase(),
         replay: sameAsRoom() && !sim.room.following,
         boost: sim.heldRate != null,
+        control_mode: sim.room.control_mode || "free",
+        is_host: !!sim.room.is_host,
+        can_control: canControl,
+        owner: sim.room.owner || "",
+        trash_count: (sim.room.trash || []).length,
         playback: sim.room.room_item
-          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos, ts: Date.now() / 1000 } : null,
+          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos, rate: sim.room.room_rate || 1, ts: Date.now() / 1000 } : null,
         name: sim.room.name,
         me: sim.room.me,
         invite: sim.room.invite,
@@ -175,6 +214,24 @@
         playlist: sim.room.playlist.slice(),
         chat: sim.room.chat.slice(),
       };
+    }
+
+    function pushTrash() {
+      emit("trash.updated", {
+        items: sim.trash.map(function (x) { return Object.assign({}, x); }),
+        total: sim.trash.length,
+      });
+    }
+
+    function pushRoomTrash() {
+      emit("plugin.event", {
+        plugin_id: "sync",
+        name: "room.trash",
+        data: {
+          items: (sim.room.trash || []).map(function (x) { return Object.assign({}, x); }),
+          total: (sim.room.trash || []).length,
+        },
+      });
     }
 
     function makeSnapshot() {
@@ -231,7 +288,16 @@
       tickTimer = setInterval(function () {
         if (!sim.connected) return;
         if (sim.room.active && !sim.room.room_paused && sim.room.room_item) {
-          sim.room.room_pos = Math.min(sim.room.room_item.dur || 600, sim.room.room_pos + 1);
+          sim.room.room_pos = Math.min(sim.room.room_item.dur || 600, sim.room.room_pos + (sim.room.room_rate || 1));
+          if (sim.room.wait_sync && sim.room.room_pos >= sim.playback.pos - 0.3) {
+            sim.room.wait_sync = false;
+            sim.playback.pos = sim.room.room_pos;
+            sim.playback.paused = sim.room.room_paused;
+            sim.playback.rate = sim.room.room_rate || 1;
+            sim.room.following = true;
+            pushPlayback();
+            pushRoom();
+          }
         }
         if (sim.playback.loaded && !sim.playback.paused) {
           sim.playback.pos = Math.min(sim.playback.dur || 600, sim.playback.pos + sim.playback.rate);
@@ -242,7 +308,7 @@
             endChase();
             sim.playback.pos = sim.room.room_pos;
             sim.playback.paused = sim.room.room_paused;
-            sim.playback.rate = 1;
+            sim.playback.rate = sim.room.room_rate || 1;
             sim.room.following = true;
             pushRoom();
           }
@@ -315,8 +381,27 @@
 
       if (type === "window.wide" || type === "window.pip") {
         sim[type.slice(7)] = !!p.enabled;
-        emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip });
+        emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip, role: sim.role, docked: sim.docked });
         return { enabled: !!p.enabled };
+      }
+      if (type === "window.preferences") {
+        if (["stay", "compact", "next"].indexOf(p.end) >= 0) sim.prefs.end = p.end;
+        if (["ready", "always", "manual"].indexOf(p.follow) >= 0) sim.prefs.follow = p.follow;
+        emit("window.preferences", Object.assign({}, sim.prefs));
+        return Object.assign({}, sim.prefs);
+      }
+      if (type === "window.panel_dock") {
+        if (["right", "left", "none"].indexOf(p.side) >= 0) sim.docked = p.side;
+        emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip, role: sim.role, docked: sim.docked });
+        return { side: sim.docked };
+      }
+      if (type === "window.state") {
+        return { role: sim.role, docked: sim.docked, panel_height: 416, panel_height_fixed: false };
+      }
+      if (type === "window.layout_reset") {
+        sim.docked = "right";
+        emit("window.state", { role: sim.role, docked: sim.docked, panel_height: 416, panel_height_fixed: false });
+        return { ok: true };
       }
       if (type === "window.fullscreen") {
         sim.fullscreen = Boolean(p.enabled);
@@ -440,12 +525,62 @@
         return { ids: ids, deduped: [], total: sim.queue.length, rev: sim.queueRev };
       }
 
-      if (type === "queue.remove") {
-        sim.queue = sim.queue.filter(function (x) { return x.id !== p.id; });
-        if (sim.currentId === p.id) sim.currentId = null;
+      if (type === "queue.move") {
+        const idx = sim.queue.findIndex(function (x) { return String(x.id) === String(p.id); });
+        if (idx < 0) throw { code: "BAD_REQUEST", message: "待播列表里没有这一项" };
+        const moved = sim.queue.splice(idx, 1)[0];
+        const to = Math.max(0, Math.min(sim.queue.length, Number(p.to) || 0));
+        sim.queue.splice(to, 0, moved);
         sim.queueRev += 1;
         pushQueue();
         return { rev: sim.queueRev };
+      }
+
+      if (type === "queue.remove") {
+        const idx = sim.queue.findIndex(function (x) { return String(x.id) === String(p.id); });
+        let trashId = p.id;
+        if (idx >= 0) {
+          const removed = sim.queue.splice(idx, 1)[0];
+          trashId = "tr_" + (++seq);
+          sim.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, deleted_at: Math.floor(Date.now() / 1000) }));
+          pushTrash();
+        }
+        if (sim.currentId === p.id) sim.currentId = null;
+        sim.queueRev += 1;
+        pushQueue();
+        return { rev: sim.queueRev, trash_id: trashId };
+      }
+
+      if (type === "trash.list") {
+        const off = Math.max(0, Number(p.offset) || 0);
+        const lim = Math.min(50, Math.max(1, Number(p.limit) || 50));
+        return {
+          items: sim.trash.slice(off, off + lim).map(function (x) { return Object.assign({}, x); }),
+          total: sim.trash.length,
+        };
+      }
+      if (type === "trash.restore") {
+        const idx = sim.trash.findIndex(function (x) { return String(x.id) === String(p.id); });
+        if (idx < 0) throw { code: "NOT_FOUND", message: "回收站里没有该条目" };
+        const entry = sim.trash.splice(idx, 1)[0];
+        const restored = Object.assign({}, entry, { id: entry.orig_id || ("it_" + (++seq)) });
+        delete restored.orig_id;
+        delete restored.deleted_at;
+        sim.queue.unshift(restored);
+        sim.queueRev += 1;
+        pushQueue();
+        pushTrash();
+        return { item_id: restored.id, rev: sim.queueRev };
+      }
+      if (type === "trash.purge") {
+        sim.trash = sim.trash.filter(function (x) { return String(x.id) !== String(p.id); });
+        pushTrash();
+        return { total: sim.trash.length };
+      }
+      if (type === "trash.clear") {
+        sim.trash = [];
+        pushTrash();
+        return { total: 0 };
       }
 
       if (type === "queue.clear") {
@@ -544,10 +679,25 @@
       }
       if (type === "control.seek") {
         endChase();
+        const dur = sim.playback.dur || 600;
+        const scope = p.scope || (sim.room.active && sim.room.following ? "room" : "personal");
+        if (scope === "room" && sim.room.active) {
+          const canControl = sim.room.control_mode !== "host" || !!sim.room.is_host || !!sim.room.hosting;
+          if (!canControl) throw { code: "FORBIDDEN", message: "仅房主可控制房间进度" };
+          const base = p.mode === "relative" ? sim.room.room_pos : 0;
+          const nextRoomPos = Math.max(0, Math.min(dur, base + (Number(p.pos) || 0)));
+          sim.room.room_pos = nextRoomPos;
+          if (sim.room.following) sim.playback.pos = nextRoomPos;
+          pushPlayback();
+          pushRoom();
+          return { pos: nextRoomPos };
+        }
         const target = (p.mode === "relative" ? sim.playback.pos : 0) + (Number(p.pos) || 0);
-        const pos = Math.max(0, Math.min(sim.playback.dur || 600, target));
+        const pos = Math.max(0, Math.min(dur, target));
         sim.playback.pos = pos;
-        if (sim.room.active && sim.room.following) sim.room.room_pos = pos;
+        if (sim.room.active && sim.room.following && scope === "personal") {
+          sim.room.following = false;
+        }
         if (sim.room.active && !sim.room.following) pushRoom();
         pushPlayback();
         return { pos: pos };
@@ -569,9 +719,20 @@
       }
       if (type === "control.rate") {
         if (sim.room.chase) { endChase(); pushRoom(); }
+        const scope = p.scope || "personal";
+        if (scope === "room" && sim.room.active) {
+          const canControl = sim.room.control_mode !== "host" || !!sim.room.is_host || !!sim.room.hosting;
+          if (!canControl) throw { code: "FORBIDDEN", message: "仅房主可调节房间倍速" };
+          const rRate = Math.max(0.25, Math.min(2, Number(p.rate) || 1));
+          sim.room.room_rate = rRate;
+          if (sim.room.following) sim.playback.rate = rRate;
+          pushPlayback();
+          pushRoom();
+          return { rate: rRate, scope: "room" };
+        }
         sim.playback.rate = Math.max(0.25, Math.min(4, Number(p.rate) || 1));
         pushPlayback();
-        return { rate: sim.playback.rate };
+        return { rate: sim.playback.rate, scope: "personal" };
       }
       if (type === "control.boost") {
         if (p.rate == null) {
@@ -621,6 +782,11 @@
           sim.room.name = a.room || "周五放映室";
           sim.room.transport = a.mode || "lan";
           sim.room.hosting = a.mode !== "server";
+          sim.room.is_host = true;
+          sim.room.owner = sim.room.me;
+          sim.room.control_mode = "free";
+          sim.room.room_rate = 1.0;
+          sim.room.trash = [];
           sim.room.mapping = a.mode === "map" ? {
             local: (a.address || "127.0.0.1") + ":" + a.local_port, process: "演示进程", pid: "演示"
           } : null;
@@ -666,6 +832,11 @@
         if (act === "room.join") {
           sim.room.mapping = null;
           sim.room.hosting = false;
+          sim.room.is_host = false;
+          sim.room.owner = "阿屿";
+          sim.room.control_mode = "free";
+          sim.room.room_rate = 1.0;
+          sim.room.trash = [];
           sim.room.transport = "";
           sim.room.active = true;
           sim.room.me = a.name || "我";
@@ -719,7 +890,8 @@
           return { ok: true };
         }
         if (act === "room.share") {
-          const src = sim.queue.find(function (x) { return x.id === a.item_id; }) || {
+          const itemId = a.item_id || a.id;
+          const src = sim.queue.find(function (x) { return String(x.id) === String(itemId); }) || {
             id: "it_cur",
             kind: sim.playback.kind || "url",
             title: sim.playback.title || "当前影片",
@@ -727,7 +899,12 @@
             dur: sim.playback.dur || 600,
           };
           const shared = Object.assign({}, src, { id: "rm_" + (++seq), by: sim.room.me });
-          sim.room.playlist.push(shared);
+          if (Number.isInteger(a.to)) {
+            const idx = Math.max(0, Math.min(sim.room.playlist.length, a.to));
+            sim.room.playlist.splice(idx, 0, shared);
+          } else {
+            sim.room.playlist.push(shared);
+          }
           if (a.play_now) {
             sim.room.current_id = shared.id;
             sim.room.room_item = shared;
@@ -738,6 +915,51 @@
             loadItemIntoPlayback(shared, sim.room.room_pos);
             pushPlayback();
           }
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.collect") {
+          const found = sim.room.playlist.find(function (x) { return String(x.id) === String(a.id); });
+          if (!found) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
+          const copy = Object.assign({}, found, { id: "it_" + (++seq) });
+          delete copy.by;
+          delete copy.played;
+          if (Number.isInteger(a.to)) {
+            const idx = Math.max(0, Math.min(sim.queue.length, a.to));
+            sim.queue.splice(idx, 0, copy);
+          } else {
+            sim.queue.push(copy);
+          }
+          sim.queueRev += 1;
+          pushQueue();
+          return { item_id: copy.id, rev: sim.queueRev };
+        }
+        if (act === "room.move") {
+          const idx = sim.room.playlist.findIndex(function (x) { return String(x.id) === String(a.id); });
+          if (idx < 0) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
+          const moved = sim.room.playlist.splice(idx, 1)[0];
+          const to = Math.max(0, Math.min(sim.room.playlist.length, Number(a.to) || 0));
+          sim.room.playlist.splice(to, 0, moved);
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.control_mode") {
+          if (!sim.room.is_host && !sim.room.hosting) throw { code: "FORBIDDEN", message: "只有房主可以切换控制模式" };
+          sim.room.control_mode = a.mode === "host" ? "host" : "free";
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.wait_sync") {
+          sim.room.wait_sync = true;
+          sim.playback.paused = true;
+          pushPlayback();
+          pushRoom();
+          return makeRoomPayload();
+        }
+        if (act === "room.pause_wait") {
+          sim.room.room_paused = true;
+          if (sim.room.following) sim.playback.paused = true;
+          pushPlayback();
           pushRoom();
           return makeRoomPayload();
         }
@@ -789,13 +1011,57 @@
           return makeRoomPayload();
         }
         if (act === "room.remove") {
-          sim.room.playlist = sim.room.playlist.filter(function (x) { return x.id !== a.id; });
+          const idx = sim.room.playlist.findIndex(function (x) { return String(x.id) === String(a.id); });
+          let trashId = a.id;
+          if (idx >= 0) {
+            const removed = sim.room.playlist.splice(idx, 1)[0];
+            trashId = "rtr_" + (++seq);
+            sim.room.trash = sim.room.trash || [];
+            sim.room.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, deleted_at: Math.floor(Date.now() / 1000) }));
+            pushRoomTrash();
+          }
           if (sim.room.current_id === a.id) {
             sim.room.current_id = null;
             sim.room.room_item = null;
           }
           pushRoom();
+          return Object.assign(makeRoomPayload(), { trash_id: trashId });
+        }
+        if (act === "room.trash_list") {
+          const list = sim.room.trash || [];
+          const off = Math.max(0, Number(a.offset) || 0);
+          const lim = Math.min(50, Math.max(1, Number(a.limit) || 50));
+          return {
+            items: list.slice(off, off + lim).map(function (x) { return Object.assign({}, x); }),
+            total: list.length,
+          };
+        }
+        if (act === "room.trash_restore") {
+          sim.room.trash = sim.room.trash || [];
+          const idx = sim.room.trash.findIndex(function (x) { return String(x.id) === String(a.id); });
+          if (idx < 0) throw { code: "NOT_FOUND", message: "房间回收站里没有该条目" };
+          const entry = sim.room.trash.splice(idx, 1)[0];
+          const restored = Object.assign({}, entry, { id: entry.orig_id || ("rm_" + (++seq)) });
+          delete restored.orig_id;
+          delete restored.deleted_at;
+          sim.room.playlist.push(restored);
+          pushRoom();
+          pushRoomTrash();
           return makeRoomPayload();
+        }
+        if (act === "room.trash_purge") {
+          if (!sim.room.is_host && !sim.room.hosting) throw { code: "FORBIDDEN", message: "仅房主可永久删除房间回收站条目" };
+          sim.room.trash = (sim.room.trash || []).filter(function (x) { return String(x.id) !== String(a.id); });
+          pushRoom();
+          pushRoomTrash();
+          return { total: sim.room.trash.length };
+        }
+        if (act === "room.trash_clear") {
+          if (!sim.room.is_host && !sim.room.hosting) throw { code: "FORBIDDEN", message: "仅房主可清空房间回收站" };
+          sim.room.trash = [];
+          pushRoom();
+          pushRoomTrash();
+          return { total: 0 };
         }
         if (act === "room.rescan") {
           sim.room.missing_file = "";
@@ -848,7 +1114,8 @@
     function loadPreset(presetName) {
       sim.fullscreen = sim.pip = sim.wide = false;
       sim.heldRate = null;
-      emit("window.presentation", { fullscreen: false, wide: false, pip: false });
+      sim.trash = [];
+      emit("window.presentation", { fullscreen: false, wide: false, pip: false, role: sim.role, docked: sim.docked });
       sim.connected = true;
       sim.plugins.forEach(function (p) {
         p.enabled = p.plugin_id !== "panel";
@@ -867,9 +1134,15 @@
         current_id: null,
         room_item: null,
         room_pos: 0,
+        room_rate: 1.0,
         room_paused: false,
+        control_mode: "free",
+        is_host: true,
+        owner: "小明",
+        wait_sync: false,
         members: [],
         playlist: [],
+        trash: [],
         chat: [],
       };
 

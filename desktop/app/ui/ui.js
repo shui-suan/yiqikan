@@ -1,5 +1,5 @@
 /* ============================================================================
- * 一起看（Yiqikan）桌面主界面（ui.js · Test11 桌面面板）
+ * 一起看（Yiqikan）桌面主界面（ui.js · Test14）
  * ----------------------------------------------------------------------------
  * 导出：window.YqkUI.mount(root, client) ->
  *       { unmount, refresh, closeDrawer, getState, setTheme, openBrowse, openPlayer }
@@ -18,6 +18,37 @@
   const QUEUE_PAGE_LIMIT = 50;
   const THEME_MODES = ["auto", "light", "dark"];
   const THEME_LABELS = { auto: "外观：自动（播片压暗）", light: "外观：浅色", dark: "外观：深色" };
+  const END_MODES = ["stay", "compact", "next"];
+  const FOLLOW_MODES = ["ready", "always", "manual"];
+
+  function readStoredPrefs(client) {
+    if (client && typeof client.preferences === "function") {
+      try {
+        const p = client.preferences();
+        if (p && typeof p === "object") {
+          return {
+            end: END_MODES.indexOf(p.end) >= 0 ? p.end : "stay",
+            follow: FOLLOW_MODES.indexOf(p.follow) >= 0 ? p.follow : "ready",
+          };
+        }
+      } catch (e) {}
+    }
+    let end = "stay", follow = "ready";
+    try {
+      const e = global.localStorage.getItem("yqk.end");
+      const f = global.localStorage.getItem("yqk.follow");
+      if (END_MODES.indexOf(e) >= 0) end = e;
+      if (FOLLOW_MODES.indexOf(f) >= 0) follow = f;
+    } catch (e2) {}
+    return { end: end, follow: follow };
+  }
+
+  function normalizeTrashPage(raw) {
+    const obj = raw && typeof raw === "object" ? raw : {};
+    const items = Array.isArray(obj.items) ? obj.items.slice() : [];
+    const total = typeof obj.total === "number" ? obj.total : items.length;
+    return { items: items, total: total };
+  }
 
   function esc(text) {
     return String(text == null ? "" : text)
@@ -48,7 +79,12 @@
 
   function itemLabel(item) {
     if (!item) return "未命名影片";
-    return item.title || item.name || item.uri || "未命名影片";
+    return item.title || item.label || item.name || item.uri || "未命名影片";
+  }
+
+  function trashLabel(item) {
+    if (!item) return "未命名影片";
+    return item.title || item.label || item.name || "未命名影片";
   }
 
   function extractHost(urlText) {
@@ -109,11 +145,26 @@
     return "auto";
   }
 
-  function createEmptyState() {
+  function readInitialRole(client) {
+    const allowed = ["combined", "player", "panel"];
+    try {
+      const sp = new URLSearchParams(global.location && global.location.search ? global.location.search : "");
+      const qRole = sp.get("role");
+      if (allowed.indexOf(qRole) >= 0) return qRole;
+    } catch (e) {}
+    if (client && allowed.indexOf(client.role) >= 0) return client.role;
+    return "combined";
+  }
+
+  function createEmptyState(client) {
+    const role = readInitialRole(client);
     return {
       connected: false,
       connectionError: "",
-      view: "home",          // "home"（选片/房间大厅） | "player"（大画面放映）
+      role: role,            // "combined" | "player" | "panel"
+      docked: "right",       // "right" | "left" | "none"
+      prefs: readStoredPrefs(client),
+      view: role === "player" ? "player" : "home", // "home"（选片/房间大厅） | "player"（大画面放映）
       theme: readStoredTheme(),
       sideTab: "room",       // "room" | "list"
       listScope: "personal", // "personal" | "room"
@@ -125,14 +176,23 @@
       wide: false,
       pip: false,
       locked: false,
-      drawer: null,          // null | { type: "open"|"url"|"trust"|"create"|"join"|"invite"|"share"|"leave"|"disable_sync"|"plugins", ... }
+      drawer: null,          // null | { type: "open"|"url"|"trust"|"create"|"join"|"invite"|"share"|"leave"|"disable_sync"|"plugins"|"settings"|"trash", ... }
       toast: null,
       loadingLabel: "",
       lastLoadError: "",
       draggingSeek: false,
       dragPos: 0,
+      seekPersonalShift: false,
+      draggingPublicSeek: false,
+      dragPublicPos: 0,
       currentId: null,
       queue: normalizeQueuePage(null),
+      trash: {
+        scope: "personal",
+        personal: { items: [], total: 0 },
+        room: { items: [], total: 0 },
+        confirmClear: false,
+      },
       historyEnabled: true,
       history: [],
       plugins: [],
@@ -164,6 +224,11 @@
         loading: false,
         title: "",
         following: false,
+        controlMode: "free", // "free" | "host"
+        isHost: false,
+        canControl: true,
+        owner: "",
+        trashCount: 0,
         name: "",
         me: "",
         invite: "",
@@ -200,7 +265,7 @@
     const logo = icons.logo;
     const avatar = icons.avatar;
 
-    const st = createEmptyState();
+    const st = createEmptyState(client);
     let destroyed = false;
     let toastTimer = null;
     let drawerKey = "";
@@ -219,7 +284,9 @@
     let dragBackdrop = null;
     let dragBackdropSeq = 0;
     let snapTimer = null;
-    let dropState = { active: false, side: "", scope: "personal" };
+    let tabHoverTimer = null;
+    let tabHoverScope = "";
+    let dropState = { active: false, side: "", scope: "personal", index: undefined };
     let dropRenderKey = "";
     let internalDrag = null;
 
@@ -247,8 +314,12 @@
           '</aside>' +
         '</main>' +
         '<footer id="yqk-quick" hidden></footer>' +
+        '<div class="yqk-trash-drop" id="yqk-trash-drop" data-video-hole hidden>' +
+          icon("trash", 16) + '<span>拖到这里移入回收站</span>' +
+        '</div>' +
       '</div>';
     const quick = root.querySelector("#yqk-quick");
+    const elTrashDrop = root.querySelector("#yqk-trash-drop");
 
     const elShell = root.querySelector("#yqk-shell");
     const elHeader = root.querySelector("#yqk-header");
@@ -277,9 +348,19 @@
         '</div>' +
         '<div id="yqk-deck-right" style="display:flex;align-items:center;gap:8px;flex:none;"></div>' +
       '</div>' +
-      '<div class="yqk-seek-wrap">' +
-        '<input type="range" id="yqk-seek" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" disabled aria-label="播放进度">' +
-        '<span id="yqk-seek-room" hidden></span>' +
+      '<div class="yqk-seek-stack">' +
+        '<div class="yqk-seek-public-row" id="yqk-seek-public-row" data-video-hole hidden>' +
+          '<span class="yqk-seek-label" id="yqk-seek-public-label">房间进度</span>' +
+          '<input type="range" id="yqk-seek-public" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" aria-label="房间公共进度">' +
+          '<span class="yqk-seek-public-time yqk-num" id="yqk-seek-public-time">--:--</span>' +
+        '</div>' +
+        '<div class="yqk-seek-wrap">' +
+          '<span class="yqk-seek-label personal" id="yqk-seek-personal-label" hidden>个人进度</span>' +
+          '<div class="yqk-seek-track-box">' +
+            '<input type="range" id="yqk-seek" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" disabled aria-label="播放进度">' +
+            '<span id="yqk-seek-room" hidden></span>' +
+          '</div>' +
+        '</div>' +
       '</div>' +
       '<div class="yqk-transport">' +
         '<div class="yqk-play-group">' +
@@ -299,6 +380,11 @@
     const elDeckTitle = elDeck.querySelector("#yqk-deck-title");
     const elDeckBuf = elDeck.querySelector("#yqk-deck-buf");
     const elDeckRight = elDeck.querySelector("#yqk-deck-right");
+    const elSeekPublicRow = elDeck.querySelector("#yqk-seek-public-row");
+    const elSeekPublicLabel = elDeck.querySelector("#yqk-seek-public-label");
+    const elSeekPublic = elDeck.querySelector("#yqk-seek-public");
+    const elSeekPublicTime = elDeck.querySelector("#yqk-seek-public-time");
+    const elSeekPersonalLabel = elDeck.querySelector("#yqk-seek-personal-label");
     const elSeek = elDeck.querySelector("#yqk-seek");
     const elBtnToggle = elDeck.querySelector("#yqk-btn-toggle");
     const elBtnBack10 = elDeck.querySelector("#yqk-btn-back10");
@@ -454,25 +540,112 @@
       }, 230);
     }
 
-    // -------------------------------------------------------- 拖放分区
+    // -------------------------------------------------------- 拖放分区与列表精准插入线
+    function clearDropIndicators(keepTabScope) {
+      if (!keepTabScope || tabHoverScope !== keepTabScope) {
+        clearTimeout(tabHoverTimer);
+        tabHoverTimer = null;
+        tabHoverScope = "";
+      }
+      const marks = root.querySelectorAll(".yqk-insert-before,.yqk-insert-after,.is-drop-target,.is-drop-tab");
+      for (let i = 0; i < marks.length; i += 1) {
+        marks[i].classList.remove("yqk-insert-before", "yqk-insert-after", "is-drop-target", "is-drop-tab");
+      }
+      elTrashDrop.classList.remove("is-over");
+    }
+
+    function canDropToRoom() {
+      return Boolean(st.room.active && !st.room.connecting);
+    }
+
+    function findListInsertion(clientX, clientY) {
+      // 1. 优先识别悬停在「房间片单 / 我的片单」标签上
+      const tabs = root.querySelectorAll('[data-act="list-room"],[data-act="list-personal"]');
+      for (let i = 0; i < tabs.length; i += 1) {
+        const t = tabs[i];
+        const r = t.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+          const scope = t.dataset.act === "list-room" ? "room" : "personal";
+          if (scope === "room" && !canDropToRoom()) continue;
+          return { scope: scope, tabEl: t, index: undefined };
+        }
+      }
+      // 2. 识别可见片单列表或空片单区，计算精准插入下标
+      const boxes = root.querySelectorAll(".yqk-rows[data-list-scope],.yqk-list-empty[data-list-scope]");
+      for (let i = 0; i < boxes.length; i += 1) {
+        const box = boxes[i];
+        const r = box.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue;
+        const scope = box.dataset.listScope === "room" ? "room" : "personal";
+        if (scope === "room" && !canDropToRoom()) continue;
+        const rows = box.querySelectorAll(".yqk-row[data-row-id]");
+        if (!rows.length) {
+          return { scope: scope, boxEl: box, index: 0 };
+        }
+        for (let k = 0; k < rows.length; k += 1) {
+          const rr = rows[k].getBoundingClientRect();
+          if (clientY < rr.top + rr.height / 2) {
+            return { scope: scope, boxEl: box, rowEl: rows[k], position: "before", index: k };
+          }
+        }
+        return { scope: scope, boxEl: box, rowEl: rows[rows.length - 1], position: "after", index: rows.length };
+      }
+      return null;
+    }
+
+    function paintListInsertion(info) {
+      clearDropIndicators(info && info.tabEl ? info.scope : "");
+      if (!info) return;
+      if (info.tabEl) {
+        info.tabEl.classList.add("is-drop-tab");
+        if (st.listScope !== info.scope && tabHoverScope !== info.scope) {
+          tabHoverScope = info.scope;
+          tabHoverTimer = setTimeout(function () {
+            if ((internalDrag || dropState.active) && tabHoverScope === info.scope) {
+              st.listScope = info.scope;
+              renderLanding();
+              renderSideBody();
+            }
+          }, 350);
+        }
+        return;
+      }
+      if (info.rowEl) {
+        info.rowEl.classList.add(info.position === "before" ? "yqk-insert-before" : "yqk-insert-after");
+      } else if (info.boxEl) {
+        info.boxEl.classList.add("is-drop-target");
+      }
+    }
+
+    function renderTrashDropBar() {
+      const show = Boolean(internalDrag && internalDrag.kind === "playlist" && internalDrag.scope !== "history");
+      elTrashDrop.hidden = !show;
+      elTrashDrop.classList.toggle("is-open", show);
+      if (!show) elTrashDrop.classList.remove("is-over");
+    }
+
     function renderDropZone() {
+      renderTrashDropBar();
       if (!dropState.active) {
         elDropZone.classList.remove("is-open");
         elDropZone.hidden = true;
         dropRenderKey = "";
+        clearDropIndicators();
         return;
       }
       const isRoomTarget = dropState.scope === "room" && st.room.active;
-      const offerRoom = !isRoomTarget && st.room.active && !st.room.connecting;
+      const isInternalRoom = Boolean(internalDrag && internalDrag.kind === "playlist" && internalDrag.scope === "room");
+      const offerRoom = !isRoomTarget && canDropToRoom();
       const mini = showMiniVideo();
-      const key = (isRoomTarget ? "room" : offerRoom ? "share" : "personal") + "|" + (mini ? "mini" : "dock");
+      const key = (isInternalRoom ? "fromroom" : isRoomTarget ? "room" : offerRoom ? "share" : "personal") + "|" + (mini ? "mini" : "dock");
       elDropZone.hidden = false;
       if (key !== dropRenderKey) {
         dropRenderKey = key;
         elDropZone.classList.toggle("has-room-target", offerRoom);
         const playText = isRoomTarget ? "一起播放" : (mini ? "直接播放" : "立即播放");
-        const queueText = isRoomTarget ? "加入房间片单" : (mini ? "添加到列表" : "加入我的片单");
-        const queueSub = isRoomTarget ? "同步给同房成员" : "仅自己可见";
+        const queueText = isInternalRoom ? "收藏到我的片单" : (isRoomTarget ? "加入房间片单" : (mini ? "添加到列表" : "加入我的片单"));
+        const queueSub = isInternalRoom ? "仅自己可见" : (isRoomTarget ? "同步给同房成员" : "仅自己可见");
         elDropZone.innerHTML =
           '<div class="yqk-drop-half" data-drop-mode="play">' +
             icon("play", 16) +
@@ -489,7 +662,7 @@
       }
       const halves = elDropZone.querySelectorAll("[data-drop-mode]");
       for (let i = 0; i < halves.length; i += 1) {
-        halves[i].classList.toggle("is-hot", halves[i].dataset.dropMode === dropState.side);
+        halves[i].classList.toggle("is-hot", halves[i].dataset.dropMode === dropState.side && dropState.index === undefined);
       }
       requestAnimationFrame(function () {
         if (dropState.active) elDropZone.classList.add("is-open");
@@ -503,8 +676,12 @@
         active: Boolean(n.active),
         side: ["play", "queue", "room"].includes(n.side) ? n.side : "",
         scope: n.scope === "room" && st.room.active ? "room" : "personal",
+        index: Number.isInteger(n.index) ? n.index : undefined,
       };
-      if (!dropState.active) clearDragBackdrop();
+      if (!dropState.active) {
+        clearDragBackdrop();
+        clearDropIndicators();
+      }
       renderDropZone();
       if (wasActive !== dropState.active) notifyLayout();
     }
@@ -515,7 +692,7 @@
         const r = halves[i].getBoundingClientRect();
         if (r.width > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
           const mode = halves[i].dataset.dropMode;
-          if (mode === "room" && (!dropState.active || !st.room.active || st.room.connecting)) return "";
+          if (mode === "room" && (!dropState.active || !canDropToRoom())) return "";
           return mode;
         }
       }
@@ -527,17 +704,53 @@
       return clientX >= stageRect.left + stageRect.width / 2 ? "queue" : "play";
     }
 
+    function resolveDropTarget(clientX, clientY) {
+      // 1. 优先命中底部投放浮岛（保持精确落点语义）
+      const halves = elDropZone.querySelectorAll("[data-drop-mode]");
+      for (let i = 0; i < halves.length; i += 1) {
+        const r = halves[i].getBoundingClientRect();
+        if (r.width > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+          clearDropIndicators();
+          const mode = halves[i].dataset.dropMode;
+          if (mode === "room" && (!dropState.active || !canDropToRoom())) return { mode: "queue" };
+          return { mode: mode };
+        }
+      }
+      // 2. 直接落到片单列表缝隙或片单标签
+      const listHit = findListInsertion(clientX, clientY);
+      if (listHit) {
+        paintListInsertion(listHit);
+        return {
+          mode: listHit.scope === "room" ? "room" : "queue",
+          index: Number.isInteger(listHit.index) ? listHit.index : undefined,
+        };
+      }
+      clearDropIndicators();
+      // 3. 兜底回到投放模式判定
+      return { mode: resolveDropMode(clientX, clientY) };
+    }
+
     elSide.addEventListener("transitionend", function (e) {
       if (e.target === elSide && e.propertyName === "width") notifyLayout();
     });
 
-    function beginSeekDrag() {
+    function canControlRoom() {
+      return !st.room.active || st.room.canControl !== false;
+    }
+
+    function canManageRoomTrash() {
+      return Boolean(st.room.active && (st.room.isHost || st.room.hosting));
+    }
+
+    function beginSeekDrag(e) {
       if (elSeek.disabled || st.locked) return;
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
+      st.seekPersonalShift = Boolean(e && e.shiftKey);
     }
     function endSeekDrag() {
       st.draggingSeek = false;
+      st.draggingPublicSeek = false;
     }
     elSeek.addEventListener("pointerdown", beginSeekDrag);
     elSeek.addEventListener("mousedown", beginSeekDrag);
@@ -553,27 +766,61 @@
     elSeek.addEventListener("change", async function () {
       if (st.locked) { renderDeck(); return; }
       const target = Number(elSeek.value) || 0;
+      const personalOnly = st.room.active && (isPrivateInRoom() || st.seekPersonalShift || !canControlRoom());
       st.draggingSeek = false;
+      st.seekPersonalShift = false;
       try {
-        await client.request("control.seek", { pos: target, mode: "absolute" });
+        const payload = { pos: target, mode: "absolute" };
+        if (st.room.active) payload.scope = personalOnly ? "personal" : "room";
+        await client.request("control.seek", payload);
       } catch (err) {
         showToast("error", (err && err.message) || "跳转失败");
+      }
+    });
+
+    function beginPublicSeekDrag() {
+      if (elSeekPublic.disabled || st.locked || !canControlRoom()) return;
+      st.draggingPublicSeek = true;
+      st.dragPublicPos = Number(elSeekPublic.value) || 0;
+    }
+    elSeekPublic.addEventListener("pointerdown", beginPublicSeekDrag);
+    elSeekPublic.addEventListener("mousedown", beginPublicSeekDrag);
+    elSeekPublic.addEventListener("input", function () {
+      if (st.locked || !canControlRoom()) { renderDeck(); return; }
+      st.draggingPublicSeek = true;
+      st.dragPublicPos = Number(elSeekPublic.value) || 0;
+      const dur = Number(st.playback.dur) || 0;
+      const p = dur > 0 ? Math.max(0, Math.min(100, (st.dragPublicPos / dur) * 100)) : 0;
+      elSeekPublic.style.setProperty("--v", p.toFixed(2) + "%");
+      elSeekPublicTime.textContent = fmtTime(st.dragPublicPos);
+    });
+    elSeekPublic.addEventListener("change", async function () {
+      if (st.locked || !canControlRoom()) { renderDeck(); return; }
+      const target = Number(elSeekPublic.value) || 0;
+      st.draggingPublicSeek = false;
+      try {
+        await client.request("control.seek", { pos: target, mode: "absolute", scope: "room" });
+      } catch (err) {
+        showToast("error", (err && err.message) || "修改房间进度失败");
       }
     });
     window.addEventListener("pointerup", endSeekDrag);
     window.addEventListener("mouseup", endSeekDrag);
     window.addEventListener("pointercancel", endSeekDrag);
 
-    // -------------------------------------------------------- 主题与辅助判断
+    // -------------------------------------------------------- 主题、偏好与辅助判断
     function hasStageMedia() {
       return Boolean(st.playback.loaded || st.loadingLabel);
     }
 
     function showPlayerStage() {
+      if (st.role === "panel") return false;
+      if (st.role === "player") return true;
       return st.view === "player" && (st.playback.loaded || st.playback.replacing);
     }
 
     function showMiniVideo() {
+      if (st.role !== "combined") return false;
       return st.view === "home" && Boolean(st.playback.loaded);
     }
 
@@ -582,6 +829,10 @@
       docEl.dataset.theme = st.theme;
       const shouldDim = showPlayerStage();
       docEl.classList.toggle("yqk-dim", shouldDim);
+      elShell.dataset.role = st.role;
+      elShell.dataset.docked = st.docked;
+      elShell.classList.toggle("role-panel", st.role === "panel");
+      elShell.classList.toggle("role-player", st.role === "player");
       elShell.classList.toggle("is-playing", shouldDim);
       elShell.classList.toggle("compact", !shouldDim);
     }
@@ -592,6 +843,7 @@
       try { global.localStorage.setItem("yqk-theme", mode); } catch (e) {}
       applyTheme();
       renderHeader();
+      if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
     }
 
     function cycleTheme() {
@@ -600,15 +852,58 @@
       showToast("info", THEME_LABELS[next]);
     }
 
-    function showToast(level, text) {
+    async function savePreferences(changes) {
+      const next = {
+        end: END_MODES.indexOf(changes.end) >= 0 ? changes.end : st.prefs.end,
+        follow: FOLLOW_MODES.indexOf(changes.follow) >= 0 ? changes.follow : st.prefs.follow,
+      };
+      st.prefs = next;
+      try {
+        global.localStorage.setItem("yqk.end", next.end);
+        global.localStorage.setItem("yqk.follow", next.follow);
+      } catch (e) {}
+      if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
+      try {
+        const res = await client.request("window.preferences", next);
+        if (res && typeof res === "object") {
+          st.prefs = {
+            end: END_MODES.indexOf(res.end) >= 0 ? res.end : next.end,
+            follow: FOLLOW_MODES.indexOf(res.follow) >= 0 ? res.follow : next.follow,
+          };
+          if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
+        }
+      } catch (err) {
+        // 离线预览或旧宿主未实现 window.preferences 时保持本机保存
+      }
+    }
+
+    async function fetchTrashQuietly(scope) {
+      if (!st.connected) return;
+      const target = scope === "room" ? "room" : "personal";
+      if (target === "room" && !st.room.active) return;
+      try {
+        const res = target === "room"
+          ? await syncCall("room.trash_list", { offset: 0, limit: 50 })
+          : await client.request("trash.list", { offset: 0, limit: 50 });
+        if (destroyed || !res) return;
+        const page = normalizeTrashPage(res);
+        st.trash[target] = page;
+        if (target === "room") st.room.trashCount = page.total;
+        if (st.drawer && st.drawer.type === "trash") renderDrawer(true);
+        if (!showPlayerStage()) renderLanding();
+        renderSideBody();
+      } catch (e) {}
+    }
+
+    function showToast(level, text, action) {
       if (!text) return;
-      st.toast = { level: level || "info", text: String(text) };
+      st.toast = { level: level || "info", text: String(text), action: action || null };
       renderToast();
       clearTimeout(toastTimer);
       toastTimer = setTimeout(function () {
         st.toast = null;
         renderToast();
-      }, 3800);
+      }, action ? 5000 : 3800);
     }
 
     function pluginById(id) {
@@ -631,7 +926,7 @@
       if (compact && (st.playback.loading || (st.room.loading && st.room.following))) return;
       let height = 700;
       if (st.drawer) {
-        height = ({ url: 360, leave: 360, trust: 416, join: 460, create: 565 })[st.drawer.type] || 620;
+        height = ({ url: 360, leave: 360, trust: 416, join: 460, create: 565, settings: 560, trash: 520 })[st.drawer.type] || 620;
       } else if (!st.room.active && !st.historyExpanded) {
         height = Math.min(700, Math.max(416, 210 + st.queue.items.length * 52 +
           (st.playback.loaded ? 164 : st.history.length ? 130 : 0)));
@@ -649,7 +944,7 @@
     elShell.addEventListener("yqk-layout", placeNotices);
 
     function syncSideVisibility() {
-      const shouldOpen = st.drawer || (showPlayerStage() ? !st.userFolded : st.room.active);
+      const shouldOpen = st.drawer || (st.role === "player" ? false : (showPlayerStage() ? !st.userFolded : st.room.active));
       st.folded = !shouldOpen;
       elShell.classList.toggle("folded", st.folded);
       elShell.classList.toggle("has-form", !!st.drawer);
@@ -717,6 +1012,19 @@
       if ("transport" in data) r.transport = data.transport || "";
       if ("hosting" in data) r.hosting = !!data.hosting;
       if ("mapping" in data) r.mapping = data.mapping;
+      if (typeof data.control_mode === "string") r.controlMode = data.control_mode === "host" ? "host" : "free";
+      if (typeof data.is_host === "boolean") {
+        r.isHost = data.is_host;
+      } else if ("hosting" in data) {
+        r.isHost = !!data.hosting;
+      }
+      if (typeof data.can_control === "boolean") {
+        r.canControl = data.can_control;
+      } else {
+        r.canControl = r.controlMode !== "host" || r.isHost || r.hosting;
+      }
+      if (typeof data.owner === "string") r.owner = data.owner;
+      if (typeof data.trash_count === "number") r.trashCount = Math.max(0, data.trash_count);
       if (typeof data.ready === "boolean") r.ready = data.ready;
       if (typeof data.osd_chat === "boolean") r.osdChat = data.osd_chat;
       if (data.latency_ms !== undefined) r.latencyMs = data.latency_ms;
@@ -740,6 +1048,7 @@
         st.userFolded = false;
         st.sideTab = "room";
         st.listScope = "room";
+        fetchTrashQuietly("room");
       }
       if (!r.active) {
         r.loading = false;
@@ -753,6 +1062,13 @@
         r.replay = false;
         r.boost = false;
         r.clock = null;
+        r.controlMode = "free";
+        r.isHost = false;
+        r.canControl = true;
+        r.owner = "";
+        r.trashCount = 0;
+        st.trash.room = { items: [], total: 0 };
+        if (st.trash.scope === "room") st.trash.scope = "personal";
         if (!r.connecting) { r.invite = ""; r.mapping = null; }
         r.members = [];
         r.playlist = [];
@@ -791,11 +1107,11 @@
       const nextLoading = pb.loading !== undefined ? Boolean(pb.loading) : false;
       // 房间换片可能先报告旧片卸载，再报告新片加载，期间不折叠画面。
       const replacing = showPlayerStage() && (nextLoading || (!nextLoaded && st.room.loading && st.room.following));
-      // 只处理真正的片尾边沿。自动连播、拖回重看或手动放大最后一帧时不重复收起。
+      // 只在用户偏好设为「播完收起」时才处理真正的片尾边沿；默认停留或连播时不强制缩窗。
       if (!pb.ended || !nextLoaded || nextLoading || pb.item_id !== prev.item_id) clearTimeout(endTimer);
-      if (pb.ended && !prev.ended && nextLoaded && !nextLoading && showPlayerStage()) {
+      if (st.prefs.end === "compact" && pb.ended && !prev.ended && nextLoaded && !nextLoading && showPlayerStage()) {
         endTimer = setTimeout(function () {
-          if (!destroyed && st.connected && st.playback.ended && showPlayerStage() && !st.drawer && !(st.room.following && st.room.loading)) {
+          if (!destroyed && st.connected && st.prefs.end === "compact" && st.playback.ended && showPlayerStage() && !st.drawer && !(st.room.following && st.room.loading)) {
             transitionView("home", false);
             fetchHistoryQuietly(50);
           }
@@ -904,6 +1220,21 @@
           }
         }
         renderAll();
+        fetchTrashQuietly("personal");
+        if (st.room.active) fetchTrashQuietly("room");
+        client.request("window.state", {}).then(function (ws) {
+          if (destroyed || !ws || typeof ws !== "object") return;
+          let changed = false;
+          if (ws.role && ["combined", "player", "panel"].indexOf(ws.role) >= 0 && ws.role !== st.role) {
+            st.role = ws.role;
+            changed = true;
+          }
+          if (ws.docked && ["right", "left", "none"].indexOf(ws.docked) >= 0 && ws.docked !== st.docked) {
+            st.docked = ws.docked;
+            changed = true;
+          }
+          if (changed) renderAll();
+        }).catch(function () {});
       } catch (err) {
         st.connected = false;
         st.connectionError = (err && err.message) || "无法连接到本机桥服务";
@@ -956,6 +1287,31 @@
       } else if (type === "history.updated") {
         applyHistory(payload);
         if (!showPlayerStage()) renderLanding();
+      } else if (type === "trash.updated") {
+        st.trash.personal = normalizeTrashPage(payload);
+        if (st.drawer && st.drawer.type === "trash") renderDrawer(true);
+        if (!showPlayerStage()) renderLanding();
+        renderSideBody();
+      } else if (type === "window.preferences") {
+        const nextEnd = END_MODES.indexOf(payload.end) >= 0 ? payload.end : st.prefs.end;
+        const nextFollow = FOLLOW_MODES.indexOf(payload.follow) >= 0 ? payload.follow : st.prefs.follow;
+        st.prefs = { end: nextEnd, follow: nextFollow };
+        try {
+          global.localStorage.setItem("yqk.end", nextEnd);
+          global.localStorage.setItem("yqk.follow", nextFollow);
+        } catch (e) {}
+        if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
+      } else if (type === "window.presentation" || type === "window.state") {
+        let changed = false;
+        if (payload.role && ["combined", "player", "panel"].indexOf(payload.role) >= 0 && payload.role !== st.role) {
+          st.role = payload.role;
+          changed = true;
+        }
+        if (payload.docked && ["right", "left", "none"].indexOf(payload.docked) >= 0 && payload.docked !== st.docked) {
+          st.docked = payload.docked;
+          changed = true;
+        }
+        if (changed) renderAll();
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {
@@ -964,6 +1320,7 @@
           active: active,
           side: payload.side || "",
           scope: "personal",
+          index: Number.isInteger(payload.index) ? payload.index : undefined,
         });
         if (active) showDragBackdrop();
       } else if (type === "connection.state") {
@@ -1012,6 +1369,13 @@
         } else if (name === "room.missing_file") {
           st.room.missingFile = data.name || "当前房间视频";
           renderStageBanner();
+        } else if (name === "room.trash") {
+          const page = normalizeTrashPage(data);
+          st.trash.room = page;
+          st.room.trashCount = page.total;
+          if (st.drawer && st.drawer.type === "trash") renderDrawer(true);
+          if (!showPlayerStage()) renderLanding();
+          renderSideBody();
         } else if (name === "room.disconnected") {
           st.room.syncText = "重连中…";
           renderDeck();
@@ -1276,6 +1640,7 @@
         elToast.hidden = true;
         return;
       }
+      const act = st.toast.action;
       elToast.hidden = false;
       elToast.className = "yqk-toast-bar " + (st.toast.level || "info");
       elToast.innerHTML =
@@ -1283,9 +1648,15 @@
           icon(st.toast.level === "error" || st.toast.level === "warn" ? "alert" : "check", 14) +
           '<span>' + esc(st.toast.text) + '</span>' +
         '</div>' +
-        '<button type="button" class="yqk-btn icon sm quiet" data-act="dismiss-toast" aria-label="关闭提示">' +
-          icon("close", 14) +
-        '</button>';
+        '<div class="yqk-toast-ops">' +
+          (act
+            ? '<button type="button" class="yqk-btn plain sm" data-act="' + esc(act.act) + '" data-id="' + esc(act.id || "") + '" data-scope="' + esc(act.scope || "") + '">' +
+                icon("undo", 13) + esc(act.label || "撤销") + '</button>'
+            : "") +
+          '<button type="button" class="yqk-btn icon sm quiet" data-act="dismiss-toast" aria-label="关闭提示">' +
+            icon("close", 14) +
+          '</button>' +
+        '</div>';
     }
 
     function themeIconName() {
@@ -1300,10 +1671,10 @@
       const following = st.room.following;
       const syncEnabled = isPluginEnabled("sync") || !st.plugins.length;
 
-      // 顶栏左：未播为品牌标识，播片中为「← 选片」（仅切视图，不改播放与房间状态）
+      // 顶栏左：未播或独立播放器窗为品牌标识，一体窗播片中为「← 选片」（仅切视图，不改播放与房间状态）
       const leftHtml =
         '<div class="yqk-header-group">' +
-          (inPlayer
+          (inPlayer && st.role !== "player"
             ? '<button type="button" class="yqk-logo" data-act="go-home" title="返回选片（不中断当前播放）">' +
                 icon("back", 17) + '<span>选片</span></button>'
             : '<button type="button" class="yqk-logo" data-act="go-home" title="一起看">' +
@@ -1338,7 +1709,7 @@
 
       quick.hidden = inPlayer;
       if (!inPlayer) {
-        const top = '<div class="panel-grip" title="按住拖动窗口">' + logo(19) +
+        const top = '<div class="panel-grip" title="按住拖动窗口">' + icon("grip", 13) + logo(19) +
           '<span>' + esc(inRoom ? st.room.name || "放映室" : "一起看") + '</span></div>' +
           '<div class="panel-room">' + rightRoomHtml + '</div>' +
           (client.panelCommand ? '<div class="panel-caption">' +
@@ -1352,23 +1723,27 @@
         if (quick.dataset.theme !== st.theme) {
           quick.dataset.theme = st.theme;
           quick.innerHTML =
-            '<button type="button" class="yqk-btn sm" data-act="pick-file-play" title="打开本地影片">' + icon("folder", 16) + '打开文件</button>' +
-            '<button type="button" class="yqk-btn sm" data-act="drawer-url" title="粘贴视频链接（Ctrl+V）">' + icon("link", 15) + '链接</button>' +
+            '<button type="button" class="yqk-btn sm" data-act="pick-file-play" title="打开本地影片">' + icon("folder", 15) + '打开文件</button>' +
+            '<button type="button" class="yqk-btn sm" data-act="drawer-url" title="粘贴视频链接（Ctrl+V）">' + icon("link", 14) + '链接</button>' +
             '<button type="button" class="yqk-btn sm" data-act="pick-file-queue" title="添加本地文件到我的片单">' + icon("plus", 14) + '存片单</button>' +
-            '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' + icon(themeIconName(), 16) + '</button>' +
-            '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' + icon("plug", 16) + '</button>';
+            '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' + icon(themeIconName(), 15) + '</button>' +
+            '<button type="button" class="yqk-btn icon sm" data-act="drawer-settings" title="偏好设置">' + icon("settings", 15) + '</button>' +
+            '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' + icon("plug", 15) + '</button>';
         }
         return;
       }
       quick.replaceChildren();
       delete quick.dataset.theme;
-      const showSideToggle = inRoom || inPlayer;
+      const showSideToggle = st.role !== "player" && (inRoom || inPlayer);
       const rightHtml =
         '<div class="yqk-header-group">' +
           rightRoomHtml +
           '<span class="yqk-sep"></span>' +
           '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' +
             icon(themeIconName(), 16) +
+          '</button>' +
+          '<button type="button" class="yqk-btn icon sm" data-act="drawer-settings" title="偏好设置">' +
+            icon("settings", 16) +
           '</button>' +
           '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' +
             icon("plug", 16) +
@@ -1396,8 +1771,8 @@
 
       if (!items.length) {
         return (
-          '<div class="yqk-list-empty">' +
-            '<span>' + (showRoom ? "房间片单还是空的，从「我的片单」分享一部或点下方添加" : "片单还是空的") + '</span>' +
+          '<div class="yqk-list-empty" data-list-scope="' + (showRoom ? "room" : "personal") + '">' +
+            '<span>' + (showRoom ? "房间片单还是空的，从「我的片单」拖入或分享一部" : "片单还是空的") + '</span>' +
           '</div>'
         );
       }
@@ -1414,9 +1789,11 @@
         if (showRoom && it.by) metaParts.push(it.by);
         if (typeof it.start_pos === "number" && it.start_pos > 0) metaParts.push("自 " + fmtTime(it.start_pos));
         const durText = typeof it.dur === "number" && it.dur > 0 ? fmtTime(it.dur) : "";
+        const rowCls = "yqk-row" + (isCur ? " chosen" : "") + (state === "played" ? " is-played" : "");
 
         return (
-          '<div class="yqk-row ' + (isCur ? "chosen" : "") + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '">' +
+          '<div class="' + rowCls + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '">' +
+            '<span class="yqk-row-grip" aria-hidden="true">' + icon("grip", 12) + '</span>' +
             (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(idx + 1).padStart(2, "0")) + '</span>' : "") +
             '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
               '<span class="yqk-row-main">' +
@@ -1430,14 +1807,14 @@
               (!showRoom && inRoom
                 ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-share-item" data-id="' + esc(it.id) + '" title="分享到房间">' + icon("share", 14) + '</button>'
                 : "") +
-              '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="' + (showRoom ? "rm-room-item" : "rm-personal-item") + '" data-id="' + esc(it.id) + '" title="移出">' + icon("trash", 14) + '</button>' +
+              '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="' + (showRoom ? "rm-room-item" : "rm-personal-item") + '" data-id="' + esc(it.id) + '" title="移入回收站">' + icon("trash", 14) + '</button>' +
             '</div>' +
           '</div>'
         );
       }).join("");
 
       return (
-        '<div class="yqk-rows">' + rowsHtml + '</div>' +
+        '<div class="yqk-rows" data-list-scope="' + (showRoom ? "room" : "personal") + '">' + rowsHtml + '</div>' +
         (!showRoom && st.queue.has_more
           ? '<div style="padding-top:8px;"><button type="button" class="yqk-btn plain sm" data-act="queue-more">加载更多（' + items.length + ' / ' + st.queue.total + '）</button></div>'
           : "")
@@ -1539,7 +1916,7 @@
             st.history.map(function (h) {
               const stateText = h.done ? "已看完" : ("看到 " + fmtTime(h.pos));
               return (
-                '<div class="yqk-row" data-row-id="' + esc(h.id) + '">' +
+                '<div class="yqk-row" draggable="true" data-drag-scope="history" data-row-id="' + esc(h.id) + '">' +
                   '<button type="button" class="yqk-row-pick" data-act="history-resume" data-id="' + esc(h.id) + '">' +
                     '<span class="yqk-row-main">' +
                       '<span class="yqk-row-title">' + esc(h.title) + '</span>' +
@@ -1560,6 +1937,7 @@
 
       // 3. 冷启动极简引导（未进房 + 无可续播 + 无片单 + 未播放）或 统一片单区
       if (!inRoom && !st.playback.loaded && !hasHistory && !st.queue.items.length) {
+        const trashTotal = st.trash.personal.total || 0;
         blocks.push(
           '<section class="yqk-empty-hero">' +
             '<button class="panel-pick" type="button" data-act="pick-file-play" title="选择本地影片">' +
@@ -1567,9 +1945,16 @@
               '<h1>拖入影片</h1><span>直接播放，或留到稍后看</span>' +
             '</button>' +
             '<p><kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴视频网址或房间邀请</p>' +
+            (trashTotal > 0
+              ? '<button type="button" class="yqk-btn quiet sm yqk-empty-trash" data-act="drawer-trash" data-scope="personal">' +
+                  icon("trash", 13) + '回收站中有 ' + trashTotal + ' 部已移出影片</button>'
+              : "") +
           '</section>'
         );
       } else {
+        const trashCount = scope === "room"
+          ? Math.max(st.room.trashCount || 0, st.trash.room.total || 0)
+          : (st.trash.personal.total || 0);
         const tabsHtml = inRoom
           ? '<div class="yqk-scope-tabs">' +
               '<button type="button" class="yqk-scope-tab ' + (scope === "room" ? "on" : "") + '" data-act="list-room">房间片单<span class="yqk-scope-count yqk-num">' + st.room.playlist.length + '</span></button>' +
@@ -1590,10 +1975,14 @@
                 (scope === "personal" && st.queue.items.length > 1
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
                   : "") +
+                '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + scope + '" title="' + (scope === "room" ? "房间回收站" : "回收站") + '">' +
+                  icon("trash", 14) +
+                  (trashCount > 0 ? '<span class="yqk-mini-badge yqk-num">' + trashCount + '</span>' : "") +
+                '</button>' +
               '</div>' +
             '</div>' +
             buildUnifiedPlaylistHtml(items, scope, { compact: false }) +
-            '<div class="yqk-drop-hint">拖入文件，或按 Ctrl+V 粘贴链接与邀请</div>' +
+            '<div class="yqk-drop-hint">拖动条目排序或跨栏分享 · 拖入文件或按 Ctrl+V</div>' +
           '</section>'
         );
       }
@@ -1652,8 +2041,24 @@
         elStageBanner.hidden = false;
         const chase = st.room.catchup;
         if (chase) {
+          if (chase.direction === "ahead") {
+            const waiting = Boolean(chase.active || chase.waiting);
+            const act = waiting ? "cancel-catchup" : "room-wait-sync";
+            if (!elStageBanner.classList.contains("is-ahead") || !elStageBanner.querySelector('[data-act="' + act + '"]')) {
+              elStageBanner.className = "yqk-stage-banner private yqk-catchup is-ahead";
+              elStageBanner.innerHTML =
+                '<div class="yqk-banner-left">' + icon("clock", 14) + '<span><strong></strong><span></span></span></div>' +
+                '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="' +
+                act + '">' + (waiting ? "取消等待" : "暂停等房间") + '</button>' +
+                '<button type="button" class="yqk-btn plain sm" data-act="room-back">立即同步</button></div>';
+            }
+            elStageBanner.querySelector("strong").textContent = waiting ? "等待房间追上" : "领先房间";
+            elStageBanner.querySelector("strong + span").textContent = " · 领先 " + Math.round(chase.gap || 0) + " 秒" +
+              (waiting ? " · 追上后自动继续" : "");
+            return;
+          }
           const act = chase.active ? "cancel-catchup" : "room-catchup";
-          if (!elStageBanner.querySelector('[data-act="' + act + '"]')) {
+          if (elStageBanner.classList.contains("is-ahead") || !elStageBanner.querySelector('[data-act="' + act + '"]')) {
             elStageBanner.className = "yqk-stage-banner private yqk-catchup";
             elStageBanner.innerHTML =
               '<div class="yqk-banner-left">' + icon("lock", 14) + '<span><strong></strong><span></span></span></div>' +
@@ -1775,22 +2180,42 @@
       elDeckTitle.textContent = pb.loaded ? (pb.title || "") : (st.loadingLabel || "");
       elDeckBuf.hidden = !(pb.loaded && (pb.buffering || (pb.has_video && pb.ready === false && readyTimedOut)));
 
-      // 播控栏右侧减法：不再重复放准备/分享/建房/回房按钮，仅在同步同看时轻示同步与延迟
-      const showSync = st.room.active && st.room.following;
+      // 播控栏右侧清晰状态胶囊：区分同看可控 / 仅房主可控 / 仅个人进度
+      const inRoom = st.room.active;
+      const showSync = inRoom && st.room.following;
+      const canRoom = canControlRoom();
+      const personalScope = Boolean(inRoom && (isPrivateInRoom() || !canRoom));
+      const clock = st.room.clock;
+      const roomRate = clock && typeof clock.rate === "number" && clock.rate > 0 ? clock.rate : 1;
+      const roomRateTag = Math.abs(roomRate - 1) >= 0.01 ? " · " + roomRate.toFixed(2).replace(/\.?0+$/, "") + "×" : "";
       const syncDesc = st.room.syncText || (st.room.members.length > 1 ? "已同步" : "等待成员");
       const latency = typeof st.room.latencyMs === "number" ? " · " + Math.round(st.room.latencyMs) + " ms" : "";
-      const rightKey = showSync ? (syncDesc + latency + "|" + st.room.members.length) : "none";
+      let rightKey = "none";
+      let rightHtml = "";
+      if (showSync && !canRoom) {
+        rightKey = "locked|" + syncDesc + latency + roomRateTag;
+        rightHtml = '<span class="yqk-scope-pill is-locked yqk-num" title="房主开启了仅房主可控，播放与拖动仅影响自己">' +
+          icon("lock", 12) + esc("仅房主可控" + roomRateTag) + '</span>';
+      } else if (showSync) {
+        rightKey = "sync|" + syncDesc + latency + roomRateTag + "|" + st.room.members.length;
+        rightHtml = '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
+          icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</span>';
+      } else if (isPrivateInRoom()) {
+        rightKey = "personal|" + roomRateTag;
+        rightHtml = '<span class="yqk-scope-pill is-personal yqk-num" title="当前拖动仅影响个人进度">' +
+          icon("lock", 12) + '仅个人进度</span>';
+      }
       if (rightKey !== lastDeckRightKey) {
         lastDeckRightKey = rightKey;
-        elDeckRight.innerHTML = showSync
-          ? '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
-              icon("signal", 13) + esc(syncDesc + latency) +
-            '</span>'
-          : "";
+        elDeckRight.innerHTML = rightHtml;
       }
 
-      // 进度滑块与房间白线（拖动期间绝不重置滑块值和节点）
+      // 进度滑块、按需房间副轨与房间白线（拖动期间绝不重置滑块值和节点）
+      elDeck.classList.toggle("is-personal-scope", personalScope);
       elSeek.disabled = !hasDur;
+      elSeek.title = inRoom
+        ? (personalScope ? "当前仅调整个人进度" : "拖动将同步所有同看成员（按住 Shift 仅调个人进度）")
+        : "拖动调整播放进度";
       elSeek.max = String(hasDur ? Math.floor(pb.dur) : 100);
       if (!st.draggingSeek) {
         elSeek.value = String(Math.floor(shownPos));
@@ -1799,15 +2224,31 @@
       elTimeCur.textContent = pb.loaded ? fmtTime(shownPos) : "--:--";
       elTimeDur.textContent = hasDur ? fmtTime(pb.dur) : "--:--";
 
-      const clock = st.room.clock;
       const roomPos = hasDur && isPrivateInRoom() && st.room.replay && clock && typeof clock.pos === "number"
-        ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts))))
+        ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts) * roomRate)))
         : null;
-      elSeekRoom.hidden = elTimeRoom.hidden = roomPos === null;
-      if (roomPos !== null) {
+      const showDual = roomPos !== null;
+      const dualChanged = elSeekPublicRow.hidden === showDual;
+      elSeekRoom.hidden = elTimeRoom.hidden = !showDual;
+      elSeekPublicRow.hidden = !showDual;
+      elSeekPersonalLabel.hidden = !showDual;
+      if (dualChanged) notifyLayout();
+      if (showDual) {
         elSeekRoom.style.left = (roomPos / pb.dur * 100).toFixed(2) + "%";
         elSeekRoom.title = "房间进度 " + fmtTime(roomPos);
         elTimeRoom.textContent = " · 房间 " + fmtTime(roomPos);
+
+        elSeekPublicRow.classList.toggle("readonly", !canRoom);
+        elSeekPublicLabel.textContent = canRoom ? "房间进度" : "房间进度 · 只读";
+        elSeekPublic.disabled = !canRoom || st.locked;
+        elSeekPublic.max = String(Math.floor(pb.dur));
+        const pubShown = st.draggingPublicSeek ? st.dragPublicPos : roomPos;
+        const pubPct = Math.max(0, Math.min(100, (pubShown / pb.dur) * 100));
+        if (!st.draggingPublicSeek) {
+          elSeekPublic.value = String(Math.floor(pubShown));
+          elSeekPublic.style.setProperty("--v", pubPct.toFixed(2) + "%");
+        }
+        elSeekPublicTime.textContent = fmtTime(pubShown) + roomRateTag;
       }
 
       elBtnToggle.disabled = !pb.loaded;
@@ -2024,6 +2465,129 @@
         return head("插件") + buildPluginsListHtml();
       }
 
+      if (d.type === "settings") {
+        const endOpts = [
+          ["stay", "保持画面"],
+          ["compact", "自动收起"],
+          ["next", "播下一部"],
+        ];
+        const followOpts = [
+          ["ready", "准备后跟播"],
+          ["always", "总是跟播"],
+          ["manual", "手动确认"],
+        ];
+        const dockOpts = [
+          ["right", "贴右侧"],
+          ["left", "贴左侧"],
+          ["none", "自由悬浮"],
+        ];
+        const themeOpts = [
+          ["auto", "跟随系统"],
+          ["light", "浅色"],
+          ["dark", "深色"],
+        ];
+        const seg = function (act, cur, list) {
+          return '<div class="yqk-seg">' + list.map(function (it) {
+            return '<button type="button" class="' + (cur === it[0] ? "on" : "") + '" data-act="' + act + '" data-value="' + it[0] + '">' + it[1] + '</button>';
+          }).join("") + '</div>';
+        };
+        return (
+          head("偏好设置") +
+          '<div class="yqk-pref-list">' +
+            '<div class="yqk-pref-group">' +
+              '<div class="yqk-pref-title">播放结束后</div>' +
+              seg("pref-end", st.prefs.end, endOpts) +
+              '<small class="yqk-pref-hint">选择「保持画面」时，播完最后一帧不会自动缩回小面板。</small>' +
+            '</div>' +
+            '<div class="yqk-pref-group">' +
+              '<div class="yqk-pref-title">房间开播时</div>' +
+              seg("pref-follow", st.prefs.follow, followOpts) +
+              '<small class="yqk-pref-hint">决定朋友发起播放时，你是否自动跟随展开画面。</small>' +
+            '</div>' +
+            '<div class="yqk-pref-group">' +
+              '<div class="yqk-pref-title">控制面板位置</div>' +
+              seg("pref-dock", st.docked, dockOpts) +
+              '<small class="yqk-pref-hint">控制独立小面板吸附在播放器左侧、右侧或自由悬浮。</small>' +
+            '</div>' +
+            '<div class="yqk-pref-group">' +
+              '<div class="yqk-pref-title">界面外观</div>' +
+              seg("pref-theme", st.theme, themeOpts) +
+            '</div>' +
+          '</div>' +
+          '<div class="yqk-drawer-foot">' +
+            '<button type="button" class="yqk-btn quiet sm" data-act="reset-layout" title="恢复默认窗口尺寸和位置">恢复默认尺寸</button>' +
+            '<button type="button" class="yqk-btn plain sm" data-act="drawer-plugins">' + icon("plug", 14) + '插件管理</button>' +
+            '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">完成</button>' +
+          '</div>'
+        );
+      }
+
+      if (d.type === "trash") {
+        const inRoom = st.room.active;
+        const scope = inRoom && st.trash.scope === "room" ? "room" : "personal";
+        const bucket = scope === "room" ? st.trash.room : st.trash.personal;
+        const items = bucket.items || [];
+        const pTotal = st.trash.personal.total || 0;
+        const rTotal = Math.max(st.room.trashCount || 0, st.trash.room.total || 0);
+        const canPurge = scope === "personal" || canManageRoomTrash();
+
+        const tabs = inRoom
+          ? '<div class="yqk-seg yqk-trash-tabs">' +
+              '<button type="button" class="' + (scope === "personal" ? "on" : "") + '" data-act="trash-scope-personal">我的回收站<span class="yqk-num"> ' + pTotal + '</span></button>' +
+              '<button type="button" class="' + (scope === "room" ? "on" : "") + '" data-act="trash-scope-room">房间回收站<span class="yqk-num"> ' + rTotal + '</span></button>' +
+            '</div>'
+          : "";
+
+        const bodyHtml = !items.length
+          ? '<div class="yqk-list-empty yqk-trash-empty"><span>' + (scope === "room" ? "房间回收站是空的" : "回收站是空的") + '</span></div>'
+          : '<div class="yqk-trash-list">' + items.map(function (it) {
+              const meta = [];
+              const src = sourceLabel(it);
+              if (src) meta.push(src);
+              if (scope === "room" && it.by) meta.push(it.by);
+              if (typeof it.dur === "number" && it.dur > 0) meta.push(fmtTime(it.dur));
+              return (
+                '<div class="yqk-trash-row" draggable="true" data-trash-scope="' + scope + '" data-trash-id="' + esc(it.id) + '">' +
+                  '<span class="yqk-row-grip" aria-hidden="true">' + icon("grip", 12) + '</span>' +
+                  '<div class="yqk-trash-main">' +
+                    '<div class="yqk-trash-title">' + esc(trashLabel(it)) + '</div>' +
+                    (meta.length ? '<div class="yqk-trash-meta yqk-num">' + esc(meta.join(" · ")) + '</div>' : "") +
+                  '</div>' +
+                  '<div class="yqk-trash-ops">' +
+                    '<button type="button" class="yqk-btn plain sm" data-act="trash-restore" data-scope="' + scope + '" data-id="' + esc(it.id) + '" title="恢复到片单">' + icon("undo", 13) + '恢复</button>' +
+                    (canPurge
+                      ? '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="trash-purge" data-scope="' + scope + '" data-id="' + esc(it.id) + '" title="永久删除">' + icon("close", 13) + '</button>'
+                      : "") +
+                  '</div>' +
+                '</div>'
+              );
+            }).join("") + '</div>';
+
+        const footHtml = items.length && canPurge
+          ? (st.trash.confirmClear
+              ? '<div class="yqk-drawer-foot yqk-confirm-bar">' +
+                  '<span>确认永久清空' + (scope === "room" ? "房间" : "") + '回收站？</span>' +
+                  '<button type="button" class="yqk-btn quiet sm" data-act="trash-clear-cancel">取消</button>' +
+                  '<button type="button" class="yqk-btn danger sm" data-act="trash-clear-confirm" data-scope="' + scope + '">确认清空</button>' +
+                '</div>'
+              : '<div class="yqk-drawer-foot">' +
+                  '<button type="button" class="yqk-btn danger-quiet sm" data-act="trash-clear-ask">清空回收站</button>' +
+                  '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">关闭</button>' +
+                '</div>')
+          : '<div class="yqk-drawer-foot">' +
+              (!canPurge && items.length ? '<span class="yqk-trash-perm">仅房主可永久删除或清空</span>' : "") +
+              '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">关闭</button>' +
+            '</div>';
+
+        return (
+          head("回收站") +
+          tabs +
+          '<p class="yqk-drawer-note">移出片单不会删除本机文件。可直接将条目拖回片单或点击恢复。</p>' +
+          bodyHtml +
+          footHtml
+        );
+      }
+
       return "";
     }
 
@@ -2034,7 +2598,12 @@
         drawerKey = "";
         return;
       }
-      const nextKey = JSON.stringify([st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit, st.room.invite]);
+      const nextKey = JSON.stringify([
+        st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
+        st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.docked,
+        st.trash.scope, st.trash.personal.total, st.trash.room.total, st.trash.confirmClear,
+        st.room.controlMode, st.room.isHost,
+      ]);
       if (!force && nextKey === drawerKey && !elDrawer.hidden) return;
       drawerKey = nextKey;
       elDrawer.hidden = false;
@@ -2182,35 +2751,72 @@
     }
 
     function memberStateHtml(m) {
-      if (m.missing) return '<span class="yqk-member-state warn">' + icon("alert", 12) + '缺文件</span>';
-      if (m.private_viewing) return '<span class="yqk-member-state private">' + icon("lock", 12) + '自己看</span>';
-      if (m.loading) return '<span class="yqk-member-state muted">加载中…</span>';
-      if (m.ready) {
-        const lag = typeof m.lag === "number" && Math.abs(m.lag) >= 0.3 ? " (" + (m.lag > 0 ? "+" : "") + m.lag.toFixed(1) + "s)" : "";
+      const s = m.status || "";
+      const lag = typeof m.lag === "number" && Math.abs(m.lag) >= 0.3
+        ? " (" + (m.lag > 0 ? "+" : "") + m.lag.toFixed(1) + "s)"
+        : "";
+      if (s === "missing" || m.missing) {
+        return '<span class="yqk-member-state warn">' + icon("alert", 12) + '缺文件</span>';
+      }
+      if (s === "buffering") {
+        const waitBtn = !m.me && canControlRoom()
+          ? '<button type="button" class="yqk-btn plain xs yqk-wait-btn" data-act="room-pause-wait" title="暂停房间等待对方缓冲">等一下</button>'
+          : "";
+        return '<span class="yqk-member-ops">' + waitBtn + '<span class="yqk-member-state buffering">缓冲中…</span></span>';
+      }
+      if (s === "loading" || m.loading) {
+        return '<span class="yqk-member-state muted">加载中…</span>';
+      }
+      if (s === "catching_up") {
+        const rateTxt = typeof m.rate === "number" && m.rate > 1 ? " " + m.rate.toFixed(2).replace(/\.?0+$/, "") + "×" : "";
+        return '<span class="yqk-member-state catching">' + icon("clock", 12) + '追赶中' + esc(rateTxt || lag) + '</span>';
+      }
+      if (s === "away" || m.private_viewing) {
+        return '<span class="yqk-member-state private">' + icon("lock", 12) + '自己看</span>';
+      }
+      if (s === "waiting") {
+        return '<span class="yqk-member-state waiting">待加入</span>';
+      }
+      if (s === "watching") {
+        return '<span class="yqk-member-state watching">' + icon("play", 11) + '同看中' + esc(lag) + '</span>';
+      }
+      if (s === "ready" || m.ready) {
         return '<span class="yqk-member-state">' + icon("check", 13) + '已准备' + esc(lag) + '</span>';
       }
       return '<span class="yqk-member-state muted">在线</span>';
     }
 
     function buildRoomMembersInner() {
+      const amHost = Boolean(st.room.isHost || st.room.hosting);
+      const isHostMode = st.room.controlMode === "host";
       const membersHtml = st.room.members.map(function (m) {
+        const isOwner = Boolean(m.is_host || m.host || (st.room.owner && m.name === st.room.owner) || (m.me && amHost));
         return (
           '<div class="yqk-member">' +
             '<div class="yqk-member-id">' +
-              avatar(m.name || "?", 24) +
+              avatar(m.name || "?", 22) +
               '<span class="yqk-member-name">' + esc(m.name || "成员") + (m.me ? "（你）" : "") + '</span>' +
+              (isOwner ? '<span class="yqk-crown" title="房主">' + icon("crown", 12) + '</span>' : "") +
             '</div>' +
             memberStateHtml(m) +
           '</div>'
         );
       }).join("");
 
+      const hostCtrlHtml = amHost
+        ? '<button type="button" class="yqk-btn sm ' + (isHostMode ? "lit" : "plain") + '" data-act="room-control-mode" title="切换全员可控或仅房主可控">' +
+            icon(isHostMode ? "lock" : "unlock", 12) + (isHostMode ? "仅房主" : "全员控") + '</button>'
+        : (isHostMode ? '<span class="yqk-host-badge" title="房主开启了仅房主可控">' + icon("lock", 11) + '房主控</span>' : "");
+
       return (
         '<div class="yqk-room-top">' +
           '<span class="yqk-room-title">房间成员（' + st.room.members.length + '）</span>' +
-          '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" data-act="room-ready">' +
-            (st.room.ready ? "已准备" : "点我准备") +
-          '</button>' +
+          '<div class="yqk-room-top-ops">' +
+            hostCtrlHtml +
+            '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" data-act="room-ready">' +
+              (st.room.ready ? "已准备" : "点我准备") +
+            '</button>' +
+          '</div>' +
         '</div>' +
         '<div class="yqk-member-list">' + membersHtml + '</div>'
       );
@@ -2300,6 +2906,9 @@
       if (activeTab === "list") {
         const showRoom = st.room.active && st.listScope === "room";
         const rows = showRoom ? st.room.playlist : st.queue.items;
+        const trashCount = showRoom
+          ? Math.max(st.room.trashCount || 0, st.trash.room.total || 0)
+          : (st.trash.personal.total || 0);
         const headHtml =
           '<div class="yqk-list-head">' +
             (st.room.active
@@ -2310,6 +2919,10 @@
               : '<div class="yqk-scope-tabs"><span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span></div>') +
             '<div class="yqk-list-head-ops">' +
               (!showRoom && st.queue.items.length > 1 ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>' : "") +
+              '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + (showRoom ? "room" : "personal") + '" title="' + (showRoom ? "房间回收站" : "回收站") + '">' +
+                icon("trash", 14) +
+                (trashCount > 0 ? '<span class="yqk-mini-badge yqk-num">' + trashCount + '</span>' : "") +
+              '</button>' +
               '<button type="button" class="yqk-btn icon sm" data-act="drawer-open" title="添加影片">' + icon("plus", 15) + '</button>' +
             '</div>' +
           '</div>';
@@ -2351,8 +2964,47 @@
       }
     }
 
+    async function removePlaylistItemWithUndo(scope, itemId) {
+      const targetScope = scope === "room" ? "room" : "personal";
+      try {
+        const res = targetScope === "room"
+          ? await syncCall("room.remove", { id: itemId })
+          : await client.request("queue.remove", { id: itemId });
+        const trashId = (res && (res.trash_id || (res.trash && res.trash.id))) || itemId;
+        fetchTrashQuietly(targetScope);
+        showToast("info", targetScope === "room" ? "已移入房间回收站" : "已移入回收站", {
+          act: "undo-trash",
+          id: String(trashId),
+          scope: targetScope,
+          label: "撤销",
+        });
+      } catch (err) {
+        showToast("error", (err && err.message) || "移出失败");
+        renderAll();
+      }
+    }
+
+    async function restoreTrashItem(scope, trashId, silentToast) {
+      const targetScope = scope === "room" ? "room" : "personal";
+      try {
+        if (targetScope === "room") {
+          await syncCall("room.trash_restore", { id: trashId });
+        } else {
+          await client.request("trash.restore", { id: trashId });
+        }
+        await fetchTrashQuietly(targetScope);
+        if (!silentToast) showToast("ok", targetScope === "room" ? "已恢复到房间片单" : "已恢复到我的片单");
+        return true;
+      } catch (err) {
+        showToast("error", (err && err.message) || "恢复失败");
+        return false;
+      }
+    }
+
     async function handleAction(act, target) {
       const id = target && target.dataset ? target.dataset.id : "";
+      const scopeAttr = target && target.dataset ? target.dataset.scope : "";
+      const valAttr = target && target.dataset ? target.dataset.value : "";
 
       switch (act) {
         case "win-pin": {
@@ -2439,6 +3091,111 @@
           if (st.drawer && st.drawer.type === "plugins") { closeDrawer(); return; }
           openDrawer({ type: "plugins" });
           return;
+        case "drawer-settings":
+          if (st.drawer && st.drawer.type === "settings") { closeDrawer(); return; }
+          openDrawer({ type: "settings" });
+          return;
+        case "drawer-trash": {
+          const nextScope = scopeAttr === "room" && st.room.active ? "room" : "personal";
+          if (st.drawer && st.drawer.type === "trash" && st.trash.scope === nextScope) {
+            closeDrawer();
+            return;
+          }
+          st.trash.scope = nextScope;
+          st.trash.confirmClear = false;
+          openDrawer({ type: "trash" });
+          fetchTrashQuietly("personal");
+          if (st.room.active) fetchTrashQuietly("room");
+          return;
+        }
+        case "trash-scope-personal":
+          st.trash.scope = "personal";
+          st.trash.confirmClear = false;
+          renderDrawer(true);
+          fetchTrashQuietly("personal");
+          return;
+        case "trash-scope-room":
+          if (!st.room.active) return;
+          st.trash.scope = "room";
+          st.trash.confirmClear = false;
+          renderDrawer(true);
+          fetchTrashQuietly("room");
+          return;
+        case "trash-restore":
+          await restoreTrashItem(scopeAttr || st.trash.scope, id, false);
+          return;
+        case "undo-trash":
+          st.toast = null;
+          renderToast();
+          await restoreTrashItem(scopeAttr || "personal", id, false);
+          return;
+        case "trash-purge": {
+          const tScope = scopeAttr === "room" ? "room" : "personal";
+          if (tScope === "room" && !canManageRoomTrash()) return;
+          try {
+            if (tScope === "room") await syncCall("room.trash_purge", { id: id });
+            else await client.request("trash.purge", { id: id });
+            await fetchTrashQuietly(tScope);
+          } catch (err) {
+            showToast("error", (err && err.message) || "永久删除失败");
+          }
+          return;
+        }
+        case "trash-clear-ask":
+          st.trash.confirmClear = true;
+          renderDrawer(true);
+          return;
+        case "trash-clear-cancel":
+          st.trash.confirmClear = false;
+          renderDrawer(true);
+          return;
+        case "trash-clear-confirm": {
+          const tScope = scopeAttr === "room" ? "room" : "personal";
+          if (tScope === "room" && !canManageRoomTrash()) return;
+          st.trash.confirmClear = false;
+          try {
+            if (tScope === "room") await syncCall("room.trash_clear", {});
+            else await client.request("trash.clear", {});
+            st.trash[tScope] = { items: [], total: 0 };
+            if (tScope === "room") st.room.trashCount = 0;
+            renderDrawer(true);
+            if (!showPlayerStage()) renderLanding();
+            renderSideBody();
+            showToast("ok", tScope === "room" ? "房间回收站已清空" : "回收站已清空");
+          } catch (err) {
+            showToast("error", (err && err.message) || "清空回收站失败");
+          }
+          return;
+        }
+        case "pref-end":
+          await savePreferences({ end: valAttr });
+          return;
+        case "pref-follow":
+          await savePreferences({ follow: valAttr });
+          return;
+        case "pref-theme":
+          setTheme(valAttr);
+          return;
+        case "pref-dock": {
+          if (["right", "left", "none"].indexOf(valAttr) < 0) return;
+          st.docked = valAttr;
+          applyTheme();
+          if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
+          try {
+            await client.request("window.panel_dock", { side: valAttr });
+          } catch (err) {
+            // 旧宿主或预览未实现时静默忽略
+          }
+          return;
+        }
+        case "reset-layout":
+          try {
+            await client.request("window.layout_reset", {});
+            showToast("ok", "已恢复默认窗口尺寸");
+          } catch (err) {
+            showToast("info", "当前环境未启用自定义窗口记忆");
+          }
+          return;
         case "edit-external":
           openDrawer({ type: "invite", edit: true });
           return;
@@ -2462,13 +3219,8 @@
           await requestQueueSelect(id);
           return;
         case "rm-personal-item":
-          animateRowRemove(target, async function () {
-            try {
-              await client.request("queue.remove", { id: id });
-            } catch (err) {
-              showToast("error", (err && err.message) || "移出失败");
-              renderAll();
-            }
+          animateRowRemove(target, function () {
+            removePlaylistItemWithUndo("personal", id);
           });
           return;
         case "queue-clear":
@@ -2565,7 +3317,11 @@
         case "ctrl-fwd10":
           if (!st.playback.loaded || st.locked) return;
           try {
-            await client.request("control.seek", { pos: act === "ctrl-back10" ? -5 : 5, mode: "relative" });
+            const payload = { pos: act === "ctrl-back10" ? -5 : 5, mode: "relative" };
+            if (st.room.active) {
+              payload.scope = (isPrivateInRoom() || !canControlRoom()) ? "personal" : "room";
+            }
+            await client.request("control.seek", payload);
           } catch (err) { showToast("error", (err && err.message) || "跳转失败"); }
           return;
         case "ctrl-rate":
@@ -2648,6 +3404,38 @@
             showToast("error", (err && err.message) || "追赶操作失败");
           }
           return;
+        case "room-wait-sync":
+          if (!st.room.active) return;
+          try {
+            const res = await syncCall("room.wait_sync", { id: st.room.currentItemId });
+            applySyncState(res || {});
+            renderAll();
+          } catch (err) {
+            showToast("error", (err && err.message) || "等待房间同步失败");
+          }
+          return;
+        case "room-pause-wait":
+          if (!st.room.active || !canControlRoom()) return;
+          try {
+            await syncCall("room.pause_wait", {});
+            showToast("info", "已暂停房间，等待朋友缓冲");
+          } catch (err) {
+            showToast("error", (err && err.message) || "暂停等待失败");
+          }
+          return;
+        case "room-control-mode": {
+          if (!st.room.active || !(st.room.isHost || st.room.hosting)) return;
+          const nextMode = st.room.controlMode === "host" ? "free" : "host";
+          try {
+            const res = await syncCall("room.control_mode", { mode: nextMode });
+            applySyncState(Object.assign({ control_mode: nextMode }, res || {}));
+            renderAll();
+            showToast("ok", nextMode === "host" ? "已切换为仅房主可控" : "已恢复全员可控");
+          } catch (err) {
+            showToast("error", (err && err.message) || "切换控权模式失败");
+          }
+          return;
+        }
         case "room-rescan":
           try {
             await syncCall("room.rescan", {});
@@ -2743,13 +3531,8 @@
           }
           return;
         case "rm-room-item":
-          animateRowRemove(target, async function () {
-            try {
-              await syncCall("room.remove", { id: id });
-            } catch (err) {
-              showToast("error", (err && err.message) || "移出失败");
-              renderAll();
-            }
+          animateRowRemove(target, function () {
+            removePlaylistItemWithUndo("room", id);
           });
           return;
 
@@ -2803,53 +3586,241 @@
       if (showMiniVideo()) handleAction("go-player");
     });
 
-    // 应用内片单条目拖拽至分裂落点区（外置文件拖放由 client.js 通过 setDropState / resolveDropMode 驱动）
-    function onRowDragStart(e) {
-      const row = e.target.closest && e.target.closest(".yqk-row[data-row-id]");
-      if (!row || !root.contains(row) || st.locked || st.drawer) return;
-      const scope = row.dataset.dragScope === "room" ? "room" : "personal";
-      internalDrag = { id: row.dataset.rowId, scope: scope };
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "copyMove";
-        e.dataTransfer.setData("application/x-yiqikan-item", row.dataset.rowId);
+    // 应用内与跨窗口片单/回收站条目拖拽（遵循 TEST14_HOST_API.md 的 application/x-yiqikan-item 协议）
+    function hasCrossWindowItem(e) {
+      const types = e && e.dataTransfer && e.dataTransfer.types;
+      if (!types) return false;
+      for (let i = 0; i < types.length; i += 1) {
+        if (types[i] === "application/x-yiqikan-item") return true;
       }
-      setDropState({ active: true, side: "", scope: scope });
+      return false;
     }
-    function onRowDragEnd() {
-      if (!internalDrag) return;
-      internalDrag = null;
-      setDropState({ active: false });
-    }
-    function onDropZoneDragOver(e) {
-      if (!internalDrag) return;
-      e.preventDefault();
-      const side = resolveDropMode(e.clientX, e.clientY);
-      if (side !== dropState.side) {
-        dropState.side = side;
-        renderDropZone();
-      }
-    }
-    async function onDropZoneDrop(e) {
-      if (!internalDrag) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const dragged = internalDrag;
-      const mode = resolveDropMode(e.clientX, e.clientY);
-      internalDrag = null;
-      setDropState({ active: false });
 
-      if (dragged.scope === "room") {
-        if (mode === "play") await handleAction("pick-room", { dataset: { id: dragged.id } });
+    function readCrossWindowItem(e) {
+      if (!e || !e.dataTransfer) return null;
+      try {
+        const raw = e.dataTransfer.getData("application/x-yiqikan-item");
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || parsed.id == null) return null;
+        const sc = parsed.scope === "room" ? "room" : parsed.scope === "history" ? "history" : "personal";
+        return { kind: "playlist", id: String(parsed.id), scope: sc, crossWindow: true };
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function onRowDragStart(e) {
+      if (st.locked) return;
+      const trashRow = e.target.closest && e.target.closest(".yqk-trash-row[data-trash-id]");
+      if (trashRow && root.contains(trashRow)) {
+        const scope = trashRow.dataset.trashScope === "room" ? "room" : "personal";
+        internalDrag = { kind: "trash", id: trashRow.dataset.trashId, scope: scope };
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("application/x-yiqikan-trash", JSON.stringify({ scope: scope === "room" ? "room" : "queue", id: trashRow.dataset.trashId }));
+        }
         return;
       }
-      if (mode === "room" && st.room.active && !st.room.connecting) {
+      if (st.drawer) return;
+      const row = e.target.closest && e.target.closest(".yqk-row[data-row-id]");
+      if (!row || !root.contains(row)) return;
+      const rawScope = row.dataset.dragScope;
+      const scope = rawScope === "room" ? "room" : rawScope === "history" ? "history" : "personal";
+      const wireScope = scope === "room" ? "room" : scope === "history" ? "history" : "queue";
+      internalDrag = { kind: "playlist", id: row.dataset.rowId, scope: scope };
+      row.classList.add("is-dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("application/x-yiqikan-item", JSON.stringify({ scope: wireScope, id: row.dataset.rowId }));
+      }
+      setDropState({ active: true, side: "", scope: scope === "room" ? "room" : "personal" });
+    }
+
+    function onRowDragEnd() {
+      root.querySelectorAll(".is-dragging").forEach(function (el) { el.classList.remove("is-dragging"); });
+      clearDropIndicators();
+      elTrashDrop.classList.remove("is-over");
+      if (!internalDrag) return;
+      internalDrag = null;
+      setDropState({ active: false });
+    }
+
+    function isOverTrashBar(x, y) {
+      if (elTrashDrop.hidden) return false;
+      const r = elTrashDrop.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    }
+
+    function isOverDropZone(x, y) {
+      if (elDropZone.hidden) return false;
+      const r = elDropZone.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    }
+
+    function onRootDragOver(e) {
+      const crossItem = !internalDrag && hasCrossWindowItem(e);
+      if (!internalDrag && !crossItem) return;
+      e.preventDefault();
+      const x = e.clientX;
+      const y = e.clientY;
+      // 1. 底部隐身回收站投放条（仅同窗口片单条目）
+      if (internalDrag && internalDrag.kind === "playlist" && internalDrag.scope !== "history" && isOverTrashBar(x, y)) {
+        clearDropIndicators();
+        elTrashDrop.classList.add("is-over");
+        if (dropState.side !== "") {
+          dropState.side = "";
+          renderDropZone();
+        }
+        return;
+      }
+      elTrashDrop.classList.remove("is-over");
+
+      // 2. 优先命中浮起的分裂投放浮岛，避免穿透到底下被遮住的列表
+      if ((crossItem || (internalDrag && internalDrag.kind === "playlist")) && isOverDropZone(x, y)) {
+        clearDropIndicators();
+        const side = resolveDropMode(x, y);
+        if (side !== dropState.side) {
+          dropState.side = side;
+          renderDropZone();
+        }
+        return;
+      }
+
+      // 3. 片单插入线与跨标签悬停切换
+      const listHit = findListInsertion(x, y);
+      if (listHit) {
+        paintListInsertion(listHit);
+        if (dropState.side !== "") {
+          dropState.side = "";
+          renderDropZone();
+        }
+        return;
+      }
+      clearDropIndicators();
+
+      // 4. 兜底播放区
+      if (crossItem || (internalDrag && internalDrag.kind === "playlist")) {
+        const side = resolveDropMode(x, y);
+        if (side !== dropState.side) {
+          dropState.side = side;
+          renderDropZone();
+        }
+      }
+    }
+
+    async function onRootDrop(e) {
+      const dragged = internalDrag || readCrossWindowItem(e);
+      if (!dragged) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const x = e.clientX;
+      const y = e.clientY;
+      const overTrash = !dragged.crossWindow && dragged.kind === "playlist" && dragged.scope !== "history" && isOverTrashBar(x, y);
+      const overZone = !overTrash && dragged.kind === "playlist" && isOverDropZone(x, y);
+      const listHit = (!overTrash && !overZone) ? findListInsertion(x, y) : null;
+      const mode = (!overTrash && !listHit) ? resolveDropMode(x, y) : "";
+
+      internalDrag = null;
+      root.querySelectorAll(".is-dragging").forEach(function (el) { el.classList.remove("is-dragging"); });
+      clearDropIndicators();
+      elTrashDrop.classList.remove("is-over");
+      setDropState({ active: false });
+
+      // 1. 拖入底部回收站
+      if (overTrash) {
+        await removePlaylistItemWithUndo(dragged.scope, dragged.id);
+        return;
+      }
+
+      // 2. 从回收站拖回片单直接恢复
+      if (dragged.kind === "trash") {
+        if (listHit) {
+          await restoreTrashItem(dragged.scope, dragged.id, false);
+        }
+        return;
+      }
+
+      // 2.5 历史记录拖入播放区直接续播
+      if (dragged.scope === "history") {
+        if (mode === "play" || !listHit) {
+          await requestHistoryResume(dragged.id);
+        }
+        return;
+      }
+
+      // 3. 落到片单缝隙或片单标签
+      if (listHit) {
+        if (dragged.scope === listHit.scope) {
+          // 同列表精确排序
+          const list = dragged.scope === "room" ? st.room.playlist : st.queue.items;
+          const fromIdx = list.findIndex(function (it) { return String(it.id) === String(dragged.id); });
+          if (fromIdx < 0) return;
+          const rawIdx = Number.isInteger(listHit.index) ? listHit.index : list.length;
+          const to = fromIdx < rawIdx ? Math.max(0, rawIdx - 1) : Math.min(list.length - 1, rawIdx);
+          if (to === fromIdx) return;
+          try {
+            if (dragged.scope === "room") {
+              await syncCall("room.move", { id: dragged.id, to: to });
+            } else {
+              await client.request("queue.move", { id: dragged.id, to: to });
+            }
+          } catch (err) {
+            showToast("error", (err && err.message) || "调整顺序失败");
+          }
+          return;
+        }
+        // 个人 → 房间：直接分享到目标位置
+        if (dragged.scope === "personal" && listHit.scope === "room" && canDropToRoom()) {
+          try {
+            const args = { id: dragged.id, item_id: dragged.id, play_now: false };
+            if (Number.isInteger(listHit.index)) args.to = listHit.index;
+            await syncCall("room.share", args);
+            st.listScope = "room";
+            renderAll();
+            showToast("ok", "已分享到房间片单");
+          } catch (err) {
+            showToast("error", (err && err.message) || "分享到房间片单失败");
+          }
+          return;
+        }
+        // 房间 → 个人：直接收藏到我的片单
+        if (dragged.scope === "room" && listHit.scope === "personal") {
+          try {
+            const args = { id: dragged.id };
+            if (Number.isInteger(listHit.index)) args.to = listHit.index;
+            await syncCall("room.collect", args);
+            showToast("ok", "已收藏到我的片单");
+          } catch (err) {
+            showToast("error", (err && err.message) || "收藏到我的片单失败");
+          }
+          return;
+        }
+        return;
+      }
+
+      // 4. 落到播放区 / 分裂落点区
+      if (dragged.scope === "room") {
+        if (mode === "play") {
+          await handleAction("pick-room", { dataset: { id: dragged.id } });
+        } else if (mode === "queue") {
+          try {
+            await syncCall("room.collect", { id: dragged.id });
+            showToast("ok", "已收藏到我的片单");
+          } catch (err) {
+            showToast("error", (err && err.message) || "收藏到我的片单失败");
+          }
+        }
+        return;
+      }
+      if (mode === "room" && canDropToRoom()) {
         try {
-          await syncCall("room.share", { item_id: dragged.id, play_now: false });
+          await syncCall("room.share", { id: dragged.id, item_id: dragged.id, play_now: false });
           st.listScope = "room";
           renderAll();
-          showToast("ok", "已加入房间片单");
+          showToast("ok", "已分享到房间片单");
         } catch (err) {
-          showToast("error", err.message || "加入房间片单失败");
+          showToast("error", (err && err.message) || "分享到房间片单失败");
         }
         return;
       }
@@ -2860,8 +3831,8 @@
 
     root.addEventListener("dragstart", onRowDragStart);
     root.addEventListener("dragend", onRowDragEnd);
-    elDropZone.addEventListener("dragover", onDropZoneDragOver);
-    elDropZone.addEventListener("drop", onDropZoneDrop);
+    root.addEventListener("dragover", onRootDragOver);
+    root.addEventListener("drop", onRootDrop);
 
     function onRootClick(e) {
       const target = e.target.closest("[data-act]");
@@ -2925,13 +3896,14 @@
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);
         clearTimeout(snapTimer);
+        clearTimeout(tabHoverTimer);
         elShell.removeEventListener("yqk-layout", placeNotices);
         root.removeEventListener("click", onRootClick);
         elHeader.removeEventListener("mousedown", movePanel);
         root.removeEventListener("dragstart", onRowDragStart);
         root.removeEventListener("dragend", onRowDragEnd);
-        elDropZone.removeEventListener("dragover", onDropZoneDragOver);
-        elDropZone.removeEventListener("drop", onDropZoneDrop);
+        root.removeEventListener("dragover", onRootDragOver);
+        root.removeEventListener("drop", onRootDrop);
         document.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("pointerup", endSeekDrag);
         window.removeEventListener("mouseup", endSeekDrag);
@@ -2944,6 +3916,7 @@
       setTheme: setTheme,
       setDropState: setDropState,
       resolveDropMode: resolveDropMode,
+      resolveDropTarget: resolveDropTarget,
       openBrowse: function () { handleAction("go-home"); },
       openPlayer: function () { handleAction("go-player"); },
       openJoinWithInvite: function (inviteText) { openDrawer({ type: "join", invite: inviteText || "" }); },
