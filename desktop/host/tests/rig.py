@@ -48,6 +48,8 @@ for f in ("GetWindowRect", "GetClientRect"):
 u.ClientToScreen.argtypes = [w.HWND, ctypes.POINTER(w.POINT)]
 u.PrintWindow.argtypes = [w.HWND, w.HDC, w.UINT]
 u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+u.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+u.SendMessageW.restype = ctypes.c_ssize_t
 u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
 u.SetWindowPos.argtypes = [w.HWND, w.HWND] + [ctypes.c_int] * 4 + [w.UINT]
 u.SetForegroundWindow.argtypes = [w.HWND]
@@ -214,6 +216,13 @@ def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def user_resize(h, width, height):
+    """和用户拖边框一样：系统先发 WM_ENTERSIZEMOVE，拖完发 WM_EXITSIZEMOVE。"""
+    u.SendMessageW(h, 0x0231, 0, 0)
+    u.SetWindowPos(h, None, 0, 0, width, height, 0x16)
+    u.SendMessageW(h, 0x0232, 0, 0)
 
 
 class App:

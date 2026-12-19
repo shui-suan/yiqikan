@@ -18,6 +18,52 @@ def videos(count):
 
 
 class Limits(unittest.TestCase):
+    def test_desktop_view_omits_signed_targets_without_affecting_older_clients(self):
+        server = control.ControlServer(Mock())
+        page = {"items": [dict(kind="url", id=1, title="课程", uri="https://a.example/a?private=key",
+                               client_item_id="private-token", start_pos=28, played=True),
+                          dict(kind="url", id=2, uri="https://b.example/b?private=key"),
+                          dict(kind="file", id=3, name="#123", deleted_at=55)],
+                "rev": 13, "total": 3, "offset": 0, "has_more": False}
+        snap = {"queue": page, "playback": {"paused": False}}
+        sessions = []
+        for display in (True, False):
+            writer = Mock()
+            writer.transport.get_write_buffer_size.return_value = 0
+            session = control.Session(writer)
+            payload = {"token": server.token}
+            if display:
+                payload["queue_view"] = "display"
+            hello = dict(kind="req", type="hello", v=control.PROTOCOL, id=1, payload=payload)
+            self.assertTrue(server._accept(session, control.frame(hello)))
+            session.topics = {"queue", "plugins"}
+            session.result(1, "hello", {"snapshot": snap})
+            session.result(2, "queue.list", page)
+            session.result(3, "queue.trash.list", page)
+            session.result(4, "queue.trash.restore", page)
+            server.sessions.append(session)
+            sessions.append(session)
+        server.broadcast("queue.updated", page)
+        server.broadcast("state.snapshot", snap)
+        for session in sessions:
+            self.assertEqual(session.writer.write.call_count, 6)
+            for call in session.writer.write.call_args_list:
+                frame = json.loads(call.args[0])
+                data = frame.get("payload") or frame["data"]
+                if "snapshot" in data:
+                    data = data["snapshot"]
+                rows = data.get("queue", data)["items"]
+                if session is sessions[0]:
+                    self.assertNotIn("private", json.dumps(data))
+                    self.assertNotIn("uri", rows[0])
+                    self.assertEqual((rows[0]["host"], rows[0]["title"]), ("a.example", "课程"))
+                    self.assertEqual((rows[0]["start_pos"], rows[0]["played"]), (28, True))
+                    self.assertEqual(rows[1]["title"], "b.example")
+                    self.assertEqual(rows[2], page["items"][2])
+                else:
+                    self.assertEqual(rows, page["items"])
+        self.assertIn("private", page["items"][0]["uri"])
+
     def test_snapshot_compacts_paginated_fields_only_when_needed(self):
         writer = Mock()
         writer.transport.get_write_buffer_size.return_value = 0

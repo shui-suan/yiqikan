@@ -15,7 +15,7 @@ import secrets
 import time
 
 from . import runtime
-from .common import MAX_LINE, BridgeError, clean_text, now
+from .common import MAX_LINE, BridgeError, clean_text, now, web_label
 
 log = logging.getLogger("yiqikan.control")
 
@@ -61,6 +61,28 @@ def _fit_snapshot(obj, data):
     return data
 
 
+_DISPLAY_FIELDS = frozenset(("id", "kind", "title", "name", "size", "start_pos", "target_driver",
+                             "added_at", "deleted_at", "dur", "played"))
+
+
+def _display_page(page):
+    """The desktop opens and shares by ID. Keep raw targets and caller tokens
+    inside the bridge, without changing other local subscribers' messages."""
+    result = []
+    for item in page["items"]:
+        row = {k: v for k, v in item.items() if k in _DISPLAY_FIELDS}
+        if row.get("kind") == "url":
+            uri = item.get("uri") or ""
+            row["host"] = web_label(uri)[:253]
+            row["title"] = web_label(uri, row.get("title"))[:200]
+        result.append(row)
+    return dict(page, items=result)
+
+
+def _display_snapshot(snap):
+    return dict(snap, queue=_display_page(snap["queue"])) if "queue" in snap else snap
+
+
 def answer(rid, data=None, error=None):
     return {"v": PROTOCOL, "kind": "res", "id": rid, "ok": error is None,
             "data": data if error is None else None,
@@ -89,6 +111,7 @@ class Session:
     def __init__(self, writer):
         self.writer = writer
         self.known = False
+        self.display_queue = False
         self.topics = set()
         self.seq = 0
 
@@ -110,7 +133,20 @@ class Session:
         except (ConnectionError, OSError, RuntimeError):
             pass
 
+    def result(self, rid, kind, data):
+        if self.display_queue:
+            if kind == "hello" and "snapshot" in data:
+                data = dict(data, snapshot=_display_snapshot(data["snapshot"]))
+            elif kind == "queue.list" or kind.startswith("queue.trash."):
+                data = _display_page(data)
+        self.send(answer(rid, data))
+
     def event(self, kind, payload):
+        if self.display_queue:
+            if kind == "queue.updated":
+                payload = _display_page(payload)
+            elif kind == "state.snapshot":
+                payload = _display_snapshot(payload)
         self.seq += 1
         self.send({"v": PROTOCOL, "kind": "evt", "seq": self.seq, "type": kind, "payload": payload})
 
@@ -205,6 +241,7 @@ class ControlServer:
                     s.send(answer(rid, error=BridgeError("UNAUTHORIZED", "没有通过验证")))
                     return False
                 s.known = True
+                s.display_queue = payload.get("queue_view") == "display"
             if msg.get("kind") != "req":
                 return True                      # nothing we know: ignored
             check(msg)
@@ -237,10 +274,13 @@ class ControlServer:
             s.send(answer(rid, error=BridgeError("INTERNAL_ERROR", "出错了（详情见 yiqikan.log）")))
             return
         if not asyncio.isfuture(res):
-            s.send(answer(rid, res if isinstance(res, dict) else {}))
+            s.result(rid, msg["type"], res if isinstance(res, dict) else {})
             return
 
         def done(fut):
             r = fut.result()
-            s.send(answer(rid, error=r) if isinstance(r, BridgeError) else answer(rid, r))
+            if isinstance(r, BridgeError):
+                s.send(answer(rid, error=r))
+            else:
+                s.result(rid, msg["type"], r)
         res.add_done_callback(done)

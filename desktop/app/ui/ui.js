@@ -81,7 +81,7 @@
     if (!item) return "未命名影片";
     const title = item.title || item.label || item.name;
     if (title && !/^https?:\/\//i.test(title)) return title;
-    return extractHost(item.uri || title) || "未命名影片";
+    return item.host || extractHost(item.uri || title) || "未命名影片";
   }
 
   function trashLabel(item) {
@@ -1616,7 +1616,7 @@
         st.loadingLabel = "";
         st.view = previousView;
         if (err && err.code === "UNTRUSTED_DOMAIN") {
-          const host = err.host || (item && extractHost(item.uri)) || "未知网站";
+          const host = err.host || item?.host || (item && extractHost(item.uri)) || "未知网站";
           openDrawer({
             type: "trust",
             kind: "select",

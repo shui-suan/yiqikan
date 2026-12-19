@@ -365,3 +365,7 @@ class BridgePlugin:
 个人片单的 `queue.list` 和房间插件的 `room.playlist`、`room.trash_list` 都返回 `items`、`total`、`offset`、`has_more` 和 `rev`。个人回收站 `queue.trash.list` 传入 `paged: true` 可取相同字段，省略则保持旧版的 `items`、`total`。写入回收站的操作也支持该选项。页长受条数和字节数约束，下一次请求的 `offset` 等于已收到的实际条目数。不要将第一页长度作为总数或直接累加 50。
 
 只合并同一份订阅中版本号、总数相同且起始下标连续的页面。若版本不同，从零重读。收到新的首页、退房或重新连接后，丢弃之前尚未返回的后续页。房间版本号只在本机同步插件生命周期内用于比较，同一房间的两位观众不能据此比较谁的数据更新。
+
+## Test15 的桌面片单视图
+
+本地连接的首次 `hello` 可在 `payload` 中传入 `"queue_view": "display"`。选择对整条连接有效，后续的 `hello.snapshot.queue`、`queue.list`、`queue.trash.*`、`queue.updated` 和 `state.snapshot.queue` 只发送展示字段。网页条目给出 `host` 和 `title`，省略 `uri` 和 `client_item_id`。桌面端点播、恢复、主动分享均通过条目 ID 请求，原始网址和查询参数留存于本机数据。未指定时保留浏览器扩展需要的既有本地协议。该视图用于减少本机页面能看到的信息，不改变房间内主动分享完整网址的规则。

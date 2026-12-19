@@ -17,7 +17,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rig import (CHECK_VIDEO, HOST, App, class_of, click, client, glide, idle_seconds, json, key, mouse, pid_of,  # noqa: E402
-                 press, region, release, u, w, wheel, windows)
+                 press, region, release, u, user_resize, w, wheel, windows)
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 passed, failed = 0, []
@@ -257,8 +257,6 @@ async def transition(tmp):
         await app.close()
 
 
-u.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
-u.SendMessageW.restype = ctypes.c_ssize_t
 u.GetDpiForWindow.argtypes = [w.HWND]
 
 
@@ -266,13 +264,6 @@ def size_of(h):
     r = w.RECT()
     u.GetWindowRect(h, ctypes.byref(r))
     return r.right - r.left, r.bottom - r.top
-
-
-def user_resize(h, width, height):
-    """和用户拖边框一样：系统先发 WM_ENTERSIZEMOVE，拖完发 WM_EXITSIZEMOVE。"""
-    u.SendMessageW(h, 0x0231, 0, 0)
-    u.SetWindowPos(h, None, 0, 0, width, height, 0x16)
-    u.SendMessageW(h, 0x0232, 0, 0)
 
 
 def near(a, b):
@@ -902,4 +893,5 @@ async def main():
     sys.exit(1 if failed else 0)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

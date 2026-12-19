@@ -301,7 +301,12 @@ namespace Yiqikan
         {
             var p = link;
             if (p == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
-            if (type == "hello") payload = new Dictionary<string, object>(payload) { { "token", token } };
+            if (type == "hello")
+            {
+                payload = new Dictionary<string, object>(payload);
+                payload["token"] = token;
+                payload["queue_view"] = "display";
+            }
             string id = "d" + (++seq);
             var msg = Json.Obj("v", 1, "kind", "req", "id", id, "type", type, "origin", "entry:desktop", "payload", payload);
             if (Encoding.UTF8.GetByteCount(Json.Text(msg)) > MaxFrame - 2) throw new AppError("MESSAGE_TOO_LARGE", "内容太长了");
