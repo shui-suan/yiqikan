@@ -86,14 +86,15 @@ class Catalog:
         self.cache = self.root / "index.json"
         self.snapshot = None
 
-    def load(self):
+    def _snapshot(self):
         # Compare the complete bounded input, including the absence of a file.
         # A replacement can preserve both timestamps and length.
         inputs = _read(self.bundled), _read(self.cache)
         previous = self.snapshot
         if previous is not None and previous[0] == inputs:
-            return previous[1], list(previous[2])
+            return previous
         warnings = []
+        cached = {}
         try:
             base = s.parse_index(inputs[0])
         except BridgeError:
@@ -101,18 +102,30 @@ class Catalog:
             warnings.append("内置索引不可用，可导入离线包")
         if inputs[1] is not None:
             try:
-                base = merge(base, s.parse_index(inputs[1]))
+                extra = s.parse_index(inputs[1])
+                base = merge(base, extra)
+                cached = extra
             except BridgeError:
                 warnings.append("已忽略无法校验的缓存索引")
-        self.snapshot = inputs, base, tuple(warnings)
-        return base, warnings
+        result = inputs, base, tuple(warnings), cached
+        self.snapshot = result
+        return result
+
+    def load(self):
+        _, base, warnings, _ = self._snapshot()
+        return base, list(warnings)
 
     def refresh(self):
         raw = download()
         fresh = s.parse_index(raw)
         with file_lock(str(self.root / "catalog.lock"), timeout=.4):
-            prior, _ = self.load()
-            merge(prior, fresh)
+            _, prior, _, cached = self._snapshot()
+            merged = merge(prior, fresh)
+            # A valid but outdated response (e.g. a stale CDN edge) can still
+            # omit versions. Only compare against a verified previous feed,
+            # since the app's built-in bundle may run ahead of GitHub.
+            if any(not versions.keys() <= fresh.get(pid, {}).keys() for pid, versions in cached.items()):
+                s.invalid("在线索引缺少已发布的版本，已保留上次完整索引")
             # Failed or truncated downloads never replace the last good index.
             fd, name = tempfile.mkstemp(dir=self.root, prefix="catalog-", suffix=".tmp")
             try:
@@ -126,4 +139,4 @@ class Catalog:
                     os.unlink(name)
                 except FileNotFoundError:
                     pass
-        return {"count": len(fresh)}
+        return {"count": len(merged)}

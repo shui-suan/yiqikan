@@ -284,6 +284,34 @@ class StoreTests(unittest.TestCase):
                 self.cmd("refresh")
             self.assertEqual(self.market.catalog.cache.read_bytes(), good)
 
+    def test_partial_or_older_feed_does_not_remove_last_good_versions(self):
+        one = custom()
+        two = custom(version="1.1.0")
+        other = custom(pid="movie.pause")
+        good = s.build_index([one, two, other])
+        with patch("yqk.market.catalog.download", return_value=good):
+            self.cmd("refresh")
+        for subset in ([one, other], [two, other], [one, two]):
+            # Valid JSON and digests, but missing a previously published record.
+            with patch("yqk.market.catalog.download", return_value=s.build_index(subset)):
+                with self.assertRaises(BridgeError):
+                    self.cmd("refresh")
+            self.assertEqual(self.market.catalog.cache.read_bytes(), good)
+            self.assertEqual(self.cmd("detail", id=one["id"])["manifest"]["version"], "1.1.0")
+        with patch("yqk.market.catalog.download", return_value=s.build_index([one, two, other, custom(version="1.2.0")])):
+            self.cmd("refresh")
+        self.assertEqual(self.cmd("detail", id=one["id"])["manifest"]["version"], "1.2.0")
+
+    def test_repair_bad_cache_from_full_feed(self):
+        good = s.build_index([custom()])
+        cache = self.market.catalog.cache
+        cache.parent.mkdir()
+        cache.write_bytes(b"broken")
+        with patch("yqk.market.catalog.download", return_value=good):
+            self.cmd("refresh")
+        self.assertEqual(cache.read_bytes(), good)
+        self.assertFalse(self.cmd("list")["warnings"])
+
     def test_index_replacement_same_mtime_size_and_invalid_digest(self):
         cache = self.market.catalog.cache
         cache.parent.mkdir()
