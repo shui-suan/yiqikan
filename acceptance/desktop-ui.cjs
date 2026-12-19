@@ -1114,6 +1114,20 @@ check("个人片单搜索保留焦点，窄窗可恢复，外部更新不会覆�
   assert.equal(await query.inputValue(), "");
 });
 
+check("另一窗口打断打开请求时不弹出过期链接的重试按钮", async (p, act, preset) => {
+  await preset("empty");
+  await p.evaluate(async () => {
+    const {mock, app} = YqkPreview, request = mock.request;
+    mock.request = async (name, data) => {
+      if (name !== "open") return request(name, data);
+      throw {code: "LOAD_FAILED", message: "已换片", interrupted: true};
+    };
+    await app.dropUrl("https://video.invalid/stale", "play");
+  });
+  assert.equal(await p.locator("[data-act=retry-open]").count(), 0);
+  assert.equal(await p.locator("#yqk-toast").textContent().then(v => v.includes("已换片")), false);
+});
+
 check("链接重试只消费一次，陌生域名重新确认，切换影片会取消旧操作", async (p, act, preset) => {
   await preset("empty");
   await p.evaluate(async () => {

@@ -402,8 +402,8 @@ class RoomApi:
         if self._desktop and "entry" in args and "room_session" not in args:
             raise BridgeError("STALE_ROOM", "请重新确认分享的房间")
         play = bool(args.get("play_now", args.get("play", True)))
-        return {"label": await self._share(ids[0] if ids else None, play, entry=args.get("entry"),
-                                           queue_only=not play and "play_now" in args, to=as_int(args.get("to")))}
+        return await self._share(ids[0] if ids else None, play, entry=args.get("entry"),
+                                 queue_only=not play and "play_now" in args, to=as_int(args.get("to")))
 
     _do_share_item = _do_share
 
@@ -434,13 +434,7 @@ class RoomApi:
             if title:
                 item["title"] = title
         play = bool(args.get("play"))
-        if play:
-            self._require_control()
-        self._tell({"t": "pl_add", "items": [item], "select": play, "queue_only": not play,
-                    "to": as_int(args.get("to"))})
-        if play:
-            self._follow_selection = item_key(item)
-        return {"label": item_label(item)}
+        return self._publish_item(item, play, queue_only=not play, to=as_int(args.get("to")))
 
     def _playlist_page(self, offset=0, limit=PAGE_ITEMS):
         offset = min(max(0, as_int(offset) or 0), len(self.items))
@@ -465,6 +459,7 @@ class RoomApi:
 
     async def _do_select(self, args):
         it = self._need_item(args)
+        self._play_link = None
         if it["id"] == self.current:
             await self._do_back(args)   # it is on already: that is where he wants to go
         else:

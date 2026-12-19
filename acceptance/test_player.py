@@ -8,7 +8,9 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 import wave
 
 from queue_adapter import SRC
@@ -532,6 +534,33 @@ else:
         result = await self.response()
         self.assertEqual(result["id"], rid)
         self.assertEqual(result["data"]["status"], "loaded")
+
+    async def test_delayed_short_link_cancellation(self):
+        await self.command("open", input=self.a)
+        called, gate = threading.Event(), threading.Event()
+
+        def resolve(url):
+            called.set()
+            gate.wait(3)
+            return "https://example.invalid/video"
+
+        with patch("yqk.bridge.expand_short_url", resolve):
+            try:
+                first = self.send("open", input="https://b23.tv/offline")
+                await until(called.is_set)
+                await self.command("control.pause")
+                self.assertTrue(await self.bridge.mpv.get("pause"))
+                second = self.send("open", input=self.b)
+                answers = {r["id"]: r for r in [await self.response(), await self.response()]}
+                self.assertTrue(answers[first]["error"]["interrupted"])
+                self.assertEqual(answers[second]["data"]["status"], "loaded")
+                self.assertFalse(gate.is_set())
+            finally:
+                gate.set()
+        await until(lambda: not self.bridge._short_reads)
+        await self.command("queue.list")
+        self.assertIsNone(self.bridge.pending_trust)
+        self.assertEqual(await self.bridge.mpv.get("path"), self.b)
 
     async def test_url_title_and_removal_while_waiting(self):
         await self.command("open", input=self.b)

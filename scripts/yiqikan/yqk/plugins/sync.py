@@ -21,7 +21,7 @@ import socket
 from ..common import (DEFAULT_PORT, BridgeError, as_pos, fmt_time, item_key, item_label, now,
                       report_label, room_title)
 from ..config import parse_hostport
-from ..media import (FileFinder, expand_short_url, host_of, is_short_link, is_url, normalize_url, privacy_name,
+from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
 from ..mpvipc import MpvError
 from ..netclient import NetClient
@@ -107,6 +107,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.joined = False
         self.entered = False            # got into this room at least once
         self._room_session = None       # local boundary for open share dialogs in either window
+        self._play_link = None
         self.private = False            # watching something of his own
         self._was_connected = False
         self.last_error = ""
@@ -614,15 +615,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         # only this one: whatever else waits in mpv's own playlist stays private
         item = await self._make_item(path, with_duration=True)
         if item is not None:
-            self.net.send({"t": "pl_add", "items": [item], "select": True})
+            self._publish_item(item, True, entry=self.bridge.entry)
 
     async def _make_item(self, text, with_duration=False):
         text = text.strip().strip('"')
         if not text:
             return None
         if is_url(text):
-            if is_short_link(text):
-                text = await asyncio.get_running_loop().run_in_executor(None, expand_short_url, text)
             return {"kind": "url", "uri": normalize_url(text)}
         name = os.path.basename(text.rstrip("\\/"))
         if not name:
@@ -658,13 +657,51 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             item = await self._make_item(self.m["path"], with_duration=True)
         else:
             raise BridgeError("BAD_REQUEST", "现在没有在放视频")
+        return self._publish_item(item, play, queue_only, to, item_id=item_id, entry=entry,
+                                  message="已分享到房间：%s")
+
+    def _publish_item(self, item, play, queue_only=False, to=None, *, item_id=None, entry=None, message=None):
+        """The private lookup never owns the bridge queue or survives a room change."""
+        self._need_room()
         if play:
             self._require_control()
-        self._tell({"t": "pl_add", "items": [item], "select": play, "queue_only": queue_only, "to": to})
+            self._play_link = None
+
+        def publish(value):
+            self._tell({"t": "pl_add", "items": [value], "select": play, "queue_only": queue_only, "to": to})
+            if play:
+                self._follow_selection = item_key(value)
+            label = item_label(value)
+            if message:
+                self.sys(message % label)
+            return {"label": label}
+
+        if item["kind"] != "url" or not is_short_link(item["uri"]):
+            return publish(item)
+
+        session, current = self._room_session, self.current
+        token = object()
         if play:
-            self._follow_selection = item_key(item)
-        self.sys("已分享到房间：%s" % item_label(item))
-        return item_label(item)
+            self._play_link = token
+
+        async def resolved(full):
+            if self.bridge.plugins.get("sync") is not self:
+                raise BridgeError("STALE_ROOM", "同步插件已停用，本次分享已取消")
+            self._check_session({"room_session": session})
+            if play:
+                self._require_control()
+                if self._play_link is not token or current != self.current:
+                    raise BridgeError("STALE_MEDIA", "已选择其他影片，这次播放已取消")
+                self._play_link = None
+            if item_id is not None:
+                row = self.bridge.store.get(item_id)
+                if not row or row.get("uri") != item["uri"]:
+                    raise BridgeError("STALE_MEDIA", "个人片单已更改，这次分享已取消")
+            if entry is not None:
+                self.bridge.share_source(entry)
+            return publish(dict(item, uri=full))
+
+        return self.bridge.defer_link(item["uri"], resolved, report=not self._desktop)
 
     async def _back(self):
         if not self._in_room() or self.current is None:
@@ -1256,8 +1293,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self.sys("看不懂这个地址：%s" % arg, "error")
                 return True
             select = cmd in ("addplay", "qas")
-            if self._send({"t": "pl_add", "items": [it], "select": select}):
-                self.sys("已加入共享播放列表：%s" % item_label(it))
+            self._publish_item(it, select, message="已加入共享播放列表：%s")
         elif cmd in ("sel", "qs", "select"):
             it = self._item_by_number(arg)
             if it:

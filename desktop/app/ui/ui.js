@@ -963,6 +963,9 @@
     }
 
     function offerRetry(err, fallback, retry) {
+      // Another window or the room selected a different file. Never resurrect
+      // an obsolete address by offering to retry a superseded request.
+      if (err?.interrupted) return;
       const message = err?.message || fallback;
       if (!st.connected || !["LOAD_FAILED", "LOAD_TIMEOUT", "FILE_NOT_FOUND"].includes(err?.code)) {
         showToast("error", message);
@@ -1644,7 +1647,7 @@
         if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
-          st.currentId = id;
+          st.currentId = data.item_id === undefined ? id : data.item_id;
           st.playback.loaded = true;
           if (st.room.active) {
             st.room.following = false;

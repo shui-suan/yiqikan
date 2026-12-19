@@ -258,8 +258,7 @@ class PanelPlugin(BridgePlugin):
                 self._toast("看不懂这个地址")
                 return
             play = bool(cmd.get("play"))
-            R.net.send({"t": "pl_add", "items": [it], "select": play})
-            self.sys(("一起看：%s" if play else "已加入共享播放列表：%s") % item_label(it))
+            R._publish_item(it, play, message="一起看：%s" if play else "已加入共享播放列表：%s")
             return
         if c == "browse_hide":
             if self.web is not None:

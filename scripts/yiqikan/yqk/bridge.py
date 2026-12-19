@@ -40,6 +40,8 @@ OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
             "paused-for-cache", "speed", "media-title", "sub-visibility", "focused",
             "volume", "mute", "brightness", "height", "vid", "secondary-sub-visibility"]
 LOAD_TIMEOUT = 25.0            # the browser pauses its own video after our answer
+LINK_TIMEOUT = 8.0
+LINK_WORKERS = 4
 EXTERNAL = "entry:"            # origins of requests made by the user
 IN_MPV = "entry:mpv"           # ... typed or pressed inside mpv
 
@@ -101,6 +103,8 @@ class Bridge:
         self._comment_task = None
         self._comment_feed = None
         self._library_reads = set()
+        self._short_reads = set()
+        self._short_open = None
         self.end_pref = "next"
         self.follow_pref = "ready"
         self._redirects = {}
@@ -478,6 +482,8 @@ class Bridge:
                     await self._on_lua(payload)
             return
         if name == "start-file":
+            if not self.loading:
+                self._cancel_short("换成了别的视频")
             self._share_source = None
             self._needs_title = False
             self.m["media-title"] = None
@@ -550,7 +556,7 @@ class Bridge:
             if self.is_load(ld, path):
                 origin = ld["origin"]
             else:
-                self._settle(ld, BridgeError("LOAD_FAILED", "被另一个视频打断了"))
+                self._settle(ld, BridgeError("LOAD_FAILED", "被另一个视频打断了", interrupted=True))
                 ld = None
         self._last_origin = origin or IN_MPV
         # Prefer the URL the user requested over a resolved stream URL. A property
@@ -699,9 +705,10 @@ class Bridge:
 
     def cancel_open(self, why="被另一个视频打断了"):
         """Something else is being loaded now."""
+        self._cancel_short(why)
         ld, self.loading = self.loading, None
         if ld is not None:
-            self._settle(ld, BridgeError("LOAD_FAILED", why))
+            self._settle(ld, BridgeError("LOAD_FAILED", why, interrupted=True))
 
     async def _on_eof(self):
         self._history(ended=True)
@@ -709,7 +716,7 @@ class Bridge:
             return
         # watched to the end: the next time it starts at the beginning
         self.store.update(self.item_id, start_pos=0.0)
-        if self.end_pref == "next":
+        if self.end_pref == "next" and not self._short_open:
             await self._step(+1, auto=True)
 
     async def _on_tick(self):
@@ -761,18 +768,112 @@ class Bridge:
         listed = [] if is_short_link(uri) else self.cfg.list("trusted_domains", ",;")
         return is_trusted(uri, listed, self.session_trusted)
 
+    def defer_link(self, url, use, report=False):
+        """Resolve outside the serial command queue, then re-enter it to commit.
+
+        Blocking DNS can outlast our deadline. Count the actual worker until it
+        finishes, even if the client has moved on. Only the live consumer may
+        resume an open or change a room, just as for a non-short URL.
+        """
+        if len(self._short_reads) >= LINK_WORKERS:
+            raise BridgeError("BUSY", "正在解析多个短链接，请稍后重试")
+        loop = asyncio.get_running_loop()
+        reply = loop.create_future()
+        worker = loop.run_in_executor(None, expand_short_url, url)
+        self._short_reads.add(worker)
+
+        def finish(value):
+            if not reply.done():
+                reply.set_result(value)
+
+        async def resume(full):
+            if reply.done():
+                return
+            try:
+                if full is None:
+                    raise BridgeError("LOAD_TIMEOUT", "短链接解析超时，请重试或粘贴原视频链接")
+                answer = await use(normalize_url(full))
+            except BridgeError as exc:
+                finish(exc)
+                if report:
+                    self.complain(exc)
+                return
+            except Exception as exc:
+                log.warning("could not open resolved link: %s", type(exc).__name__)
+                error = BridgeError("LOAD_FAILED", "无法打开短链接，请尝试原视频链接")
+                finish(error)
+                if report:
+                    self.complain(error)
+                return
+            if asyncio.isfuture(answer):        # an mpv load settles on file-loaded/end-file
+                answer.add_done_callback(loaded)
+            else:
+                finish(answer)
+
+        def loaded(job):
+            if job.cancelled() or job.exception() is not None:
+                finish(BridgeError("LOAD_FAILED", "播放已取消", interrupted=True))
+            else:
+                finish(job.result())
+
+        def ready(job):
+            self._short_reads.discard(job)
+            if job.cancelled():
+                timer.cancel()
+                finish(BridgeError("LOAD_FAILED", "短链接解析已取消", interrupted=True))
+                return
+            target = job.result() if job.exception() is None else None
+            if not reply.done() and not timer.cancelled():
+                timer.cancel()
+                self.post(resume, target)
+
+        def expire():
+            timer.cancel()
+            if not reply.done():
+                self.post(resume, None)
+
+        timer = loop.call_later(LINK_TIMEOUT, expire)
+        worker.add_done_callback(ready)
+        return reply
+
+    def _cancel_short(self, why):
+        pending, self._short_open = self._short_open, None
+        if pending and not pending.done():
+            pending.set_result(BridgeError("LOAD_FAILED", why, interrupted=True))
+
     async def play(self, item, origin, confirmed=None, keep=True, selected=None):
         """Load an item for this user only. `confirmed` is the site the user has
         agreed to, see confirmed_host(). Returns a future that gives the
         result ({"status": "loaded", ...} or a BridgeError) once mpv knows it.
         Never await that future inside the queue."""
+        self._cancel_short("换成了别的视频")
+        if item["kind"] == "url" and is_short_link(item["uri"]):
+            self.pending_trust = None
+
+            async def resolved(full):
+                self._short_open = None
+                if selected is not None:
+                    current = self.store.get(item["id"])
+                    if not current or target_of(current) != selected:
+                        raise BridgeError("STALE_MEDIA", "片单条目已更改，这次播放已取消")
+                return await self._play_target(dict(item, uri=full), origin, confirmed, keep, selected)
+
+            request = self.defer_link(item["uri"], resolved, report=origin == IN_MPV)
+            self._short_open = request
+
+            def release(done):
+                if self._short_open is done:
+                    self._short_open = None
+
+            request.add_done_callback(release)
+            return request
+        return await self._play_target(item, origin, confirmed, keep, selected)
+
+    async def _play_target(self, item, origin, confirmed, keep, selected):
         if item["kind"] == "url":
-            if is_short_link(item["uri"]):
-                full = await asyncio.get_running_loop().run_in_executor(None, expand_short_url, item["uri"])
-                item = dict(item, uri=normalize_url(full))
             host = host_of(item["uri"])
             if confirmed != host and not self.trusted(item["uri"]):
-                self.pending_trust = (item, keep)
+                self.pending_trust = (item, keep, selected)
                 raise BridgeError("UNTRUSTED_DOMAIN", "看不出短链接 %s 会跳到哪个网站，需要你确认后再播放" % host
                                   if is_short_link(item["uri"]) else
                                   "网站 %s 不在信任列表里，需要你确认后再播放" % host, host=host)
@@ -1037,7 +1138,14 @@ class Bridge:
             if kind == "queue.remove":
                 res["trash_id"] = payload.get("id")
             if kind == "queue.add" and payload.get("select"):
-                await self.play_id(res["ids"][0], origin)
+                pending = await self.play_id(res["ids"][0], origin)
+                if self._short_open is pending:
+                    # A short link can still require consent. Forward that
+                    # error, preserving the legacy queue.add response on success.
+                    async def selected():
+                        result = await pending
+                        return result if isinstance(result, BridgeError) else res
+                    return asyncio.ensure_future(selected())
             return res
         if kind == "history.list":
             return self.history.page(payload.get("limit", HISTORY_PAGE))
@@ -1259,11 +1367,11 @@ class Bridge:
             if self.pending_trust is None:
                 self.sys("现在没有等待允许的网站")
                 return
-            item, keep = self.pending_trust
+            item, keep, selected = self.pending_trust
             host = host_of(item["uri"])
             self.session_trusted.add(host)
             self.sys("本次运行允许 %s" % host)
-            await self.play(item, IN_MPV, keep=keep)
+            await self.play(item, IN_MPV, keep=keep, selected=selected)
         elif cmd in ("plugin", "plugins"):
             await self._cmd_plugin(arg.split())
         elif cmd == "panel":
@@ -1283,7 +1391,8 @@ class Bridge:
             self._queue_changed()
             self.sys_about(item, "已加入待播列表（第 %d 个）：%%s" % res["total"])
         elif cmd in ("sel", "qs", "select"):
-            await self.play(self.by_number(arg), IN_MPV)
+            item = self.by_number(arg)
+            await self.play(item, IN_MPV, selected=target_of(item))
         elif cmd in ("del", "qd", "remove"):
             item = self.by_number(arg)
             self.store.remove(item["id"])

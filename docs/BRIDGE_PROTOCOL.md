@@ -381,3 +381,9 @@ class BridgePlugin:
 ## Test15 的播控目标
 
 `control.seek`、`control.toggle_pause`、`control.play`、`control.pause`、`control.rate` 和开始临时倍速的 `control.boost` 可附 `entry`（mpv 编号）、`room_session` 和 `room_item_id`（字符串）。不在房间时后两项为 null。两扇桌面窗口均带上当前目标，操作送达时目标已变化会返回 `STALE_MEDIA` 或 `STALE_ROOM`。旧客户端省略这些字段仍可使用。松开临时倍速无须匹配目标，以免卡在加速状态。
+
+## Test15 的短链接与播放确认
+
+- 仅在主动点播、分享或加入房间片单时查询 b23.tv 指向的地址。本机最多同时保留 4 个尚未结束的查询，8 秒后返回 `LOAD_TIMEOUT`。超过上限返回 `BUSY`。解析不阻塞聊天和其他命令，解析成功也要经过原有域名确认。
+- 解析返回后重新核对房间连接、原始条目以及切片权限。过期时返回 `STALE_ROOM`、`STALE_MEDIA` 或 `FORBIDDEN`。新播放操作打断旧操作时仍返回 `LOAD_FAILED`，附 `interrupted: true`，界面不应再提示重试旧网址。
+- 加载期间明确删除某条个人片单记录不会中断已开始的媒体加载。成功后 `item_id` 可为空，不复活记录，不以另一条同网址记录补位。

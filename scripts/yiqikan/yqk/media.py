@@ -136,7 +136,7 @@ def expand_short_url(url: str, timeout=6.0) -> str:
             pass
     except Exception as e:
         if stop.target is None:
-            log.info("could not expand %s: %s", url, e)
+            log.info("could not expand short link: %s", type(e).__name__)
     return stop.target if is_url(stop.target) else url
 
 
