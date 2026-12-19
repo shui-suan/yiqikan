@@ -13,7 +13,9 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -30,6 +32,11 @@ TRASH_AGE = 30 * 24 * 60 * 60
 TRASH_REQUESTS = ("queue.trash.list", "queue.trash.restore", "queue.trash.purge", "queue.trash.clear")
 PAGE_ITEMS = 50                # most items in one message ...
 PAGE_BYTES = 40 * 1024         # ... and most bytes: one frame has to stay below 64 KB
+MAX_QUEUE_BYTES = 224 * 1024 * 1024   # 2000 entries, including long Windows paths
+CACHE_BYTES = 1024 * 1024
+_ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
+_PUBLIC = frozenset(("id", "kind", "title", "size", "start_pos", "target_driver", "client_item_id",
+                     "added_by", "added_at", "dur"))
 
 
 def default_data_dir():
@@ -81,20 +88,21 @@ def file_lock(path, timeout=3.0):
 
 def write_json(path, data):
     """Write to a temporary file, then swap it in: readers never see half a file."""
+    blob = json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode("utf-8")
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+        with tempfile.NamedTemporaryFile(mode="wb", delete=False,
                                          dir=os.path.dirname(os.path.abspath(path)),
                                          prefix="." + os.path.basename(path) + ".", suffix=".tmp") as f:
             tmp = f.name
-            f.write(json.dumps(data, ensure_ascii=False, indent=1))
+            f.write(blob)
             f.flush()
             os.fsync(f.fileno())
         for attempt in range(20):
             try:
                 os.replace(tmp, path)
                 tmp = None
-                return
+                return blob
             except PermissionError:          # somebody is reading it right now (Windows)
                 if attempt == 19:
                     raise
@@ -216,7 +224,9 @@ def target_of(item):
 def public_item(item, privacy="raw"):
     """What may leave the bridge: never the path on this computer, and the name
     of a file only if the user does not hide it (filename_privacy)."""
-    out = {k: v for k, v in item.items() if k != "local_path"}
+    out = {k: v for k, v in item.items() if k in _PUBLIC}
+    if item.get("kind") == "url":
+        out["uri"] = item.get("uri", "")
     out["played"] = item.get("played") is True
     if out.get("kind") == "url" and out.get("title"):
         out["title"] = web_label(out.get("uri", ""), out["title"])
@@ -239,6 +249,39 @@ def public_label(item, privacy="raw"):
     return item_label(public_item(item, privacy))
 
 
+def _valid_item(item):
+    """Validate data read from disk without looking up any files or URLs."""
+    if not isinstance(item, dict):
+        return False
+    ident = item.get("id")
+    if not isinstance(ident, str) or not _ID.fullmatch(ident):
+        return False
+    for value in item.values():
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeError:
+                return False
+            if "\0" in value:
+                return False
+        elif type(value) is float and not math.isfinite(value):
+            return False
+        elif value is not None and type(value) not in (int, float, bool):
+            return False
+    if item.get("kind") == "url":
+        if not is_url(item.get("uri")) or len(item["uri"]) > MAX_URI:
+            return False
+    elif item.get("kind") == "file":
+        path, name = item.get("local_path"), item.get("name")
+        if (not isinstance(path, str) or not path or not isinstance(name, str)
+                or not name or "/" in name or "\\" in name):
+            return False
+    else:
+        return False
+    return (isinstance(item.get("title", ""), str) and isinstance(item.get("client_item_id", ""), str)
+            and as_pos(item.get("start_pos", 0)) is not None and as_int(item.get("added_at", 0)) is not None)
+
+
 def _valid_record(record):
     if not isinstance(record, dict):
         return False
@@ -246,10 +289,7 @@ def _valid_record(record):
     slot = as_int(record.get("slot"))
     if not isinstance(item, dict) or slot is None or slot < 0 or as_int(record.get("deleted_at")) is None:
         return False
-    target = target_of(item)
-    return (isinstance(item.get("id"), str) and bool(item["id"]) and item.get("kind") in ("url", "file")
-            and isinstance(target, str) and bool(target)
-            and isinstance(item.get("name", ""), str) and isinstance(item.get("title", ""), str))
+    return _valid_item(item)
 
 
 def _trim(data, purge=None):
@@ -259,8 +299,6 @@ def _trim(data, purge=None):
     cutoff = int(time.time()) - TRASH_AGE
     kept, gaps, seen = [], [], set()
     for record in data["trash"]:
-        if not _valid_record(record):
-            continue
         item_id = record["item"]["id"]
         if record["deleted_at"] <= cutoff or item_id == purge or item_id in seen or len(kept) >= TRASH_LIMIT:
             gaps.append(record["slot"])
@@ -287,45 +325,72 @@ def _recycle(data, indices):
     _trim(data)
 
 
+def _empty():
+    return {"v": 1, "rev": 0, "current_id": None, "items": [], "trash": []}
+
+
+def _copy(data):
+    # Queue entries only contain scalar values. Give each reader independent
+    # rows and trash slots, including readers in the library worker pool.
+    return dict(data, items=[i.copy() for i in data["items"]],
+                trash=[dict(r, item=r["item"].copy()) for r in data["trash"]])
+
+
 class QueueStore:
     def __init__(self, data_dir=None, privacy="raw"):
         self.dir = data_dir or default_data_dir()
         self.privacy = privacy          # how pages for the entries show file names
         self.path = os.path.join(self.dir, "queue.json")
         self.lock = os.path.join(self.dir, "queue.lock")
+        self._cache = None
 
     # ------------------------------------------------------------- reading
     def _read(self):
-        empty = {"v": 1, "rev": 0, "current_id": None, "items": [], "trash": []}
-        for attempt in range(40):
-            try:
-                with open(self.path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                break
-            except FileNotFoundError:
-                return empty
-            except ValueError as e:
-                return self._broken(e, empty)
-            except OSError as e:         # being replaced right now (Windows)
-                if attempt == 39:
-                    raise BridgeError("INTERNAL_ERROR", "读不了待播列表文件：%s" % (e.strerror or "未知错误"))
-                time.sleep(0.01)
-        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-            return self._broken("unexpected content", empty)
-        items = [it for it in data["items"] if isinstance(it, dict) and it.get("id") and target_of(it)]
-        rev = data.get("rev")
-        trash = data.get("trash")
-        return {"v": 1, "rev": rev if isinstance(rev, int) else 0,
-                "current_id": data.get("current_id"), "items": items,
-                "trash": trash if isinstance(trash, list) else []}
+        raw = read_personal(self.path, MAX_QUEUE_BYTES)
+        if raw is None:
+            self._cache = None
+            return _empty(), None
+        cached = self._cache
+        if cached and cached[0] == raw:
+            return _copy(cached[1]), None
+        original = personal_json(raw)
+        if not original:
+            return _empty(), raw
+        seen, items, trash = set(), [], []
+        for it in original["items"]:
+            if _valid_item(it) and it["id"] not in seen:
+                seen.add(it["id"])
+                items.append(it)
+        previous = original.get("trash", [])
+        if isinstance(previous, list):
+            for record in previous:
+                if _valid_record(record):
+                    trash.append({k: record[k] for k in ("slot", "deleted_at", "item")})
+        current = original.get("current_id")
+        rev = as_int(original.get("rev", 0))
+        rejected = (len(items) != len(original["items"]) or not isinstance(previous, list)
+                    or len(trash) != len(previous) or rev is None)
+        data = dict(v=1, items=items, trash=trash, rev=rev or 0,
+                    current_id=current if isinstance(current, str) and current in seen else None)
+        if not rejected:
+            self._remember(raw, data)
+        return data, raw if rejected else None
+
+    def _remember(self, raw, data):
+        self._cache = (raw, _copy(data), time.monotonic()) if raw and len(raw) <= CACHE_BYTES else None
 
     def _snapshot(self):
-        data = self._read()
-        if _trim(data):
+        try:
+            data, rejected = self._read()
+        except BridgeError as exc:
+            return dict(_empty(), warning=exc.message)
+        if _trim(data) and rejected is None:
             # Re-read under the lock before committing expiry. A second process
             # may have added items since our first read.
             with self._edit() as fresh:
                 return fresh
+        if rejected is not None:
+            data["warning"] = "已跳过损坏的片单记录。下次保存前会在数据目录备份原文件。"
         return data
 
     def load(self):
@@ -333,21 +398,14 @@ class QueueStore:
         del data["trash"]
         return data
 
-    def _broken(self, why, empty):
-        """Never throw the user's list away: keep the unreadable file aside."""
-        keep = os.path.join(self.dir, "queue.broken-%d.json" % int(time.time()))
-        log.error("queue file unreadable (%s), kept as %s", why, keep)
-        try:
-            os.replace(self.path, keep)
-        except OSError:
-            pass
-        return empty
-
     def stamp(self):
         """Changes whenever any process wrote the file."""
+        cached = self._cache
+        if cached and time.monotonic() - cached[2] > 45:
+            self._cache = None
         try:
             st = os.stat(self.path)
-            return (st.st_mtime_ns, st.st_size)
+            return (st.st_mtime_ns, st.st_size, st.st_ino)
         except OSError:
             return None
 
@@ -370,8 +428,11 @@ class QueueStore:
             if out and size > PAGE_BYTES:
                 break
             out.append(it)
-        return {"rev": data["rev"], "total": len(items), "offset": offset, "limit": limit,
-                "has_more": offset + len(out) < len(items), "items": out}
+        result = {"rev": data["rev"], "total": len(items), "offset": offset, "limit": limit,
+                  "has_more": offset + len(out) < len(items), "items": out}
+        if data.get("warning"):
+            result["warning"] = data["warning"]
+        return result
 
     def search(self, payload):
         """Desktop-only, read-only view. Search only strings visible to the user.
@@ -433,14 +494,17 @@ class QueueStore:
             if size > PAGE_BYTES:
                 break
             page.append(row)
-        return {"rev": data["rev"], "total": len(rows), "count": len(items), "offset": offset,
-                "items": page, "has_more": offset + len(page) < len(rows)}
+        result = {"rev": data["rev"], "total": len(rows), "count": len(items), "offset": offset,
+                  "items": page, "has_more": offset + len(page) < len(rows)}
+        if data.get("warning"):
+            result["warning"] = data["warning"]
+        return result
 
     # ------------------------------------------------------------- writing
     @contextlib.contextmanager
     def _edit(self):
         with file_lock(self.lock):
-            data = self._read()
+            data, rejected = self._read()
             # Edits replace fields on live rows and slots on trash records.
             # Nested values (including recycled media) are immutable here.
             # Keep the before-image without serialising the entire queue twice.
@@ -449,8 +513,11 @@ class QueueStore:
             _trim(data)
             yield data
             if data != before:
+                if rejected is not None:
+                    preserve_damaged(self.path, rejected)
                 data["rev"] += 1
-                write_json(self.path, data)
+                raw = write_json(self.path, data)
+                self._remember(raw, data)
 
     def add(self, new_items, insert_next=False, to=None):
         """Returns {"ids", "deduped", "total", "rev"}.

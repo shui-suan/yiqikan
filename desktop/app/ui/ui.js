@@ -114,7 +114,8 @@
     const offset = typeof obj.offset === "number" ? obj.offset : 0;
     const limit = typeof obj.limit === "number" ? obj.limit : QUEUE_PAGE_LIMIT;
     const hasMore = typeof obj.has_more === "boolean" ? obj.has_more : offset + items.length < total;
-    return { rev: obj.rev || 0, total: total, offset: offset, limit: limit, has_more: hasMore, items: items };
+    return { rev: obj.rev || 0, total: total, offset: offset, limit: limit, has_more: hasMore, items: items,
+      warning: typeof obj.warning === "string" ? obj.warning : "" };
   }
 
   function normalizeHistoryState(raw) {
@@ -1200,6 +1201,7 @@
       historyRevision++;
       const norm = normalizeHistoryState(raw);
       st.historyEnabled = norm.enabled;
+      st.historyWarning = typeof raw?.warning === "string" ? raw.warning : "";
       st.history = norm.enabled ? norm.items : [];
       if (!st.history.length) st.historyExpanded = false;
     }
@@ -2013,6 +2015,12 @@
 
       const resumable = st.historyEnabled ? st.history.find(function (h) { return !h.done && h.pos > 0; }) : null;
       const hasHistory = !inRoom && st.historyEnabled && st.history.length > 0;
+      if (scope === "personal") {
+        const warnings = new Set([st.queue.warning, st.historyWarning].filter(Boolean));
+        for (const warning of warnings) {
+          blocks.push('<div role="status" class="yqk-storage-warning">' + esc(warning) + '</div>');
+        }
+      }
 
       // 1. 若正在播放：单窗口切回选片时带右侧小窗槽；双窗口面板页仅显示精简播报与放映窗开关
       if (st.playback.loaded) {

@@ -100,7 +100,7 @@
           }
           revision = res.rev;
           rows = res.items;
-          status.textContent = res.total === res.count ? `共 ${res.total} 部` : `找到 ${res.total} 部 · 共 ${res.count} 部`;
+          status.textContent = res.warning || (res.total === res.count ? `共 ${res.total} 部` : `找到 ${res.total} 部 · 共 ${res.count} 部`);
           pages.hidden = !offset && !res.has_more;
           button("prev").disabled = offset === 0;
           button("next").disabled = !res.has_more;

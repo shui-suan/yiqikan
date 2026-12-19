@@ -389,6 +389,16 @@ h1, h2, h3, p { margin: 0; }
 /* ============================================================================
  * 未播放 / 选片 / 房间大厅视图（#yqk-landing 位于左主舞台内，零黑屏、零灰控件）
  * ========================================================================== */
+.yqk-storage-warning {
+  flex: none;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--yqk-text);
+  background: var(--yqk-warn-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .yqk-landing {
   flex: 1;
   min-height: 0;

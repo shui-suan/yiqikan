@@ -60,6 +60,98 @@ class PersonalQueueTest(unittest.TestCase):
         self.assertEqual(self.ask("list")["rev"], rev + 2)
         self.assertEqual(self.ask("list")["items"][1]["title"], "new")
 
+    def test_read_is_not_a_rename_and_backup_is_required_before_replacement(self):
+        self.add("a")
+        path = Path(self.store.path)
+        path.write_bytes(b'{"items": [')
+        self.assertEqual(self.ids(), [])
+        self.assertEqual(path.read_bytes(), b'{"items": [')
+        self.assertFalse(list(self.root.glob("queue.broken-*.json")))
+        with patch.object(Q, "preserve_damaged", side_effect=OSError), self.assertRaises(OSError):
+            self.add("b")
+        self.assertEqual(path.read_bytes(), b'{"items": [')
+        self.add("b")
+        self.assertEqual(len(self.ids()), 1)
+        self.assertEqual([p.read_bytes() for p in self.root.glob("queue.broken-*.json")], [b'{"items": ['])
+
+    def test_partially_damaged_records_do_not_break_search_or_leave_paths(self):
+        a, b = self.add("a", "b")
+        self.ask("remove", id=b)
+        path = Path(self.store.path)
+        data = json.loads(path.read_bytes())
+        good = data["items"][0]
+        good["unrecognized"] = r"C:\Private\Video"
+        data["items"].extend([dict(good, id="bad", title=[]), dict(good, id="bad2", uri=True),
+                              dict(good, id={}, uri=1), dict(good, id="bad3", title="\ud800"),
+                              dict(good, id="bad4", added_at=float("nan")), dict(good)])
+        data["trash"].append(dict(data["trash"][0], item=dict(good, id="bad5", uri=None)))
+        data["current_id"] = r"C:\Private\Video"
+        path.write_bytes(json.dumps(data).encode())
+        original = path.read_bytes()
+        page = self.ask("list")
+        self.assertIn("warning", page)
+        self.assertEqual([x["id"] for x in page["items"]], [a])
+        self.assertNotIn("Private", json.dumps(page))
+        self.assertEqual(self.ids("trash.list"), [b])
+        self.assertEqual(self.store.search({})["total"], 1)
+        self.assertIsNone(self.store.load()["current_id"])
+        self.assertEqual(path.read_bytes(), original)
+        self.add("c")
+        self.assertEqual([p.read_bytes() for p in self.root.glob("queue.broken-*.json")], [original])
+        self.assertEqual(len(self.ids()), 2)
+        self.assertEqual(self.ids("trash.list"), [b])
+
+    def test_newer_format_is_read_only(self):
+        self.add("b")
+        path = Path(self.store.path)
+        raw = b'{"v":2,"items":[],"other":true}'
+        path.write_bytes(raw)
+        self.assertIn("warning", self.ask("list"))
+        with self.assertRaises(BridgeError):
+            self.add("a")
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_other_writer_and_mutation_of_returned_items_cannot_poison_reads(self):
+        a, b = self.add("alpha", "beta")
+        self.ask("remove", id=b)
+        data = self.store.load()
+        data["items"][0]["uri"] = "https://invalid.example"
+        self.assertEqual(self.store.get(a)["uri"], "https://example.org/alpha")
+        other = Q.QueueStore(self.root)
+        other.update(a, title="one")
+        path = Path(self.store.path)
+        stamp = path.stat()
+        self.assertEqual(self.store.get(a)["title"], "one")
+        other.update(a, title="two")
+        Q.os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(self.store.get(a)["title"], "two")
+        self.ask("trash.restore", id=b)
+        self.assertEqual(self.ids(), [a, b])
+
+    def test_validated_snapshot_expires_and_filters_are_still_live(self):
+        with patch.object(Q.time, "monotonic", return_value=10):
+            a, = self.add("a")
+        self.assertIsNotNone(self.store._cache)
+        with patch.object(Q.time, "monotonic", return_value=56):
+            self.store.stamp()
+        self.assertIsNone(self.store._cache)
+        with patch.object(Q, "CACHE_BYTES", 10):
+            self.assertEqual(self.ids(), [a])
+            self.assertIsNone(self.store._cache)
+
+    def test_existing_backup_survives_an_interrupted_write(self):
+        source = Path(self.store.path)
+        source.write_bytes(b"{bad")
+        with patch.object(Q, "write_json", side_effect=OSError), self.assertRaises(OSError):
+            self.add("a")
+        self.assertEqual(source.read_bytes(), b"{bad")
+        backups = list(self.root.glob("queue.broken-*.json"))
+        self.assertEqual(len(backups), 1)
+        self.add("a")
+        self.assertEqual(backups, list(self.root.glob("queue.broken-*.json")))
+        self.assertEqual(backups[0].read_bytes(), b"{bad")
+
+
     def test_played_is_per_entry_and_survives_restore(self):
         a, b = self.add("a", "b")
         self.store.set_current(a)

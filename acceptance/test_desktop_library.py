@@ -31,6 +31,8 @@ async def search(app, value, count):
 async def test(app, store, last_id):
     player = await pages(app)
     await app.until('!!q("[data-act=drawer-library]")', 10)
+    await app.until("q('.yqk-storage-warning')?.innerText.includes('备份')", 5)
+    assert not list(Path(app.data).glob("queue.broken-*.json"))
     await click(app, "[data-act=drawer-library]")
     await loaded(app, 30)
     assert await app.js("document.activeElement===q('.lib-find input')")
@@ -61,6 +63,7 @@ async def test(app, store, last_id):
     assert await app.js("q('.lib-row').dataset.libId") == last_id
     print("通过  64 条跨页查找、状态过滤、排序不改原列表、中文输入法、匿名模式隐藏名称")
     await step(app, "remove", 0)
+    assert len(list(Path(app.data).glob("queue.broken-*.json"))) == 1
     await step(app, "trash", 1)
     await step(app, "purge", 1)
     await step(app, "cancel", 1)
@@ -91,6 +94,9 @@ async def run(app):
                for i in range(63)]
     records.append(queue.make_item({"input": str(movie), "title": "同步校准片"}))
     last = store.add(records)["ids"][-1]
+    data = store.load()
+    data["items"].append({"kind": "url", "id": "bad", "uri": ["invalid"]})
+    queue.write_json(store.path, data)
     await app.start()
     try:
         await test(app, store, last)
