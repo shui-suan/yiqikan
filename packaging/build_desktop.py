@@ -68,7 +68,7 @@ def make_server(tmp, scripts):
             z.write(ROOT / "LICENSE", "LICENSE")
 
 
-def make_desktop(tmp, scripts, deps):
+def make_desktop(tmp, scripts, deps, dual=False):
     inputs = input_files(deps)
     folder = tmp / APP
     app = folder / "app"
@@ -77,7 +77,7 @@ def make_desktop(tmp, scripts, deps):
     # Only these sources and the verified SDK enter the staged compiler directory.
     host = tmp / "host"
     for name in ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs",
-                 "src/Player.cs", "src/Program.cs"):
+                 "src/Player.cs", "src/Program.cs", "src/Dual.cs"):
         copy(DESKTOP / "host" / name, host / name)
     for name, path in inputs.items():
         if name.endswith(".dll"):
@@ -110,6 +110,8 @@ def make_desktop(tmp, scripts, deps):
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
                 "data": "data", "title": "一起看 · UI Test14"}
+    if dual:
+        settings["windows"] = "dual"
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
     for name in NOTICES:
         copy(HERE / "notices" / name, folder / "licenses" / name)
@@ -146,6 +148,7 @@ def main():
     parser.add_argument("--deps", type=Path, default=HERE / "deps")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument("--server-only", action="store_true")
+    parser.add_argument("--dual", action="store_true", help="桌面包默认启用独立面板和放映窗")
     args = parser.parse_args()
     if sys.version_info < (3, 13):
         parser.error("构建需要 Python 3.13 或更新版本")
@@ -160,7 +163,7 @@ def main():
         try:
             make_server(tmp, args.scripts.resolve())
             if not args.server_only:
-                make_desktop(tmp, args.scripts.resolve(), args.deps.resolve())
+                make_desktop(tmp, args.scripts.resolve(), args.deps.resolve(), dual=args.dual)
             for name in ([SERVER] if args.server_only else [SERVER, APP]):
                 archive = tmp / (name + ".zip")
                 with ZipFile(archive) as z:

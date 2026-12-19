@@ -1,0 +1,167 @@
+"""正式双窗页面。解压到临时目录，通过测试页面事件投放，无需桌面键鼠。"""
+import asyncio
+import copy
+import ctypes
+from ctypes import wintypes
+import json
+import tempfile
+import urllib.request
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from test_desktop_browse import drag
+from test_desktop_room import action, click, connection, fit, released, rig
+
+
+def seen_rect(hwnd):
+    # Compare visible edges, excluding invisible resize borders.
+    rect = wintypes.RECT()
+    assert ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        wintypes.HWND(hwnd), 9, ctypes.byref(rect), ctypes.sizeof(rect)) == 0
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+async def pages(app):
+    for _ in range(70):
+        with urllib.request.urlopen("http://127.0.0.1:%d/json" % app.port, timeout=2) as f:
+            tabs = {parse_qs(urlsplit(t["url"]).query).get("role", [""])[0]: t
+                    for t in json.load(f) if t["type"] == "page"
+                    and t["url"].startswith("https://ui.yiqikan.example/")}
+        if "panel" in tabs and "player" in tabs:
+            break
+        await asyncio.sleep(.1)
+    else:
+        raise AssertionError("放映页和面板页未同时启动")
+    forms = [h for h in rig.windows() if rig.pid_of(h) == app.proc.pid
+             and rig.class_of(h).startswith("WindowsForms")]
+    player = copy.copy(app)
+    player.hwnd = next(h for h in forms if rig.u.GetWindow(h, 4) in forms)
+    app.hwnd = rig.u.GetWindow(player.hwnd, 4)
+    for page, role in ((app, "panel"), (player, "player")):
+        session = await app.cdp.send("Target.attachToTarget", {"targetId": tabs[role]["id"], "flatten": True})
+        page.session = session["sessionId"]
+        await page.until("!!document.querySelector('.yqk-shell.role-%s')" % role, 15)
+        await page.js("""window.q=s=>document.querySelector(s);window.last={};window.room={};
+            chrome.webview.addEventListener('message',({data:m})=>{
+                if(m.type==='playback.updated')last=m.payload;
+                if(m.type==='plugin.event' && m.payload.name==='room_updated')room=m.payload.data;
+            })""")
+    return player
+
+
+async def docked(panel, player, side):
+    for _ in range(65):
+        p, v = seen_rect(panel.hwnd), seen_rect(player.hwnd)
+        gap = p[0]-v[2] if side == "right" else v[0]-p[2]
+        if (rig.u.IsWindowVisible(player.hwnd) and abs(gap) <= 1 and abs(p[1]-v[1]) <= 1
+                and abs(p[3]-v[3]) <= 1):
+            return
+        await asyncio.sleep(.1)
+    raise AssertionError((side, p, v))
+
+
+async def together(host, player, guest, settings):
+    rig.HOST = guest.host_dir
+    guest.settings["windows"] = "dual"
+    guest.args = []
+    await guest.start()
+    try:
+        viewer = await pages(guest)
+        await action(player, "ctrl-toggle")
+        await host.until("last.paused")
+        await action(host, "drawer-create")
+        await click(host, "#yqk-drawer [name=network][value=server] + span")
+        await host.js("""{const f=q('#yqk-form-create');
+            for(const [key,value] of Object.entries(%s))f.elements[key].value=value;
+            q('#yqk-create-room').value='独立窗口测试';q('#yqk-create-nick').value='甲';
+            f.requestSubmit()}""" % json.dumps(settings))
+        await host.until("!!q('#yqk-drawer .yqk-invite-box span')", 15)
+        invite = await host.js("q('#yqk-drawer .yqk-invite-box span').textContent")
+        await action(host, "drawer-close")
+        await action(guest, "drawer-join")
+        await guest.js("""{q('#yqk-join-nick').value='乙';q('#yqk-join-invite').value=%s;
+            q('#yqk-form-join').requestSubmit()}""" % json.dumps(invite))
+        for app in (host, player, guest, viewer):
+            await app.until("room.connected && room.members.length===2", 12)
+        await guest.js("q('#yqk-chat-input').value='草稿保留'")
+        await action(host, "drawer-share-current")
+        await action(host, "share-now")
+        await guest.until("room.waiting && !!q('[data-act=room-back]')?.offsetWidth", 8)
+        await player.until("room.current && !room.private && last.ready", 8)
+        if await player.js("room.playback.paused"):
+            await action(player, "ctrl-toggle")
+        await guest.until("room.waiting && !room.playback.paused && room.playback.pos>0.3", 8)
+        await player.until("!last.paused && last.pos>0.5")
+        assert not rig.u.IsWindowVisible(viewer.hwnd)
+        assert await guest.js("!last.dur && q('#yqk-chat-input').value==='草稿保留'")
+        await action(guest, "room-back")
+        await viewer.until("last.ready && !last.paused && last.dur>20 && last.pos>0", 10)
+        await docked(guest, viewer, "right")
+        await fit(viewer)
+        assert await guest.js("q('#yqk-chat-input').value==='草稿保留'")
+        print("通过  两套双窗客户端同房，朋友开片时只显示面板，主动加入才展开，聊天草稿保留")
+        await action(guest, "go-home")
+        await guest.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
+        await action(player, "ctrl-toggle")
+        for page in (player, viewer):
+            await page.until("last.paused && room.playback.paused && Math.abs(last.pos-room.playback.pos)<0.31", 8)
+        assert abs(await viewer.js("last.pos") - await player.js("last.pos")) < .31
+        assert not rig.u.IsWindowVisible(viewer.hwnd)
+        print("通过  收起后仍同步朋友的暂停，两边误差小于 0.31 秒，放映窗保持隐藏")
+        await action(guest, "drawer-leave")
+        await action(guest, "confirm-leave")
+        await host.until("room.members.length===1", 8)
+        await guest.until("!room.connected && !room.connecting", 6)
+        print("通过  在收起放映窗后直接退房，房主继续留在房间")
+    finally:
+        await guest.close()
+
+
+async def check(panel, guest, tmp):
+    rig.HOST = panel.host_dir
+    panel.settings["windows"] = "dual"
+    await panel.start()
+    try:
+        player = await pages(panel)
+        assert rig.u.IsWindowVisible(panel.hwnd) and not rig.u.IsWindowVisible(player.hwnd)
+        clip = Path(panel.config).parent / "media/SyncCheck.mkv"
+        await drag(panel, {"items": [], "files": [str(clip)]}, "play")
+        for page in (panel, player):
+            await page.until("last.ready && last.pos>0 && !last.paused", 10)
+        await docked(panel, player, "right")
+        before = await fit(player)
+        assert not await panel.js("q('#video-slot').offsetWidth")
+        print("通过  空闲只显示面板，面板投放开播后放映窗贴在左边，画面与占位一致", before)
+        await action(panel, "go-home")
+        await panel.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
+        pos = await panel.js("last.pos")
+        await panel.until("!last.paused && last.pos>%.3f" % (pos+.6), 5)
+        assert not rig.u.IsWindowVisible(player.hwnd)
+        await action(panel, "go-player")
+        await docked(panel, player, "right")
+        assert await fit(player) == before
+        print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
+        await action(player, "ctrl-toggle")
+        await panel.until("last.paused")
+        await action(panel, "drawer-settings")
+        for side in ("none", "left", "right"):
+            await click(panel, "[data-act=pref-dock][data-value=%s]" % side)
+            await panel.until("q('#yqk-shell').dataset.docked==='%s'" % side, 4)
+            if side != "none":
+                await docked(panel, player, side)
+            assert await fit(player) == before
+            assert await player.js("last.paused")
+        await action(panel, "drawer-close")
+        await action(panel, "ctrl-toggle")
+        await player.until("!last.paused")
+        print("通过  通过设置分离和左右挂载，共享暂停状态，来回切换未改变画面尺寸")
+        async with connection("server", tmp) as settings:
+            await together(panel, player, guest, settings)
+    finally:
+        await panel.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="yqk-dual-ui-", ignore_cleanup_errors=True) as tmp:
+        guest, panel = released(tmp)
+        asyncio.run(check(panel, guest, tmp))

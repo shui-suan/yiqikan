@@ -36,6 +36,8 @@ python -B packaging/build_desktop.py --deps ..\yiqikan-deps
 Get-FileHash .\dist\*.zip -Algorithm SHA256
 ~~~
 
+测试独立面板和放映窗时，加 `--dual --out dist/dual`。构建器会在便携包的 `desktop.json` 中设置 `"windows": "dual"`。两个版本的文件名相同，使用不同输出目录可同时保留单窗口版和双窗口版。
+
 生成的两份 ZIP 和各自的 `.sha256` 默认在 `dist/`，可用 `--out` 指定单独目录。重复运行会替换同名产物。构建会重新编译 C#、生成无声测试片、写入不含个人信息的默认配置。ZIP 时间戳、编译产物和测试片允许变化。请使用本轮生成的校验文件。
 
 ## 发布前检查
