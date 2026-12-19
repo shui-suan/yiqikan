@@ -30,6 +30,8 @@ MAX_ITEMS = 1000
 HELLO_TIMEOUT = 15
 IDLE_TIMEOUT = 60
 REPORT_FRESH = 3.5
+SEEK_TOGETHER = 0.15     # two keyboards can race a local round trip
+SEEK_HISTORY = 2.0       # retain per-member progress for delayed packets
 SEND_QUEUE = 2000
 
 log = logging.getLogger("yiqikan.server")
@@ -122,6 +124,27 @@ class Member:
             "synced": r.get("synced", False),
             "noslow": self.noslow, "view": r.get("view"),
         }
+
+
+class SeekBurst:
+    """Count the longest run of matching taps from a shared starting point."""
+
+    def __init__(self, rev, delta, t):
+        self.first = self.anchor = rev
+        self.delta = delta
+        self.at = self.last = t
+        self.targets = {}
+
+    def advances(self, member, seen, current, t):
+        # Fresh actions after a pause start another 150 ms group, but preserve
+        # per-member intent from before the pause for delayed packets.
+        seen = min(current, max(seen, self.first))
+        if t - self.at > SEEK_TOGETHER:
+            self.at, self.anchor = t, current
+        self.last = t
+        target = max(self.targets.get(member, self.first), min(seen, self.anchor)) + 1
+        self.targets[member] = target
+        return target > current
 
 
 class Room:
@@ -488,22 +511,18 @@ class Server:
             return
         t = now()
         if op == "seek" and "delta" in msg:
-            # Peers acting on the same revision share the first tap. Each
-            # member's second, third, ... taps are still real actions.
+            # A low-latency client can receive a revision between two taps.
+            # Track the target revision of each member instead of resetting
+            # everyone's count whenever one acknowledgement arrives.
             delta = msg["delta"]
             if type(delta) not in (int, float) or not -1e7 <= delta <= 1e7:
                 return
             base = as_int(msg.get("rev"))
             if base is not None:
                 burst = room.burst
-                if not burst or burst[:2] != (base, delta) or t > burst[2]:
-                    # A user can reverse direction before their earlier
-                    # acknowledgements arrive. Start from the current clock.
-                    burst = room.burst = (base, delta, t + 2, {})
-                counts = burst[3]
-                last = max(counts.values(), default=0)
-                counts[m] = counts.get(m, 0) + 1
-                if counts[m] <= last:
+                if not burst or burst.delta != delta or t - burst.last > SEEK_HISTORY:
+                    burst = room.burst = SeekBurst(room.rev, delta, t)
+                if not burst.advances(m.name, base, room.rev, t):
                     m.conn.send(room.state_msg(t, "snapshot"))
                     return
             pos = min(1e7, max(0.0, room.pos_now(t) + delta))

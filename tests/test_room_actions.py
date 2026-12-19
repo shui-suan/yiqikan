@@ -40,23 +40,31 @@ async def main(tmp):
     try:
         a, b = await join("Alice"), await join("Bob")
         room = server.rooms["r1"]
+
+        async def synced_list(ids, trash=()):
+            # The two TCP links have independent jitter. Seeing a new item on
+            # Bob's screen is not enough for Alice to act on that same ID.
+            def matches(c):
+                return ([it["id"] for it in c.comp.items] == ids
+                        and sorted(it["id"] for it in c.comp._room_trash) == sorted(trash))
+            assert await until(lambda: all(matches(c) for c in (a, b))), (ids, trash)
+
         await a.call("room.add_files", files=[a.path("a.mkv"), a.path("b.mkv")])
-        assert await until(lambda: len(b.comp.items) == 2)
+        await synced_list([1, 2])
         assert not room.current and not a.comp.current and not a.mpv.loads and not b.mpv.loads
         assert not a.bridge.store.page()["items"]
         assert tmp not in str(room.items) and "a.mkv" not in str(room.items)
         assert not any(it["played"] for it in (await b.call("playlist"))["items"])
         print("通过  批量入房间片单，不自动选片，不写个人片单，不泄露路径")
         await a.call("room.remove", id=2)
-        assert await until(lambda: len(b.comp._room_trash) == 1)
+        await synced_list([1], [2])
         trash = await b.call("room.trash_list")
         assert trash["items"][0]["id"] == 2 and tmp not in str(trash)
         await b.call("room.trash_restore", id=2)
-        assert await until(lambda: len(a.comp.items) == 2 and not b.comp._room_trash)
+        await synced_list([1, 2])
         assert not room.current and not b.mpv.loads
         await a.call("room.add", input="https://example.org/view/52", to=1)
-        assert await until(lambda: len(b.comp.items) == 3)
-        assert [it["id"] for it in b.comp.items] == [1, 3, 2]
+        await synced_list([1, 3, 2])
         await b.call("room.collect", id=3)
         assert b.bridge.store.page()["items"][0]["uri"] == "https://example.org/view/52"
         saved = b.bridge.store.page()["items"][0]["id"]
@@ -69,15 +77,15 @@ async def main(tmp):
         await b.bridge.command("queue.trash.restore", {"id": saved}, "entry:desktop")
         await a.call("room.remove", id=1)
         await a.call("room.remove", id=3)
-        assert await until(lambda: len(b.comp._room_trash) == 2)
+        await synced_list([2], [1, 3])
         await b.call("room.trash_restore", id=1)
         await b.call("room.trash_restore", id=3)
-        assert await until(lambda: [it["id"] for it in a.comp.items] == [1, 3, 2])
+        await synced_list([1, 3, 2])
         assert not room.current and not a.mpv.loads and not b.mpv.loads
         await a.call("room.remove", id=3)
-        assert await until(lambda: len(b.comp.items) == 2 and len(b.comp._room_trash) == 1)
+        await synced_list([1, 2], [3])
         await a.call("room.trash_clear")
-        assert await until(lambda: not b.comp._room_trash)
+        await synced_list([1, 2])
         assert b.bridge.store.page()["items"] and not a.bridge.store.page()["items"]
         print("通过  房间精确插入、收藏、按原位恢复、清空回收站不影响个人片单")
         await a.call("room.select", id=1)

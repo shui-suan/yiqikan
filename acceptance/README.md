@@ -79,6 +79,8 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 
 ~~~powershell
 python -B -X utf8 tests/test_room_actions.py
+python -B -X utf8 tests/test_seek_burst.py
+python -B -X utf8 tests/test_multi.py --strict
 python -B -X utf8 tests/test_comments.py
 python -B -X utf8 tests/test_quality.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --actions --catchup --hold
