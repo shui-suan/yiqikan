@@ -28,7 +28,7 @@ from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fm
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
 from .history import PAGE as HISTORY_PAGE
-from .history import History, item_for
+from .history import History, id_of, item_for, key_of
 from .mpvipc import MpvError, MpvIpc
 from .quality import QualitySwitch
 from .queue_store import QueueStore, make_item, public_label, target_of
@@ -520,14 +520,21 @@ class Bridge:
                 self.sys("待播列表没有保存：%s" % e, "error")
             self._queue_changed()
 
-    def _match_item(self, path):
+    def _match_item(self, path, prefer_current=False):
         """The user opened a file directly in mpv: is it in the personal list?"""
         self.item_id = None
         try:
-            it = next((x for x in self.store.load()["items"] if same_target(path, target_of(x))), None)
+            data = self.store.load()
+            current = data["current_id"]
+            it = None
+            if prefer_current and current:
+                it = next((x for x in data["items"] if x["id"] == current and same_target(path, target_of(x))), None)
+            if it is None:
+                it = next((x for x in data["items"] if same_target(path, target_of(x))), None)
             if it is not None:
                 self.item_id = it["id"]
-                self.store.set_current(it["id"])
+                if current != self.item_id:
+                    self.store.set_current(it["id"])
                 self._queue_changed()
         except (BridgeError, OSError) as e:
             log.error("queue not readable: %s", e)
@@ -536,7 +543,28 @@ class Bridge:
         """Something was already playing when the bridge started."""
         path = await self.mpv.get("path")
         if path and self.loading is None and not self._owned():
-            self._match_item(path)
+            # No start-file / playback-restart event is replayed on IPC reconnect.
+            # Read the current item without reloading or broadcasting media.loaded.
+            pos = await self.mpv.get("time-pos")
+            index = await self.mpv.get("playlist-pos")
+            entry = await self.mpv.get("playlist/%d/id" % index) if type(index) is int and index >= 0 else None
+            if await self.mpv.get("path") != path:
+                return
+            self._match_item(path, prefer_current=True)
+            if self.entry is None and type(entry) is int and type(pos) in (int, float):
+                self.entry = entry
+                self.m["path"] = path
+                self.pos = pos
+                self.frame_ready = True
+                if self.history.enabled:
+                    # Only resume an existing record. A deleted record must stay deleted.
+                    try:
+                        item = item_for(path)
+                        if self.history.get(id_of(key_of(item))):
+                            self.history.begin(item, self.m.get("media-title"))
+                    except (BridgeError, ValueError, OSError):
+                        log.info("could not restore previous history entry")
+                self._push_playback()
 
     async def _on_end_file(self, e):
         if e.get("playlist_entry_id", self.entry) == self.entry:

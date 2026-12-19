@@ -347,7 +347,12 @@ local function ensure_ipc()
     return ipc
 end
 
-local function start_companion(candidates, idx)
+local shutting_down = false
+local restarts = {}
+mp.register_event('shutdown', function() shutting_down = true end)
+
+local function start_companion(candidates, idx, recovering)
+    if shutting_down then return end
     idx = idx or 1
     local py = candidates[idx]
     if not py then
@@ -362,6 +367,7 @@ local function start_companion(candidates, idx)
         args[#args + 1] = '--conf'
         args[#args + 1] = conf_path
     end
+    if recovering then args[#args + 1] = '--recover' end
     local started = mp.get_time()
     companion_alive = true
     msg.info('starting companion: ' .. py)
@@ -372,10 +378,27 @@ local function start_companion(candidates, idx)
         capture_stdout = true,
         capture_stderr = true,
     }, function(success, res, err)
+        local was_ready = companion_ready
         companion_alive = false
         companion_ready = false
         res = res or {}
-        if res.killed_by_us then return end
+        if res.killed_by_us or shutting_down then return end
+        -- Restart only the same trusted executable and keep mpv's current file.
+        -- Initial configuration errors still follow the normal diagnostics below.
+        if in_desktop and (was_ready or recovering) then
+            local now = mp.get_time()
+            while #restarts > 0 and now - restarts[1] > 120 do table.remove(restarts, 1) end
+            if #restarts < 3 then
+                restarts[#restarts + 1] = now
+                msg.warn('desktop companion interrupted, reconnecting (' .. #restarts .. '/3)')
+                mp.add_timeout(({0.35, 1, 3})[#restarts], function()
+                    if not companion_alive then start_companion(candidates, idx, true) end
+                end)
+                return
+            end
+            msg.error('desktop companion restart limit reached')
+            return
+        end
         local quick = mp.get_time() - started < 5
         if quick and (res.error_string == 'init' or (res.status or 0) < 0) then
             -- 这个 Python 命令不存在，换下一个试

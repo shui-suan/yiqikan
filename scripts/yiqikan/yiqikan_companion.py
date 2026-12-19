@@ -26,6 +26,7 @@ def main():
     ap.add_argument("--lua", default="yiqikan")
     ap.add_argument("--script-dir", default=HERE)
     ap.add_argument("--log", default="")
+    ap.add_argument("--recover", action="store_true")
     args = ap.parse_args()
 
     log_path = args.log or os.path.join(args.script_dir, "yiqikan.log")
@@ -40,6 +41,10 @@ def main():
     winapi.set_dpi_aware()
 
     cfg = Config.load(args.conf)
+    if args.recover:
+        # The old room session is gone. Never assume the current media is shared.
+        for key in ("auto_connect", "server_autostart", "share_opened_files"):
+            cfg.set(key, "no")
     logging.getLogger("yiqikan").info("companion start, python %s, ipc %s, conf %s",
                                       sys.version.split()[0], args.ipc, args.conf)
 

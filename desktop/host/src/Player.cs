@@ -219,11 +219,15 @@ namespace Yiqikan
                 if (found != null)
                 {
                     var p = new LinePipe();
-                    if (await p.Connect(Json.Str(found, "endpoint"), 2000, delegate { return mine != run; }))
+                    if (await p.Connect(Json.Str(found, "endpoint"), 450, delegate { return mine != run; }))
                     {
                         if (mine != run) { p.Close(); return; }
                         p.Line = OnLine;
-                        p.Closed = delegate { if (link == p) Lost(); };
+                        var disconnected = new TaskCompletionSource<bool>();
+                        p.Closed = delegate {
+                            if (link == p) Lost();
+                            disconnected.TrySetResult(true);
+                        };
                         link = p;
                         token = Json.Str(found, "token");
                         try
@@ -234,15 +238,22 @@ namespace Yiqikan
                         catch (Exception e)
                         {
                             if (!(e is AppError || e is BridgeFailure)) throw;
-                            Log.Write("bridge hello: " + e.Message);
+                            Log.Write("bridge handshake: " + e.GetType().Name);
                             p.Close();
-                            return;
+                            if (link == p) Lost();
                         }
-                        if (mine != run || link != p) return;
+                        if (mine != run) return;
+                        if (link != p) { await Task.Delay(250); continue; }
                         subscribed = true;
                         Log.Write("bridge connected");
                         if (Changed != null) Changed(true);
-                        return;
+                        // A control channel can disconnect independently of mpv.
+                        // Re-read runtime.json for the replacement, never replay requests.
+                        await disconnected.Task;
+                        if (mine != run) return;
+                        clock.Restart();
+                        await Task.Delay(300);
+                        continue;
                     }
                 }
                 await Task.Delay(clock.ElapsedMilliseconds < 300 ? 40 : 120);

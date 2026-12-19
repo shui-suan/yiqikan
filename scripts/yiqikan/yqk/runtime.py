@@ -24,11 +24,16 @@ def instances(data_dir):
     try:
         with open(_path(data_dir), "r", encoding="utf-8") as f:
             data = json.load(f)
-        found = [x for x in data.get("instances", []) if isinstance(x, dict) and x.get("endpoint") and x.get("token")]
-    except (OSError, ValueError, AttributeError):
+        rows = data.get("instances", [])
+        if not isinstance(rows, list):
+            return []
+        found = [x for x in rows if isinstance(x, dict)
+                 and all(isinstance(x.get(k), str) and x[k] for k in ("instance_id", "endpoint", "token"))]
+    except (OSError, ValueError, AttributeError, RecursionError):
         return []
     first = data.get("default_instance_id")
-    return sorted(found, key=lambda x: (x.get("instance_id") != first, -(x.get("started_at") or 0)))
+    return sorted(found, key=lambda x: (x["instance_id"] != first,
+                                        -x["started_at"] if type(x.get("started_at")) in (int, float) else 0))
 
 
 def _save(data_dir, items, default):
@@ -41,7 +46,11 @@ def _save(data_dir, items, default):
 
 def register(data_dir, info):
     with file_lock(os.path.join(data_dir, "runtime.lock")):
-        items = [x for x in instances(data_dir) if x["instance_id"] != info["instance_id"]]
+        # A restarted companion owns the same mpv but a new pipe and token.
+        pid = info.get("mpv_pid")
+        replace = type(pid) is int and pid > 0
+        items = [x for x in instances(data_dir) if x.get("instance_id") != info["instance_id"]
+                 and not (replace and x.get("mpv_pid") == pid)]
         _save(data_dir, items + [info], info["instance_id"])
 
 
