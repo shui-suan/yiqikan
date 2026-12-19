@@ -18,7 +18,8 @@ import os
 import secrets
 import socket
 
-from ..common import DEFAULT_PORT, BridgeError, as_pos, fmt_time, item_key, item_label, now
+from ..common import (DEFAULT_PORT, BridgeError, as_pos, fmt_time, item_key, item_label, now,
+                      report_label, room_title)
 from ..config import parse_hostport
 from ..media import (FileFinder, expand_short_url, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
@@ -115,6 +116,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.lags = {}
         self.ready = False
         self.loaded_item = None
+        self._between_files = False
         self.synced = False
         self.loading = None
         self.after_load = False
@@ -262,11 +264,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         self._room_clock_at = now()
 
-    def _share_name(self, path):
-        if is_url(path):
-            return normalize_url(path)
-        return privacy_name(os.path.basename(path), self.privacy)
-
     def _key_for_path(self, path):
         if not path:
             return None
@@ -351,7 +348,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     # ============================================================ mpv events
     async def _on_mpv(self, e):
         name = e.get("event")
-        if name == "property-change":
+        if name == "start-file":
+            self._between_files = True
+        elif name == "property-change":
             await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
         elif name == "seek":
             # On desktop all real UI seeks arrive via control.seek. mpv also
@@ -420,6 +419,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._changed()
 
     async def _on_file_loaded(self, path, origin):
+        self._between_files = False
         await self._end_chase()
         if origin is not None:
             it = self._current_item()
@@ -518,12 +518,15 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     def _maybe_title(self):
         it = self._current_item()
-        title = self.m.get("media-title")
-        if (not it or it.get("title") or it.get("kind") != "url" or self.loaded_item != it.get("id")
-                or not isinstance(title, str) or not title or title == it.get("uri")):
+        if (not it or it.get("title") or it.get("kind") != "url" or self._between_files
+                or not self._on_current() or not same_target(self.m.get("path"), it.get("uri"))):
             return
-        if self._in_room():
-            self.net.send({"t": "pl_title", "id": it["id"], "title": title[:200]})
+        title = room_title(self.m.get("media-title"), it["uri"])
+        # Demuxer metadata can be a path, a signed playback URL or an earlier
+        # title reported while a different file is opening.
+        if not title or title in it["uri"]:
+            return
+        self.net.send({"t": "pl_title", "id": it["id"], "title": title})
 
     # ------------------------------------------------------ user actions
     async def _user_pause(self, paused):
@@ -624,7 +627,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if it is None:
                 raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
             item = await self._make_item(it["uri"] if it["kind"] == "url" else it["local_path"])
-            title = public_item(it, self.privacy).get("title")
+            title = room_title(public_item(it, self.privacy).get("title"), it.get("uri"))
             if title:
                 item["title"] = title
         elif self.m.get("path"):
@@ -861,6 +864,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.joined = True
         again, self.entered = self.entered, True
         before = self.current
+        previous = self._current_item()
         self.room_name = msg.get("room", self.room_name)
         self.owner = msg.get("owner")
         self.control_mode = msg.get("control_mode", "free")
@@ -868,6 +872,22 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
         self.current = msg.get("current")
+        selected = self._current_item()
+        if again:
+            # Requests from an old connection must not cause a new selection
+            # to opt a waiting or private viewer into room playback.
+            self._follow_selection = False
+        if again and (before != self.current or not selected or not previous
+                      or item_key(previous) != item_key(selected)
+                      or previous.get("size") != selected.get("size")):
+            # After a server restart the same numeric id can refer to another
+            # film. Never bind an old playback session to a new public item.
+            if self.loading is not None:
+                await self.mpv.set("start", "none")
+            self.loaded_item = self.loading = self.missing = self.pending_untrusted = None
+            self.synced = self.after_load = False
+            self._failed = None
+            await self._set_slow(False)
         if self._desktop and (not again or self.waiting):
             # Joining the lobby is not permission to replace what is playing.
             if not again:
@@ -1013,16 +1033,19 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._report(pos)
 
     def _report(self, pos):
-        on_cur = self._on_current()
+        item = self._current_item()
+        on_cur = bool(item and self._on_current() and not self._between_files and not self.waiting
+                      and not self._missing_now() and self.pending_untrusted is None)
         if on_cur and not self.synced and pos is not None and not self.after_load:
             if abs(pos - self._expected()) < 1.0 and not self.m.get("paused-for-cache"):
                 self.synced = True
-        path = self.m.get("path")
         f = None
-        if self.private or self._missing_now() or self.pending_untrusted is not None:
+        # During a slow room.back mpv still exposes the previous *private*
+        # path until file-loaded. Never build reports from the local path.
+        if not on_cur:
             pos = None
-        elif path:
-            f = {"name": self._share_name(path)}
+        else:
+            f = {"name": report_label(item)}
             if isinstance(self.m.get("file-size"), int):
                 f["size"] = self.m["file-size"]
             if isinstance(self.m.get("duration"), (int, float)):
@@ -1033,8 +1056,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             "auto_next": self.bridge.end_pref == "next",
             "repeat": "single" if self.cfg.bool("loop_single") else "all" if self.cfg.bool("loop_playlist") else None,
             "view": "waiting" if self.waiting else "catching_up" if self._chase else "away" if self.private else None,
-            "paused": bool(self.m.get("pause")) or bool(self.m.get("eof-reached")),
-            "buffering": bool(self.m.get("paused-for-cache")),
+            "paused": not on_cur or bool(self.m.get("pause")) or bool(self.m.get("eof-reached")),
+            "buffering": on_cur and bool(self.m.get("paused-for-cache")),
             "synced": bool(self.synced and on_cur and self.user_seeking is None
                            and not (self.own_seek and now() < self.own_seek[1])
                            and not (self.pending_ctl and now() < self.pending_ctl[1])),

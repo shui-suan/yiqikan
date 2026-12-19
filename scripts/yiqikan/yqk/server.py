@@ -20,9 +20,9 @@ import secrets
 from bisect import bisect_left
 
 from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_LINE, MAX_NAME,
-                     MAX_ROOM, MAX_TITLE, PROTO_VERSION, as_int, as_pos,
+                     MAX_ROOM, PROTO_VERSION, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, item_key, item_label, now,
-                     validate_item)
+                     report_label, room_title, validate_item)
 
 MAX_ROOMS = 200
 MAX_MEMBERS = 50
@@ -409,32 +409,39 @@ class Server:
 
     def _on_report(self, m, msg):
         t = now()
+        room = m.room
+        item = as_int(msg.get("item"))
+        loading, missing = as_int(msg.get("loading")), as_int(msg.get("missing"))
+        view = msg.get("view") if msg.get("view") in ("waiting", "catching_up", "away") else None
+        # Older clients can still report their preceding media while switching.
+        # Keep identifying data out of both server state and member broadcasts.
+        idx = (room.find(item) if item is not None and item == room.current and view is None
+               and loading is None and missing is None else -1)
+        active = idx >= 0
         f = msg.get("file")
         file_info = None
-        if isinstance(f, dict):
-            fname = clean_text(f.get("name"), 2000)
-            if fname:
-                file_info = {"name": fname}
-                size = as_int(f.get("size"))
-                if size is not None and size >= 0:
-                    file_info["size"] = size
-                dur = as_pos(f.get("dur"))
-                if dur is not None:
-                    file_info["dur"] = round(dur, 3)
-        at = as_pos(msg.get("at"))
+        if active and isinstance(f, dict):
+            file_info = {"name": report_label(room.items[idx])}
+            size = as_int(f.get("size"))
+            if size is not None and 0 <= size < 2 ** 53:
+                file_info["size"] = size
+            dur = as_pos(f.get("dur"))
+            if dur is not None:
+                file_info["dur"] = round(dur, 3)
+        at = as_number(msg.get("at"))
         at = t if at is None else min(t, max(t - 5.0, at))
         r = {
-            "pos": as_pos(msg.get("pos")),
+            "pos": as_pos(msg.get("pos")) if active else None,
             "auto_next": msg.get("auto_next") is True,
             "repeat": msg.get("repeat") if msg.get("repeat") in ("single", "all") else None,
-            "paused": bool(msg.get("paused", True)),
-            "buffering": bool(msg.get("buffering", False)),
-            "synced": bool(msg.get("synced", False)),
+            "paused": not active or bool(msg.get("paused", True)),
+            "buffering": active and bool(msg.get("buffering", False)),
+            "synced": active and bool(msg.get("synced", False)),
             "rev": as_int(msg.get("rev")),
-            "item": as_int(msg.get("item")),
-            "loading": as_int(msg.get("loading")),
-            "missing": as_int(msg.get("missing")),
-            "view": msg.get("view") if msg.get("view") in ("waiting", "catching_up", "away") else None,
+            "item": item if active else None,
+            "loading": loading,
+            "missing": missing,
+            "view": view,
             "file": file_info,
             "at": at,
             "recv": t,
@@ -739,8 +746,10 @@ class Server:
     def _on_pl_title(self, m, msg):
         room = m.room
         idx = room.find(as_int(msg.get("id")))
-        title = clean_text(msg.get("title"), MAX_TITLE)
-        if idx < 0 or not title or room.items[idx].get("title"):
+        if idx < 0 or room.items[idx].get("title"):
+            return
+        title = room_title(msg.get("title"), room.items[idx].get("uri"))
+        if not title:
             return
         room.items[idx]["title"] = title
         self._publish_playlist(room, m.name, "title", False)

@@ -1,0 +1,150 @@
+"""Privacy and clock behavior for mixed desktop/server versions."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
+from yqk.common import as_pos, validate_item
+from yqk.plugins.sync import SyncPlugin
+from yqk.server import Server, Member, Room
+
+
+class Reports(unittest.TestCase):
+    def setUp(self):
+        self.server = Server()
+        self.room = room = Room("friends")
+        self.m = m = Member(Mock(), "观众", "m")
+        room.members[m.name] = room.owner = m
+        m.room = room
+        room.items = [{"id": 1, "kind": "url", "uri": "https://example.org/video?a=shown"},
+                      {"id": 2, "kind": "file", "name": "#abcde"}]
+        room.current = 1
+        self.sample = dict(item=1, pos=20, paused=False, buffering=True, synced=True,
+                           file=dict(name="https://personal.example/?q=private", size=32, dur=210))
+
+    def report(self, **changes):
+        self.server._on_report(self.m, dict(self.sample, **changes))
+        return self.m.report
+
+    def test_ignore_non_current_or_non_viewer_metadata_from_older_clients(self):
+        for kw in (dict(item=None), dict(item=2), dict(loading=1), dict(missing=1),
+                   dict(view="away"), dict(view="waiting"), dict(view="catching_up")):
+            with self.subTest(data=kw):
+                record = self.report(**kw)
+                self.assertIsNone(record["file"])
+                self.assertIsNone(record["pos"])
+                self.assertIsNone(record["item"])
+                self.assertFalse(record["buffering"] or record["synced"])
+                self.assertNotIn("personal.example", str(self.room.members_msg()))
+        self.room.current = None
+        self.assertIsNone(self.report(item=None)["file"])
+
+    def test_public_item_is_the_only_source_of_names(self):
+        self.assertEqual(self.report()["file"], {"name": "example.org", "size": 32, "dur": 210})
+        self.assertNotIn("?a=shown", str(self.m.public()))
+        self.room.current = 2
+        self.assertEqual(self.report(item=2)["file"]["name"], "#abcde")
+        self.assertNotIn("personal", str(self.m.public()))
+
+    def test_monotonic_uptime_is_not_a_video_position(self):
+        with patch("yqk.server.now", return_value=20_000_000):
+            self.assertEqual(self.report(at=19_999_999.8)["at"], 19_999_999.8)
+            self.assertEqual(self.report(at=float("inf"))["at"], 20_000_000)
+            self.assertEqual(self.report(at=10**500)["at"], 20_000_000)
+        self.assertIsNone(as_pos(10**500))
+        self.assertIsNone(as_pos(20_000_000))
+
+    def test_title_filter_on_both_ends(self):
+        sync = SyncPlugin()
+        sync.items = self.room.items
+        sync.current = sync.loaded_item = 1
+        sync.net = Mock(connected=True)
+        sync.private = sync._between_files = False
+        sync.loading, sync.joined = None, True
+        uri = self.room.items[0]["uri"]
+        sync.m = {"path": uri}
+        for title in (r"C:\private\file.mkv", "路径 D:\\私人影片\\文件.mkv", "/home/private/video.mp4",
+                      r"\\host\private\video.mkv", "https://stream.example/video?login=secret", "video?a=shown"):
+            sync.m["media-title"] = title
+            sync._maybe_title()
+            sync.net.send.assert_not_called()
+            self.server._on_pl_title(self.m, dict(id=1, title=title))
+            self.assertNotIn("title", self.room.items[0])
+            self.assertNotIn("title", validate_item(dict(kind="url", uri=uri, title=title)))
+        sync.m["media-title"] = "片名"
+        sync.m["path"] = "https://other.example/private"
+        sync._maybe_title()
+        sync.net.send.assert_not_called()
+        sync.m["path"] = uri
+        sync._maybe_title()
+        sync.net.send.assert_called_once_with({"t": "pl_title", "id": 1, "title": "片名"})
+
+
+class SnapshotTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        s = self.sync = SyncPlugin()
+        ctx = Mock()
+        ctx.bridge.m = {"path": "https://public.example/old", "pause": True}
+        ctx.bridge.cfg.str.return_value = "room"
+        ctx.bridge.cfg.bool.return_value = False
+        ctx.bridge.cfg.list.return_value = []
+        ctx.bridge.mpv.set = AsyncMock()
+        ctx.bridge.mpv.path = ""
+        await s.on_enable(ctx)
+        s._desktop = s.entered = True
+        s.net = Mock(connected=True)
+        s.net.to_local.return_value = 0
+        s._apply = AsyncMock()
+        s._list_changed = s._changed = Mock()
+        s.current = s.loaded_item = 7
+        s.synced = True
+        s.items = [dict(kind="url", id=7, uri=s.m["path"])]
+
+    async def test_snapshot_resumes_same_item(self):
+        s = self.sync
+        await s._on_snapshot(dict(current=7, items=[dict(s.items[0], title="片名")]))
+        s._apply.assert_awaited_once_with("snapshot")
+        self.assertTrue(s._on_current())
+
+    async def test_reused_id_requires_fresh_domain_consent(self):
+        s = self.sync
+        s.bridge.trusted.return_value = False
+        s._follow_selection = 7
+        s._failed = {"id": 7}
+        new = dict(kind="url", id=7, uri="https://new.example/watch")
+        await s._on_snapshot(dict(current=7, items=[new]))
+        s._apply.assert_not_awaited()
+        self.assertFalse(s._on_current())
+        self.assertFalse(s._follow_selection)
+        self.assertIsNone(s._failed)
+        self.assertEqual(s.pending_untrusted["uri"], new["uri"])
+        s._report(52)
+        self.assertIsNone(s.net.send.call_args.args[0]["pos"])
+
+    async def test_removed_selection_during_reconnect_invalidates_inflight_load(self):
+        s = self.sync
+        s.loading = {"id": 7, "target": s.m["path"]}
+        s.loaded_item = None
+        s.after_load = True
+        await s._on_snapshot(dict(current=None, items=[]))
+        self.assertIsNone(s.loading)
+        self.assertFalse(s.after_load)
+        self.assertFalse(s.synced)
+        s.mpv.set.assert_awaited_once_with("start", "none")
+
+    async def test_review_stays_private_even_if_id_reused(self):
+        s = self.sync
+        s.private = True
+        s._failed = {"id": 7}
+        new = dict(kind="url", id=7, uri="https://new.example/watch")
+        await s._on_snapshot(dict(current=7, items=[new]))
+        self.assertTrue(s.private)
+        s._apply.assert_not_awaited()
+        self.assertIsNone(s._failed)
+        self.assertIsNone(s.loaded_item)
+        s.bridge.trusted.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

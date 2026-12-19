@@ -85,14 +85,21 @@ def without_paths(text: str) -> str:
     return _PATH_RE.sub("（本机路径）", text)
 
 
-def as_pos(value):
-    """Validate a playback position or duration in seconds."""
+def as_number(value):
+    """Finite wire number. Monotonic system time has no duration ceiling."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    v = float(value)
-    if not math.isfinite(v) or v < 0 or v > 1e7:
+    try:
+        v = float(value)
+    except OverflowError:
         return None
-    return v
+    return v if math.isfinite(v) else None
+
+
+def as_pos(value):
+    """Validate a playback position or duration in seconds."""
+    v = as_number(value)
+    return v if v is not None and 0 <= v <= 1e7 else None
 
 
 def as_int(value):
@@ -110,6 +117,15 @@ def fmt_time(sec) -> str:
     if h:
         return "%d:%02d:%02d" % (h, m, s)
     return "%d:%02d" % (m, s)
+
+
+def room_title(value, uri=None):
+    """Optional room metadata must not be a filesystem or transport address."""
+    title = clean_text(value, MAX_TITLE)
+    if (title.startswith(("/", "\\")) or "://" in title or without_paths(title) != title
+            or uri and "?" in title and title in uri):
+        return ""
+    return title
 
 
 def validate_item(raw):
@@ -144,7 +160,7 @@ def validate_item(raw):
     dur = as_pos(raw.get("dur"))
     if dur:
         item["dur"] = round(dur, 3)
-    title = clean_text(raw.get("title"), MAX_TITLE)
+    title = room_title(raw.get("title"), item.get("uri"))
     if title:
         item["title"] = title
     return item
@@ -173,6 +189,11 @@ def web_label(uri, title=None):
     if "://" in title:
         return _WEB_ADDRESS.sub(lambda m: domain(m[0]), title)
     return title
+
+
+def report_label(item):
+    """Use the public queue entry, never a local path or redirected media URL."""
+    return web_label(item["uri"]) if item["kind"] == "url" else item["name"]
 
 
 def item_label(item) -> str:

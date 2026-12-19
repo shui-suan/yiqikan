@@ -22,7 +22,7 @@ import sys
 import time
 
 from urllib.parse import quote, unquote
-from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, item_label, now
+from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, item_label, now, room_title
 from .. import room_transport as transport
 from ..media import host_of
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS, write_json
@@ -409,8 +409,10 @@ class RoomApi:
         self._need_room()
         raw = make_item(args)           # checks it like the personal list does
         item = await self._make_item(raw["uri"] if raw["kind"] == "url" else raw["local_path"])
-        if raw["kind"] == "url" and raw.get("title"):
-            item["title"] = raw["title"]
+        if raw["kind"] == "url":
+            title = room_title(raw.get("title"), raw["uri"])
+            if title:
+                item["title"] = title
         play = bool(args.get("play"))
         if play:
             self._require_control()

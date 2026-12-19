@@ -7,9 +7,13 @@ import asyncio
 import logging
 import ssl
 
-from .common import APP_VERSION, MAX_LINE, PROTO_VERSION, auth_digest, decode, encode, now
+from .common import APP_VERSION, MAX_LINE, PROTO_VERSION, as_number, auth_digest, decode, encode, now
 
 log = logging.getLogger("yiqikan.net")
+
+# Rooms send sync every second. Allow two missed 5-second pings as well
+# before reconnecting a socket which has stopped delivering any data.
+SILENCE_TIMEOUT = 12
 
 
 class AuthError(Exception):
@@ -21,6 +25,8 @@ class NetClient:
         self.host = host
         self.tls = tls
         self._has_joined = False
+        self._received_room = False
+        self._pending = None
         self.port = port
         self.name = name
         self.room = room
@@ -40,16 +46,29 @@ class NetClient:
 
     def to_local(self, server_t):
         """Convert a server timestamp into the local monotonic clock."""
+        server_t = as_number(server_t)
         if self.offset is None or server_t is None:
             return now()
         return server_t - self.offset
 
+    async def _wait(self, coro):
+        # stop() also has to interrupt a connection attempt or backoff, when
+        # there isn't a live writer yet. Don't cancel the caller of run().
+        self._pending = asyncio.ensure_future(coro)
+        try:
+            await self._pending
+        except asyncio.CancelledError:
+            if not self.stopped:
+                raise
+        finally:
+            self._pending = None
+
     async def run(self):
         delay = 1.0
         while not self.stopped:
+            self._received_room = False
             try:
-                await self._session()
-                delay = 1.0
+                await self._wait(self._session())
             except AuthError as e:
                 self.on_status("auth_failed", str(e))
                 self.stopped = True
@@ -63,7 +82,11 @@ class NetClient:
                 self.writer = None
             if self.stopped:
                 break
-            await asyncio.sleep(delay)
+            # A healthy session normally ends *by throwing* on EOF. Reset the
+            # delay on an actual room snapshot, not a clean coroutine return.
+            if self._received_room:
+                delay = 1.0
+            await self._wait(asyncio.sleep(delay))
             delay = min(delay * 2, 15.0)
 
     async def _session(self):
@@ -82,11 +105,15 @@ class NetClient:
             raise
         ping_task = None
         try:
+            if self.stopped:
+                return
             if self.tls is not None:
                 channel = writer.get_extra_info("ssl_object")
                 if channel is None or not channel.session_reused:
                     raise AuthError("未能验证房间连接码")
             welcome = decode(await asyncio.wait_for(reader.readline(), 10))
+            if self.stopped:
+                return
             if welcome.get("t") != "welcome":
                 raise ConnectionError("这不是 yiqikan 服务器")
             if welcome.get("v") != PROTO_VERSION:
@@ -100,6 +127,8 @@ class NetClient:
             writer.write(encode(hello))
             await writer.drain()
             first = decode(await asyncio.wait_for(reader.readline(), 10))
+            if self.stopped:
+                return
             if first.get("t") == "error":
                 if first.get("code") in ("bad_password", "version"):
                     raise AuthError(first.get("text", "被服务器拒绝"))
@@ -110,19 +139,24 @@ class NetClient:
             self.connected = True
             self._has_joined = True
             self._samples = []
+            # A reconnect may reach a restarted server with a different
+            # monotonic origin. Do not apply old offsets to the first snapshot.
+            self.offset = self.rtt = None
             self.name = first.get("name", self.name)
             self.room = first.get("room", self.room)
             self.on_status("connected", welcome.get("motd", ""))
             self.on_message(first)
             ping_task = asyncio.ensure_future(self._pinger())
-            while True:
-                line = await asyncio.wait_for(reader.readline(), 30)
+            while not self.stopped:
+                line = await asyncio.wait_for(reader.readline(), SILENCE_TIMEOUT)
                 if not line:
                     raise ConnectionError("服务器关闭了连接")
                 msg = decode(line)
                 if msg["t"] == "pong":
                     self._on_pong(msg)
                 else:
+                    if msg["t"] == "room":
+                        self._received_room = True
                     self.on_message(msg)
         finally:
             self.connected = False
@@ -144,8 +178,8 @@ class NetClient:
             await asyncio.sleep(5)
 
     def _on_pong(self, msg):
-        c, s = msg.get("c"), msg.get("s")
-        if not isinstance(c, (int, float)) or not isinstance(s, (int, float)):
+        c, s = as_number(msg.get("c")), as_number(msg.get("s"))
+        if c is None or s is None or abs(s) > 1e12:
             return
         t1 = now()
         rtt = t1 - c
@@ -168,6 +202,8 @@ class NetClient:
 
     def stop(self):
         self.stopped = True
+        if self._pending is not None:
+            self._pending.cancel()
         if self.writer is not None:
             try:
                 self.writer.close()

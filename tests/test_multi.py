@@ -51,6 +51,7 @@ class Link:
         self.target, self.delay, self.jitter = target, delay, jitter
         self.down_until = 0.0
         self.writers = set()
+        self.silent = set()
         self.srv = self.port = None
 
     async def start(self):
@@ -73,6 +74,7 @@ class Link:
             await asyncio.gather(self._pump(cr, sw), self._pump(sr, cw), return_exceptions=True)
         finally:
             self.writers.difference_update(pair)
+            self.silent.difference_update(pair)
 
     async def _pump(self, reader, writer):
         q = asyncio.Queue()
@@ -87,6 +89,8 @@ class Link:
                     await asyncio.sleep(wait)
                 if writer.is_closing():
                     break
+                if writer in self.silent:
+                    continue
                 writer.write(data)
                 await writer.drain()
 
@@ -113,6 +117,10 @@ class Link:
         self.down_until = time.monotonic() + seconds
         for w in list(self.writers):
             w.transport.abort()
+
+    def freeze_connection(self):
+        """Leave the TCP socket open but stop forwarding either direction. New links still work."""
+        self.silent.update(self.writers)
 
     async def close(self):
         self.srv.close()
@@ -463,6 +471,61 @@ async def reconnect():
         expect(await until(lambda: sorted(A.comp.members) == ["A", "B", "C"], 3),
                "成员列表不对：%s" % sorted(A.comp.members))
         expect(len(r.state.members) == 3, "服务器上有 %d 个成员" % len(r.state.members))
+
+
+@scenario("连接尚在但双向无消息，自动重连并应用房间最新进度")
+async def silent_link():
+    async with Room() as r:
+        await r.watch()
+        A, B, C = r["A"], r["B"], r["C"]
+        await asyncio.sleep(.8)
+        before = time.monotonic()
+        C.link.freeze_connection()
+        await A.ask("control.seek", pos=160, mode="absolute")
+        expect(await until(lambda: A.pos() > 159 and B.pos() > 159, 3), "正常链路不能跳转")
+        expect(C.pos() < 100, "测试链路未阻断")
+        expect(await until(lambda: not C.comp._in_room(), 35), "无消息时始终未断开")
+        notice = time.monotonic() - before
+        expect(await until(lambda: C.comp._in_room() and C.comp._on_current()
+                           and abs(C.pos() - A.pos()) < .5, 10), "重新接入后没有定位到新进度")
+        elapsed = time.monotonic() - before
+        print("        静默 %.2f 秒发现，%.2f 秒恢复，误差 %.3f 秒" %
+              (notice, elapsed, abs(C.pos() - A.pos())))
+        expect(len(r.state.members) == 3 and not r.state.paused and r.state.by == "A",
+               "重连增添了成员或覆盖了正在放映的进度")
+        expect(not A.paused() and not B.paused() and A.pos() > 159 + elapsed - 1, "正常成员被拖慢")
+        expect(notice <= 14 and elapsed <= 20, "静默后等待过长")
+
+
+@scenario("从个人播放返回房间，慢加载期间不发送上一条私人链接或进度")
+async def return_privacy():
+    async with Room(names="AB") as r:
+        await r.watch()
+        A, B = r["A"], r["B"]
+        reports = []
+        handle = r.server._handlers["report"]
+        def receive(member, msg):
+            if member.name == "B":
+                reports.append(msg)
+            return handle(member, msg)
+        r.server._handlers["report"] = receive
+        private = "https://media.example/personal/watch?id=private-video"
+        response = await B.ask("open", input=private, trust_once=True)
+        expect(response["ok"] and B.comp.private and B.mpv.props["path"] == private,
+               "未能在本机播放个人链接")
+        expect(await until(lambda: any(m.get("view") == "away" for m in reports), 3), "没有收到个人状态")
+        B.mpv.load_delay = 2.3
+        await B.call("room.back")
+        expect(await until(lambda: B.comp._on_current() and abs(A.pos()-B.pos()) < .5, 8),
+               "回房后未对齐")
+        pending = [m for m in reports if m.get("loading") or m.get("view") == "away"]
+        expect(any(m.get("loading") for m in pending), "没有捕捉到慢加载期间的报告")
+        expect(not any("media.example" in str(m) or "private-video" in str(m) for m in reports),
+               "个人链接进入房间状态报告")
+        expect(all(m.get("file") is None and m.get("pos") is None for m in pending),
+               "个人状态或换片还在上报文件或进度")
+        expect(await until(lambda: reports[-1].get("item") == r.state.current and reports[-1].get("file"), 3),
+               "回房后未恢复正常状态报告")
 
 
 @scenario("片尾：同看的人一致地换片或停住，不连跳两部；等候者和自己看的人不被加载")

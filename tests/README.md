@@ -11,6 +11,8 @@
 | `python tests/test_integration.py` | 同步：真服务器 + 真伴随程序 + 假 mpv |
 | `YQK_LATENCY=0.12 python tests/test_integration.py` | 同上，每个方向加 120 ms 延迟和抖动 |
 | `python tests/test_multi.py [场景名…] [--strict]` | 多人场景：每人一条可设延迟、可断线的链路，覆盖同时快进、同时暂停、延迟抖动、缓冲、切清晰度、断线重连、片尾换片、房主锁定、房间倍速。Test14 新规则没实现时记「待实现」，`--strict` 时算失败 |
+| `python tests/test_netclient.py` | 本地 TCP 连接的握手取消、重连退避、时钟重采样与无效样本 |
+| `python tests/test_room_reports.py` | 新旧版成员报告隐私、长时间运行的时钟、标题过滤和同一编号重用。多端补测用 `python tests/test_multi.py --strict silent_link return_privacy` |
 | `python tests/test_native_host.py [mpv.exe]` | 浏览器转发器；第二部分启动真 mpv（无窗口、无声音，用临时文件夹） |
 | `python tests/test_browser.py 扩展文件夹 [浏览器.exe]` | 只在 Windows：真 Edge（无界面）+ 扩展 + 真 mpv。会临时登记本机组件，测完删掉；已经登记过就不运行。`YQK_ONLINE=1` 时再放一个真实 B站 视频。正式版 Chrome 不允许用命令行装扩展，跑不了 |
 | `python tests/test_panel.py [浏览器.exe]` | 旧版面板（无界面浏览器），生成 panel_*.png 截图 |
