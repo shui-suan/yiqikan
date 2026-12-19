@@ -71,7 +71,9 @@ class SchemaTests(unittest.TestCase):
             s.parse_index(INDEX.replace(b"1.0.0", b"1.0.1"))
 
     def test_network_is_fixed_and_bounded(self):
+        from email.message import Message
         response = Mock(status=200)
+        response.headers = Message()
         response.geturl.return_value = INDEX_URL
         cm = Mock()
         cm.__enter__ = Mock(return_value=response)

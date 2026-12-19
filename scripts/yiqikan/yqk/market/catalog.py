@@ -25,6 +25,7 @@ def download():
     # Importing urllib/SSL at desktop startup is unnecessary for offline use.
     from urllib.request import HTTPRedirectHandler, Request, build_opener
     from urllib.error import HTTPError
+    from http.client import HTTPException
 
     class FixedOrigin(HTTPRedirectHandler):
         def redirect_request(self, *args):
@@ -36,12 +37,28 @@ def download():
         with build_opener(FixedOrigin()).open(req, timeout=4) as response:
             if response.status != 200 or response.geturl() != INDEX_URL:
                 raise ValueError
+            # HTTPResponse.read1() may signal EOF even when Content-Length has
+            # not been satisfied. A parseable JSON prefix is not proof that the
+            # complete response arrived. Reject ambiguous framing as well.
+            lengths = response.headers.get_all("Content-Length") or []
+            encodings = response.headers.get_all("Transfer-Encoding") or []
+            if encodings and (lengths or len(encodings) != 1 or encodings[0].lower() != "chunked"):
+                raise ValueError
+            expected = None
+            if lengths:
+                if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                    raise ValueError
+                expected = int(lengths[0])
+                if expected > s.MAX_INDEX:
+                    s.invalid("在线市场索引超过大小限制")
             body = bytearray()
             while len(body) <= s.MAX_INDEX:
                 if time.monotonic() > deadline:
                     raise TimeoutError
-                block = response.read1(32768)
+                block = response.read1(min(32768, s.MAX_INDEX + 1 - len(body)))
                 if not block:
+                    if expected is not None and expected != len(body):
+                        raise ValueError
                     return bytes(body)
                 body.extend(block)
             s.invalid("在线市场索引超过大小限制")
@@ -49,7 +66,7 @@ def download():
         exc.close()
         if exc.code == 404:
             raise BridgeError("UNAVAILABLE", "GitHub 尚未提供索引，仍可离线安装") from None
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         pass
     raise BridgeError("UNAVAILABLE", "暂时无法刷新 GitHub 索引，仍可使用本机市场")
 
