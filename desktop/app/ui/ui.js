@@ -289,6 +289,9 @@
     let landingHtml = "";
     let chatMounted = false;
     let chatDraft = "";
+    let displayedChat = null;
+    let unread = 0;
+    let chatSession = 0;
     let unsubEvents = null;
     let historyRevision = 0;
     let readyTimeout = null;
@@ -1088,7 +1091,7 @@
         items: data.playlist, total: data.playlistTotal ?? data.count, rev: data.playlistRev,
       });
       if (Array.isArray(data.items)) setRoomPage(data);
-      if (Array.isArray(data.chat)) r.chat = data.chat.slice();
+      if (Array.isArray(data.chat)) r.chat = data.chat.slice(-300);
 
       if (r.loading && r.following) clearTimeout(endTimer);
       if (st.playback.replacing && !st.playback.loading && !st.playback.loaded &&
@@ -1107,6 +1110,10 @@
         r.waiting = false;
         r.title = "";
         chatDraft = "";
+        chatSession++;
+        displayedChat = null;
+        r.chat = [];
+        unread = 0;
         r.following = false;
         r.missingFile = "";
         r.untrusted = r.failed = null;
@@ -1459,9 +1466,10 @@
           renderSideBody();
           if (!showPlayerStage()) renderLanding();
         } else if (name === "room.chat") {
+          if (!st.room.active) return;
           st.room.chat.push(data);
           if (st.room.chat.length > 300) st.room.chat.shift();
-          renderChatMessagesOnly();
+          renderChatMessagesOnly(data);
         } else if (name === "room.missing_file") {
           st.room.missingFile = data.name || "当前房间视频";
           renderStageBanner();
@@ -3034,30 +3042,57 @@
     }
 
     // -------------------------------------------------------- 侧栏成员、聊天、片单与插件
-    function renderChatMessagesOnly() {
+    function chatMessageHtml(m) {
+      if (m.kind === "sys" || m.kind === "error") {
+        return '<div class="yqk-msg sys">' + esc(m.text) + '</div>';
+      }
+      let time = m.time || "";
+      if (!time && Number.isFinite(m.ts)) {
+        const date = new Date(m.ts * 1000);
+        if (Number.isFinite(date.valueOf())) time = date.toTimeString().slice(0, 5);
+      }
+      return '<div class="yqk-msg">' + avatar(m.from || "?", 26) +
+        '<div class="yqk-msg-body">' +
+          '<div class="yqk-msg-sender"><strong>' + esc(m.from || "成员") + '</strong><span class="yqk-num">' + esc(time) + '</span></div>' +
+          '<div class="yqk-msg-text">' + esc(m.text || "") + '</div>' +
+        '</div></div>';
+    }
+
+    function showUnread(count) {
+      unread = Math.min(300, count);
+      const button = elSideBody.querySelector("[data-act=chat-latest]");
+      if (!button) return;
+      button.hidden = !unread;
+      button.textContent = unread ? (unread > 99 ? "99+" : unread) + " 条新消息 ↓" : "";
+    }
+
+    function nearChatEnd(box) {
+      return box.scrollHeight - box.clientHeight - box.scrollTop <= 8;
+    }
+
+    function renderChatMessagesOnly(entry) {
+      const list = st.room.chat;
+      if (!chatMounted || (!entry && displayedChat === list)) return;
       const box = elSideBody.querySelector("#yqk-messages");
       if (!box) return;
-      if (!st.room.chat.length) {
-        box.innerHTML = '<div class="yqk-msg sys">房间已就绪</div>';
-        return;
-      }
-      const follow = box.scrollHeight - box.clientHeight - box.scrollTop <= 8;
-      const messages = st.room.chat.map(function (m) {
-        if (m.kind === "sys" || m.kind === "error") {
-          return '<div class="yqk-msg sys">' + esc(m.text) + '</div>';
+      const follow = nearChatEnd(box);
+      if (entry && displayedChat === list && list.length > 1) {
+        // Keep old nodes in place so a selection and the reading position
+        // survive a new message, even after reaching the in-memory limit.
+        if (box.childElementCount === list.length) {
+          const first = box.firstElementChild;
+          const delta = follow ? 0 : first.nextElementSibling.offsetTop - first.offsetTop;
+          first.remove();
+          if (!follow) box.scrollTop -= delta;
         }
-        return (
-          '<div class="yqk-msg">' +
-            avatar(m.from || "?", 26) +
-            '<div class="yqk-msg-body">' +
-              '<div class="yqk-msg-sender"><strong>' + esc(m.from || "成员") + '</strong><span>' + esc(m.time || "") + '</span></div>' +
-              '<div class="yqk-msg-text">' + esc(m.text || "") + '</div>' +
-            '</div>' +
-          '</div>'
-        );
-      }).join("");
-      if (box.innerHTML === messages) return;
-      box.innerHTML = messages;
+        box.insertAdjacentHTML("beforeend", chatMessageHtml(entry));
+        if (!follow) showUnread(unread + 1);
+      } else {
+        displayedChat = list;
+        box.innerHTML = list.length ? list.map(chatMessageHtml).join("")
+          : '<div class="yqk-msg sys">房间已就绪</div>';
+        showUnread(0);
+      }
       if (follow) box.scrollTop = box.scrollHeight;
     }
 
@@ -3178,38 +3213,53 @@
 
       if (chatMounted && st.room.active) chatDraft = elSideBody.querySelector("#yqk-chat-input")?.value || "";
       chatMounted = false;
+      displayedChat = null;
 
       if (activeTab === "room" && st.room.active) {
         elSideBody.innerHTML =
           '<section class="yqk-room-members" id="yqk-room-members">' + buildRoomMembersInner() + '</section>' +
           '<div class="yqk-chat-head">' +
             '<span>房间聊天</span>' +
+            '<button type="button" class="yqk-chat-latest" data-act="chat-latest" hidden></button>' +
             '<button type="button" class="yqk-switch" data-act="room-osd-chat">' +
               '<span>画面弹幕</span><span id="yqk-osd-toggle" class="yqk-toggle ' + (st.room.osdChat ? "yes" : "") + '"><i></i></span>' +
             '</button>' +
           '</div>' +
-          '<div class="yqk-messages" id="yqk-messages"></div>' +
+          '<div class="yqk-messages" id="yqk-messages" role="log" aria-label="房间聊天"></div>' +
           '<form class="yqk-chat-form" id="yqk-chat-form">' +
             '<input id="yqk-chat-input" type="text" maxlength="500" placeholder="发条消息…" autocomplete="off">' +
             '<button type="submit" class="yqk-btn icon sm" title="发送">' + icon("send", 15) + '</button>' +
           '</form>';
         chatMounted = true;
-        elSideBody.querySelector("#yqk-chat-input").value = chatDraft;
+        const messages = elSideBody.querySelector("#yqk-messages");
+        messages.addEventListener("scroll", () => {
+          if (unread && messages.isConnected && nearChatEnd(messages)) showUnread(0);
+        }, {passive:true});
+        const inputEl = elSideBody.querySelector("#yqk-chat-input");
+        inputEl.value = chatDraft;
+        let composing = false, pending = false;
+        inputEl.addEventListener("compositionstart", () => { composing = true; });
+        inputEl.addEventListener("compositionend", () => { composing = false; });
         renderChatMessagesOnly();
 
         const chatForm = elSideBody.querySelector("#yqk-chat-form");
         if (chatForm) {
           chatForm.addEventListener("submit", async function (e) {
             e.preventDefault();
-            const inputEl = elSideBody.querySelector("#yqk-chat-input");
-            const text = (inputEl && inputEl.value || "").trim();
+            if (composing || pending || !st.room.active) return;
+            const draft = inputEl.value, text = draft.trim(), session = chatSession;
             if (!text) return;
-            inputEl.value = "";
+            pending = true;
             try {
               await syncCall("room.chat", { text: text });
+              if (destroyed || session !== chatSession) return;
+              const field = elSideBody.querySelector("#yqk-chat-input");
+              if (field && field.value === draft && !composing) field.value = "";
+              if (chatDraft === draft) chatDraft = "";
             } catch (err) {
-              inputEl.value = text;
-              showToast("error", (err && err.message) || "发送失败");
+              if (!destroyed && session === chatSession) showToast("error", err.message || "发送失败");
+            } finally {
+              pending = false;
             }
           });
         }
@@ -3888,6 +3938,12 @@
             showToast("error", (err && err.message) || "切换准备状态失败");
           }
           return;
+        case "chat-latest": {
+          const box = elSideBody.querySelector("#yqk-messages");
+          if (box) box.scrollTop = box.scrollHeight;
+          showUnread(0);
+          return;
+        }
         case "room-osd-chat":
           try {
             const nextOsd = !st.room.osdChat;

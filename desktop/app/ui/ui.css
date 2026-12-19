@@ -1346,7 +1346,18 @@ h1, h2, h3, p { margin: 0; }
 .yqk-toggle.yes { background: var(--yqk-accent); }
 .yqk-toggle.yes i { transform: translateX(12px); }
 
+.yqk-chat-latest {
+  border: none;
+  padding: 0 5px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--yqk-accent);
+  font: inherit;
+  white-space: nowrap;
+}
+.yqk-chat-latest:hover { text-decoration: underline; }
 .yqk-messages {
+  overflow-anchor: none;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1355,7 +1366,7 @@ h1, h2, h3, p { margin: 0; }
   flex-direction: column;
   gap: 10px;
 }
-.yqk-msg { display: flex; gap: 8px; align-items: flex-start; }
+.yqk-msg { display: flex; gap: 8px; align-items: flex-start; flex: none; overflow-wrap: anywhere; }
 .yqk-msg.sys {
   justify-content: center;
   font-size: var(--yqk-fs-xs);

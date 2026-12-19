@@ -208,6 +208,63 @@ check("禁用历史不展示旧记录，首帧就绪和纯音频状态独立", a
   assert.match(await p.innerText("#video-slot"), /纯音频/);
 });
 
+check("聊天追加保留选区、时间和阅读位置，满 300 条后仍可回到最新消息", async (p, act) => {
+  const result = await p.evaluate(() => {
+    const {mock} = YqkPreview;
+    const send = (name, data) => mock.hostEvent("plugin.event", {plugin_id:"sync",name,data});
+    const msg = i => ({from:"同伴", text:"对话 " + i, ts:1710300000+i});
+    send("room.state", {chat:Array.from({length:300}, (_,i) => msg(i))});
+    const box = document.querySelector("#yqk-messages");
+    const node = box.children[195].querySelector(".yqk-msg-text");
+    node.scrollIntoView({block:"center"});
+    getSelection().selectAllChildren(node);
+    const top = node.getBoundingClientRect().top;
+    send("room.state", {latency_ms:128});
+    send("room.chat", msg(300));
+    send("room.chat", msg(301));
+    return {kept:node.isConnected, selection:String(getSelection()), count:box.childElementCount,
+      delta:Math.abs(node.getBoundingClientRect().top-top), timestamp:box.lastChild.querySelector(".yqk-msg-sender span").textContent};
+  });
+  assert(result.kept);
+  assert.equal(result.selection, "对话 195");
+  assert.equal(result.count, 300);
+  assert(result.delta <= 1, String(result.delta));
+  assert.match(result.timestamp,/^[0-2]\d:\d{2}$/);
+  const latest = p.locator("[data-act=chat-latest]");
+  assert.match(await latest.innerText(), /2/);
+  await act("chat-latest");
+  assert(!await latest.isVisible());
+  assert(await p.locator("#yqk-messages").evaluate(box => box.scrollHeight-box.clientHeight-box.scrollTop < 2));
+});
+
+check("输入法选字不发送，慢回执与发送失败不覆盖新草稿，退房清空聊天", async p => {
+  const input = p.locator("#yqk-chat-input");
+  await input.fill("原来的消息");
+  await p.evaluate(() => {
+    const {mock} = YqkPreview, orig = mock.request.bind(mock);
+    window.sends = 0;
+    mock.request = (type, p) => {
+      if (p?.action !== "room.chat") return orig(type, p);
+      sends++;
+      return new Promise((resolve, reject) => {window.rejectSend = reject;});
+    };
+    const field = document.getElementById("yqk-chat-input");
+    field.dispatchEvent(new CompositionEvent("compositionstart"));
+    field.form.requestSubmit();
+    field.dispatchEvent(new CompositionEvent("compositionend"));
+  });
+  assert.equal(await p.evaluate(() => sends), 0);
+  await input.press("Enter");
+  await input.fill("新的草稿");
+  await p.evaluate(() => rejectSend(new Error("连接中断")));
+  assert.equal(await input.inputValue(), "新的草稿");
+  assert.equal(await p.evaluate(() => sends), 1);
+  await pushRoomState(p, {active:false, connected:false, connecting:false});
+  await p.evaluate(() => YqkPreview.mock.hostEvent("plugin.event",
+    {plugin_id:"sync", name:"room.chat", data:{from:"上间房",text:"迟到的回执"}}));
+  assert.deepEqual(await p.evaluate(() => YqkPreview.app.getState().room.chat), []);
+});
+
 check("聊天空格、发消息、私人选片、取消分享、回房、退房保留片单", async (p, act) => {
   const input = p.locator("#yqk-chat-input");
   await input.fill("测试");

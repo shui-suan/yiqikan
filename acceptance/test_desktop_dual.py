@@ -187,6 +187,32 @@ async def local_subtitle(host, player, guest, viewer):
     print("通过  拖入房间落点的字幕仅本机加载，调节延迟及显隐不改变同看或画面尺寸")
 
 
+async def chat(host, guest):
+    async def post(message):
+        await host.js("""{q('#yqk-chat-input').value=%s;q('#yqk-chat-form').requestSubmit()}""" %
+                      json.dumps(message))
+        await host.until("q('#yqk-chat-input').value===''", 3)
+        await guest.until("q('#yqk-messages .yqk-msg:last-child .yqk-msg-text')?.textContent===%s" %
+                          json.dumps(message), 4)
+
+    for number in range(10):
+        await post("聊天回归 %d · 中文和表情 🙂" % number)
+    await guest.js("""{
+        const box=q('#yqk-messages');box.scrollTop=0;
+        window.firstChat=q('#yqk-messages .yqk-msg-text');
+        getSelection().selectAllChildren(firstChat);
+    }""")
+    await post("我看到了 <b>这行字</b>")
+    await guest.until("!!q('[data-act=chat-latest]')?.offsetWidth", 4)
+    assert await guest.js(r"""firstChat.isConnected && getSelection().toString()===firstChat.textContent &&
+        !q('#yqk-messages b') && q('#yqk-messages').scrollTop===0 &&
+        /^\d\d:\d\d$/.test(q('#yqk-messages .yqk-msg-sender span').textContent)""")
+    await action(guest, "chat-latest")
+    assert await guest.js("""!q('[data-act=chat-latest]').offsetWidth &&
+        q('#yqk-chat-input').value==='草稿保留'""")
+    print("通过  真实聊天追加、时间、转义、选择文字、回到最新和保留输入草稿")
+
+
 async def together(host, player, guest, settings):
     rig.HOST = guest.host_dir
     guest.settings["windows"] = "dual"
@@ -211,6 +237,7 @@ async def together(host, player, guest, settings):
         for app in (host, player, guest, viewer):
             await app.until("room.connected && room.members.length===2", 12)
         await guest.js("q('#yqk-chat-input').value='草稿保留'")
+        await chat(host, guest)
         await action(host, "drawer-share-current")
         await action(host, "share-now")
         await guest.until("room.waiting && !!q('#yqk-stage-banner.waiting [data-act=room-back]')?.offsetWidth", 8)
