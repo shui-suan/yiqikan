@@ -3477,6 +3477,7 @@
     }
 
     async function handleAction(act, target) {
+      if (marketView && act.startsWith("drawer-") && marketView.guardLeave(() => handleAction(act, target))) return;
       const id = target && target.dataset ? target.dataset.id : "";
       const scopeAttr = target && target.dataset ? target.dataset.scope : "";
       const valAttr = target && target.dataset ? target.dataset.value : "";

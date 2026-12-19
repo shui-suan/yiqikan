@@ -182,6 +182,26 @@
 }
 .mk-status { margin-inline: var(--mk-gutter); overflow: auto; max-height: 62px; }
 .mk-status.mk-error { background: var(--yqk-danger-soft); }
+.mk-leave {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 8px var(--mk-gutter);
+  border-block: 1px solid var(--yqk-line);
+  background: var(--yqk-surface-bar);
+}
+.mk-leave span { flex-basis: 100%; font-weight: 600; }
+.mk-leave .yqk-btn { padding-inline: 6px; }
+.mk-row p, .mk-view strong, .mk-view small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.mk-row p { -webkit-line-clamp: 3; }
 .yqk-market .mk-warning, .mk-confirm { background: var(--yqk-warn-soft); }
 .mk-dependency .yqk-btn { margin: 2px 0 2px 4px; }
 .mk-detail { padding: 4px 0; }

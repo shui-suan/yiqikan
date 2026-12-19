@@ -47,6 +47,7 @@
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft;
     let nativeKey, hasDanmaku = enabled("danmaku");
+    let pendingLeave = null, returnFocus = null;
     let clockBox, clockPending, nextTick = 0;
     const request = (action, data = {}) => client.request("market." + action, data);
     const $ = selector => root.querySelector(selector);
@@ -68,8 +69,15 @@
       <select aria-label="安装状态" class="mk-filter"><option value="installed">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="updates">可更新</option></select>
     </div>
     <div class="mk-status" role="status" aria-live="polite" hidden></div>
+    <div class="mk-leave" role="group" aria-label="未保存的修改" hidden>
+      <span>插件设置有未保存的修改</span>
+      ${btn("keep-edit", "继续编辑", "plain")}
+      ${btn("discard", "放弃修改", "quiet mk-remove")}
+      ${btn("save-leave", "保存并离开", "mk-install")}
+    </div>
     <div class="mk-content"></div>`;
     const content = $(".mk-content"), status = $(".mk-status");
+    const prompt = $(".mk-leave");
     const setStatus = (msg = "", error = false) => {
       if (dead) return;
       status.textContent = msg;
@@ -78,6 +86,40 @@
     };
     function fail(err) {
       setStatus(err?.message || "未连接插件市场，请稍后重试", true);
+    }
+    function guardLeave(next) {
+      if (!dirty || dead) return false;
+      if (busy) return true;
+      if (!pendingLeave) {
+        pendingLeave = next;
+        returnFocus = document.activeElement;
+        status.hidden = true;
+        prompt.hidden = false;
+        $('[data-mk="save-leave"]').hidden = stale;
+        content.inert = true;
+      }
+      $('[data-mk="keep-edit"]').focus({ preventScroll: true });
+      return true;
+    }
+    function cancelLeave() {
+      pendingLeave = null;
+      prompt.hidden = true;
+      status.hidden = !status.textContent;
+      content.inert = false;
+      if (returnFocus?.isConnected && root.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+      returnFocus = null;
+    }
+    async function finishLeave(save) {
+      const next = pendingLeave;
+      if (!next) return;
+      cancelLeave();
+      if (save) {
+        if (stale) return externalEdit();
+        await click($('[data-mk="save"]'));
+        if (dirty || dead) return;
+      }
+      dirty = false;
+      await next();
     }
     function chrome(subpage) {
       $(".mk-nav").hidden = subpage;
@@ -229,6 +271,7 @@
       return { grants, settings: draft };
     }
     function externalEdit() {
+      if (pendingLeave) cancelLeave();
       stale = true;
       editState();
       for (const el of content.querySelectorAll("button, input, select")) el.disabled = true;
@@ -325,9 +368,15 @@
           if (["STALE", "DAMAGED"].includes(err?.code)) await list();
         }
       } finally {
-        content.inert = false;
+        content.inert = !!pendingLeave;
         root.removeAttribute("aria-busy");
         busy = false;
+        // Inert elements cannot receive focus while the request is in progress.
+        const confirm = content.querySelector(".mk-confirm");
+        if (confirm && !dead && !pendingLeave) {
+          confirm.scrollIntoView({ block: "nearest" });
+          confirm.querySelector("button").focus({ preventScroll: true });
+        }
       }
     }
     async function importFile(file) {
@@ -345,6 +394,18 @@
       filter = $(".mk-filter").value = "installed";
       offset = 0;
       return list();
+    }
+    async function back() {
+      await list();
+      if (lastFocus && !dead) {
+        content.inert = false;
+        $(`[data-market-id="${lastFocus}"] .mk-view`)?.focus();
+      }
+    }
+    function requestBack() {
+      // Prompt before change() clears the current status, which can contain
+      // the only way to reload a draft invalidated by the other window.
+      if (!guardLeave(back)) change(back);
     }
     async function click(target) {
       const action = target.dataset.mk, obj = detail?.manifest;
@@ -364,10 +425,8 @@
             setStatus("已开启内置弹幕");
           }
           return;
-        case "back":
-          await list();
-          if (lastFocus) $(`[data-market-id="${lastFocus}"] .mk-view`)?.focus();
-          return;
+        case "discard": return finishLeave(false);
+        case "save-leave": return finishLeave(true);
         case "prev": offset = Math.max(0, offset - page.page_size); return list();
         case "next": offset += page.items.length; return list();
         case "retry": return list();
@@ -430,7 +489,6 @@
           box.className = "mk-confirm";
           box.innerHTML = `<span>${label}</span>${btn("cancel", "取消", "quiet")}${btn("confirm-" + action, "确认", "plain")}`;
           target.parentElement.append(box);
-          box.querySelector("button").focus();
           return;
         }
         case "cancel": return target.closest(".mk-confirm").remove();
@@ -461,6 +519,8 @@
     });
     root.addEventListener("click", e => {
       const target = e.target.closest("[data-mk]");
+      if (target?.dataset.mk === "back") return requestBack();
+      if (target?.dataset.mk === "keep-edit") return cancelLeave();
       if (target && !target.disabled) change(() => click(target));
     });
     root.addEventListener("change", e => {
@@ -497,10 +557,17 @@
     else list();
     return {
       clockTick,
+      guardLeave,
       key(e) {
         if (dead || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return false;
         const search = $(".mk-search input");
-        if (e.ctrlKey && e.key.toLowerCase() === "f" && !detail && tab !== "builtin") {
+        if (e.key === "Escape" && pendingLeave) {
+          cancelLeave();
+        } else if (e.key === "Escape" && $(".mk-confirm")) {
+          $(".mk-confirm").remove();
+        } else if (e.ctrlKey && e.key.toLowerCase() === "s" && detail && draft) {
+          if (dirty && !stale && !pendingLeave) change(() => click($('[data-mk="save"]')));
+        } else if (e.ctrlKey && e.key.toLowerCase() === "f" && !detail && tab !== "builtin") {
           search.focus();
           search.select();
         } else if (e.key === "Enter" && e.target === search) {
@@ -509,7 +576,7 @@
             if (!dead && data?.items.length) await click($(".mk-view"));
           });
         } else if (e.key === "Escape" && detail) {
-          change(() => click($('[data-mk="back"]')));
+          requestBack();
         } else if (e.key === "Escape" && query) {
           search.value = "";
           search.dispatchEvent(new Event("input", { bubbles: true }));
