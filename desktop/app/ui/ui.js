@@ -3226,17 +3226,11 @@
         }
         case "toggle-fold":
           if (st.role === "player") {
-            if (st.drawer) {
-              closeDrawer();
-              return;
-            }
+            // The native panel and an in-progress input in this window are independent.
+            const on = !st.panelVisible;
             try {
-              const res = await client.request("window.panel_visible", { on: !st.panelVisible });
-              if (res && typeof res.panel_visible === "boolean") {
-                st.panelVisible = res.panel_visible;
-              } else {
-                st.panelVisible = !st.panelVisible;
-              }
+              const res = await client.request("window.panel_visible", { on });
+              st.panelVisible = typeof res?.panel_visible === "boolean" ? res.panel_visible : on;
               renderHeader();
               tools.updateSideButton();
             } catch (err) {

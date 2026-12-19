@@ -1258,7 +1258,15 @@
       request: request,
       onEvent: onEvent,
       // Preview and tests only: pretend the desktop window sent an event (e.g. window.gesture).
-      hostEvent: emit,
+      hostEvent: function (type, payload) {
+        // Keep subsequent mock replies in the window the preview switched to.
+        if (type === "window.presentation" || type === "window.state") {
+          if (payload.role) sim.role = payload.role;
+          if (payload.docked) sim.docked = payload.docked;
+          if (typeof payload.panel_visible === "boolean") sim.panelVisible = payload.panel_visible;
+        }
+        emit(type, payload);
+      },
       renderPreviewCanvas: renderPreviewCanvas,
       loadPreset: loadPreset,
     };

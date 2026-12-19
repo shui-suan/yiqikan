@@ -76,6 +76,16 @@ check("窄窗内可以直接打开、存片单、粘贴、进房和切换主题"
   for (const [key, focus] of [["drawer-url", "yqk-url-input"], ["drawer-room", "yqk-join-invite"]]) {
     await act(key);
     assert.equal(await p.evaluate(() => document.activeElement.id), focus);
+    // WebView2 supplies the native edit menu. Neither the menu nor the
+    // subsequent paste may be intercepted by the page's global handlers.
+    assert(await p.locator("#" + focus).evaluate(input => {
+      const opts = { bubbles: true, cancelable: true };
+      const data = new DataTransfer();
+      data.setData("text/plain", "https://example.invalid/video");
+      return input.dispatchEvent(new MouseEvent("contextmenu", { ...opts, button: 2 })) &&
+        input.dispatchEvent(new ClipboardEvent("paste", { ...opts, clipboardData: data })) &&
+        document.activeElement === input;
+    }));
     assert.equal((await p.locator("#yqk-shell").boundingBox()).width, 360);
     await p.keyboard.press("Escape");
     await p.waitForSelector(".panel-pick");
@@ -582,6 +592,34 @@ check("提示、成员和追赶不挤压画面，收起侧栏后回房和追赶�
   await act("toggle-fold");
   await p.waitForSelector("#yqk-side #yqk-stage-banner .yqk-banner-actions [data-act=room-catchup]");
   assert.equal(await p.isVisible("#yqk-deck-right [data-act=room-catchup]"), false);
+});
+
+check("独立放映窗顶栏收放侧栏，按钮响应窗口状态，保留未提交的链接", async p => {
+  await p.setViewportSize({width:765,height:540});
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation",
+    {role:"player", docked:"right", player_visible:true, panel_visible:true}));
+  const toggle = p.locator(".role-player #yqk-header [data-act=toggle-fold]");
+  async function expectPanel(visible) {
+    const name = visible ? "收起侧边栏" : "展开侧边栏";
+    await p.getByRole("button", { name, exact:true }).waitFor();
+    assert.equal(await toggle.getAttribute("aria-expanded"), String(visible));
+    assert.equal(await toggle.getAttribute("title"), name);
+    assert.equal(await toggle.evaluate(b => b.classList.contains("lit")), visible);
+    assert.equal(await p.isVisible("#yqk-side"), false);
+  }
+  await expectPanel(true);
+  await toggle.click();
+  await expectPanel(false);
+  await toggle.click();
+  await expectPanel(true);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.state", {panel_visible:false}));
+  await expectPanel(false);
+  const draft = "https://example.invalid/new-video";
+  await p.evaluate(url => YqkPreview.app.openUrlWithValue(url), draft);
+  await toggle.click();
+  assert.equal(await p.inputValue("#yqk-url-input"), draft);
+  await p.keyboard.press("Escape");
+  await expectPanel(true);
 });
 
 check("独立放映窗单轨、双轨与追赶操作都在播控栏内，切换不改变画面", async (p, act) => {

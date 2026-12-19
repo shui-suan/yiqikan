@@ -43,7 +43,9 @@ async def pages(app):
         page.session = session["sessionId"]
         await page.until("!!document.querySelector('.yqk-shell.role-%s')" % role, 15)
         await page.js("""window.q=s=>document.querySelector(s);window.last={};window.room={};window.personal=[];
+            window.hostState={};
             chrome.webview.addEventListener('message',({data:m})=>{
+                if(m.type==='window.state')hostState=m.payload;
                 if(m.type==='playback.updated')last=m.payload;
                 if(m.type==='queue.updated')personal=m.payload.items;
                 if(m.type==='plugin.event' && m.payload.name==='room_updated')room=m.payload.data;
@@ -60,6 +62,18 @@ async def docked(panel, player, side):
             return
         await asyncio.sleep(.1)
     raise AssertionError((side, p, v))
+
+
+async def toggle_panel(panel, player, visible):
+    """从放映页操作真实按钮，同时核对两个页面和系统窗口。"""
+    selector = "#yqk-header [data-act=toggle-fold]"
+    await click(player, selector)
+    for page in (player, panel):
+        await page.until("hostState.player_visible && hostState.panel_visible===%s" % json.dumps(visible), 5)
+    assert rig.u.IsWindowVisible(player.hwnd)
+    assert bool(rig.u.IsWindowVisible(panel.hwnd)) == visible
+    await player.until("q('%s')?.getAttribute('aria-expanded')==='%s'" % (selector, json.dumps(visible)), 4)
+    assert await player.js("!!q('%s')?.offsetWidth && !q('#yqk-side').offsetWidth" % selector)
 
 
 async def empty_player(panel, player):
@@ -176,12 +190,19 @@ async def together(host, player, guest, settings):
         await fit(viewer)
         assert await guest.js("q('#yqk-chat-input').value==='草稿保留'")
         print("通过  两套双窗客户端同房，朋友开片时只显示面板，主动加入才展开，聊天草稿保留")
+        await toggle_panel(guest, viewer, False)
+        await toggle_panel(guest, viewer, True)
+        await docked(guest, viewer, "right")
+        assert await guest.js("room.connected && !room.private && !last.paused && q('#yqk-chat-input').value==='草稿保留'")
+        await toggle_panel(guest, viewer, False)
         pos = await player.js("last.pos")
         rig.u.PostMessageW(viewer.hwnd, 0x0010, 0, 0)
         await guest.until("room.private && last.paused && !!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 5)
         await player.until("!last.paused && !room.playback.paused && last.pos>%.3f" % (pos + .6), 5)
         assert rig.u.IsWindowVisible(guest.hwnd) and not rig.u.IsWindowVisible(viewer.hwnd)
+        await guest.until("hostState.panel_visible && !hostState.player_visible", 5)
         assert await guest.js("room.connected && q('#yqk-chat-input').value==='草稿保留'")
+        print("通过  收放侧栏不脱离同看，侧栏隐藏时关闭放映窗会找回面板和聊天草稿")
         await action(guest, "open-player-win")
         await docked(guest, viewer, "right")
         await viewer.until("!!q('#yqk-seek-public')?.offsetWidth && !!q('#yqk-deck-right [data-act=room-back]')?.offsetWidth", 5)
@@ -233,6 +254,14 @@ async def check(panel, guest, tmp):
         before = await fit(player)
         assert not await panel.js("q('#video-slot').offsetWidth")
         print("通过  空闲只显示面板，面板投放开播后放映窗贴在左边，画面与占位一致", before)
+        await toggle_panel(panel, player, False)
+        pos = await player.js("last.pos")
+        await player.until("!last.paused && last.pos>%.3f" % (pos+.6), 5)
+        assert await fit(player) == before
+        await toggle_panel(panel, player, True)
+        await docked(panel, player, "right")
+        assert await fit(player) == before
+        print("通过  放映窗顶栏可独立收放侧栏，播放继续，普通窗口画面尺寸不变")
         await action(panel, "go-home")
         await panel.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
         pos = await panel.js("last.pos")
@@ -256,6 +285,11 @@ async def check(panel, guest, tmp):
                 assert await panel.js("!q('#yqk-dock-ear').hidden && q('#yqk-dock-ear').dataset.side==='%s'" % edge)
             else:
                 assert await panel.js("q('#yqk-dock-ear').hidden")
+            await toggle_panel(panel, player, False)
+            await toggle_panel(panel, player, True)
+            if side != "none":
+                await docked(panel, player, side)
+            assert await player.js("hostState.docked==='%s'" % side)
             assert await fit(player) == before
             assert await player.js("last.paused")
         assert await panel.js("q('#yqk-mini-toggle svg').getBoundingClientRect().width > 0")

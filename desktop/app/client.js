@@ -144,6 +144,8 @@
   }
 
   async function request(type, payload = {}) {
+    // The panel must remain reachable even while the playback bridge reconnects.
+    if (type === "window.panel_visible" || type === "window.state") return send(type, payload);
     if (["window.fullscreen", "window.wide", "window.pip"].includes(type)) {
       const state = await send(type, { on: !!payload.enabled });
       return { enabled: state[type.slice(7)] };
