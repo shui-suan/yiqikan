@@ -1691,9 +1691,15 @@ h1, h2, h3, p { margin: 0; }
   color: var(--yqk-text-muted);
 }
 
-/* 独立播放器窗模式（侧栏内容已移至独立控制面板窗，仅在打开本地抽屉时展开） */
+/* 独立播放器窗与独立面板窗微调 */
 .yqk-shell.role-player:not(.has-form) .yqk-side { display: none; }
 .yqk-shell.role-player #yqk-quick { display: none; }
+.yqk-shell.role-panel .yqk-mini-bar.is-panel-only {
+  min-height: 0;
+  padding: 10px 12px;
+  border-radius: var(--yqk-radius-sm);
+  background: var(--yqk-surface-card);
+}
 
 /* 尊重系统减少动态效果偏好 */
 @media (prefers-reduced-motion: reduce) {
