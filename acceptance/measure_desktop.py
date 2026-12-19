@@ -93,9 +93,9 @@ async def sample(root, seconds):
             "by_process": {key: [round(v, 2) for v in row] for key, row in result.items()}}
 
 
-async def one(seconds, hide=False):
+async def one(seconds, hide=False, archive_dir=None):
     with tempfile.TemporaryDirectory(prefix="yiqikan-perf-", ignore_cleanup_errors=True) as tmp:
-        panel = released(tmp)[1]
+        panel = released(tmp, archive_dir)[1]
         folder = Path(panel.config).parent
         rig.HOST = panel.host_dir
         assert panel.settings.get("windows") == "dual"
@@ -105,6 +105,7 @@ async def one(seconds, hide=False):
           const ready = new MutationObserver(() => {
             if (document.querySelector('#yqk-quick [data-act="drawer-url"]')) {
               window.panelReadyAt = Date.now(); ready.disconnect();
+              requestAnimationFrame(() => requestAnimationFrame(() => { window.presentAt=Date.now(); }));
             }
           });
           ready.observe(document.body, {childList:true, subtree:true});
@@ -122,6 +123,7 @@ async def one(seconds, hide=False):
             await panel.start()
             player = await pages(panel)
             ready = await panel.until("window.panelReadyAt", 10)
+            presented = await panel.until("window.presentAt", 5)
             await panel.js("counts={}")
             idle = await sample(panel.proc.pid, seconds)
             idle["events"] = await panel.js("counts")
@@ -133,7 +135,8 @@ async def one(seconds, hide=False):
             await player.js("counts={}")
             active = await sample(panel.proc.pid, seconds)
             active["events"] = await player.js("counts")
-            run = {"startup_ms": ready-start, "drop_to_ready_ms": frame-begin, "idle": idle, "active": active}
+            run = {"startup_ms": ready-start, "panel_frame_ms": presented-start,
+                   "drop_to_ready_ms": frame-begin, "idle": idle, "active": active}
             if hide:
                 await action(player, "ctrl-toggle")
                 await panel.until("last.paused", 4)
@@ -145,6 +148,13 @@ async def one(seconds, hide=False):
                 assert not rig.u.IsWindowVisible(player.hwnd)
                 t = time.perf_counter()
                 await action(panel, "go-player")
+                # fit() has a deliberate 80 ms settle delay. Report visibility
+                # separately from the subsequent slot-to-HWND geometry check.
+                while not rig.u.IsWindowVisible(player.hwnd):
+                    if time.perf_counter() - t > 5:
+                        raise RuntimeError("Playback window did not reappear")
+                    await asyncio.sleep(.002)
+                run["shown_ms"] = round(1000 * (time.perf_counter() - t), 2)
                 await fit(player)
                 run["restore_ms"] = round(1000 * (time.perf_counter() - t), 2)
             return run
@@ -156,22 +166,34 @@ async def one(seconds, hide=False):
                 panel.proc.wait(timeout=10)
 
 
-async def main(args):
-    runs = []
-    for _ in range(args.runs):
-        entry = await one(args.seconds, args.hide)
-        runs.append(entry)
-        print(json.dumps(entry))
-    med = {k: statistics.median(d[k] for d in runs) for k in ("startup_ms", "drop_to_ready_ms")}
-    if args.hide:
-        med["restore_ms"] = statistics.median(d["restore_ms"] for d in runs)
-    for state in (("idle", "active", "hidden") if args.hide else ("idle", "active")):
+def summarize(runs, hide):
+    times = ["startup_ms", "panel_frame_ms", "drop_to_ready_ms"]
+    if hide:
+        times.extend(("shown_ms", "restore_ms"))
+    med = {k: statistics.median(d[k] for d in runs) for k in times}
+    for state in (("idle", "active", "hidden") if hide else ("idle", "active")):
         med[state] = {k: statistics.median(d[state][k] for d in runs)
                       for k in ("private_mib", "cpu_core_pct", "resident_private_mib")
                       if all(d[state][k] is not None for d in runs)}
-    print("Medians", med)
+    return med
+
+
+async def main(args):
+    pairs = [("current", None)]
+    if args.compare:
+        pairs.insert(0, ("baseline", args.compare))
+    report = {name: {"runs": []} for name, _ in pairs}
+    for i in range(args.runs):
+        for name, source in (pairs if i % 2 == 0 else reversed(pairs)):
+            entry = await one(args.seconds, args.hide, source)
+            report[name]["runs"].append(entry)
+            print(json.dumps(dict(build=name, **entry)))
+    for name, result in report.items():
+        result["seconds"] = args.seconds
+        result["median"] = summarize(result["runs"], args.hide)
+        print(name, "Medians", result["median"])
     if args.out:
-        args.out.write_text(json.dumps(dict(seconds=args.seconds, runs=runs, median=med), indent=2) + "\n",
+        args.out.write_text(json.dumps(report if args.compare else report["current"], indent=2) + "\n",
                             encoding="utf-8")
 
 
@@ -180,5 +202,9 @@ if __name__ == "__main__":
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--hide", action="store_true", help="Also pause and hide the playback window, then restore it")
     parser.add_argument("--seconds", type=int, default=8)
+    parser.add_argument("--compare", type=Path, help="Alternate with a second dual package from this directory")
     parser.add_argument("--out", type=Path)
-    asyncio.run(main(parser.parse_args()))
+    args = parser.parse_args()
+    if args.runs < 1 or not 1 <= args.seconds <= 50:
+        parser.error("Use at least one run and 1 to 50 seconds per phase for the 60-second clip")
+    asyncio.run(main(args))
