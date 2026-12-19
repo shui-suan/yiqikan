@@ -807,3 +807,35 @@ check("房间片单标出播放状态，只有松手命中房间落点才加入�
   assert.equal(await p.locator("[data-drag-scope=room]").count(), 2);
   assert.equal(await p.isVisible("#video-slot"), false);
 });
+
+check("个人片单搜索保留焦点，窄窗可恢复，外部更新不会覆盖查询", async (p, act, choose) => {
+  await choose("home-resume");
+  await p.addStyleTag({content:".preview-ribbon{display:none}"});
+  await p.setViewportSize({width:360,height:510});
+  const names = p.locator(".lib-row strong");
+  await act("drawer-library");
+  await names.first().waitFor();
+  const query = p.locator(".lib-find input");
+  const title = await names.first().innerText();
+  await query.fill("无匹配");
+  await query.fill(title);
+  await p.waitForFunction(t => document.querySelectorAll(".lib-row").length === 1 &&
+    document.querySelector(".lib-row strong").textContent === t, title);
+  assert(await query.evaluate(el => el === document.activeElement));
+  assert(await p.locator(".yqk-library").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await p.locator("[data-lib=remove]").click();
+  await p.waitForSelector(".lib-empty");
+  await p.locator("[data-lib=trash]").click();
+  await names.first().waitFor();
+  assert.equal(await names.first().textContent(), title);
+  await p.locator("[data-lib=restore]").click();
+  await p.waitForSelector(".lib-empty");
+  await p.locator("[data-lib=queue]").click();
+  await names.first().waitFor();
+  assert.equal(await query.inputValue(), title);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.isVisible(".yqk-library"), false);
+  await p.keyboard.press("Control+f");
+  await query.waitFor();
+  assert.equal(await query.inputValue(), "");
+});

@@ -19,7 +19,7 @@ import time
 
 from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
                      without_paths)
-from .media import is_url, normalize_url, privacy_name
+from .media import host_of, is_url, normalize_url, privacy_name
 
 log = logging.getLogger("yiqikan.queue")
 
@@ -316,6 +316,69 @@ class QueueStore:
             out.append(it)
         return {"rev": data["rev"], "total": len(items), "offset": offset, "limit": limit,
                 "has_more": offset + len(out) < len(items), "items": out}
+
+    def search(self, payload):
+        """Desktop-only, read-only view. Search only strings visible to the user.
+
+        Never infer a match from a private filename, local path, signed URL,
+        client token, or credentials. Filter the whole snapshot before paging.
+        """
+        import unicodedata
+
+        query, trash = payload.get("query", ""), payload.get("trash", False)
+        kind, status = payload.get("kind", "all"), payload.get("status", "all")
+        order = payload.get("sort", "manual")
+        if (not isinstance(query, str) or len(query) > 128 or type(trash) is not bool
+                or kind not in ("all", "url", "file")
+                or status not in ("all", "played", "unplayed")
+                or order not in ("manual", "newest", "oldest", "title")):
+            raise BridgeError("BAD_REQUEST", "请检查搜索词或筛选条件")
+
+        def fold(value):
+            return unicodedata.normalize("NFKC", value).casefold()
+
+        terms = fold(query).split()
+        data = self._snapshot()
+        items = data["trash" if trash else "items"]
+        rows = []
+        for i, record in enumerate(items):
+            item = record["item"] if trash else record
+            source = item.get("kind")
+            if kind != "all" and source != kind:
+                continue
+            played = item.get("played") is True
+            if status != "all" and (status == "played") != played:
+                continue
+            if source not in ("url", "file") or not isinstance(item.get("id"), str):
+                continue
+            public = public_item(item, self.privacy)
+            site = host_of(public["uri"]) if source == "url" else ""
+            title = clean_text(public.get("title"), MAX_TITLE)
+            if not title or is_url(title):
+                title = (site or "在线视频") if source == "url" else (
+                    item_label({"kind": "file", "name": public.get("name") or ""}) or "本地影片")
+            if terms:
+                text = fold(title + " " + site)
+                if not all(word in text for word in terms):
+                    continue
+            when = record["deleted_at"] if trash else item.get("added_at")
+            rows.append({"id": item["id"], "kind": source, "title": title, "host": site,
+                         "played": played, "time": as_int(when) or 0, "index": i})
+
+        if order == "title":
+            rows.sort(key=lambda r: fold(r["title"]))
+        elif order != "manual":
+            rows.sort(key=lambda r: r["time"], reverse=order == "newest")
+        offset = min(max(0, as_int(payload.get("offset")) or 0), len(rows))
+        limit = min(max(1, as_int(payload.get("limit")) or PAGE_ITEMS), PAGE_ITEMS)
+        page, size = [], 0
+        for row in rows[offset:offset + limit]:
+            size += len(json.dumps(row, ensure_ascii=False).encode("utf-8")) + 2
+            if size > PAGE_BYTES:
+                break
+            page.append(row)
+        return {"rev": data["rev"], "total": len(rows), "count": len(items), "offset": offset,
+                "items": page, "has_more": offset + len(page) < len(rows)}
 
     # ------------------------------------------------------------- writing
     @contextlib.contextmanager

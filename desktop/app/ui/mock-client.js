@@ -455,6 +455,26 @@
         return queuePage(p.offset, p.limit);
       }
 
+      // The standalone UI fixture operates only on its existing preview rows.
+      if (type === "queue.library") {
+        const items = p.trash ? sim.trash : sim.queue;
+        const fold = s => s.normalize("NFKC").toLowerCase();
+        const terms = fold(p.query || "").split(/\s+/).filter(Boolean);
+        const rows = items.map((it, index) => ({
+          id: it.id, index, title: it.title || it.name || hostOf(it.uri || ""),
+          host: it.uri ? hostOf(it.uri) : "", kind: it.kind, played: it.played === true,
+          time: (p.trash ? it.deleted_at : it.added_at) || 0
+        })).filter(r => (p.kind === "all" || p.kind === r.kind) &&
+          (p.status === "all" || (p.status === "played") === r.played) &&
+          terms.every(t => fold(r.title + " " + r.host).includes(t)));
+        if (p.sort === "title") rows.sort((a, b) => fold(a.title).localeCompare(fold(b.title)));
+        if (p.sort === "newest" || p.sort === "oldest") rows.sort((a, b) =>
+          (a.time - b.time) * (p.sort === "newest" ? -1 : 1));
+        const end = p.offset + p.limit;
+        return { rev: sim.queueRev, total: rows.length, count: items.length,
+          items: rows.slice(p.offset, end), has_more: end < rows.length };
+      }
+
       if (type === "history.list") {
         const lim = Math.min(50, Math.max(1, Number(p.limit) || 20));
         return { enabled: true, items: sim.history.slice(0, lim).map(function (x) { return Object.assign({}, x); }) };

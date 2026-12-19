@@ -274,6 +274,9 @@
     let toastTimer = null;
     let drawerKey = "";
     let marketView = null;
+    let libraryView = null;
+    const findButton = global.YqkLibrary ?
+      '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
     let headerContent = "";
     let landingHtml = "";
     let chatMounted = false;
@@ -1296,6 +1299,7 @@
         }
       } else if (type === "queue.updated") {
         st.queue = normalizeQueuePage(payload);
+        libraryView?.changed();
         if (payload.current_id !== undefined) st.currentId = payload.current_id;
         renderSideBody();
         if (!showPlayerStage()) renderLanding();
@@ -1304,6 +1308,7 @@
         if (!showPlayerStage()) renderLanding();
       } else if (type === "trash.updated") {
         st.trash.personal = normalizeTrashPage(payload);
+        libraryView?.changed();
         if (st.drawer && st.drawer.type === "trash") renderDrawer(true);
         if (!showPlayerStage()) renderLanding();
         renderSideBody();
@@ -1488,7 +1493,7 @@
 
     async function requestQueueSelect(id, opts) {
       const o = opts || {};
-      const item = st.queue.items.find(function (x) { return x.id === id; });
+      const item = st.queue.items.find(function (x) { return x.id === id; }) || o.item;
       const previousView = st.view;
       cancelTransition();
       clearDragBackdrop();
@@ -2053,6 +2058,7 @@
             '<div class="yqk-list-head">' +
               tabsHtml +
               '<div class="yqk-list-head-ops">' +
+                (scope === "personal" ? findButton : "") +
                 (hasHistory
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history" aria-expanded="' + st.historyExpanded + '">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
                   : "") +
@@ -2574,6 +2580,8 @@
         );
       }
 
+      if (d.type === "library") return '<section class="yqk-library" aria-label="检索个人影片"></section>';
+
       if (d.type === "plugins") {
         return global.YqkMarket ? '<section class="yqk-market" aria-label="插件市场"></section>'
           : head("内置插件") + buildPluginsListHtml();
@@ -2698,6 +2706,9 @@
         return (
           head("回收站") +
           tabs +
+          (scope === "personal" && global.YqkLibrary && st.trash.personal.total > 0
+            ? '<button type="button" class="yqk-btn quiet sm" data-act="drawer-library" data-scope="trash">' +
+              icon("search", 14) + '搜索全部 ' + st.trash.personal.total + ' 条记录</button>' : "") +
           '<p class="yqk-drawer-note">移出片单不会删除本机文件。可直接将条目拖回片单或点击恢复。</p>' +
           bodyHtml +
           footHtml
@@ -2708,6 +2719,12 @@
     }
 
     function renderDrawer(force) {
+      if (libraryView) {
+        if (st.drawer?.type === "library") return;
+        libraryView.destroy();
+        libraryView = null;
+        elDrawer.classList.remove("library-drawer");
+      }
       if (marketView) {
         if (st.drawer?.type === "plugins") {
           marketView.builtinsChanged();
@@ -2735,6 +2752,16 @@
       elDrawer.hidden = false;
       elDrawer.className = "yqk-drawer" + (st.drawer.type === "trust" ? " warn" : "");
       elDrawer.innerHTML = buildDrawerHtml(st.drawer);
+      if (st.drawer.type === "library" && global.YqkLibrary) {
+        elDrawer.classList.add("library-drawer");
+        libraryView = global.YqkLibrary.mount(elDrawer.querySelector(".yqk-library"), {
+          client, esc, icon, trash: !!st.drawer.trash, current: () => st.currentId,
+          play(item) { closeDrawer(); return requestQueueSelect(item.id, { item }); },
+          remove: id => removePlaylistItemWithUndo("personal", id),
+          restore: id => restoreTrashItem("personal", id)
+        });
+        return;
+      }
       if (st.drawer.type === "plugins" && global.YqkMarket) {
         elDrawer.classList.add("market-drawer");
         marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
@@ -3080,6 +3107,7 @@
                 '</div>'
               : '<div class="yqk-scope-tabs"><span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span></div>') +
             '<div class="yqk-list-head-ops">' +
+              (showRoom ? "" : findButton) +
               (!showRoom && st.queue.items.length > 1 ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>' : "") +
               '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + (showRoom ? "room" : "personal") + '" title="' + (showRoom ? "房间回收站" : "回收站") + '">' +
                 icon("trash", 14) +
@@ -3312,6 +3340,9 @@
         case "drawer-settings":
           if (st.drawer && st.drawer.type === "settings") { closeDrawer(); return; }
           openDrawer({ type: "settings" });
+          return;
+        case "drawer-library":
+          if (global.YqkLibrary) openDrawer({ type: "library", trash: scopeAttr === "trash" });
           return;
         case "drawer-trash": {
           const nextScope = scopeAttr === "room" && st.room.active ? "room" : "personal";
@@ -4072,6 +4103,14 @@
 
     function onKeyDown(e) {
       if (destroyed || e.defaultPrevented || e.isComposing) return;
+      if (global.YqkLibrary && !st.locked && e.ctrlKey && !e.altKey && !e.shiftKey &&
+          e.key.toLowerCase() === "f" && (!st.drawer || libraryView || st.drawer.type === "trash")) {
+        if (!libraryView && document.activeElement?.matches("input, textarea, select, [contenteditable='true']")) return;
+        e.preventDefault();
+        if (libraryView) libraryView.focus();
+        else openDrawer({ type: "library", trash: st.drawer?.type === "trash" && st.trash.scope === "personal" });
+        return;
+      }
       if (e.key === "Escape" && st.drawer) {
         closeDrawer();
         return;
@@ -4115,6 +4154,7 @@
         clearDragBackdrop();
         tools.destroy();
         if (marketView) marketView.destroy();
+        if (libraryView) libraryView.destroy();
         clearTimeout(endTimer);
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);

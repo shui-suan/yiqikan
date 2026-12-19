@@ -1,0 +1,104 @@
+/* A local library is a view on the queue. Keep its filters stable while paging. */
+.yqk-drawer.library-drawer {
+  max-height: none;
+  min-height: 0;
+  flex: 1;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  padding: 0;
+}
+.yqk-side:has(.library-drawer:not([hidden])) .yqk-side-body { display: none; }
+.yqk-library {
+  --lib-pad: clamp(10px, 4.2cqw, 17px);
+  --lib-ink: color-mix(in srgb, var(--yqk-accent) 56%, var(--yqk-text));
+  container: lib / inline-size;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--yqk-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.yqk-library [hidden] { display: none !important; }
+.yqk-library :is(input, select, button) { min-width: 0; font: inherit; color: inherit; }
+.yqk-library :is(button, select):focus-visible, .lib-find:focus-within {
+  outline: 2px solid var(--yqk-accent-border);
+  outline-offset: 1px;
+}
+.lib-head, .lib-meta, .lib-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: var(--lib-pad);
+}
+.lib-head { min-height: 42px; }
+.lib-head, .lib-filters, .lib-find, .lib-meta, .lib-pages { flex-shrink: 0; }
+.lib-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--yqk-surface-pill); }
+.lib-tabs button, .lib-play { cursor: pointer; background: none; border: 0; padding: 0; }
+.lib-tabs button { height: 25px; padding-inline: 12px; border-radius: 7px; color: var(--yqk-text-secondary); }
+.lib-tabs button[aria-pressed=true] {
+  background: var(--yqk-surface-pill-active);
+  color: var(--yqk-text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0000000e;
+}
+.lib-find {
+  display: flex;
+  align-items: center;
+  margin: 6px var(--lib-pad) 8px;
+  gap: 8px;
+  padding-inline: 10px;
+  background: var(--yqk-surface-input);
+  border-radius: 9px;
+}
+.lib-find svg { flex-shrink: 0; color: var(--yqk-text-secondary); }
+.lib-find input { width: 100%; padding: 8px 0; background: transparent; outline: none; border: 0; }
+.lib-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-inline: var(--lib-pad); }
+.lib-filters select {
+  cursor: pointer;
+  background: transparent;
+  padding: 4px 2px;
+  border: 1px solid var(--yqk-line-strong);
+  border-radius: 7px;
+  text-overflow: ellipsis;
+}
+.lib-filters option { background: var(--yqk-surface-bar); color: var(--yqk-text); }
+.lib-meta, .lib-pages, .lib-empty { color: var(--yqk-text-secondary); font-size: 11.5px; }
+.lib-meta { height: 33px; }
+.lib-meta button, .lib-row button[data-lib=restore] { color: var(--lib-ink); }
+.lib-row button[data-lib=confirm] { color: var(--yqk-danger); }
+.lib-pages { min-height: 37px; border-top: 1px solid var(--yqk-line); }
+.lib-pages button:disabled { opacity: .48; }
+.lib-results { overflow-y: auto; flex: 1 1 0; min-height: 0; padding-inline: calc(var(--lib-pad) - 6px); }
+.lib-results[aria-busy=true] { pointer-events: none; }
+.lib-empty { margin: 24px 0; text-align: center; }
+.lib-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 48px;
+  padding-inline: 6px 2px;
+  border-radius: 8px;
+}
+.lib-row:hover, .lib-row:focus-within { background: var(--yqk-surface-hover); }
+.lib-play { display: flex; align-items: center; gap: 8px; flex: 1; text-align: left; min-height: 48px; }
+.lib-index { font-size: 11px; min-width: 2.2ch; color: var(--yqk-text-secondary); text-align: center; }
+.lib-row.current :is(strong, .lib-index) { color: var(--lib-ink); }
+.lib-row-text { flex: 1; min-width: 0; }
+.lib-row-text :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-row-text strong { font-size: 13px; font-weight: 500; }
+.lib-row-text small { color: var(--yqk-text-secondary); font-size: 11px; margin-top: 2px; }
+.lib-row > .icon { color: var(--yqk-text-secondary); }
+@container lib (max-width: 282px) {
+  .lib-tabs button { padding-inline: 7px; }
+  .lib-filters { gap: 3px; font-size: 11px; }
+}
+@media (max-height: 420px) {
+  .lib-head { min-height: 36px; }
+  .lib-find { margin-block: 3px 6px; }
+  .lib-meta { height: 29px; }
+  .lib-pages { min-height: 33px; }
+}

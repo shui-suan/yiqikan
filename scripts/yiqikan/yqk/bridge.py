@@ -91,6 +91,7 @@ class Bridge:
         self._quality = QualitySwitch(self)
         self.market = None
         self._comment_task = None
+        self._library_reads = set()
         self.end_pref = "next"
         self.follow_pref = "ready"
         self._redirects = {}
@@ -846,6 +847,24 @@ class Bridge:
             if "sync" in self.plugins:
                 self.plugins["sync"].follow_pref = follow
             return {"end": end, "follow": follow}
+        if kind == "queue.library":
+            if origin != "entry:desktop":
+                raise BridgeError("FORBIDDEN", "只能在本机桌面端检索片单")
+            if len(self._library_reads) >= 4:
+                raise BridgeError("BUSY", "正在读取片单，请稍后重试")
+
+            async def search():
+                try:
+                    return await asyncio.get_running_loop().run_in_executor(None, self.store.search, payload)
+                except BridgeError as err:
+                    return err
+                except Exception:
+                    return BridgeError("INTERNAL_ERROR", "读取片单失败，请重试")
+
+            task = asyncio.ensure_future(search())
+            self._library_reads.add(task)
+            task.add_done_callback(self._library_reads.discard)
+            return task
         if kind in queue_store.TRASH_REQUESTS:
             if origin != "entry:desktop":
                 raise BridgeError("FORBIDDEN", "只能从本机播放器管理回收站")
