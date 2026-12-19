@@ -1,0 +1,150 @@
+"""Static catalog tooling, using only temporary package trees and the real installer."""
+import json
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import build_market as tool
+from yqk.common import BridgeError
+from yqk.market.service import Market
+from yqk.market.state import active
+
+
+class CatalogToolTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="yiqikan-devkit-")
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.root = self.folder / "插件库"
+        self.index = self.root / "index.json"
+
+    def run_tool(self, *args, ok=True):
+        proc = subprocess.run([sys.executable, "-B", "-I", "-X", "utf8", str(ROOT / "tools/build_market.py"),
+                               "--root", self.root, *args], cwd=self.folder, timeout=10,
+                              encoding="utf-8", capture_output=True)
+        self.assertEqual(proc.returncode, 0 if ok else 2, proc.stdout + proc.stderr)
+        return proc.stdout if ok else proc.stderr
+
+    def test_both_templates_load_from_index_and_offline(self):
+        offline = Market(self.folder / "offline")
+        for kind, name in (("break", "休息一下"), ("danmaku", "轻松弹幕")):
+            pid = "studio." + kind
+            self.run_tool("--new", kind, "--id", pid, "--name", name, "--author", "独立开发者")
+            path = self.root / "packages" / pid / "1.0.0.yqk.json"
+            self.assertIn("compatible", self.run_tool("--validate", path))
+            data = path.read_text(encoding="utf-8")
+            info, _ = offline.dispatch("inspect", {"package": data})
+            self.assertEqual(info["manifest"]["name"], name)
+            offline.dispatch("install", dict(id=pid, version="1.0.0", package=data, sha256=info["sha256"],
+                                             grants=info["manifest"]["permissions"]))
+        self.assertFalse(self.index.exists())
+        self.run_tool()
+        before = self.index.read_bytes()
+        self.run_tool("--check", "--against", self.index)
+        self.run_tool()
+        self.assertEqual(before, self.index.read_bytes())
+        via_index = Market(self.folder / "index", bundled=self.index)
+        for kind in ("break", "danmaku"):
+            pid = "studio." + kind
+            info, _ = via_index.dispatch("detail", dict(id=pid))
+            via_index.dispatch("install", dict(id=pid, version="1.0.0", sha256=info["sha256"],
+                                               grants=info["manifest"]["permissions"]))
+        self.assertEqual(active(offline.local.load()[0]), active(via_index.local.load()[0]))
+        self.assertEqual(set(active(via_index.local.load()[0])), {"danmaku", "break"})
+
+    def first(self):
+        path = tool.new_package(self.root, "break", "team.break", "测试", "提醒")
+        tool.write_index(self.index, tool.generate(self.root))
+        return path
+
+    def test_published_history(self):
+        path = self.first()
+        old = self.index.read_bytes()
+        item = tool.read_package(path)
+        new = path.with_name("1.1.0.yqk.json")
+        new.write_text(json.dumps(dict(item, changes="第二版", version="1.1.0")), encoding="utf-8")
+        self.run_tool("--check", ok=False)
+        path.write_text(json.dumps(dict(item, changes="改写第一版")), encoding="utf-8")
+        self.assertIn("modified published release", self.run_tool("--against", self.index, ok=False))
+        self.assertEqual(old, self.index.read_bytes())
+        path.unlink()
+        self.assertIn("missing published release", self.run_tool("--against", self.index, ok=False))
+        self.assertEqual(old, self.index.read_bytes())
+        path.write_text(json.dumps(item), encoding="utf-8")
+        self.assertIn("2 releases", self.run_tool("--against", self.index))
+        self.run_tool("--check")
+
+    def test_no_overwrite_or_writes_for_invalid_input(self):
+        path = self.first()
+        original = path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            tool.new_package(self.root, "break", "team.break", "someone", "other")
+        self.assertEqual(path.read_bytes(), original)
+        for bad in ("../../../oops", "A.b", "team.x/other", "team.bad:stream", "a.a", ""):
+            with self.assertRaises(BridgeError):
+                tool.new_package(self.root, "break", bad, "author", "name")
+        self.run_tool("--new", "break", "--id", "team.bad", "--author", "x", "--name", "<b>", ok=False)
+        self.assertEqual(len(list(self.root.rglob("*.yqk.json"))), 1)
+
+    def test_index_survives_interrupted_replace(self):
+        self.first()
+        before = self.index.read_bytes()
+        tool.new_package(self.root, "danmaku", "team.style", "测试", "预设")
+        after = tool.generate(self.root)
+        self.assertNotEqual(before, after)
+        with patch.object(tool.os, "replace", side_effect=PermissionError()), self.assertRaises(PermissionError):
+            tool.write_index(self.index, after)
+        self.assertEqual(before, self.index.read_bytes())
+        self.assertFalse(list(self.root.glob("*.tmp")))
+
+    def test_bounds_and_file_layout(self):
+        path = self.first()
+        data = path.read_bytes()
+        path.write_bytes(b" " * tool.schema.MAX_PACKAGE + data)
+        with self.assertRaises(BridgeError):
+            tool.generate(self.root)
+        path.write_bytes(data)
+        path.rename(path.with_name("1.0.1.yqk.json"))
+        with self.assertRaisesRegex(ValueError, "unexpected package name"):
+            tool.generate(self.root)
+        with patch.object(tool.schema, "MAX_RELEASES", 0), self.assertRaisesRegex(ValueError, "too many"):
+            tool.generate(self.root)
+
+    def test_reparse_directory_is_not_explored(self):
+        self.first()
+        original = Path.lstat
+        def marked(path):
+            if path.name == "packages":
+                return type("Redirect", (), {"st_file_attributes": stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                                              "st_mode": stat.S_IFDIR})()
+            return original(path)
+        with patch.object(Path, "lstat", marked), self.assertRaisesRegex(ValueError, "file type or link"):
+            tool.generate(self.root)
+
+    def test_refuse_symlinked_source_and_target(self):
+        path = self.first()
+        target = self.folder / "原文件"
+        target.write_bytes(path.read_bytes())
+        path.unlink()
+        try:
+            path.symlink_to(target)
+        except (NotImplementedError, OSError):
+            self.skipTest("no symlink support for current user")
+        with self.assertRaises(ValueError):
+            tool.generate(self.root)
+        self.index.unlink()
+        self.index.symlink_to(target)
+        original = target.read_bytes()
+        with self.assertRaises(ValueError):
+            tool.write_index(self.index, b"other")
+        self.assertEqual(target.read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

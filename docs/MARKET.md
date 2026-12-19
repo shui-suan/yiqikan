@@ -45,12 +45,29 @@
 
 ## 静态仓库工作流
 
-在仓库根目录执行。仅用 Python 标准库。单包校验不改写文件。
+在源码或插件开发包的根目录执行。开发工具只需 Python 3.10 或更新版本的标准库。单包校验不改写文件。
 
 ```powershell
 python -B tools/build_market.py --validate market/templates/danmaku.yqk.json
 python -B tools/build_market.py --validate market/templates/break.yqk.json
 ```
+
+### 从模板创建可安装的插件
+
+以下命令在独立目录中创建两个可直接导入的插件。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
+
+```powershell
+python -B tools/build_market.py --root my-market --new break --id studio.hourly --name "整点休息" --author "Studio"
+python -B tools/build_market.py --root my-market --new danmaku --id studio.upper --name "顶部弹幕" --author "Studio"
+python -B tools/build_market.py --root my-market
+python -B tools/build_market.py --root my-market --check
+```
+
+从播放器的插件市场离线导入 `my-market/packages/studio.hourly/1.0.0.yqk.json`，核对权限再安装。要体验更新和回滚，复制同目录下的文件，改名为 `1.1.0.yqk.json`，修改文件内的 `version`、`changes` 和 `defaults.minutes`，在市场中导入新文件。已自定义的参数保留个人选择，点「恢复默认」可应用新版本的默认值。回滚只保留上一个版本。
+
+### 核对历史和生成索引
+
+已有发布基线时，先将上次审核通过的索引放在包目录以外，生成或检查时加 `--against path/to/previous.json`。工具按规范化的清单检查历史版本，拒绝缺项或内容改写。源目录使用两层结构，不接受链接和 Windows 重解析点。生成时先完整校验，再用同目录临时文件原子替换。建议用 LF 保存 JSON，UTF-8 编码，最多 256 个版本，生成的索引上限 512 KiB。
 
 1. 准备目录 `market/packages/<id>/<version>.yqk.json`，目录名和文件名要与清单相符。保留老版本便于检查改动，禁止原地改写已经发布的版本。不要在包目录放脚本、链接文件或说明文档。
 2. 运行下面的生成和测试命令。另建独立仓库时，可给生成命令加 `--root 路径`，其下也要有 `packages/`。只对受审源树运行工具。
@@ -60,6 +77,12 @@ python -B tools/build_market.py --validate market/templates/break.yqk.json
 ```powershell
 python -B tools/build_market.py
 python -B tools/build_market.py --check
+```
+
+以下回归测试和桌面验收需要完整源码、mpv 与测试素材。独立开发包不含这些文件。
+
+```powershell
+python -B tests/test_market_tools.py
 python -B tests/test_market.py
 python -B tests/test_danmaku.py
 $env:YQK_WATCH_TEST = "1"

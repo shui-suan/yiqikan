@@ -4,6 +4,8 @@
 
 | 命令 | 内容 |
 |---|---|
+| `python tests/test_market_tools.py` | 在临时仓库验证模板生成、真实离线及索引安装、历史比对、拒绝链接和写盘中断 |
+| `python tests/test_comments.py` | 公开评论解析、分页和体积限制、换片时丢弃旧响应、刷新失败保留、Unicode 异常 |
 | `python tests/test_bridge.py` | 桥：单机播放、待播列表、房间里的隐私、插件出错隔离、本机控制口（假 mpv） |
 | `python tests/test_quality.py` | 切画质的合并、超时回退、切片隔离、取消和 IPC 清理。另用 `python acceptance/test_player.py Player.test_quality_burst` 在真实 mpv 中验证多轨切换，需要 SyncCheck.mkv |
 | `python tests/test_integration.py` | 同步：真服务器 + 真伴随程序 + 假 mpv |
