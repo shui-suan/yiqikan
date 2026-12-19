@@ -164,6 +164,8 @@
       role: role,            // "combined" | "player" | "panel"
       docked: "right",       // "right" | "left" | "none"
       playerVisible: false,
+      playerExpanded: false,
+      playedOpen: { room: false, personal: false },
       prefs: readStoredPrefs(client),
       view: role === "player" ? "player" : "home", // "home"（选片/房间大厅） | "player"（大画面放映）
       theme: readStoredTheme(),
@@ -315,11 +317,13 @@
           '</aside>' +
         '</main>' +
         '<footer id="yqk-quick" hidden></footer>' +
+        '<button type="button" class="yqk-dock-ear" id="yqk-dock-ear" data-act="toggle-player-win" hidden></button>' +
         '<div class="yqk-trash-drop" id="yqk-trash-drop" data-video-hole hidden>' +
           icon("trash", 16) + '<span>拖到这里移入回收站</span>' +
         '</div>' +
       '</div>';
     const quick = root.querySelector("#yqk-quick");
+    const elDockEar = root.querySelector("#yqk-dock-ear");
     const elTrashDrop = root.querySelector("#yqk-trash-drop");
 
     const elShell = root.querySelector("#yqk-shell");
@@ -350,13 +354,10 @@
         '<div id="yqk-deck-right" style="display:flex;align-items:center;gap:8px;flex:none;"></div>' +
       '</div>' +
       '<div class="yqk-seek-stack">' +
-        '<div class="yqk-seek-public-row" id="yqk-seek-public-row" data-video-hole hidden>' +
-          '<span class="yqk-seek-label" id="yqk-seek-public-label">房间进度</span>' +
+        '<div class="yqk-seek-public-row" id="yqk-seek-public-row" hidden>' +
           '<input type="range" id="yqk-seek-public" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" aria-label="房间公共进度">' +
-          '<span class="yqk-seek-public-time yqk-num" id="yqk-seek-public-time">--:--</span>' +
         '</div>' +
         '<div class="yqk-seek-wrap">' +
-          '<span class="yqk-seek-label personal" id="yqk-seek-personal-label" hidden>个人进度</span>' +
           '<div class="yqk-seek-track-box">' +
             '<input type="range" id="yqk-seek" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" disabled aria-label="播放进度">' +
             '<span id="yqk-seek-room" hidden></span>' +
@@ -382,10 +383,7 @@
     const elDeckBuf = elDeck.querySelector("#yqk-deck-buf");
     const elDeckRight = elDeck.querySelector("#yqk-deck-right");
     const elSeekPublicRow = elDeck.querySelector("#yqk-seek-public-row");
-    const elSeekPublicLabel = elDeck.querySelector("#yqk-seek-public-label");
     const elSeekPublic = elDeck.querySelector("#yqk-seek-public");
-    const elSeekPublicTime = elDeck.querySelector("#yqk-seek-public-time");
-    const elSeekPersonalLabel = elDeck.querySelector("#yqk-seek-personal-label");
     const elSeek = elDeck.querySelector("#yqk-seek");
     const elBtnToggle = elDeck.querySelector("#yqk-btn-toggle");
     const elBtnBack10 = elDeck.querySelector("#yqk-btn-back10");
@@ -474,6 +472,7 @@
 
       const applyLayout = function () {
         compactByChoice = manual && nextView === "home";
+        if (nextView === "home") st.playerExpanded = false;
         st.view = nextView;
         renderAll();
       };
@@ -576,13 +575,18 @@
       if (scope === "room" && !canDropToRoom()) return null;
       const rows = box.querySelectorAll(".yqk-row[data-row-id]");
       if (!rows.length) return { scope, boxEl: box, index: 0 };
+      const idxOf = function (rowEl, fallback) {
+        const n = Number(rowEl.dataset.origIdx);
+        return Number.isInteger(n) && n >= 0 ? n : fallback;
+      };
       for (let k = 0; k < rows.length; k += 1) {
         const rr = rows[k].getBoundingClientRect();
         if (clientY < rr.top + rr.height / 2) {
-          return { scope, boxEl: box, rowEl: rows[k], position: "before", index: k };
+          return { scope, boxEl: box, rowEl: rows[k], position: "before", index: idxOf(rows[k], k) };
         }
       }
-      return { scope, boxEl: box, rowEl: rows[rows.length - 1], position: "after", index: rows.length };
+      const lastRow = rows[rows.length - 1];
+      return { scope, boxEl: box, rowEl: lastRow, position: "after", index: idxOf(lastRow, rows.length - 1) + 1 };
     }
 
     function paintListInsertion(info) {
@@ -787,7 +791,8 @@
       const dur = Number(st.playback.dur) || 0;
       const p = dur > 0 ? Math.max(0, Math.min(100, (st.dragPublicPos / dur) * 100)) : 0;
       elSeekPublic.style.setProperty("--v", p.toFixed(2) + "%");
-      elSeekPublicTime.textContent = fmtTime(st.dragPublicPos);
+      elTimeRoom.hidden = false;
+      elTimeRoom.textContent = " · 房间 " + fmtTime(st.dragPublicPos);
     });
     elSeekPublic.addEventListener("change", async function () {
       if (st.locked || !canControlRoom()) { renderDeck(); return; }
@@ -809,7 +814,7 @@
     }
 
     function wantPlayerStage() {
-      return st.view === "player" && (st.playback.loaded || st.playback.replacing);
+      return st.view === "player" && (st.playback.loaded || st.playback.replacing || (st.role === "panel" && st.playerExpanded));
     }
 
     function showPlayerStage() {
@@ -1270,7 +1275,7 @@
           return;
         }
         if (wasLoaded !== st.playback.loaded || wasLoading !== st.playback.loading) {
-          if (!st.playback.loaded && !st.loadingLabel && !st.playback.replacing) {
+          if (!st.playback.loaded && !st.loadingLabel && !st.playback.replacing && !(st.role === "panel" && st.playerExpanded)) {
             st.view = "home";
           }
           renderAll();
@@ -1316,6 +1321,10 @@
         }
         if (typeof payload.player_visible === "boolean" && payload.player_visible !== st.playerVisible) {
           st.playerVisible = payload.player_visible;
+          if (!payload.player_visible && st.role === "panel" && st.playerExpanded) {
+            st.playerExpanded = false;
+            if (!st.playback.loaded) st.view = "home";
+          }
           changed = true;
         }
         if (changed) renderAll();
@@ -1769,7 +1778,11 @@
       }
     }
 
-    // -------------------------------------------------------- 统一片单组件（大厅与侧栏共用）
+    // -------------------------------------------------------- 统一片单组件（大厅与侧栏共用，按 played 上下分组）
+    function isItemPlayed(it) {
+      return Boolean(it && it.played);
+    }
+
     function buildUnifiedPlaylistHtml(items, scope, opts) {
       const o = opts || {};
       const showRoom = scope === "room";
@@ -1784,30 +1797,47 @@
         );
       }
 
-      const rowsHtml = items.map(function (it, idx) {
+      const unplayedList = [];
+      const playedList = [];
+      items.forEach(function (it, idx) {
         const isCur = showRoom
           ? (st.room.currentItemId != null && String(st.room.currentItemId) === String(it.id))
           : (!st.room.following && st.currentId === it.id && st.playback.loaded);
-        const state = !showRoom ? "" : isCur ? "current" : it.played ? "played" : "new";
-        const stateLabel = isCur ? (st.room.clock && st.room.clock.paused === false ? "播放中" : "当前") : it.played ? "已播放" : "未播放";
+        const played = !isCur && isItemPlayed(it, scope);
+        const entry = { it: it, idx: idx, isCur: isCur, played: played };
+        if (played) playedList.push(entry);
+        else unplayedList.push(entry);
+      });
+
+      const renderRow = function (entry, displayPos) {
+        const it = entry.it;
+        const isCur = entry.isCur;
+        const played = entry.played;
+        const state = isCur ? "current" : played ? "played" : "new";
+        const stateLabel = isCur
+          ? (showRoom ? (st.room.clock && st.room.clock.paused === false ? "播放中" : "当前") : "播放中")
+          : played ? "已播放" : "未播放";
+        const stateAttr = showRoom
+          ? 'data-room-state="' + state + '"'
+          : 'data-item-state="' + state + '"';
         const metaParts = [];
         const src = sourceLabel(it);
         if (src) metaParts.push(src);
         if (showRoom && it.by) metaParts.push(it.by);
         if (typeof it.start_pos === "number" && it.start_pos > 0) metaParts.push("自 " + fmtTime(it.start_pos));
         const durText = typeof it.dur === "number" && it.dur > 0 ? fmtTime(it.dur) : "";
-        const rowCls = "yqk-row" + (isCur ? " chosen" : "") + (state === "played" ? " is-played" : "");
+        const rowCls = "yqk-row" + (isCur ? " chosen" : "") + (played ? " is-played" : "");
 
         return (
-          '<div class="' + rowCls + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '">' +
+          '<div class="' + rowCls + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '" data-orig-idx="' + entry.idx + '">' +
             '<span class="yqk-row-grip" aria-hidden="true">' + icon("grip", 12) + '</span>' +
-            (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(idx + 1).padStart(2, "0")) + '</span>' : "") +
+            (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(displayPos + 1).padStart(2, "0")) + '</span>' : "") +
             '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
               '<span class="yqk-row-main">' +
                 '<span class="yqk-row-title">' + (compact && isCur ? "▶ " : "") + esc(itemLabel(it)) + '</span>' +
                 (metaParts.length ? '<span class="yqk-row-meta">' + esc(metaParts.join(" · ")) + '</span>' : "") +
               '</span>' +
-              (showRoom ? '<span class="yqk-room-progress" data-room-state="' + state + '">' + stateLabel + '</span>' : "") +
+              '<span class="yqk-room-progress" ' + stateAttr + '>' + stateLabel + '</span>' +
               (durText ? '<span class="yqk-row-dur yqk-num">' + durText + '</span>' : "") +
             '</button>' +
             '<div class="yqk-row-actions">' +
@@ -1818,10 +1848,32 @@
             '</div>' +
           '</div>'
         );
-      }).join("");
+      };
+
+      const scopeKey = showRoom ? "room" : "personal";
+      const hasGroups = playedList.length > 0;
+      const isPlayedOpen = Boolean(st.playedOpen && st.playedOpen[scopeKey]);
+
+      let html = "";
+      if (hasGroups) {
+        html += '<div class="yqk-group-label"><span>未播放</span><span class="yqk-num">' + unplayedList.length + '</span></div>';
+        html += unplayedList.length
+          ? '<div class="yqk-rows" data-list-scope="' + scopeKey + '">' + unplayedList.map(renderRow).join("") + '</div>'
+          : '<div class="yqk-group-empty">没有未播放的影片</div>';
+        html +=
+          '<button type="button" class="yqk-group-toggle" data-act="toggle-played" data-scope="' + scopeKey + '" aria-expanded="' + isPlayedOpen + '">' +
+            '<span>已播放<span class="yqk-num">' + playedList.length + '</span></span>' +
+            icon(isPlayedOpen ? "down" : "right", 13) +
+          '</button>' +
+          '<div class="yqk-rows yqk-played-rows" data-list-scope="' + scopeKey + '"' + (isPlayedOpen ? "" : " hidden") + '>' +
+            playedList.map(renderRow).join("") +
+          '</div>';
+      } else {
+        html += '<div class="yqk-rows" data-list-scope="' + scopeKey + '">' + unplayedList.map(renderRow).join("") + '</div>';
+      }
 
       return (
-        '<div class="yqk-rows" data-list-scope="' + (showRoom ? "room" : "personal") + '">' + rowsHtml + '</div>' +
+        html +
         (!showRoom && st.queue.has_more
           ? '<div style="padding-top:8px;"><button type="button" class="yqk-btn plain sm" data-act="queue-more">加载更多（' + items.length + ' / ' + st.queue.total + '）</button></div>'
           : "")
@@ -1884,7 +1936,7 @@
                       ? '<button type="button" class="yqk-btn plain sm" data-act="go-home">收起放映窗</button>'
                       : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
                     '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
-                    '<button type="button" class="yqk-btn quiet sm" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                    '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
                     '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>'
                   : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
@@ -2092,11 +2144,16 @@
           return;
         }
         if (st.room.replay) {
+          // 独立放映窗里双进度条和播控栏右侧「回到房间」按钮已完整覆盖，避免在画面上重复叠浮条
+          if (st.role === "player") {
+            elStageBanner.hidden = true;
+            return;
+          }
           if (!elStageBanner.querySelector(".yqk-replay")) {
             elStageBanner.className = "yqk-stage-banner private";
             elStageBanner.innerHTML =
               '<div class="yqk-banner-left yqk-replay">' + icon("lock", 14) +
-                '<span><strong>自己看</strong> · 白线为房间当前位置</span></div>' +
+                '<span><strong>自己看</strong> · 上轨为房间进度</span></div>' +
               '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="room-back">回到房间进度</button></div>';
           }
           return;
@@ -2178,6 +2235,16 @@
           '</div>';
         return;
       }
+      if (st.role === "player" && !st.playback.loaded) {
+        elVideoSlot.innerHTML =
+          '<div class="yqk-slot-empty is-idle" data-video-hole>' +
+            icon("film", 34) +
+            '<strong>拖入影片开始播放</strong>' +
+            '<span>将本地视频、链接或面板里的片单拖到这里</span>' +
+            '<button type="button" class="yqk-btn plain sm" data-act="pick-file-play">' + icon("folder", 15) + '打开本地文件</button>' +
+          '</div>';
+        return;
+      }
       if (typeof client.renderPreviewCanvas === "function") {
         client.renderPreviewCanvas(elVideoSlot, st);
       } else if (elVideoSlot.firstChild) {
@@ -2198,7 +2265,7 @@
       elDeckTitle.textContent = pb.loaded ? (pb.title || "") : (st.loadingLabel || "");
       elDeckBuf.hidden = !(pb.loaded && (pb.buffering || (pb.has_video && pb.ready === false && readyTimedOut)));
 
-      // 播控栏右侧清晰状态胶囊：区分同看可控 / 仅房主可控 / 仅个人进度
+      // 播控栏右侧：区分同看 / 仅房主可控 / 自己看（直接放「回到房间」主按钮，不再用底部浮层遮视频）
       const inRoom = st.room.active;
       const showSync = inRoom && st.room.following;
       const canRoom = canControlRoom();
@@ -2208,6 +2275,7 @@
       const roomRateTag = Math.abs(roomRate - 1) >= 0.01 ? " · " + roomRate.toFixed(2).replace(/\.?0+$/, "") + "×" : "";
       const syncDesc = st.room.syncText || (st.room.members.length > 1 ? "已同步" : "等待成员");
       const latency = typeof st.room.latencyMs === "number" ? " · " + Math.round(st.room.latencyMs) + " ms" : "";
+      const chase = st.room.catchup;
       let rightKey = "none";
       let rightHtml = "";
       if (showSync && !canRoom) {
@@ -2219,20 +2287,34 @@
         rightHtml = '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
           icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</span>';
       } else if (isPrivateInRoom()) {
-        rightKey = "personal|" + roomRateTag;
-        rightHtml = '<span class="yqk-scope-pill is-personal yqk-num" title="当前拖动仅影响个人进度">' +
-          icon("lock", 12) + '仅个人进度</span>';
+        const inlineChase = Boolean(chase && (st.role === "player" || st.folded));
+        const chaseKind = !inlineChase ? "" : chase.direction === "ahead"
+          ? ((chase.active || chase.waiting) ? "cancel-wait" : "wait")
+          : (chase.active ? "cancel-chase" : "chase");
+        const hasRoomTarget = Boolean(st.room.currentItemId != null || st.room.replay);
+        rightKey = "personal|" + chaseKind + "|" + hasRoomTarget + "|" + roomRateTag;
+        const chaseBtn = !inlineChase ? ""
+          : chaseKind === "cancel-wait" ? '<button type="button" class="yqk-btn plain sm yqk-deck-back" data-act="cancel-catchup">取消等待</button>'
+          : chaseKind === "wait" ? '<button type="button" class="yqk-btn plain sm yqk-deck-back" data-act="room-wait-sync">等房间</button>'
+          : chaseKind === "cancel-chase" ? '<button type="button" class="yqk-btn plain sm yqk-deck-back" data-act="cancel-catchup">取消追赶</button>'
+          : '<button type="button" class="yqk-btn plain sm yqk-deck-back" data-act="room-catchup">追赶</button>';
+        rightHtml =
+          '<span class="yqk-scope-pill is-personal yqk-num" title="当前拖动仅影响个人进度">' + icon("lock", 12) + '自己看</span>' +
+          chaseBtn +
+          (hasRoomTarget
+            ? '<button type="button" class="yqk-btn primary sm yqk-deck-back" data-act="room-back">回到房间</button>'
+            : "");
       }
       if (rightKey !== lastDeckRightKey) {
         lastDeckRightKey = rightKey;
         elDeckRight.innerHTML = rightHtml;
       }
 
-      // 进度滑块、按需房间副轨与房间白线（拖动期间绝不重置滑块值和节点）
+      // 进度滑块、内置房间细轨与白线标记（全在 #yqk-deck 固定 26px 槽位内，0 遮挡视频、0 跳动）
       elDeck.classList.toggle("is-personal-scope", personalScope);
       elSeek.disabled = !hasDur;
       elSeek.title = inRoom
-        ? (personalScope ? "当前仅调整个人进度" : "拖动将同步所有同看成员（按住 Shift 仅调个人进度）")
+        ? (personalScope ? "个人进度（仅调整自己）" : "房间公共进度（按住 Shift 拖动仅调个人进度）")
         : "拖动调整播放进度";
       elSeek.max = String(hasDur ? Math.floor(pb.dur) : 100);
       if (!st.draggingSeek) {
@@ -2246,27 +2328,23 @@
         ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts) * roomRate)))
         : null;
       const showDual = roomPos !== null;
-      const dualChanged = elSeekPublicRow.hidden === showDual;
       elSeekRoom.hidden = elTimeRoom.hidden = !showDual;
       elSeekPublicRow.hidden = !showDual;
-      elSeekPersonalLabel.hidden = !showDual;
-      if (dualChanged) notifyLayout();
       if (showDual) {
         elSeekRoom.style.left = (roomPos / pb.dur * 100).toFixed(2) + "%";
         elSeekRoom.title = "房间进度 " + fmtTime(roomPos);
-        elTimeRoom.textContent = " · 房间 " + fmtTime(roomPos);
 
         elSeekPublicRow.classList.toggle("readonly", !canRoom);
-        elSeekPublicLabel.textContent = canRoom ? "房间进度" : "房间进度 · 只读";
         elSeekPublic.disabled = !canRoom || st.locked;
         elSeekPublic.max = String(Math.floor(pb.dur));
         const pubShown = st.draggingPublicSeek ? st.dragPublicPos : roomPos;
         const pubPct = Math.max(0, Math.min(100, (pubShown / pb.dur) * 100));
+        elSeekPublic.title = "房间进度 " + fmtTime(pubShown) + (canRoom ? "（拖动修改全房进度）" : "（仅房主可调）");
         if (!st.draggingPublicSeek) {
           elSeekPublic.value = String(Math.floor(pubShown));
           elSeekPublic.style.setProperty("--v", pubPct.toFixed(2) + "%");
+          elTimeRoom.textContent = " · 房间 " + fmtTime(pubShown) + roomRateTag;
         }
-        elSeekPublicTime.textContent = fmtTime(pubShown) + roomRateTag;
       }
 
       elBtnToggle.disabled = !pb.loaded;
@@ -2837,10 +2915,13 @@
     function buildRoomMembersInner() {
       const amHost = Boolean(st.room.isHost || st.room.hosting);
       const isHostMode = st.room.controlMode === "host";
+      const canExpandFromMember = st.role === "panel";
       const membersHtml = st.room.members.map(function (m) {
         const isOwner = Boolean(m.is_host || m.host || (st.room.owner && m.name === st.room.owner) || (m.me && amHost));
+        const meClickable = canExpandFromMember && m.me;
         return (
-          '<div class="yqk-member">' +
+          '<div class="yqk-member' + (meClickable ? " is-me-action" : "") + '"' +
+            (meClickable ? ' data-act="open-player-win" title="点击展开放映窗"' : "") + '>' +
             '<div class="yqk-member-id">' +
               avatar(m.name || "?", 22) +
               '<span class="yqk-member-name">' + esc(m.name || "成员") + (m.me ? "（你）" : "") + '</span>' +
@@ -2985,6 +3066,21 @@
       elSideBody.innerHTML = "";
     }
 
+    function renderDockEar() {
+      const show = Boolean(st.role === "panel" && !st.drawer && (st.docked === "right" || st.docked === "left"));
+      elDockEar.hidden = !show;
+      if (!show) return;
+      const side = st.docked === "right" ? "left" : "right";
+      const open = wantPlayerStage();
+      const arrow = side === "left" ? (open ? "right" : "back") : (open ? "back" : "right");
+      const label = open ? "收起放映窗" : "展开放映窗";
+      elDockEar.dataset.side = side;
+      elDockEar.title = label;
+      elDockEar.setAttribute("aria-label", label);
+      elDockEar.setAttribute("aria-expanded", String(open));
+      elDockEar.innerHTML = icon(arrow, 13);
+    }
+
     function renderAll() {
       if (wantPlayerStage()) compactByChoice = false;
       applyTheme();
@@ -2998,6 +3094,7 @@
       renderNav();
       renderDrawer(false);
       renderSideBody();
+      renderDockEar();
       notifyLayout();
     }
 
@@ -3079,13 +3176,41 @@
           return;
         case "go-home":
           // 仅切换视图，绝不暂停或改写房间进度；从播片回列表时走截帧平滑缩进小窗并刷新历史
+          st.playerExpanded = false;
           await transitionView("home");
           fetchHistoryQuietly(50);
           return;
         case "go-player":
-          if (!hasStageMedia()) return;
+          if (!hasStageMedia() && st.role !== "panel") return;
+          if (st.role === "panel") st.playerExpanded = true;
           await transitionView("player");
           return;
+        case "toggle-player-win":
+          if (st.role !== "panel") return;
+          if (wantPlayerStage()) {
+            st.playerExpanded = false;
+            await transitionView("home", true);
+          } else {
+            st.playerExpanded = true;
+            compactByChoice = false;
+            st.view = "player";
+            renderAll();
+          }
+          return;
+        case "open-player-win":
+          if (st.role !== "panel") return;
+          st.playerExpanded = true;
+          compactByChoice = false;
+          st.view = "player";
+          renderAll();
+          return;
+        case "toggle-played": {
+          const tScope = scopeAttr === "room" ? "room" : "personal";
+          st.playedOpen[tScope] = !st.playedOpen[tScope];
+          renderLanding();
+          renderSideBody();
+          return;
+        }
         case "toggle-fold":
           if (tools.toggleSide()) return;
           if (st.drawer) {

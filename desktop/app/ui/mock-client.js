@@ -629,6 +629,7 @@
               dur: 1620,
               start_pos: Number(p.start_pos) || 0,
             };
+        item.played = true;
         if (p.add_to_queue !== false) {
           sim.queue.unshift(item);
           sim.queueRev += 1;
@@ -657,6 +658,7 @@
           }
         }
         await delay(220);
+        item.played = true;
         sim.currentId = item.id;
         if (sim.room.active) sim.room.following = false;
         loadItemIntoPlayback(item);
@@ -1000,6 +1002,7 @@
         if (act === "room.select") {
           const found = sim.room.playlist.find(function (x) { return x.id === a.id; });
           if (!found) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
+          found.played = true;
           sim.room.waiting = false;
           sim.room.current_id = found.id;
           sim.room.room_item = found;

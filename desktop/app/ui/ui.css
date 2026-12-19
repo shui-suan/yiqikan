@@ -316,6 +316,10 @@ h1, h2, h3, p { margin: 0; }
   background: var(--yqk-surface-side);
   box-shadow: var(--yqk-shadow-pop);
 }
+.yqk-shell.is-playing:not(.mini) > #yqk-notices {
+  top: calc(var(--yqk-topbar-h) + 8px);
+  bottom: auto;
+}
 .yqk-shell.compact > #yqk-notices { bottom: 60px; }
 .yqk-shell.mini > #yqk-notices { bottom: 12px; }
 .compact.has-form #yqk-stage-banner { display: none; }
@@ -839,13 +843,64 @@ h1, h2, h3, p { margin: 0; }
 }
 .yqk-room-progress {
   flex: none;
-  font-size: var(--yqk-fs-xs);
+  padding: 1px 6px;
+  border-radius: var(--yqk-radius-pill);
+  font-size: 11px;
+  line-height: 1.45;
   color: var(--yqk-text-secondary);
+  background: var(--yqk-surface-pill);
   white-space: nowrap;
 }
-.yqk-room-progress[data-room-state="played"] { color: var(--yqk-text-muted); }
+.yqk-room-progress[data-room-state="played"] {
+  color: var(--yqk-text-muted);
+  background: transparent;
+}
 .yqk-room-progress[data-room-state="played"]::before { content: "✓ "; }
-.yqk-room-progress[data-room-state="current"] { color: var(--yqk-accent); font-weight: 500; }
+.yqk-room-progress[data-room-state="current"] {
+  color: var(--yqk-accent);
+  background: var(--yqk-accent-soft);
+  font-weight: 500;
+}
+.yqk-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 2px;
+  font-size: 11px;
+  color: var(--yqk-text-muted);
+}
+.yqk-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: none;
+  border-top: 1px solid var(--yqk-line-subtle);
+  border-radius: var(--yqk-radius-sm);
+  background: transparent;
+  color: var(--yqk-text-muted);
+  font-size: var(--yqk-fs-xs);
+  cursor: pointer;
+  transition: background-color var(--yqk-ease), color var(--yqk-ease);
+}
+.yqk-group-toggle:hover {
+  background: var(--yqk-surface-hover);
+  color: var(--yqk-text-secondary);
+}
+.yqk-group-toggle > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.yqk-group-empty {
+  padding: 10px 8px;
+  font-size: var(--yqk-fs-xs);
+  color: var(--yqk-text-quiet);
+  text-align: center;
+}
 .yqk-row-actions {
   display: flex;
   align-items: center;
@@ -1380,7 +1435,7 @@ h1, h2, h3, p { margin: 0; }
   .yqk-mini-spacer { height: 90px; }
   .yqk-mini-dock-ctrl { gap: 4px; }
   .yqk-mini-actions button { padding-inline: 6px; }
-  .yqk-mini-actions svg { display: none; }
+  .yqk-mini-bar:not(.is-panel-only) .yqk-mini-actions svg { display: none; }
 }
 @media (max-width: 640px) {
   .yqk-main { flex-direction: column; }
@@ -1697,6 +1752,58 @@ h1, h2, h3, p { margin: 0; }
   padding: 10px 12px;
   border-radius: var(--yqk-radius-sm);
   background: var(--yqk-surface-card);
+}
+.yqk-member.is-me-action {
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: var(--yqk-radius-sm);
+  cursor: pointer;
+  transition: background-color var(--yqk-ease);
+}
+.yqk-member.is-me-action:hover {
+  background: var(--yqk-surface-hover);
+}
+.yqk-dock-ear {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 26;
+  width: 15px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--yqk-line-strong);
+  background: var(--yqk-surface-side);
+  color: var(--yqk-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--yqk-shadow-pop);
+  opacity: 0.72;
+  transition: width var(--yqk-ease), opacity var(--yqk-ease), background-color var(--yqk-ease), color var(--yqk-ease);
+}
+.yqk-dock-ear[data-side="left"] {
+  left: 0;
+  border-left: none;
+  border-radius: 0 10px 10px 0;
+}
+.yqk-dock-ear[data-side="right"] {
+  right: 0;
+  border-right: none;
+  border-radius: 10px 0 0 10px;
+}
+.yqk-dock-ear:hover {
+  width: 22px;
+  opacity: 1;
+  background: var(--yqk-accent);
+  border-color: var(--yqk-accent);
+  color: var(--yqk-accent-ink);
+}
+.yqk-slot-empty.is-idle {
+  gap: 12px;
+}
+.yqk-slot-empty.is-idle .yqk-btn {
+  margin-top: 4px;
 }
 
 /* 尊重系统减少动态效果偏好 */
