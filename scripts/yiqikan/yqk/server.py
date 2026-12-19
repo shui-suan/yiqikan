@@ -19,7 +19,7 @@ import logging
 import secrets
 from bisect import bisect_left
 
-from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_LINE, MAX_NAME,
+from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, item_label, now,
                      report_label, room_title, same_item, validate_item)
@@ -33,6 +33,10 @@ REPORT_FRESH = 3.5
 SEEK_TOGETHER = 0.15     # two keyboards can race a local round trip
 SEEK_HISTORY = 2.0       # retain per-member progress for delayed packets
 SEND_QUEUE = 2000
+# Legacy room clients accept a 1 MiB snapshot. Reserve 128 KiB for 50
+# member reports and playback metadata, and space for every "played" flag.
+PLAYLIST_BYTES = 14 * MAX_LINE
+SEND_BYTES = 4 * 1024 * 1024
 
 log = logging.getLogger("yiqikan.server")
 
@@ -44,6 +48,7 @@ class Conn:
         self.reader = reader
         self.writer = writer
         self.queue = asyncio.Queue(maxsize=SEND_QUEUE)
+        self.queued_bytes = 0
         self.member = None
         self.closed = False
         self.peer = writer.get_extra_info("peername")
@@ -54,11 +59,14 @@ class Conn:
     def send(self, msg):
         if self.closed:
             return
-        try:
-            self.queue.put_nowait(encode(msg))
-        except asyncio.QueueFull:
+        data = msg if isinstance(msg, bytes) else encode(msg)
+        if self.queue.full() or self.queued_bytes + len(data) > SEND_BYTES:
             log.warning("send queue full, dropping %s", self.peer)
             self.close()
+            self.writer.close()
+            return
+        self.queue.put_nowait(data)
+        self.queued_bytes += len(data)
 
     async def sender(self):
         try:
@@ -66,6 +74,7 @@ class Conn:
                 data = await self.queue.get()
                 if data is None:
                     break
+                self.queued_bytes -= len(data)
                 self.writer.write(data)
                 await self.writer.drain()
         except (ConnectionError, OSError):
@@ -181,6 +190,11 @@ class Room:
     def playlist_msg(self, by, cause):
         return {"t": "playlist", "items": self.items, "current": self.current,
                 "plrev": self.plrev, "by": by, "cause": cause}
+
+    @staticmethod
+    def fits(items):
+        # Small playlists are already bounded by the per-field limits.
+        return len(items) <= 64 or len(encode(items)) + 14 * len(items) <= PLAYLIST_BYTES
 
     def recycle(self, indices):
         # A slot includes hidden items. Even if several people undo deletes
@@ -400,8 +414,12 @@ class Server:
                 room.empty_since = now()
 
     def _broadcast(self, room, msg):
-        for m in list(room.members.values()):
-            m.conn.send(msg)
+        if room.members:
+            # All connections queue the same immutable bytes, even for a full
+            # list. A subsequent mutation cannot change an earlier revision.
+            data = encode(msg)
+            for m in list(room.members.values()):
+                m.conn.send(data)
 
     # -------------------------------------------------------------- handlers
     def _on_ping(self, m, msg):
@@ -412,6 +430,10 @@ class Server:
         room = m.room
         item = as_int(msg.get("item"))
         loading, missing = as_int(msg.get("loading")), as_int(msg.get("missing"))
+        if loading is not None and not 0 < loading < 2**53:
+            loading = None
+        if missing is not None and not 0 < missing < 2**53:
+            missing = None
         view = msg.get("view") if msg.get("view") in ("waiting", "catching_up", "away") else None
         # Older clients can still report their preceding media while switching.
         # Keep identifying data out of both server state and member broadcasts.
@@ -421,7 +443,7 @@ class Server:
         f = msg.get("file")
         file_info = None
         if active and isinstance(f, dict):
-            file_info = {"name": report_label(room.items[idx])}
+            file_info = {"name": report_label(room.items[idx])[:MAX_FILENAME]}
             size = as_int(f.get("size"))
             if size is not None and 0 <= size < 2 ** 53:
                 file_info["size"] = size
@@ -611,25 +633,28 @@ class Server:
         raw_items = msg.get("items")
         if not isinstance(raw_items, list):
             return
-        ids = []
+        ids, staged = [], room.items.copy()
         for raw in raw_items[:200]:
             it = validate_item(raw)
             if it is None:
                 continue
-            existing = next((x for x in room.items if same_item(x, it)), None)
+            existing = next((x for x in staged if same_item(x, it)), None)
             if existing is not None:
                 ids.append(existing["id"])
                 continue
-            if len(room.items) >= MAX_ITEMS:
-                break
-            it["id"] = room.next_id
+            if len(staged) >= MAX_ITEMS:
+                return self._error(m.conn, "playlist_full", "房间片单已满，本次没有添加影片")
+            it["id"] = room.next_id + len(staged) - len(room.items)
             it["by"] = m.name
-            room.next_id += 1
-            room.items.insert(to, it)
+            staged.insert(to, it)
             to += 1
             ids.append(it["id"])
         if not ids:
             return
+        if not room.fits(staged):
+            return self._error(m.conn, "playlist_full", "房间片单中的链接过长，请先移出部分影片")
+        room.next_id += len(staged) - len(room.items)
+        room.items = staged
         select = None
         if msg.get("select"):
             idx = as_int(msg.get("select_index")) or 0
@@ -655,6 +680,8 @@ class Server:
                 index, item = entry
                 if len(room.items) >= MAX_ITEMS or any(same_item(it, item) for it in room.items):
                     return self._error(m.conn, "conflict", "房间片单已满或已有这部影片")
+                if not room.fits(room.items + [item]):
+                    return self._error(m.conn, "playlist_full", "房间片单没有足够空间，影片仍在回收站")
                 room.trash.remove(entry)
                 room.items.insert(index - sum(i < index for i, _ in room.trash), item)
                 self._publish_playlist(room, m.name, "restore", False)
@@ -749,6 +776,8 @@ class Server:
             return
         title = room_title(msg.get("title"), room.items[idx].get("uri"))
         if not title:
+            return
+        if not room.fits(room.items[:idx] + [dict(room.items[idx], title=title)] + room.items[idx + 1:]):
             return
         room.items[idx]["title"] = title
         self._publish_playlist(room, m.name, "title", False)

@@ -29,6 +29,38 @@ def frame(obj):
     return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
+def _fit_snapshot(obj, data):
+    """A full queue, resume list and room may each fit but exceed one line together."""
+    result = obj.get("data")
+    if obj.get("kind") == "res" and isinstance(result, dict):
+        snapshot = result.get("snapshot")
+    elif obj.get("type") == "state.snapshot":
+        snapshot = obj.get("payload")
+    else:
+        return data
+    if not isinstance(snapshot, dict):
+        return data
+    view = snapshot.copy()
+    for field in ("queue", "history"):
+        page = view.get(field)
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            continue
+        rows = page["items"].copy()
+        remaining = len(data) - MAX_LINE + 32  # room for an optional has_more key
+        while remaining > 0 and len(rows) > 1:
+            remaining -= len(frame(rows.pop()))
+        if len(rows) == len(page["items"]):
+            continue
+        view[field] = dict(page, items=rows, has_more=True)
+        if obj.get("kind") == "res":
+            data = frame(dict(obj, data=dict(result, snapshot=view)))
+        else:
+            data = frame(dict(obj, payload=view))
+        if len(data) <= MAX_LINE:
+            break
+    return data
+
+
 def answer(rid, data=None, error=None):
     return {"v": PROTOCOL, "kind": "res", "id": rid, "ok": error is None,
             "data": data if error is None else None,
@@ -62,6 +94,8 @@ class Session:
 
     def send(self, obj):
         data = frame(obj)
+        if len(data) > MAX_LINE:
+            data = _fit_snapshot(obj, data)
         if len(data) > MAX_LINE:
             log.error("message too long: %s %s bytes", obj.get("type") or obj.get("id"), len(data))
             if obj.get("kind") != "res":
