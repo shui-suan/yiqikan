@@ -6,6 +6,7 @@ import tempfile
 
 from test_desktop_market import (BREAK, ROOT, action, button, change, drop_package,
                                  key, open_market, pages, ready, released, rig, snap, tap)
+from test_desktop_upgrade import call
 
 
 async def inspect(page, name):
@@ -24,7 +25,7 @@ async def in_view(page, selector):
 
 
 async def small(panel):
-    await pages(panel)
+    player = await pages(panel)
     k = rig.u.GetDpiForWindow(panel.hwnd) / 96
     rig.user_resize(panel.hwnd, round(k * 360), round(k * 360))
     await panel.until("innerHeight<=362")
@@ -89,6 +90,78 @@ async def small(panel):
     await tap(panel, BREAK + " .mk-view")
     assert await panel.js("q('[name=minutes]').value==='17'")
     print("通过  紧凑窗口内长标题、权限预览、卸载确认、Ctrl+S、放弃或保留草稿、保存并离开")
+    return player
+
+
+async def slow_catalog(panel, player):
+    """Hold only the network reply. All plugin operations use the actual local bridge."""
+    await action(panel, "drawer-close")
+    await panel.until("!q('.yqk-market')")
+    await panel.js("""(()=>{
+        const mount=YqkMarket.mount;
+        YqkMarket.mount=(root,options)=>{
+            const real=options.client, client=Object.create(real);
+            client.request=(type,...args)=>{
+                if(type==='market.refresh')return new Promise((_,reject)=>{
+                    window.dropNetwork=()=>reject(new Error('索引暂时不可用'));
+                });
+                if(type==='market.detail' && window.holdDetail) {
+                    window.holdDetail=false;
+                    return real.request(type,...args).then(value=>new Promise(resolve=>{
+                        window.releaseDetail=()=>resolve(value);
+                    }));
+                }
+                return real.request(type,...args);
+            };
+            const view=mount(root,{...options,client});
+            window.catalogChanged=()=>view.changed({reason:'catalog'});
+            const changed=view.changed;
+            view.changed=update=>{window.lastUpdate=update;changed(update)};
+            return view;
+        };
+    })()""")
+    await open_market(panel)
+    await panel.js("q('[data-mk=refresh]').click()")
+    assert await panel.js("!!window.dropNetwork && !q('.yqk-market[aria-busy]')"), "refresh locked local operations"
+    assert await panel.js("q('[data-mk=refresh]').disabled")
+    await change(panel, ".mk-search input", "休息", "input")
+    await panel.until("document.querySelectorAll('.mk-row').length===1")
+    await tap(panel, BREAK + " .mk-view")
+    await change(panel, "[name=minutes]", 37, "input")
+    await panel.js("window.catalogChanged();window.dropNetwork()")
+    await panel.until("!q('[data-mk=refresh]').disabled")
+    assert await panel.js("q('[name=minutes]').value==='37' && !q('[data-mk=save]').disabled && !q('.mk-error')")
+    await key(panel, "s", 83, 2)
+    await panel.until("q('[data-mk=save]')?.disabled && !q('.yqk-market[aria-busy]')")
+    await button(panel, "back")
+    await tap(panel, BREAK + " .mk-view")
+    assert await panel.js("q('[name=minutes]').value==='37'")
+    await button(panel, "back")
+    await button(panel, "refresh")
+    await drop_package(panel, ROOT / "market/templates/break.yqk.json")
+    await ready(panel, "[data-mk=install]")
+    await button(panel, "install")
+    await ready(panel, "[data-mk=toggle]")
+    await panel.js("window.dropNetwork()")
+    await panel.until("!q('[data-mk=refresh]').disabled")
+    assert await panel.js("!q('.mk-error') && !!q('[data-mk=toggle]')")
+    await button(panel, "back")
+    await button(panel, "refresh")
+    await panel.js("window.dropNetwork()")
+    await panel.until("q('.mk-error')?.innerText.includes('索引暂时不可用')")
+    print("通过  刷新慢时可搜索和离线安装，刷新失败保留详情草稿，留在目录时提示失败")
+    await panel.js("window.before=q('.mk-view');before.focus();window.catalogChanged()")
+    await panel.until("!window.before.isConnected")
+    assert await panel.js("document.activeElement===q('.mk-view')")
+    await panel.js("window.holdDetail=true;window.lastUpdate=null;q('"+BREAK+" .mk-view').click()")
+    await panel.until("!!window.releaseDetail")
+    data = await call(player, "market.detail", id="yiqikan.break")
+    res = await call(player, "market.permissions", id="yiqikan.break", revision=data["revision"], grants=[])
+    await panel.until("window.lastUpdate?.revision===" + str(res["revision"]))
+    await panel.js("window.releaseDetail()")
+    await panel.until("!q('.yqk-market[aria-busy]') && !!q('.mk-grants input') && !q('.mk-grants input').checked")
+    assert await panel.js("!q('[data-mk=toggle]')")
+    print("通过  目录更新保留键盘焦点，迟到的详情响应不会遮掉另一个窗口的权限撤销")
 
 
 async def run(panel):
@@ -97,7 +170,8 @@ async def run(panel):
     panel.args = []
     await panel.start()
     try:
-        await small(panel)
+        player = await small(panel)
+        await slow_catalog(panel, player)
     finally:
         await panel.close()
 

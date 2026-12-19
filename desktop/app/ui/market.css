@@ -61,6 +61,10 @@
 .mk-bar h3 { font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; }
 .mk-bar .yqk-btn.quiet { color: var(--mk-muted); }
 .mk-bar [data-mk="back"] { margin-right: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mk-bar [data-mk="refresh"][aria-busy=true] svg { animation: mk-refresh 1.1s linear infinite; }
+}
+@keyframes mk-refresh { to { transform: rotate(1turn); } }
 .mk-nav {
   margin-inline: var(--mk-gutter);
   padding: 3px;

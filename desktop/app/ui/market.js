@@ -48,6 +48,7 @@
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft;
     let nativeKey, hasDanmaku = enabled("danmaku");
     let pendingLeave = null, returnFocus = null;
+    let refreshing = false, pendingCatalog = false, pendingState = null;
     let clockBox, clockPending, nextTick = 0;
     const request = (action, data = {}) => client.request("market." + action, data);
     const $ = selector => root.querySelector(selector);
@@ -78,8 +79,10 @@
     <div class="mk-content"></div>`;
     const content = $(".mk-content"), status = $(".mk-status");
     const prompt = $(".mk-leave");
+    let notice = 0;
     const setStatus = (msg = "", error = false) => {
       if (dead) return;
+      ++notice;
       status.textContent = msg;
       status.hidden = !msg;
       status.classList.toggle("mk-error", error);
@@ -175,6 +178,8 @@
     }
     function renderList(keepPosition) {
       const top = content.scrollTop;
+      const focused = keepPosition && content.contains(document.activeElement) ? document.activeElement : null;
+      const focusId = focused?.closest("[data-market-id]")?.dataset.marketId;
       const rows = page.items.map((row, i) => {
         const needsDanmaku = row.enabled && row.kind === "danmaku" && !enabled("danmaku");
         const action = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" : row.update ? "有更新" :
@@ -206,6 +211,13 @@
           ${btn("prev", "上一页", "quiet", offset ? "" : "disabled")}<span>${offset + 1}–${offset + page.items.length} / ${page.total}</span>
           ${btn("next", "下一页", "quiet", offset + page.items.length < page.total ? "" : "disabled")}</div>` : "") + footer;
       content.scrollTop = keepPosition ? top : 0;
+      if (focusId) {
+        const i = page.items.findIndex(item => item.id === focusId);
+        const row = content.querySelectorAll(".mk-row")[i];
+        const control = Array.from(row?.querySelectorAll("[data-mk]") || [])
+          .find(el => el.dataset.mk === focused.dataset.mk && !el.disabled);
+        (control || row?.querySelector(".mk-view") || $(".mk-search input")).focus({ preventScroll: true });
+      }
       renderClock(page.clock, true);
     }
     async function list(keepPosition = false) {
@@ -377,6 +389,55 @@
           confirm.scrollIntoView({ block: "nearest" });
           confirm.querySelector("button").focus({ preventScroll: true });
         }
+        const state = pendingState, catalog = pendingCatalog;
+        pendingState = null;
+        pendingCatalog = false;
+        if (state) changed(state);
+        if (catalog && !detail && !busy && !dead && tab !== "builtin") list(true);
+      }
+    }
+    function changed(update) {
+      if (dead || tab === "builtin") return;
+      if (update?.reason === "catalog") {
+        // Browsing an installed version or inspecting a local file does not
+        // depend on the catalog. Installing still verifies the pinned digest.
+        if (refreshing) return;
+        if (busy) pendingCatalog = true;
+        else if (!detail) list(true);
+        return;
+      }
+      if (busy) {
+        // A peer may revoke a grant while our detail request is in flight.
+        pendingState = update || {};
+        return;
+      }
+      if (update?.revision != null && update.revision === revision &&
+          (update.issue ?? null) === ((detail || page)?.issue ?? null)) return;
+      if (dirty || preview) return externalEdit();
+      if (detail) change(() => show(detail.manifest.id, undefined, true));
+      else list(true);
+    }
+    async function refreshCatalog(button) {
+      if (busy || dead || refreshing || detail || tab === "builtin") return;
+      refreshing = button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      setStatus("正在从 GitHub 刷新，可继续使用本地插件…");
+      const ticket = notice;
+      try {
+        const res = await request("refresh");
+        if (dead || detail || tab === "builtin") return;
+        if (busy) pendingCatalog = true;
+        else {
+          if (notice === ticket) {
+            setStatus(`索引已刷新，共 ${res.count} 个插件`);
+          }
+          await list(true);
+        }
+      } catch (err) {
+        if (!dead && !busy && !detail && tab !== "builtin" && notice === ticket) fail(err);
+      } finally {
+        refreshing = button.disabled = false;
+        button.removeAttribute("aria-busy");
       }
     }
     async function importFile(file) {
@@ -437,12 +498,6 @@
             await list();
           }
           return;
-        case "refresh": {
-          setStatus("正在从 GitHub 刷新…");
-          const res = await request("refresh");
-          await list();
-          return setStatus(`索引已刷新，共 ${res.count} 个插件`);
-        }
         case "import": return $('input[type="file"]').click();
         case "detail":
           lastFocus = row.id;
@@ -519,6 +574,7 @@
     });
     root.addEventListener("click", e => {
       const target = e.target.closest("[data-mk]");
+      if (target?.dataset.mk === "refresh") return refreshCatalog(target);
       if (target?.dataset.mk === "back") return requestBack();
       if (target?.dataset.mk === "keep-edit") return cancelLeave();
       if (target && !target.disabled) change(() => click(target));
@@ -585,12 +641,7 @@
         e.preventDefault();
         return true;
       },
-      changed() {
-        if (dead || busy || tab === "builtin") return;
-        if (dirty || preview) return externalEdit();
-        if (detail) change(() => show(detail.manifest.id, undefined, true));
-        else list(true);
-      },
+      changed,
       builtinsChanged() {
         if (tab === "builtin" && !detail) return showBuiltin();
         if (hasDanmaku !== enabled("danmaku")) {

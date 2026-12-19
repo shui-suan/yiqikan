@@ -529,9 +529,13 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
                     result = await asyncio.wait_for(runtime.request("list", {}), 1)
                     self.assertEqual(result["total"], 2)
                     self.assertFalse(refresh.done())
+                    event = bridge.emit_entry.call_args[0][1]
+                    self.assertEqual(event["data"]["reason"], "state")
                 finally:
                     waiting.set()
                 await refresh
+                catalog = bridge.emit_entry.call_args[0][1]["data"]
+                self.assertEqual(catalog, dict(reason="catalog", revision=result["revision"], issue=None))
             with patch.object(runtime.service, "dispatch", side_effect=RuntimeError("private")):
                 error = await runtime.request("list", {})
                 self.assertEqual(error.code, "UNAVAILABLE")

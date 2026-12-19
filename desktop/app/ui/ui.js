@@ -1465,7 +1465,7 @@
         }
         if (changed) renderAll();
       } else if (type === "plugin.event" && payload.plugin_id === "market") {
-        if (marketView) marketView.changed();
+        if (marketView) marketView.changed(payload.data);
       } else if (type === "plugin.event" && payload.plugin_id === "danmaku" && payload.name === "settings") {
         // Keep edits in the open popover intact. The next open sees both windows' changes.
         const dm = pluginById("danmaku");

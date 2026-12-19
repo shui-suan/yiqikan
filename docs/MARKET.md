@@ -125,6 +125,11 @@ python -B acceptance/test_player.py
 | `market.refresh` | 无参数。只按用户操作发起请求。 |
 | `market.repair` | `confirm: true`。保留备份并尽可能恢复有效记录。 |
 
+桌面收到 `plugin.event` 且 `plugin_id=market`、`name=changed` 时，可按 `data.reason` 区分更新。值为 `catalog` 只刷新列表，不丢弃已打开的详情或离线预览。值为 `state` 时比较 `revision` 和 `issue`。如果其他窗口在编辑期间保存了设置或撤销了权限，先保留草稿并要求重新读取。安装与保存仍以服务端的包摘要和存档版本校验为准。
+
 ## 桌面验收
 
 准备带双窗的便携包并将 `YQK_RELEASES` 指向 ZIP 所在目录，再运行 `python -B acceptance/test_desktop_market.py`。该脚本解压到临时目录，走真实 WebView2、桥、存档和 mpv。可设置 `YQK_SHOTS` 为已有目录保存验证截图。测试不会使用个人数据或操作桌面鼠标。
+
+- `python -B acceptance/test_desktop_market_ux.py` 检查 360×360 面板、键盘操作和慢响应。只在测试页延迟刷新和详情响应，本地安装与跨窗撤权走真实接口。
+- `python -B acceptance/test_desktop_catalog.py` 在临时解压副本中把索引端点和信任证书指向本机 HTTPS 测试站。需要 OpenSSL，可使用 Git for Windows 随附的版本。它验证传输期间仍能播放、安装和编辑，随后检验新包、更新、回退及 503 后缓存。不会修改系统证书或软件压缩包。

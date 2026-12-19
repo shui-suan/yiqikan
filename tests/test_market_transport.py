@@ -43,6 +43,8 @@ class Feed(BaseHTTPRequestHandler):
         for key, value in headers:
             self.send_header(key, str(value))
         self.end_headers()
+        if getattr(self.server, "gate", None):
+            self.server.gate.wait(3)
         self.wfile.write(data)
 
 
@@ -56,30 +58,36 @@ def openssl():
     return tool
 
 
+def serve_tls(cleanup):
+    """Serve a test-only feed, returning the endpoint and its throw-away trust root."""
+    exe = openssl()
+    if not exe:
+        raise unittest.SkipTest("requires openssl for the temporary TLS server certificate")
+    folder = tempfile.TemporaryDirectory()
+    cleanup(folder.cleanup)
+    key = str(Path(folder.name, "key.pem"))
+    cert = str(Path(folder.name, "localhost.pem"))
+    subprocess.run([exe, "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-days", "1", "-keyout", key, "-out", cert],
+                   capture_output=True, check=True, timeout=15)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+    cleanup(server.server_close)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    url = "https://127.0.0.1:%d%s" % (server.server_port, ENDPOINT)
+    server.requests = []
+    threading.Thread(target=server.serve_forever, args=(.05,), daemon=True).start()
+    cleanup(server.shutdown)
+    return server, url, cert
+
+
 class TestFeed(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        exe = openssl()
-        if not exe:
-            raise unittest.SkipTest("requires openssl for the temporary TLS server certificate")
-        folder = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(folder.cleanup)
-        key = str(Path(folder.name, "key.pem"))
-        cert = str(Path(folder.name, "localhost.pem"))
-        subprocess.run([exe, "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
-                        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-                        "-days", "1", "-keyout", key, "-out", cert],
-                       capture_output=True, check=True, timeout=15)
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Feed)
-        cls.addClassCleanup(server.server_close)
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
-        cls.url = "https://127.0.0.1:%d%s" % (server.server_port, ENDPOINT)
-        cls.server = server
+        cls.server, cls.url, cert = serve_tls(cls.addClassCleanup)
         cls.trust = ssl.create_default_context(cafile=cert)
-        threading.Thread(target=server.serve_forever, args=(.05,), daemon=True).start()
-        cls.addClassCleanup(server.shutdown)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -65,7 +65,7 @@ class Runtime:
             loop = asyncio.get_running_loop()
             if action == "refresh":
                 result, _ = await loop.run_in_executor(None, self.service.dispatch, action, payload)
-                self._changed()
+                self._changed("catalog")
                 return result
             async with self.lock:
                 if action in ("clock", "reset_clock"):
@@ -123,9 +123,10 @@ class Runtime:
         return dict(id=self.clock_id, elapsed=int(self.clock.elapsed),
                     period=60 * self.clock.minutes, counting=self.clock.counting)
 
-    def _changed(self):
+    def _changed(self, reason="state"):
         self.bridge.emit_entry("plugin.event", {"plugin_id": "market", "name": "changed",
-                                                "data": {"revision": self.revision}})
+                                                "data": {"revision": self.revision,
+                                                         "issue": self.issue, "reason": reason}})
 
     def _apply(self, state):
         effects = active(state)
