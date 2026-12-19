@@ -79,42 +79,18 @@ if syncplay_present() then
     return
 end
 
-if in_desktop then
-    -- A fresh demuxer avoids switching a live DASH EDL between remote tracks.
-    -- Keep the signed stream description entirely inside mpv. Reuse is possible
-    -- only for an explicit switch on the exact same page and playlist entry.
-    local cached
-    local opts = {"http-header-fields", "user-agent", "referrer", "force-media-title", "demuxer-lavf-o"}
-    local function entry()
-        local pos = mp.get_property_number("playlist-pos", -1)
-        return mp.get_property("playlist/" .. pos .. "/id", "")
-    end
-    mp.add_hook("on_preloaded", 60, function()
-        local path = mp.get_property("path", "")
-        if not path:find("^https://www%.bilibili%.com/") then return end
-        local edl = mp.get_property("stream-open-filename", "")
-        if not edl:find("^edl:") or #edl > 1024 * 1024 then return end
-        cached = {path=path, edl=edl, id=entry()}
-        for _, k in ipairs(opts) do cached[k] = mp.get_property_native(k) end
-    end)
-    mp.add_hook("on_load", 10, function()
-        local prev = cached
-        cached = nil
-        if not prev or prev.id == "" or mp.get_opt("yiqikan-keep-edl") ~= prev.id
-                or prev.path ~= mp.get_property("path") then return end
-        mp.set_property("file-local-options/ytdl", "no")
-        mp.set_property_number("file-local-options/network-timeout", 8)
-        for _, k in ipairs(opts) do
-            if prev[k] then mp.set_property_native("file-local-options/" .. k, prev[k]) end
-        end
-        mp.set_property("stream-open-filename", prev.edl)
-    end)
-    mp.register_event("end-file", function()
-        local old = cached
-        if old then
-            local id = old.id
-            mp.add_timeout(3, function() if cached and cached.id == id then cached = nil end end)
-        end
+-- 便携版单独为 B 站 DASH 轨道缩短失败等待。选项只在当前文件内生效，
+-- 不接管地址、账户、清晰度选择或房间操作。外置的早期 mpv 不依赖新选项。
+if in_desktop and is_yes(mp.get_opt('yiqikan-bili-tune')) and
+   mp.get_property_native('option-info/curl-http-version') then
+    mp.add_hook('on_load', 5, function()
+        local host = mp.get_property('path', ''):lower():match('^https?://([^/:?#]+)')
+        if not host or not (host == 'bilibili.com' or host:match('%.bilibili%.com$')
+            or host == 'b23.tv' or host:match('%.b23%.tv$')) then return end
+        mp.set_property('file-local-options/curl-http-version', '1.1')
+        mp.set_property('file-local-options/curl-max-request-size', '1MiB')
+        mp.set_property('file-local-options/curl-connect-timeout', '4')
+        mp.set_property('file-local-options/curl-max-retries', '1')
     end)
 end
 

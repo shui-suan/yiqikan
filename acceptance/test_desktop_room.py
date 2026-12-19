@@ -14,12 +14,13 @@ from test_desktop import ROOT, click, fit, rig
 
 # --server 使用同次构建的服务端。--guest04、--test05 需要另备旧版桌面包。
 RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
+LATEST = "Test15" if (RELEASES / "Yiqikan-Win64-UI-Test15.zip").is_file() else "Test14"
 
 
 def released(tmp):
     apps = []
     for name in ["甲", "乙"]:
-        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test14")
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else LATEST)
         archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         print("窗口", name, version)
@@ -61,7 +62,7 @@ async def playhead(app, pos):
 @contextlib.asynccontextmanager
 async def connection(mode, tmp):
     if mode == "server":
-        archive = RELEASES / "Yiqikan-Server-Test14.zip"
+        archive = RELEASES / ("Yiqikan-Server-" + LATEST + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         with zipfile.ZipFile(archive) as z:
             z.extract("yiqikan-room.pyz", tmp)

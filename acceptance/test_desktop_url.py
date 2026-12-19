@@ -1,4 +1,4 @@
-"""真实桌面包粘贴链接。仅使用受控的临时测试视频，不读取个人配置。"""
+"""真实桌面包粘贴链接。默认使用本地临时视频，显式 --bili 才使用公开样片。"""
 import asyncio
 import contextlib
 import http.server
@@ -23,8 +23,12 @@ def service(tmp, video, assets):
     sources = {name: ("video/x-matroska", data) for name in ["/test.mkv", SIGNED, "/video"]}
     class Hits(list):
         blocked = False
+        cut_at = None
+        resumed = False
+        sent = 0
 
     hits = Hits()
+    sources["/interrupted.mkv"] = ("video/x-matroska", data)
     if assets:
         # Produce short-lived MP4 and MPEG-TS fixtures with the shipped encoder.
         for fmt, name, mime in [("mp4","movie.mp4","video/mp4"), ("mpegts","part.ts","video/mp2t")]:
@@ -50,18 +54,32 @@ def service(tmp, video, assets):
                 self.send_error(403)
                 return
             mime, data = sources[self.path]
-            m = re.match(r"bytes=(\d+)-", self.headers.get("Range", ""))
+            m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
             start = int(m[1]) if m else 0
+            end = min(len(data), int(m[2]) + 1) if m and m[2] else len(data)
+            if start >= end:
+                self.send_error(416)
+                return
             self.send_response(206 if m else 200)
             self.send_header("Content-Type", mime)
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(len(data)-start))
+            self.send_header("Content-Length", str(end-start))
             if m:
-                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(data)-1, len(data)))
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end-1, len(data)))
             self.end_headers()
             if self.command == "GET":
+                if self.path == "/interrupted.mkv":
+                    if hits.cut_at is None and end - start > 16384:
+                        end = hits.cut_at = start + 16384
+                        self.close_connection = True
+                    elif hits.cut_at and start == hits.cut_at:
+                        hits.resumed = True
                 with contextlib.suppress(ConnectionError):
-                    self.wfile.write(data[start:])
+                    chunk = memoryview(data)
+                    for off in range(start, end, 65536):
+                        block = chunk[off:min(end, off + 65536)]
+                        self.wfile.write(block)
+                        hits.sent += len(block)
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -199,6 +217,12 @@ async def main():
                 await sharing(*apps, base, hits, "--late" in sys.argv)
                 return
             await launch(app)
+            if "--interrupted" in sys.argv:
+                assert await open_url(app, base + "/interrupted.mkv")
+                await app.until("last.pos>3 && !last.buffering && last.ready", 12)
+                assert hits.cut_at == 16384 and hits.resumed, "未从断流处继续传输"
+                print("通过  实际 HTTP 响应中断后从第 16384 字节续传并继续播放")
+                return
             if "--bili" in sys.argv:
                 assert await open_url(app, BILI, True)
                 print("通过  B站页面")
@@ -217,8 +241,9 @@ async def main():
                     print("可选分辨率", heights)
                     bounds = await fit(app)
                     targets = [other]
-                    if "--cycles" in sys.argv:
-                        targets += [h for h in heights if h and h != other] + [h for h in heights if h] * 2
+                    if "--cycles" in sys.argv or "--stress" in sys.argv:
+                        times = 5 if "--stress" in sys.argv else 2
+                        targets += [h for h in heights if h and h != other] + [h for h in heights if h] * times
                     for index, target in enumerate(targets):
                         if index:
                             await click(app, "#yqk-btn-quality")
@@ -226,7 +251,10 @@ async def main():
                         await click(app, '#quality-rows [data-height="%d"]' % target)
                         await app.until("last.height===%d && !last.paused && !last.buffering" % target, 16)
                         start = await app.js("last.pos")
+                        if index:
+                            assert start >= previous - .5, "切画质后进度倒退"
                         await app.until("last.pos>%f" % (start + .6), 12)
+                        previous = await app.js("last.pos")
                         assert await fit(app) == bounds, "换画质不应改变视频区的尺寸或位置"
                         print("通过  在线切换分辨率并继续播放", current, target, bounds,
                               "播放条目", await app.js("last.comments?.entry"))
@@ -238,6 +266,19 @@ async def main():
                     await click(app, "#yqk-tools [data-action=apply]")
                     await app.until("loadedComments", 25)
                     print("通过  B站视频开启弹幕、修改字号并加载")
+                    if "--preset" in sys.argv:
+                        await app.js("window.loadedComments=false")
+                        await action(app, "drawer-plugins")
+                        sel = '[data-market-id="yiqikan.danmaku"] [data-mk="quick"]'
+                        await app.until("!!document.querySelector(%s)" % json.dumps(sel), 5)
+                        await click(app, sel)
+                        await app.until("loadedComments", 20)
+                        await action(app, "drawer-close")
+                        await click(app, "#yqk-btn-sub")
+                        await app.until("!!document.querySelector('#yqk-tools [data-action=market]')", 6)
+                        rendered = list((folder / "app/portable_config").rglob("*.ass"))
+                        assert any(",38," in p.read_text(encoding="utf-8-sig") for p in rendered)
+                        print("通过  真实弹幕重新渲染为预设的 38 号字，播控可管理预设")
                 return
             for target in ["/test.mkv", "/video", SIGNED] + (["/movie.mp4", "/watch.m3u8"] if encoder else []):
                 hits.clear()

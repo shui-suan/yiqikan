@@ -203,6 +203,45 @@ class Player(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.bridge.mpv.get("path"), self.b)
         self.assertFalse(await self.bridge.mpv.get("vid"))
 
+    @unittest.skipUnless(os.environ.get("YQK_QUALITY_TEST"), "设置 YQK_QUALITY_TEST=1 运行真实四轨长测")
+    async def test_quality_cycles(self):
+        # Real independent decoders. The network and a CDN cannot affect this test.
+        clips = []
+        for h in (360, 270, 216, 180):
+            path = self.root / ("画质-%s.mkv" % h)
+            await asyncio.to_thread(subprocess.run, [
+                self.proc.args[0], "--no-config", "--load-scripts=no", "--no-audio",
+                "--frames=1050", "--ovc=libx264", "--ovcopts=preset=ultrafast,crf=28",
+                "--of=matroska", "--o=" + str(path),
+                "av://lavfi:testsrc=size=%dx%d:rate=15:duration=70" % (h * 16 // 9, h)
+            ], cwd=self.root, capture_output=True, check=True, timeout=32,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            clips.append(path)
+        await self.command("open", input=str(clips[0]))
+        b = self.bridge
+        await until(lambda: b.frame_ready)
+        for path in clips[1:]:
+            await b.mpv.command("video-add", str(path), "auto")
+        tracks = await self.command("control.qualities")
+        ids = {t["height"]: t["id"] for t in tracks["tracks"]}
+        self.assertEqual(set(ids), {360, 270, 216, 180})
+        playing = b.item_id
+        for i, height in enumerate([270, 216, 180, 360] * 6):
+            if i == 8:
+                await self.command("control.pause")
+                await until(lambda: b.m.get("pause"))
+            start = await b.mpv.get("time-pos")
+            await self.command("control.quality", id=ids[height], entry=tracks["entry"])
+            await until(lambda: b.m.get("height") == height and b.m.get("vid") == ids[height], 5)
+            self.assertEqual(b.item_id, playing)
+            self.assertEqual(b.entry, tracks["entry"])
+            if i == 8:
+                self.assertTrue(await b.mpv.get("pause"))
+                await self.command("control.play")
+            await until(lambda: b.pos is not None and b.pos >= start + .15, 4)
+            self.assertIsNone(self.proc.poll())
+        self.assertEqual(len(b.store.load()["items"]), 1)
+
     async def test_solo(self):
         loaded = await self.command("open", input=self.a, start_pos=3.5)
         self.assertEqual(loaded["status"], "loaded")

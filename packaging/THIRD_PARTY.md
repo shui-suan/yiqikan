@@ -1,11 +1,11 @@
-# 一起看 Test14 第三方组件清单
+# 一起看 Test15 第三方组件清单
 
 本清单按 Windows x64 桌面构建的实际输入整理。六个外部输入的 SHA-256 记录在 [runtime.sha256](runtime.sha256)。构建完成后，Python 已解压，输入压缩包的校验值不适用于单个 Python 文件。独立房间服务端只含 Python 项目源码，不附解释器。
 
 | 组件 | 本次版本和用途 | 分发材料 |
 |---|---|---|
-| [mpv](https://github.com/mpv-player/mpv/tree/d5bc61596) | v0.41.0-171-gd5bc61596，播放与生成无声测试片 | mpv-Copyright.txt、GPLv2.txt、LGPLv2.1.txt。具体许可取决于构建选项，见 [mpv 版权说明](https://github.com/mpv-player/mpv/blob/master/Copyright)。 |
-| [FFmpeg](https://github.com/FFmpeg/FFmpeg/tree/2e7945354)、[libplacebo](https://code.videolan.org/renderer/libplacebo) | mpv 自报 FFmpeg N-122688-g2e7945354、libplacebo v7.360.0（v7.351.0-152-g3df2fe0-dirty）。此 mpv 支持 libx264 编码。 | 这些标识用于定位构建来源，未列出 mpv 的全部编译依赖。 |
+| [mpv](https://github.com/mpv-player/mpv/tree/afd386480c) | v0.42.0-269-gafd386480，播放与生成无声测试片。采用 [shinchiro 的 20261210 x86_64 构建](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210)，见[构建记录](https://github.com/shinchiro/mpv-winbuild-cmake/actions/runs/48435676886) | mpv-Copyright.txt、GPLv2.txt、LGPLv2.1.txt。具体许可取决于构建选项，见 [mpv 版权说明](https://github.com/mpv-player/mpv/blob/afd386480c/Copyright)。 |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg/tree/a08586ab6)、[libplacebo](https://code.videolan.org/renderer/libplacebo) | mpv 自报 FFmpeg N-129782-ga08586ab6、libplacebo v7.414.0（v7.387.0-254-gbd81996-dirty）。此 mpv 支持 libx264 编码。 | 这些标识用于定位构建来源，未列出 mpv 的全部编译依赖。 |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.21) | 2026.10.21，Windows x64 独立程序，解析网站视频 | yt-dlp-COPYING.txt、yt-dlp-notices.txt、GPLv3.txt。项目源码使用 Unlicense，[上游发布说明](https://github.com/yt-dlp/yt-dlp#licensing)列出的 PyInstaller 合并程序使用 GPLv3+。 |
 | [CPython Windows 嵌入版](https://www.python.org/ftp/python/3.15.1/python-3.15.1-embed-amd64.zip) | 3.15.1，运行本机桥和插件 | 许可及附带组件说明见 app/python/LICENSE.txt，另见 [Python 许可](https://docs.python.org/3/license.html)。 |
 | [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) | SDK 1.0.4402.50，Core、WinForms 和 x64 Loader 三个 DLL | WebView2-LICENSE.txt、WebView2-NOTICE.txt。电脑需另有 [WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。 |

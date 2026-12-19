@@ -1,4 +1,4 @@
-"""Build Test14 from a merged checkout or source archive. Never contacts GitHub."""
+"""Build Test15 from a merged checkout or source archive. Never contacts GitHub."""
 from __future__ import annotations
 
 import argparse
@@ -16,8 +16,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DESKTOP = ROOT / "desktop"
-APP = "Yiqikan-Win64-UI-Test14"
-SERVER = "Yiqikan-Server-Test14"
+APP = "Yiqikan-Win64-UI-Test15"
+SERVER = "Yiqikan-Server-Test15"
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/market.js", "ui/market.css", "ui/library.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/controls.js", "ui/controls.css", "ui/ui.js")
@@ -106,13 +106,18 @@ def make_desktop(tmp, scripts, deps, dual=False):
     for source in dest.rglob("*.py"):
         ast.parse(source.read_text(encoding="utf-8"), str(source), feature_version=(3, 8))
     (conf / "script-opts").mkdir()
+    # Expose the individual DASH video tracks to the existing quality selector.
+    # Bound per-transfer buffering and retry interrupted, seekable HTTP ranges.
     (conf / "mpv.conf").write_text("keep-open=yes\nsave-position-on-quit=no\nytdl=yes\n"
-        "script-opts=ytdl_hook-ytdl_path=./yt-dlp.exe\n", encoding="utf-8")
+        "flatten-editions=yes\nnetwork-timeout=10\ncurl-buffer-size=1MiB\n"
+        "curl-max-request-size=4MiB\ncurl-connect-timeout=5\ncurl-max-retries=2\n"
+        "cache-secs=15\ndemuxer-max-bytes=32MiB\ndemuxer-max-back-bytes=8MiB\n"
+        "script-opts=ytdl_hook-ytdl_path=./yt-dlp.exe,yiqikan-bili-tune=yes\n", encoding="utf-8")
     (conf / "script-opts/yiqikan.conf").write_text(
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
-                "data": "data", "title": "一起看 · UI Test14"}
+                "data": "data", "title": "一起看 · Test15"}
     if dual:
         settings["windows"] = "dual"
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")

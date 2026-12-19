@@ -56,73 +56,6 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
     def choose(self, vid):
         return self.bridge._control("quality", {"entry": 29, "id": vid})
 
-    async def reload_bili(self):
-        b = self.bridge
-        b._push_playback = Mock()
-        b._overlays = {}
-        b.emit = AsyncMock()
-        b.item_id, b.frame_ready = "personal", True
-        b.m.update({"pause": True, "vid": 7, "height": 1080})
-        self.values.update({"file-format": "multi/unknown", "time-pos": 6.75, "path": b.m["path"]})
-        b.mpv.command.side_effect = [{"playlist_entry_id": 30}, {"playlist_entry_id": 31}]
-        await self.choose(9)
-        b.mpv.command.assert_awaited_once_with("loadfile", b.m["path"], "replace", -1,
-            "start=6.750,vid=9,script-opts-append=yiqikan-keep-edl=29")
-        self.values["playlist/0/id"] = 30
-        return b._quality
-
-    async def test_remote_switch_preserves_history_identity_and_pause(self):
-        q = await self.reload_bili()
-        b = self.bridge
-        self.assertTrue(b.m["paused-for-cache"])
-        self.assertTrue((await self.choose(8))["queued"])
-        for ev in ({"event": "end-file", "reason": "stop", "playlist_entry_id": 29},
-                   {"event": "property-change", "name": "path", "data": None},
-                   {"event": "start-file", "playlist_entry_id": 30}, {"event": "file-loaded"}):
-            await b._on_mpv(ev)
-        self.assertTrue(b.frame_ready)
-        self.assertEqual(b.item_id, "personal")
-        b.emit.assert_not_called()
-        self.values.update({"height": 720, "vid": 9})
-        self.assertFalse(await q.consume({"event": "playback-restart"}))
-        b.emit.assert_awaited_once_with("media.quality", {})
-        self.assertEqual(b.m["height"], 720)
-        self.assertTrue(b.m["pause"])
-        self.assertIsNone(q.transition)
-        self.assertEqual(q.queued, 8)
-        self.assertFalse(b.m["paused-for-cache"])
-
-    async def test_remote_switch_retries_once_without_expired_urls(self):
-        q = await self.reload_bili()
-        q.transition["deadline"] = 0
-        await q.tick()
-        self.assertTrue(q.restoring)
-        self.assertEqual(self.bridge.mpv.command.await_args.args[-1], "start=6.750,vid=7")
-        self.assertFalse(await q.consume({"event": "end-file", "reason": "error", "playlist_entry_id": 31}))
-        self.assertIsNone(q.transition)
-        self.assertIsNone(self.bridge.m["path"])
-        self.assertEqual(self.bridge.mpv.command.await_count, 2)
-
-    async def test_switch_never_reopens_over_new_room_video(self):
-        q = await self.reload_bili()
-        self.values["playlist/0/id"] = 44
-        q.transition["deadline"] = 0
-        await q.tick()
-        self.assertIsNone(q.transition)
-        self.bridge.mpv.command.assert_awaited_once()
-        self.assertFalse(self.bridge.m["paused-for-cache"])
-
-    async def test_new_entry_and_explicit_open_both_clear_switch(self):
-        q = await self.reload_bili()
-        self.assertFalse(await q.consume({"event": "start-file", "playlist_entry_id": 42}))
-        self.assertIsNone(q.transition)
-        self.bridge.entry = self.values["playlist/0/id"] = 29
-        self.bridge.mpv.command.reset_mock()
-        q = await self.reload_bili()
-        self.bridge.cancel_open()
-        self.assertIsNone(q.transition)
-        self.assertFalse(self.bridge.m["paused-for-cache"])
-
     def select(self, vid):
         self.bridge.m["vid"] = vid
         for track in self.tracks:
@@ -154,6 +87,32 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
         await b._quality.tick()
         b.toast.assert_not_called()
         self.assertIsNone(b._quality.active)
+
+    async def test_short_burst_then_buffering_keeps_previous_track(self):
+        b, q = self.bridge, self.bridge._quality
+        await self.choose(8)
+        self.select(8)
+        q.since -= 1
+        b.pos += .2
+        await q.tick()
+        self.assertEqual(q.good, 7)
+        b.m["paused-for-cache"] = True
+        q.since -= 8
+        await q.tick()
+        b.mpv.command.assert_awaited_with("set_property", "vid", 7)
+
+    async def test_invalid_and_cancelled_choices_leave_no_stale_switch(self):
+        b, q = self.bridge, self.bridge._quality
+        await self.choose(8)
+        await self.choose(9)
+        with self.assertRaises(BridgeError):
+            await self.choose(55)
+        self.assertEqual((q.active, q.queued), (8, 9))
+        q.reset()
+        b.mpv.command.side_effect = asyncio.CancelledError
+        with self.assertRaises(asyncio.CancelledError):
+            await self.choose(8)
+        self.assertIsNone(q.entry)
 
     async def test_new_file_in_mpv_precedes_start_file_event(self):
         b = self.bridge

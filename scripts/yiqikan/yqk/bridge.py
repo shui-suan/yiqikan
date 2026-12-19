@@ -387,8 +387,6 @@ class Bridge:
 
     # ============================================================== mpv events
     async def _on_mpv(self, e):
-        if self._quality.transition and await self._quality.consume(e):
-            return
         name = e.get("event")
         if name == "property-change":
             prop, value = e.get("name"), e.get("data")
@@ -576,7 +574,6 @@ class Bridge:
 
     def cancel_open(self, why="被另一个视频打断了"):
         """Something else is being loaded now."""
-        self._quality.reset()
         ld, self.loading = self.loading, None
         if ld is not None:
             self._settle(ld, BridgeError("LOAD_FAILED", why))
@@ -599,9 +596,7 @@ class Bridge:
             await self._load_failed("LOAD_TIMEOUT", "加载超时：%s")
         if self.store.stamp() != self._queue_stamp:
             self._queue_changed()                    # another process changed the list
-        if self._quality.transition:
-            self._push_playback()
-        elif self.m.get("path"):
+        if self.m.get("path"):
             self.pos = await self.mpv.get("time-pos")
             self._push_playback()
             if not self.m.get("pause"):
@@ -658,6 +653,7 @@ class Bridge:
                               local="找不到文件：%s" % item["name"])
         self.pending_trust = None
         self.cancel_open("换成了别的视频")
+        self._quality.reset()
         target = target_of(item)
         start = item.get("start_pos") or 0.0
         await self.emit("media.opening", {"target": target, "origin": origin})
