@@ -62,6 +62,7 @@ namespace Yiqikan
 
         public async Task<bool> Write(object msg)
         {
+            if (pipe == null) return false;
             byte[] data = Encoding.UTF8.GetBytes(Json.Text(msg) + "\n");
             await writing.WaitAsync();
             try
@@ -127,6 +128,9 @@ namespace Yiqikan
                 if (!p.HasExited) Log.Write("mpv pipe did not open");
                 return;
             }
+            if (p != process) { link.Close(); return; }
+            // The user may close the panel before the IPC pipe exists.
+            if (stopping) { await Command("quit"); return; }
             // 用户自己绑定的级别，比脚本里的默认按键优先
             foreach (var b in new[] {
                 new[] { "f", "fullscreen" }, new[] { "ESC", "escape" },
@@ -138,7 +142,7 @@ namespace Yiqikan
             foreach (string key in new[] { "q", "Q", "Ctrl+c", "Ctrl+w", "POWER", "MBTN_LEFT", "MBTN_LEFT_DBL", "MBTN_RIGHT",
                                            "MBTN_MID", "MBTN_BACK", "MBTN_FORWARD", "WHEEL_UP", "WHEEL_DOWN", "WHEEL_LEFT", "WHEEL_RIGHT" })
                 await Command("keybind", key, "ignore");
-            if (Started != null) Started(p.Id);
+            if (!stopping && p == process && !p.HasExited && Started != null) Started(p.Id);
         }
 
         static string Quote(string s) { return s.IndexOf(' ') < 0 ? s : "\"" + s + "\""; }
@@ -199,7 +203,8 @@ namespace Yiqikan
 
         public Action<string, object> Event;
         public Action<bool> Changed;
-        public bool Ready { get { return link != null; } }
+        bool subscribed;
+        public bool Ready { get { return link != null && subscribed; } }
 
         public Bridge(string dir) { dataDir = dir; }
 
@@ -233,12 +238,14 @@ namespace Yiqikan
                             p.Close();
                             return;
                         }
+                        if (mine != run || link != p) return;
+                        subscribed = true;
                         Log.Write("bridge connected");
                         if (Changed != null) Changed(true);
                         return;
                     }
                 }
-                await Task.Delay(120);
+                await Task.Delay(clock.ElapsedMilliseconds < 300 ? 40 : 120);
             }
             if (mine == run) Log.Write("bridge did not come up");
         }
@@ -265,6 +272,7 @@ namespace Yiqikan
 
         void Lost()
         {
+            subscribed = false;
             link = null;
             foreach (var t in new List<TaskCompletionSource<object>>(waiting.Values))
                 t.TrySetException(new AppError("PLAYER_UNAVAILABLE", "播放器断开了"));

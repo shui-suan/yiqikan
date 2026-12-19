@@ -240,7 +240,7 @@ namespace Yiqikan
         readonly Timer dragWatch = new Timer { Interval = 50 };
         Player player;
         Bridge bridge;
-        bool playerRunning, closing, closed;
+        bool playerRunning, closing, closed, controlPageReady;
 
         bool fullscreen, pip, wide, normalWide;
         bool compact, panelPinned;
@@ -320,9 +320,14 @@ namespace Yiqikan
             }
             else Bounds = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
             why = null;
-            try { await StartWeb(); }
+            // Both processes have a cold start. Keep all callbacks on this UI thread,
+            // but don't wait for both WebViews before starting mpv and the bridge.
+            var pages = StartWeb();
+            var engine = StartEngine();
+            try { await pages; }
             catch (Exception x)
             {
+                if (closing || IsDisposed) return;
                 Log.Write("webview: " + x);
                 MessageBox.Show(this, x is WebView2RuntimeNotFoundException
                     ? "这台电脑缺少 Microsoft Edge WebView2 运行时，请到微软官网安装后再打开。"
@@ -330,27 +335,38 @@ namespace Yiqikan
                 QuitApplication();
                 return;
             }
+            await engine;
+            if (!closing) SendState();
+        }
+
+        async Task StartEngine()
+        {
             bridge = new Bridge(settings.Data);
             bridge.Event = delegate(string type, object payload) { Send(type, payload); };
-            bridge.Changed = delegate(bool up) { SendState(); if (up) OpenArguments(); };
+            bridge.Changed = delegate(bool up) {
+                if (closing) return;
+                SendState();
+                if (up) OpenArguments();
+            };
             player = new Player(settings, video.Handle);
             player.Message = OnPlayerKey;
             player.Started = async delegate(int pid)
             {
+                if (closing) return;
                 playerRunning = true;
                 video.KeepPlayerOutOfInput();
                 SendState();
-                await bridge.Connect(pid);
+                try { await bridge.Connect(pid); }
+                catch (Exception x) { Log.Write("bridge: " + x.GetType().Name); }
             };
             player.Exited = delegate { playerRunning = false; bridge.Drop(); SendState(); };
             try { await player.Start(); }
             catch (Exception x) { Log.Write("mpv: " + x); }
-            SendState();
         }
 
         async void OpenArguments()
         {
-            if (settings.Open.Count == 0) return;
+            if (closing || !controlPageReady || bridge == null || !bridge.Ready || settings.Open.Count == 0) return;
             var files = settings.Open.ToArray();
             settings.Open.Clear();
             try { await Open(files, true); }
@@ -362,16 +378,27 @@ namespace Yiqikan
         {
             var options = new CoreWebView2EnvironmentOptions(settings.BrowserArguments);
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(settings.Data, "webview"), options);
-            await web.EnsureCoreWebView2Async(env);
-            ConfigureWeb(web.CoreWebView2);
-            web.CoreWebView2.Navigate(Origin + PageFor(settings.Dual ? "player" : null));
-            if (panel != null)
+            if (closing) return;
+            if (panel == null) await LoadPage(web, env, null);
+            else await Task.WhenAll(LoadPage(panel.Web, env, "panel"), LoadPage(web, env, "player"));
+        }
+
+        async Task LoadPage(WebView2 view, CoreWebView2Environment env, string role)
+        {
+            await view.EnsureCoreWebView2Async(env);
+            if (closing || view.IsDisposed) return;
+            var core = view.CoreWebView2;
+            ConfigureWeb(core);
+            if (role != "player")
             {
-                // 两个窗口共用一个浏览器环境和一条本机桥连接
-                await panel.Web.EnsureCoreWebView2Async(env);
-                ConfigureWeb(panel.Web.CoreWebView2);
-                panel.Web.CoreWebView2.Navigate(Origin + PageFor("panel"));
+                core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs args)
+                {
+                    if (closing || !args.IsSuccess) return;
+                    controlPageReady = true;
+                    OpenArguments();
+                };
             }
+            core.Navigate(Origin + PageFor(role));
         }
 
         string PageFor(string role)
