@@ -161,6 +161,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._on_tick()
 
     async def on_intercept_command(self, kind, payload, origin):
+        if "room_session" in payload and kind.startswith("control.") and not (
+                kind == "control.boost" and payload.get("rate") is None):
+            joined = self._in_room()
+            session = self._room_session if joined else None
+            item = str(self.current) if joined and self.current is not None else None
+            if payload["room_session"] != session or payload.get("room_item_id") != item:
+                raise BridgeError("STALE_ROOM", "房间或放映内容已改变，这次操作已取消")
         if kind == "control.boost":
             return await self._hold_speed(payload.get("rate"))
         if kind in ("control.seek", "control.rate", "control.play", "control.pause", "control.toggle_pause"):

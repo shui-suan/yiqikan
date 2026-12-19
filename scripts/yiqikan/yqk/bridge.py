@@ -1017,6 +1017,14 @@ class Bridge:
             return res
 
         # everything below changes what is playing: plugins may take it over
+        if ("entry" in payload and (kind in ("control.seek", "control.play", "control.pause",
+                                             "control.toggle_pause", "control.rate") or
+                                    (kind == "control.boost" and payload.get("rate") is not None))):
+            if (type(payload["entry"]) is not int or self.entry != payload["entry"]
+                    or self.loading is not None or not self.m.get("path")):
+                raise BridgeError("STALE_MEDIA", "影片已更换或正在加载，请稍后重试")
+            if payload.get("room_session") is not None and "sync" not in self.plugins:
+                raise BridgeError("STALE_ROOM", "已离开房间，这次操作已取消")
         by = await self._intercept(kind, payload, origin)
         if by:
             if kind == "control.boost":

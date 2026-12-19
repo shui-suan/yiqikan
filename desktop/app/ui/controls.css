@@ -125,8 +125,6 @@
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-}
-.yqk-shell.in-room .yqk-seek-stack {
   height: 27px;
 }
 .yqk-seek-public-row {

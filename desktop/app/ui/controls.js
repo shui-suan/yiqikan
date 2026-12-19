@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -93,7 +93,8 @@
     }
     function update() {
       const pb = st.playback;
-      if (!pb.loaded || st.view !== "player" || !st.connected) {
+      if (!pb.loaded || st.view !== "player" || !st.connected || st.drawer ||
+          (holding && (holding.entry !== pb.entry || holding.session !== st.room.session))) {
         cancelArrow();
         endHold();
       }
@@ -569,7 +570,7 @@
     async function startHold(source, rate) {
       if (holding || !st.playback.loaded || st.locked) return;
       const leaving = st.room.active && st.room.following;
-      const pending = holding = { source, rate };
+      const pending = holding = { source, rate, entry: st.playback.entry, session: st.room.session };
       boost.textContent = (rate > 1 ? "▶▶ " + rate + "× 加速播放" : "▶ " + rate + "× 慢放") +
         (leaving ? " · 暂时离开房间进度" : "");
       boost.hidden = false;
@@ -615,7 +616,7 @@
     // Clicks on the picture reach the page through the window (mpv owns that part of the screen).
     function gesture(p) {
       if (p.kind === "hold_end") { endHold("mouse"); return; }
-      if (!st.playback.loaded) return;
+      if (!st.playback.loaded || st.drawer) return;
       if (st.view !== "player") {
         if (!st.drawer && (p.kind === "tap" || p.kind === "double")) handleAction("go-player");
         return;
@@ -646,8 +647,13 @@
         // Short press: 5 seconds. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
         if (!e.repeat && !arrow && st.playback.loaded) {
           const fast = k === "arrowright";
-          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false, personal: !!e.shiftKey };
-          a.timer = setTimeout(() => { a.held = true; startHold("key", fast ? 2 : 0.5); }, 350);
+          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false, personal: !!e.shiftKey,
+            valid: controlGuard() };
+          a.timer = setTimeout(() => {
+            if (!a.valid()) return cancelArrow();
+            a.held = true;
+            startHold("key", fast ? 2 : 0.5);
+          }, 350);
         }
       } else if (k === "p" || ((k === "escape" || k === "f") && st.pip)) {
         if (!e.repeat && !pip.disabled) mode("pip", !st.pip);
@@ -807,7 +813,7 @@
       const a = arrow;
       cancelArrow();
       if (a.held) endHold("key");
-      else if (!st.locked) seekBy(a.dir * 5, a.personal);
+      else if (a.valid()) seekBy(a.dir * 5, a.personal);
     }, { capture: true });
     // A key or button let go somewhere else must not leave the video running fast.
     const letGo = () => { cancelArrow(); endHold(); };

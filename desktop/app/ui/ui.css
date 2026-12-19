@@ -996,12 +996,13 @@ h1, h2, h3, p { margin: 0; }
  * ========================================================================== */
 .yqk-deck {
   flex: none;
-  padding: 6px var(--yqk-pad-deck) 10px;
+  /* Reserve the second slider within the original solo transport height. */
+  padding: 4px var(--yqk-pad-deck) 5px;
   background: var(--yqk-surface-bar);
   border-top: 1px solid var(--yqk-line-subtle);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
   transition: background-color 0.28s, border-color 0.28s;
 }
 .yqk-titleline {

@@ -437,6 +437,66 @@ check("先监听再填外部地址，允许稍后填写、修改和取消", asyn
   assert.match(await p.innerText(".yqk-invite-box span"), /example.org:34567/);
 });
 
+check("进房和退房共用同一块进度区，视频高度保持不变", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector("#yqk-deck");
+  const height = () => p.locator("#video-slot").evaluate(el => el.getBoundingClientRect().height);
+  const before = await height();
+  await pushRoomState(p,{active:true,connected:true,following:false,room_session:"sample",current_id:"1"});
+  assert.equal(await height(),before);
+  await pushRoomState(p,{active:false,connected:false,room_session:null});
+  assert.equal(await height(),before);
+});
+
+check("键盘按住空格不反复切换播放，方向键松开不会跳新片", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector("#yqk-seek");
+  await p.evaluate(() => {
+    document.activeElement.blur();
+    const {mock, app} = YqkPreview, request = mock.request.bind(mock);
+    window.ops = [];
+    mock.request = (type, data) => {
+      if (type.startsWith("control.")) { ops.push(type); return Promise.resolve({}); }
+      return request(type,data);
+    };
+    const key = (name,key,repeat=false) =>
+      document.dispatchEvent(new KeyboardEvent(name,{key,repeat,cancelable:true,bubbles:true}));
+    key("keydown","ArrowRight");
+    mock.hostEvent("playback.updated",{ ...app.getState().playback, entry:987, title:"新片" });
+    key("keyup","ArrowRight");
+    key("keydown"," "); key("keydown"," ",true); key("keydown"," ",true); key("keyup"," ");
+  });
+  assert.deepEqual(await p.evaluate(()=>window.ops), ["control.toggle_pause"]);
+});
+
+check("进度条松手之前换片、换房、切权限或取消手势都不跨目标跳转", async (p, act, choose) => {
+  await choose("room");
+  await p.waitForSelector("#yqk-seek");
+  await p.evaluate(() => {
+    const {mock,app} = YqkPreview, request = mock.request.bind(mock);
+    const slider = document.querySelector("#yqk-seek");
+    window.ops = [];
+    mock.request = (type,data) => {
+      if(type==="control.seek") { ops.push(data); return Promise.resolve({}); }
+      return request(type,data);
+    };
+    const send = (name, shiftKey=false) =>
+      slider.dispatchEvent(new PointerEvent(name,{bubbles:true,cancelable:true,shiftKey}));
+    const down = () => { send("pointerdown"); slider.value=25; send("input"); };
+    const finish = () => { send("change"); send("pointerup"); };
+    const room = data=>mock.hostEvent("plugin.event",{plugin_id:"sync",name:"room.state",data});
+    down();
+    mock.hostEvent("playback.updated",{ ...app.getState().playback, entry:987, title:"新片" });
+    finish();
+    down(); room({room_session:"elsewhere"}); finish();
+    down(); room({can_control:false}); finish();
+    down(); send("pointercancel"); finish();
+    room({can_control:true});
+    send("pointerdown",true); slider.value=9; send("input"); finish();
+  });
+  assert.deepEqual(await p.evaluate(()=>window.ops), [{mode:"absolute",pos:9,scope:"personal"}]);
+});
+
 check("长按拖动进度条期间，播放推送保留原来的滑块", async p => {
   const slider = await p.waitForSelector("#yqk-seek");
   const rect = await slider.boundingBox();

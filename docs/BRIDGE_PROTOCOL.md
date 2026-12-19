@@ -377,3 +377,7 @@ class BridgePlugin:
 - 片单行使用 `room.share {item_id, room_session, play_now}`。兼容旧字段 `id`。不接受空字符串、空值和冲突的两个 ID。
 - 分享当前影片使用 `room.share {entry, room_session, play_now}`。在开启确认框时记住播放快照的 `entry`。建房勾选也先绑定当时显示的影片，连接成功再带新房间标识提交。加载、换片、结束时无法通过核对，返回 `STALE_MEDIA`，保留已创建的房间。桌面端不接受缺少目标的请求。
 - 原始链接、解析后的播放地址、本地路径保留在本机桥。明确分享链接时按原有规则发出网址，可能包含访问参数，分享前请检查。文件只发送匹配信息，遵循文件名隐私设置。旧 `share_opened_files` 选项仅在独立 mpv 环境生效。
+
+## Test15 的播控目标
+
+`control.seek`、`control.toggle_pause`、`control.play`、`control.pause`、`control.rate` 和开始临时倍速的 `control.boost` 可附 `entry`（mpv 编号）、`room_session` 和 `room_item_id`（字符串）。不在房间时后两项为 null。两扇桌面窗口均带上当前目标，操作送达时目标已变化会返回 `STALE_MEDIA` 或 `STALE_ROOM`。旧客户端省略这些字段仍可使用。松开临时倍速无须匹配目标，以免卡在加速状态。

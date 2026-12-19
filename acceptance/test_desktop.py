@@ -39,7 +39,10 @@ async def pick(app, selector, file=None):
         if not edit:
             continue
         if file:
-            assert rig.u.SendMessageW(w.HWND(edit), 0x000C, 0, ctypes.c_wchar_p(str(file)))
+            # WM_SETTEXT takes a pointer-sized LPARAM. Keep the UTF-16 buffer
+            # alive until the synchronous send to this test process returns.
+            text = ctypes.create_unicode_buffer(str(file))
+            assert rig.u.SendMessageW(w.HWND(edit), 0x000C, 0, ctypes.addressof(text))
         rig.u.PostMessageW(dialog, 0x111, 1 if file else 2, 0)
         for _ in range(30):
             await asyncio.sleep(.08)

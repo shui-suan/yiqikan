@@ -189,7 +189,6 @@
       lastLoadError: "",
       draggingSeek: false,
       dragPos: 0,
-      seekPersonalShift: false,
       draggingPublicSeek: false,
       dragPublicPos: 0,
       currentId: null,
@@ -419,7 +418,7 @@
     let lastFsState = null;
 
     const tools = global.YqkControls
-      ? global.YqkControls.mount(elShell, st, client, { icon: icon, showToast: showToast, togglePlugin: togglePlugin, handleAction: handleAction })
+      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard })
       : { update: function () {}, updateSideButton: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
     function notifyLayout() {
@@ -758,20 +757,53 @@
       return Boolean(st.room.active && (st.room.isHost || st.room.hosting));
     }
 
+    // A click and its release can straddle a new file, another room or a
+    // change in control rights. Never promote a pending personal action.
+    function controlGuard() {
+      const entry = st.playback.entry;
+      const { active, session, currentItemId, following } = st.room;
+      const canControl = canControlRoom();
+      return () => !destroyed && st.connected && st.playback.loaded && entry === st.playback.entry &&
+        !st.locked && !st.drawer && showPlayerStage() && st.room.active === active &&
+        (!active || (session === st.room.session && currentItemId === st.room.currentItemId &&
+          following === st.room.following && canControl === canControlRoom()));
+    }
+
+    let seekGesture = null;
     function beginSeekDrag(e) {
       if (elSeek.disabled || st.locked) return;
+      seekGesture = { valid: controlGuard(), personal: Boolean(e?.shiftKey) };
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
-      st.seekPersonalShift = Boolean(e && e.shiftKey);
     }
-    function endSeekDrag() {
+    function endSeekDrag(e) {
+      const current = seekGesture;
       st.draggingSeek = false;
       st.draggingPublicSeek = false;
+      if (!current) return;
+      if (e.type === "pointercancel" || e.type === "blur") current.cancelled = true;
+      // Chromium can dispatch change after pointerup. Expire the gesture
+      // on the next turn even if the slider never moved.
+      setTimeout(() => {
+        if (!destroyed && seekGesture === current) { seekGesture = null; renderTimes(); }
+      }, 0);
+    }
+    function finishSeekDrag(publicTrack) {
+      const g = seekGesture;
+      seekGesture = null;
+      st.draggingSeek = st.draggingPublicSeek = false;
+      if (st.locked || !st.playback.loaded || (publicTrack && (elSeekPublicRow.hidden || !canControlRoom())) ||
+          (g && (g.cancelled || Boolean(g.publicTrack) !== publicTrack || !g.valid()))) {
+        renderDeck();
+        return null;
+      }
+      return g || {};
     }
     elSeek.addEventListener("pointerdown", beginSeekDrag);
     elSeek.addEventListener("mousedown", beginSeekDrag);
     elSeek.addEventListener("input", function () {
       if (st.locked) { renderDeck(); return; }
+      if (!seekGesture) beginSeekDrag();
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
       const dur = Number(st.playback.dur) || 0;
@@ -780,11 +812,10 @@
       elTimeCur.textContent = fmtTime(st.dragPos);
     });
     elSeek.addEventListener("change", async function () {
-      if (st.locked) { renderDeck(); return; }
+      const gesture = finishSeekDrag(false);
+      if (!gesture) return;
       const target = Number(elSeek.value) || 0;
-      const personalOnly = st.room.active && (isPrivateInRoom() || st.seekPersonalShift || !canControlRoom());
-      st.draggingSeek = false;
-      st.seekPersonalShift = false;
+      const personalOnly = st.room.active && (isPrivateInRoom() || gesture.personal || !canControlRoom());
       try {
         const payload = { pos: target, mode: "absolute" };
         // A preceding room.private can still be in flight. Let the backend
@@ -798,6 +829,7 @@
 
     function beginPublicSeekDrag() {
       if (elSeekPublic.disabled || st.locked || !canControlRoom()) return;
+      seekGesture = { valid: controlGuard(), publicTrack: true };
       st.draggingPublicSeek = true;
       st.dragPublicPos = Number(elSeekPublic.value) || 0;
     }
@@ -805,6 +837,7 @@
     elSeekPublic.addEventListener("mousedown", beginPublicSeekDrag);
     elSeekPublic.addEventListener("input", function () {
       if (st.locked || !canControlRoom()) { renderDeck(); return; }
+      if (!seekGesture) beginPublicSeekDrag();
       st.draggingPublicSeek = true;
       st.dragPublicPos = Number(elSeekPublic.value) || 0;
       const dur = Number(st.playback.dur) || 0;
@@ -814,9 +847,8 @@
       elTimeRoom.textContent = " · 房间 " + fmtTime(st.dragPublicPos);
     });
     elSeekPublic.addEventListener("change", async function () {
-      if (st.locked || !canControlRoom()) { renderDeck(); return; }
+      if (!finishSeekDrag(true)) return;
       const target = Number(elSeekPublic.value) || 0;
-      st.draggingPublicSeek = false;
       try {
         await client.request("control.seek", { pos: target, mode: "absolute", scope: "room" });
       } catch (err) {
@@ -826,6 +858,7 @@
     window.addEventListener("pointerup", endSeekDrag);
     window.addEventListener("mouseup", endSeekDrag);
     window.addEventListener("pointercancel", endSeekDrag);
+    window.addEventListener("blur", endSeekDrag);
 
     // -------------------------------------------------------- 主题、偏好与辅助判断
     function hasStageMedia() {
@@ -4437,7 +4470,7 @@
       if (e.key === " ") {
         if (active && active.tagName === "BUTTON") return;
         e.preventDefault();
-        handleAction("ctrl-toggle");
+        if (!e.repeat) handleAction("ctrl-toggle");
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         handleAction("ctrl-back10");
@@ -4483,6 +4516,7 @@
         window.removeEventListener("pointerup", endSeekDrag);
         window.removeEventListener("mouseup", endSeekDrag);
         window.removeEventListener("pointercancel", endSeekDrag);
+        window.removeEventListener("blur", endSeekDrag);
         if (typeof unsubEvents === "function") unsubEvents();
         root.innerHTML = "";
       },

@@ -54,12 +54,19 @@ async def run(work):
         await call(player, "open", input=str(second), add_to_queue=False)
         await app.until("last.ready && !last.item_id && last.entry && last.entry!==%d" % original)
         assert await app.js("!!q('#yqk-create-share')?.checked")
+        await player.until("last.ready && last.entry===%d" % await app.js("last.entry"))
+        rect = "JSON.stringify(q('#video-slot').getBoundingClientRect())"
+        previous = await player.js(rect)
         await app.js("""{const f=q('#yqk-form-create');
             f.elements.local_port.value='%d'; f.elements.address.value='127.0.0.1';
             q('#yqk-create-nick').value='测试';q('#yqk-create-room').value='私密切片测试';
             f.requestSubmit()}""" % rig.free_port())
         await app.until("room.connected && room.room_session", 10)
         await app.until("errors.includes('STALE_MEDIA')", 5)
+        await player.until("room.connected && !!q('.yqk-shell.in-room')", 5)
+        current = await player.js(rect)
+        assert current == previous, (previous, current)
+        print("通过  双窗建房不改变视频矩形", current)
         old = await app.js("room.room_session")
         assert not (await sync(player, "playlist"))["items"]
         print("通过  勾选创建后分享，另一窗口换片，不发片、房间仍可用")

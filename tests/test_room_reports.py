@@ -132,6 +132,21 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(error.exception.code, "STALE_ROOM")
         s.net.send.assert_not_called()
 
+    async def test_guarded_playback_intent_never_changes_another_room_or_film(self):
+        s = self.sync
+        s.joined, s._room_session = True, "new"
+        for session, item in ((None, None), ("old", "7"), ("new", "6")):
+            for action in ("seek", "rate", "pause", "play", "boost", "toggle_pause"):
+                with self.subTest(session=session, item=item, action=action), self.assertRaises(BridgeError) as error:
+                    await s.on_intercept_command("control." + action, {
+                        "scope": "room", "rate": 1.25, "pos": 18, "room_session": session,
+                        "room_item_id": item}, "entry:desktop")
+                self.assertEqual(error.exception.code, "STALE_ROOM")
+        s.net.send.assert_not_called()
+        self.assertTrue(await s.on_intercept_command("control.seek", {
+            "room_session": "new", "room_item_id": "7", "pos": 16, "scope": "room"}, "entry:desktop"))
+        self.assertEqual(s.net.send.call_args.args[0]["item"], 7)
+
     async def test_desktop_personal_open_keeps_legacy_mpv_preference_local(self):
         s = self.sync
         s.joined = True

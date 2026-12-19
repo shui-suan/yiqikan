@@ -115,6 +115,24 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(b.share_source(29), "https://example.org/original")
         self.assertNotIn("/original", str(b.playback_state()))
 
+    async def test_delayed_controls_do_not_touch_a_replacement_file(self):
+        b = self.b
+        await b._adopt()
+        b.mpv.command = AsyncMock()
+        for action in ("seek", "pause", "play", "toggle_pause", "rate", "boost"):
+            with self.subTest(action=action), self.assertRaises(BridgeError) as error:
+                await b.command("control." + action, dict(entry=28, rate=2, pos=20), "entry:desktop")
+            self.assertEqual(error.exception.code, "STALE_MEDIA")
+        with self.assertRaises(BridgeError) as error:
+            await b.command("control.pause", dict(entry=29, room_session="old"), "entry:desktop")
+        self.assertEqual(error.exception.code, "STALE_ROOM")
+        b.mpv.command.assert_not_awaited()
+        await b.command("control.pause", dict(entry=29, room_session=None), "entry:desktop")
+        b.mpv.command.assert_awaited_once_with("set_property", "pause", True)
+        b.held_speed = 1.25
+        await b.command("control.boost", dict(entry=28, rate=None), "entry:desktop")
+        b.mpv.command.assert_awaited_with("set_property", "speed", 1.25)
+
     async def test_removed_history_is_not_recreated(self):
         self.existing()
         b = self.b
