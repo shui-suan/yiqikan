@@ -89,6 +89,7 @@ class Bridge:
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
         self._quality = QualitySwitch(self)
+        self.market = None
         self._comment_task = None
         self.end_pref = "next"
         self.follow_pref = "ready"
@@ -156,6 +157,11 @@ class Bridge:
             except MpvError as e:
                 log.info("could not set yt-dlp proxy: %s", e)
         self._queue_stamp = self.store.stamp()
+        if os.path.isfile(os.path.join(self.store.dir, "market", "installed.json")):
+            try:
+                self._market().request("_startup", {})
+            except Exception as exc:
+                log.warning("market startup skipped (%s)", type(exc).__name__)
         for pid in plugins_.enabled_at_start(self.cfg, self.script_dir, self.store.dir):
             self.post(self.enable_plugin, pid)
         self.post(self._adopt)
@@ -170,7 +176,9 @@ class Bridge:
         self.queue.put_nowait((None, fn, args))
 
     def post_for(self, plugin_id, fn, *args):
-        self.queue.put_nowait((self.plugins.get(plugin_id), fn, args))
+        owner = self.plugins.get(plugin_id)
+        if owner is not None:
+            self.queue.put_nowait((owner, fn, args))
 
     async def _consume(self):
         while True:
@@ -268,6 +276,12 @@ class Bridge:
             self.control.broadcast(kind, payload)
 
     # ================================================================ plugins
+    def _market(self):
+        if self.market is None:
+            from .market.runtime import Runtime
+            self.market = Runtime(self)
+        return self.market
+
     async def enable_plugin(self, pid, remember=False):
         if pid not in plugins_.BUILTIN:
             raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
@@ -594,6 +608,8 @@ class Bridge:
         else:
             self.pos = None
         await self._quality.tick()
+        if self.market:
+            self.market.tick()
         await self.emit("tick.1s", {})
 
     async def _check_deno(self, url):
@@ -806,6 +822,10 @@ class Bridge:
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
         if kind == "plugin.list":
             return {"plugins": self.plugin_states()}
+        if kind.startswith("market."):
+            if origin != "entry:desktop" or kind.startswith("market._"):
+                raise BridgeError("BAD_REQUEST", "请在桌面端插件市场中操作")
+            return self._market().request(kind[7:], payload)
         if kind == "comments.list":
             return self._comments(payload.get("entry"), origin)
         if kind == "plugin.toggle":

@@ -94,6 +94,8 @@ def make_desktop(tmp, scripts, deps, dual=False):
         if rel.drive or rel.root or ".." in rel.parts or rel.suffix not in {".py", ".lua", ".css", ".html", ".js"}:
             raise ValueError(f"无效源码路径 {name}")
         copy(scripts / rel, dest / rel)
+    subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
+    copy(ROOT / "market/index.json", dest / "yqk/market/index.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
          "if IS_WINDOWS then return { utils.join_path(mp.get_script_directory(), '../../../python/pythonw.exe') } end")
     edit(dest / "yiqikan_companion.py", "    cfg = Config.load(args.conf)",

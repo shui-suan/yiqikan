@@ -1,0 +1,105 @@
+{
+  "releases": [
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "默认连续观看 30 分钟后提醒。",
+        "defaults": {
+          "minutes": 30
+        },
+        "description": "按实际播放时间提醒起身活动。暂停、加载和缓冲时不计时，提醒只在自己的设备出现。",
+        "id": "yiqikan.break",
+        "kind": "break",
+        "name": "观影休息提醒",
+        "permissions": [
+          "playback.clock",
+          "ui.notice"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "50f56c04b309da989622b4b65c4cf4a545f37839c97c53c5e5342524bc3df16c"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "新安装默认间隔延长至 45 分钟，支持在设置中调回 30 分钟。",
+        "defaults": {
+          "minutes": 45
+        },
+        "description": "按实际播放时间提醒起身活动。暂停、加载和缓冲时不计时，提醒只在自己的设备出现。",
+        "id": "yiqikan.break",
+        "kind": "break",
+        "name": "观影休息提醒",
+        "permissions": [
+          "playback.clock",
+          "ui.notice"
+        ],
+        "schema": 1,
+        "version": "1.1.0"
+      },
+      "sha256": "c1e5cc9921c7c2571ec47ea201e8d6d3ccb1cd20e96e948fee6d408b992ee562"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "使用 42 号字和上半屏布局，8 秒滚动。",
+        "defaults": {
+          "area": 0.5,
+          "duration": 8,
+          "opacity": 0.75,
+          "size": 42
+        },
+        "description": "将弹幕限制在画面上方，调低不透明度并放慢滚动，为字幕留出空间。需打开内置弹幕。",
+        "id": "yiqikan.danmaku",
+        "kind": "danmaku",
+        "name": "弹幕舒适预设",
+        "permissions": [
+          "danmaku.style"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "6188ebd6f685d3ad9c72252cdf8ac700da60cfbe3404a0b0f330ca9d7279ea17"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "缩至 38 号字，默认仅覆盖上方 40%，用 10 秒滚动并降低不透明度。",
+        "defaults": {
+          "area": 0.4,
+          "duration": 10,
+          "opacity": 0.65,
+          "size": 38
+        },
+        "description": "将弹幕限制在画面上方，调低不透明度并放慢滚动，为字幕留出空间。需打开内置弹幕。",
+        "id": "yiqikan.danmaku",
+        "kind": "danmaku",
+        "name": "弹幕舒适预设",
+        "permissions": [
+          "danmaku.style"
+        ],
+        "schema": 1,
+        "version": "1.1.0"
+      },
+      "sha256": "7d49475c53c953aa2ee179f14f68de0cdc402a839e8f5863fbd05f6ade632128"
+    }
+  ],
+  "schema": 1
+}

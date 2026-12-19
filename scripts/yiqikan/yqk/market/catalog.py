@@ -1,0 +1,118 @@
+"""Read-only plugin feeds. The only network operation is an explicit refresh."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tempfile
+import time
+
+from ..common import BridgeError
+from ..queue_store import file_lock
+from . import schema as s
+
+
+INDEX_URL = "https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.json"
+
+
+def bundled_index():
+    here = Path(__file__).resolve()
+    packaged = here.with_name("index.json")
+    return packaged if packaged.is_file() else here.parents[4] / "market" / "index.json"
+
+
+def download():
+    # No caller-specified URL, player proxy headers, cookie jar or referrer.
+    # Importing urllib/SSL at desktop startup is unnecessary for offline use.
+    from urllib.request import HTTPRedirectHandler, Request, build_opener
+    from urllib.error import HTTPError
+
+    class FixedOrigin(HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    try:
+        req = Request(INDEX_URL, headers={"Accept": "application/json", "User-Agent": "Yiqikan-Market/1"})
+        deadline = time.monotonic() + 8
+        with build_opener(FixedOrigin()).open(req, timeout=4) as response:
+            if response.status != 200 or response.geturl() != INDEX_URL:
+                raise ValueError
+            body = bytearray()
+            while len(body) <= s.MAX_INDEX:
+                if time.monotonic() > deadline:
+                    raise TimeoutError
+                block = response.read1(32768)
+                if not block:
+                    return bytes(body)
+                body.extend(block)
+            s.invalid("在线市场索引超过大小限制")
+    except HTTPError as exc:
+        exc.close()
+        if exc.code == 404:
+            raise BridgeError("UNAVAILABLE", "GitHub 尚未提供索引，仍可离线安装") from None
+    except (OSError, ValueError):
+        pass
+    raise BridgeError("UNAVAILABLE", "暂时无法刷新 GitHub 索引，仍可使用本机市场")
+
+
+def read_index(path):
+    with path.open("rb") as f:
+        return s.parse_index(f.read(s.MAX_INDEX + 1))
+
+
+def merge(base, extra):
+    """Never redefine a published version, namespace owner or plugin kind."""
+    result = {pid: dict(group) for pid, group in base.items()}
+    for pid, versions in extra.items():
+        group = result.setdefault(pid, {})
+        for ver, obj in versions.items():
+            if group:
+                first = next(iter(group.values()))
+                if first["author"] != obj["author"] or first["kind"] != obj["kind"]:
+                    s.invalid("索引中的插件来源或类别不一致")
+            if ver in group and s.digest(group[ver]) != s.digest(obj):
+                s.invalid("已发布的版本内容发生变化，请核对索引")
+            group[ver] = obj
+    return result
+
+
+class Catalog:
+    def __init__(self, root, bundled=None):
+        self.root = Path(root)
+        self.bundled = Path(bundled) if bundled else bundled_index()
+        self.cache = self.root / "index.json"
+
+    def load(self):
+        warnings = []
+        try:
+            base = read_index(self.bundled)
+        except (OSError, BridgeError):
+            base = {}
+            warnings.append("内置索引不可用，可导入离线包")
+        try:
+            base = merge(base, read_index(self.cache))
+        except FileNotFoundError:
+            pass
+        except (OSError, BridgeError):
+            warnings.append("已忽略无法校验的缓存索引")
+        return base, warnings
+
+    def refresh(self):
+        raw = download()
+        fresh = s.parse_index(raw)
+        with file_lock(str(self.root / "catalog.lock"), timeout=.4):
+            prior, _ = self.load()
+            merge(prior, fresh)
+            # Failed or truncated downloads never replace the last good index.
+            fd, name = tempfile.mkstemp(dir=self.root, prefix="catalog-", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(raw)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(name, self.cache)
+            finally:
+                try:
+                    os.unlink(name)
+                except FileNotFoundError:
+                    pass
+        return {"count": len(fresh)}

@@ -64,6 +64,9 @@ class DanmakuPlugin(BridgePlugin):
     async def on_event(self, event, data):
         if event == "media.loaded":
             self._start(data["path"])
+        elif event == "market.style":
+            await self.ctx.clear_overlay("danmaku")
+            self._start(self.ctx.bridge.m.get("path"))
 
     limits = {"size": (20, 80), "duration": (4, 20), "area": (0.1, 1), "opacity": (0.1, 1)}
 
@@ -80,14 +83,21 @@ class DanmakuPlugin(BridgePlugin):
     async def on_call(self, action, args):
         if action != "settings":
             return await super().on_call(action, args)
+        if self._preset():
+            raise BridgeError("PRESET_ACTIVE", "当前使用弹幕预设，请在插件市场里调整或停用")
         options = dict(self.options, **self._validate(args))
         write_json(self.settings_file, options)
         self.options = options
         self._start(self.ctx.bridge.m.get("path"))
         return self.get_ui_state()
 
+    def _preset(self):
+        runtime = getattr(self.ctx.bridge, "market", None)
+        return runtime.style if runtime else None
+
     def get_ui_state(self):
-        return {"count": self.count, "settings": dict(self.options)}
+        preset = self._preset()
+        return {"count": self.count, "settings": dict(preset or self.options), "preset": bool(preset)}
 
     def _start(self, path):
         self.token += 1
@@ -97,12 +107,12 @@ class DanmakuPlugin(BridgePlugin):
 
     async def _fetch(self, url, token):
         cfg = self.cfg
-        opts = dict(self.options)
+        opts = dict(self._preset() or self.options)
         try:
             res = await asyncio.get_running_loop().run_in_executor(
                 None, functools.partial(danmaku.build, url, self.cache, cfg.str("proxy"), **opts))
         except Exception as e:
-            log.info("danmaku failed for %s: %s", url, e)
+            log.info("danmaku unavailable (%s)", type(e).__name__)
             res = e
         self.ctx.post(self._done, token, res)
 
@@ -110,7 +120,7 @@ class DanmakuPlugin(BridgePlugin):
         if token != self.token:             # another video meanwhile
             return
         if isinstance(res, Exception):
-            self.ctx.bridge.sys("弹幕加载失败：%s" % res, "error")
+            self.ctx.bridge.sys("弹幕加载失败，请稍后重试", "error")
             return
         path, _title, kept, _dropped = res
         await self.ctx.set_overlay_track("danmaku", path, "B站弹幕")

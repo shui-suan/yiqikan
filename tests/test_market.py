@@ -1,0 +1,317 @@
+"""Declarative package format, lifecycle, local privacy and runtime isolation."""
+import asyncio
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/yiqikan"))
+from yqk.common import BridgeError, MAX_LINE
+from yqk.control import frame
+from yqk.market import schema as s
+from yqk.market.catalog import INDEX_URL, download
+from yqk.market.runtime import Runtime, WatchClock
+from yqk.market.service import Market
+from yqk.market.state import active
+from yqk.plugin import PluginContext
+
+REST = "yiqikan.break"
+STYLE = "yiqikan.danmaku"
+INDEX = (ROOT / "market/index.json").read_bytes()
+CATALOG = s.parse_index(INDEX)
+
+
+def custom(pid="movie.break", version="1.0.0", **kw):
+    obj = dict(CATALOG[REST]["1.0.0"], id=pid, version=version)
+    return dict(obj, **kw)
+
+
+def as_file(obj):
+    return json.dumps(obj, ensure_ascii=False)
+
+
+class SchemaTests(unittest.TestCase):
+    def test_generator_deterministic(self):
+        packages = [s.manifest(s.loads(p.read_bytes())) for p in
+                    sorted((ROOT / "market/packages").rglob("*.json"), reverse=True)]
+        self.assertEqual(s.build_index(packages), INDEX.replace(b"\r\n", b"\n"))
+        for template in (ROOT / "market/templates").glob("*.json"):
+            s.require_compatible(s.manifest(s.loads(template.read_bytes())))
+
+    def test_non_demonstrated_code_or_privilege_rejected(self):
+        for change in (dict(script="anything.py"), dict(id="../history"), dict(id="builtin"),
+                       dict(version="-1.0.0"), dict(schema=True), dict(name="a\u202eb"), dict(author="<tag>"),
+                       dict(description="\ud800"), dict(kind=[]), dict(changes=" " * 15),
+                       dict(api={"min": 1.0, "max": 1}), dict(permissions=["network"]),
+                       dict(permissions=[[]]), dict(permissions=["ui.notice", "ui.notice"]),
+                       dict(defaults={"minutes": True}), dict(defaults={"minutes": 180.1}),
+                       dict(defaults={"minutes": float("nan")}), dict(defaults={"minutes": 12, "target": "x"})):
+            with self.subTest(change=change), self.assertRaises(BridgeError):
+                s.manifest(custom(**change))
+
+    def test_bad_encodings_duplicate_or_huge(self):
+        tricky = {"text": '[{]"\\' * 40}
+        self.assertEqual(s.loads(as_file(tricky)), tricky)
+        for raw in (b"", b"\x80", None, '{"id":"a","id":"b"}', b" " * 8193,
+                    '["x",Infinity]', "[" * 1600 + "0" + "]" * 1600):
+            with self.subTest(raw=str(raw)[:40]), self.assertRaises(BridgeError):
+                s.loads(raw)
+
+    def test_index_fails_closed(self):
+        for items in ([custom(), custom()], [custom(), custom(version="2.0.0", author="changed")],
+                      [custom(version="0.1.0-rc.1")], []):
+            with self.assertRaises(BridgeError):
+                s.build_index(items)
+        with self.assertRaises(BridgeError):
+            s.parse_index(INDEX.replace(b"1.0.0", b"1.0.1"))
+
+    def test_network_is_fixed_and_bounded(self):
+        response = Mock(status=200)
+        response.geturl.return_value = INDEX_URL
+        cm = Mock()
+        cm.__enter__ = Mock(return_value=response)
+        cm.__exit__ = Mock(return_value=False)
+        with patch("urllib.request.build_opener") as opener:
+            op = opener.return_value.open
+            op.return_value = cm
+            response.read1.side_effect = [INDEX, b""]
+            self.assertEqual(download(), INDEX)
+            req = op.call_args.args[0]
+            self.assertEqual(req.full_url, INDEX_URL)
+            self.assertIsNone(req.data)
+            self.assertEqual({k.lower() for k, _ in req.header_items()}, {"accept", "user-agent"})
+            response.read1.side_effect = None
+            response.read1.return_value = b"1" * 32768
+            with self.assertRaises(BridgeError):
+                download()
+            response.geturl.return_value = "https://invalid.example/feed"
+            with self.assertRaises(BridgeError):
+                download()
+
+    def test_facets_versions_and_bounds(self):
+        self.assertGreater(s.version("1.10.2"), s.version("1.9.11"))
+        for value in (0, 1.1, False, "0.5"):
+            with self.assertRaises(BridgeError):
+                s.settings("danmaku", dict(CATALOG[STYLE]["1.0.0"]["defaults"], area=value))
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.market = Market(self.root)
+
+    def cmd(self, action, **kwargs):
+        return self.market.dispatch(action, kwargs)[0]
+
+    def install(self, pid=REST, ver="1.1.0", action="install", package=None):
+        kw = {"id": pid, "version": ver}
+        if package:
+            info = self.cmd("inspect", package=package)
+            kw["package"] = package
+        else:
+            info = self.cmd("detail", **kw)
+        return self.cmd(action, grants=info["manifest"]["permissions"], sha256=info["sha256"], **kw)
+
+    def enabled(self):
+        return active(self.market.local.load()[0])
+
+    def test_offline_install_restart_revoke(self):
+        obj = custom()
+        with patch("yqk.market.catalog.download", side_effect=AssertionError("no automatic network")):
+            self.install(obj["id"], obj["version"], package=as_file(obj))
+            self.assertEqual(self.cmd("list", filter="enabled")["items"][0]["source"], "local")
+            self.market = Market(self.root)
+            self.assertEqual(self.enabled(), {"break": {"minutes": 30}})
+            self.cmd("permissions", id=obj["id"], grants=["playback.clock"])
+            self.assertEqual(self.enabled(), {})
+            with self.assertRaises(BridgeError):
+                self.cmd("toggle", id=obj["id"], enabled=True)
+            self.cmd("permissions", id=obj["id"], grants=obj["permissions"])
+            self.assertEqual(self.enabled(), {})
+            self.cmd("toggle", id=obj["id"], enabled=True)
+            self.cmd("uninstall", id=obj["id"])
+            self.assertEqual(self.cmd("list", filter="installed")["total"], 0)
+            self.assertNotIn(obj["id"], self.market.local.path.read_text(encoding="utf-8"))
+
+    def test_no_implicit_grant_or_digest_drift(self):
+        p = custom()
+        for detail in (dict(grants=[]), dict(grants=p["permissions"] + ["network"]),
+                       dict(sha256="f" * 64), dict(package=as_file(dict(p, author="Someone")))):
+            args = dict(id=p["id"], version=p["version"], sha256=s.digest(p),
+                        package=as_file(p), grants=p["permissions"])
+            with self.assertRaises(BridgeError):
+                self.cmd("install", **dict(args, **detail))
+        self.assertFalse(self.market.local.path.exists())
+
+    def test_upgrade_rollback_and_privilege(self):
+        self.install(STYLE, "1.0.0")
+        self.assertEqual(self.cmd("list", filter="updates")["items"][0]["id"], STYLE)
+        self.cmd("settings", id=STYLE, settings=dict(self.enabled()["danmaku"], size=73))
+        self.install(STYLE, action="update")
+        self.assertEqual(self.enabled()["danmaku"]["size"], 73)
+        self.assertEqual(self.enabled()["danmaku"]["area"], .4)
+        self.cmd("permissions", id=STYLE, grants=[])
+        self.cmd("rollback", id=STYLE)
+        info = self.cmd("detail", id=STYLE)
+        self.assertEqual(info["grants"], [])
+        self.assertFalse(info["enabled"])
+        self.assertEqual(info["installed"], "1.0.0")
+        self.assertEqual(info["settings"]["area"], .5)
+        self.assertEqual(info["settings"]["size"], 73)
+        with self.assertRaises(BridgeError):
+            self.cmd("rollback", id=STYLE)
+
+    def test_local_upgrade_is_reversible(self):
+        for ver, action in (("1.0.0", "install"), ("1.10.0", "update")):
+            obj = custom(version=ver)
+            self.install(obj["id"], ver, action, as_file(obj))
+        self.assertEqual(self.cmd("detail", id=obj["id"])["previous"], "1.0.0")
+        self.cmd("rollback", id=obj["id"])
+        self.assertEqual(self.cmd("detail", id=obj["id"])["installed"], "1.0.0")
+
+    def test_exclusivity_offline_and_search(self):
+        self.install()
+        self.install(STYLE)
+        obj = custom()
+        self.install(obj["id"], obj["version"], package=as_file(obj))
+        self.assertFalse(self.cmd("detail", id=REST)["enabled"])
+        self.assertEqual(self.cmd("list", query="弹幕", filter="enabled")["items"][0]["id"], STYLE)
+        self.assertEqual(self.cmd("list", category="break")["total"], 2)
+        self.assertEqual(self.cmd("list", query="MOVIE.", filter="installed")["total"], 1)
+        self.assertEqual(self.cmd("list", filter="disabled")["total"], 1)
+        self.cmd("toggle", id=REST, enabled=True)
+        self.assertFalse(self.cmd("detail", id=obj["id"])["enabled"])
+        self.assertEqual(self.cmd("list", filter="enabled")["total"], 2)
+
+    def test_bad_param_or_stale_request_never_changes_settings(self):
+        rev = self.install()["revision"]
+        self.cmd("toggle", id=REST, enabled=False, revision=rev)
+        for action, kwargs in [("toggle", dict(enabled=True, revision=rev)),
+                               ("toggle", dict(enabled=1)), ("permissions", dict(grants=["fs"])),
+                               ("load_script", {}), ("settings", dict(settings={"minutes": .2}))]:
+            with self.assertRaises(BridgeError):
+                self.cmd(action, id=REST, **kwargs)
+        self.assertFalse(self.cmd("detail", id=REST)["enabled"])
+
+    def test_one_damaged_plugin_others_keep_working(self):
+        self.install()
+        self.install(STYLE)
+        path = self.market.local.path
+        data = json.loads(path.read_bytes())
+        data["installed"][STYLE]["overrides"]["size"] = -1
+        path.write_text(as_file(data), encoding="utf8")
+        self.assertEqual(self.enabled(), {"break": {"minutes": 45}})
+        self.assertTrue(self.cmd("list")["damaged"])
+        with self.assertRaises(BridgeError):
+            self.cmd("toggle", id=REST, enabled=False)
+        original = path.read_bytes()
+        self.cmd("repair", confirm=True)
+        backup = next(path.parent.glob("*.bak"))
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(self.cmd("list", filter="enabled")["total"], 1)
+
+    def test_corrupt_save_and_interrupted_write(self):
+        self.install()
+        path = self.market.local.path
+        with patch("yqk.queue_store.os.replace", side_effect=OSError("full")), self.assertRaises(OSError):
+            self.cmd("uninstall", id=REST)
+        self.assertTrue(self.cmd("detail", id=REST)["enabled"])
+        path.write_bytes(b"!")
+        self.assertTrue(self.cmd("list")["damaged"])
+        self.assertEqual(self.enabled(), {})
+        self.cmd("repair", confirm=True)
+        self.assertFalse(self.cmd("list")["damaged"])
+
+    def test_offline_install_when_embedded_index_missing(self):
+        self.market = Market(self.root, self.root / "missing")
+        self.assertTrue(self.cmd("list")["warnings"])
+        self.install(package=as_file(CATALOG[REST]["1.1.0"]))
+        self.assertEqual(self.cmd("list")["total"], 1)
+
+    def test_compatibility_and_conflicting_local_id(self):
+        obj = custom(api={"min": 2, "max": 3})
+        self.assertFalse(self.cmd("inspect", package=as_file(obj))["compatible"])
+        with self.assertRaises(BridgeError):
+            self.install(obj["id"], obj["version"], package=as_file(obj))
+        with self.assertRaises(BridgeError):
+            self.cmd("inspect", package=as_file(custom(pid=REST, name="shadow")))
+
+    def test_network_failure_and_immutable_offline_cache(self):
+        good = s.build_index([custom()])
+        with patch("yqk.market.catalog.download", return_value=good):
+            self.cmd("refresh")
+        self.assertEqual(self.cmd("list")["total"], 3)
+        for raw in (b"broken", s.build_index([custom(name="mutated")])):
+            with patch("yqk.market.catalog.download", return_value=raw), self.assertRaises(BridgeError):
+                self.cmd("refresh")
+            self.assertEqual(self.market.catalog.cache.read_bytes(), good)
+
+    def test_pagination_does_not_exhaust_ipc_frame(self):
+        big = [custom(pid="series.entry%d" % i, name="片" * 40, author="云" * 48, description="💡" * 240)
+               for i in range(90)]
+        self.market.catalog.cache.parent.mkdir()
+        self.market.catalog.cache.write_bytes(s.build_index(big))
+        seen = set()
+        for offset in range(0, 92, 12):
+            result = self.cmd("list", offset=offset)
+            self.assertLess(len(frame(result)), MAX_LINE - 500)
+            seen.update(obj["id"] for obj in result["items"])
+        self.assertEqual(len(seen), 92)
+
+
+class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    def test_count_play_time_only(self):
+        clock = WatchClock(1)
+        for i in range(60):
+            self.assertFalse(clock.sample(i, True, .5 * i))
+        for i, playing, pos in ((60, False, 30), (61, True, 31), (62, True, 31),
+                                (121, True, 61), (122, True, 444), (123, True, 28)):
+            self.assertFalse(clock.sample(i, playing, pos))
+        self.assertTrue(clock.sample(124, True, 28.5))
+        self.assertFalse(clock.sample(125, True, 29))
+
+    def test_old_plugin_callback_cannot_reappear(self):
+        bridge = Mock(plugins={"dm": object()})
+        ctx = PluginContext(bridge, "dm")
+        ctx.post(None)
+        bridge.plugins["dm"] = object()
+        ctx.post(None)
+        bridge.plugins.clear()
+        ctx.post(None)
+        bridge.post_for.assert_called_once()
+
+    async def test_isolation_and_nonblocking_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = Mock()
+            bridge.store.dir = tmp
+            runtime = Runtime(bridge)
+            waiting = threading.Event()
+            def download_wait():
+                waiting.wait(3)
+                return INDEX
+            with patch("yqk.market.catalog.download", side_effect=download_wait):
+                refresh = runtime.request("refresh", {})
+                try:
+                    with self.assertRaises(BridgeError):
+                        runtime.request("refresh", {})
+                    result = await asyncio.wait_for(runtime.request("list", {}), 1)
+                    self.assertEqual(result["total"], 2)
+                    self.assertFalse(refresh.done())
+                finally:
+                    waiting.set()
+                await refresh
+            with patch.object(runtime.service, "dispatch", side_effect=RuntimeError("private")):
+                error = await runtime.request("list", {})
+                self.assertEqual(error.code, "UNAVAILABLE")
+                self.assertNotIn("private", error.message)
+            self.assertEqual((await runtime.request("list", {}))["total"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

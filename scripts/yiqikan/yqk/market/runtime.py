@@ -1,0 +1,131 @@
+"""Two first-party handlers. A package only supplies bounded numeric parameters."""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from ..common import BridgeError, now
+from .service import ACTIONS, Market
+from .state import active
+
+log = logging.getLogger("yiqikan.market")
+
+
+class WatchClock:
+    """Count actual play time, not media offsets or time spent paused/asleep."""
+    def __init__(self, minutes):
+        self.minutes = minutes
+        self.elapsed = 0.0
+        self.last = None
+
+    def sample(self, wall, playing, pos):
+        previous = self.last
+        self.last = (wall, pos) if playing and pos is not None else None
+        if not previous or not self.last:
+            return False
+        dt = wall - previous[0]
+        advanced = pos - previous[1]
+        if not (0 < dt <= 3.0 and 0 < advanced <= 5 * dt + .5):
+            return False
+        self.elapsed += dt
+        if self.elapsed < self.minutes * 60:
+            return False
+        self.elapsed %= self.minutes * 60
+        return True
+
+
+class Runtime:
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.service = Market(bridge.store.dir)
+        self.lock = asyncio.Lock()
+        self.busy = 0
+        self.refreshing = False
+        self.style = self.clock = self.clock_id = None
+        self.revision = -1
+
+    def request(self, action, payload):
+        if self.busy >= 8 or (action == "refresh" and self.refreshing):
+            raise BridgeError("BUSY", "插件市场正在处理请求，请稍后重试")
+        self.busy += 1
+        if action == "refresh":
+            self.refreshing = True
+        return asyncio.ensure_future(self._run(action, payload))
+
+    async def _run(self, action, payload):
+        # The bridge protocol can complete a request later. Never hold up mpv,
+        # chat or the room clock for a download, file lock, fsync or JSON parse.
+        try:
+            loop = asyncio.get_running_loop()
+            if action == "refresh":
+                result, _ = await loop.run_in_executor(None, self.service.dispatch, action, payload)
+                self._changed()
+                return result
+            async with self.lock:
+                if action == "_startup":
+                    state, damaged = await loop.run_in_executor(None, self.service.local.load)
+                    if damaged:
+                        log.warning("ignoring unreadable plugin records")
+                    result = {}
+                else:
+                    result, state = await loop.run_in_executor(None, self.service.dispatch, action, payload)
+                self._apply(state)
+                if action in ACTIONS:
+                    self._changed()
+                return result
+        except asyncio.CancelledError:
+            return BridgeError("CANCELLED", "插件操作已取消")
+        except BridgeError as e:
+            return e
+        except OSError:
+            return BridgeError("STORAGE_ERROR", "插件存档读写失败，请检查磁盘空间和写入权限")
+        except Exception as exc:
+            # Imported data and user paths never belong in a log or a toast.
+            log.warning("market operation failed (%s)", type(exc).__name__)
+            return BridgeError("UNAVAILABLE", "插件操作未完成，请稍后重试")
+        finally:
+            self.busy -= 1
+            if action == "refresh":
+                self.refreshing = False
+
+    def _changed(self):
+        self.bridge.emit_entry("plugin.event", {"plugin_id": "market", "name": "changed",
+                                                "data": {"revision": self.revision}})
+
+    def _apply(self, state):
+        effects = active(state)
+        reminder = effects.get("break")
+        clock_id = next((pid for pid, row in state["installed"].items()
+                         if row["enabled"] and row["release"]["manifest"]["kind"] == "break"), None)
+        if reminder is None:
+            self.clock = self.clock_id = None
+        elif (not self.clock or self.clock.minutes != reminder["minutes"] or clock_id != self.clock_id):
+            self.clock_id = clock_id
+            self.clock = WatchClock(reminder["minutes"])
+        self.revision = state["revision"]
+        if self.style != effects.get("danmaku"):
+            self.style = effects.get("danmaku")
+            # Only the trusted danmaku handler may touch mpv. Queue it behind
+            # any in-flight open, with the same isolation as other built-ins.
+            self.bridge.post_for("danmaku", self._refresh_style, self.style)
+
+    async def _refresh_style(self, style):
+        if style != self.style:
+            return
+        plugin = self.bridge.plugins.get("danmaku")
+        if plugin:
+            await plugin.on_event("market.style", {})
+            self.bridge._push_snapshot()
+
+    def tick(self):
+        if not self.clock:
+            return
+        b = self.bridge
+        try:
+            playing = (b.frame_ready and b.m.get("vid") is not False and b.m.get("pause") is False
+                       and not b.loading and not b.m.get("paused-for-cache") and not b.m.get("eof-reached"))
+            if self.clock.sample(now(), playing, b.pos):
+                b.toast("info", "已观看 %d 分钟，起身活动一下吧" % self.clock.minutes)
+        except Exception as exc:
+            self.clock = None
+            log.warning("rest reminder paused (%s)", type(exc).__name__)

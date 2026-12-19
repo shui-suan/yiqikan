@@ -90,9 +90,9 @@ class Player(unittest.IsolatedAsyncioTestCase):
         finally:
             self.bridge.mpv.close()
 
-    def send(self, kind, **payload):
+    def send(self, kind, _origin="entry:acceptance", **payload):
         rid = secrets.token_hex(6)
-        request = dict(v=1, kind="req", type=kind, id=rid, origin="entry:acceptance", payload=payload)
+        request = dict(v=1, kind="req", type=kind, id=rid, origin=_origin, payload=payload)
         self.writer.write((json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"))
         return rid
 
@@ -111,6 +111,61 @@ class Player(unittest.IsolatedAsyncioTestCase):
             err = result["error"]
             raise BridgeError(err["code"], err["message"])
         return result["data"]
+
+    async def market(self, action, **payload):
+        return await self.command("market." + action, _origin="entry:desktop", **payload)
+
+    async def install(self, pid):
+        item = await self.market("detail", id=pid)
+        obj = item["manifest"]
+        await self.market("install", id=pid, version=obj["version"],
+                          grants=obj["permissions"], sha256=item["sha256"])
+
+    async def test_market(self):
+        with self.assertRaises(BridgeError):
+            await self.command("market.list")
+        await self.command("open", input=self.a)
+        await self.command("plugin.toggle", plugin_id="danmaku", enabled=True)
+        plugin = self.bridge.plugins["danmaku"]
+        original = plugin.get_ui_state()
+        await self.install("yiqikan.danmaku")
+        self.assertTrue(plugin.get_ui_state()["preset"])
+        self.assertEqual(plugin.get_ui_state()["settings"]["area"], .4)
+        await self.market("permissions", id="yiqikan.danmaku", grants=[])
+        self.assertEqual(plugin.get_ui_state(), original)
+        with self.assertRaises(BridgeError):
+            await self.market("toggle", id="yiqikan.danmaku", enabled=True)
+        await self.market("uninstall", id="yiqikan.danmaku")
+        with self.assertRaises(BridgeError):
+            await self.market("inspect", package='{"plugin":"../../evil.py"}')
+        self.assertEqual((await self.market("list", filter="installed"))["total"], 0)
+        self.assertEqual(await self.bridge.mpv.get("path"), self.a)
+        self.assertFalse(await self.bridge.mpv.get("pause"))
+        self.assertNotIn(str(self.root), json.dumps(await self.market("list"), ensure_ascii=False))
+
+    @unittest.skipUnless(os.environ.get("YQK_WATCH_TEST") == "1", "开启 YQK_WATCH_TEST=1 验证真实一分钟提醒")
+    async def test_market_watch(self):
+        clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"
+        self.assertTrue(clip.is_file())
+        await self.install("yiqikan.break")
+        await self.market("settings", id="yiqikan.break", settings={"minutes": 1})
+        await self.command("open", input=str(clip))
+        await until(lambda: self.bridge.frame_ready)
+        await self.bridge.mpv.set("speed", .5)
+        await asyncio.sleep(3)
+        await self.command("control.pause")
+        await until(lambda: self.bridge.m.get("pause"))
+        clock = self.bridge.market.clock
+        before = clock.elapsed
+        await asyncio.sleep(2.2)
+        self.assertEqual(before, clock.elapsed)
+        await self.command("control.play")
+        await self.command("subscribe", topics=["toast"])
+        event = json.loads(await asyncio.wait_for(self.reader.readline(), 68))
+        self.assertEqual(event["type"], "ui.toast", event)
+        self.assertIn("已观看 1 分钟", event["payload"]["text"])
+        self.assertTrue(28 < await self.bridge.mpv.get("time-pos") < 36)
+        self.assertFalse(await self.bridge.mpv.get("pause"))
 
     async def test_quality_burst(self):
         clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"

@@ -1,0 +1,217 @@
+"""The entire data language accepted by the declarative plugin host.
+
+No entry points, expressions, markup, file names or URLs. Both the repository
+builder and the local installer validate the same closed set of fields.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import unicodedata
+
+from ..common import BridgeError
+
+API = 1
+MAX_PACKAGE = 8192
+MAX_INDEX = 512 * 1024
+MAX_RELEASES = 256
+MAX_INSTALLED = 32
+MAX_STATE = 1024 * 1024
+ID = re.compile(r"[a-z][a-z0-9-]{1,23}\.[a-z][a-z0-9-]{1,30}")
+VERSION = re.compile(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}")
+PERMISSIONS = {
+    "break": ("playback.clock", "ui.notice"),
+    "danmaku": ("danmaku.style",),
+}
+LIMITS = {
+    "break": {"minutes": (1, 180)},
+    "danmaku": {"size": (20, 80), "duration": (4, 20), "area": (.1, 1), "opacity": (.1, 1)},
+}
+FIELDS = {"schema", "id", "version", "name", "author", "description", "changes", "api",
+          "kind", "permissions", "defaults"}
+
+
+def invalid(message="插件格式不正确"):
+    raise BridgeError("INVALID_PACKAGE", message)
+
+
+def _pairs(items):
+    obj = {}
+    for key, value in items:
+        if key in obj:
+            invalid("插件包含重复字段")
+        obj[key] = value
+    return obj
+
+
+def _constant(_):
+    invalid("数值不合法")
+
+
+def _bounded_depth(data):
+    # Cap nesting before constructing objects. Recursion limits differ across
+    # supported Python versions. Delimiters inside JSON strings are just text.
+    depth = 0
+    quoted = escaped = False
+    for char in data:
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char in "[{":
+                depth += 1
+                if depth > 12:
+                    invalid("插件数据层级过深")
+            elif char in "]}":
+                depth -= 1
+                if depth < 0:
+                    invalid()
+
+
+def loads(raw, limit=MAX_PACKAGE):
+    try:
+        if isinstance(raw, str):
+            raw = raw.encode("utf-8")
+        if not isinstance(raw, bytes) or not raw or len(raw) > limit:
+            invalid("文件为空或超过大小限制")
+        text_value = raw.decode("utf-8-sig")
+        _bounded_depth(text_value)
+        return json.loads(text_value, object_pairs_hook=_pairs, parse_constant=_constant)
+    except (ValueError, RecursionError, OverflowError):
+        invalid("需要有效的 UTF-8 JSON 文件")
+
+
+def encode(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def digest(manifest):
+    return hashlib.sha256(encode(manifest)).hexdigest()
+
+
+def fields(obj, required):
+    if not isinstance(obj, dict) or set(obj) != set(required):
+        invalid("字段不完整或包含不支持的字段")
+
+
+def text(value, maximum):
+    if (not isinstance(value, str) or not value.strip() or len(value) > maximum
+            or any(unicodedata.category(c).startswith("C") or c in "<>\u2028\u2029" for c in value)):
+        invalid("名称、作者或说明包含无效字符或长度不合法")
+    return value
+
+
+def identifier(pid):
+    if not isinstance(pid, str) or not ID.fullmatch(pid):
+        invalid("插件标识格式应为 author.plugin")
+    return pid
+
+
+def version(value):
+    if not isinstance(value, str) or not VERSION.fullmatch(value):
+        invalid("版本号应为三段数字，例如 1.0.0")
+    return tuple(map(int, value.split(".")))
+
+
+def settings(kind, options):
+    bounds = LIMITS[kind]
+    fields(options, bounds)
+    for key, value in options.items():
+        lo, hi = bounds[key]
+        if (type(value) not in (int, float) or not lo <= value <= hi or not math.isfinite(value)
+                or (key in ("minutes", "size") and type(value) is not int)):
+            invalid("设置的类型或范围不正确")
+    return dict(options)
+
+
+def permissions(kind, names, required=False):
+    allowed = PERMISSIONS[kind]
+    if (not isinstance(names, list) or len(names) > len(allowed)
+            or any(name not in allowed for name in names) or len(names) != len(set(names))
+            or (required and len(names) != len(allowed))):
+        invalid("权限与插件类型不匹配")
+    return [key for key in allowed if key in names]
+
+
+def manifest(obj):
+    fields(obj, FIELDS)
+    if type(obj["schema"]) is not int or obj["schema"] != 1:
+        invalid("无法识别的插件格式版本")
+    identifier(obj["id"])
+    version(obj["version"])
+    for key, count in (("name", 40), ("author", 48), ("description", 240), ("changes", 240)):
+        text(obj[key], count)
+    api = obj["api"]
+    fields(api, ("min", "max"))
+    if any(type(n) is not int for n in api.values()) or not 1 <= api["min"] <= api["max"] <= 9999:
+        invalid("兼容版本范围不合法")
+    kind = obj["kind"]
+    if not isinstance(kind, str) or kind not in PERMISSIONS:
+        invalid("当前版本不支持这种插件类型")
+    permissions(kind, obj["permissions"], required=True)
+    settings(kind, obj["defaults"])
+    if len(encode(obj)) > MAX_PACKAGE:
+        invalid("插件过大")
+    return obj
+
+
+def compatible(obj):
+    return obj["api"]["min"] <= API <= obj["api"]["max"]
+
+
+def require_compatible(obj):
+    if not compatible(obj):
+        raise BridgeError("INCOMPATIBLE", "插件不兼容当前播放器的插件接口")
+
+
+def release(obj):
+    obj = manifest(obj)
+    return {"sha256": digest(obj), "manifest": obj}
+
+
+def check_release(row):
+    fields(row, ("sha256", "manifest"))
+    obj = manifest(row["manifest"])
+    if digest(obj) != row["sha256"]:
+        invalid("插件校验失败，内容与索引不一致")
+    return obj
+
+
+def catalog(rows):
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_RELEASES:
+        invalid("索引条目数量不合法")
+    result = {}
+    for row in rows:
+        obj = check_release(row)
+        key = obj["id"]
+        versions = result.setdefault(key, {})
+        if obj["version"] in versions:
+            invalid("同一插件有重复版本")
+        if versions:
+            first = next(iter(versions.values()))
+            if any(first[k] != obj[k] for k in ("kind", "author")):
+                invalid("同一插件的作者和类型必须一致")
+        versions[obj["version"]] = obj
+    return result
+
+
+def parse_index(raw):
+    doc = loads(raw, MAX_INDEX)
+    fields(doc, ("schema", "releases"))
+    if type(doc["schema"]) is not int or doc["schema"] != 1:
+        invalid("无法识别的索引版本")
+    return catalog(doc["releases"])
+
+
+def build_index(packages):
+    rows = [release(obj) for obj in packages]
+    catalog(rows)
+    rows.sort(key=lambda r: (r["manifest"]["id"], version(r["manifest"]["version"])))
+    data = (json.dumps({"schema": 1, "releases": rows}, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+    parse_index(data)
+    return data

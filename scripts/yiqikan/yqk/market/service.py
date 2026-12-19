@@ -1,0 +1,232 @@
+"""Local marketplace commands. No player objects, network tokens or video data."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..common import BridgeError
+from . import schema as s
+from .catalog import Catalog
+from .state import LocalState, enable, make_release, metadata, options
+
+PAGE = 12
+ACTIONS = ("install", "update", "toggle", "permissions", "settings", "rollback", "uninstall", "repair")
+
+
+def bad(text="插件请求无效"):
+    raise BridgeError("BAD_REQUEST", text)
+
+
+def conflict():
+    raise BridgeError("STALE", "插件信息有变，请重新查看详情")
+
+
+def _check_local(item, catalog):
+    group = catalog.get(item["id"])
+    if group and (item["version"] not in group or s.digest(group[item["version"]]) != s.digest(item)):
+        raise BridgeError("CONFLICT", "该标识已在市场中使用，离线包与市场版本不一致")
+
+
+def _package(data, catalog):
+    item = s.manifest(s.loads(data))
+    _check_local(item, catalog)
+    return item
+
+
+def _versions(group):
+    return sorted(group.values(), key=lambda obj: s.version(obj["version"]), reverse=True)
+
+
+def _group(pid, catalog, row):
+    """An offline-only install never inherits the identity of a new feed entry."""
+    group = catalog.get(pid, {})
+    if row:
+        item = metadata(row)
+        local = group.get(item["version"])
+        if ((row["source"] == "local" and local is None)
+                or (local is not None and s.digest(item) != s.digest(local))
+                or any(obj["kind"] != item["kind"] or obj["author"] != item["author"]
+                       for obj in group.values())):
+            return {}
+    return group
+
+
+def _latest(group):
+    ordered = _versions(group)
+    return next((it for it in ordered if s.compatible(it)), ordered[0] if ordered else None)
+
+
+def _summary(pid, catalog, row):
+    latest = _latest(_group(pid, catalog, row))
+    installed = metadata(row) if row else None
+    item = installed or latest
+    update = (installed and latest and s.compatible(latest)
+              and s.version(latest["version"]) > s.version(installed["version"]))
+    return dict(id=pid, kind=item["kind"], name=item["name"], author=item["author"],
+                description=item["description"], version=item["version"],
+                compatible=s.compatible(item), installed=bool(row),
+                enabled=bool(row and row["enabled"] and s.compatible(item)),
+                source=row["source"] if row else "catalog",
+                update=latest["version"] if update else None)
+
+
+def _list(payload, state, catalog):
+    query, category = payload.get("query", ""), payload.get("category", "all")
+    only, offset = payload.get("filter", "all"), payload.get("offset", 0)
+    if (not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0
+            or category not in ("all", *s.PERMISSIONS)
+            or only not in ("all", "installed", "enabled", "disabled", "updates")):
+        bad()
+    query = query.strip().casefold()
+    installed = state["installed"]
+    items = []
+    updates = 0
+    for pid in sorted(catalog.keys() | installed.keys()):
+        info = _summary(pid, catalog, installed.get(pid))
+        updates += int(bool(info["update"]))
+        if ((only == "installed" and not info["installed"])
+                or (only == "updates" and not info["update"])
+                or (only == "enabled" and not info["enabled"])
+                or (only == "disabled" and (not info["installed"] or info["enabled"]))
+                or (category != "all" and category != info["kind"])):
+            continue
+        if query and not any(query in info[k].casefold() for k in ("id", "author", "name", "description")):
+            continue
+        items.append(info)
+    items.sort(key=lambda row: (not row["update"], not row["compatible"], row["id"]))
+    return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset,
+                installed=len(installed), updates=updates)
+
+
+def _detail(pid, state, catalog, payload, local=None):
+    row = state["installed"].get(pid)
+    group = _group(pid, catalog, row)
+    if not group and not row and not local:
+        bad("找不到插件")
+    current = metadata(row) if row else None
+    if local and current and (current["author"] != local["author"] or current["kind"] != local["kind"]):
+        raise BridgeError("CONFLICT", "已安装同名插件，请核对作者和类别")
+    ver = payload.get("version")
+    if ver is not None:
+        s.version(ver)
+    if local:
+        target = local
+    elif ver is not None:
+        target = current if current and current["version"] == ver else group.get(ver)
+    else:
+        target = current or _latest(group)
+    if not target:
+        conflict()
+    info = _summary(pid, catalog, row) if row or group else None
+    active = next((metadata(r)["name"] for i, r in state["installed"].items()
+                   if i != pid and r["enabled"] and metadata(r)["kind"] == target["kind"]), None)
+    return dict(
+        manifest=target, sha256=s.digest(target), compatible=s.compatible(target),
+        installed=current["version"] if current else None,
+        enabled=bool(info and info["enabled"]), update=info["update"] if info else None,
+        source="local" if local else (row["source"] if row and current == target else "catalog"),
+        grants=row["grants"] if row else [], settings=options(row) if row else target["defaults"],
+        active_other=active,
+        previous=metadata(row["previous"])["version"] if row and row["previous"] else None,
+        releases=[{"version": obj["version"], "compatible": s.compatible(obj)}
+                  for obj in _versions(group)])
+
+
+def _install(action, pid, payload, catalog, state):
+    rows = state["installed"]
+    row = rows.get(pid)
+    if (action == "install") == bool(row):
+        conflict()
+    ver = payload.get("version")
+    s.version(ver)
+    local = "package" in payload
+    target = (_package(payload["package"], catalog) if local else
+              _group(pid, catalog, row).get(ver))
+    if (not target or target["id"] != pid or target["version"] != ver
+            or s.digest(target) != payload.get("sha256")):
+        conflict()
+    s.require_compatible(target)
+    item = make_release(target, "local" if local and pid not in catalog else "catalog")
+    if row:
+        current = metadata(row)
+        if (current["kind"] != target["kind"] or current["author"] != target["author"]
+                or s.version(ver) <= s.version(current["version"])):
+            conflict()
+        previous = make_release(current, row["source"], row["overrides"])
+        item.update(previous=previous, grants=row["grants"], enabled=row["enabled"],
+                    overrides=row["overrides"])
+    else:
+        grants = s.permissions(target["kind"], payload.get("grants"), required=True)
+        item.update(previous=None, grants=grants, enabled=True)
+    rows[pid] = item
+    enable(state, pid, item["enabled"])
+
+
+def _change(action, payload, catalog, state):
+    if action == "repair":
+        if payload.get("confirm") is not True:
+            bad("请确认备份并修复插件存档")
+        return
+    pid = s.identifier(payload.get("id"))
+    rows = state["installed"]
+    if action in ("install", "update"):
+        _install(action, pid, payload, catalog, state)
+        return
+    if pid not in rows:
+        bad("请先安装插件")
+    row = rows[pid]
+    item = metadata(row)
+    kind = item["kind"]
+    if action == "toggle":
+        if type(payload.get("enabled")) is not bool:
+            bad()
+        enable(state, pid, payload["enabled"])
+    elif action == "permissions":
+        row["grants"] = s.permissions(kind, payload.get("grants"))
+        if set(row["grants"]) != set(item["permissions"]):
+            row["enabled"] = False
+    elif action == "settings":
+        options = s.settings(kind, payload.get("settings"))
+        row["overrides"] = {k: v for k, v in options.items() if v != item["defaults"][k]}
+    elif action == "rollback":
+        prev = row["previous"]
+        if not prev:
+            bad("没有可回退的版本")
+        s.require_compatible(metadata(prev))
+        # Never restore revoked permissions or turn a disabled plugin back on.
+        row.update(prev, previous=None)
+    elif action == "uninstall":
+        del rows[pid]
+    else:
+        bad()
+
+
+class Market:
+    """Synchronous bounded operations. Run off the serialized player queue."""
+
+    def __init__(self, data_dir, bundled=None):
+        root = Path(data_dir) / "market"
+        self.local = LocalState(root)
+        self.catalog = Catalog(root, bundled)
+
+    def dispatch(self, action, payload):
+        if not isinstance(payload, dict):
+            bad()
+        if action == "refresh":
+            return self.catalog.refresh(), None
+        if action not in (*ACTIONS, "list", "detail", "inspect"):
+            bad("没有这个插件市场操作")
+        catalog, warnings = self.catalog.load()
+        if action in ACTIONS:
+            state = self.local.transaction(lambda data: _change(action, payload, catalog, data),
+                                           payload.get("revision"), repair=action == "repair")
+            return {"revision": state["revision"]}, state
+        state, rejected = self.local.load()
+        if action == "list":
+            result = _list(payload, state, catalog)
+        elif action == "inspect":
+            local = _package(payload.get("package"), catalog)
+            result = _detail(local["id"], state, catalog, payload, local)
+        else:
+            result = _detail(s.identifier(payload.get("id")), state, catalog, payload)
+        result.update(revision=state["revision"], api=s.API, damaged=bool(rejected), warnings=warnings)
+        return result, state

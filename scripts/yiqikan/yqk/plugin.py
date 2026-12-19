@@ -113,6 +113,7 @@ class PluginContext:
         self.origin = "plugin:" + plugin_id
         # Built-in plugins only. Other plugins should stick to the methods below.
         self.bridge = bridge
+        self._owner = bridge.plugins.get(plugin_id)
 
     # 1) read
     def get_playback_state(self):
@@ -147,7 +148,8 @@ class PluginContext:
     def post(self, fn, *args):
         """Run an async function in the bridge's queue (use this from tasks and
         callbacks instead of touching state directly)."""
-        self.bridge.post_for(self.plugin_id, fn, *args)
+        if self._owner is not None and self.bridge.plugins.get(self.plugin_id) is self._owner:
+            self.bridge.post_for(self.plugin_id, fn, *args)
 
     # 4) private storage
     @property

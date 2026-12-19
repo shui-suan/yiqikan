@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.danmaku",
+  "version": "1.0.0",
+  "name": "弹幕舒适预设",
+  "author": "一起看",
+  "description": "将弹幕限制在画面上方，调低不透明度并放慢滚动，为字幕留出空间。需打开内置弹幕。",
+  "changes": "使用 42 号字和上半屏布局，8 秒滚动。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "danmaku",
+  "permissions": [
+    "danmaku.style"
+  ],
+  "defaults": {
+    "size": 42,
+    "duration": 8,
+    "area": 0.5,
+    "opacity": 0.75
+  }
+}
