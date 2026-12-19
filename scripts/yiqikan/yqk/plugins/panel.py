@@ -212,7 +212,7 @@ class PanelPlugin(BridgePlugin):
             "host": host or {"running": False},
             "form": {"server": self.cfg.str("server"), "room": R.room_name, "name": R.my_name,
                      "port": self.cfg.int("host_port") or 8999},
-            "danmaku": {"visible": self.m.get("sub-visibility") is not False},
+            "danmaku": {"visible": self.m.get(self.bridge.overlay_visibility()) is not False},
             "lastError": R.last_error,
         }
 
@@ -326,7 +326,8 @@ class PanelPlugin(BridgePlugin):
         elif c == "server_stop":
             await R._server_stop()
         elif c == "danmaku_toggle":
-            await self.mpv.command("cycle", "sub-visibility")
+            await self.bridge._control("sub_visibility", {
+                "visible": self.m.get(self.bridge.overlay_visibility()) is False})
 
     async def _follow_current(self):
         """'评论' was opened: keep the panel on the current video's page."""

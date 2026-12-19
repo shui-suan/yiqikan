@@ -12,7 +12,7 @@ import unittest
 import wave
 
 from queue_adapter import SRC
-from yqk import runtime
+from yqk import danmaku, runtime
 from yqk.bridge import Bridge
 from yqk.common import BridgeError
 from yqk.config import Config
@@ -206,6 +206,113 @@ else:
         self.assertIn("已观看 1 分钟", event["payload"]["text"])
         self.assertTrue(28 < await self.bridge.mpv.get("time-pos") < 36)
         self.assertFalse(await self.bridge.mpv.get("pause"))
+
+    async def _subtitles(self):
+        clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"
+        if not clip.is_file():
+            self.skipTest("需要便携包的 SyncCheck.mkv")
+        await self.command("open", input=str(clip))
+        await until(lambda: self.bridge.frame_ready)
+        m = self.bridge.mpv
+        await m.set("pause", True)
+        sub = self.root / "私人文件名.srt"
+        sub.write_text("1\n00:00:00,000 --> 00:00:10,000\n一起看 · 中文字幕\n", encoding="utf-8")
+        await m.command("sub-add", str(sub), "select", "私人文件名")
+        ass = self.root / "弹幕.ass"
+        lines = [(0, 1, 25, 0xff00ff, "滚动弹幕 · MOVING")]
+        ass.write_text(danmaku.to_ass(lines, size=60, opacity=1)[0], encoding="utf-8-sig")
+        return m, str(ass)
+
+    async def test_subtitle_coexist(self):
+        m, ass = await self._subtitles()
+        layer = "danmaku/danmaku"
+        primary = await m.get("sid")
+        initial = await m.get("secondary-sub-ass-override")
+        await self.bridge.set_overlay(layer, ass, "B站弹幕")
+        self.assertEqual(await m.get("sid"), primary)
+        self.assertTrue(await m.get("secondary-sid"))
+        self.assertIn(await m.get("secondary-sub-ass-override"), (False, "no"))
+        for t in (1, 4):
+            await m.command("seek", t, "absolute+exact")
+            await asyncio.sleep(.2)
+            self.assertIn("中文字幕", await m.get("sub-text"))
+            self.assertIn("滚动弹幕", await m.get("secondary-sub-text"))
+            if os.environ.get("YQK_SHOTS"):
+                shot = Path(os.environ["YQK_SHOTS"]) / ("sub-both-%d.png" % t)
+                await m.command("screenshot-to-file", str(shot), "subtitles")
+        await self.command("control.sub_visibility", visible=False)
+        self.assertFalse(await m.get("secondary-sub-visibility"))
+        self.assertTrue(await m.get("sub-visibility"))
+        await self.bridge.set_overlay(layer, ass, "B站弹幕")
+        self.assertFalse(await m.get("secondary-sub-visibility"))
+        await self.bridge.clear_overlay(layer)
+        self.assertEqual(await m.get("sid"), primary)
+        self.assertFalse(await m.get("secondary-sid"))
+        self.assertEqual(await m.get("secondary-sub-ass-override"), initial)
+        self.assertTrue(await m.get("secondary-sub-visibility"))
+        self.assertEqual(sum(t["type"] == "sub" for t in await m.get("track-list")), 1)
+
+    async def test_subtitle_controls(self):
+        m, ass = await self._subtitles()
+
+        async def request(kind="control.subtitles", **kw):
+            return await self.command(kind, _origin="entry:desktop", **kw)
+
+        state = await request()
+        entry = state["entry"]
+        self.assertTrue(state["tracks"][0]["selected"])
+        self.assertNotIn("私人文件名", str(state))
+        self.assertNotIn(str(self.root), str(state))
+        await self.bridge.set_overlay("danmaku/danmaku", ass, "B站弹幕")
+        state = await request()
+        self.assertEqual(len(state["tracks"]), 1)
+        sid = await m.get("secondary-sid")
+        for kw in [dict(delay=100), dict(visible=1), dict(id=sid), dict(id=True)]:
+            with self.assertRaises(BridgeError):
+                await request("control.subtitle", entry=entry, **kw)
+        state = await request("control.subtitle", entry=entry, delay=.25)
+        self.assertEqual(state["delay"], .25)
+        self.assertEqual(await m.get("sub-delay"), .25)
+        self.assertEqual(await m.get("secondary-sub-delay"), 0)
+        state = await request("control.subtitle", entry=entry, visible=False)
+        self.assertFalse(state["visible"])
+        self.assertTrue(await m.get("secondary-sub-visibility"))
+        extra = self.root / "英文字幕.vtt"
+        extra.write_text("WEBVTT\n\n00:00:00.000 --> 00:00:09.000\nMovie night\n", encoding="utf-8")
+        with self.assertRaises(BridgeError):
+            await self.command("control.subtitle_file", entry=entry, path=str(extra))
+        for path in [str(self.root), self.a, "https://example.org/a.srt", str(self.root / "missing.srt")]:
+            with self.assertRaises(BridgeError):
+                await request("control.subtitle_file", entry=entry, path=path)
+        state = await request("control.subtitle_file", entry=entry, path=str(extra))
+        self.assertEqual(len(state["tracks"]), 2)
+        self.assertTrue(state["tracks"][-1]["selected"])
+        self.assertTrue(state["visible"])
+        self.assertNotIn("英文字幕", str(state))
+        self.assertNotIn("英文字幕", str(self.bridge.snapshot()))
+        state = await request("control.subtitle_file", entry=entry, path=str(extra))
+        self.assertEqual(len(state["tracks"]), 2)
+        await request("control.subtitle", entry=entry, id=1)
+        self.assertEqual(await m.get("sid"), 1)
+        self.assertEqual(await m.get("secondary-sid"), sid)
+        await self.command("open", input=self.b)
+        self.assertEqual(await m.get("sub-delay"), 0)
+        with self.assertRaises(BridgeError) as stale:
+            await request("control.subtitle_file", entry=entry, path=str(extra))
+        self.assertEqual(stale.exception.code, "STALE_MEDIA")
+        self.assertFalse(any(t["type"] == "sub" for t in await m.get("track-list")))
+
+    async def test_subtitle_busy(self):
+        m, ass = await self._subtitles()
+        second = self.root / "second.srt"
+        shutil.copyfile(self.root / "私人文件名.srt", second)
+        await m.command("sub-add", str(second), "auto", "第二字幕")
+        await m.set("secondary-sid", 2)
+        with self.assertRaises(BridgeError) as err:
+            await self.bridge.set_overlay("danmaku/danmaku", ass, "B站弹幕")
+        self.assertEqual(err.exception.code, "SUBTITLE_BUSY")
+        self.assertEqual((await m.get("sid"), await m.get("secondary-sid")), (1, 2))
+        self.assertEqual(sum(t["type"] == "sub" for t in await m.get("track-list")), 2)
 
     async def test_quality_burst(self):
         clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"

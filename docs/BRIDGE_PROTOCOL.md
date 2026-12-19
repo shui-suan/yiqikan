@@ -215,7 +215,10 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 | `control.qualities` | 桌面 | `{}` | 返回 `entry`、`bilibili` 和按分辨率短边、帧率、码率降序排列的 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
 | `comments.list` | 桌面 | `{ "entry": 1 }` | 仅当前播放的 B 站或 AcFun 视频支持，在 `playback.updated.comments` 提供 `platform` 和 `entry`。用户点开时请求公开评论，返回 `items`（最多 12 条作者及正文）和原站 `url`。请求失败时可用 `unavailable` 判断，换片后旧回复作废。 |
 | `control.quality` | 桌面 | `{ "entry": 1, "id": 2 }` | 切换当前片源的视频轨。换片后原选择失效。 |
-| `control.sub_visibility` | 后续 | `{ "visible": true }` | 切换字幕/弹幕轨道可见性。 |
+| `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
+| `control.subtitles` | 仅桌面 | `{}` | 读取本机字幕轨。回传 `{entry,visible,delay,tracks}`，只含数字轨号、语言、编码及选择状态。 |
+| `control.subtitle` | 仅桌面 | `{entry,id}` 或 `{entry,visible}` 或 `{entry,delay}` | 单独选择主字幕、切换显隐或设置本片偏移秒数（−30 到 30）。不会修改弹幕或房间状态。 |
+| `control.subtitle_file` | 仅宿主 | `{entry,path}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
 
 #### D. 插件管理与命名空间透传
 | `type` | 阶段 | `payload` 要点 | 行为说明 |

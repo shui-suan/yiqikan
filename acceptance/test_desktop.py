@@ -101,6 +101,24 @@ async def run(app, scale):
     await app.until("Math.abs(Number(document.querySelector('#yqk-seek').value) - 24) <= 1")
     print("通过  点击暂停，进度条跳到 24 秒", await app.js("observed.at(-1).pos"))
 
+    local = Path(app.config).parent / "私人字幕测试.srt"
+    local.write_text("1\n00:00:01,000 --> 00:00:55,000\nSubtitle picker\n", encoding="utf-8-sig")
+    await app.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'j'}))")
+    choose = "#subtitle-list [data-action=subtitle-open]"
+    await app.until("!!document.querySelector('%s')" % choose)
+    await pick(app, choose)
+    await app.until("!document.querySelector('#subtitle-list').hasAttribute('aria-busy')")
+    await pick(app, choose, local)
+    await app.until("!!document.querySelector('#subtitle-list [data-track]')")
+    assert await app.js("!document.body.innerText.includes('私人字幕测试')")
+    for value in (False, True):
+        await app.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'v'}))")
+        await app.until("document.querySelector('#subtitle-list [data-action=subtitle-toggle]')" +
+                        "?.getAttribute('aria-pressed')==='%s'" % str(value).lower())
+    await click(app, "#yqk-tools [data-action=close]")
+    assert await app.js("observed.at(-1).paused && Math.abs(observed.at(-1).pos - 24)<0.25")
+    print("通过  J 选字幕、取消、系统文件框加载本地字幕、V 显隐，播放位置不变")
+
     await act("toggle-fold")
     expanded = await fit(app)
     assert expanded[2] > initial[2]
@@ -138,8 +156,9 @@ async def run(app, scale):
     if await app.js("document.getElementById('yqk-shell').classList.contains('folded')"):
         await act("toggle-fold")
     await act("drawer-plugins")
+    await click(app, '[data-tab="builtin"]')
     await click(app, '[data-act=toggle-plugin][data-id=sync]')
-    await app.until("!document.querySelector('[data-id=sync] .yqk-toggle').classList.contains('yes')")
+    await app.until("document.querySelector('[data-act=toggle-plugin][data-id=sync]')?.getAttribute('aria-pressed')==='false'")
     await act("drawer-close")
     await act("pick-personal")
     await app.until("observed.at(-1).paused === false && observed.at(-1).pos < 10 && !observed.at(-1).loading")
@@ -155,11 +174,15 @@ async def run(app, scale):
     assert await app.js(count) == 2
     await pick(app, queue_button, local)
     await app.until(count + "===3")
-    target = "#yqk-side .yqk-row:nth-child(3)"
-    assert not await app.js("document.querySelector('%s').classList.contains('chosen')" % target)
+    # Once playback starts the played/unplayed groups can reorder. Follow the
+    # exact queue ID rather than the third rendered child of a group.
+    await app.js("""window.newItem = document.querySelector('#yqk-side [data-orig-idx="2"]').dataset.rowId;
+      window.pickedItem = () => Array.from(document.querySelectorAll('#yqk-side .yqk-row'))
+        .find(r => r.dataset.rowId === newItem);""")
+    assert await app.js("newItem && !!pickedItem() && !pickedItem().classList.contains('chosen')")
     await act("drawer-open")
     await pick(app, "#yqk-drawer [data-act=pick-file-play]", local)
-    await app.until("document.querySelector('%s').classList.contains('chosen')" % target)
+    await app.until("pickedItem()?.classList.contains('chosen')")
     await fit(app)
     assert not await app.js("document.body.innerText.includes('本地测试')")
     print("通过  系统文件选择框取消、只加入、立即播放、隐藏副片文件名")

@@ -23,6 +23,7 @@ import time
 from . import plugin as plugins_
 from . import queue_store
 from . import comments
+from . import subtitles
 from .common import (APP_VERSION, MAX_TITLE, BridgeError, as_pos, clean_text, fmt_time, item_label, now,
                      web_label, without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
@@ -37,7 +38,7 @@ log = logging.getLogger("yiqikan.core")
 
 OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
             "paused-for-cache", "speed", "media-title", "sub-visibility", "focused",
-            "volume", "mute", "brightness", "height", "vid"]
+            "volume", "mute", "brightness", "height", "vid", "secondary-sub-visibility"]
 LOAD_TIMEOUT = 25.0            # the browser pauses its own video after our answer
 EXTERNAL = "entry:"            # origins of requests made by the user
 IN_MPV = "entry:mpv"           # ... typed or pressed inside mpv
@@ -110,6 +111,7 @@ class Bridge:
         self._hold = {}
         self._saved_open = None
         self._overlays = {}
+        self._danmaku_visible = None
         self._deno_warned = False
         self._queue_stamp = None
         self.control = None
@@ -392,19 +394,25 @@ class Bridge:
 
     async def set_overlay(self, layer, path, title):
         await self.clear_overlay(layer)
-        await self.mpv.command("sub-add", path, "select", title)
-        self._overlays[layer] = path
+        self._overlays[layer] = await subtitles.attach(self.mpv, path, title)
+        if (layer == "danmaku/danmaku" and self._overlays[layer].secondary
+                and self._danmaku_visible is not None):
+            await self.mpv.set("file-local-options/secondary-sub-visibility", self._danmaku_visible)
+        self._push_playback()
+
+    def overlay_visibility(self):
+        track = self._overlays.get("danmaku/danmaku")
+        return track.visibility if track else "sub-visibility"
 
     async def clear_overlay(self, layer):
-        path = self._overlays.pop(layer, None)
-        if path is None:
+        track = self._overlays.pop(layer, None)
+        if track is None:
             return
-        for t in await self.mpv.get("track-list") or []:
-            if isinstance(t, dict) and t.get("type") == "sub" and same_target(t.get("external-filename"), path):
-                try:
-                    await self.mpv.command("sub-remove", t.get("id"))
-                except MpvError as e:
-                    log.info("sub-remove: %s", e)
+        try:
+            await track.remove(self.mpv)
+        except MpvError as e:
+            log.info("sub-remove: %s", e)
+        self._push_playback()
 
     # ============================================================== mpv events
     async def _on_mpv(self, e):
@@ -496,6 +504,7 @@ class Bridge:
         self.m["path"] = path
         await self._check_title()
         self._overlays.clear()             # mpv drops external tracks with the file
+        self._danmaku_visible = None
         if is_url(path or ""):
             await self._check_deno(path)
         ld, self.loading = self.loading, None
@@ -590,6 +599,8 @@ class Bridge:
     async def _on_end_file(self, e):
         if e.get("playlist_entry_id", self.entry) == self.entry:
             self._quality.reset()
+            self._overlays.clear()
+            self._danmaku_visible = None
         if e.get("reason") == "redirect" and e.get("playlist_insert_id") is not None:
             if len(self._redirects) > 50:
                 self._redirects.clear()
@@ -803,7 +814,8 @@ class Bridge:
                 "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,
                 "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
                 "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
-                "vid": num(self.m.get("vid")), "sub_visible": self.m.get("sub-visibility") is not False,
+                "vid": num(self.m.get("vid")), "sub_visible": self.m.get(self.overlay_visibility()) is not False,
+                "entry": self.entry if path else None, "danmaku_track": "danmaku/danmaku" in self._overlays,
                 "buffering": bool(self.m.get("paused-for-cache")), "loading": self.loading is not None,
                 "ended": bool(path and self.m.get("eof-reached") and not self.loading),
                 "ready": bool(path) and self.frame_ready, "has_video": self.m.get("vid") is not False,
@@ -879,6 +891,10 @@ class Bridge:
             return self._market().request(kind[7:], payload)
         if kind == "comments.list":
             return self._comments(payload.get("entry"), origin)
+        if kind in ("control.subtitles", "control.subtitle", "control.subtitle_file"):
+            if origin != "entry:desktop":
+                raise BridgeError("BAD_REQUEST", "请在桌面播放器中设置字幕")
+            return await subtitles.control(self, kind, payload)
         if kind == "plugin.toggle":
             pid = str(payload.get("plugin_id") or "")
             await (self.enable_plugin if payload.get("enabled") else self.disable_plugin)(pid, remember=True)
@@ -1057,7 +1073,17 @@ class Bridge:
             elif what == "quality":
                 return await self._quality.request(payload)
             elif what == "sub_visibility":
-                await self.mpv.command("set_property", "sub-visibility", bool(payload.get("visible")))
+                if type(payload.get("visible")) is not bool:
+                    raise BridgeError("BAD_REQUEST", "字幕显示状态无效")
+                if payload.get("overlay") and (payload.get("entry") != self.entry or
+                                               "danmaku/danmaku" not in self._overlays):
+                    raise BridgeError("STALE_MEDIA", "弹幕轨道已变化，请重新选择")
+                prop = self.overlay_visibility()
+                if prop == "secondary-sub-visibility":
+                    prop = "file-local-options/" + prop
+                await self.mpv.command("set_property", prop, payload["visible"])
+                if prop.startswith("file-local-options/"):
+                    self._danmaku_visible = payload["visible"]
             else:
                 raise BridgeError("BAD_REQUEST", "不认识的请求：control.%s" % what)
         except MpvError as e:

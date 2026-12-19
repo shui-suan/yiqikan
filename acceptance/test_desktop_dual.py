@@ -4,6 +4,7 @@ import copy
 import ctypes
 from ctypes import wintypes
 import json
+import os
 import shutil
 import tempfile
 import urllib.request
@@ -150,6 +151,42 @@ async def drag_to_player(panel, player, clip):
     return other
 
 
+async def local_subtitle(host, player, guest, viewer):
+    before = await fit(player)
+    initial = await player.js("last.pos")
+    sub = Path(host.config).parent / "绝不能共享的字幕.srt"
+    sub.write_text("1\n00:00:00,000 --> 00:00:29,000\nSubtitle for host only\n", encoding="utf-8-sig")
+    for app in [host, player, guest, viewer]:
+        await app.js("""window.leaked=false;chrome.webview.addEventListener('message',({data:m})=>{
+          if(JSON.stringify(m).includes('绝不能共享的字幕')) leaked=true;
+        })""")
+    await drag(host, {"items": [], "files": [str(sub)]}, "room")
+    await host.until("document.body.innerText.includes('已加载本地字幕')", 5)
+    await click(player, "#yqk-btn-sub")
+    await click(player, "#yqk-tools [data-action=subtitles]")
+    await player.until("q('#subtitle-list [data-track]')?.getAttribute('aria-pressed')==='true'")
+    await click(player, '#subtitle-list [data-shift="0.1"]')
+    await player.until("q('#subtitle-list')?.dataset.delay==='0.1'")
+    await click(player, "#subtitle-list [data-action=subtitle-toggle]")
+    await player.until("q('#subtitle-list [data-action=subtitle-toggle]')?.textContent==='已隐藏'")
+    await click(player, "#subtitle-list [data-action=subtitle-toggle]")
+    await player.until("q('#subtitle-list [data-action=subtitle-toggle]')?.textContent==='已显示'")
+    if os.environ.get("YQK_SHOTS"):
+        await asyncio.sleep(.3)
+        player.shot().save(Path(os.environ["YQK_SHOTS"]) / "sub-controls.png")
+    await click(player, "#yqk-tools [data-action=close]")
+    await click(viewer, "#yqk-btn-sub")
+    await click(viewer, "#yqk-tools [data-action=subtitles]")
+    await viewer.until("!!q('#subtitle-list [data-action=subtitle-open]')")
+    assert not await viewer.js("!!q('#subtitle-list [data-track]')")
+    await click(viewer, "#yqk-tools [data-action=close]")
+    for page in [host, player, guest, viewer]:
+        assert await page.js("!leaked && room.connected && !room.private && !last.paused")
+    assert await player.js("last.pos>%.3f" % initial)
+    assert await fit(player) == before
+    print("通过  拖入房间落点的字幕仅本机加载，调节延迟及显隐不改变同看或画面尺寸")
+
+
 async def together(host, player, guest, settings):
     rig.HOST = guest.host_dir
     guest.settings["windows"] = "dual"
@@ -190,6 +227,7 @@ async def together(host, player, guest, settings):
         await fit(viewer)
         assert await guest.js("q('#yqk-chat-input').value==='草稿保留'")
         print("通过  两套双窗客户端同房，朋友开片时只显示面板，主动加入才展开，聊天草稿保留")
+        await local_subtitle(host, player, guest, viewer)
         await toggle_panel(guest, viewer, False)
         await toggle_panel(guest, viewer, True)
         await docked(guest, viewer, "right")

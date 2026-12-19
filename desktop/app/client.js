@@ -56,7 +56,7 @@
       const entry = { resolve, reject, type };
       pending.set(id, entry);
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
-      if (type !== "window.open_files") {
+      if (type !== "window.open_files" && type !== "window.open_subtitle") {
         entry.timer = setTimeout(() => settle(id, null,
           failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")), type === "window.snapshot" ? 80 : 50000);
       }
@@ -383,7 +383,8 @@
   async function dropFiles(files, mode, to) {
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
-      const result = await send("window.drop", { mode, to }, files);
+      const result = await send("window.drop", { mode, to, entry: ui.getState().playback.entry }, files);
+      if (result.subtitle) return toast("已加载本地字幕，仅自己可见");
       if (mode === "room") return toast("已加入房间片单");
       if (mode === "queue") {
         toast("已加入我的片单");
@@ -495,6 +496,7 @@
     const {mode, index: to} = dropTarget(e);
     endDrop();
     if (mode === "none") return;
+    if (files.some(f => /\.(srt|ssa|ass|vtt|lrc)$/i.test(f.name))) return dropFiles(files, "subtitle");
     if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
     const { url, cover } = readDropLink(e.dataTransfer);
     if (url) {

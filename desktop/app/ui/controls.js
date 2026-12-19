@@ -14,6 +14,7 @@
     let menu = "", idleTimer, meterTimer, volHoverTimer, dragging = false, activeMode = "", soundIcon;
     let holding = null, arrow = null, hintAt = 0, rateScope = "personal";
     let focusButton, qualityRequest = 0, hadPlayback = false;
+    let subtitleEntry;
     const canControlRoom = () => !st.room.active || st.room.canControl !== false;
     const roomRateOf = () => {
       const r = st.room.clock && typeof st.room.clock.rate === "number" && st.room.clock.rate > 0 ? st.room.clock.rate : 1;
@@ -26,7 +27,7 @@
     const rate = $("#yqk-btn-rate");
     const sub = $("#yqk-btn-sub");
     rate.title = "选择播放速度";
-    sub.title = "弹幕设置";
+    sub.title = "弹幕与字幕 · J 选择字幕 · V 切换显示";
     sub.setAttribute("aria-label", sub.title);
     rate.insertAdjacentHTML("beforebegin",
       button("volume", "sound", "点击静音（M）· 悬停调节音量 · 画面右半边滚轮") +
@@ -114,6 +115,14 @@
         layout();
       }
       if (pb.loaded && !hadPlayback) wake();
+      if (menu === "subtitles" && subtitleEntry !== pb.entry) close();
+      if (menu === "danmaku") {
+        const visible = panel.querySelector("[data-action=overlay]");
+        if (visible) {
+          visible.hidden = !pb.danmaku_track;
+          visible.textContent = pb.sub_visible ? "隐藏弹幕" : "显示弹幕";
+        }
+      }
       hadPlayback = pb.loaded;
       if (!pb.loaded || !st.connected || st.drawer || st.room.untrusted) {
         if (shell.classList.contains("idle")) wake();
@@ -294,11 +303,104 @@
         place();
       } catch (err) { if (seq === qualityRequest) { close(); fail(err); } }
     }
+    function trackLabel(t) {
+      const lang = (t.language || "").toLowerCase();
+      const language = { zh: "中文", chi: "中文", zho: "中文", ja: "日语", jpn: "日语",
+        eng: "英语", en: "英语", ko: "韩语", kor: "韩语" }[lang] || t.language;
+      const label = [language, (t.codec || "").toUpperCase(), t.external ? "外接" : ""].filter(Boolean);
+      return t.id + " · " + (label.join(" · ") || "字幕轨");
+    }
+    async function readSubtitles(data, focusSelector) {
+      const host = panel.querySelector("#subtitle-list");
+      if (!host) return;
+      const current = () => menu === "subtitles" && host.isConnected && subtitleEntry === st.playback.entry;
+      try {
+        const info = data || await client.request("control.subtitles");
+        if (!current()) return;
+        if (info.entry !== subtitleEntry) { close(); return; }
+        const selected = info.tracks.find(t => t.selected);
+        host.innerHTML = '<button type="button" class="yqk-btn quiet" data-action="subtitle-open">加载本地字幕…</button>' +
+          (info.tracks.length ? '<div class="tool-sub-tracks" aria-label="字幕轨道"></div>' :
+            '<small>也可直接拖入 SRT、ASS、SSA、VTT 或 LRC 字幕，仅自己可见。</small>') +
+          (selected ? '<div class="tool-row"><span>显示字幕</span>' +
+            option('data-action="subtitle-toggle"', info.visible ? "已显示" : "已隐藏", info.visible) + '</div>' +
+            '<div class="tool-row"><span>字幕时间</span><output></output></div>' +
+            '<div class="tool-sub-shift"><button class="yqk-btn sm" data-shift="-0.1">提前 0.1</button>' +
+            '<button class="yqk-btn sm quiet" data-shift="0">重置</button>' +
+            '<button class="yqk-btn sm" data-shift="0.1">延后 0.1</button></div>' : "");
+        for (const track of info.tracks) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "yqk-btn sm";
+          button.dataset.track = String(track.id);
+          button.textContent = trackLabel(track) + (track.secondary ? " · 第二字幕" : "");
+          button.setAttribute("aria-pressed", String(track.selected));
+          button.disabled = track.secondary;
+          host.querySelector(".tool-sub-tracks").append(button);
+        }
+        if (selected) {
+          host.dataset.delay = String(info.delay);
+          host.querySelector("output").textContent = (info.delay > 0 ? "+" : "") + Number(info.delay.toFixed(3)) + " 秒";
+          for (const b of host.querySelectorAll("[data-shift]")) {
+            b.disabled = b.dataset.shift === "0" ? !info.delay : Math.abs(info.delay + Number(b.dataset.shift)) > 30;
+          }
+        }
+        place();
+        if (focusSelector) host.querySelector(focusSelector)?.focus({preventScroll: true});
+      } catch (err) {
+        if (current()) { host.textContent = err.message || "无法读取字幕"; place(); }
+      }
+    }
+    async function editSubtitles(target) {
+      const host = target.closest("#subtitle-list");
+      if (!host || host.hasAttribute("aria-busy")) return;
+      const entry = subtitleEntry;
+      let args, focus;
+      if (target.dataset.track) {
+        args = {id: Number(target.dataset.track)};
+        focus = '[data-track="' + args.id + '"]';
+      } else if (target.dataset.action === "subtitle-toggle") {
+        args = {visible: target.getAttribute("aria-pressed") !== "true"};
+        focus = "[data-action=subtitle-toggle]";
+      } else if ("shift" in target.dataset) {
+        const step = Number(target.dataset.shift);
+        args = {delay: step ? Number((Number(host.dataset.delay) + step).toFixed(3)) : 0};
+        focus = '[data-shift="' + step + '"]';
+      }
+      host.setAttribute("aria-busy", "true");
+      try {
+        let info;
+        if (args) info = await client.request("control.subtitle", {entry, ...args});
+        else if (target.dataset.action === "subtitle-open") {
+          const result = await client.request("window.open_subtitle", {entry});
+          if (result.cancelled) return;
+          if (!result.subtitle) throw new Error("字幕未加载");
+          focus = "[data-action=subtitle-open]";
+        } else return;
+        if (host.isConnected) await readSubtitles(info, focus);
+      } finally { host.removeAttribute("aria-busy"); }
+    }
+    async function toggleVisibility() {
+      const pb = st.playback;
+      if (pb.danmaku_track) {
+        const visible = !pb.sub_visible;
+        await client.request("control.sub_visibility", {visible, entry: pb.entry, overlay: true});
+        notice(visible ? "弹幕已显示" : "弹幕已隐藏");
+        return;
+      }
+      const info = await client.request("control.subtitles");
+      if (pb.entry !== st.playback.entry || info.entry !== pb.entry) return;
+      if (!info.tracks.some(t => t.selected)) { show("subtitles", true); return; }
+      const data = await client.request("control.subtitle", {entry: info.entry, visible: !info.visible});
+      if (menu === "subtitles") await readSubtitles(data);
+      notice(data.visible ? "字幕已显示" : "字幕已隐藏");
+    }
     function danmaku() {
       const enabled = plugin()?.enabled;
       const d = { ...defaults, ...plugin()?.ui?.settings };
       return '<div class="tool-row"><span>自动加载 B 站弹幕</span>' +
         option('data-action="plugin"', enabled ? "已开启" : "开启", !!enabled) + '</div>' +
+        '<button type="button" class="yqk-btn quiet sm" data-action="overlay" hidden></button>' +
         (enabled && plugin()?.ui?.preset ?
           '<div class="tool-row"><span>弹幕预设已接管样式</span><button type="button" class="yqk-btn plain sm" data-action="market">管理预设</button></div>' :
           enabled ?
@@ -316,7 +418,8 @@
       close();
       if (same && !fresh) return;
       menu = kind;
-      focusButton = kind === "danmaku" ? sub : $("#yqk-btn-" + kind);
+      const textTracks = kind === "danmaku" || kind === "subtitles";
+      focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
       focusButton.setAttribute("aria-expanded", "true");
       const titles = { volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置" };
       let body;
@@ -339,15 +442,23 @@
           '<div class="tool-row"><small>' + (sound ? "点击图标静音 · 右半边滚轮" : "在画面左半边滚动滚轮") +
           '</small><button class="yqk-btn sm plain" data-action="reset"></button></div>';
       } else if (kind === "quality") body = '<div id="quality-rows">正在读取片源…</div>';
+      else if (kind === "subtitles") {
+        subtitleEntry = st.playback.entry;
+        body = '<div id="subtitle-list">正在读取字幕…</div>';
+      }
       else body = danmaku();
-      panel.innerHTML = '<div class="tool-row"><strong>' + titles[kind] +
-        '</strong><button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">×</button></div>' + body;
-      panel.setAttribute("aria-label", titles[kind]);
+      const title = textTracks ? '<div class="tool-seg tool-caption-tabs">' +
+        option('data-action="danmaku"', "弹幕", kind === "danmaku") +
+        option('data-action="subtitles"', "字幕", kind === "subtitles") + '</div>' : '<strong>' + titles[kind] + '</strong>';
+      panel.innerHTML = '<div class="tool-row">' + title +
+        '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">×</button></div>' + body;
+      panel.setAttribute("aria-label", textTracks ? "字幕与弹幕" : titles[kind]);
       panel.hidden = false;
       for (const input of panel.querySelectorAll("input")) paint(input);
       update();
       place();
       if (kind === "quality") qualities();
+      if (kind === "subtitles") readSubtitles();
       wake();
     }
 
@@ -526,7 +637,7 @@
       const k = e.key.toLowerCase();
       if (k === "l") {
         if (!e.repeat) setLocked(!st.locked);
-      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "w", "p", "m"].includes(k)) {
+      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "w", "p", "m", "j", "v"].includes(k)) {
         if (!e.repeat) lockedHint();
       } else if (k === "arrowleft" || k === "arrowright") {
         // Short press: 5 seconds. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
@@ -541,6 +652,10 @@
         if (!e.repeat) mode("wide", !st.wide);
       } else if (k === "m" && st.playback.loaded) {
         if (!e.repeat) mute();
+      } else if (k === "j" && st.playback.loaded) {
+        if (!e.repeat) show("subtitles");
+      } else if (k === "v" && st.playback.loaded) {
+        if (!e.repeat) toggleVisibility().catch(fail);
       } else if (k === "arrowup" || k === "arrowdown") {
         step(e.shiftKey ? "brightness" : "volume", k === "arrowup" ? 1 : -1);
       } else return false;
@@ -599,7 +714,12 @@
         return;
       }
       try {
+        if (target.closest("#subtitle-list")) { await editSubtitles(target); return; }
         switch (target.dataset.action) {
+          case "danmaku": case "subtitles":
+            if (menu !== target.dataset.action) show(target.dataset.action);
+            break;
+          case "overlay": await toggleVisibility(); break;
           case "catchup":
             close();
             if (st.room.catchup) {

@@ -105,6 +105,15 @@ def make_desktop(tmp, scripts, deps, dual=False):
          '    cfg.set("media_dirs", media + ";" + cfg.str("media_dirs"))')
     for source in dest.rglob("*.py"):
         ast.parse(source.read_text(encoding="utf-8"), str(source), feature_version=(3, 8))
+    # Exercise the allow-listed package with its own interpreter. Syntax checks
+    # on individual files do not catch a missing module or binary dependency.
+    subprocess.run([str((app / "python/python.exe").resolve()), "-I", "-B", "-c",
+                    "import sys, pkgutil, importlib\n"
+                    "sys.path.insert(0, sys.argv[1])\n"
+                    "import yiqikan_companion, yqk\n"
+                    "for mod in pkgutil.walk_packages(yqk.__path__, 'yqk.'):\n"
+                    "    importlib.import_module(mod.name)\n",
+                    str(dest.resolve())], check=True, timeout=20)
     (conf / "script-opts").mkdir()
     # Expose the individual DASH video tracks to the existing quality selector.
     # Bound per-transfer buffering and retry interrupted, seekable HTTP ranges.

@@ -50,7 +50,7 @@ class DanmakuPlugin(BridgePlugin):
         except (OSError, ValueError, BridgeError):
             pass
         self.token = 0
-        self.url = None
+        self.url = self.source = self.gate = None
         self.count = None
         asyncio.get_running_loop().run_in_executor(None, danmaku.clean_cache, self.cache)
         state = ctx.bridge
@@ -58,12 +58,15 @@ class DanmakuPlugin(BridgePlugin):
             self._start(state.m.get("path"))
 
     async def on_disable(self):
-        self.token += 1
+        self._start(None)
         await self.ctx.clear_overlay("danmaku")
 
     async def on_event(self, event, data):
         if event == "media.loaded":
             self._start(data["path"])
+        elif event == "mpv.event" and data.get("event") == "end-file":
+            if data.get("playlist_entry_id", self.ctx.bridge.entry) == self.ctx.bridge.entry:
+                self._start(None)
         elif event == "market.style":
             await self.ctx.clear_overlay("danmaku")
             self._start(self.ctx.bridge.m.get("path"))
@@ -102,18 +105,29 @@ class DanmakuPlugin(BridgePlugin):
     def _start(self, path):
         self.token += 1
         self.count = None
-        if path and is_url(path) and danmaku.is_bilibili(path):
-            asyncio.ensure_future(self._fetch(path, self.token))
+        if not path or not is_url(path) or not danmaku.is_bilibili(path):
+            self.url = self.source = self.gate = None
+            return
+        if self.url != path:
+            self.url = path
+            self.source = danmaku.SessionSource()
+            self.gate = asyncio.Lock()
+        asyncio.ensure_future(self._fetch(path, self.token, self.gate))
 
-    async def _fetch(self, url, token):
-        cfg = self.cfg
-        opts = dict(self._preset() or self.options)
-        try:
-            res = await asyncio.get_running_loop().run_in_executor(
-                None, functools.partial(danmaku.build, url, self.cache, cfg.str("proxy"), **opts))
-        except Exception as e:
-            log.info("danmaku unavailable (%s)", type(e).__name__)
-            res = e
+    async def _fetch(self, url, token, gate):
+        # Coalesce changes while an earlier render is in flight. A different
+        # episode gets its own gate and never waits for the old server request.
+        async with gate:
+            if token != self.token:
+                return
+            opts = dict(self._preset() or self.options)
+            try:
+                render = functools.partial(danmaku.build, url, self.cache, self.cfg.str("proxy"),
+                                           source=self.source, **opts)
+                res = await asyncio.get_running_loop().run_in_executor(None, render)
+            except Exception as e:
+                log.info("danmaku unavailable (%s)", type(e).__name__)
+                res = e
         self.ctx.post(self._done, token, res)
 
     async def _done(self, token, res):
@@ -123,7 +137,11 @@ class DanmakuPlugin(BridgePlugin):
             self.ctx.bridge.sys("弹幕加载失败，请稍后重试", "error")
             return
         path, _title, kept, _dropped = res
-        await self.ctx.set_overlay_track("danmaku", path, "B站弹幕")
+        try:
+            await self.ctx.set_overlay_track("danmaku", path, "B站弹幕")
+        except BridgeError as exc:
+            self.ctx.bridge.sys(exc.message, "error")
+            return
         self.count = kept
         if self.cfg.bool("show_notifications"):
             self.ctx.bridge.sys("已加载弹幕%s" % ("（%d 条）" % kept if kept else ""))

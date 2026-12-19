@@ -39,4 +39,5 @@ yqk/queue_store.py
 yqk/room_transport.py
 yqk/runtime.py
 yqk/server.py
+yqk/subtitles.py
 yqk/winapi.py

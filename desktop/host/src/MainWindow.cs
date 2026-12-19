@@ -519,7 +519,11 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
-                if (type == "window.drop" && Json.Str(payload, "mode") == "room")
+                if (type == "control.subtitle_file")
+                    throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
+                if (type == "window.drop" && (HasSubtitle(dropped) || Json.Str(payload, "mode") == "subtitle"))
+                    data = await OpenSubtitle(dropped, Json.Get(payload, "entry"));
+                else if (type == "window.drop" && Json.Str(payload, "mode") == "room")
                 {
                     if (dropped.Count == 0 || dropped.Count > 20)
                         throw new AppError("INVALID_MEDIA", "请一次拖入 1 到 20 个视频文件");
@@ -644,6 +648,15 @@ namespace Yiqikan
                     object on = Json.Get(p, "on");
                     SetFullscreen(on is bool ? (bool)on : !fullscreen);
                     return State();
+                case "window.open_subtitle":
+                    using (var d = new OpenFileDialog())
+                    {
+                        d.Title = "为当前影片加载本地字幕";
+                        d.Filter = "字幕|*.srt;*.ass;*.ssa;*.vtt;*.lrc";
+                        d.RestoreDirectory = true;
+                        if (d.ShowDialog(DialogOwner(fromPanel)) != DialogResult.OK) return Json.Obj("cancelled", true);
+                        return await OpenSubtitle(d.FileNames, Json.Get(p, "entry"));
+                    }
                 case "window.open_files":
                     using (var d = new OpenFileDialog())
                     {
@@ -657,6 +670,32 @@ namespace Yiqikan
             }
         }
 
+        static bool HasSubtitle(IList<string> files)
+        {
+            foreach (var file in files)
+            {
+                switch (Path.GetExtension(file).ToLowerInvariant())
+                {
+                    case ".srt": case ".ass": case ".ssa": case ".vtt": case ".lrc": return true;
+                }
+            }
+            return false;
+        }
+
+        async Task<object> OpenSubtitle(IList<string> files, object entry)
+        {
+            if (files.Count != 1 || !HasSubtitle(files))
+                throw new AppError("INVALID_SUBTITLE", "请先打开影片，再单独拖入一份字幕文件");
+            if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+            if (entry == null)
+            {
+                var state = Json.Dict(await bridge.Request("control.subtitles", Json.Obj()));
+                entry = Json.Get(state, "entry");
+            }
+            await bridge.Request("control.subtitle_file", Json.Obj("entry", entry, "path", files[0]));
+            return Json.Obj("subtitle", true);
+        }
+
         /// <summary>拖放落点：片单里的零基插入位置，没有就是 -1（加到末尾）。</summary>
         static int DropIndex(Dictionary<string, object> p)
         {
@@ -668,6 +707,7 @@ namespace Yiqikan
         async Task<object> Open(IList<string> files, bool play, int to = -1)
         {
             if (files.Count == 0) throw new AppError("INVALID_MEDIA", "没有收到文件");
+            if (HasSubtitle(files)) return await OpenSubtitle(files, null);
             if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
             int first = play ? 1 : 0;
             for (int start = first; start < files.Count; start += 20)

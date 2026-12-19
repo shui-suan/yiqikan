@@ -1186,6 +1186,8 @@
         rate: typeof pb.rate === "number" && pb.rate > 0 ? pb.rate : prev.rate,
         buffering: pb.buffering !== undefined ? Boolean(pb.buffering) : prev.buffering,
         sub_visible: pb.sub_visible !== undefined ? Boolean(pb.sub_visible) : prev.sub_visible,
+        entry: pb.entry !== undefined ? pb.entry : prev.entry,
+        danmaku_track: pb.danmaku_track !== undefined ? Boolean(pb.danmaku_track) : prev.danmaku_track,
         item_id: pb.item_id !== undefined ? pb.item_id : prev.item_id,
       };
       if (st.playback.loaded) {
@@ -1671,6 +1673,11 @@
       try {
         const res = await client.request("window.open_files", { mode: mode });
         if (!res || res.cancelled) return;
+        if (res.subtitle) {
+          if (st.drawer && st.drawer.type === "open") closeDrawer();
+          showToast("success", "已加载本地字幕，仅自己可见");
+          return;
+        }
         if (mode === "play") {
           if (!res.opened || res.opened.status !== "loaded") {
             showToast("error", "播放器没有确认加载这部影片");

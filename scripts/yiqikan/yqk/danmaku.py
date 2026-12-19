@@ -23,6 +23,9 @@ log = logging.getLogger("yiqikan.danmaku")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 _BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+MAX_RESPONSE = 4 * 1024 * 1024
+MAX_XML = 8 * 1024 * 1024
+MAX_ITEMS = 30000
 
 
 class DanmakuError(Exception):
@@ -39,7 +42,10 @@ def _get(url, proxy="", timeout=12):
     opener = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": "https://www.bilibili.com/"})
     with opener.open(req, timeout=timeout) as resp:
-        return resp.read()
+        raw = resp.read(MAX_RESPONSE + 1)
+        if len(raw) > MAX_RESPONSE:
+            raise DanmakuError("弹幕数据过大")
+        return raw
 
 
 def _json(url, proxy):
@@ -87,29 +93,56 @@ def resolve(url, proxy=""):
 
 
 def fetch_xml(cid, proxy=""):
-    raw = _get("https://comment.bilibili.com/%d.xml" % int(cid), proxy)
+    return _decode(_wire(cid, proxy))
+
+
+def _wire(cid, proxy):
+    return _get("https://comment.bilibili.com/%d.xml" % int(cid), proxy)
+
+
+def _decode(raw):
+    if len(raw) > MAX_RESPONSE:
+        raise DanmakuError("弹幕数据过大")
+    if raw.startswith(b"\xef\xbb\xbf") or raw.lstrip().startswith(b"<"):
+        return raw.decode("utf-8-sig", "replace")
     for wbits in (-zlib.MAX_WBITS, 16 + zlib.MAX_WBITS, zlib.MAX_WBITS):
         try:
-            raw = zlib.decompress(raw, wbits)
-            break
+            decoder = zlib.decompressobj(wbits)
+            xml = decoder.decompress(raw, MAX_XML + 1)
         except zlib.error:
             continue
-    return raw.decode("utf-8", "replace")
+        if len(xml) > MAX_XML:
+            raise DanmakuError("弹幕解压后过大")
+        if decoder.eof:
+            return xml.decode("utf-8-sig", "replace")
+    raise DanmakuError("弹幕数据不完整")
 
 
 def parse(xml_text):
     """[(time, mode, size, color, text)] sorted by time."""
-    root = ET.fromstring(_BAD_XML.sub("", xml_text))
+    xml_text = _BAD_XML.sub("", xml_text)
+    if (len(xml_text) > MAX_XML or xml_text.count("<") > 100000
+            or "<!DOCTYPE" in xml_text or "<!ENTITY" in xml_text):
+        raise DanmakuError("弹幕文档无效")
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise DanmakuError("弹幕文档不完整") from exc
     out = []
     for d in root.iter("d"):
-        attrs = (d.get("p") or "").split(",")
+        attrs = (d.get("p") or "")[:128].split(",", 4)
         text = (d.text or "").strip()
-        if len(attrs) < 4 or not text:
+        if len(attrs) < 4 or not text or len(text) > 512:
             continue
         try:
-            out.append((float(attrs[0]), int(attrs[1]), int(attrs[2]), int(attrs[3]), text))
+            t, mode, size, color = float(attrs[0]), int(attrs[1]), int(attrs[2]), int(attrs[3])
         except ValueError:
             continue
+        if not (0 <= t < 100 * 3600 and 1 <= mode <= 9 and 0 <= size <= 256 and 0 <= color <= 0xffffff):
+            continue
+        out.append((t, mode, size, color, text))
+        if len(out) >= MAX_ITEMS:
+            break
     out.sort(key=lambda x: x[0])
     return out
 
@@ -139,9 +172,8 @@ def to_ass(items, width=1920, height=1080, font="Microsoft YaHei", size=46, dura
     alpha = "%02X" % int(round(255 * (1 - max(0.1, min(1.0, opacity)))))
     lane_h = size * 1.2
     n_lanes = max(1, int(height * area // lane_h))
-    scroll = [None] * n_lanes      # (start, width, speed)
-    top = [0.0] * n_lanes          # busy-until for top-fixed lanes
-    bottom = [0.0] * n_lanes
+    scroll = [None] * n_lanes      # (start, width, speed, reverse)
+    fixed = [0.0] * n_lanes        # top and bottom use the same permitted area
     lines = []
     kept = dropped = 0
     for t, mode, fsize, color, text in items:
@@ -153,10 +185,14 @@ def to_ass(items, width=1920, height=1080, font="Microsoft YaHei", size=46, dura
             speed = (width + w) / duration
             lane = None
             for i, prev in enumerate(scroll):
+                if fixed[i] > t:
+                    continue
                 if prev is None:
                     lane = i
                     break
-                ps, pw, pv = prev
+                ps, pw, pv, reverse = prev
+                if reverse != (mode == 6) and t < ps + duration:
+                    continue
                 tail_in = t >= ps + (pw + gap) / pv            # previous one fully on screen
                 no_catch = t >= ps + duration - width / speed   # we never catch its tail
                 if tail_in and no_catch:
@@ -165,22 +201,23 @@ def to_ass(items, width=1920, height=1080, font="Microsoft YaHei", size=46, dura
             if lane is None:
                 dropped += 1
                 continue
-            scroll[lane] = (t, w, speed)
+            scroll[lane] = (t, w, speed, mode == 6)
             y = int(lane * lane_h)
             x1, x2 = (width, -int(w)) if mode != 6 else (-int(w), width)
             lines.append("Dialogue: 0,%s,%s,D,,0,0,0,,{\\an7\\move(%d,%d,%d,%d)%s\\fs%d}%s"
                          % (_ass_time(t), _ass_time(t + duration), x1, y, x2, y, col, fs, esc))
         elif mode in (4, 5):
-            busy = bottom if mode == 4 else top
-            lane = next((i for i, until in enumerate(busy) if t >= until), None)
+            order = range(n_lanes) if mode == 5 else reversed(range(n_lanes))
+            lane = next((i for i in order if t >= fixed[i] and
+                         (scroll[i] is None or t >= scroll[i][0] + duration)), None)
             if lane is None:
                 dropped += 1
                 continue
-            busy[lane] = t + fixed_duration
+            fixed[lane] = t + fixed_duration
             if mode == 5:
                 pos = "\\an8\\pos(%d,%d)" % (width // 2, int(lane * lane_h))
             else:
-                pos = "\\an2\\pos(%d,%d)" % (width // 2, int(height - lane * lane_h - 10))
+                pos = "\\an2\\pos(%d,%d)" % (width // 2, min(height, int((lane + 1) * lane_h)))
             lines.append("Dialogue: 0,%s,%s,D,,0,0,0,,{%s%s\\fs%d}%s"
                          % (_ass_time(t), _ass_time(t + fixed_duration), pos, col, fs, esc))
         else:
@@ -198,20 +235,55 @@ def to_ass(items, width=1920, height=1080, font="Microsoft YaHei", size=46, dura
     return header + "\n".join(lines) + "\n", kept, dropped
 
 
-def build(url, cache_dir, proxy="", **ass_opts):
+class SessionSource:
+    """One active video. Used serially in the plugin's worker, never persisted."""
+    def __init__(self):
+        self.key = self.info = self.parsed = self.compressed = None
+        self.expires = 0
+
+    def lookup(self, url, proxy):
+        key = hashlib.sha256(url.encode("utf-8")).digest()
+        if self.key != key or time.monotonic() >= self.expires:
+            self.info = resolve(url, proxy)
+            self.key = key
+            self.expires = time.monotonic() + 3600
+            self.parsed = self.compressed = None
+        return self.info
+
+    def items(self, cid, proxy):
+        if self.parsed is not None:
+            return self.parsed
+        raw = self.compressed or _wire(cid, proxy)
+        items = parse(_decode(raw))
+        if len(items) <= 5000 and sum(len(x[4]) for x in items) <= 250000:
+            self.parsed = items
+        else:
+            self.compressed = raw
+        return items
+
+
+def build(url, cache_dir, proxy="", source=None, **ass_opts):
     """Download + convert; returns (path, title, kept, dropped). Cached for an hour."""
-    cid, title = resolve(url, proxy)
+    cid, title = source.lookup(url, proxy) if source else resolve(url, proxy)
     os.makedirs(cache_dir, exist_ok=True)
-    key = hashlib.sha256(json.dumps(ass_opts, sort_keys=True).encode()).hexdigest()[:16] if ass_opts else ""
+    key = hashlib.sha256(b"v2:" + json.dumps(ass_opts, sort_keys=True).encode()).hexdigest()[:16] if ass_opts else ""
     path = os.path.join(cache_dir, "%d%s.ass" % (int(cid), "-" + key if key else ""))
     if os.path.isfile(path) and time.time() - os.path.getmtime(path) < 3600:
         return path, title, None, None
-    items = parse(fetch_xml(cid, proxy))
+    items = source.items(cid, proxy) if source else parse(fetch_xml(cid, proxy))
     text, kept, dropped = to_ass(items, **ass_opts)
-    with tempfile.NamedTemporaryFile(mode="w", dir=cache_dir, suffix=".tmp", delete=False,
-                                     encoding="utf-8-sig") as f:
-        f.write(text)
-    os.replace(f.name, path)
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=cache_dir, suffix=".tmp", delete=False,
+                                      encoding="utf-8-sig")
+    try:
+        with tmp:
+            tmp.write(text)
+        os.replace(tmp.name, path)
+    except OSError:
+        try:
+            os.unlink(tmp.name)
+        except OSError:
+            pass
+        raise
     return path, title, kept, dropped
 
 
