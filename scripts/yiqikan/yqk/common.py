@@ -27,7 +27,9 @@ MAX_TITLE = 200
 
 # Control characters and bidi overrides are removed from any text that is
 # shown to other people (names, chat, titles).
-_CTRL = re.compile("[\x00-\x1f\x7f​-‏‪-‮⁦-⁩]")
+# A JSON string may contain an unpaired surrogate. Keep text sent to mpv
+# and WebView encodable as UTF-8, without stripping valid emoji.
+_CTRL = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 _URL_RE = re.compile(r"^https?://[^\s/?#]+", re.IGNORECASE)
 # From a drive letter or a network share to the end: file names may contain
 # spaces, brackets and commas, so there is no telling where the path stops.

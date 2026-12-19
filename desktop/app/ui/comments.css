@@ -46,3 +46,14 @@
 #yqk-comments li + li { border-top: 1px solid var(--yqk-line); }
 #yqk-comments li b { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-xs); font-weight: 500; }
 #yqk-comments li p { margin-top: 3px; }
+#yqk-comments details { margin-top: 7px; color: var(--yqk-text-secondary); }
+#yqk-comments summary { width: fit-content; font-size: var(--yqk-fs-xs); cursor: pointer; }
+#yqk-comments summary:hover { color: var(--yqk-accent); }
+#yqk-comments details > div { border-left: 2px solid var(--yqk-line); padding-left: 10px; margin-top: 8px; }
+#yqk-comments [data-more] { color: var(--yqk-accent); }
+#yqk-comments footer { font-size: var(--yqk-fs-xs); }
+#yqk-comments footer button { flex: none; padding-inline: 6px; }
+#yqk-comments [role=status]:not(:empty):has(+ ol li) { padding-block: 6px; font-size: var(--yqk-fs-xs); }
+@media (prefers-reduced-motion: reduce) {
+  #yqk-comments { animation: none; }
+}

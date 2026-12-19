@@ -19,6 +19,15 @@ async def check(app, url, platform):
         await app.until("!document.querySelector('#yqk-comments button').disabled", 15)
         length = await app.js("document.querySelectorAll('#yqk-comments li').length")
         assert length, await app.js("document.querySelector('#yqk-comments [role=status]').innerText")
+        if await app.js("!!document.querySelector('#yqk-comments summary')"):
+            await click(app, "#yqk-comments summary")
+            await app.until("!!document.querySelector('#yqk-comments details[open] div p')?.innerText")
+            print("通过", platform, "展开原站公开回复")
+        if await app.js("!!document.querySelector('#yqk-comments [data-more]')?.offsetWidth"):
+            await click(app, "#yqk-comments [data-more]")
+            await app.until("document.querySelectorAll('#yqk-comments li').length > %d" % length, 15)
+            print("通过", platform, "追加更多评论")
+        assert await app.js("!document.querySelector('#yqk-comments ol img, #yqk-comments ol a')")
         assert before == await fit(app)
         await click(app, "#yqk-comments button[aria-label=关闭评论]")
         assert await app.js("document.querySelector('#yqk-comments').hidden")

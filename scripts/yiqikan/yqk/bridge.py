@@ -94,6 +94,7 @@ class Bridge:
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
         self._market_stamp = None
         self._comment_task = None
+        self._comment_feed = None
         self._library_reads = set()
         self.end_pref = "next"
         self.follow_pref = "ready"
@@ -455,6 +456,7 @@ class Bridge:
             return
         if name == "start-file":
             self._quality.reset()
+            self._comment_feed = None
             self.entry = e.get("playlist_entry_id")
             self.frame_ready = False
             self._played_id = None
@@ -599,6 +601,7 @@ class Bridge:
     async def _on_end_file(self, e):
         if e.get("playlist_entry_id", self.entry) == self.entry:
             self._quality.reset()
+            self._comment_feed = None
             self._overlays.clear()
             self._danmaku_visible = None
         if e.get("reason") == "redirect" and e.get("playlist_insert_id") is not None:
@@ -771,16 +774,24 @@ class Bridge:
         if self.frame_ready and not self.loading and type(self.entry) is int:
             return comments.source(self.m.get("path"))
 
-    def _comments(self, entry, origin):
+    def _comments(self, entry, origin, after=0, refresh=False):
         src = self._comment_source()
         if origin != "entry:desktop" or not src or type(entry) is not int or entry != self.entry:
             raise BridgeError("BAD_REQUEST", "影片已切换，请重新查看评论")
         if self._comment_task and not self._comment_task.done():
             raise BridgeError("BUSY", "上一次请求还在进行，请稍后重试")
+        if type(after) is not int or after < 0 or type(refresh) is not bool or (refresh and after):
+            raise BridgeError("BAD_REQUEST", "评论页码无效")
+        feed = self._comment_feed
+        if (not feed or feed.entry != entry or feed.src != src or refresh
+                or (not after and time.monotonic() >= feed.expires)):
+            feed = comments.Feed(entry, src)
 
         async def read():
             try:
-                result = await asyncio.get_running_loop().run_in_executor(None, comments.fetch, src)
+                result = await asyncio.get_running_loop().run_in_executor(None, feed.read, after)
+            except BridgeError as exc:
+                return exc
             except asyncio.CancelledError:
                 return BridgeError("CANCELLED", "评论请求已取消")
             except Exception:
@@ -789,6 +800,8 @@ class Bridge:
                 self._comment_task = None
             if self.entry != entry or src != self._comment_source():
                 return BridgeError("BAD_REQUEST", "影片已切换，请重新查看评论")
+            if not result.get("unavailable"):
+                self._comment_feed = feed
             return result
 
         # Return a future, as for open(). Keep the serialized player queue free.
@@ -890,7 +903,7 @@ class Bridge:
                 raise BridgeError("BAD_REQUEST", "请在桌面端插件市场中操作")
             return self._market().request(kind[7:], payload)
         if kind == "comments.list":
-            return self._comments(payload.get("entry"), origin)
+            return self._comments(payload.get("entry"), origin, payload.get("after", 0), payload.get("refresh", False))
         if kind in ("control.subtitles", "control.subtitle", "control.subtitle_file"):
             if origin != "entry:desktop":
                 raise BridgeError("BAD_REQUEST", "请在桌面播放器中设置字幕")

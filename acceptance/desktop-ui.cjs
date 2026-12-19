@@ -901,3 +901,52 @@ check("连续打开时前一次延迟返回的错误不会覆盖新片", async (
   assert.equal(await p.locator("[data-act=retry-open]").count(),0);
   assert.equal((await p.locator("body").innerText()).includes("旧请求已取消"),false);
 });
+
+check("评论重开合并请求、回复按原文显示、刷新失败保留、换片丢弃旧回复", async (p, act, preset) => {
+  await preset("solo");
+  await p.addScriptTag({ url: url("ui/comments.js") });
+  await p.addStyleTag({ url: url("ui/comments.css") });
+  await p.evaluate(() => {
+    const client = {
+      request: (name, args) => new Promise(resolve => { window.requests.push({name, args, resolve}); }),
+      onEvent(fn) { window.pushComment = info => fn({type:"playback.updated",payload:{comments:info}}); }
+    };
+    window.requests = [];
+    window.YqkComments.mount(document.querySelector("#app-root"), client, window.YqkPreview.app);
+    window.pushComment({entry:4, platform:"B 站"});
+  });
+  const toggle = p.locator("#yqk-btn-comments");
+  const panel = p.locator("#yqk-comments");
+  const rows = panel.locator("li");
+  const refresh = panel.getByLabel("刷新评论");
+  assert.equal(await p.evaluate(() => requests.length), 0);
+  await toggle.click();
+  await toggle.click();
+  await toggle.click();
+  assert.equal(await p.evaluate(() => requests.length), 1);
+  await p.evaluate(() => requests[0].resolve({items:[{author:"甲", text:"第一条", replies:[
+    {author:"乙",text:"<img src='https://example.invalid/x'>"}]}], next:1}));
+  await panel.locator("summary").click();
+  assert.match(await panel.locator("details p").innerText(), /<img/);
+  assert.equal(await panel.locator("img").count(), 0);
+  await panel.getByText("更多评论").click();
+  assert.equal(await p.evaluate(() => requests[1].args.after), 1);
+  await p.evaluate(() => requests[1].resolve({items:[{author:"丙", text:"第二条"}]}));
+  assert.equal(await rows.count(), 2);
+  await refresh.click();
+  assert.equal(await p.evaluate(() => requests[2].args.refresh), true);
+  await p.evaluate(() => requests[2].resolve({items:[], unavailable:true}));
+  assert.equal(await rows.count(), 2);
+  await panel.getByText(/保留已加载/).waitFor();
+  await refresh.click();
+  await p.evaluate(() => {
+    pushComment({entry:5,platform:"AcFun"});
+    requests[3].resolve({items:[{author:"旧",text:"上一部"}]});
+  });
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await rows.count(), 0);
+  await toggle.click();
+  await p.evaluate(() => requests[4].resolve({items:[{author:"新", text:"这部"}]}));
+  assert.equal(await rows.count(), 1);
+  assert.equal(await rows.locator("p").innerText(), "这部");
+});

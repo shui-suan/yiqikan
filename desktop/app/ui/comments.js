@@ -26,14 +26,15 @@
       '<button type="button" class="yqk-btn icon sm" aria-label="刷新评论" title="刷新评论">' + icon("refresh", 15) + '</button>' +
       '<button type="button" class="yqk-btn icon sm" aria-label="关闭评论" title="关闭评论">' + icon("close", 16) + '</button></header>' +
       '<div role="status"></div><ol tabindex="0" aria-label="评论列表"></ol>' +
-      '<footer><span></span><button type="button" class="yqk-btn quiet sm">复制原站链接</button></footer>';
+      '<footer><span></span><button type="button" class="yqk-btn plain sm" data-more hidden>更多评论</button>' +
+      '<button type="button" class="yqk-btn quiet sm">复制原站链接</button></footer>';
     stage.append(panel);
-    const [refresh, dismiss, copy] = panel.querySelectorAll("button");
+    const [refresh, dismiss, more, copy] = panel.querySelectorAll("button");
     const status = panel.querySelector("[role=status]");
     const list = panel.querySelector("ol");
     const caption = panel.querySelector("footer span");
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
-    let current = null, seq = 0, link = "";
+    let current = null, seq = 0, link = "", after = 0, pending;
     function close() {
       if (panel.hidden) return;
       ++seq;
@@ -41,6 +42,9 @@
       toggle.setAttribute("aria-expanded", "false");
       list.replaceChildren();
       link = "";
+      after = 0;
+      more.hidden = copy.hidden = true;
+      caption.textContent = status.textContent = "";
       layout();
     }
     function setSource(info) {
@@ -50,42 +54,79 @@
       toggle.hidden = !info;
       if (info) toggle.title = "读取" + info.platform + "公开评论";
     }
-    async function read() {
+    function comment(row, item) {
+      const author = document.createElement("b");
+      const body = document.createElement("p");
+      author.textContent = item.author;
+      body.textContent = item.text;
+      row.append(author, body);
+      if (!item.replies?.length) return;
+      const replies = document.createElement("details");
+      const title = document.createElement("summary");
+      title.textContent = item.replies.length + " 条回复";
+      replies.append(title);
+      for (const reply of item.replies) {
+        const nested = document.createElement("div");
+        comment(nested, reply);
+        replies.append(nested);
+      }
+      row.append(replies);
+    }
+    async function read(offset = 0, reload = false) {
       if (!current || ui.getState().locked) return;
       const ticket = ++seq;
+      const entry = current.entry;
       panel.hidden = false;
       toggle.setAttribute("aria-expanded", "true");
       panel.querySelector("strong").textContent = current.platform + " · 公开评论";
-      list.replaceChildren();
-      status.textContent = "正在读取评论…";
-      caption.textContent = "";
-      refresh.disabled = true;
-      copy.hidden = true;
-      link = "";
+      status.textContent = offset ? "正在读取更多…" : reload ? "正在刷新…" : "正在读取评论…";
+      refresh.disabled = more.disabled = true;
+      list.setAttribute("aria-busy", "true");
+      copy.hidden = !link;
+      more.hidden = !after;
       layout();
       try {
-        const res = await client.request("comments.list", { entry: current.entry });
+        // Reopening during a slow response must not launch a second request.
+        if (pending && (pending.entry !== entry || pending.offset !== offset)) {
+          await pending.promise.catch(() => {});
+          if (ticket !== seq) return;
+        }
+        if (!pending) {
+          const promise = client.request("comments.list", {entry, after: offset, refresh: reload});
+          pending = {entry, offset, promise};
+          const done = () => { if (pending?.promise === promise) pending = null; };
+          promise.then(done, done);
+        }
+        const res = await pending.promise;
         if (ticket !== seq) return;
         link = res.url;
         copy.textContent = "复制原站链接";
         copy.hidden = !link;
-        for (const item of res.items) {
-          const row = document.createElement("li");
-          const author = document.createElement("b");
-          const body = document.createElement("p");
-          author.textContent = item.author;
-          body.textContent = item.text;
-          row.append(author, body);
-          list.append(row);
+        if (res.unavailable) {
+          status.textContent = list.children.length ? "读取失败，保留已加载的评论。" : "暂时无法读取，请刷新重试或前往原站。";
+          return;
         }
-        list.scrollTop = 0;
-        status.textContent = res.unavailable ? "暂时无法读取，请刷新重试或前往原站。" :
-          res.items.length ? "" : "暂时没有公开评论。";
-        caption.textContent = res.items.length ? "显示 " + res.items.length + " 条" : "";
+        const rows = res.items.map(item => {
+          const row = document.createElement("li");
+          comment(row, item);
+          return row;
+        });
+        if (!offset) list.replaceChildren();
+        list.append(...rows);
+        after = res.next || 0;
+        more.hidden = !after;
+        status.textContent = list.children.length ? "" : "暂时没有公开评论。";
+        caption.textContent = list.children.length ? "已显示 " + list.children.length + " 条" : "";
+        if (!offset) list.scrollTop = 0;
+        else if (rows.length) list.scrollTop += rows[0].getBoundingClientRect().top - list.getBoundingClientRect().top;
       } catch (err) {
         if (ticket === seq) status.textContent = err.message || "暂时无法读取，请刷新重试。";
       } finally {
-        if (ticket === seq) refresh.disabled = false;
+        if (ticket === seq) {
+          refresh.disabled = more.disabled = false;
+          list.removeAttribute("aria-busy");
+          layout();
+        }
       }
     }
     copy.onclick = async () => {
@@ -98,7 +139,8 @@
       }
     };
     toggle.onclick = () => panel.hidden ? read() : close();
-    refresh.onclick = read;
+    refresh.onclick = () => read(0, true);
+    more.onclick = () => { if (after) read(after); };
     dismiss.onclick = close;
     const abort = new AbortController();
     const listen = (type, handler) => document.addEventListener(type, handler, { capture: true, signal: abort.signal });

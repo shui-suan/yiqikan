@@ -213,7 +213,7 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 | `control.mute` | 桌面 | `{ "muted": true }` | 只接收布尔值。 |
 | `control.brightness` | 桌面 | `{ "value": 0 }` | 画面亮度 −100 至 100，0 为原值。 |
 | `control.qualities` | 桌面 | `{}` | 返回 `entry`、`bilibili` 和按分辨率短边、帧率、码率降序排列的 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
-| `comments.list` | 桌面 | `{ "entry": 1 }` | 仅当前播放的 B 站或 AcFun 视频支持，在 `playback.updated.comments` 提供 `platform` 和 `entry`。用户点开时请求公开评论，返回 `items`（最多 12 条作者及正文）和原站 `url`。请求失败时可用 `unavailable` 判断，换片后旧回复作废。 |
+| `comments.list` | 桌面 | `{ "entry": 1, "after": 0, "refresh": false }` | 仅用户点开当前 B 站或 AcFun 影片的评论时联网。使用 `playback.updated.comments.entry`，返回 `items`（最多 12 条，各有作者、正文和可选的 3 条以内公开回复）和原站 `url`。若有 `next`，以它作为下次的 `after` 读取更多，最多 120 条。首批结果在本片内复用 60 秒，可手动刷新。失败返回 `unavailable`，不清空已读内容。换片后旧回复作废。 |
 | `control.quality` | 桌面 | `{ "entry": 1, "id": 2 }` | 切换当前片源的视频轨。换片后原选择失效。 |
 | `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
 | `control.subtitles` | 仅桌面 | `{}` | 读取本机字幕轨。回传 `{entry,visible,delay,tracks}`，只含数字轨号、语言、编码及选择状态。 |

@@ -50,6 +50,57 @@ class CommentsTests(unittest.TestCase):
         self.assertEqual(len(result["items"]), comments.LIMIT)
         self.assertLess(len(encode(result)), MAX_LINE)
 
+    def test_anonymous_preview_and_nested_replies(self):
+        row = {"oid": 12, "member": {"uname": "甲"}, "content": {"message": "<b>样例</b>"}}
+        reply = dict(row, replies=[dict(row, oid=13), dict(row, state=1), row, row])
+        data = {"code": 0, "data": {"replies": [reply] * 3, "page": {"num": 1, "count": 100}}}
+        with patch.object(comments, "_read", return_value=data):
+            feed = comments.Feed(1, ("B 站", "av12"))
+            result = feed.read(0)
+        self.assertNotIn("next", result)
+        self.assertEqual(result["items"][0]["replies"], [{"author": "甲", "text": "<b>样例</b>"}])
+
+    def test_reply_byte_budget(self):
+        row = {"oid": 12, "member": {"uname": "🙂" * 100}, "content": {"message": "📽" * 900}}
+        replies = [dict(row, replies=[row] * 6)] * 10
+        data = {"code": 0, "data": {"replies": replies, "page": {"num": 1, "count": 50}}}
+        with patch.object(comments, "_read", return_value=data):
+            result = comments.Feed(1, ("B 站", "av12")).read(0)
+            self.assertEqual(result["next"], 10)
+            self.assertLess(len(encode(result)), MAX_LINE - 1024)
+
+    def test_invalid_unicode_in_a_reply_cannot_break_the_bridge(self):
+        row = {"oid": 12, "member": {"uname": "甲\ud83d"}, "content": {"message": "好\ud800看📽"}}
+        data = {"code": 0, "data": {"replies": [dict(row, replies=[row])]}}
+        with patch.object(comments, "_read", return_value=data):
+            result = comments.Feed(1, ("B 站", "av12")).read(0)
+        self.assertIn("好 看📽", encode(result).decode("utf-8"))
+        self.assertEqual(result["items"][0]["replies"][0]["author"], "甲")
+
+    def test_acfun_pages_are_requested_only_on_demand(self):
+        def page(p):
+            rows = {"c%d" % i: {"sourceId": 35457073, "content": "%d-%d" % (p, i),
+                                 "userName": "人"} for i in range(17)}
+            return {"result": 0, "curPage": p, "totalPage": 2,
+                    "commentIds": list(range(17)), "commentsMap": rows}
+        with patch.object(comments, "_read", side_effect=[page(1), TimeoutError(), page(2)]) as read:
+            feed = comments.Feed(2, comments.source(AC))
+            first = feed.read(0)
+            self.assertEqual(len(first["items"]), 12)
+            second = feed.read(first["next"])
+            self.assertEqual(len(second["items"]), 5)
+            self.assertEqual(read.call_count, 1)
+            self.assertTrue(feed.read(second["next"])["unavailable"])
+            third = feed.read(second["next"])
+            self.assertEqual(third["items"][0]["text"], "2-0")
+            self.assertIn("page=2&", read.call_args.args[0])
+            self.assertNotIn("private", str(read.call_args_list))
+            self.assertNotIn("next", feed.read(third["next"]))
+            self.assertEqual(len(feed.items), 34)
+            for invalid in (-1, "3", True, 35):
+                with self.assertRaises(BridgeError):
+                    feed.read(invalid)
+
     def test_empty_and_failure(self):
         with patch.object(comments, "_read", return_value={"result": 0, "commentIds": []}):
             result = comments.fetch(comments.source(AC))
@@ -104,6 +155,29 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             ready.set()
             self.assertIsInstance(await response, BridgeError)
             self.assertIsNone(b._comment_task)
+            self.assertIsNone(b._comment_feed)
+
+    async def test_refresh_failure_preserves_feed_and_expiry(self):
+        b = self.b
+
+        async def request(**kw):
+            res = await b.command("comments.list", dict(entry=6, **kw), "entry:desktop")
+            return await res
+
+        first = {"items": [{"text": "可见"}]}
+        second = {"items": [{"text": "已更新"}]}
+        with patch.object(comments, "fetch", side_effect=[first, {"unavailable": True}, second]) as read:
+            self.assertEqual(await request(), first)
+            self.assertEqual(await request(), first)
+            self.assertEqual(read.call_count, 1)
+            self.assertTrue((await request(refresh=True))["unavailable"])
+            self.assertEqual(await request(), first)
+            b._comment_feed.expires = 0
+            self.assertEqual(await request(), second)
+            self.assertEqual(read.call_count, 3)
+            for args in [dict(after=True), dict(refresh="yes"), dict(refresh=True, after=1)]:
+                with self.assertRaises(BridgeError):
+                    await request(**args)
 
 
 if __name__ == "__main__":
