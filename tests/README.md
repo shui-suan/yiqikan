@@ -5,6 +5,7 @@
 | 命令 | 内容 |
 |---|---|
 | `python tests/test_bridge.py` | 桥：单机播放、待播列表、房间里的隐私、插件出错隔离、本机控制口（假 mpv） |
+| `python tests/test_quality.py` | 切画质的合并、超时回退、切片隔离、取消和 IPC 清理。另用 `python acceptance/test_player.py Player.test_quality_burst` 在真实 mpv 中验证多轨切换，需要 SyncCheck.mkv |
 | `python tests/test_integration.py` | 同步：真服务器 + 真伴随程序 + 假 mpv |
 | `YQK_LATENCY=0.12 python tests/test_integration.py` | 同上，每个方向加 120 ms 延迟和抖动 |
 | `python tests/test_multi.py [场景名…] [--strict]` | 多人场景：每人一条可设延迟、可断线的链路，覆盖同时快进、同时暂停、延迟抖动、缓冲、切清晰度、断线重连、片尾换片、房主锁定、房间倍速。Test14 新规则没实现时记「待实现」，`--strict` 时算失败 |

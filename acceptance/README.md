@@ -1,5 +1,9 @@
 # 极简桥独立验收
 
+## 双窗性能复测
+
+在 Windows 上设置 `YQK_RELEASES` 指向双窗口 ZIP 及校验文件所在目录，运行 `python -B -X utf8 acceptance/measure_desktop.py --runs 5 --seconds 8 --out dist/perf.json`。每轮使用全新临时配置，计时从创建客户端进程到面板操作入口挂载，及本地投放事件到播放页收到首帧就绪。两段静置 1.5 秒后分别采样 8 秒。内存为本次测试进程树的私有提交总量，CPU 为相对一个逻辑核的使用率。调试接口和计时探针仅作用于临时副本。
+
 在仓库根目录用 PowerShell 运行以下命令。三组测试可独立执行。本机使用 Node.js 24 和 Python 3.15，无需安装第三方包。
 
 ~~~powershell

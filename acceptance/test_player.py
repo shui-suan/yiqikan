@@ -112,6 +112,42 @@ class Player(unittest.IsolatedAsyncioTestCase):
             raise BridgeError(err["code"], err["message"])
         return result["data"]
 
+    async def test_quality_burst(self):
+        clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"
+        if not clip.is_file():
+            self.skipTest("需要便携包的 SyncCheck.mkv")
+        await self.command("open", input=str(clip))
+        await until(lambda: self.bridge.frame_ready)
+        # Extra local tracks use the real demuxer / decoder without a vendor account.
+        for i in range(2):
+            extra = self.root / ("清晰度%d.mkv" % i)
+            shutil.copyfile(clip, extra)
+            await self.bridge.mpv.command("video-add", str(extra), "auto")
+        tracks = await self.command("control.qualities")
+        ids = sorted(t["id"] for t in tracks["tracks"])
+        self.assertEqual(len(ids), 3, tracks)
+        first, second, third = ids
+        actual = []
+        original = self.bridge.mpv.command
+
+        async def counted(*args, **kwargs):
+            if args[:2] == ("set_property", "vid"):
+                actual.append(args[2])
+            return await original(*args, **kwargs)
+        self.bridge.mpv.command = counted
+        for vid in [second, first, third, second, first, third]:
+            await self.command("control.quality", id=vid, entry=tracks["entry"])
+        await until(lambda: self.bridge.m.get("vid") == third, 6)
+        await asyncio.sleep(.3)
+        self.assertIsNone(self.proc.poll())
+        self.assertGreater(await self.bridge.mpv.get("time-pos"), .1)
+        self.assertEqual(actual, [second, third])
+        await self.command("control.quality", id=first, entry=tracks["entry"])
+        await self.command("open", input=self.b)
+        await asyncio.sleep(1.3)
+        self.assertEqual(await self.bridge.mpv.get("path"), self.b)
+        self.assertFalse(await self.bridge.mpv.get("vid"))
+
     async def test_solo(self):
         loaded = await self.command("open", input=self.a, start_pos=3.5)
         self.assertEqual(loaded["status"], "loaded")

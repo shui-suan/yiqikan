@@ -30,6 +30,7 @@ from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is
 from .history import PAGE as HISTORY_PAGE
 from .history import History, item_for
 from .mpvipc import MpvError, MpvIpc
+from .quality import QualitySwitch
 from .queue_store import QueueStore, make_item, public_label, target_of
 
 log = logging.getLogger("yiqikan.core")
@@ -87,6 +88,7 @@ class Bridge:
         self.frame_ready = False        # the first picture of this file is on screen (playback-restart)
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
+        self._quality = QualitySwitch(self)
         self._comment_task = None
         self.end_pref = "next"
         self.follow_pref = "ready"
@@ -408,6 +410,7 @@ class Bridge:
                     await self._on_lua(payload)
             return
         if name == "start-file":
+            self._quality.reset()
             self.entry = e.get("playlist_entry_id")
             self.frame_ready = False
             self._played_id = None
@@ -521,6 +524,8 @@ class Bridge:
             self._match_item(path)
 
     async def _on_end_file(self, e):
+        if e.get("playlist_entry_id", self.entry) == self.entry:
+            self._quality.reset()
         if e.get("reason") == "redirect" and e.get("playlist_insert_id") is not None:
             if len(self._redirects) > 50:
                 self._redirects.clear()
@@ -583,6 +588,7 @@ class Bridge:
                 self._history()
         else:
             self.pos = None
+        await self._quality.tick()
         await self.emit("tick.1s", {})
 
     async def _check_deno(self, url):
@@ -630,6 +636,7 @@ class Bridge:
                               local="找不到文件：%s" % item["name"])
         self.pending_trust = None
         self.cancel_open("换成了别的视频")
+        self._quality.reset()
         target = target_of(item)
         start = item.get("start_pos") or 0.0
         await self.emit("media.opening", {"target": target, "origin": origin})
@@ -955,15 +962,7 @@ class Bridge:
             elif what == "qualities":
                 return await self._qualities()
             elif what == "quality":
-                vid = payload.get("id")
-                if (self.loading or type(vid) is not int or type(payload.get("entry")) is not int
-                        or self.entry != payload["entry"]
-                        or vid not in {r["id"] for r in (await self._qualities())["tracks"]}):
-                    raise BridgeError("BAD_REQUEST", "影片或可用清晰度已变化，请重新选择")
-                pos = await self.mpv.get("playlist-pos")
-                if type(pos) is not int or await self.mpv.get("playlist/%d/id" % pos) != self.entry:
-                    raise BridgeError("BAD_REQUEST", "影片已切换，请重新选择")
-                await self.mpv.command("set_property", "vid", vid)
+                return await self._quality.request(payload)
             elif what == "sub_visibility":
                 await self.mpv.command("set_property", "sub-visibility", bool(payload.get("visible")))
             else:

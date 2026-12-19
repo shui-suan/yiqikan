@@ -111,8 +111,10 @@ class MpvIpc:
             self._write({"command": list(args), "request_id": rid})
             res = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
-            self._pending.pop(rid, None)
             raise MpvError("timeout", *args)
+        finally:
+            # Also release cancelled and failed writes, not just normal replies.
+            self._pending.pop(rid, None)
         if res.get("error") != "success":
             raise MpvError(str(res.get("error")), *args)
         return res.get("data")
