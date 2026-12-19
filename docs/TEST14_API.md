@@ -12,6 +12,9 @@
 
 ## 片单
 
+- 个人片单的 `queue.list`、快照、`queue.updated` 和个人回收站条目提供布尔字段 `played`。播放器已就绪并且实际开始个人播放时，将这一条 ID 标为已播。暂停载入、缓冲和房间接管不计入。关闭观看历史时不新增标记。已播状态随片单条目一起移入或移出回收站。
+- 房间片单独立使用服务端的 `played`。仅选片未开播时仍为未播放。显示分组时优先展示当前项，拖动排序仍须根据原始片单顺序计算插入下标。不要按片名或观看历史的 `done` 猜测播放状态。
+
 - ui.resolveDropTarget(x,y) 返回 {mode:"play"|"queue"|"room",index?}，没有落到明确房间目标时走个人。client 转换为 to（零基），window.drop {mode,to?} 由宿主把 to 原样传给 queue.add 或 room.add_files。room.add、room.share、room.collect {id,to?} 均支持插入。room.move {id,to} 和 queue.move {id,to} 按移动完成后的零基下标。
 - 个人 trash.list、trash.restore、trash.purge、trash.clear 由 client 映射到 queue.trash.*，刷新触发 trash.updated。房间走 room.trash_list、room.trash_restore、room.trash_purge、room.trash_clear，事件 room.trash。list 支持 offset、limit，响应 {items,total}。删除和恢复用原条目 id（移除也返回 trash_id），批量清空有二次确认。房间恢复以服务器广播为准。页面用文本展示 label 或 title，不取本地路径。
 - 个人删除保留 30 天。房间删除保留至房间销毁或上限淘汰。只有房主可永久删除或清空房间回收站。恢复不换片，永久删除仅删除片单记录。

@@ -10,6 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 
 from yqk import queue_store as Q  # noqa: E402
+from yqk.bridge import Bridge  # noqa: E402
+from yqk.config import Config  # noqa: E402
 from yqk.common import BridgeError, MAX_LINE  # noqa: E402
 from yqk.history import History  # noqa: E402
 
@@ -33,6 +35,43 @@ class PersonalQueueTest(unittest.TestCase):
 
     def ids(self, action="list"):
         return [item["id"] for item in self.ask(action)["items"]]
+
+    def test_played_is_per_entry_and_survives_restore(self):
+        a, b = self.add("a", "b")
+        self.store.set_current(a)
+        self.assertEqual([it["played"] for it in self.ask("list")["items"]], [False, False])
+        self.assertTrue(self.store.mark_played(a))
+        revision = self.ask("list")["rev"]
+        self.assertFalse(self.store.mark_played(a))
+        self.assertEqual(self.ask("list")["rev"], revision)
+        self.ask("remove", id=a)
+        self.assertFalse(self.store.mark_played(a))
+        self.assertEqual(self.ids(), [b])
+        self.store = Q.QueueStore(self.root)
+        self.assertTrue(self.ask("trash.list")["items"][0]["played"])
+        self.ask("trash.restore", id=a)
+        self.assertEqual([it["played"] for it in self.ask("list")["items"]], [True, False])
+
+    def test_played_requires_personal_playback(self):
+        bridge = Bridge("", Config(), data_dir=self.root)
+        bridge.item_id, = self.add("test")
+        bridge.m.update(path="https://example.org/test", pause=False)
+        def marked():
+            bridge._mark_personal_played()
+            return self.ask("list")["items"][0]["played"]
+
+        self.assertFalse(marked())  # no first frame
+        bridge.frame_ready = True
+        for key in ("pause", "paused-for-cache", "eof-reached"):
+            bridge.m[key] = True
+            self.assertFalse(marked())
+            bridge.m[key] = False
+        with patch.object(bridge, "_owned", return_value=True):
+            self.assertFalse(marked())
+        bridge.history.enabled = False
+        self.assertFalse(marked())
+        bridge.history.enabled = True
+        self.assertTrue(marked())
 
     def test_restore_across_restart_and_upgrade(self):
         a, b, c = self.add("a", "b", "c")

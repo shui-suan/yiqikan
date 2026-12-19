@@ -142,6 +142,8 @@ async def alone(tmp):
     check(A.mpv.loads == loads and not A.paused(), "adding does not disturb the video that is playing")
     check(await until(lambda: e.seen("queue.updated")), "connected entries are told about the new list")
     page = (await e.ask("queue.list"))["data"]
+    check([it["played"] for it in page["items"]] == [True, False, False],
+          "only the playing personal entry is marked, not newly added entries")
     check([x.get("start_pos") for x in page["items"]] == [0.0, 0.0, 179.5], "start position kept although the address is cleaned")
     check("local_path" not in json.dumps(page) and A.dir not in json.dumps(page, ensure_ascii=False)
           and json.dumps(A.dir)[1:-1] not in json.dumps(page, ensure_ascii=False), "entries never see a path of this computer")
@@ -159,6 +161,10 @@ async def alone(tmp):
     check(r["ok"] and r["data"]["status"] == "loaded" and r["data"]["item_id"] == ids(A)[1], "select answers once the video is loaded")
     check(await until(lambda: A.mpv.props["path"] == BV + "?p=2", 5), "the next entry follows by itself")
     check(await until(lambda: (A.pos() or 0) > 179 and not A.paused()), "... from its own start position, and it plays")
+    check(await until(lambda: [it["played"] for it in A.bridge.store.page()["items"]] == [True, True, True, False]),
+          "played persists after switching; other entries for the same URL remain unplayed")
+    check(any(any(it["id"] == ids(A)[1] and it["played"] for it in event["items"])
+              for event in e.seen("queue.updated")), "the played flag is pushed to connected clients")
 
     # open: the answer waits for mpv, other events keep flowing
     A.mpv.load_delay = 0.8

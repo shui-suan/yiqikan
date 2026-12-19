@@ -153,6 +153,7 @@ def public_item(item, privacy="raw"):
     """What may leave the bridge: never the path on this computer, and the name
     of a file only if the user does not hide it (filename_privacy)."""
     out = {k: v for k, v in item.items() if k != "local_path"}
+    out["played"] = item.get("played") is True
     # A title or an opaque client token can also contain a pasted file path.
     for key in ("title", "client_item_id"):
         value = out.get(key)
@@ -368,6 +369,15 @@ class QueueStore:
     def set_current(self, item_id):
         with self._edit() as data:
             data["current_id"] = item_id
+
+    def mark_played(self, item_id):
+        """Mark only the exact personal entry. Never revive a removed item."""
+        with self._edit() as data:
+            for item in data["items"]:
+                if item["id"] == item_id and not item.get("played"):
+                    item["played"] = True
+                    return True
+        return False
 
     def update(self, item_id, **fields):
         with self._edit() as data:

@@ -157,6 +157,11 @@ async def main(tmp):
         b.comp.net.send({"t": "ctl", "item": 1, "op": "seek", "pos": 75})
         await asyncio.sleep(.6)
         assert room.current == 2 and room.pos == 0 and late.comp.waiting and not late.mpv.loads
+        for client in (a, b, late):
+            page = await client.call("playlist")
+            assert [(i["id"], i["played"]) for i in page["items"]] == [(1, True), (2, False)], page
+        assert not any(i["played"] for i in b.bridge.store.page()["items"])
+        print("通过  换片后同看和等候成员都能看到前一部已播、当前未播，个人片单不受影响")
         print("通过  个人变速再回房，换片后忽略旧片指令，等候者保持空闲")
         await late.call("room.ready", ready=True)
         assert await until(lambda: late.comp._on_current())

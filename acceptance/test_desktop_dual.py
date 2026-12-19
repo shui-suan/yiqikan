@@ -42,9 +42,10 @@ async def pages(app):
         session = await app.cdp.send("Target.attachToTarget", {"targetId": tabs[role]["id"], "flatten": True})
         page.session = session["sessionId"]
         await page.until("!!document.querySelector('.yqk-shell.role-%s')" % role, 15)
-        await page.js("""window.q=s=>document.querySelector(s);window.last={};window.room={};
+        await page.js("""window.q=s=>document.querySelector(s);window.last={};window.room={};window.personal=[];
             chrome.webview.addEventListener('message',({data:m})=>{
                 if(m.type==='playback.updated')last=m.payload;
+                if(m.type==='queue.updated')personal=m.payload.items;
                 if(m.type==='plugin.event' && m.payload.name==='room_updated')room=m.payload.data;
             })""")
     return player
@@ -99,6 +100,7 @@ async def drag_to_player(panel, player, clip):
     })()""")
     item = json.loads(payload)
     assert set(item) == {"id", "scope"} and item["scope"] == "queue"
+    await panel.until("personal.some(it=>it.id===%s && it.played===false)" % json.dumps(item["id"]), 4)
     await player.js("""(()=>{
         const slot=q('#video-slot'),r=slot.getBoundingClientRect();
         const dt=new DataTransfer();
@@ -108,6 +110,8 @@ async def drag_to_player(panel, player, clip):
     })()""" % json.dumps(payload))
     for page in (panel, player):
         await page.until("last.ready && last.item_id===%s && !last.paused" % json.dumps(item["id"]), 7)
+        await page.until("personal.some(it=>it.id===last.item_id && it.played===true)", 4)
+    print("通过  个人片单入队未播放，真正开播后放映窗和面板都收到已播放标记")
     print("通过  跨页回放片单拖动载荷，落在视频右半区也能开播，两页切换到同一条目")
     return other
 

@@ -92,6 +92,7 @@ class Bridge:
         self.follow_pref = "ready"
         self._redirects = {}
         self.item_id = None             # entry of the personal list that is playing
+        self._played_id = None
         self.item_index = None          # its place, for when it gets removed meanwhile
         self.pending_trust = None
         self.session_trusted = set()
@@ -392,6 +393,8 @@ class Bridge:
             elif prop == "pause" and value and self.m.get("path"):
                 self.pos = await self.mpv.get("time-pos")
                 self._history(force=True)
+            if prop in ("pause", "paused-for-cache", "vid") and value is False:
+                self._mark_personal_played()
             self._push_playback()
             return
         if name == "client-message":
@@ -407,6 +410,7 @@ class Bridge:
         if name == "start-file":
             self.entry = e.get("playlist_entry_id")
             self.frame_ready = False
+            self._played_id = None
             self._push_playback()
         elif name == "playback-restart":
             self.frame_ready = True        # also after seeks; the page only waits after start-file
@@ -417,6 +421,7 @@ class Bridge:
         await self.emit("mpv.event", e)
         if name in ("file-loaded", "playback-restart"):
             self.pos = await self.mpv.get("time-pos")
+            self._mark_personal_played()
             self._push_playback()
 
     async def _check_title(self):
@@ -757,6 +762,21 @@ class Bridge:
     def _push_snapshot(self):
         if self.control and self.control.listening("plugins"):
             self.emit_entry("state.snapshot", self.snapshot())
+
+    def _mark_personal_played(self):
+        # A paused first frame, a buffered load and room-owned playback do not count.
+        if (not self.item_id or self.item_id == self._played_id or not self.frame_ready
+                or not self.m.get("path") or self.loading or self.m.get("pause") is not False
+                or self.m.get("paused-for-cache") or self.m.get("eof-reached")
+                or not self.history.enabled or self._owned()):
+            return
+        try:
+            changed = self.store.mark_played(self.item_id)
+            self._played_id = self.item_id
+            if changed:
+                self._queue_changed()
+        except (BridgeError, OSError) as exc:
+            log.warning("could not mark the personal queue entry played: %s", type(exc).__name__)
 
     def _queue_changed(self):
         self._queue_stamp = self.store.stamp()
