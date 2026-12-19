@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import secrets
+import tempfile
 import time
 
 from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
@@ -79,19 +80,28 @@ def file_lock(path, timeout=3.0):
 
 def write_json(path, data):
     """Write to a temporary file, then swap it in: readers never see half a file."""
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-        f.flush()
-        os.fsync(f.fileno())
-    for attempt in range(20):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:          # somebody is reading it right now (Windows)
-            if attempt == 19:
-                raise
-            time.sleep(0.01)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                         dir=os.path.dirname(os.path.abspath(path)),
+                                         prefix="." + os.path.basename(path) + ".", suffix=".tmp") as f:
+            tmp = f.name
+            f.write(json.dumps(data, ensure_ascii=False, indent=1))
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                tmp = None
+                return
+            except PermissionError:          # somebody is reading it right now (Windows)
+                if attempt == 19:
+                    raise
+                time.sleep(0.01)
+    finally:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
 
 
 def make_item(raw, allow_path=True):
@@ -312,10 +322,14 @@ class QueueStore:
     def _edit(self):
         with file_lock(self.lock):
             data = self._read()
-            before = json.dumps(data, sort_keys=True)
+            # Edits replace fields on live rows and slots on trash records.
+            # Nested values (including recycled media) are immutable here.
+            # Keep the before-image without serialising the entire queue twice.
+            before = dict(data, items=[it.copy() for it in data["items"]],
+                          trash=[r.copy() if isinstance(r, dict) else r for r in data["trash"]])
             _trim(data)
             yield data
-            if json.dumps(data, sort_keys=True) != before:
+            if data != before:
                 data["rev"] += 1
                 write_json(self.path, data)
 

@@ -36,6 +36,30 @@ class PersonalQueueTest(unittest.TestCase):
     def ids(self, action="list"):
         return [item["id"] for item in self.ask(action)["items"]]
 
+    def test_failed_write_preserves_previous_file_and_removes_staging(self):
+        self.add("first")
+        original = (self.root / "queue.json").read_bytes()
+        for where in ("os.replace", "os.fsync"):
+            with self.subTest(where=where), patch.object(
+                    Q.os, where.split(".")[1], side_effect=OSError("write error")):
+                with self.assertRaises(OSError):
+                    self.add("second")
+                self.assertEqual((self.root / "queue.json").read_bytes(), original)
+                self.assertFalse(list(self.root.glob("*.tmp")))
+
+    def test_noop_and_mutations_have_exact_revisions(self):
+        a, b = self.add("a", "b")
+        rev = self.ask("list")["rev"]
+        self.store.add([Q.make_item(entry("a"))])
+        self.store.move(a, 0)
+        self.assertEqual(self.ask("list")["rev"], rev)
+        self.store.update(b, title="new")
+        self.store.update(b, title="new")
+        self.store.set_current(b)
+        self.store.set_current(b)
+        self.assertEqual(self.ask("list")["rev"], rev + 2)
+        self.assertEqual(self.ask("list")["items"][1]["title"], "new")
+
     def test_played_is_per_entry_and_survives_restore(self):
         a, b = self.add("a", "b")
         self.store.set_current(a)
