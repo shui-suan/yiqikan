@@ -79,6 +79,45 @@ if syncplay_present() then
     return
 end
 
+if in_desktop then
+    -- A fresh demuxer avoids switching a live DASH EDL between remote tracks.
+    -- Keep the signed stream description entirely inside mpv. Reuse is possible
+    -- only for an explicit switch on the exact same page and playlist entry.
+    local cached
+    local opts = {"http-header-fields", "user-agent", "referrer", "force-media-title", "demuxer-lavf-o"}
+    local function entry()
+        local pos = mp.get_property_number("playlist-pos", -1)
+        return mp.get_property("playlist/" .. pos .. "/id", "")
+    end
+    mp.add_hook("on_preloaded", 60, function()
+        local path = mp.get_property("path", "")
+        if not path:find("^https://www%.bilibili%.com/") then return end
+        local edl = mp.get_property("stream-open-filename", "")
+        if not edl:find("^edl:") or #edl > 1024 * 1024 then return end
+        cached = {path=path, edl=edl, id=entry()}
+        for _, k in ipairs(opts) do cached[k] = mp.get_property_native(k) end
+    end)
+    mp.add_hook("on_load", 10, function()
+        local prev = cached
+        cached = nil
+        if not prev or prev.id == "" or mp.get_opt("yiqikan-keep-edl") ~= prev.id
+                or prev.path ~= mp.get_property("path") then return end
+        mp.set_property("file-local-options/ytdl", "no")
+        mp.set_property_number("file-local-options/network-timeout", 8)
+        for _, k in ipairs(opts) do
+            if prev[k] then mp.set_property_native("file-local-options/" .. k, prev[k]) end
+        end
+        mp.set_property("stream-open-filename", prev.edl)
+    end)
+    mp.register_event("end-file", function()
+        local old = cached
+        if old then
+            local id = old.id
+            mp.add_timeout(3, function() if cached and cached.id == id then cached = nil end end)
+        end
+    end)
+end
+
 ------------------------------------------------------------------ overlays
 local chat_ov = mp.create_osd_overlay('ass-events')
 chat_ov.res_x = 0

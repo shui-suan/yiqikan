@@ -228,7 +228,8 @@ async def main():
                         start = await app.js("last.pos")
                         await app.until("last.pos>%f" % (start + .6), 12)
                         assert await fit(app) == bounds, "换画质不应改变视频区的尺寸或位置"
-                        print("通过  在线切换分辨率并继续播放", current, target, bounds)
+                        print("通过  在线切换分辨率并继续播放", current, target, bounds,
+                              "播放条目", await app.js("last.comments?.entry"))
                         current = target
                     await click(app, "#yqk-btn-sub")
                     await click(app, "#yqk-tools [data-action=plugin]")
@@ -249,11 +250,14 @@ async def main():
             print("通过  普通直链、无扩展名和含签名参数直链")
         except Exception:
             if app.cdp:
-                print(await app.js("""(()=>{const p=window.last || {};
-                    return {result:window.result,pos:p.pos,dur:p.dur,height:p.height,rate:p.rate,
-                            ready:p.ready,loaded:p.loaded,paused:p.paused,buffering:p.buffering,
-                            loading:p.loading,trust:!!document.querySelector('[data-act=trust-confirm]')};
-                })()"""))
+                try:
+                    print(await app.js("""(()=>{const p=window.last || {};
+                        return {result:window.result,pos:p.pos,dur:p.dur,height:p.height,rate:p.rate,
+                                ready:p.ready,loaded:p.loaded,paused:p.paused,buffering:p.buffering,
+                                loading:p.loading,trust:!!document.querySelector('[data-act=trust-confirm]')};
+                    })()"""))
+                except Exception:
+                    print("验收页面已断开")
             log = Path(app.config).parent / "app/url-test.log"
             if log.exists():
                 for line in [s for s in log.read_text(encoding="utf8",errors="replace").splitlines()

@@ -152,6 +152,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._on_mpv(data)
         elif event == "media.loaded":
             await self._on_file_loaded(data["path"], data["origin"])
+        elif event == "media.quality" and self._on_current():
+            self.after_load = True
             self._changed()
         elif event == "media.opening":
             await self._on_private_open()
