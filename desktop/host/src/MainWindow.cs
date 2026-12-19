@@ -32,10 +32,12 @@ namespace Yiqikan
 
         readonly Timer tapTimer = new Timer();
         readonly Timer holdTimer = new Timer { Interval = HoldMs };
-        readonly Timer idleTimer = new Timer { Interval = 250 };
+        const int CursorIdleMs = 2500;
+        readonly Timer idleTimer = new Timer { Interval = CursorIdleMs };
         bool down, holding, dragged, swallowUp, pendingTap, cursorHidden;
         Point downAt, tapAt, lastMove;
-        DateTime lastUp, movedAt = DateTime.UtcNow;
+        DateTime lastUp;
+        int movedAt;
         int wheelRest;
 
         public VideoSurface()
@@ -54,7 +56,6 @@ namespace Yiqikan
                 Fire("hold_start", downAt, 0);
             };
             idleTimer.Tick += delegate { HideCursorWhenIdle(); };
-            idleTimer.Start();
         }
 
         void Fire(string kind, Point at, int step) { if (Gesture != null) Gesture(kind, at, step); }
@@ -106,6 +107,7 @@ namespace Yiqikan
             if (swallowUp) { swallowUp = false; down = false; return; }
             if (!down) return;
             down = false;
+            ShowCursor();
             if (holding) { holding = false; Fire("hold_end", e.Location, 0); return; }
             if (dragged) return;
             pendingTap = true;
@@ -124,6 +126,7 @@ namespace Yiqikan
             if (!down) return;
             holdTimer.Stop();
             down = false;
+            ShowCursor();
             if (holding) { holding = false; Fire("hold_end", downAt, 0); }
         }
 
@@ -179,7 +182,12 @@ namespace Yiqikan
         // ------------------------------------------------------------ 光标
         void ShowCursor()
         {
-            movedAt = DateTime.UtcNow;
+            movedAt = Environment.TickCount;
+            if (!idleTimer.Enabled && Visible && !IsDisposed)
+            {
+                idleTimer.Interval = CursorIdleMs;
+                idleTimer.Start();
+            }
             if (!cursorHidden) return;
             cursorHidden = false;
             if (Under()) Cursor.Current = Cursors.Default;
@@ -187,9 +195,38 @@ namespace Yiqikan
 
         void HideCursorWhenIdle()
         {
-            if (cursorHidden || down || !Visible || (DateTime.UtcNow - movedAt).TotalSeconds < 2.5 || !Under()) return;
+            idleTimer.Stop();
+            if (cursorHidden || down || !Visible || !Under()) return;
+            int left = CursorIdleMs - unchecked(Environment.TickCount - movedAt);
+            if (left > 0)
+            {
+                idleTimer.Interval = Math.Max(15, left);
+                idleTimer.Start();
+                return;
+            }
             cursorHidden = true;
             Native.SetCursor(IntPtr.Zero);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            ShowCursor();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            idleTimer.Stop();
+            cursorHidden = false;
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (idleTimer == null || Disposing || IsDisposed) return;
+            if (Visible && Under()) ShowCursor();
+            else { idleTimer.Stop(); cursorHidden = false; }
         }
 
         bool Under()
@@ -285,7 +322,13 @@ namespace Yiqikan
             video.BringToFront();
             pointer.Tick += delegate { WatchPointer(); };
             guard.Tick += delegate { video.KeepPlayerOutOfInput(); };
-            guard.Start();
+            video.VisibleChanged += delegate
+            {
+                if (closing) return;
+                guard.Enabled = video.Visible && WindowState != FormWindowState.Minimized;
+                if (guard.Enabled) video.KeepPlayerOutOfInput();
+            };
+            VisibleChanged += delegate { if (!closing) TrackPointer(); };
             video.Gesture = OnGesture;
             video.DragIn = StartDrag;
             video.Dropped = OnSurfaceDrop;
@@ -389,6 +432,7 @@ namespace Yiqikan
             if (closing || view.IsDisposed) return;
             var core = view.CoreWebView2;
             ConfigureWeb(core);
+            TrackWebMemory(view, core);
             if (role != "player")
             {
                 core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs args)
@@ -399,6 +443,32 @@ namespace Yiqikan
                 };
             }
             core.Navigate(Origin + PageFor(role));
+        }
+
+        void TrackWebMemory(WebView2 view, CoreWebView2 core)
+        {
+            var owner = view.FindForm();
+            if (owner == null) return;
+            bool low = false, supported = true;
+            EventHandler update = delegate
+            {
+                if (!supported || closing || view.IsDisposed || owner.IsDisposed) return;
+                bool hidden = !owner.Visible || owner.WindowState == FormWindowState.Minimized;
+                if (hidden == low) return;
+                try
+                {
+                    // Both pages must keep receiving room state and window messages.
+                    core.MemoryUsageTargetLevel = hidden ? CoreWebView2MemoryUsageTargetLevel.Low :
+                                                           CoreWebView2MemoryUsageTargetLevel.Normal;
+                    low = hidden;
+                }
+                catch (NotImplementedException) { supported = false; }
+                catch (COMException) { supported = false; }
+                catch (InvalidOperationException) { supported = false; }
+            };
+            owner.VisibleChanged += update;
+            owner.Resize += update;
+            update(owner, EventArgs.Empty);
         }
 
         string PageFor(string role)
@@ -1251,7 +1321,9 @@ namespace Yiqikan
 
         void TrackPointer()
         {
-            pointer.Enabled = fullscreen || pip || wide || WindowState == FormWindowState.Maximized;
+            bool present = Visible && WindowState != FormWindowState.Minimized;
+            guard.Enabled = present && video.Visible;
+            pointer.Enabled = present && (fullscreen || pip || wide || WindowState == FormWindowState.Maximized);
             Native.GetCursorPos(out lastPointer);
             lastMove = DateTime.UtcNow;
             pointerActive = true;

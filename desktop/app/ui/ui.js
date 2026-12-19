@@ -165,7 +165,7 @@
       connectionError: "",
       role: role,            // "combined" | "player" | "panel"
       docked: "right",       // "right" | "left" | "none"
-      playerVisible: false,
+      playerVisible: null, // 等宿主确认显隐，旧版和预览页继续照常绘制
       panelVisible: true,
       playerExpanded: false,
       playedOpen: { room: false, personal: false },
@@ -1324,6 +1324,9 @@
           renderAll();
           return;
         }
+        // 收起时仍接收完整心跳并处理换片、片尾、错误。再次显示会由 window.state
+        // 用最新进度重绘，后台不必反复改写不可见的播控和标题。
+        if (st.role === "player" && st.playerVisible === false && previousItem === st.playback.item_id) return;
         renderDeck();
         renderVideoSlot();
         renderHeader();

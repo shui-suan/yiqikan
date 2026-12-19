@@ -9,7 +9,7 @@ import statistics
 import tempfile
 import time
 
-from test_desktop_dual import pages, released, rig
+from test_desktop_dual import action, fit, pages, released, rig
 from test_desktop_browse import drag
 
 
@@ -22,6 +22,10 @@ class Process(c.Structure):
 class Memory(c.Structure):
     _fields_ = [("cb", w.DWORD), ("faults", w.DWORD)] + [(k, c.c_size_t) for k in
                 ("peak", "working", "pool_p", "pool", "np_p", "np", "commit", "peak_commit", "private")]
+
+
+class Memory2(Memory):
+    _fields_ = [("private_working", c.c_size_t), ("shared_commit", c.c_ulonglong)]
 
 
 k = c.WinDLL("kernel32", use_last_error=True)
@@ -54,10 +58,15 @@ def counters(root):
         if not handle:
             continue
         try:
-            mem = Memory(cb=c.sizeof(Memory))
+            mem = Memory2(cb=c.sizeof(Memory2))
+            if not pinfo(handle, c.byref(mem), mem.cb):
+                mem = Memory(cb=c.sizeof(Memory))
+                if not pinfo(handle, c.byref(mem), mem.cb):
+                    continue
             ticks = [c.c_ulonglong() for _ in range(4)]
-            if pinfo(handle, c.byref(mem), mem.cb) and k.GetProcessTimes(handle, *(c.byref(x) for x in ticks)):
-                records[pid] = (table[pid][1], mem.private, (ticks[2].value + ticks[3].value) / 1e7)
+            if k.GetProcessTimes(handle, *(c.byref(x) for x in ticks)):
+                records[pid] = (table[pid][1], mem.private, (ticks[2].value + ticks[3].value) / 1e7,
+                                getattr(mem, "private_working", 0))
         finally:
             k.CloseHandle(handle)
     assert root in records and any(x[0].lower() == "mpv.exe" for x in records.values())
@@ -72,17 +81,19 @@ async def sample(root, seconds):
     last = counters(root)
     span = time.monotonic() - t
     result = {}
-    for pid, (exe, private, cpu) in last.items():
-        item = result.setdefault(exe, [0, 0])
+    for pid, (exe, private, cpu, resident) in last.items():
+        item = result.setdefault(exe, [0, 0, 0])
         item[0] += private / 1048576
+        item[2] += resident / 1048576
         if pid in first:
             item[1] += (cpu - first[pid][2]) * 100 / span
     return {"private_mib": round(sum(x[0] for x in result.values()), 2),
+            "resident_private_mib": round(sum(x[2] for x in result.values()), 2) or None,
             "cpu_core_pct": round(sum(x[1] for x in result.values()), 2),
             "by_process": {key: [round(v, 2) for v in row] for key, row in result.items()}}
 
 
-async def one(seconds):
+async def one(seconds, hide=False):
     with tempfile.TemporaryDirectory(prefix="yiqikan-perf-", ignore_cleanup_errors=True) as tmp:
         panel = released(tmp)[1]
         folder = Path(panel.config).parent
@@ -122,7 +133,21 @@ async def one(seconds):
             await player.js("counts={}")
             active = await sample(panel.proc.pid, seconds)
             active["events"] = await player.js("counts")
-            return {"startup_ms": ready-start, "drop_to_ready_ms": frame-begin, "idle": idle, "active": active}
+            run = {"startup_ms": ready-start, "drop_to_ready_ms": frame-begin, "idle": idle, "active": active}
+            if hide:
+                await action(player, "ctrl-toggle")
+                await panel.until("last.paused", 4)
+                await action(panel, "go-home")
+                await panel.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
+                await player.js("counts={}")
+                run["hidden"] = await sample(panel.proc.pid, seconds)
+                run["hidden"]["events"] = await player.js("counts")
+                assert not rig.u.IsWindowVisible(player.hwnd)
+                t = time.perf_counter()
+                await action(panel, "go-player")
+                await fit(player)
+                run["restore_ms"] = round(1000 * (time.perf_counter() - t), 2)
+            return run
         finally:
             if getattr(panel, "hwnd", None):
                 await panel.close()
@@ -134,12 +159,16 @@ async def one(seconds):
 async def main(args):
     runs = []
     for _ in range(args.runs):
-        entry = await one(args.seconds)
+        entry = await one(args.seconds, args.hide)
         runs.append(entry)
         print(json.dumps(entry))
     med = {k: statistics.median(d[k] for d in runs) for k in ("startup_ms", "drop_to_ready_ms")}
-    for state in ("idle", "active"):
-        med[state] = {k: statistics.median(d[state][k] for d in runs) for k in ("private_mib", "cpu_core_pct")}
+    if args.hide:
+        med["restore_ms"] = statistics.median(d["restore_ms"] for d in runs)
+    for state in (("idle", "active", "hidden") if args.hide else ("idle", "active")):
+        med[state] = {k: statistics.median(d[state][k] for d in runs)
+                      for k in ("private_mib", "cpu_core_pct", "resident_private_mib")
+                      if all(d[state][k] is not None for d in runs)}
     print("Medians", med)
     if args.out:
         args.out.write_text(json.dumps(dict(seconds=args.seconds, runs=runs, median=med), indent=2) + "\n",
@@ -149,6 +178,7 @@ async def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--hide", action="store_true", help="Also pause and hide the playback window, then restore it")
     parser.add_argument("--seconds", type=int, default=8)
     parser.add_argument("--out", type=Path)
     asyncio.run(main(parser.parse_args()))

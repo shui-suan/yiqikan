@@ -302,11 +302,17 @@ async def check(panel, guest, tmp):
         print("通过  放映窗顶栏可独立收放侧栏，播放继续，普通窗口画面尺寸不变")
         await action(panel, "go-home")
         await panel.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
+        await player.until("hostState.player_visible===false", 4)
+        await player.js("""window.repaints=0;window.watcher=new MutationObserver(()=>repaints++);
+            watcher.observe(q('#yqk-deck-title'), {childList:true,subtree:true,characterData:true})""")
         pos = await panel.js("last.pos")
-        await panel.until("!last.paused && last.pos>%.3f" % (pos+.6), 5)
+        await panel.until("!last.paused && last.pos>%.3f" % (pos+1.6), 5)
+        await player.until("last.pos>%.3f" % (pos+1.6), 5)
+        assert await player.js("watcher.disconnect(); repaints===0"), "收起后仍在改写不可见的放映窗"
         assert not rig.u.IsWindowVisible(player.hwnd)
         await action(panel, "go-player")
         await docked(panel, player, "right")
+        await player.until("hostState.player_visible && Number(q('#yqk-seek').value)===Math.floor(last.pos)", 4)
         assert await fit(player) == before
         print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
         await action(player, "ctrl-toggle")
