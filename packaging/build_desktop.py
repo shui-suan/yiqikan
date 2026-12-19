@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,8 +18,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DESKTOP = ROOT / "desktop"
-APP = "Yiqikan-Win64-UI-Test15"
-SERVER = "Yiqikan-Server-Test15"
+VERSION = "Test15"
+APP = "Yiqikan-Win64-UI-" + VERSION
+SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/market.js", "ui/market.css", "ui/library.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/controls.js", "ui/controls.css", "ui/ui.js")
@@ -55,7 +58,35 @@ def input_files(deps):
     return files
 
 
+def guide(path, desktop=False):
+    text = path.read_text(encoding="utf-8-sig")
+    if VERSION not in text.partition("\n")[0].split():
+        raise ValueError(f"{path.name} 标题与构建版本不一致")
+    if desktop and set(re.findall(r"Yiqikan-Server-[\w.-]+\.zip", text)) != {SERVER + ".zip"}:
+        raise ValueError(f"{path.name} 引用了错误的服务端压缩包")
+    return text
+
+
+def check_pages(folder):
+    class References(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            key = {"script": "src", "link": "href"}.get(tag)
+            if key:
+                urls.append(dict(attrs).get(key) or "")
+
+    urls = []
+    reader = References()
+    reader.feed((folder / "index.html").read_text(encoding="utf-8-sig"))
+    reader.close()
+    if sorted(urls) != sorted(name for name in PAGES if name != "index.html"):
+        raise ValueError("正式页面资源和打包清单不一致，请检查 index.html 与 PAGES")
+    for name in urls:
+        if not (folder / name).is_file():
+            raise ValueError(f"正式页面缺少 {name}")
+
+
 def make_server(tmp, scripts):
+    guide(HERE / "secure-server-guide.txt")
     pyz = tmp / "yiqikan-room.pyz"
     with ZipFile(pyz, "w", ZIP_DEFLATED) as z:
         z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
@@ -90,6 +121,7 @@ def make_desktop(tmp, scripts, deps, dual=False):
         z.extractall(app / "python")
     for name in PAGES:
         copy(DESKTOP / "app" / name, folder / "interface" / name)
+    check_pages(folder / "interface")
     for name in (HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines():
         rel = Path(name)
         if rel.drive or rel.root or ".." in rel.parts or rel.suffix not in {".py", ".lua", ".css", ".html", ".js"}:
@@ -112,7 +144,12 @@ def make_desktop(tmp, scripts, deps, dual=False):
                     "sys.path.insert(0, sys.argv[1])\n"
                     "import yiqikan_companion, yqk\n"
                     "for mod in pkgutil.walk_packages(yqk.__path__, 'yqk.'):\n"
-                    "    importlib.import_module(mod.name)\n",
+                    "    importlib.import_module(mod.name)\n"
+                    "from yqk.market import catalog, schema\n"
+                    "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
+                    "for pid in ('yiqikan.break', 'yiqikan.danmaku'):\n"
+                    "    if not any(map(schema.compatible, index[pid].values())):\n"
+                    "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)
     (conf / "script-opts").mkdir()
     # Expose the individual DASH video tracks to the existing quality selector.
@@ -126,7 +163,7 @@ def make_desktop(tmp, scripts, deps, dual=False):
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
-                "data": "data", "title": "一起看 · Test15"}
+                "data": "data", "title": "一起看 · " + VERSION}
     if dual:
         settings["windows"] = "dual"
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -136,7 +173,7 @@ def make_desktop(tmp, scripts, deps, dual=False):
     copy(HERE / "runtime.sha256", folder / "licenses/runtime.sha256")
     if (ROOT / "LICENSE").is_file():
         copy(ROOT / "LICENSE", folder / "LICENSE")
-    (folder / "先读我.txt").write_text((HERE / "desktop-network-guide.txt").read_text(encoding="utf-8"),
+    (folder / "先读我.txt").write_text(guide(HERE / "desktop-network-guide.txt", desktop=True),
                                   encoding="utf-8-sig", newline="\r\n")
     # Only synthetic frames. No personal media or configuration is read.
     clip = folder / "media/SyncCheck.mkv"

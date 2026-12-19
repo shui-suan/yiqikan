@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 *.png binary
 *.mkv binary
+market/index.json text eol=lf
+*.yqk.json text eol=lf

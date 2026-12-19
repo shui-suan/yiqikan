@@ -7,7 +7,7 @@
 - `scripts/yiqikan/` 存放插件入口、`yiqikan_secure_server.py` 和 `yqk/`。若后端在其他位置，用 `--scripts` 指到含 `main.lua` 的目录。
 - `desktop/app/` 存放正式页面。`desktop/host/` 需要 `build.py` 和 `src/`，不需要预编译目录或已安装的播放器。
 - `packaging/` 存放本目录全部文件。运行时源码清单见 [backend-files.txt](backend-files.txt)。若新增脚本，需要同步更新清单。
-- 仓库根目录存在 `LICENSE` 时会自动随包附带。桌面和服务端的版本号独立。
+- 仓库根目录存在 `LICENSE` 时会自动随包附带。当前桌面和服务端共用 `VERSION`。构建时会检查说明的版本、服务端文件名、正式页面的脚本和样式清单，并用随包解释器核对两个内置示例都有兼容版本。
 
 ## 单独构建插件开发包
 
