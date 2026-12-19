@@ -147,8 +147,8 @@ def mpv_windows(pid):
 def describe(hwnd):
     if not (IS_WINDOWS and hwnd):
         return "-"
-    return "%s class=%s iconic=%s rect=%s title=%r" % (
-        hwnd, _class(hwnd), bool(user32.IsIconic(hwnd)), window_rect(hwnd), _title(hwnd)[:40])
+    return "%s class=%s iconic=%s rect=%s" % (
+        hwnd, _class(hwnd), bool(user32.IsIconic(hwnd)), window_rect(hwnd))
 
 
 def find_mpv_window(pid):

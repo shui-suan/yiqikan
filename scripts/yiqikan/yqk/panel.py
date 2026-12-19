@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import secrets
 import shutil
 import subprocess
@@ -172,8 +173,6 @@ class PanelWindow:
         self.visible = True
         self.alive = False
         self.titled = False
-        self._req = {}
-        self._fails = 0
 
     async def attach(self, target_id):
         cdp = self.host.cdp
@@ -191,21 +190,25 @@ class PanelWindow:
             await cdp.send("Inspector.enable", session=s)
         except CDPError:
             pass
-        if self.kind == "browse":
-            # failed requests go to the log: helps when a site loads without styles
-            await cdp.send("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}, session=s)
+        # Navigation is tracked with Page events. Do not subscribe to request
+        # bodies, headers or per-resource URLs just for diagnostic messages.
         self.alive = True
 
     async def navigate(self, url, timeout=30.0):
         try:
             res = await self.host.cdp.send("Page.navigate", {"url": url}, session=self.session, timeout=timeout)
-        except CDPError as e:
-            log.warning("navigate %s failed: %s", url, e)
-            self.host.toast("打开网页太慢或失败：%s" % url)
+        except CDPError:
+            log.warning("could not navigate %s window", self.kind)
+            self.host.toast("打开网页失败或超时，请检查网络后重试")
             return False
         if res.get("errorText"):
-            log.warning("navigate %s: %s", url, res["errorText"])
-            self.host.toast("打不开 %s（%s）" % (url, res["errorText"]))
+            reason = str(res["errorText"])
+            if reason == "net::ERR_ABORTED":
+                return False
+            if not re.fullmatch(r"net::ERR_[A-Z0-9_]{1,60}", reason):
+                reason = "加载失败"
+            log.warning("could not navigate %s window (%s)", self.kind, reason)
+            self.host.toast("打不开网页，请稍后重试（%s）" % reason)
             return False
         return True
 
@@ -249,23 +252,9 @@ class PanelWindow:
             if not f.get("parentId"):
                 self.main_frame = f.get("id")
                 self.page_url = f.get("url", "") + f.get("urlFragment", "")
-                self._fails = 0
         elif method == "Page.navigatedWithinDocument":
             if params.get("frameId") == self.main_frame:
                 self.page_url = params.get("url", self.page_url)
-        elif method == "Network.requestWillBeSent":
-            req = params.get("request") or {}
-            self._req[params.get("requestId")] = req.get("url", "")
-            if len(self._req) > 600:
-                for k in list(self._req)[:300]:
-                    del self._req[k]
-        elif method == "Network.loadingFailed":
-            if params.get("canceled") or self._fails >= 40:
-                return
-            self._fails += 1
-            url = self._req.get(params.get("requestId"), "?")
-            log.warning("load failed on %s: %s %s %s", self.page_url[:80], url[:160],
-                        params.get("errorText"), params.get("blockedReason") or "")
 
 
 class Panel:
@@ -288,6 +277,9 @@ class Panel:
         self.started = False
         self.reused = False
         self.follow = False
+        self._navigation = None
+        self._wanted = None
+        self._navigating = False
         self.side = "right"
         self._margin = 0.0
         self._dock = None
@@ -428,7 +420,7 @@ class Panel:
                 os.remove(port_file)
             except OSError:
                 pass
-            log.info("launching %s", self.exe)
+            log.info("launching %s", os.path.basename(self.exe))
             self.proc = self._spawn(self._launch_args(self.panel_url, first=True))
             loop = asyncio.get_running_loop()
             deadline = loop.time() + 25
@@ -496,6 +488,7 @@ class Panel:
                     asyncio.ensure_future(self._lost())
             elif self.browse is not None and (tid == self.browse.target_id or (sid and sid == self.browse.session)):
                 log.info("browse window closed")
+                self.follow = False
                 self.browse = None
 
     def _maybe_adopt(self, info):
@@ -529,13 +522,14 @@ class Panel:
                    and ctx.get("origin", "").startswith("file://")
                    and w.page_url.startswith(self.panel_base))
         if not trusted and cmd["cmd"] not in SAFE_FROM_SITES:
-            log.warning("ignored %r from %s", cmd["cmd"], ctx.get("origin"))
+            log.warning("ignored a panel command from a web page")
             return
         cmd["_from"] = w.kind
         self.on_command(cmd, trusted)
 
     async def _lost(self):
         log.info("panel window closed")
+        self._cancel_navigation()
         self.started = False
         self.visible = False
         if self._dock:
@@ -549,6 +543,40 @@ class Panel:
         self.on_closed()
 
     # ------------------------------------------------------------ actions
+    def request_open(self, where, current_url=None):
+        """Do not hold the bridge queue during a browser launch or page load.
+
+        Finish attaching a new window once. During an actual navigation the
+        next Page.navigate can supersede it without waiting for the old URL.
+        """
+        if self._closing or not self.started:
+            return
+        self.follow = where == "comments"
+        if self._navigating:
+            self._cancel_navigation()
+        self._wanted = (where, current_url)
+        if not self._navigation or self._navigation.done():
+            self._navigation = asyncio.create_task(self._navigate())
+
+    def _cancel_navigation(self):
+        self._wanted = None
+        if self._navigation:
+            self._navigation.cancel()
+            self._navigation = None
+        self._navigating = False
+
+    async def _navigate(self):
+        while self._wanted and self.started and not self._closing:
+            request, self._wanted = self._wanted, None
+            try:
+                await self.open(*request)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("could not open panel page: %s", type(exc).__name__)
+                self.toast("浏览窗口打开失败，请再试一次")
+                self.follow = False
+
     async def open(self, where, current_url=None):
         if where == "room":
             await self.hide_browse()
@@ -566,7 +594,7 @@ class Panel:
         if b is not None and b.alive:
             b.visible = True
             winapi.show(b.hwnd, True)
-            await b.navigate(url)
+            await self._show_page(b, url)
             return
         marker = "yqk" + secrets.token_hex(4)
         blank = self.blank_base + "?m=" + marker
@@ -583,7 +611,19 @@ class Panel:
                 await asyncio.sleep(0.08)
             if b.hwnd and self.mpv_hwnd:
                 winapi.make_panel(b.hwnd, self.mpv_hwnd)
-        await b.navigate(url)
+        await self._show_page(b, url)
+
+    async def _show_page(self, window, url):
+        if self._wanted or self._closing or not self.started:
+            return
+        task = asyncio.current_task()
+        if task is self._navigation:
+            self._navigating = True
+        try:
+            await window.navigate(url)
+        finally:
+            if task is self._navigation:
+                self._navigating = False
 
     async def hide_browse(self):
         b = self.browse
@@ -627,25 +667,39 @@ class Panel:
         return self.visible
 
     async def stop(self):
+        if self._closing:
+            return
         self._closing = True
+        self._cancel_navigation()
+        self.started = False
+        self.follow = False
+        close_browser = False
         if self._dock:
             self._dock.cancel()
+        await self._set_margin(0.0)
         if self.cdp is not None:
+            # The companion that started the profile may leave first. Only
+            # close targets owned by this instance while other pages exist.
+            owned = {w.target_id for w in self.windows if w.target_id}
             try:
-                if self.reused:
-                    for w in self.windows:
-                        await self.cdp.send("Target.closeTarget", {"targetId": w.target_id}, timeout=3)
-                else:
-                    await self.cdp.send("Browser.close", timeout=3)
-            except CDPError:
+                for target in owned:
+                    try:
+                        await self.cdp.send("Target.closeTarget", {"targetId": target}, timeout=2)
+                    except CDPError:
+                        pass    # the user may have already closed this target
+                targets = await self.cdp.send("Target.getTargets", timeout=2)
+                if owned and not any(info.get("type") == "page" and info.get("targetId") not in owned
+                                     for info in targets["targetInfos"]):
+                    close_browser = True
+                    await self.cdp.send("Browser.close", timeout=2)
+            except (CDPError, OSError):
                 pass
             self.cdp.close()
-        if self.proc is not None:
+        if close_browser and self.proc is not None:
             try:
-                self.proc.wait(timeout=3)
+                await asyncio.get_running_loop().run_in_executor(None, self.proc.wait, 2)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
-        self.started = False
+                log.warning("panel browser still closing")
 
     # ------------------------------------------------------------ docking
     async def _set_margin(self, value):

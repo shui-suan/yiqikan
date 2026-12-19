@@ -12,7 +12,7 @@ import logging
 import os
 import time
 
-from ..common import item_label
+from ..common import item_label, web_label
 from ..media import is_url
 from ..plugin import BridgePlugin
 
@@ -39,7 +39,7 @@ class PanelPlugin(BridgePlugin):
         self.chatlog = collections.deque(maxlen=300)
         self._seen = -1
         self._current = None
-        self._panel_starting = False
+        self._starter = None
         self._panel_task = asyncio.ensure_future(self._panel_loop())
         ctx.post(self._panel_toggle)
 
@@ -47,6 +47,13 @@ class PanelPlugin(BridgePlugin):
         self._panel_task.cancel()
         web, self.web = self.web, None
         if web is not None:
+            try:
+                if self._starter and not self._starter.done():
+                    # Let the browser attach its window so stop can identify
+                    # and close this instance even during startup.
+                    await asyncio.wait_for(self._starter, 2)
+            except asyncio.TimeoutError:
+                log.warning("panel startup interrupted")
             try:
                 await asyncio.wait_for(web.stop(), 6)
             except Exception:
@@ -56,9 +63,14 @@ class PanelPlugin(BridgePlugin):
     async def on_event(self, event, data):
         if event == "notice":
             self._log_entry(data["kind"], data["text"], data.get("from"))
-        elif event == "tick.1s" and self.sync.current != self._current:
-            self._current = self.sync.current
-            await self._follow_current()
+        elif event == "tick.1s":
+            selected = (self.sync._room_session, self.sync.current)
+            if selected != self._current:
+                old, self._current = self._current, selected
+                if old and old[0] != selected[0] and self.web and self.web.follow:
+                    self.web.request_open("room")
+                else:
+                    self._follow_current()
 
     async def on_intercept_command(self, kind, payload, origin):
         if kind == "lua.key" and payload["name"] == "panel":
@@ -91,34 +103,40 @@ class PanelPlugin(BridgePlugin):
 
     # -------------------------------------------------------------- panel
     async def _panel_toggle(self):
-        if self._panel_starting:
+        if self._starter and not self._starter.done():
             return
-        from ..panel import Panel, PanelError
+        from ..panel import Panel
         if self.web is None or not self.web.started:
-            self._panel_starting = True
             self.sys("正在打开面板…")
-            self.web = Panel(self.cfg, self.bridge.script_dir, self.mpv,
-                             on_command=lambda cmd, trusted: self.ctx.post(self._on_panel, cmd, trusted),
-                             on_closed=lambda: self.ctx.post(self._panel_closed))
-            self.web.on_toast = self._toast
-            try:
-                await self.web.start()
-            except (PanelError, OSError, Exception) as e:
-                log.exception("panel start failed")
-                self.sys("打不开面板：%s" % e, "error")
-                self.web = None
-                return
-            finally:
-                self._panel_starting = False
-            self._seen = -1
-            self.lua("state", {"panel": True})
+            web = Panel(self.cfg, self.bridge.script_dir, self.mpv,
+                        on_command=lambda cmd, trusted: self.ctx.post(self._on_panel, cmd, trusted),
+                        on_closed=lambda: self.ctx.post(self._panel_closed, web))
+            web.on_toast = self._toast
+            self.web = web
+            self._starter = asyncio.create_task(self._start_panel(web))
             return
         visible = await self.web.toggle()
         self.lua("state", {"panel": bool(visible)})
 
-    async def _panel_closed(self):
-        self.lua("state", {"panel": False})
-        self.web = None
+    async def _start_panel(self, web):
+        try:
+            await web.start()
+        except Exception as exc:
+            log.warning("panel start failed (%s)", type(exc).__name__)
+            if self.web is web:
+                self.web = None
+                self.sys("无法打开面板，请检查浏览器和面板目录设置，按 Alt+p 重试", "error")
+            await web.stop()
+            return
+        if self.web is web:
+            self._seen = -1
+            self.lua("state", {"panel": True})
+
+    async def _panel_closed(self, web):
+        if self.web is web:
+            self.lua("state", {"panel": False})
+            self.web = None
+        await web.stop()
 
     async def _panel_loop(self):
         n = 0
@@ -157,7 +175,8 @@ class PanelPlugin(BridgePlugin):
         if it is not None:
             title = item_label(it)
         elif path:
-            title = os.path.basename(path) if not is_url(path) else (self.m.get("media-title") or path)
+            title = web_label(path, self.m.get("media-title")) if is_url(path) else self.bridge.public_label(
+                {"kind": "file", "name": os.path.basename(path)})
         else:
             title = ""
         in_room = R._in_room()
@@ -171,9 +190,9 @@ class PanelPlugin(BridgePlugin):
         note = ""
         if it is not None and R.missing == it.get("id"):
             note = "你没有这个文件"
-        elif it is not None and R.pending_untrusted is it:
+        elif it is not None and R.pending_untrusted and R.pending_untrusted.get("id") == it.get("id"):
             note = "网站不在信任列表，在聊天里输入 /trust"
-        elif it is not None and R.loading is not None:
+        elif it is not None and (R.loading is not None or R.lookup.play is not None):
             note = "加载中…"
         host = None
         if R.local_server is not None:
@@ -262,7 +281,7 @@ class PanelPlugin(BridgePlugin):
             return
         if c == "browse_hide":
             if self.web is not None:
-                await self.web.hide_browse()
+                self.web.request_open("room")
             return
         if c == "open":
             where = cmd.get("where")
@@ -273,9 +292,13 @@ class PanelPlugin(BridgePlugin):
                 if it is None or it.get("kind") != "url":
                     self._toast("当前视频没有网页，看不了评论")
                     return
-                await self.web.open("comments", it["uri"])
+                if not self.bridge.trusted(it["uri"]):
+                    self._toast("网站尚未确认，请先确认播放来源")
+                    return
+                self._current = (R._room_session, R.current)
+                self.web.request_open("comments", it["uri"])
             elif where in ("room", "bilibili", "youtube"):
-                await self.web.open(where)
+                self.web.request_open(where)
             return
         if not trusted:
             return
@@ -328,13 +351,14 @@ class PanelPlugin(BridgePlugin):
             await self.bridge._control("sub_visibility", {
                 "visible": self.m.get(self.bridge.overlay_visibility()) is False})
 
-    async def _follow_current(self):
+    def _follow_current(self):
         """'评论' was opened: keep the panel on the current video's page."""
         w = self.web
         it = self.sync._current_item()
-        if w is None or not w.started or not w.follow or it is None or it.get("kind") != "url":
+        if w is None or not w.started or not w.follow:
             return
-        if w.browse is None or not w.browse.visible:
-            w.follow = False
+        if (not self.sync._in_room() or self.sync.private or self.sync.waiting
+                or it is None or it.get("kind") != "url" or not self.bridge.trusted(it["uri"])):
+            w.request_open("room")
             return
-        await w.open("comments", it["uri"])
+        w.request_open("comments", it["uri"])

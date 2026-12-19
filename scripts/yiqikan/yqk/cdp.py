@@ -141,12 +141,13 @@ class CDP:
             msg["sessionId"] = session
         fut = asyncio.get_running_loop().create_future()
         self._pending[mid] = fut
-        self._send_frame(json.dumps(msg, ensure_ascii=False).encode("utf-8"))
         try:
+            self._send_frame(json.dumps(msg, ensure_ascii=False).encode("utf-8"))
             res = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
-            self._pending.pop(mid, None)
             raise CDPError("timeout: " + method)
+        finally:
+            self._pending.pop(mid, None)
         if "error" in res:
             raise CDPError("%s: %s" % (method, res["error"].get("message")))
         return res.get("result") or {}

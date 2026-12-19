@@ -19,7 +19,8 @@
 | `python tests/test_room_reports.py` | 新旧版成员报告隐私、长时间运行的时钟、标题过滤和同一编号重用。多端补测用 `python tests/test_multi.py --strict silent_link return_privacy` |
 | `python tests/test_native_host.py [mpv.exe]` | 浏览器转发器；第二部分启动真 mpv（无窗口、无声音，用临时文件夹） |
 | `python tests/test_browser.py 扩展文件夹 [浏览器.exe]` | 只在 Windows：真 Edge（无界面）+ 扩展 + 真 mpv。会临时登记本机组件，测完删掉；已经登记过就不运行。`YQK_ONLINE=1` 时再放一个真实 B站 视频。正式版 Chrome 不允许用命令行装扩展，跑不了 |
-| `python tests/test_panel.py [浏览器.exe]` | 旧版面板（无界面浏览器），生成 panel_*.png 截图 |
-| `python tests/test_panel_reuse.py [浏览器.exe]` | 旧版面板复用已运行的浏览器，只在 Linux 上跑过 |
+| `python tests/test_panel.py [浏览器.exe]` | 临时浏览器配置、回环 HTTP 站、模拟 mpv，检查旧面板聊天、评论跟片和陌生站点。截图可用 `YQK_SHOTS` 指定已存在的目录 |
+| `python tests/test_panel_reuse.py [浏览器.exe]` | 同一临时配置先后启动旧面板，交换关闭顺序验证窗口隔离。Windows 的 Edge、Chrome 均已复测 |
+| `python tests/test_panel_events.py` | 启动取消、导航替换、窗口状态、日志脱敏与播放区恢复 |
 | `python tests/test_danmaku.py`、`test_dock.py`、`test_dock_loop.py` | 弹幕处理、面板贴靠 |
 | `texlua tests/test_lua.lua` | 在假环境里跑 main.lua。没有 Lua 时：`mpv --no-config --idle=yes --vo=null --ao=null --script=tests/run_lua_in_mpv.lua` |
