@@ -160,7 +160,8 @@ namespace Yiqikan
             foreach (string f in new[] { DataFormats.FileDrop, "UniformResourceLocatorW", "UniformResourceLocator",
                                          DataFormats.UnicodeText, DataFormats.Text, DataFormats.Html })
                 if (d.GetDataPresent(f)) return true;
-            return false;
+            // 网页里拖的片单条目（application/x-yiqikan-item）：Chromium 把自定义类型放在这个格式里
+            return d.GetDataPresent("Chromium Web Custom MIME Data Format");
         }
 
         protected override void OnDragDrop(DragEventArgs e)
@@ -969,6 +970,11 @@ namespace Yiqikan
             sizing = false;
             LogSize("用户拖动");
             why = null;
+            if (panel != null && playerShown && WindowState == FormWindowState.Normal && Visible && !fullscreen && !pip)
+            {
+                if (dockSide == "none") detachedAt = Location;
+                if (Size == sizeAtEnter) SaveLayout();                  // 只挪了位置：记住布局
+            }
             if (Size == sizeAtEnter || WindowState != FormWindowState.Normal || fullscreen || pip || closing) return;
             if (compact)
             {
@@ -998,6 +1004,7 @@ namespace Yiqikan
                     panelHeight = (int)ph;
                     panelHeightByUser = true;
                 }
+                if (settings.Dual) LoadDualLayout(d);
             }
             catch (Exception x) { Log.Write("window.json: " + x.Message); }
         }
@@ -1007,9 +1014,10 @@ namespace Yiqikan
             try
             {
                 string tmp = LayoutFile + ".tmp";
-                File.WriteAllText(tmp, Json.Text(Json.Obj(
-                    "player_w", Math.Round(playerSize96.Width, 2), "player_h", Math.Round(playerSize96.Height, 2),
-                    "panel_h", panelHeightByUser ? panelHeight : 0)), Encoding.UTF8);
+                var d = Json.Obj("player_w", Math.Round(playerSize96.Width, 2), "player_h", Math.Round(playerSize96.Height, 2),
+                                 "panel_h", panelHeightByUser ? panelHeight : 0);
+                SaveDualLayout(d);
+                File.WriteAllText(tmp, Json.Text(d), Encoding.UTF8);
                 if (File.Exists(LayoutFile)) File.Replace(tmp, LayoutFile, null);
                 else File.Move(tmp, LayoutFile);
             }

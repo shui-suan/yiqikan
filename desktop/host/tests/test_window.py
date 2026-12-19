@@ -438,10 +438,46 @@ async def dual(tmp):
         check("拖放映窗，面板跟着走", abs(m[2] - pn[0]) <= 1 and m[1] == pn[1], (m, pn))
         r1 = w.RECT()
         u.GetWindowRect(panel, ctypes.byref(r1))
-        u.SetWindowPos(panel, None, r1.left + 50, r1.top - 20, 0, 0, 0x15)
-        await asyncio.sleep(0.3)
+        u.SetWindowPos(panel, None, r1.left + 50, r1.top - 20, 0, 0, 0x15)       # 程序挪的，比如换屏缩放
+        await asyncio.sleep(0.4)
         m, pn = seen_rect(main), seen_rect(panel)
-        check("拖面板，放映窗跟着走", abs(m[2] - pn[0]) <= 1 and m[1] == pn[1], (m, pn))
+        check("程序挪了面板，自动贴回放映窗", abs(m[2] - pn[0]) <= 1 and m[1] == pn[1], (m, pn))
+
+        def others():
+            return [h for h in windows() if pid_of(h) == app.proc.pid and class_of(h).startswith("WindowsForms")
+                    and u.IsWindowVisible(h) and h not in (main, panel)]
+
+        def drag_panel(x, y):
+            u.SetWindowPos(panel, None, x, y, 0, 0, 0x15)
+
+        u.GetWindowRect(panel, ctypes.byref(r1))
+        m0 = seen_rect(main)
+        u.SendMessageW(panel, 0x0231, 0, 0)                                        # 和用户按住面板标题拖一样
+        drag_panel(r1.left + 6, r1.top)
+        await asyncio.sleep(0.2)
+        still = (await ask("panel", "window.state", {}, 0.1)).get("docked")
+        drag_panel(r1.left + 200, r1.top + 60)
+        await asyncio.sleep(0.2)
+        apart = (await ask("panel", "window.state", {}, 0.1)).get("docked")
+        u.SendMessageW(panel, 0x0232, 0, 0)
+        await asyncio.sleep(0.3)
+        pn = seen_rect(panel)
+        check("拖面板不到 12 像素还挂着，拖开就分离，放映窗不动",
+              still == "right" and apart == "none" and seen_rect(main) == m0 and pn[0] == r1.left + 200, (still, apart, m0, seen_rect(main), pn))
+
+        m = seen_rect(main)
+        u.SendMessageW(panel, 0x0231, 0, 0)
+        drag_panel(m[2] + 12, m[1] + 40)
+        await asyncio.sleep(0.3)
+        shown = others()
+        pr = seen_rect(shown[0]) if shown else None
+        check("拖回放映窗右边缘附近，显示落点预览", bool(shown) and pr[0] == m[2] and pr[1] == m[1] and pr[3] == m[3], (pr, m))
+        u.SendMessageW(panel, 0x0232, 0, 0)
+        await asyncio.sleep(0.4)
+        m, pn = seen_rect(main), seen_rect(panel)
+        st = await ask("panel", "window.state", {}, 0.1)
+        check("松手挂回右边，预览消失", st.get("docked") == "right" and abs(m[2] - pn[0]) <= 1 and m[1] == pn[1] and not others(),
+              (st.get("docked"), m, pn))
 
         st = await ask("panel", "window.panel_dock", {"side": "left"})
         m, pn = seen_rect(main), seen_rect(panel)
@@ -475,7 +511,20 @@ async def dual(tmp):
         await asyncio.sleep(0.8)
         check("还原后两个窗口都回来", u.IsWindowVisible(main) and u.IsWindowVisible(panel))
         log = app.log()
-        check("日志记了放映窗的显示和隐藏", "player window shown" in log and "player window hidden" in log, log[-600:])
+        check("日志记了放映窗的显示和隐藏、分离和挂回", all(t in log for t in ("player window shown", "player window hidden",
+                                                                          "panel detached", "panel docked: right")), log[-600:])
+        await ask("panel", "window.compact", {"on": True}, 0.6)
+        u.SendMessageW(panel, 0x0231, 0, 0)
+        u.GetWindowRect(panel, ctypes.byref(r1))
+        drag_panel(r1.left - 150, r1.top + 30)
+        u.SendMessageW(panel, 0x0232, 0, 0)
+        await asyncio.sleep(0.4)
+        u.GetWindowRect(panel, ctypes.byref(r1))
+        panel_at = (r1.left, r1.top)
+        with open(os.path.join(app.data, "window.json"), encoding="utf-8-sig") as f:
+            saved = json.load(f)
+        check("window.json 记了挂哪边和面板位置", saved.get("dock") == "right" and (saved.get("panel_x"), saved.get("panel_y")) == panel_at,
+              (saved, panel_at))
 
         kids = children(app.proc.pid)
         await js("panel", "demo.client.request('window.close')")
@@ -487,6 +536,19 @@ async def dual(tmp):
         check("面板页 window.close 退出整个程序，mpv 一起结束", app.proc.poll() is not None and not alive(kids), alive(kids))
     finally:
         await app.close()
+    again = App(tmp, "d2")
+    again.settings["windows"] = "dual"
+    shutil.copy(os.path.join(app.data, "window.json"), os.path.join(again.data, "window.json"))
+    await again.start()
+    try:
+        await asyncio.sleep(1.0)
+        forms = [h for h in windows() if pid_of(h) == again.proc.pid and class_of(h).startswith("WindowsForms") and u.IsWindowVisible(h)]
+        r2 = w.RECT()
+        u.GetWindowRect(forms[0], ctypes.byref(r2)) if forms else None
+        check("重开后面板回到上次的位置", len(forms) == 1 and (r2.left, r2.top) == panel_at, (len(forms), (r2.left, r2.top), panel_at))
+    finally:
+        again.hwnd = forms[0] if forms else again.hwnd
+        await again.close()
 
 
 async def scales(tmp):
