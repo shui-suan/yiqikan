@@ -542,7 +542,7 @@
         if (idx >= 0) {
           const removed = sim.queue.splice(idx, 1)[0];
           trashId = "tr_" + (++seq);
-          sim.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, deleted_at: Math.floor(Date.now() / 1000) }));
+          sim.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, orig_index: idx, deleted_at: Math.floor(Date.now() / 1000) }));
           pushTrash();
         }
         if (sim.currentId === p.id) sim.currentId = null;
@@ -566,7 +566,8 @@
         const restored = Object.assign({}, entry, { id: entry.orig_id || ("it_" + (++seq)) });
         delete restored.orig_id;
         delete restored.deleted_at;
-        sim.queue.unshift(restored);
+        sim.queue.splice(entry.orig_index ?? sim.queue.length, 0, restored);
+        delete restored.orig_index;
         sim.queueRev += 1;
         pushQueue();
         pushTrash();
@@ -900,7 +901,7 @@
             source_hint: sim.playback.source_hint || "",
             dur: sim.playback.dur || 600,
           };
-          const shared = Object.assign({}, src, { id: "rm_" + (++seq), by: sim.room.me });
+          const shared = Object.assign({}, src, { id: "rm_" + (++seq), by: sim.room.me, played: false });
           if (Number.isInteger(a.to)) {
             const idx = Math.max(0, Math.min(sim.room.playlist.length, a.to));
             sim.room.playlist.splice(idx, 0, shared);
@@ -1020,7 +1021,7 @@
             const removed = sim.room.playlist.splice(idx, 1)[0];
             trashId = "rtr_" + (++seq);
             sim.room.trash = sim.room.trash || [];
-            sim.room.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, deleted_at: Math.floor(Date.now() / 1000) }));
+            sim.room.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, orig_index: idx, deleted_at: Math.floor(Date.now() / 1000) }));
             pushRoomTrash();
           }
           if (sim.room.current_id === a.id) {
@@ -1047,7 +1048,8 @@
           const restored = Object.assign({}, entry, { id: entry.orig_id || ("rm_" + (++seq)) });
           delete restored.orig_id;
           delete restored.deleted_at;
-          sim.room.playlist.push(restored);
+          sim.room.playlist.splice(entry.orig_index ?? sim.room.playlist.length, 0, restored);
+          delete restored.orig_index;
           pushRoom();
           pushRoomTrash();
           return makeRoomPayload();

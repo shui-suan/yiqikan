@@ -111,7 +111,7 @@
 .yqk-shell.locked #yqk-btn-lock { pointer-events: auto; }
 #yqk-btn-lock.lit { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
 
-/* Dual-seek bar: stays inside the deck with fixed 26px slot in rooms (zero video overlap & zero height jump). */
+/* Both tracks share a fixed-height slot inside the deck. */
 .yqk-deck { position: relative; }
 .yqk-seek-stack {
   display: flex;

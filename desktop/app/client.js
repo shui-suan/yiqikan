@@ -358,7 +358,15 @@
     if (m.type === "window.state") return windowState(p);
     if (!ui) return;
     if (m.type === "window.player_closed") {
-      if (role !== "player") ui.openBrowse();
+      if (role !== "player") {
+        // The native close can arrive after player_visible=false already switched
+        // the empty panel to home. Don't deduplicate the next reopen.
+        clearTimeout(shrinkTimer);
+        pendingLayout = "";
+        // Dual hides the player natively. Combined still needs window.compact.
+        layoutKey = role === "panel" ? "panel" : "";
+        ui.openBrowse();
+      }
       return;
     }
     if (m.type === "window.key") {

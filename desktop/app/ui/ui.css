@@ -772,7 +772,7 @@ h1, h2, h3, p { margin: 0; }
 }
 .yqk-row.yqk-insert-before::before { top: -1px; }
 .yqk-row.yqk-insert-after::after { bottom: -1px; }
-.yqk-list-empty.is-drop-target {
+:is(.yqk-list-empty, .yqk-group-empty, .yqk-group-label, .yqk-group-toggle).is-drop-target {
   border: 1.5px dashed var(--yqk-accent);
   border-radius: var(--yqk-radius-sm);
   background: var(--yqk-accent-soft);
@@ -851,12 +851,12 @@ h1, h2, h3, p { margin: 0; }
   background: var(--yqk-surface-pill);
   white-space: nowrap;
 }
-.yqk-room-progress[data-room-state="played"] {
+.yqk-room-progress:is([data-room-state="played"],[data-item-state="played"]) {
   color: var(--yqk-text-muted);
   background: transparent;
 }
-.yqk-room-progress[data-room-state="played"]::before { content: "✓ "; }
-.yqk-room-progress[data-room-state="current"] {
+.yqk-room-progress:is([data-room-state="played"],[data-item-state="played"])::before { content: "✓ "; }
+.yqk-room-progress:is([data-room-state="current"],[data-item-state="current"]) {
   color: var(--yqk-accent);
   background: var(--yqk-accent-soft);
   font-weight: 500;
@@ -1749,11 +1749,29 @@ h1, h2, h3, p { margin: 0; }
 .yqk-shell.role-player #yqk-quick { display: none; }
 .yqk-shell.role-panel .yqk-mini-bar.is-panel-only {
   min-height: 0;
-  padding: 10px 12px;
+  padding: 7px 10px;
   border-radius: var(--yqk-radius-sm);
   background: var(--yqk-surface-card);
 }
+.is-panel-only .yqk-mini-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 2px;
+}
+.is-panel-only .yqk-hero-sub { grid-area: 1 / 2; }
+.is-panel-only :is(.yqk-hero-title, .yqk-mini-actions) { grid-column: 1 / -1; }
+.role-panel.in-room .yqk-landing { padding-block: 5px; }
+.role-panel.in-room .yqk-landing-wrap { gap: 6px; }
+.role-panel.in-room .yqk-list-section { gap: 3px; }
+.role-panel.in-room .yqk-group-toggle { margin-top: 0; padding-block: 4px; }
+.role-panel.in-room .yqk-stage:has(.is-panel-only) { flex: 1.05; }
 .yqk-member.is-me-action {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  text-align: left;
   margin: 0 -6px;
   padding: 2px 6px;
   border-radius: var(--yqk-radius-sm);

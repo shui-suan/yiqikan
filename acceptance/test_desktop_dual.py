@@ -62,6 +62,26 @@ async def docked(panel, player, side):
     raise AssertionError((side, p, v))
 
 
+async def empty_player(panel, player):
+    await panel.until("!!q('#yqk-dock-ear')?.offsetWidth && !!q('.panel-pick')?.offsetWidth", 8)
+    for native_close in (False, True, False):
+        await click(panel, "#yqk-dock-ear")
+        await docked(panel, player, "right")
+        await player.until("!!q('#video-slot .is-idle [data-act=pick-file-play]')?.offsetWidth", 5)
+        assert await player.js("!last.dur && !q('#yqk-deck').offsetWidth")
+        if native_close:
+            rig.u.PostMessageW(player.hwnd, 0x0010, 0, 0)
+        else:
+            await click(panel, "#yqk-dock-ear")
+        await panel.until("q('#yqk-dock-ear').getAttribute('aria-expanded')==='false'", 5)
+        for _ in range(50):
+            if not rig.u.IsWindowVisible(player.hwnd):
+                break
+            await asyncio.sleep(.05)
+        assert rig.u.IsWindowVisible(panel.hwnd) and not rig.u.IsWindowVisible(player.hwnd)
+    print("通过  空闲时可反复用侧边箭头展开、收起，关闭空放映窗后仍可重开")
+
+
 async def drag_to_player(panel, player, clip):
     """Replay the actual dragstart payload in the other WebView, without controlling the mouse."""
     other = clip.with_name("second.mkv")
@@ -142,7 +162,7 @@ async def together(host, player, guest, settings):
         await guest.js("q('#yqk-chat-input').value='草稿保留'")
         await action(host, "drawer-share-current")
         await action(host, "share-now")
-        await guest.until("room.waiting && !!q('[data-act=room-back]')?.offsetWidth", 8)
+        await guest.until("room.waiting && !!q('#yqk-stage-banner.waiting [data-act=room-back]')?.offsetWidth", 8)
         await player.until("room.current && !room.private && last.ready", 8)
         if await player.js("room.playback.paused"):
             await action(player, "ctrl-toggle")
@@ -162,10 +182,23 @@ async def together(host, player, guest, settings):
         await player.until("!last.paused && !room.playback.paused && last.pos>%.3f" % (pos + .6), 5)
         assert rig.u.IsWindowVisible(guest.hwnd) and not rig.u.IsWindowVisible(viewer.hwnd)
         assert await guest.js("room.connected && q('#yqk-chat-input').value==='草稿保留'")
-        await action(guest, "go-player")
+        await action(guest, "open-player-win")
         await docked(guest, viewer, "right")
-        await action(guest, "room-back")
+        await viewer.until("!!q('#yqk-seek-public')?.offsetWidth && !!q('#yqk-deck-right [data-act=room-back]')?.offsetWidth", 5)
+        dual = await fit(viewer)
+        assert await viewer.js("""(()=>{
+            const rect=s=>q(s).getBoundingClientRect();
+            const pub=rect('#yqk-seek-public'), me=rect('#yqk-seek');
+            const back=rect('#yqk-deck-right [data-act=room-back]');
+            return rect('#video-slot').bottom<=back.top && back.bottom<=pub.top &&
+                pub.bottom<=me.top && me.bottom<=rect('#yqk-deck').bottom &&
+                !q('#yqk-stage-banner').offsetHeight;
+        })()""")
+        await click(viewer, "#yqk-deck-right [data-act=room-back]")
         await viewer.until("!room.private && !last.paused && last.ready", 8)
+        await viewer.until("!q('#yqk-seek-public').offsetWidth", 5)
+        assert await fit(viewer) == dual
+        print("通过  点击自己的成员行展开，双轨与回房按钮在画面外，回到单轨时 mpv 尺寸不变")
         print("通过  关闭放映窗仅暂停自己，面板、房间及草稿保留，朋友继续播放，可重新加入同看")
         await action(guest, "go-home")
         await guest.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
@@ -191,6 +224,7 @@ async def check(panel, guest, tmp):
     try:
         player = await pages(panel)
         assert rig.u.IsWindowVisible(panel.hwnd) and not rig.u.IsWindowVisible(player.hwnd)
+        await empty_player(panel, player)
         clip = Path(panel.config).parent / "media/SyncCheck.mkv"
         await drag(panel, {"items": [], "files": [str(clip)]}, "play")
         for page in (panel, player):
@@ -210,15 +244,21 @@ async def check(panel, guest, tmp):
         print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
         await action(player, "ctrl-toggle")
         await panel.until("last.paused")
-        await action(panel, "drawer-settings")
         for side in ("none", "left", "right"):
+            await action(panel, "drawer-settings")
+            assert await panel.js("q('#yqk-dock-ear').hidden")
             await click(panel, "[data-act=pref-dock][data-value=%s]" % side)
             await panel.until("q('#yqk-shell').dataset.docked==='%s'" % side, 4)
+            await action(panel, "drawer-close")
             if side != "none":
                 await docked(panel, player, side)
+                edge = "right" if side == "left" else "left"
+                assert await panel.js("!q('#yqk-dock-ear').hidden && q('#yqk-dock-ear').dataset.side==='%s'" % edge)
+            else:
+                assert await panel.js("q('#yqk-dock-ear').hidden")
             assert await fit(player) == before
             assert await player.js("last.paused")
-        await action(panel, "drawer-close")
+        assert await panel.js("q('#yqk-mini-toggle svg').getBoundingClientRect().width > 0")
         await action(panel, "ctrl-toggle")
         await player.until("!last.paused")
         print("通过  通过设置分离和左右挂载，共享暂停状态，来回切换未改变画面尺寸")

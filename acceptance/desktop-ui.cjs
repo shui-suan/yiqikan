@@ -562,7 +562,7 @@ check("房间换片保持窗口形态，手动收起后收到播放事件不强�
   }
 });
 
-check("提示、成员和追赶不挤压画面，折叠侧栏时提示仍可见", async (p, act) => {
+check("提示、成员和追赶不挤压画面，收起侧栏后回房和追赶留在播控栏", async (p, act) => {
   await p.waitForTimeout(300);
   const box = await p.locator("#video-slot").boundingBox();
   await act("mode-solo");
@@ -572,7 +572,93 @@ check("提示、成员和追赶不挤压画面，折叠侧栏时提示仍可见"
   await p.waitForSelector("#yqk-side #yqk-toast");
   assert.deepEqual(await p.locator("#video-slot").boundingBox(), box);
   await act("toggle-fold");
-  await p.waitForSelector("#yqk-shell > #yqk-notices #yqk-stage-banner");
+  await pushRoomState(p, {replay:true, catchup:{direction:"behind", gap:5, rate:1.25, eta:20}});
+  await p.waitForSelector("#yqk-deck-right [data-act=room-catchup]");
+  assert.equal(await p.isVisible("#yqk-stage-banner"), false);
+  assert.equal(await p.locator("[data-act=room-back]:visible").count(), 1);
+  await p.waitForSelector("#yqk-deck-right [data-act=room-back]");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("ui.toast", {level:"info", text:"新的通知"}));
+  await p.waitForSelector("#yqk-shell > #yqk-notices #yqk-toast");
+  await act("toggle-fold");
+  await p.waitForSelector("#yqk-side #yqk-stage-banner .yqk-banner-actions [data-act=room-catchup]");
+  assert.equal(await p.isVisible("#yqk-deck-right [data-act=room-catchup]"), false);
+});
+
+check("独立放映窗单轨、双轨与追赶操作都在播控栏内，切换不改变画面", async (p, act) => {
+  await p.addStyleTag({content:".preview-ribbon{display:none}"});
+  await p.setViewportSize({width:765,height:540});
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", {role:"player",docked:"right"}));
+  await p.waitForSelector(".role-player #video-slot");
+  await p.waitForTimeout(300);
+  const before = await p.locator("#video-slot").boundingBox();
+  await act("mode-solo");
+  for (const [direction, button] of [["ahead","room-wait-sync"], ["behind","room-catchup"]]) {
+    await pushRoomState(p, {following:false,replay:true,catchup:{direction, gap:5, rate:1.25, eta:20}});
+    await p.waitForSelector("#yqk-deck-right [data-act=" + button + "]");
+    assert.equal(await p.locator("[data-act=room-back]:visible").count(), 1);
+    assert.equal(await p.isVisible("#yqk-stage-banner"), false);
+    assert.deepEqual(await p.locator("#video-slot").boundingBox(), before);
+    const controls = ["#yqk-deck-right [data-act=room-back]", "#yqk-seek-public", "#yqk-seek", "#yqk-btn-toggle"];
+    let bottom = before.y + before.height;
+    for (const selector of controls) {
+      const r = await p.locator(selector).boundingBox();
+      assert(r && r.width > 0 && r.y >= bottom && r.y+r.height <= 540, selector + JSON.stringify(r));
+      bottom = r.y+r.height;
+    }
+  }
+});
+
+check("独立面板留足当前影片、分组和迷你播控的空间", async (p) => {
+  await p.setViewportSize({width:384,height:644});
+  await p.addStyleTag({content:".preview-ribbon{display:none}"});
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", {role:"panel",docked:"right"}));
+  await p.waitForSelector(".role-panel #yqk-mini-toggle");
+  const list = await p.locator("#yqk-landing").boundingBox();
+  const row = await p.locator("#yqk-landing .yqk-row.chosen").boundingBox();
+  assert(row && row.y+row.height<=list.y+list.height);
+  assert(await p.isVisible("#yqk-mini-toggle svg"));
+  assert(await p.isVisible("#yqk-dock-ear[data-side=left]"));
+});
+
+check("房间已播组上方的空区仍可拖入房间，混排条目原位松手不改变连播顺序", async (p, act, choose) => {
+  await choose("lobby");
+  await p.waitForSelector(".compact #yqk-chat-input");
+  const items = [{id:"a",title:"甲"},{id:"b",title:"乙",played:true},{id:"c",title:"丙"}];
+  await pushRoomState(p, {current_id:null, playlist:[items[1]]});
+  const target = await p.locator("#yqk-landing .yqk-group-empty").evaluate(el=>{
+    const r = el.getBoundingClientRect();
+    return YqkPreview.app.resolveDropTarget(r.left+8, r.top+8);
+  });
+  assert.deepEqual(target, {mode:"room",list:true,index:0});
+  await pushRoomState(p, {current_id:null, playlist:items});
+  const moves = await p.evaluate(() => {
+    const moves = [];
+    const mock = YqkPreview.mock, request = mock.request.bind(mock);
+    mock.request = (type,body) => {
+      if(body?.action === "room.move") { moves.push(body.args); return Promise.resolve({}); }
+      return request(type,body);
+    };
+    const drop = (from, to) => {
+      const row = id => document.querySelector('#yqk-landing [data-row-id='+id+']');
+      const dt = new DataTransfer();
+      row(from).dispatchEvent(new DragEvent("dragstart",{bubbles:true,dataTransfer:dt}));
+      const r = row(to).getBoundingClientRect();
+      const init = {bubbles:true,cancelable:true,dataTransfer:dt,clientX:r.left+50,clientY:r.bottom-8};
+      for(const name of ["dragover","drop"]) row(to).dispatchEvent(new DragEvent(name,init));
+    };
+    drop("a","a");
+    drop("a","c");
+    return moves;
+  });
+  assert.deepEqual(moves,[{id:"a",to:2}]);
+  await act("list-personal");
+  await p.evaluate(items => YqkPreview.mock.hostEvent("queue.updated",{items,total:items.length}),items);
+  const states = () => p.locator("#yqk-landing [data-item-state]:visible").allTextContents();
+  assert.deepEqual(await states(),["未播放","未播放"]);
+  await act("toggle-played");
+  assert.deepEqual(await states(),["未播放","未播放","已播放"]);
+  await act("toggle-played");
+  assert.deepEqual(await states(),["未播放","未播放"]);
 });
 
 for (const scope of ["personal", "room"]) {
@@ -657,7 +743,10 @@ check("房间片单标出播放状态，只有松手命中房间落点才加入�
   await pushRoomState(p, {current_id:"c", playback:{paused:true}, playlist:[
     {id:"a",title:"一",played:true}, {id:"b",title:"二"}, {id:"c",title:"三"}
   ]});
-  assert.deepEqual(await p.locator("[data-room-state]").allTextContents(), ["已播放", "未播放", "当前"]);
+  assert.deepEqual(await p.locator("[data-room-state]").allTextContents(), ["未播放", "当前", "已播放"]);
+  assert.deepEqual(await p.locator("[data-room-state]:visible").allTextContents(), ["未播放", "当前"]);
+  await act("toggle-played");
+  assert.deepEqual(await p.locator("[data-room-state]:visible").allTextContents(), ["未播放", "当前", "已播放"]);
   await act("list-personal");
   await p.waitForSelector("#yqk-landing [data-drag-scope=personal]");
   await p.evaluate(() => {

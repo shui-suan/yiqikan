@@ -569,7 +569,7 @@
         if (scope === "room" && !canDropToRoom()) return null;
         return { scope, tabEl: tab };
       }
-      const box = hit.closest(".yqk-rows[data-list-scope],.yqk-list-empty[data-list-scope]");
+      const box = hit.closest("[data-list-scope]");
       if (!box) return null;
       const scope = box.dataset.listScope === "room" ? "room" : "personal";
       if (scope === "room" && !canDropToRoom()) return null;
@@ -927,7 +927,7 @@
     function syncWindow() {
       if (!client.setWindowMode || !st.connected || st.role === "player") return;
       const compact = !wantPlayerStage();
-      if (compact && (st.playback.loading || (st.room.loading && st.room.following))) return;
+      if (compact && !compactByChoice && (st.playback.loading || (st.room.loading && st.room.following))) return;
       let height = 700;
       if (st.drawer) {
         height = ({ url: 360, leave: 360, trust: 416, join: 460, create: 565, settings: 560, trash: 520 })[st.drawer.type] || 620;
@@ -935,10 +935,10 @@
         height = Math.min(700, Math.max(416, 210 + st.queue.items.length * 52 +
           (st.playback.loaded ? 164 : st.history.length ? 130 : 0)));
       }
-      windowResize = client.setWindowMode(compact, height, compact && !st.playback.loaded && !st.drawer);
+      windowResize = client.setWindowMode(compact, height, compact && !compactByChoice && !st.playback.loaded && !st.drawer);
     }
 
-    // 提示留在片单与成员之间。侧栏关闭时改为右下浮层，不占用画面尺寸。
+    // 提示留在片单与成员之间。侧栏关闭时改用浮层，不占用画面尺寸。
     function placeNotices() {
       const floating = elShell.classList.contains("cinema")
         ? !elShell.classList.contains("peek") && !st.drawer : st.folded;
@@ -954,6 +954,7 @@
       elShell.classList.toggle("has-form", !!st.drawer);
       elShell.classList.toggle("in-room", !!st.room.active);
       placeNotices();
+      renderDockEar();
       tools.updateSideButton();
     }
 
@@ -1803,7 +1804,7 @@
         const isCur = showRoom
           ? (st.room.currentItemId != null && String(st.room.currentItemId) === String(it.id))
           : (!st.room.following && st.currentId === it.id && st.playback.loaded);
-        const played = !isCur && isItemPlayed(it, scope);
+        const played = !isCur && isItemPlayed(it);
         const entry = { it: it, idx: idx, isCur: isCur, played: played };
         if (played) playedList.push(entry);
         else unplayedList.push(entry);
@@ -1815,7 +1816,7 @@
         const played = entry.played;
         const state = isCur ? "current" : played ? "played" : "new";
         const stateLabel = isCur
-          ? (showRoom ? (st.room.clock && st.room.clock.paused === false ? "播放中" : "当前") : "播放中")
+          ? (showRoom ? (st.room.clock && st.room.clock.paused === false ? "播放中" : "当前") : (st.playback.paused || st.playback.ended ? "当前" : "播放中"))
           : played ? "已播放" : "未播放";
         const stateAttr = showRoom
           ? 'data-room-state="' + state + '"'
@@ -1851,26 +1852,23 @@
       };
 
       const scopeKey = showRoom ? "room" : "personal";
-      const hasGroups = playedList.length > 0;
-      const isPlayedOpen = Boolean(st.playedOpen && st.playedOpen[scopeKey]);
-
-      let html = "";
-      if (hasGroups) {
-        html += '<div class="yqk-group-label"><span>未播放</span><span class="yqk-num">' + unplayedList.length + '</span></div>';
-        html += unplayedList.length
-          ? '<div class="yqk-rows" data-list-scope="' + scopeKey + '">' + unplayedList.map(renderRow).join("") + '</div>'
-          : '<div class="yqk-group-empty">没有未播放的影片</div>';
-        html +=
-          '<button type="button" class="yqk-group-toggle" data-act="toggle-played" data-scope="' + scopeKey + '" aria-expanded="' + isPlayedOpen + '">' +
-            '<span>已播放<span class="yqk-num">' + playedList.length + '</span></span>' +
-            icon(isPlayedOpen ? "down" : "right", 13) +
-          '</button>' +
-          '<div class="yqk-rows yqk-played-rows" data-list-scope="' + scopeKey + '"' + (isPlayedOpen ? "" : " hidden") + '>' +
-            playedList.map(renderRow).join("") +
-          '</div>';
-      } else {
-        html += '<div class="yqk-rows" data-list-scope="' + scopeKey + '">' + unplayedList.map(renderRow).join("") + '</div>';
-      }
+      const isPlayedOpen = playedList.length > 0 && st.playedOpen[scopeKey];
+      const groupTitle = unplayedList.some(entry => entry.isCur) ? "当前与未播放" : "未播放";
+      const listAttr = ' data-list-scope="' + scopeKey + '"';
+      const html =
+        '<div class="yqk-group-label"' + listAttr + '><span>' + groupTitle + '</span><span class="yqk-num">' + unplayedList.length + '</span></div>' +
+        (unplayedList.length
+          ? '<div class="yqk-rows"' + listAttr + '>' + unplayedList.map(renderRow).join("") + '</div>'
+          : '<div class="yqk-group-empty"' + listAttr + '>没有未播放的影片</div>') +
+        (playedList.length
+          ? '<button type="button" class="yqk-group-toggle" data-act="toggle-played" data-scope="' + scopeKey + '"' + listAttr + ' aria-expanded="' + isPlayedOpen + '">' +
+              '<span>已播放<span class="yqk-num">' + playedList.length + '</span></span>' +
+              icon(isPlayedOpen ? "down" : "right", 13) +
+            '</button>' +
+            '<div class="yqk-rows yqk-played-rows"' + listAttr + (isPlayedOpen ? "" : " hidden") + '>' +
+              playedList.map(renderRow).join("") +
+            '</div>'
+          : '<div class="yqk-group-label"' + listAttr + '><span>已播放</span><span class="yqk-num">0</span></div>');
 
       return (
         html +
@@ -2108,8 +2106,14 @@
         return;
       }
       if (isPrivateInRoom() && st.playback.loaded) {
-        elStageBanner.hidden = false;
         const chase = st.room.catchup;
+        // 有播控栏且没有侧栏时，追赶、等待和回房只在播控栏显示。
+        if ((chase || st.room.replay) && showPlayerStage() && (st.role === "player" || st.folded)) {
+          elStageBanner.hidden = true;
+          elStageBanner.replaceChildren();
+          return;
+        }
+        elStageBanner.hidden = false;
         if (chase) {
           if (chase.direction === "ahead") {
             const waiting = Boolean(chase.active || chase.waiting);
@@ -2144,11 +2148,6 @@
           return;
         }
         if (st.room.replay) {
-          // 独立放映窗里双进度条和播控栏右侧「回到房间」按钮已完整覆盖，避免在画面上重复叠浮条
-          if (st.role === "player") {
-            elStageBanner.hidden = true;
-            return;
-          }
           if (!elStageBanner.querySelector(".yqk-replay")) {
             elStageBanner.className = "yqk-stage-banner private";
             elStageBanner.innerHTML =
@@ -2236,6 +2235,7 @@
         return;
       }
       if (st.role === "player" && !st.playback.loaded) {
+        if (elVideoSlot.querySelector(".yqk-slot-empty.is-idle")) return;
         elVideoSlot.innerHTML =
           '<div class="yqk-slot-empty is-idle" data-video-hole>' +
             icon("film", 34) +
@@ -2253,7 +2253,7 @@
     }
 
     function renderDeck() {
-      const visible = showPlayerStage();
+      const visible = showPlayerStage() && (st.playback.loaded || st.playback.replacing);
       elDeck.hidden = !visible;
 
       const pb = st.playback;
@@ -2286,7 +2286,7 @@
         rightKey = "sync|" + syncDesc + latency + roomRateTag + "|" + st.room.members.length;
         rightHtml = '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
           icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</span>';
-      } else if (isPrivateInRoom()) {
+      } else if (visible && isPrivateInRoom() && !st.room.waiting) {
         const inlineChase = Boolean(chase && (st.role === "player" || st.folded));
         const chaseKind = !inlineChase ? "" : chase.direction === "ahead"
           ? ((chase.active || chase.waiting) ? "cancel-wait" : "wait")
@@ -2310,7 +2310,7 @@
         elDeckRight.innerHTML = rightHtml;
       }
 
-      // 进度滑块、内置房间细轨与白线标记（全在 #yqk-deck 固定 26px 槽位内，0 遮挡视频、0 跳动）
+      // 两条进度和房间位置标记共用播控栏的固定高度。
       elDeck.classList.toggle("is-personal-scope", personalScope);
       elSeek.disabled = !hasDur;
       elSeek.title = inRoom
@@ -2920,15 +2920,16 @@
         const isOwner = Boolean(m.is_host || m.host || (st.room.owner && m.name === st.room.owner) || (m.me && amHost));
         const meClickable = canExpandFromMember && m.me;
         return (
-          '<div class="yqk-member' + (meClickable ? " is-me-action" : "") + '"' +
-            (meClickable ? ' data-act="open-player-win" title="点击展开放映窗"' : "") + '>' +
-            '<div class="yqk-member-id">' +
+          (meClickable
+            ? '<button type="button" class="yqk-member is-me-action" data-act="open-player-win" title="点击展开放映窗">'
+            : '<div class="yqk-member">') +
+            '<span class="yqk-member-id">' +
               avatar(m.name || "?", 22) +
               '<span class="yqk-member-name">' + esc(m.name || "成员") + (m.me ? "（你）" : "") + '</span>' +
               (isOwner ? '<span class="yqk-crown" title="房主">' + icon("crown", 12) + '</span>' : "") +
-            '</div>' +
+            '</span>' +
             memberStateHtml(m) +
-          '</div>'
+          (meClickable ? '</button>' : '</div>')
         );
       }).join("");
 
@@ -3094,7 +3095,6 @@
       renderNav();
       renderDrawer(false);
       renderSideBody();
-      renderDockEar();
       notifyLayout();
     }
 
@@ -3219,6 +3219,8 @@
           }
           st.userFolded = !st.userFolded;
           syncSideVisibility();
+          renderStageBanner();
+          renderDeck();
           renderHeader();
           notifyLayout();
           return;
@@ -3906,7 +3908,7 @@
 
       // 2. 从回收站拖回片单直接恢复
       if (dragged.kind === "trash") {
-        if (listHit) {
+        if (listHit && listHit.scope === dragged.scope) {
           await restoreTrashItem(dragged.scope, dragged.id, false);
         }
         return;
@@ -3926,7 +3928,11 @@
           // 同列表精确排序
           const list = dragged.scope === "room" ? st.room.playlist : st.queue.items;
           const fromIdx = list.findIndex(function (it) { return String(it.id) === String(dragged.id); });
-          if (fromIdx < 0) return;
+          if (fromIdx < 0 || !listHit.rowEl) return;
+          // 视觉上相邻的两行在原片单中可能隔着已播放条目。原位松手不能改变连播顺序。
+          const anchor = listHit.rowEl;
+          const neighbor = listHit.position === "before" ? anchor.previousElementSibling : anchor.nextElementSibling;
+          if ([anchor, neighbor].some(row => row && row.dataset.rowId === String(dragged.id))) return;
           const rawIdx = Number.isInteger(listHit.index) ? listHit.index : list.length;
           const to = fromIdx < rawIdx ? Math.max(0, rawIdx - 1) : Math.min(list.length - 1, rawIdx);
           if (to === fromIdx) return;
