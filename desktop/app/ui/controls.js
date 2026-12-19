@@ -68,9 +68,14 @@
     function updateSideButton() {
       const toggle = $('[data-act="toggle-fold"]');
       if (!toggle) return;
-      const expanded = activeMode ? !!st.drawer || shell.classList.contains("peek") : !st.folded;
-      const label = expanded ? "收起侧栏" : "展开侧栏";
+      const expanded = st.role === "player"
+        ? st.panelVisible !== false
+        : (activeMode ? !!st.drawer || shell.classList.contains("peek") : !st.folded);
+      const label = st.role === "player"
+        ? (expanded ? "收起侧边栏" : "展开侧边栏")
+        : (expanded ? "收起侧栏" : "展开侧栏");
       if (toggle.title !== label) toggle.title = label;
+      toggle.setAttribute("aria-label", label);
       toggle.classList.toggle("lit", expanded);
       toggle.setAttribute("aria-expanded", String(expanded));
     }
@@ -184,7 +189,7 @@
       }
     }
     function toggleSide() {
-      if (!activeMode) return false;
+      if (st.role === "player" || !activeMode) return false;
       shell.classList.toggle("peek");
       updateSideButton();
       wake();
