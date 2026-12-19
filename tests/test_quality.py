@@ -101,6 +101,62 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
         await q.tick()
         b.mpv.command.assert_awaited_with("set_property", "vid", 7)
 
+    async def test_frozen_timestamp_without_cache_flag_is_not_success(self):
+        b, q = self.bridge, self.bridge._quality
+        await self.choose(8)
+        self.select(8)
+        b.pos += .22
+        for _ in range(8):
+            q.since -= 1
+            await q.tick()
+        self.assertTrue(q.restoring)
+        b.mpv.command.assert_awaited_with("set_property", "vid", 7)
+
+    async def test_fresh_seek_alone_does_not_prove_decoding(self):
+        b, q = self.bridge, self.bridge._quality
+        await self.choose(8)
+        self.select(8)
+        q.since -= 3
+        b.pos += 60
+        await q.tick()
+        self.assertEqual(q.active, 8)
+        for _ in range(2):
+            q.since -= 1
+            b.pos += .25
+            await q.tick()
+        self.assertIsNone(q.active)
+        self.assertEqual(b.mpv.command.await_count, 1)
+
+    async def test_burst_preserves_confirmed_track_over_unproven_intermediate(self):
+        b, q = self.bridge, self.bridge._quality
+        await self.choose(8)
+        self.select(8)
+        await self.choose(9)
+        q.since -= 1
+        b.pos += .3
+        await q.tick()
+        self.assertEqual(q.active, 9)
+        self.select(9)
+        q.since -= 9
+        await q.tick()
+        b.mpv.command.assert_awaited_with("set_property", "vid", 7)
+
+    async def test_playback_resuming_at_timeout_gets_one_more_sample(self):
+        b, q = self.bridge, self.bridge._quality
+        await self.choose(8)
+        self.select(8)
+        q.since -= 7
+        await q.tick()
+        q.since -= 1
+        b.pos += .25
+        await q.tick()
+        self.assertEqual(q.active, 8)
+        q.since -= 1
+        b.pos += .25
+        await q.tick()
+        self.assertIsNone(q.active)
+        self.assertEqual(b.mpv.command.await_count, 1)
+
     async def test_invalid_and_cancelled_choices_leave_no_stale_switch(self):
         b, q = self.bridge, self.bridge._quality
         await self.choose(8)

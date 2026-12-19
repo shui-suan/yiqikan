@@ -83,6 +83,7 @@ class QualitySwitch:
             self.active = vid
             self.since = now()
             self.baseline = getattr(b, "pos", None)
+            self.sample_at = self.advances = 0
         try:
             await asyncio.wait_for(apply(), IPC_TIMEOUT)
         except asyncio.TimeoutError:
@@ -98,11 +99,19 @@ class QualitySwitch:
         elapsed = now() - self.since
         if elapsed < SETTLE:
             return
-        advanced = b.pos is not None and self.baseline is not None and b.pos > self.baseline + .1
-        if b.pos is not None and (self.baseline is None or b.pos < self.baseline):
-            self.baseline = b.pos
-        stable = (b.m.get("vid") == self.active and not b.m.get("paused-for-cache")
-                  and (b.m.get("pause") or advanced))
+        # A few queued frames can move time-pos once and then freeze without
+        # paused-for-cache. Require two separate, recent advances at a plausible
+        # speed (the controls support up to 4x). A seek isn't proof of decoding.
+        selected = b.m.get("vid") == self.active
+        paused = selected and b.m.get("pause")
+        dt = elapsed - self.sample_at
+        if dt >= .2:
+            moved = (selected and not b.m.get("paused-for-cache") and b.pos is not None
+                     and self.baseline is not None and 0 < b.pos - self.baseline <= 5 * dt + .5)
+            self.advances = self.advances + 1 if moved else 0
+            self.baseline, self.sample_at = b.pos, elapsed
+        stable = (selected and not b.m.get("paused-for-cache")
+                  and self.advances >= 2 and elapsed >= CONFIRM)
         try:
             if self.queued is not None:
                 if stable:
@@ -110,13 +119,14 @@ class QualitySwitch:
                 target, self.queued = self.queued, None
                 self.restoring = False
                 await self._select(target)
-            elif stable and (b.m.get("pause") or elapsed >= CONFIRM):
-                # Some streams decode the first few queued frames, then block.
-                # Don't discard the fallback as soon as one timestamp changed.
+            elif stable or paused:
                 if self.restoring:
                     b.toast("info", "已恢复到上一个可播放的画质")
                 self.reset()
             elif elapsed >= STALL:
+                # Let the next one-second poll confirm a just-resumed stream.
+                if self.advances == 1 and elapsed < STALL + 2:
+                    return
                 if not self.restoring and self.good is not None and self.good != self.active:
                     self.restoring = True
                     await self._select(self.good)
