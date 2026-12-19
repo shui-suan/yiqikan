@@ -163,6 +163,7 @@
       connectionError: "",
       role: role,            // "combined" | "player" | "panel"
       docked: "right",       // "right" | "left" | "none"
+      playerVisible: false,
       prefs: readStoredPrefs(client),
       view: role === "player" ? "player" : "home", // "home"（选片/房间大厅） | "player"（大画面放映）
       theme: readStoredTheme(),
@@ -815,10 +816,14 @@
       return Boolean(st.playback.loaded || st.loadingLabel);
     }
 
+    function wantPlayerStage() {
+      return st.view === "player" && (st.playback.loaded || st.playback.replacing);
+    }
+
     function showPlayerStage() {
       if (st.role === "panel") return false;
       if (st.role === "player") return true;
-      return st.view === "player" && (st.playback.loaded || st.playback.replacing);
+      return wantPlayerStage();
     }
 
     function showMiniVideo() {
@@ -923,8 +928,8 @@
 
     let windowResize;
     function syncWindow() {
-      if (!client.setWindowMode || !st.connected) return;
-      const compact = !showPlayerStage();
+      if (!client.setWindowMode || !st.connected || st.role === "player") return;
+      const compact = !wantPlayerStage();
       if (compact && (st.playback.loading || (st.room.loading && st.room.following))) return;
       let height = 700;
       if (st.drawer) {
@@ -1108,12 +1113,12 @@
       const nextLoaded = pb.loaded !== undefined ? Boolean(pb.loaded) : hasContent;
       const nextLoading = pb.loading !== undefined ? Boolean(pb.loading) : false;
       // 房间换片可能先报告旧片卸载，再报告新片加载，期间不折叠画面。
-      const replacing = showPlayerStage() && (nextLoading || (!nextLoaded && st.room.loading && st.room.following));
+      const replacing = wantPlayerStage() && (nextLoading || (!nextLoaded && st.room.loading && st.room.following));
       // 只在用户偏好设为「播完收起」时才处理真正的片尾边沿；默认停留或连播时不强制缩窗。
       if (!pb.ended || !nextLoaded || nextLoading || pb.item_id !== prev.item_id) clearTimeout(endTimer);
-      if (st.prefs.end === "compact" && pb.ended && !prev.ended && nextLoaded && !nextLoading && showPlayerStage()) {
+      if (st.prefs.end === "compact" && pb.ended && !prev.ended && nextLoaded && !nextLoading && wantPlayerStage()) {
         endTimer = setTimeout(function () {
-          if (!destroyed && st.connected && st.prefs.end === "compact" && st.playback.ended && showPlayerStage() && !st.drawer && !(st.room.following && st.room.loading)) {
+          if (!destroyed && st.connected && st.prefs.end === "compact" && st.playback.ended && wantPlayerStage() && !st.drawer && !(st.room.following && st.room.loading)) {
             transitionView("home", false);
             fetchHistoryQuietly(50);
           }
@@ -1235,6 +1240,10 @@
             st.docked = ws.docked;
             changed = true;
           }
+          if (typeof ws.player_visible === "boolean" && ws.player_visible !== st.playerVisible) {
+            st.playerVisible = ws.player_visible;
+            changed = true;
+          }
           if (changed) renderAll();
         }).catch(function () {});
       } catch (err) {
@@ -1311,6 +1320,10 @@
         }
         if (payload.docked && ["right", "left", "none"].indexOf(payload.docked) >= 0 && payload.docked !== st.docked) {
           st.docked = payload.docked;
+          changed = true;
+        }
+        if (typeof payload.player_visible === "boolean" && payload.player_visible !== st.playerVisible) {
+          st.playerVisible = payload.player_visible;
           changed = true;
         }
         if (changed) renderAll();
@@ -1861,10 +1874,12 @@
       const resumable = st.historyEnabled ? st.history.find(function (h) { return !h.done && h.pos > 0; }) : null;
       const hasHistory = !inRoom && st.historyEnabled && st.history.length > 0;
 
-      // 1. 若正在播放并切回选片：顶部轻播报 + 右侧紧贴小窗槽（上方 #video-slot，下方 -5/▶/+5 HWND-safe）
+      // 1. 若正在播放：单窗口切回选片时带右侧小窗槽；双窗口面板页仅显示精简播报与放映窗开关
       if (st.playback.loaded) {
+        const isPanelOnly = st.role === "panel";
+        const playerOpen = wantPlayerStage();
         blocks.push(
-          '<section class="yqk-mini-bar">' +
+          '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
             '<div class="yqk-mini-meta">' +
               '<span class="yqk-kicker">' + (st.playback.ended ? "已播完" : inRoom && st.room.following ? "房间正在放映" : "正在播放") + '</span>' +
               '<div class="yqk-hero-title">' + esc(st.playback.title || "当前影片") + '</div>' +
@@ -1872,17 +1887,26 @@
                 (st.playback.dur ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur) : "正在播放") +
               '</div>' +
               '<div class="yqk-mini-actions">' +
-                '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>' +
+                (isPanelOnly
+                  ? (playerOpen
+                      ? '<button type="button" class="yqk-btn plain sm" data-act="go-home">收起放映窗</button>'
+                      : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
+                    '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
+                    '<button type="button" class="yqk-btn quiet sm" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                    '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>'
+                  : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
             '</div>' +
-            '<div class="yqk-mini-slot-shell">' +
-              '<div class="yqk-mini-spacer"></div>' +
-              '<div class="yqk-mini-dock-ctrl">' +
-                '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
-                '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
-                '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
-              '</div>' +
-            '</div>' +
+            (isPanelOnly
+              ? ""
+              : '<div class="yqk-mini-slot-shell">' +
+                  '<div class="yqk-mini-spacer"></div>' +
+                  '<div class="yqk-mini-dock-ctrl">' +
+                    '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
+                    '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                    '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
+                  '</div>' +
+                '</div>') +
           '</section>'
         );
       } else if (!inRoom && resumable) {
@@ -2506,11 +2530,13 @@
               seg("pref-follow", st.prefs.follow, followOpts) +
               '<small class="yqk-pref-hint">决定朋友发起播放时，你是否自动跟随展开画面。</small>' +
             '</div>' +
-            (st.role === "combined" ? "" : '<div class="yqk-pref-group">' +
-              '<div class="yqk-pref-title">控制面板位置</div>' +
-              seg("pref-dock", st.docked, dockOpts) +
-              '<small class="yqk-pref-hint">控制独立小面板吸附在播放器左侧、右侧或自由悬浮。</small>' +
-            '</div>') +
+            (st.role !== "combined"
+              ? '<div class="yqk-pref-group">' +
+                  '<div class="yqk-pref-title">控制面板位置</div>' +
+                  seg("pref-dock", st.docked, dockOpts) +
+                  '<small class="yqk-pref-hint">控制独立小面板吸附在播放器左侧、右侧或自由悬浮。</small>' +
+                '</div>'
+              : "") +
             '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">界面外观</div>' +
               seg("pref-theme", st.theme, themeOpts) +
@@ -2602,7 +2628,7 @@
       }
       const nextKey = JSON.stringify([
         st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
-        st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.docked,
+        st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.role, st.docked,
         st.trash.scope, st.trash.personal.total, st.trash.room.total, st.trash.confirmClear,
         st.room.controlMode, st.room.isHost,
       ]);
@@ -2940,7 +2966,7 @@
     }
 
     function renderAll() {
-      if (showPlayerStage()) compactByChoice = false;
+      if (wantPlayerStage()) compactByChoice = false;
       applyTheme();
       syncSideVisibility();
       renderToast();
