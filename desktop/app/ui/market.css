@@ -60,6 +60,7 @@
 .mk-bar { padding: 10px 9px 8px var(--mk-gutter); gap: 2px; }
 .mk-bar h3 { font-size: 15px; font-weight: 600; flex: 1; white-space: nowrap; }
 .mk-bar .yqk-btn.quiet { color: var(--mk-muted); }
+.mk-bar [data-mk="back"] { margin-right: 6px; }
 .mk-nav {
   margin-inline: var(--mk-gutter);
   padding: 3px;
@@ -141,6 +142,21 @@
   background: color-mix(in srgb, #329880 12%, transparent);
 }
 .mk-row p { grid-column: 1 / -1; color: var(--mk-muted); line-height: 1.65; padding-left: 48px; }
+.mk-clock {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 12px 0;
+  font-size: 11px;
+  color: var(--mk-muted);
+}
+.mk-row .mk-clock { margin: 4px 0 0; padding-left: 48px; grid-template-columns: 1fr auto; }
+.mk-clock time { color: var(--yqk-text); font-variant-numeric: tabular-nums; }
+.mk-clock progress { appearance: none; grid-column: 1 / -1; height: 4px; width: 100%; }
+.mk-clock progress::-webkit-progress-bar { background: var(--yqk-line); border-radius: 4px; }
+.mk-clock progress::-webkit-progress-value { background: var(--mk-ink); border-radius: 4px; }
 .yqk-market .mk-install {
   min-width: 52px;
   background: var(--yqk-text);
@@ -189,7 +205,7 @@
 @container market (max-width: 295px) {
   .mk-filters { flex-wrap: wrap; }
   .mk-search { flex-basis: 100%; }
-  .mk-row p { padding-left: 0; }
+  .mk-row p, .mk-row .mk-clock { padding-left: 0; }
   .mk-view { gap: 6px; }
   .mk-symbol { width: 29px; height: 29px; border-radius: 9px; }
   .mk-bar { gap: 0; }

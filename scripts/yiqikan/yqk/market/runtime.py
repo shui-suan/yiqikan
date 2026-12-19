@@ -17,8 +17,10 @@ class WatchClock:
         self.minutes = minutes
         self.elapsed = 0.0
         self.last = None
+        self.counting = False
 
     def sample(self, wall, playing, pos):
+        self.counting = False
         previous = self.last
         self.last = (wall, pos) if playing and pos is not None else None
         if not previous or not self.last:
@@ -27,6 +29,7 @@ class WatchClock:
         advanced = pos - previous[1]
         if not (0 < dt <= 3.0 and 0 < advanced <= 5 * dt + .5):
             return False
+        self.counting = True
         self.elapsed += dt
         if self.elapsed < self.minutes * 60:
             return False
@@ -65,6 +68,13 @@ class Runtime:
                 self._changed()
                 return result
             async with self.lock:
+                if action in ("clock", "reset_clock"):
+                    if action == "reset_clock":
+                        if (not self.clock or payload.get("id") != self.clock_id or
+                                type(payload.get("revision")) is not int or payload["revision"] != self.revision):
+                            raise BridgeError("STALE", "休息提醒已变化，请重新查看")
+                        self.clock = WatchClock(self.clock.minutes)
+                    return self._clock_status()
                 previous = self.revision, self.issue
                 if action == "_startup":
                     state, issue = await loop.run_in_executor(None, self.service.local.load)
@@ -77,6 +87,8 @@ class Runtime:
                 if issue and issue != previous[1]:
                     log.warning("plugin records unavailable (%s)", issue)
                 self._apply(state)
+                if action in ("list", "detail"):
+                    result["clock"] = self._clock_status()
                 if action in ACTIONS or previous != (self.revision, self.issue):
                     self._changed()
                 return result
@@ -99,10 +111,17 @@ class Runtime:
             return BridgeError("UNAVAILABLE", "插件操作未完成，请稍后重试")
         finally:
             self.busy -= 1
-            if action != "_startup":
+            if action not in ("_startup", "clock", "reset_clock"):
                 self.last_query = now()
             if action == "refresh":
                 self.refreshing = False
+
+    def _clock_status(self):
+        # Desktop only. No room event, media metadata, file write or network I/O.
+        if not self.clock:
+            return {}
+        return dict(id=self.clock_id, elapsed=int(self.clock.elapsed),
+                    period=60 * self.clock.minutes, counting=self.clock.counting)
 
     def _changed(self):
         self.bridge.emit_entry("plugin.event", {"plugin_id": "market", "name": "changed",

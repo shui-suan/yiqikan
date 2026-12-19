@@ -220,6 +220,12 @@ else:
         before = clock.elapsed
         await asyncio.sleep(2.2)
         self.assertEqual(before, clock.elapsed)
+        with self.assertRaises(BridgeError):
+            await self.command("market.clock")
+        status = await self.market("clock")
+        self.assertEqual(status["elapsed"], int(before))
+        self.assertFalse(status["counting"])
+        self.assertEqual(status["period"], 60)
         await self.command("control.play")
         await self.command("subscribe", topics=["toast"])
         event = json.loads(await asyncio.wait_for(self.reader.readline(), 68))

@@ -121,6 +121,7 @@ async def first(panel):
     await tap(panel, BREAK + " [data-mk=quick-toggle]")
     assert await panel.js("q('"+BREAK+" [data-mk=quick-toggle]').getAttribute('aria-pressed')==='false'")
     await tap(panel, BREAK + " [data-mk=quick-toggle]")
+    assert await panel.js("q('.mk-clock progress')?.max===53*60")
     await snap(panel, "installed")
     await change(panel, ".mk-filter", "updates")
     await ready(panel, BREAK)
@@ -198,6 +199,20 @@ async def first(panel):
     start = await player.js("last.pos")
     await player.until("last.pos>%s" % (start + .4))
     print("通过  双窗旧草稿不能写回已撤权限，重新读取和启停时视频继续播放")
+    await button(panel, "back")
+    await tap(panel, BREAK + " .mk-view")
+    await button(panel, "toggle")
+    await panel.until("q('.mk-clock progress')?.value>=1", 6)
+    await change(panel, "[name=minutes]", 24, "input")
+    await panel.until("q('.mk-clock progress')?.value>=3", 5)
+    assert await panel.js("q('[name=minutes]').value==='24' && q('.mk-clock progress').max===53*60")
+    await snap(panel, "clock")
+    await button(panel, "reset-clock")
+    assert await panel.js("q('.mk-clock progress').value===0 && q('[name=minutes]').value==='24'")
+    await change(panel, "[name=minutes]", 53, "input")
+    await button(panel, "toggle")
+    assert not await panel.js("!!q('.mk-clock')")
+    print("通过  真实播放计时、手动重置、停用清除，计时刷新不覆盖设置草稿")
 
 
 async def second(panel):

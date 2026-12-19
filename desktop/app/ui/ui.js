@@ -1162,6 +1162,7 @@
     }
 
     function applyPlayback(pb) {
+      if (marketView) marketView.clockTick();
       if (!pb || typeof pb !== "object") return;
       const prev = st.playback;
       const hasContent = Boolean(

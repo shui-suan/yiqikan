@@ -38,12 +38,14 @@
     `<option value="${key}"${key === selected ? " selected" : ""}>${label}</option>`;
   const describe = obj => obj.permissions.map(k => permissions[k]).join(" · ");
   const scale = key => fields[key][4] === "%" ? 100 : 1;
+  const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
   function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
     let tab = "all", category = "all", filter = "installed", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft;
     let nativeKey, hasDanmaku = enabled("danmaku");
+    let clockBox, clockPending, nextTick = 0;
     const request = (action, data = {}) => client.request("market." + action, data);
     const $ = selector => root.querySelector(selector);
     root.innerHTML = `<div class="mk-bar">
@@ -91,6 +93,42 @@
       nativeKey = html;
       content.innerHTML = `<p class="mk-meta mk-native">随播放器提供，沿用本机设置。</p>${html}`;
     }
+    function clockSlot(id, clock, editable = false) {
+      if (id !== clock?.id) return "";
+      return `<div class="mk-clock" data-clock="${esc(id)}">
+        <span></span><time></time>${editable ? btn("reset-clock", "重新计时", "quiet") : ""}
+        <progress aria-label="本轮实际观看时间"></progress></div>`;
+    }
+    function renderClock(value, fresh = false) {
+      if (fresh) clockBox = $(".mk-clock");
+      if (!clockBox || clockBox.dataset.clock !== value?.id || !value?.period) return;
+      clockBox.querySelector("span").textContent = value.counting ? "观看计时中" : value.elapsed ? "计时已暂停" : "等待播放";
+      clockBox.querySelector("time").textContent = minutes(value.elapsed) + " / " + minutes(value.period);
+      const bar = clockBox.querySelector("progress");
+      bar.max = value.period;
+      bar.value = value.elapsed;
+      const reset = clockBox.querySelector("button");
+      if (reset) reset.disabled = !value.elapsed || stale;
+    }
+    // Piggyback on visible playback reports. There is no background timer or
+    // repeated list rendering, and the response never includes media metadata.
+    async function clockTick() {
+      if (!clockBox?.isConnected || clockPending || busy || stale || dead || document.hidden ||
+          performance.now() < nextTick) return;
+      nextTick = performance.now() + 900;
+      const box = clockBox;
+      clockPending = true;
+      try {
+        const value = await request("clock");
+        if (dead || busy || stale || box !== clockBox || !value?.id) return;
+        (detail || page).clock = value;
+        renderClock(value);
+      } catch (_) {
+        // Ordinary operations report connection errors. Do not interrupt a
+        // settings draft with a secondary error while the player reconnects.
+        if (box.isConnected) box.querySelector("span").textContent = "等待连接";
+      } finally { clockPending = false; }
+    }
     function renderList(keepPosition) {
       const top = content.scrollTop;
       const rows = page.items.map((row, i) => {
@@ -111,7 +149,7 @@
             `data-i="${i}" aria-pressed="${row.enabled}" aria-label="启用 ${esc(row.name)}"`) :
           btn(install ? "quick" : "detail", action, install ? "mk-install" : (row.update || needsDanmaku) ? "mk-update" : "quiet",
             `data-i="${i}" aria-label="${action} ${esc(row.name)}"`)}
-          <p>${esc(row.description)}</p></article>`;
+          <p>${esc(row.description)}</p>${clockSlot(row.id, page.clock)}</article>`;
       }).join("");
       const footer = `<p class="mk-note">${glyph("shield", 14)}<span>插件只使用列出的权限。仅手动刷新时连接 GitHub。</span></p>`;
       const issue = page.blocked ? esc(page.blocked) : `插件存档损坏，已隔离异常记录。${btn("repair", "备份并修复")}`;
@@ -124,6 +162,7 @@
           ${btn("prev", "上一页", "quiet", offset ? "" : "disabled")}<span>${offset + 1}–${offset + page.items.length} / ${page.total}</span>
           ${btn("next", "下一页", "quiet", offset + page.items.length < page.total ? "" : "disabled")}</div>` : "") + footer;
       content.scrollTop = keepPosition ? top : 0;
+      renderClock(page.clock, true);
     }
     async function list(keepPosition = false) {
       clearTimeout(queryTimer);
@@ -230,6 +269,7 @@
         ${obj.kind === "danmaku" && !enabled("danmaku") ?
           `<div class="mk-warning mk-dependency">开启后，播放 B 站视频时会向该站请求弹幕。${btn("enable-danmaku", "开启内置弹幕", "plain")}</div>` : ""}
         <div class="mk-buttons">${action}${d.installed && !current && !preview ? btn("current", "已装版本", "quiet") : ""}</div>
+        ${current && !preview && !d.damaged ? clockSlot(obj.id, d.clock, true) : ""}
         ${current && d.compatible && !d.damaged && !preview ? editForm(d) : ""}
         ${d.installed && !d.damaged && !preview ? `<div class="mk-section mk-buttons">
           ${d.previous ? btn("rollback", "回退到 " + d.previous) : ""}
@@ -238,6 +278,7 @@
       </div>`;
       draft = $(".mk-values") ? { ...d.settings } : null;
       dirty = stale = false;
+      renderClock(d.clock, true);
     }
     async function show(id, version, keepPosition = false, raw = null) {
       clearTimeout(queryTimer);
@@ -302,6 +343,11 @@
       switch (action) {
         case "tab": return selectTab(target.dataset.tab);
         case "reset": return selectTab("all");
+        case "reset-clock":
+          detail.clock = await request("reset_clock", { id: obj.id, revision });
+          renderClock(detail.clock);
+          setStatus("已从本次休息后重新计时");
+          return;
         case "enable-danmaku":
           await togglePlugin("danmaku", true);
           if (enabled("danmaku")) {
@@ -441,6 +487,7 @@
     if (focusId) change(() => show(focusId));
     else list();
     return {
+      clockTick,
       key(e) {
         if (dead || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return false;
         const search = $(".mk-search input");

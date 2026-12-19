@@ -393,6 +393,38 @@ class StoreTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clock_readout_is_local_resettable_and_does_not_change_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = Mock()
+            bridge.store.dir = tmp
+            runtime = Runtime(bridge)
+            info = await runtime.request("detail", {"id": REST})
+            self.assertEqual(info["clock"], {})
+            obj = info["manifest"]
+            saved = await runtime.request("install", dict(id=REST, version=obj["version"],
+                                                         grants=obj["permissions"], sha256=info["sha256"]))
+            revision = saved["revision"]
+            before = runtime.service.local.path.read_bytes()
+            runtime.clock.sample(1, True, 100)
+            runtime.clock.sample(3, True, 103)
+            bridge.emit_entry.reset_mock()
+            with patch.object(s, "read_file", side_effect=AssertionError):
+                tick = await runtime.request("clock", {})
+                self.assertEqual(tick, dict(id=REST, elapsed=2, period=60*obj["defaults"]["minutes"],
+                                            counting=True))
+                runtime.clock.sample(4, False, 103)
+                self.assertFalse((await runtime.request("clock", {}))["counting"])
+                args = dict(id=REST, revision=revision - 1)
+                self.assertEqual((await runtime.request("reset_clock", args)).code, "STALE")
+                self.assertEqual(runtime.clock.elapsed, 2)
+                args["revision"] = revision
+                self.assertEqual((await runtime.request("reset_clock", args))["elapsed"], 0)
+            bridge.emit_entry.assert_not_called()
+            self.assertEqual(runtime.service.local.path.read_bytes(), before)
+            await runtime.request("permissions", dict(id=REST, grants=[]))
+            self.assertEqual(await runtime.request("clock", {}), {})
+            self.assertEqual((await runtime.request("reset_clock", args)).code, "STALE")
+
     async def test_write_with_unreadable_permission_store_suspends_existing_effect(self):
         with tempfile.TemporaryDirectory() as tmp:
             bridge = Mock()

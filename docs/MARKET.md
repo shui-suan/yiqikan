@@ -118,6 +118,8 @@ python -B acceptance/test_player.py
 | `market.settings` | `id` 和完整 `settings`。回到默认值时取消该字段的自定义覆盖。 |
 | `market.permissions` | `id` 与权限名数组 `grants`。撤权即停用。 |
 | `market.configure` | 同时提交 `id`、详情的整数 `revision`、完整 `settings` 和 `grants`。一项无效则全部撤销，过期版本返回 `STALE`，请重新读取后由用户核对。 |
+| `market.clock` | 仅供桌面市场读取当前提醒的 `id`、`elapsed`（实际观看秒数）、`period`（间隔秒数）与 `counting`。没有启用的提醒时返回 `{}`。与列表、详情内的 `clock` 一致。 |
+| `market.reset_clock` | 通过 `id` 和 `revision` 校验当前启用的提醒。重新计时只清零当前进程的时间，不改设置，不操作播放器或房间。 |
 | `market.update` | `id`、`version`、`sha256`，更新离线包时附 `package`。不能借升级扩权。 |
 | `market.rollback`、`market.uninstall` | `id`。仅回退会保留当前权限和启用状态。 |
 | `market.refresh` | 无参数。只按用户操作发起请求。 |
