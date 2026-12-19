@@ -249,7 +249,11 @@ async def main():
             print("通过  普通直链、无扩展名和含签名参数直链")
         except Exception:
             if app.cdp:
-                print(await app.js("({result:window.result,pos:window.last?.pos,dur:window.last?.dur,trust:!!document.querySelector('[data-act=trust-confirm]')})"))
+                print(await app.js("""(()=>{const p=window.last || {};
+                    return {result:window.result,pos:p.pos,dur:p.dur,height:p.height,rate:p.rate,
+                            ready:p.ready,loaded:p.loaded,paused:p.paused,buffering:p.buffering,
+                            loading:p.loading,trust:!!document.querySelector('[data-act=trust-confirm]')};
+                })()"""))
             log = Path(app.config).parent / "app/url-test.log"
             if log.exists():
                 for line in [s for s in log.read_text(encoding="utf8",errors="replace").splitlines()

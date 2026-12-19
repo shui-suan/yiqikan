@@ -771,7 +771,9 @@
       st.seekPersonalShift = false;
       try {
         const payload = { pos: target, mode: "absolute" };
-        if (st.room.active) payload.scope = personalOnly ? "personal" : "room";
+        // A preceding room.private can still be in flight. Let the backend
+        // resolve the main track after it, reserving explicit room seeks for the public track.
+        if (personalOnly) payload.scope = "personal";
         await client.request("control.seek", payload);
       } catch (err) {
         showToast("error", (err && err.message) || "跳转失败");
@@ -2504,11 +2506,11 @@
               seg("pref-follow", st.prefs.follow, followOpts) +
               '<small class="yqk-pref-hint">决定朋友发起播放时，你是否自动跟随展开画面。</small>' +
             '</div>' +
-            '<div class="yqk-pref-group">' +
+            (st.role === "combined" ? "" : '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">控制面板位置</div>' +
               seg("pref-dock", st.docked, dockOpts) +
               '<small class="yqk-pref-hint">控制独立小面板吸附在播放器左侧、右侧或自由悬浮。</small>' +
-            '</div>' +
+            '</div>') +
             '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">界面外观</div>' +
               seg("pref-theme", st.theme, themeOpts) +
@@ -3318,9 +3320,7 @@
           if (!st.playback.loaded || st.locked) return;
           try {
             const payload = { pos: act === "ctrl-back10" ? -5 : 5, mode: "relative" };
-            if (st.room.active) {
-              payload.scope = (isPrivateInRoom() || !canControlRoom()) ? "personal" : "room";
-            }
+            if (st.room.active && (isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
             await client.request("control.seek", payload);
           } catch (err) { showToast("error", (err && err.message) || "跳转失败"); }
           return;

@@ -552,6 +552,39 @@ check("提示、成员和追赶不挤压画面，折叠侧栏时提示仍可见"
   await p.waitForSelector("#yqk-shell > #yqk-notices #yqk-stage-banner");
 });
 
+for (const scope of ["personal", "room"]) {
+  check((scope === "room" ? "房间" : "个人") + "片单拖入回收站，拖动只携带 ID 和来源，撤销恢复", async (p, act, choose) => {
+    await choose("lobby");
+    await p.waitForSelector(".compact #yqk-chat-input");
+    if (scope === "personal") await act("list-personal");
+    const rows = p.locator("#yqk-landing [data-drag-scope=" + scope + "]");
+    await rows.first().waitFor();
+    const ids = () => rows.evaluateAll(list => list.map(el => el.dataset.rowId));
+    const before = await ids();
+    const data = await rows.first().evaluate(row => {
+      const transfer = window.trashTransfer = new DataTransfer();
+      row.dispatchEvent(new DragEvent("dragstart", { bubbles:true, dataTransfer:transfer }));
+      return JSON.parse(transfer.getData("application/x-yiqikan-item"));
+    });
+    assert.deepEqual(data, {scope:scope === "personal" ? "queue" : "room", id:before[0]});
+    await p.waitForSelector("#yqk-trash-drop.is-open");
+    await p.locator("#yqk-trash-drop").evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const ev = { bubbles:true, cancelable:true, clientX:r.left+r.width/2,
+        clientY:r.top+r.height/2, dataTransfer:window.trashTransfer };
+      for (const type of ["dragover", "drop"]) el.dispatchEvent(new DragEvent(type, ev));
+    });
+    await p.waitForSelector("[data-act=undo-trash]");
+    assert.deepEqual(await ids(), before.slice(1));
+    await act("undo-trash");
+    await rows.first().waitFor();
+    await p.waitForFunction(([scope,id]) => Array.from(document.querySelectorAll("#yqk-landing [data-drag-scope="+scope+"]"))
+      .some(el => el.dataset.rowId === id), [scope,before[0]]);
+    assert.deepEqual(await ids(), before);
+    assert.equal(await p.isVisible("#video-slot"), false);
+  });
+}
+
 check("房间片单标出播放状态，只有松手命中房间落点才加入且不抢播", async (p, act, choose) => {
   await choose("lobby");
   await p.waitForSelector(".compact #yqk-chat-input");

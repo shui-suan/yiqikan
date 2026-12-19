@@ -63,7 +63,7 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 
 - 浏览器回归测试使用 Edge 和 `playwright-core`。优先查找本地 Node 依赖，也支持本机临时目录下已有的 `yiqikan-ui-gpt-playwright` 环境。检查正式入口和独立预览，覆盖九种场景、观看历史、选片小窗、聊天、个人片单隔离、输入焦点、持续拖动进度条、窗口变窄和授权框清理。模拟预览不能证明真实联机已通过。
 - 从源码启动的 `test_desktop.py` 和不带 `--zip` 的 `test_desktop_room.py` 另需已构建的 `desktop/host/bin`、mpv 和 `packaging/deps/SyncCheck.mkv`。可以从便携包的 `media/` 复制这段无声测试片。测试借用 `desktop/host/tests/rig.py`，用临时副本启动正式页面。单窗口测试会短暂显示测试窗口及文件选择框，仅操作其所属进程。测试读取画面区域、真实播放推送和片单状态，验证文件名隐藏、静默入队、取消、全屏、暂停、跳转及关闭同步后的单机播放。
-- `test_desktop_browse.py` 使用临时生成的 90 秒影片。检查实际窗口宽度、置顶、右上角位置、贴左边回位、片尾收回、首页续播、清除记录和粘贴分流。通过测试窗口的调试接口向 WebView2 投放链接和本地文件，不移动桌面鼠标。加 `--zip` 后改用解压版。
+- `test_desktop_browse.py` 使用临时生成的 90 秒影片。检查实际窗口宽度、置顶、右上角位置、贴左边回位、一级静音、片尾默认保持和按设置自动收回、首页续播、清除记录和粘贴分流。通过测试窗口的调试接口向 WebView2 投放链接和本地文件，不移动桌面鼠标。加 `--zip` 后改用解压版。
 - `test_surface_input.py` 只对测试进程的视频窗口投递 Win32 鼠标消息，验证左右分区、长按复原、双击全屏和统一锁定。不移动系统鼠标。硬件命中与焦点路由另用 `desktop/host/tests/test_window.py --input` 验证。
 - `test_desktop_controls.py` 会生成第二条无声视频轨，验证暂停时切换清晰度、倍速、亮度、静音、音量、弹幕设置及画中画。闲置测试把测试窗口暂移至屏幕外，以宿主指针消息模拟唤醒，避免干扰正在使用的键鼠。
 - 100%、125%、150% 通过 WebView2 测试启动参数模拟。三档均检查真实播放画面与网页占位区域的对齐，完整操作流程在 100% 下执行。跨屏拖动、真实多机同看和系统鼠标拖文件仍须独立实测。
@@ -84,6 +84,7 @@ python -B -X utf8 tests/test_multi.py --strict
 python -B -X utf8 tests/test_comments.py
 python -B -X utf8 tests/test_quality.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --actions --catchup --hold
+python -B -X utf8 acceptance/test_desktop_room.py --zip --server --actions --catchup --hold
 python -B -X utf8 acceptance/test_desktop_drop.py
 python -B -X utf8 acceptance/test_desktop_comments.py --online
 python -B -X utf8 acceptance/test_desktop_url.py --formats
@@ -95,7 +96,8 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 ~~~
 
 - 拖放验收在 WebView2 里模拟浏览器交付封面和视频页链接，核对实际片单内容，验证图片提示、链接拖放以及立即播放时的域名确认。无需使用系统鼠标。
-- `--actions` 检查房间投放、等待加入、聊天草稿、交叉快进及已播放标记。`--cycles` 在同一影片反复切换清晰度，核对每次切换后继续播放且画面位置和尺寸保持不变。
+- `--actions` 检查房间投放、拖到房间回收站后两端同步删除与撤销、等待加入、聊天草稿、交叉快进、已播放标记、房主锁定与解锁，以及房间副轨和个人进度独立操作。`--catchup` 同时验证切到「自己看」后立刻跳转不会改动房间进度。
+- `--cycles` 在同一影片反复切换清晰度，核对每次切换后继续播放且画面位置和尺寸保持不变。
 - 正常用例只连接本机临时 HTTP 视频服务，普通 MKV、无扩展名 URL 和带重复参数及特殊编码的测试网址都要通过。服务端按原始请求目标比对签名样例。加 `--formats` 时用包中 mpv 生成临时 MP4、TS 和 m3u8，检查实际分片读取及画面。
 - `--room` 检查先加入后分享，`--late` 改为先分享后加入。拒绝后回房、授权前不请求、确认后取流、换同域新片再次确认均需通过。`--retry` 还会模拟 403 后恢复。
 - `--bili` 使用项目中已有的公开 B 站测试网址。该命令依赖网站网络条件，叠加 `--room` 时确认两端均完成独立解析。可以加 `--test05` 复现上一版故障。

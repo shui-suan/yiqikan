@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_desktop_room import ROOT, rig, action, fit, playhead, released
+from test_desktop_room import ROOT, rig, action, click, fit, playhead, released
 
 
 def bounds(app):
@@ -126,7 +126,24 @@ async def check(app, clip):
     await drag(app, {"items": [], "files": [str(other)]}, "play")
     await app.until("last.ready && last.pos>0 && !q('#yqk-deck').hidden", 6)
     print("通过  播放中清除历史后重启不回写，拖入本地文件直接播放")
+    await click(app, "#yqk-btn-volume")
+    await app.until("last.muted && q('#yqk-btn-volume').getAttribute('aria-pressed')==='true'")
+    await click(app, "#yqk-btn-volume")
+    await app.until("!last.muted")
+    print("通过  点击主音量按钮直接静音和取消静音")
     await playhead(app, 88)
+    await app.until("last.ended", 7)
+    await asyncio.sleep(1.6)
+    assert await app.js("innerWidth>650 && !q('#yqk-deck').hidden && last.ended")
+    print("通过  默认片尾停留大画面")
+    await action(app, "drawer-settings")
+    await click(app, "[data-act=pref-end][data-value=compact]")
+    await app.until("localStorage.getItem('yqk.end')==='compact'")
+    await action(app, "drawer-close")
+    await playhead(app, 88)
+    await app.until("!last.ended")
+    if await app.js("last.paused"):
+        await action(app, "ctrl-toggle")
     await app.until("last.ended && innerWidth===360 && !!q('.has-mini-video') && !q('.yqk-flip-ghost')", 8)
     await action(app, "go-player")
     await app.until("innerWidth>650 && !q('.yqk-flip-ghost')")

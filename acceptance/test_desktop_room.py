@@ -106,6 +106,52 @@ async def connection(mode, tmp):
         yield {}
 
 
+async def trash_and_undo(a, b):
+    """An observer can drag a recommendation to trash and undo without joining playback."""
+    ids = await a.js("entriesSeen.map(it=>it.id)")
+    await b.until("q('#yqk-landing')?.querySelectorAll('[data-drag-scope=room]').length===3", 6)
+    await b.js("""(()=>{
+        const row=q('#yqk-landing').querySelectorAll('[data-drag-scope=room]')[2];
+        window.dragData=new DataTransfer();
+        row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dragData}));
+    })()""")
+    await b.until("q('#yqk-trash-drop.is-open')?.offsetWidth", 4)
+    await b.js("""(()=>{
+        const zone=q('#yqk-trash-drop'), r=zone.getBoundingClientRect();
+        const init={bubbles:true, cancelable:true, dataTransfer:dragData,
+            clientX:r.left+r.width/2, clientY:r.top+r.height/2};
+        for (const type of ['dragover','drop']) zone.dispatchEvent(new DragEvent(type,init));
+    })()""")
+    await b.until("q('[data-act=undo-trash]')?.offsetWidth && entriesSeen.length===2", 4)
+    await a.until("entriesSeen.length===2", 4)
+    assert await a.js("entriesSeen.map(it=>it.id)") == ids[:2]
+    await action(b, "undo-trash")
+    for app in (a, b):
+        await app.until("entriesSeen.length===3", 6)
+        assert await app.js("entriesSeen.map(it=>it.id)") == ids
+    assert await b.js("room.waiting && innerWidth===360 && !last.dur && draft.value==='这条还没发'")
+    print("通过  等候中拖进房间回收站，另一端同步移除，撤销即恢复原顺序，不拉起播放器")
+
+
+async def permission_tracks(a, b):
+    """A owns the room. The lower track belongs to B while B is replaying."""
+    await action(a, "room-control-mode")
+    await b.until("room.control_mode==='host' && !room.can_control", 6)
+    await playhead(b, 9)
+    await b.until("room.private && q('#yqk-seek-public')?.offsetWidth && q('#yqk-seek-public').disabled", 6)
+    assert await a.js("last.paused && Math.abs(last.pos-14)<0.35")
+    await action(a, "room-control-mode")
+    await b.until("room.can_control && room.private && !q('#yqk-seek-public').disabled", 6)
+    await b.js("""(()=>{const bar=q('#yqk-seek-public');bar.value=17;
+        bar.dispatchEvent(new Event('input'));bar.dispatchEvent(new Event('change'))})()""")
+    await a.until("last.paused && Math.abs(last.pos-17)<0.35", 6)
+    await b.until("room.private && Math.abs(room.playback.pos-17)<0.35", 6)
+    assert await b.js("last.paused && Math.abs(last.pos-9)<0.35")
+    await action(b, "room-back")
+    await b.until("!room.private && Math.abs(last.pos-17)<0.35", 6)
+    print("通过  房主锁定只允许个人回看，解锁后拖房间副轨不动个人进度，回房对齐")
+
+
 async def hold(a, b):
     """A holds → while the room plays: A alone goes 2x and leaves the room clock, B stays at 1x."""
     await action(a, "ctrl-toggle")
@@ -176,6 +222,7 @@ async def catchup(a, b):
     await action(a, "mode-solo")
     await playhead(a, 22)
     await b.until("room.members.some(m=>m.status==='away')", 6)
+    assert await b.js("last.paused && Math.abs(last.pos-24)<0.5 && Math.abs(room.playback.pos-24)<0.5")
     if not await b.js("room.ready"):
         await action(b, "room-ready")
         await b.until("room.ready", 4)
@@ -318,6 +365,7 @@ async def paired(a, b, mode, settings):
             assert await a.js("entriesSeen[1].kind==='url' && entriesSeen[2].kind==='file' && !entriesSeen.some(x=>x.played)")
             assert await b.js("room.waiting && innerWidth===360 && !last.dur")
             print("通过  在小面板直接拖网址和文件进房，未替换当前片，未自动展开")
+            await trash_and_undo(a, b)
         await action(b, "room-back")
         print("通过  对方开片时留在小面板，保留聊天草稿，点加入后才加载影片")
     for app in (a, b):
@@ -350,6 +398,7 @@ async def paired(a, b, mode, settings):
         for app in (a, b):
             assert await app.js("last.paused && Math.abs(last.pos-14)<0.35")
         print("通过  两人从同一进度各快进两次，4 秒跳到 14 秒，已播放标记同步")
+        await permission_tracks(a, b)
     await playhead(a, 24)
     await b.until("last.paused && Math.abs(last.pos-24)<0.5", 8)
     print("通过  双向同步播放、暂停、跳转", await a.js("last.pos"), await b.js("last.pos"))
