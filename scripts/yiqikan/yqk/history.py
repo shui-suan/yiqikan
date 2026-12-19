@@ -9,14 +9,13 @@ video and the times. See docs/TEST10_HOST_API.md.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import time
 
-from .common import MAX_TITLE, BridgeError, clean_text, without_paths
+from .common import MAX_TITLE, BridgeError, as_number, as_pos, clean_text, without_paths
 from .media import host_of, is_url, normalize_url
-from .queue_store import file_lock, public_label, write_json
+from .queue_store import file_lock, personal_json, preserve_damaged, public_label, read_personal, write_json
 
 log = logging.getLogger("yiqikan.history")
 
@@ -51,11 +50,27 @@ def id_of(key):
 
 
 def _valid(e):
-    return (isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("key"), str)
-            and e.get("kind") in ("file", "url") and isinstance(e.get("pos"), (int, float))
-            and isinstance(e.get("dur"), (int, float)) and isinstance(e.get("updated"), (int, float))
-            and (e["kind"] != "url" or isinstance(e.get("uri"), str))
-            and (e["kind"] != "file" or isinstance(e.get("local_path"), str)))
+    if not isinstance(e, dict) or as_pos(e.get("pos")) is None or not as_pos(e.get("dur")):
+        return False
+    at = as_number(e.get("updated"))
+    if at is None or not 0 <= at < 2**53 or not isinstance(e.get("done", False), bool):
+        return False
+    if not isinstance(e.get("key"), str) or not isinstance(e.get("id"), str):
+        return False
+    for field in ("name", "title", "local_path", "uri", "id", "key"):
+        value = e.get(field, "")
+        if not isinstance(value, str) or "\0" in value:
+            return False
+        try:
+            value.encode("utf-8")
+        except UnicodeError:
+            return False
+    if e["id"] != id_of(e["key"]):
+        return False
+    if e.get("kind") == "url":
+        return is_url(e.get("uri")) and bool(host_of(e["uri"]))
+    return (e.get("kind") == "file" and bool(e.get("local_path")) and
+            not any(c in e.get("name", "") for c in ("/", "\\")))
 
 
 def _order(items):
@@ -74,27 +89,36 @@ class History:
         self.session = None    # the file playing now: {"key", "item", "title", "saved", "at", "dropped"}
 
     # ------------------------------------------------------------- storage
+    def _read(self):
+        raw = read_personal(self.path, 16 * 1024 * 1024)
+        if raw is None:
+            return [], None
+        data = personal_json(raw)
+        if data is None:
+            return [], raw
+        items = data["items"]
+        valid = [e for e in items if _valid(e)]
+        return valid, raw if len(valid) != len(items) else None
+
     def load(self):
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except FileNotFoundError:
+            return self._read()[0]
+        except BridgeError as e:
+            log.warning("history unavailable: %s", e.code)
             return []
-        except (OSError, ValueError) as e:
-            log.error("history not readable, starting over: %s", e)
-            return []
-        items = data.get("items") if isinstance(data, dict) else None
-        return [e for e in items if _valid(e)] if isinstance(items, list) else []
 
-    def _edit(self, change):
+    def _edit(self, change, clearing=False):
         """Read, change, write under the lock. True if the list as the page shows
         it (which entries, in which order, which are done) is different now."""
         with file_lock(self.lock):
-            items = self.load()
+            items, rejected = self._read()
             before = _order(items)
-            change(items)
+            if change(items) is False:
+                return False
             items.sort(key=lambda e: e["updated"], reverse=True)
             del items[LIMIT:]
+            if rejected is not None and not clearing:
+                preserve_damaged(self.path, rejected)
             write_json(self.path, {"v": 1, "items": items})
         return _order(items) != before
 
@@ -118,9 +142,16 @@ class History:
             return {"enabled": False, "items": []}
         try:
             limit = max(1, min(LIMIT, int(limit)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             limit = PAGE
-        return {"enabled": True, "items": [self.public(e) for e in self.load()[:limit]]}
+        try:
+            items, rejected = self._read()
+        except BridgeError as exc:
+            return {"enabled": True, "items": [], "warning": exc.message}
+        out = {"enabled": True, "items": [self.public(e) for e in items[:limit]]}
+        if rejected is not None:
+            out["warning"] = "已跳过损坏的观看记录。下次保存前会在数据目录备份原文件。"
+        return out
 
     def get(self, hid):
         e = next((x for x in self.load() if x["id"] == hid), None) if isinstance(hid, str) else None
@@ -152,7 +183,7 @@ class History:
         return self.page()
 
     def clear(self):
-        self._edit(lambda items: items.clear())
+        self._edit(lambda items: items.clear(), clearing=True)
         if self.session:
             self.session["dropped"] = True
         return self.page()
@@ -186,10 +217,11 @@ class History:
         s = self.session
         if s is None:
             return
-        if isinstance(pos, (int, float)) and not isinstance(pos, bool):
-            s["pos"] = float(pos)
-        if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0:
-            s["dur"] = float(dur)
+        pos, dur = as_pos(pos), as_pos(dur)
+        if pos is not None:
+            s["pos"] = pos
+        if dur:
+            s["dur"] = dur
 
     def due(self):
         s = self.session
@@ -207,10 +239,18 @@ class History:
         if not s["saved"] and pos < MIN_WATCHED and not ended:
             return False
         done = ended or finished(pos, dur)
+        progress = round(pos, 1), round(dur, 1), done, s["title"]
+        if s.get("last") == progress:
+            s["at"] = time.monotonic()
+            return False
 
         def change(items):
             e = next((x for x in items if x["key"] == s["key"]), None)
             if e is None:
+                if s["saved"]:
+                    # Another player cleared this session while we were open.
+                    s["dropped"] = True
+                    return False
                 e = dict(s["item"], key=s["key"], id=id_of(s["key"]))
                 items.insert(0, e)
             e.update(pos=round(pos, 1), dur=round(dur, 1), updated=time.time(), done=done)
@@ -220,9 +260,11 @@ class History:
         try:
             changed = self._edit(change)
         except (BridgeError, OSError) as err:
-            log.error("history not saved: %s", err)
+            log.warning("history not saved: %s", getattr(err, "code", type(err).__name__))
+            s["at"] = time.monotonic()
             return False
         s["saved"] = True
+        s["last"] = progress
         s["at"] = time.monotonic()
         return changed
 

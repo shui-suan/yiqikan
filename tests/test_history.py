@@ -10,6 +10,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts", "yiqikan"))
@@ -128,6 +130,81 @@ class HistoryTest(unittest.TestCase):
         self.assertFalse(self.play(off, self.file(), 600, 6000))
         self.assertEqual(off.page(), {"enabled": False, "items": []})
         self.assertFalse(os.path.exists(off.path))
+
+    def test_temporary_read_failure_never_replaces_history(self):
+        self.play(self.h, self.file(), 30, 6000)
+        original = Path(self.h.path).read_bytes()
+        self.h.begin({"kind": "url", "uri": "https://example.org/another"})
+        self.h.track(100, 900)
+        with patch("builtins.open", side_effect=PermissionError("busy")):
+            self.assertFalse(self.h.note())
+        self.assertEqual(Path(self.h.path).read_bytes(), original)
+        self.assertTrue(self.h.note())
+        self.assertEqual(len(self.h.load()), 2)
+
+    def test_preserves_broken_original_before_saving_salvaged_rows(self):
+        self.play(self.h, self.file(), 120, 6000)
+        entry = self.h.load()[0]
+        invalid = [dict(entry, id="h_bad1", updated=float("inf")),
+                   dict(entry, id="h_bad2", pos=True), dict(entry, id="h_bad3", name=["bad"]),
+                   dict(entry, id="h_bad4", name="\ud800"), dict(entry, id="h_bad5", title={"bad": 1})]
+        raw = json.dumps({"items": [entry, *invalid]}).encode()
+        source = Path(self.h.path)
+        source.write_bytes(raw)
+        self.assertEqual(len(self.h.page()["items"]), 1)
+        self.assertEqual(source.read_bytes(), raw)
+        self.assertTrue(self.play(self.h, {"kind": "url", "uri": "https://example.org/next"}, 20, 90))
+        self.assertEqual(len(self.h.load()), 2)
+        self.assertEqual([p.read_bytes() for p in source.parent.glob("history.broken-*.json")], [raw])
+
+    def test_invalid_root_backed_up_but_newer_format_never_overwritten(self):
+        self.play(self.h, self.file(), 100, 6000)
+        source = Path(self.h.path)
+        source.write_bytes(b'{"v":1,')
+        self.assertTrue(self.play(self.h, self.file(), 110, 6000))
+        self.assertEqual([p.read_bytes() for p in source.parent.glob("history.broken-*.json")], [b'{"v":1,'])
+        future = b'{"v":2,"items":[],"new":true}'
+        source.write_bytes(future)
+        self.assertFalse(self.play(self.h, self.file(), 112, 6000))
+        self.assertEqual(source.read_bytes(), future)
+
+    def test_other_process_clears_and_same_playback_does_not_recreate(self):
+        self.play(self.h, self.file(), 110, 6000)
+        other = H.History(self.h.dir)
+        other.remove(other.load()[0]["id"])
+        self.h.track(150, 6000)
+        self.assertFalse(self.h.note())
+        self.assertFalse(self.h.end())
+        self.assertEqual(other.load(), [])
+        self.assertTrue(self.play(self.h, self.file(), 150, 6000))
+        other.clear()
+        self.assertFalse(self.h.end())
+        self.assertEqual(other.load(), [])
+
+    def test_backup_failure_preserves_original_and_clear_makes_no_copy(self):
+        self.play(self.h, self.file(), 100, 6000)
+        path = Path(self.h.path)
+        raw = b'{"items":[{}]}'
+        path.write_bytes(raw)
+        self.assertIn("warning", self.h.page())
+        with patch.object(H, "preserve_damaged", side_effect=OSError):
+            self.assertFalse(self.play(self.h, self.file(), 120, 6000))
+        self.assertEqual(path.read_bytes(), raw)
+        self.h.clear()
+        self.assertEqual(self.h.page(), {"enabled": True, "items": []})
+        self.assertFalse(list(path.parent.glob("history.broken-*.json")))
+
+    def test_paused_position_not_rewritten_and_bad_clock_ignored(self):
+        self.play(self.h, self.file(), 110, 6000)
+        with patch.object(H, "write_json", wraps=H.write_json) as write:
+            self.h.track(float("inf"), float("nan"))
+            self.h.note()
+            self.h.note()
+            self.assertEqual(write.call_count, 0)
+            self.h.track(124, 6000)
+            self.h.note()
+            self.assertEqual(write.call_count, 1)
+        self.assertEqual(self.h.load()[0]["pos"], 124)
 
 
 if __name__ == "__main__":

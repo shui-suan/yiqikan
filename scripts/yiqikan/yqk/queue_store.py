@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -102,6 +103,59 @@ def write_json(path, data):
         if tmp:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
+
+
+def read_personal(path, max_bytes):
+    """Missing, inaccessible and malformed personal files require different actions."""
+    for attempt in range(4):
+        try:
+            with open(path, "rb") as f:
+                if os.fstat(f.fileno()).st_size > max_bytes:
+                    raise BridgeError("STORAGE_ERROR", "本机存档超出大小限制，已保留原文件")
+                return f.read()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if attempt == 3:
+                raise BridgeError("STORAGE_ERROR", "本机存档暂时无法读取，已保留原文件") from None
+            time.sleep(0.01)
+
+
+def personal_json(raw):
+    """Return v1 content (also legacy unversioned v1), or None for a broken root."""
+    try:
+        obj = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(obj, dict):
+        return None
+    if "v" in obj and (type(obj["v"]) is not int or obj["v"] != 1):
+        raise BridgeError("STORAGE_ERROR", "本机存档版本不兼容，已保留原文件")
+    return obj if isinstance(obj.get("items"), list) else None
+
+
+def preserve_damaged(path, raw):
+    """Called only before a write and under the writer lock. Never move live data."""
+    digest = hashlib.sha256(raw).hexdigest()[:20]
+    keep = os.path.splitext(path)[0] + ".broken-" + digest + ".json"
+    try:
+        fd = os.open(keep, os.O_CREAT | os.O_WRONLY | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    except FileExistsError:
+        # Another save may have created the backup but failed to replace the
+        # original. Reuse it only after comparing all bytes.
+        if read_personal(keep, len(raw)) != raw:
+            raise BridgeError("STORAGE_ERROR", "无法确认本机备份，已保留原文件") from None
+    else:
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(keep)
+            raise
+        log.warning("%s had unreadable data. Original backed up in the data directory.", os.path.basename(path))
 
 
 def make_item(raw, allow_path=True):
