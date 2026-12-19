@@ -54,9 +54,13 @@ def download():
     raise BridgeError("UNAVAILABLE", "暂时无法刷新 GitHub 索引，仍可使用本机市场")
 
 
-def read_index(path):
-    with path.open("rb") as f:
-        return s.parse_index(f.read(s.MAX_INDEX + 1))
+def _read(path):
+    try:
+        return s.read_file(path, s.MAX_INDEX)
+    except FileNotFoundError:
+        return None
+    except (OSError, BridgeError):
+        return b""
 
 
 def merge(base, extra):
@@ -80,20 +84,27 @@ class Catalog:
         self.root = Path(root)
         self.bundled = Path(bundled) if bundled else bundled_index()
         self.cache = self.root / "index.json"
+        self.snapshot = None
 
     def load(self):
+        # Compare the complete bounded input, including the absence of a file.
+        # A replacement can preserve both timestamps and length.
+        inputs = _read(self.bundled), _read(self.cache)
+        previous = self.snapshot
+        if previous is not None and previous[0] == inputs:
+            return previous[1], list(previous[2])
         warnings = []
         try:
-            base = read_index(self.bundled)
-        except (OSError, BridgeError):
+            base = s.parse_index(inputs[0])
+        except BridgeError:
             base = {}
             warnings.append("内置索引不可用，可导入离线包")
-        try:
-            base = merge(base, read_index(self.cache))
-        except FileNotFoundError:
-            pass
-        except (OSError, BridgeError):
-            warnings.append("已忽略无法校验的缓存索引")
+        if inputs[1] is not None:
+            try:
+                base = merge(base, s.parse_index(inputs[1]))
+            except BridgeError:
+                warnings.append("已忽略无法校验的缓存索引")
+        self.snapshot = inputs, base, tuple(warnings)
         return base, warnings
 
     def refresh(self):

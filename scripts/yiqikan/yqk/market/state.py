@@ -89,8 +89,7 @@ class LocalState:
 
     def load(self):
         try:
-            with self.path.open("rb") as f:
-                state = s.loads(f.read(s.MAX_STATE + 1), s.MAX_STATE)
+            state = s.loads(s.read_file(self.path, s.MAX_STATE), s.MAX_STATE)
             s.fields(state, ("schema", "revision", "installed"))
             if (type(state["schema"]) is not int or state["schema"] != 1 or
                     type(state["revision"]) is not int or not 0 <= state["revision"] < 2**52 or

@@ -1,6 +1,7 @@
 """Local marketplace commands. No player objects, network tokens or video data."""
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 
 from ..common import BridgeError
@@ -70,7 +71,7 @@ def _summary(pid, catalog, row):
                 update=latest["version"] if update else None)
 
 
-def _list(payload, state, catalog):
+def _list(payload, state, catalog, summaries):
     query, category = payload.get("query", ""), payload.get("category", "all")
     only, offset = payload.get("filter", "all"), payload.get("offset", 0)
     if (not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0
@@ -82,7 +83,12 @@ def _list(payload, state, catalog):
     items = []
     updates = 0
     for pid in sorted(catalog.keys() | installed.keys()):
-        info = _summary(pid, catalog, installed.get(pid))
+        if pid in installed:
+            info = _summary(pid, catalog, installed[pid])
+        else:
+            if pid not in summaries:
+                summaries[pid] = _summary(pid, catalog, None)
+            info = summaries[pid]
         updates += int(bool(info["update"]))
         if ((only == "installed" and not info["installed"])
                 or (only == "updates" and not info["update"])
@@ -210,6 +216,11 @@ class Market:
         root = Path(data_dir) / "market"
         self.local = LocalState(root)
         self.catalog = Catalog(root, bundled)
+        self.summaries = (None, {})
+
+    def release_cache(self):
+        self.catalog.snapshot = None
+        self.summaries = (None, {})
 
     def dispatch(self, action, payload):
         if not isinstance(payload, dict):
@@ -225,11 +236,15 @@ class Market:
             return {"revision": state["revision"]}, state
         state, rejected = self.local.load()
         if action == "list":
-            result = _list(payload, state, catalog)
+            if self.summaries[0] is not catalog:
+                self.summaries = (catalog, {})
+            result = _list(payload, state, catalog, self.summaries[1])
         elif action == "inspect":
             local = _package(payload.get("package"), catalog)
             result = _detail(local["id"], state, catalog, payload, local)
         else:
             result = _detail(s.identifier(payload.get("id")), state, catalog, payload)
         result.update(revision=state["revision"], api=s.API, damaged=bool(rejected), warnings=warnings)
-        return result, state
+        # The response must not give the caller a mutable reference into a
+        # previously verified package, including the nested permission array.
+        return deepcopy(result), state

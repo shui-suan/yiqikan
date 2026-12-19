@@ -1,6 +1,7 @@
 """Declarative package format, lifecycle, local privacy and runtime isolation."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -252,6 +253,35 @@ class StoreTests(unittest.TestCase):
                 self.cmd("refresh")
             self.assertEqual(self.market.catalog.cache.read_bytes(), good)
 
+    def test_index_replacement_same_mtime_size_and_invalid_digest(self):
+        cache = self.market.catalog.cache
+        cache.parent.mkdir()
+        first = s.build_index([custom(name="甲甲")])
+        other = s.build_index([custom(name="乙乙")])
+        self.assertEqual(len(first), len(other))
+        cache.write_bytes(first)
+        stamp = cache.stat().st_mtime_ns
+        self.assertEqual(self.cmd("list", query="甲甲")["total"], 1)
+        cache.write_bytes(other)
+        os.utime(cache, ns=(stamp, stamp))
+        self.assertEqual(self.cmd("list", query="乙乙")["total"], 1)
+        cache.write_bytes(other.replace("乙乙".encode(), "丙丙".encode()))
+        os.utime(cache, ns=(stamp, stamp))
+        broken = self.cmd("list")
+        self.assertEqual(broken["total"], 2)
+        self.assertTrue(broken["warnings"])
+        cache.unlink()
+        self.assertFalse(self.cmd("list")["warnings"])
+
+    def test_dispatch_results_cannot_mutate_cached_manifests(self):
+        detail = self.cmd("detail", id=REST)
+        detail["manifest"]["defaults"]["minutes"] = -1
+        detail["manifest"]["permissions"].clear()
+        self.cmd("list")["items"][0]["permissions"].clear()
+        self.assertTrue(self.cmd("list")["items"][0]["permissions"])
+        self.install()
+        self.assertEqual(self.enabled()["break"]["minutes"], 45)
+
     def test_pagination_does_not_exhaust_ipc_frame(self):
         big = [custom(pid="series.entry%d" % i, name="片" * 40, author="云" * 48, description="💡" * 240)
                for i in range(90)]
@@ -266,6 +296,24 @@ class StoreTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cache_expires_without_disabling_the_plugin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = Mock()
+            bridge.store.dir = tmp
+            runtime = Runtime(bridge)
+            info = await runtime.request("detail", {"id": REST})
+            obj = info["manifest"]
+            await runtime.request("install", dict(id=REST, version=obj["version"],
+                                                  grants=obj["permissions"], sha256=info["sha256"]))
+            self.assertTrue(runtime.service.catalog.snapshot)
+            self.assertIsNotNone(runtime.clock)
+            bridge.frame_ready = False
+            with patch("yqk.market.runtime.now", return_value=runtime.last_query + 46):
+                runtime.tick()
+            self.assertIsNone(runtime.service.catalog.snapshot)
+            self.assertIsNotNone(runtime.clock)
+            self.assertEqual((await runtime.request("list", {"filter":"enabled"}))["total"], 1)
+
     def test_count_play_time_only(self):
         clock = WatchClock(1)
         for i in range(60):

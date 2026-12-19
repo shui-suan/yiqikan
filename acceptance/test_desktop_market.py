@@ -2,7 +2,6 @@
 No network, desktop input injection, clipboard, personal profile or mutable source directory.
 """
 import asyncio
-import base64
 import json
 import os
 from pathlib import Path
@@ -21,8 +20,9 @@ async def snap(page, name):
     dest = os.environ.get("YQK_SHOTS")
     if dest:
         await asyncio.sleep(.3)
-        image = await page.cdp.send("Page.captureScreenshot", {"format": "png"}, session=page.session)
-        (Path(dest) / ("market-" + name + ".png")).write_bytes(base64.b64decode(image["data"]))
+        # Capture this HWND only. CDP can return an unpainted transparent tile
+        # when the WebView compositor is still committing the opening transition.
+        page.shot().save(Path(dest) / ("market-" + name + ".png"))
 
 
 async def ready(page, selector):

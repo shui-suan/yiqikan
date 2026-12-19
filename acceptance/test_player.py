@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import unittest
 import wave
@@ -120,6 +121,45 @@ class Player(unittest.IsolatedAsyncioTestCase):
         obj = item["manifest"]
         await self.market("install", id=pid, version=obj["version"],
                           grants=obj["permissions"], sha256=item["sha256"])
+
+    async def test_market_shared_settings(self):
+        """A second desktop process changes grants without touching this bridge."""
+        await self.command("open", input=self.a)
+        await self.command("plugin.toggle", plugin_id="danmaku", enabled=True)
+        plugin = self.bridge.plugins["danmaku"]
+        original = plugin.get_ui_state()
+
+        async def other(action):
+            code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from yqk.market.service import Market
+service = Market(sys.argv[2])
+pid = 'yiqikan.danmaku'
+detail, _ = service.dispatch('detail', {'id': pid})
+if sys.argv[3] == 'install':
+    obj = detail['manifest']
+    service.dispatch('install', {'id': pid, 'version': obj['version'],
+        'sha256': detail['sha256'], 'grants': obj['permissions']})
+else:
+    service.dispatch('permissions', {'id': pid, 'grants': []})
+"""
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", "-B", "-c", code, str(SRC / "scripts/yiqikan"), str(self.root), action)
+            self.assertEqual(await proc.wait(), 0)
+
+        self.assertIsNone(self.bridge.market)
+        await other("install")
+        await until(lambda: plugin.get_ui_state().get("preset"), 4)
+        await other("revoke")
+        await until(lambda: plugin.get_ui_state() == original, 4)
+        await self.install("yiqikan.break")
+        self.assertIsNotNone(self.bridge.market.clock)
+        (self.root / "market/installed.json").unlink()
+        await until(lambda: self.bridge.market.clock is None, 4)
+        self.assertEqual((await self.market("list", filter="installed"))["total"], 0)
+        self.assertEqual(await self.bridge.mpv.get("path"), self.a)
+        self.assertFalse(await self.bridge.mpv.get("pause"))
 
     async def test_market(self):
         with self.assertRaises(BridgeError):

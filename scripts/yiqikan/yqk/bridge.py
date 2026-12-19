@@ -90,6 +90,8 @@ class Bridge:
         self.entry = None               # mpv's number for the file it is opening / playing
         self._quality = QualitySwitch(self)
         self.market = None
+        self._market_file = os.path.join(self.store.dir, "market", "installed.json")
+        self._market_stamp = None
         self._comment_task = None
         self._library_reads = set()
         self.end_pref = "next"
@@ -158,11 +160,7 @@ class Bridge:
             except MpvError as e:
                 log.info("could not set yt-dlp proxy: %s", e)
         self._queue_stamp = self.store.stamp()
-        if os.path.isfile(os.path.join(self.store.dir, "market", "installed.json")):
-            try:
-                self._market().request("_startup", {})
-            except Exception as exc:
-                log.warning("market startup skipped (%s)", type(exc).__name__)
+        self._poll_market()
         for pid in plugins_.enabled_at_start(self.cfg, self.script_dir, self.store.dir):
             self.post(self.enable_plugin, pid)
         self.post(self._adopt)
@@ -282,6 +280,29 @@ class Bridge:
             from .market.runtime import Runtime
             self.market = Runtime(self)
         return self.market
+
+    def _poll_market(self):
+        """The second app instance may have installed or revoked a permission.
+        Keep JSON parsing off the player queue and do not import the market for
+        users who never opened it and have no local installation.
+        """
+        try:
+            f = os.stat(self._market_file)
+            stamp = (f.st_mtime_ns, f.st_size, f.st_ino)
+        except OSError:
+            stamp = None
+        # An install and an external deletion may both fit between two ticks.
+        missing = stamp is None and self.market and self.market.revision > 0
+        if not missing and stamp == self._market_stamp:
+            return False
+        try:
+            self._market().request("_startup", {})
+            self._market_stamp = stamp
+        except BridgeError:
+            pass  # busy: leave the old stamp so the next tick retries
+        except Exception as exc:
+            log.warning("market refresh skipped (%s)", type(exc).__name__)
+        return True
 
     async def enable_plugin(self, pid, remember=False):
         if pid not in plugins_.BUILTIN:
@@ -635,7 +656,7 @@ class Bridge:
         else:
             self.pos = None
         await self._quality.tick()
-        if self.market:
+        if not self._poll_market() and self.market:
             self.market.tick()
         await self.emit("tick.1s", {})
 

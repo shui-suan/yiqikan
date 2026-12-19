@@ -43,6 +43,8 @@ class Runtime:
         self.refreshing = False
         self.style = self.clock = self.clock_id = None
         self.revision = -1
+        self.damaged = False
+        self.last_query = None
 
     def request(self, action, payload):
         if self.busy >= 8 or (action == "refresh" and self.refreshing):
@@ -62,15 +64,18 @@ class Runtime:
                 self._changed()
                 return result
             async with self.lock:
+                previous = self.revision, self.damaged
                 if action == "_startup":
                     state, damaged = await loop.run_in_executor(None, self.service.local.load)
+                    self.damaged = bool(damaged)
                     if damaged:
                         log.warning("ignoring unreadable plugin records")
                     result = {}
                 else:
                     result, state = await loop.run_in_executor(None, self.service.dispatch, action, payload)
+                    self.damaged = bool(result.get("damaged"))
                 self._apply(state)
-                if action in ACTIONS:
+                if action in ACTIONS or action == "_startup" and previous != (self.revision, self.damaged):
                     self._changed()
                 return result
         except asyncio.CancelledError:
@@ -85,6 +90,8 @@ class Runtime:
             return BridgeError("UNAVAILABLE", "插件操作未完成，请稍后重试")
         finally:
             self.busy -= 1
+            if action != "_startup":
+                self.last_query = now()
             if action == "refresh":
                 self.refreshing = False
 
@@ -118,6 +125,9 @@ class Runtime:
             self.bridge._push_snapshot()
 
     def tick(self):
+        if not self.busy and self.last_query is not None and now() - self.last_query >= 45:
+            self.service.release_cache()
+            self.last_query = None
         if not self.clock:
             return
         b = self.bridge

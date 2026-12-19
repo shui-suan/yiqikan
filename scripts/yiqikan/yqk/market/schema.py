@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import unicodedata
 
@@ -71,6 +72,18 @@ def _bounded_depth(data):
                 depth -= 1
                 if depth < 0:
                     invalid()
+
+
+def read_file(path, limit):
+    """Bound both the bytes accepted and the temporary allocation for small files."""
+    with path.open("rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size > limit:
+            invalid("文件超过大小限制")
+        raw = f.read(size + 1)
+        if len(raw) != size:
+            invalid("读取期间文件发生变化，请重试")
+        return raw
 
 
 def loads(raw, limit=MAX_PACKAGE):
