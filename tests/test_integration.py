@@ -189,13 +189,19 @@ async def main():
     A.mpv.user_pause(False)
     check(await until(lambda: any("还在等" in t for t in A.mpv.lua_texts())), "A unpauses -> told to wait for others")
     check(await until(lambda: A.paused()), "A re-paused while others not ready")
-    await asyncio.sleep(0.3)
+    check(await until(lambda: B.comp.members.get("A", {}).get("ready") and
+                      C.comp.members.get("A", {}).get("ready")), "A's ready state visible before B plays")
     B.mpv.user_pause(False)
     check(await until(lambda: any("还在等：C" in t for t in B.mpv.lua_texts())), "B waits only for C")
-    await asyncio.sleep(0.3)
+    check(await until(lambda: C.comp.members.get("B", {}).get("ready")),
+          "B's ready state visible before C plays")
     C.mpv.user_pause(False)
     check(await until(lambda: not any(c.paused() for c in allc), 3), "last person ready -> everyone plays")
+    if lag:
+        print("   first positions (seconds)", [round(c.pos(), 3) for c in allc])
     await asyncio.sleep(2.0)
+    if lag:
+        print("   after 2s (seconds)", [round(c.pos(), 3) for c in allc])
     check(spread(allc) < 0.3, "positions agree while playing (spread %.3f s)" % spread(allc))
 
     # --------------------------------------------------------------- seeking

@@ -47,6 +47,8 @@ class CatchupMixin:
         self._review = None
         self._room_clock_at = None
         self._hold = None       # speed before a long press while in a room
+        self._trim_rate = None  # local, temporary sync adjustment
+        self._start_trim_until = 0.0
 
     async def _hold_speed(self, rate):
         """control.boost while in a room. A long press means "let me go faster or slower for a

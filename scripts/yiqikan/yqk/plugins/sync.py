@@ -128,7 +128,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         speed = self.m.get("speed")
         self.user_speed = speed if isinstance(speed, (int, float)) else 1.0
         self.slowing = False
-        self._trim_rate = None
         self.pending_untrusted = None
         self.missing = None
         self.finder = FileFinder(cfg.list("media_dirs", ";|"), cfg.str("filename_privacy"))
@@ -388,6 +387,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 return
             if self._hold is not None or self._on_current() and getattr(self, "_desktop", False):
                 return
+            # A manual speed change in standalone mpv cancels start alignment.
+            self._trim_rate = None
             if self._chase and abs(value - self._chase.rate) > 1e-6:
                 # A direct key binding or external mpv control chose a speed.
                 self._chase.restore = value
@@ -654,6 +655,32 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self._ensure_loaded()
 
     # ===================================================== applying room state
+    async def _align_start(self, cause, diff):
+        """Smooth out one round trip between a local mpv key and its echo.
+
+        The initiating player has already unpaused, while peers start only
+        when the room's play message arrives. Large or ongoing drift stays
+        with the user's normal correction settings.
+        """
+        t = now()
+        if cause == "play":
+            self._start_trim_until = t + 5.0
+        elif cause != "sync" or self._trim_rate is None:
+            return False
+        rate = self.rs.get("rate", 1.0)
+        if (t < self._start_trim_until and 0.045 < abs(diff) <= 0.7
+                and not self.slowing and self.cfg.bool("slow_on_desync")
+                and abs(self.user_speed - rate) < 0.001):
+            limit = 0.08 * rate
+            target = round(rate - max(-limit, min(limit, diff * 0.65)), 3)
+            if self._trim_rate != target:
+                self._trim_rate = self.expect_speed = target
+                await self.mpv.set("speed", target)
+            return True
+        if self._trim_rate is not None:
+            await self._set_slow(False)
+        return False
+
     async def _ensure_loaded(self, confirmed_uri=None):
         item = self._current_item()
         if item is None or self.waiting or (self.private and self._desktop):
@@ -742,6 +769,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if paused or not self.m.get("eof-reached"):
                 await self._set_pause(paused)
             return
+        if cause in ("snapshot", "load", "resume", "rate") and self._trim_rate is not None:
+            await self._set_slow(False)
         if cause == "seek":
             await self._set_slow(False)
             self.synced = False
@@ -750,13 +779,17 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if not self.m.get("pause"):
                 await self._set_pause(True)
             # after an explicit pause/seek everyone lines up on the same frame
-            thr = 1.0 if cause == "sync" else (0.15 if cause in ("pause", "seek") else 0.3)
+            # Two peers can sit on opposite sides of the clock. Tighter
+            # alignment only on the explicit pause, never on steady heartbeats.
+            thr = {"sync": 1.0, "pause": 0.06, "seek": 0.15}.get(cause, 0.3)
             if abs(pos - exp) > thr:
                 await self._seek(exp)
             return
         if self.m.get("pause") and not self.m.get("eof-reached"):
             await self._set_pause(False)
         diff = pos - exp
+        if await self._align_start(cause, diff):
+            return
         if cause in ("seek", "snapshot", "load", "resume") or not self.synced:
             if abs(diff) > (0.15 if cause == "seek" else 0.3 if cause == "load" else 1.0):
                 await self._seek(exp)
@@ -997,6 +1030,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
             await self._end_chase("连接断开，已停止追赶")
+            await self._set_slow(False)
             self._room_clock_at = None
             self.joined = False
             self.lua("state", {"connected": False})
