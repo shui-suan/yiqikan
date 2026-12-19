@@ -65,6 +65,7 @@
       fullscreen: false,
       role: "combined",
       docked: "right",
+      panelVisible: true,
       prefs: { end: "stay", follow: "ready" },
       queueRev: 1,
       queue: [],
@@ -392,15 +393,21 @@
       }
       if (type === "window.panel_dock") {
         if (["right", "left", "none"].indexOf(p.side) >= 0) sim.docked = p.side;
-        emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip, role: sim.role, docked: sim.docked });
+        emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip, role: sim.role, docked: sim.docked, panel_visible: sim.panelVisible });
         return { side: sim.docked };
       }
+      if (type === "window.panel_visible") {
+        sim.panelVisible = typeof p.on === "boolean" ? p.on : !sim.panelVisible;
+        const ws = { role: sim.role, docked: sim.docked, panel_visible: sim.panelVisible, panel_height: 416, panel_height_fixed: false };
+        emit("window.state", ws);
+        return ws;
+      }
       if (type === "window.state") {
-        return { role: sim.role, docked: sim.docked, panel_height: 416, panel_height_fixed: false };
+        return { role: sim.role, docked: sim.docked, panel_visible: sim.panelVisible, panel_height: 416, panel_height_fixed: false };
       }
       if (type === "window.layout_reset") {
         sim.docked = "right";
-        emit("window.state", { role: sim.role, docked: sim.docked, panel_height: 416, panel_height_fixed: false });
+        emit("window.state", { role: sim.role, docked: sim.docked, panel_visible: sim.panelVisible, panel_height: 416, panel_height_fixed: false });
         return { ok: true };
       }
       if (type === "window.fullscreen") {

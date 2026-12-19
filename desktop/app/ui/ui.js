@@ -164,6 +164,7 @@
       role: role,            // "combined" | "player" | "panel"
       docked: "right",       // "right" | "left" | "none"
       playerVisible: false,
+      panelVisible: true,
       playerExpanded: false,
       playedOpen: { room: false, personal: false },
       prefs: readStoredPrefs(client),
@@ -1242,6 +1243,10 @@
             st.playerVisible = ws.player_visible;
             changed = true;
           }
+          if (typeof ws.panel_visible === "boolean" && ws.panel_visible !== st.panelVisible) {
+            st.panelVisible = ws.panel_visible;
+            changed = true;
+          }
           if (changed) renderAll();
         }).catch(function () {});
       } catch (err) {
@@ -1326,6 +1331,10 @@
             st.playerExpanded = false;
             if (!st.playback.loaded) st.view = "home";
           }
+          changed = true;
+        }
+        if (typeof payload.panel_visible === "boolean" && payload.panel_visible !== st.panelVisible) {
+          st.panelVisible = payload.panel_visible;
           changed = true;
         }
         if (changed) renderAll();
@@ -1751,7 +1760,11 @@
       }
       quick.replaceChildren();
       delete quick.dataset.theme;
-      const showSideToggle = st.role !== "player" && (inRoom || inPlayer);
+      const showSideToggle = inRoom || inPlayer;
+      const sideExpanded = st.role === "player" ? st.panelVisible !== false : !st.folded;
+      const sideLabel = st.role === "player"
+        ? (sideExpanded ? "收起侧边栏" : "展开侧边栏")
+        : (sideExpanded ? "收起侧栏" : "展开侧栏");
       const rightHtml =
         '<div class="yqk-header-group">' +
           rightRoomHtml +
@@ -1766,8 +1779,8 @@
             icon("plug", 16) +
           '</button>' +
           (showSideToggle
-            ? '<button type="button" class="yqk-btn icon sm ' + (st.folded ? "" : "lit") + '" data-act="toggle-fold" title="' +
-              (st.folded ? "展开侧栏" : "收起侧栏") + '">' + icon("panel", 17) + '</button>'
+            ? '<button type="button" class="yqk-btn icon sm ' + (sideExpanded ? "lit" : "") + '" data-act="toggle-fold" title="' +
+              sideLabel + '" aria-label="' + sideLabel + '" aria-expanded="' + sideExpanded + '">' + icon("panel", 17) + '</button>'
             : "") +
         '</div>';
 
@@ -3212,6 +3225,25 @@
           return;
         }
         case "toggle-fold":
+          if (st.role === "player") {
+            if (st.drawer) {
+              closeDrawer();
+              return;
+            }
+            try {
+              const res = await client.request("window.panel_visible", { on: !st.panelVisible });
+              if (res && typeof res.panel_visible === "boolean") {
+                st.panelVisible = res.panel_visible;
+              } else {
+                st.panelVisible = !st.panelVisible;
+              }
+              renderHeader();
+              tools.updateSideButton();
+            } catch (err) {
+              showToast("error", (err && err.message) || "切换侧边栏失败");
+            }
+            return;
+          }
           if (tools.toggleSide()) return;
           if (st.drawer) {
             closeDrawer();
