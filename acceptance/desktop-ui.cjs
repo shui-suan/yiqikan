@@ -520,6 +520,64 @@ function pushRoomState(p, data) {
     { plugin_id: "sync", name: "room.state", data }), data);
 }
 
+check("房间片单翻页按实际行数取数，调序或退房丢弃在途响应", async (p, act, choose) => {
+  await choose("lobby");
+  await p.waitForSelector("#yqk-landing [data-act=list-room]");
+  await p.evaluate(() => {
+    const mock = YqkPreview.mock, request = mock.request.bind(mock);
+    window.reads = [];
+    window.playlist = (rev, offset, ids) => ({
+      rev, total: 4, offset, items: ids.map(id => ({id, title:id, kind:"url"})),
+    });
+    mock.request = (type, body) => {
+      if (body?.action !== "room.playlist") return request(type, body);
+      reads.push(body.args.offset);
+      return new Promise(resolve => { window.returnPage = resolve; });
+    };
+    window.firstPage = (rev, ids) => mock.hostEvent("plugin.event",
+      { plugin_id:"sync", name:"room.playlist", data:playlist(rev, 0, ids) });
+    firstPage(1, ["a"]);
+  });
+  const rows = () => p.locator("#yqk-landing [data-row-id]").evaluateAll(list => list.map(x => x.dataset.rowId));
+  await act("room-more");
+  await p.evaluate(() => {
+    firstPage(2, ["c","b"]);
+    returnPage(playlist(1, 1, ["b","c","d"]));
+  });
+  assert.deepEqual(await rows(), ["c","b"]);
+  await act("room-more");
+  await p.evaluate(() => returnPage(playlist(2, 2, ["a","d"])));
+  assert.deepEqual(await rows(), ["c","b","a","d"]);
+  assert.equal(await p.locator("#yqk-landing [data-act=room-more]").count(), 0);
+  await p.evaluate(() => firstPage(3, ["c"]));
+  await act("room-more");
+  await pushRoomState(p, {active:false, connected:false, connecting:false});
+  await p.evaluate(() => returnPage(playlist(3, 1, ["b","d","a"])));
+  assert.deepEqual(await p.evaluate(() => reads), [1,2,1]);
+  assert.deepEqual(await p.evaluate(() => YqkPreview.app.getState().room.playlist), []);
+});
+
+check("个人片单翻页发现另一进程已改写相同条数时只显示最新版本", async (p, act, choose) => {
+  await choose("empty");
+  await p.evaluate(() => {
+    const mock = YqkPreview.mock, request = mock.request.bind(mock);
+    const page = (rev, offset, id) => ({rev, offset, total:2, items:[{id, title:id, kind:"url"}]});
+    mock.hostEvent("queue.updated", page(10, 0, "a"));
+    window.reads = [];
+    mock.request = async (type, body) => {
+      if (type !== "queue.list") return request(type, body);
+      reads.push(body.offset);
+      return page(11, body.offset, body.offset ? "a" : "b");
+    };
+  });
+  await act("queue-more");
+  const ids = () => p.evaluate(() => YqkPreview.app.getState().queue.items.map(x => x.id));
+  assert.deepEqual(await ids(), ["b"]);
+  await act("queue-more");
+  assert.deepEqual(await ids(), ["b","a"]);
+  assert.deepEqual(await p.evaluate(() => reads), [1,0,1]);
+});
+
 check("窄窗自己看和重连均能退出房间，切换与重连不清空聊天草稿", async (p, act) => {
   await p.evaluate(() => { YqkPreview.mock.panelCommand = async () => ({}); });
   await p.fill("#yqk-chat-input", "草稿");

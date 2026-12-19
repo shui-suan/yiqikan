@@ -47,7 +47,7 @@
     const obj = raw && typeof raw === "object" ? raw : {};
     const items = Array.isArray(obj.items) ? obj.items.slice() : [];
     const total = typeof obj.total === "number" ? obj.total : items.length;
-    return { items: items, total: total };
+    return { items, total, rev: obj.rev ?? null, offset: obj.offset ?? 0 };
   }
 
   function esc(text) {
@@ -256,6 +256,8 @@
         clock: null,
         members: [],
         playlist: [],
+        playlistTotal: 0,
+        playlistRev: null,
         chat: [],
       },
     };
@@ -896,12 +898,14 @@
       if (!st.connected) return;
       const target = scope === "room" ? "room" : "personal";
       if (target === "room" && !st.room.active) return;
+      const previous = st.trash[target];
       try {
         const res = target === "room"
           ? await syncCall("room.trash_list", { offset: 0, limit: 50 })
           : await client.request("trash.list", { offset: 0, limit: 50 });
-        if (destroyed || !res) return;
+        if (destroyed || !res || previous !== st.trash[target]) return;
         const page = normalizeTrashPage(res);
+        if (page.rev != null && page.rev === previous.rev && page.total === previous.total) return;
         st.trash[target] = page;
         if (target === "room") st.room.trashCount = page.total;
         if (st.drawer && st.drawer.type === "trash") renderDrawer(true);
@@ -1016,6 +1020,13 @@
     }
 
     // -------------------------------------------------------- 状态同步与应用
+    function setRoomPage(page) {
+      st.room.playlist = page.items.slice();
+      st.room.playlistTotal = typeof page.total === "number" ? page.total : page.items.length;
+      st.room.playlistRev = page.rev ?? null;
+      if (page.current_id !== undefined) st.room.currentItemId = page.current_id;
+    }
+
     function applySyncState(data) {
       if (!data || typeof data !== "object") return;
       const r = st.room;
@@ -1073,8 +1084,10 @@
       if ("failed" in data) r.failed = data.failed;
       if (data.current_id !== undefined) r.currentItemId = data.current_id;
       if (Array.isArray(data.members)) r.members = data.members.slice();
-      if (Array.isArray(data.playlist)) r.playlist = data.playlist.slice();
-      if (Array.isArray(data.items)) r.playlist = data.items.slice();
+      if (Array.isArray(data.playlist)) setRoomPage({
+        items: data.playlist, total: data.playlistTotal ?? data.count, rev: data.playlistRev,
+      });
+      if (Array.isArray(data.items)) setRoomPage(data);
       if (Array.isArray(data.chat)) r.chat = data.chat.slice();
 
       if (r.loading && r.following) clearTimeout(endTimer);
@@ -1110,7 +1123,7 @@
         if (st.trash.scope === "room") st.trash.scope = "personal";
         if (!r.connecting) { r.invite = ""; r.mapping = null; }
         r.members = [];
-        r.playlist = [];
+        setRoomPage({ items: [] });
         r.currentItemId = null;
         st.listScope = "personal";
         if (st.sideTab === "room") st.sideTab = "list";
@@ -1441,8 +1454,7 @@
           renderHeader();
           renderSideBody();
         } else if (name === "room.playlist") {
-          if (Array.isArray(data.items)) st.room.playlist = data.items.slice();
-          if (data.current_id !== undefined) st.room.currentItemId = data.current_id;
+          if (Array.isArray(data.items)) setRoomPage(data);
           renderStageBanner();
           renderSideBody();
           if (!showPlayerStage()) renderLanding();
@@ -1873,6 +1885,12 @@
       return Boolean(it && it.played);
     }
 
+    function moreButton(action, scope, count, total) {
+      if (count >= total) return "";
+      return '<button type="button" class="yqk-btn plain sm yqk-load-more" data-act="' +
+        action + '" data-scope="' + scope + '">加载更多（' + count + ' / ' + total + '）</button>';
+    }
+
     function buildUnifiedPlaylistHtml(items, scope, opts) {
       const o = opts || {};
       const showRoom = scope === "room";
@@ -1959,12 +1977,8 @@
             '</div>'
           : '<div class="yqk-group-label"' + listAttr + '><span>已播放</span><span class="yqk-num">0</span></div>');
 
-      return (
-        html +
-        (!showRoom && st.queue.has_more
-          ? '<div style="padding-top:8px;"><button type="button" class="yqk-btn plain sm" data-act="queue-more">加载更多（' + items.length + ' / ' + st.queue.total + '）</button></div>'
-          : "")
-      );
+      return html + moreButton(showRoom ? "room-more" : "queue-more", scope,
+        items.length, showRoom ? st.room.playlistTotal : st.queue.total);
     }
 
     function miniLabel() {
@@ -2015,13 +2029,6 @@
 
       const resumable = st.historyEnabled ? st.history.find(function (h) { return !h.done && h.pos > 0; }) : null;
       const hasHistory = !inRoom && st.historyEnabled && st.history.length > 0;
-      if (scope === "personal") {
-        const warnings = new Set([st.queue.warning, st.historyWarning].filter(Boolean));
-        for (const warning of warnings) {
-          blocks.push('<div role="status" class="yqk-storage-warning">' + esc(warning) + '</div>');
-        }
-      }
-
       // 1. 若正在播放：单窗口切回选片时带右侧小窗槽；双窗口面板页仅显示精简播报与放映窗开关
       if (st.playback.loaded) {
         const isPanelOnly = st.role === "panel";
@@ -2109,6 +2116,13 @@
         );
       }
 
+      if (scope === "personal") {
+        const warnings = new Set([st.queue.warning, st.historyWarning].filter(Boolean));
+        for (const warning of warnings) {
+          blocks.push('<div role="status" class="yqk-storage-warning">' + esc(warning) + '</div>');
+        }
+      }
+
       // 3. 冷启动极简引导（未进房 + 无可续播 + 无片单 + 未播放）或 统一片单区
       if (!inRoom && !st.playback.loaded && !hasHistory && !st.queue.items.length) {
         const trashTotal = st.trash.personal.total || 0;
@@ -2131,7 +2145,7 @@
           : (st.trash.personal.total || 0);
         const tabsHtml = inRoom
           ? '<div class="yqk-scope-tabs">' +
-              '<button type="button" class="yqk-scope-tab ' + (scope === "room" ? "on" : "") + '" data-act="list-room">房间片单<span class="yqk-scope-count yqk-num">' + st.room.playlist.length + '</span></button>' +
+              '<button type="button" class="yqk-scope-tab ' + (scope === "room" ? "on" : "") + '" data-act="list-room">房间片单<span class="yqk-scope-count yqk-num">' + st.room.playlistTotal + '</span></button>' +
               '<button type="button" class="yqk-scope-tab ' + (scope === "personal" ? "on" : "") + '" data-act="list-personal">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></button>' +
             '</div>'
           : '<div class="yqk-scope-tabs">' +
@@ -2795,7 +2809,7 @@
                   '</div>' +
                 '</div>'
               );
-            }).join("") + '</div>';
+            }).join("") + moreButton("trash-more", scope, items.length, bucket.total) + '</div>';
 
         const footHtml = items.length && canPurge
           ? (st.trash.confirmClear
@@ -3212,7 +3226,7 @@
           '<div class="yqk-list-head">' +
             (st.room.active
               ? '<div class="yqk-scope-tabs">' +
-                  '<button type="button" class="yqk-scope-tab ' + (showRoom ? "on" : "") + '" data-act="list-room">房间<span class="yqk-scope-count yqk-num">' + st.room.playlist.length + '</span></button>' +
+                  '<button type="button" class="yqk-scope-tab ' + (showRoom ? "on" : "") + '" data-act="list-room">房间<span class="yqk-scope-count yqk-num">' + st.room.playlistTotal + '</span></button>' +
                   '<button type="button" class="yqk-scope-tab ' + (!showRoom ? "on" : "") + '" data-act="list-personal">我的<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></button>' +
                 '</div>'
               : '<div class="yqk-scope-tabs"><span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span></div>') +
@@ -3313,6 +3327,62 @@
       } catch (err) {
         showToast("error", (err && err.message) || "恢复失败");
         return false;
+      }
+    }
+
+    async function loadMore(scope, trash, button) {
+      // Byte limits can shorten any page. Count actual rows, and never splice
+      // an older request onto a newer list after a reorder, deletion or leave.
+      const room = scope === "room";
+      const currentRows = () => trash ? st.trash[scope].items : room ? st.room.playlist : st.queue.items;
+      const rows = currentRows();
+      const valid = () => !destroyed && st.connected && (!room || st.room.active) && rows === currentRows();
+      const previous = trash ? st.trash[scope] : room ?
+        { total: st.room.playlistTotal, rev: st.room.playlistRev } : st.queue;
+      if (button.disabled || !valid() || rows.length >= previous.total) return;
+      const read = async offset => {
+        const args = { offset, limit: QUEUE_PAGE_LIMIT };
+        const result = room
+          ? await syncCall(trash ? "room.trash_list" : "room.playlist", args)
+          : await client.request(trash ? "trash.list" : "queue.list", args);
+        return trash ? normalizeTrashPage(result) : normalizeQueuePage(result);
+      };
+      button.disabled = true;
+      try {
+        let page = await read(rows.length);
+        if (!valid()) return;
+        const changed = page.offset !== rows.length || previous.total !== page.total ||
+          (previous.rev != null && page.rev !== previous.rev);
+        if (changed) {
+          // A second process may have rewritten the private store without an event.
+          page = await read(0);
+          if (!valid()) return;
+        } else {
+          if (!page.items.length) throw new Error("没有读到下一页，请稍后再试");
+          page = { ...page, items: rows.concat(page.items), offset: 0 };
+        }
+        const inSide = elSideBody.contains(button);
+        const scroller = () => trash ? elDrawer.querySelector(".yqk-trash-list") || elDrawer :
+          inSide ? elSideBody.querySelector(".yqk-side-scroll") :
+          elLanding.querySelector(".yqk-mini-list") || elLanding;
+        const top = changed ? 0 : scroller()?.scrollTop || 0;
+        if (trash) {
+          st.trash[scope] = page;
+          if (room) st.room.trashCount = page.total;
+          if (st.drawer?.type === "trash" && st.trash.scope === scope) renderDrawer(true);
+        } else {
+          if (room) setRoomPage(page);
+          else st.queue = page;
+          if (!showPlayerStage()) renderLanding();
+          renderSideBody();
+        }
+        const box = scroller();
+        if (box && (trash ? st.trash.scope === scope : st.listScope === scope)) box.scrollTop = top;
+        if (changed) showToast("info", "列表已更新，已返回第一页");
+      } catch (err) {
+        if (valid()) showToast("error", err.message || "加载更多失败");
+      } finally {
+        button.disabled = false;
       }
     }
 
@@ -3597,23 +3667,10 @@
             showToast("error", (err && err.message) || "清空片单失败");
           }
           return;
+        case "room-more":
         case "queue-more":
-          try {
-            const page = await client.request("queue.list", { offset: st.queue.items.length, limit: QUEUE_PAGE_LIMIT });
-            const norm = normalizeQueuePage(page);
-            st.queue = {
-              rev: norm.rev,
-              total: norm.total,
-              offset: 0,
-              limit: QUEUE_PAGE_LIMIT,
-              has_more: norm.has_more,
-              items: st.queue.items.concat(norm.items),
-            };
-            renderLanding();
-            renderSideBody();
-          } catch (err) {
-            showToast("error", (err && err.message) || "加载更多失败");
-          }
+        case "trash-more":
+          await loadMore(scopeAttr, act === "trash-more", target);
           return;
 
         // 观看历史与续播

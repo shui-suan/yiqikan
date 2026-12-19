@@ -86,6 +86,9 @@ class RoomApi:
         self._osd_chat = True
         self.owner, self.control_mode = None, "free"
         self._room_trash = []
+        # These cursors belong to this local subscription. Reordering and
+        # replacing rows are changes even if both page counts stay the same.
+        self._playlist_rev = self._trash_rev = 0
         self.follow_pref = getattr(self.bridge, "follow_pref", "ready")
         self._follow_selection = False
         self.waiting = False           # desktop lobby, no playback until the member opts in
@@ -437,6 +440,7 @@ class RoomApi:
                 break
             out.append(x)
         return {"items": out, "total": len(self.items), "offset": offset, "current_id": self.current,
+                "rev": self._playlist_rev,
                 "has_more": offset + len(out) < len(self.items)}
 
     async def _do_playlist(self, args):
@@ -478,7 +482,7 @@ class RoomApi:
         start = max(0, as_int(args.get("offset")) or 0)
         limit = min(PAGE_ITEMS, max(1, as_int(args.get("limit")) or PAGE_ITEMS))
         return {"items": self._room_trash[start:start + limit], "total": len(self._room_trash),
-                "offset": start, "has_more": start + limit < len(self._room_trash)}
+                "offset": start, "rev": self._trash_rev, "has_more": start + limit < len(self._room_trash)}
 
     async def _do_trash_list(self, args):
         self._need_room()
@@ -594,7 +598,13 @@ class RoomApi:
             self.ctx.emit_plugin_event("room_updated", st)
 
     def _list_changed(self):
+        self._playlist_rev += 1
         self.ctx.emit_plugin_event("playlist_updated", self._playlist_page())
+
+    def _set_trash(self, items):
+        self._room_trash = items
+        self._trash_rev += 1
+        self.ctx.emit_plugin_event("trash_updated", self._trash_page({}))
 
     def _chat_entry(self, kind, sender, text):
         entry = {"kind": kind, "from": sender, "text": text, "ts": int(time.time())}

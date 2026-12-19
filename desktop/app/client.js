@@ -98,6 +98,7 @@
   }
 
   async function roomRequest(action, args) {
+    if (action === "room.playlist" || action === "playlist") return roomList(await sync(action, args));
     if (action === "room.add" || action === "add") {
       checkUrl(args?.input);
       args = { input: args.input, play: !!args.play, to: args.to ?? args.index };
@@ -163,7 +164,7 @@
       return prefs;
     }
     if (type.startsWith("trash.") || type.startsWith("queue.trash.")) {
-      const result = await send(type.startsWith("trash.") ? "queue." + type : type, payload);
+      const result = await send(type.startsWith("trash.") ? "queue." + type : type, { ...payload, paged: true });
       if (!type.endsWith(".list")) emit("trash.updated", result);
       return result;
     }
@@ -172,7 +173,7 @@
     if (type === "plugin.call" && payload.plugin_id === "sync") return roomRequest(payload.action, payload.args);
     const res = await send(type, payload);
     if (type === "queue.remove" || type === "queue.clear") {
-      send("queue.trash.list").then(page => emit("trash.updated", page)).catch(() => {});
+      send("queue.trash.list", { paged: true }).then(page => emit("trash.updated", page)).catch(() => {});
     }
     if (type === "hello") {
       const s = snapshot(res.snapshot);
@@ -184,6 +185,8 @@
         r.invite = invite?.invitation || "";
         r.mapping = invite?.mapping || null;
         r.playlist = roomList(list).items;
+        r.playlistTotal = list.total;
+        r.playlistRev = list.rev;
         r.chat = chat.entries;
       }
       return { ...res, snapshot: s };

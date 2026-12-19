@@ -619,6 +619,8 @@ class QueueStore:
             with self._edit() as data:
                 self._edit_trash(data, kind, payload.get("id"))
         page = self.page(payload.get("offset"), payload.get("limit"), data, trash=True)
+        if payload.get("paged") is True:
+            return page
         return {"items": page["items"], "total": page["total"]}
 
     def _edit_trash(self, data, kind, item_id):

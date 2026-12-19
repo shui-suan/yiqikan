@@ -1694,6 +1694,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* 回收站抽屉 */
 .yqk-trash-tabs { margin-bottom: 6px; }
+.yqk-load-more { margin-block: 6px; width: 100%; flex-shrink: 0; }
 .yqk-trash-list {
   display: flex;
   flex-direction: column;

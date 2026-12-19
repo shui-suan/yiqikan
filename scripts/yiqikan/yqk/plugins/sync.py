@@ -846,8 +846,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif t == "room":
             await self._on_snapshot(msg)
         elif t == "trash":
-            self._room_trash = [it for it in msg.get("items", []) if isinstance(it, dict)]
-            self.ctx.emit_plugin_event("trash_updated", self._trash_page({}))
+            self._set_trash([it for it in msg.get("items", []) if isinstance(it, dict)])
             self._changed()
         elif t == "state":
             if int(msg.get("rev") or 0) < self.rs["rev"]:
@@ -912,7 +911,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.room_name = msg.get("room", self.room_name)
         self.owner = msg.get("owner")
         self.control_mode = msg.get("control_mode", "free")
-        self._room_trash = []
+        if self._room_trash:
+            self._set_trash([])
         self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
         self.current = msg.get("current")

@@ -110,6 +110,8 @@ class Limits(unittest.TestCase):
 
     def test_room_pages_retain_all_ids(self):
         s = RoomApi()
+        s.mpv = s.bridge = None
+        s._api_init()
         s.items = videos(120)
         s.my_name = "me"
         s.current = 63
@@ -124,6 +126,15 @@ class Limits(unittest.TestCase):
                 break
             page = s._playlist_page(len(ids))
         self.assertEqual(ids, list(range(1, 121)))
+        s.ctx = Mock()
+        s.items.reverse()
+        s._list_changed()
+        events = s.ctx.emit_plugin_event.call_args_list
+        self.assertEqual(events[-1].args[1]["rev"], page["rev"] + 1)
+        self.assertEqual(s._playlist_page(30)["rev"], events[-1].args[1]["rev"])
+        s._set_trash([{"id": 123}])
+        s._set_trash([])
+        self.assertEqual(s._trash_page({})["rev"], events[-2].args[1]["rev"] + 1)
 
 
 if __name__ == "__main__":
