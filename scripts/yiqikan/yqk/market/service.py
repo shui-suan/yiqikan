@@ -73,6 +73,11 @@ def _summary(pid, catalog, row):
                 update=latest["version"] if update else None)
 
 
+def _fold(value):
+    import unicodedata
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
 def _list(payload, state, catalog, summaries):
     query, category = payload.get("query", ""), payload.get("category", "all")
     only, offset = payload.get("filter", "all"), payload.get("offset", 0)
@@ -80,17 +85,18 @@ def _list(payload, state, catalog, summaries):
             or category not in ("all", *s.PERMISSIONS)
             or only not in ("all", "installed", "enabled", "disabled", "updates")):
         bad()
-    query = query.strip().casefold()
+    terms = _fold(query).split() if query else ()
     installed = state["installed"]
     items = []
     updates = 0
     for pid in sorted(catalog.keys() | installed.keys()):
+        searchable = None
         if pid in installed:
             info = _summary(pid, catalog, installed[pid])
         else:
             if pid not in summaries:
-                summaries[pid] = _summary(pid, catalog, None)
-            info = summaries[pid]
+                summaries[pid] = (_summary(pid, catalog, None), None)
+            info, searchable = summaries[pid]
         updates += int(bool(info["update"]))
         if ((only == "installed" and not info["installed"])
                 or (only == "updates" and not info["update"])
@@ -98,8 +104,15 @@ def _list(payload, state, catalog, summaries):
                 or (only == "disabled" and (not info["installed"] or info["enabled"]))
                 or (category != "all" and category != info["kind"])):
             continue
-        if query and not any(query in info[k].casefold() for k in ("id", "author", "name", "description")):
-            continue
+        if terms:
+            # Normalize display text for searching only. Do not change IDs,
+            # manifests, or the spelling that the author published.
+            if searchable is None:
+                searchable = _fold(" ".join(info[k] for k in ("id", "author", "name", "description")))
+                if pid not in installed:
+                    summaries[pid] = (info, searchable)
+            if any(term not in searchable for term in terms):
+                continue
         items.append(info)
     items.sort(key=lambda row: (not row["update"], not row["compatible"], row["id"]))
     active = {metadata(r)["kind"]: metadata(r)["name"] for r in installed.values() if r["enabled"]}
@@ -150,6 +163,8 @@ def _detail(pid, state, catalog, payload, local=None):
     return dict(
         manifest=target, sha256=s.digest(target), compatible=s.compatible(target),
         installed=current["version"] if current else None,
+        installed_settings=options(row) if row else None,
+        previous_settings=options(row["previous"]) if row and row["previous"] else None,
         enabled=bool(info and info["enabled"]), update=info["update"] if info else None,
         needs_grant=bool(row and set(row["grants"]) != set(target["permissions"])),
         source="local" if local else (stored["source"] if stored else "catalog"),

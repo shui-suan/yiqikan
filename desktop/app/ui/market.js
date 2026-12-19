@@ -38,8 +38,21 @@
     `<option value="${key}"${key === selected ? " selected" : ""}>${label}</option>`;
   const describe = obj => obj.permissions.map(k => permissions[k]).join(" · ");
   const scale = key => fields[key][4] === "%" ? 100 : 1;
+  const formatted = (k, value) => Math.round(value * scale(k) * 100) / 100 + fields[k][4];
   const params = settings => Object.keys(fields).filter(k => Object.hasOwn(settings, k))
-    .map(k => fields[k][0] + " " + Math.round(settings[k] * scale(k) * 100) / 100 + fields[k][4]).join(" · ");
+    .map(k => fields[k][0] + " " + formatted(k, settings[k])).join(" · ");
+  function compare(label, current, next) {
+    if (!next) return "";
+    if (!current) return `<p class="mk-params"><b>${label}</b> ${params(next)}</p>`;
+    const keys = Object.keys(fields).filter(k => Object.hasOwn(next, k));
+    const diff = keys.filter(k => current[k] !== next[k]);
+    const rows = diff.map(k => `<div class="mk-diff">
+      <span>${fields[k][0]}</span><span>${formatted(k, current[k])}</span>
+      <span aria-label="改为">→</span><strong>${formatted(k, next[k])}</strong></div>`);
+    const same = keys.filter(k => !diff.includes(k)).map(k => fields[k][0] + " " + formatted(k, next[k]));
+    return `<section class="mk-params"><b>${label}</b>${rows.join("")}
+      ${same.length ? `<small>保持不变 · ${same.join(" · ")}</small>` : ""}</section>`;
+  }
   const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
   function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
@@ -47,7 +60,7 @@
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft;
     let nativeKey, hasDanmaku = enabled("danmaku");
-    let pendingLeave = null, returnFocus = null;
+    let pendingLeave = null, returnFocus = null, confirmFocus = null;
     let refreshing = false, pendingCatalog = false, pendingState = null;
     let clockBox, clockPending, nextTick = 0;
     const request = (action, data = {}) => client.request("market." + action, data);
@@ -248,7 +261,7 @@
       const [name, min, max, step, unit] = fields[key];
       const val = Math.round(settings[key] * scale(key) * 100) / 100;
       return `<label class="mk-slider"><span>${name}</span>
-        <input type="range" name="${key}" min="${min}" max="${max}" step="${step}" value="${val}">
+        <input type="range" name="${key}" min="${min}" max="${max}" step="${step}" value="${val}" aria-label="${name}" aria-valuetext="${val}${unit}">
         <output>${val}${unit}</output></label>`;
     }
     function editForm(d) {
@@ -317,7 +330,8 @@
       }
       const versionList = versions.map(r => choice(r.version, "v" + r.version + (r.compatible ? "" : " · 不兼容"), obj.version)).join("");
       const label = d.installed ? `已装 v${d.installed} · ${d.enabled ? "已启用" : "已停用"}` : "尚未安装";
-      const configLabel = d.installed && update ? "更新后" : obj.version === d.previous ? "回退后" : "默认设置";
+      const compareSettings = d.installed && (update || obj.version === d.previous);
+      const configLabel = compareSettings ? (update ? "更新后" : "回退后") : "默认设置";
       const canRollback = d.previous && versions.some(r => r.version === d.previous && r.compatible);
       content.innerHTML = `<div class="mk-detail">
         <div class="mk-intro">${symbol(obj.kind)}<div><strong>${esc(obj.name)}</strong>
@@ -327,7 +341,7 @@
           `<select class="mk-release" aria-label="查看版本">${versionList}</select>` : `<span>v${obj.version}</span>`}
           <small>${label}</small></div>
         <p class="mk-changes">${esc(obj.changes)}</p>
-        ${!current ? `<p class="mk-params"><b>${configLabel}</b> ${params(d.settings)}</p>` : ""}
+        ${!current ? compare(configLabel, compareSettings ? d.installed_settings : null, d.settings) : ""}
         ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
         ${d.active_other && !d.enabled ? `<p class="mk-warning">启用后会停用「${esc(d.active_other)}」</p>` : ""}
         ${obj.kind === "danmaku" && !enabled("danmaku") ?
@@ -388,6 +402,9 @@
         if (confirm && !dead && !pendingLeave) {
           confirm.scrollIntoView({ block: "nearest" });
           confirm.querySelector("button").focus({ preventScroll: true });
+        } else if (confirmFocus) {
+          if (!dead && confirmFocus.isConnected) confirmFocus.focus();
+          confirmFocus = null;
         }
         const state = pendingState, catalog = pendingCatalog;
         pendingState = null;
@@ -524,6 +541,7 @@
             const val = Math.round(draft[el.name] * scale(el.name) * 100) / 100;
             el.value = val;
             el.nextElementSibling.value = val + fields[el.name][4];
+            el.setAttribute("aria-valuetext", el.nextElementSibling.value);
           }
           editState();
           return;
@@ -538,15 +556,22 @@
         case "uninstall":
         case "rollback": {
           const label = { repair: "保留原始备份，跳过不可读的插件记录", uninstall: "卸载会移除本插件的设置和回退版本",
-                          rollback: "回退将恢复上一版本和当时的设置" }[action];
+                          rollback: "将恢复上一版本和当时的设置，已撤销的权限不会恢复。" }[action];
           target.parentElement.querySelector(".mk-confirm")?.remove();
           const box = document.createElement("div");
           box.className = "mk-confirm";
-          box.innerHTML = `<span>${label}</span>${btn("cancel", "取消", "quiet")}${btn("confirm-" + action, "确认", "plain")}`;
+          box.dataset.source = action;
+          const diff = action === "rollback" ? compare("回退到 " + detail.previous, detail.installed_settings, detail.previous_settings) : "";
+          box.innerHTML = `<span>${label}</span>${diff}${btn("cancel", "取消", "quiet")}${btn("confirm-" + action, "确认", "plain")}`;
           target.parentElement.append(box);
           return;
         }
-        case "cancel": return target.closest(".mk-confirm").remove();
+        case "cancel": {
+          const box = target.closest(".mk-confirm");
+          confirmFocus = box.parentElement.querySelector(`[data-mk="${box.dataset.source}"]`);
+          box.remove();
+          return;
+        }
         case "confirm-uninstall": return modify("uninstall", {}, "已卸载", true);
         case "confirm-repair": return modify("repair", { confirm: true }, "已备份并修复", true);
         case "confirm-rollback": return modify("rollback", {}, "已回退到上一版本");
@@ -593,21 +618,29 @@
         list();
       }
     });
+    function searchChanged(el, composing) {
+      if (dead || detail || tab === "builtin") return;
+      query = el.value;
+      offset = 0;
+      ++serial;
+      clearTimeout(queryTimer);
+      if (!composing) queryTimer = setTimeout(list, 120);
+    }
     root.addEventListener("input", e => {
       const el = e.target;
       if (el.type === "search") {
-        query = el.value;
-        offset = 0;
-        ++serial;
-        clearTimeout(queryTimer);
-        if (!e.isComposing) queryTimer = setTimeout(list, 120);
+        searchChanged(el, e.isComposing);
       } else if (draft && el.type === "range" && el.closest(".mk-values")) {
         draft[el.name] = Number(el.value) / scale(el.name);
         el.nextElementSibling.value = el.value + fields[el.name][4];
+        el.setAttribute("aria-valuetext", el.nextElementSibling.value);
         editState();
       } else if (el.type === "checkbox" && el.closest(".mk-grants")) {
         editState();
       }
+    });
+    root.addEventListener("compositionend", e => {
+      if (e.target.type === "search") searchChanged(e.target, false);
     });
     if (focusId) change(() => show(focusId));
     else list();
@@ -620,7 +653,7 @@
         if (e.key === "Escape" && pendingLeave) {
           cancelLeave();
         } else if (e.key === "Escape" && $(".mk-confirm")) {
-          $(".mk-confirm").remove();
+          change(() => click($('.mk-confirm [data-mk="cancel"]')));
         } else if (e.ctrlKey && e.key.toLowerCase() === "s" && detail && draft) {
           if (dirty && !stale && !pendingLeave) change(() => click($('[data-mk="save"]')));
         } else if (e.ctrlKey && e.key.toLowerCase() === "f" && !detail && tab !== "builtin") {

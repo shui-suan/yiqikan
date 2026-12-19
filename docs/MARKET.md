@@ -110,8 +110,8 @@ python -B acceptance/test_player.py
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `query`、`category`、`filter`、`offset`。分类为 all、break 或 danmaku，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
-| `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、当前配置及上次版本号。 |
+| `market.list` | 可选 `query`、`category`、`filter`、`offset`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。各词须在标识、作者、名称、简介中找到。分类为 all、break 或 danmaku，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
 | `market.inspect` | `package` 为离线 JSON 文本，返回预览，未确认不会安装。 |
 | `market.install` | `id`、`version`、`sha256`、`grants`，离线时另附 `package`。明确同意全部所需权限后生效。 |
 | `market.toggle` | `id` 与布尔值 `enabled`。 |

@@ -214,6 +214,17 @@
 .mk-intro strong { font-size: 15px; }
 .yqk-market .mk-params { margin-top: 12px; font-variant-numeric: tabular-nums; }
 .mk-params b { margin-right: 4px; font-weight: 600; }
+.mk-params small { margin-top: 4px; line-height: 1.65; }
+.mk-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 18px auto;
+  align-items: baseline;
+  column-gap: 6px;
+  color: var(--mk-muted);
+  margin-top: 3px;
+}
+.mk-diff > :nth-child(3) { text-align: center; }
+.yqk-market .mk-diff strong { color: var(--yqk-text); font-size: inherit; min-width: 5em; text-align: right; }
 .mk-version { justify-content: space-between; margin: 12px 0 6px; }
 .mk-buttons { flex-wrap: wrap; margin-top: 10px; }
 .mk-section, .mk-more { border-top: 1px solid var(--yqk-line); padding-top: 12px; margin-top: 14px; }
@@ -225,7 +236,7 @@
 .mk-grants label { display: flex; align-items: center; gap: 6px; min-height: 27px; cursor: pointer; }
 .mk-grants input { accent-color: var(--mk-ink); }
 .mk-confirm { width: 100%; flex-wrap: wrap; }
-.mk-confirm span { flex: 1 0 100%; }
+.mk-confirm > span, .mk-confirm .mk-params { flex: 1 0 100%; margin-top: 0; }
 .mk-more { font-size: 11px; color: var(--mk-muted); user-select: text; }
 .mk-more summary { padding-bottom: 4px; }
 @container market (max-width: 295px) {

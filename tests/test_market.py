@@ -227,6 +227,7 @@ class StoreTests(unittest.TestCase):
         pid = one["id"]
         self.install(pid, one["version"], package=as_file(one))
         self.assertEqual(self.cmd("inspect", package=as_file(two))["settings"], {"minutes": 90})
+        self.assertEqual(self.cmd("inspect", package=as_file(two))["installed_settings"], {"minutes": 30})
         self.cmd("settings", id=pid, settings={"minutes": 23})
         self.assertEqual(self.cmd("inspect", package=as_file(two))["settings"], {"minutes": 23})
         self.install(pid, two["version"], "update", as_file(two))
@@ -252,6 +253,42 @@ class StoreTests(unittest.TestCase):
         self.cmd("toggle", id=REST, enabled=True)
         self.assertFalse(self.cmd("detail", id=obj["id"])["enabled"])
         self.assertEqual(self.cmd("list", filter="enabled")["total"], 2)
+
+    def test_search_matches_multiple_fields_and_normalizes_only_for_search(self):
+        item = custom(name="七日 · Ｔｅａ 计划", author="小满", description="观影中途歇一会")
+        self.install(item["id"], item["version"], package=as_file(item))
+        for query in ("小满   Tea", "ｍＯＶＩＥ．ｂｒｅａｋ　歇", "计划 tea"):
+            found = self.cmd("list", query=query, filter="installed", category="break")
+            self.assertEqual([r["name"] for r in found["items"]], [item["name"]])
+        self.assertEqual(self.cmd("list", query="一起看  舒适")["items"][0]["id"], STYLE)
+        self.assertEqual(self.cmd("list", query=" 一起看 计时 ")["items"][0]["id"], REST)
+        self.assertEqual(self.cmd("list", query="一起看  舒适", category="break")["total"], 0)
+        self.assertEqual(self.cmd("list", query="计划 未命中")["total"], 0)
+        self.assertEqual(self.cmd("list", query="　 ")["total"], 3)
+        with self.assertRaises(BridgeError):
+            self.cmd("list", query="a" * 129)
+
+    def test_version_comparison_tracks_overrides_and_saved_rollback_values(self):
+        self.assertIsNone(self.cmd("detail", id=STYLE)["installed_settings"])
+        self.install(STYLE, "1.0.0")
+        older = dict(CATALOG[STYLE]["1.0.0"]["defaults"], size=43)
+        self.cmd("settings", id=STYLE, settings=older)
+        comparison = self.cmd("detail", id=STYLE, version="1.1.0")
+        self.assertEqual(comparison["installed_settings"], older)
+        self.assertIsNone(comparison["previous_settings"])
+        self.assertEqual(comparison["settings"]["size"], older["size"])
+        self.assertNotEqual(comparison["settings"]["area"], older["area"])
+        self.install(STYLE, "1.1.0", action="update")
+        changed = dict(comparison["settings"], area=.8, size=41)
+        self.cmd("settings", id=STYLE, settings=changed)
+        review = self.cmd("detail", id=STYLE)
+        self.assertEqual(review["installed_settings"], changed)
+        self.assertEqual(review["previous_settings"], older)
+        review["previous_settings"]["size"] = 1
+        self.cmd("rollback", id=STYLE)
+        after = self.cmd("detail", id=STYLE)
+        self.assertEqual(after["installed_settings"], older)
+        self.assertIsNone(after["previous_settings"])
 
     def test_bad_param_or_stale_request_never_changes_settings(self):
         rev = self.install()["revision"]
