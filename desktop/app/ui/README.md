@@ -18,8 +18,10 @@
 - **按需双进度条与控权清晰化**：单人或同看保持清爽单轨；房间内回看/偏离同影片时自动展开「房间进度」副轨（主轨切换冷蓝个人态），播控栏右侧清晰区分「房间同看 / 仅房主可控 / 仅个人进度」，支持按住 `Shift` 拖主轨或按 `Shift+←/→` 仅调个人进度。
 - **一级静音与个人/房间双倍速**：点击喇叭图标直接切换静音，悬停平滑展开音量滑条（含 `#adjust-volume`）；倍速弹窗在房间内提供「个人倍速 / 房间倍速」分段切换，房间倍速受 `can_control` 权限与 `2×` 上限约束。
 - **9 态成员与房主控权**：完整映射 `waiting`、`ready`、`watching`、`buffering`（支持点「等一下」触发 `room.pause_wait`）、`loading`、`catching_up`、`away`、`missing`、`idle`；房主带皇冠标记并可一键切换 `room.control_mode`（`free` / `host`）；领先房间时支持 `room.wait_sync` 暂停等待房间追上。
+- 顶栏的「房间」打开加入和创建共用的面板。切换时共用昵称，各自保留邀请和建房草稿。关闭面板后清除草稿。
+- 放映窗的 × 暂停个人播放并回到面板。「收起放映窗」允许后台继续播放。面板的 × 退出程序。
 - **全局直观拖动与独立回收站**：
-  - 列表条目支持同表拖动排序（`queue.move` / `room.move`，按移动后零基下标）、跨栏悬停 350ms 自动切 Tab 分享/收藏（`room.share` / `room.collect`）、拖入底部隐身回收站移出并弹 5 秒可撤销提示；
+  - 列表条目支持同表拖动排序（`queue.move` / `room.move`，按移动后零基下标）、跨栏悬停 350ms 自动切换片单分享或收藏（`room.share` / `room.collect`）。拖入本片单的垃圾桶或底部回收条可移出，5 秒内可直接撤销。
   - 外部拖放通过 `ui.resolveDropTarget(x, y)` 统一支持投放浮岛和列表缝隙精准插入；
   - 个人回收站（`trash.*`）与房间回收站（`room.trash_*`）独立管理，条目不展示本机路径，支持按钮恢复或直接拖回片单，清空前需二次确认，房间回收站永久删除/清空仅限房主。
 - **偏好设置与播完行为**：新增设置抽屉（`drawer-settings`），支持配置播完行为（`stay` / `compact` / `next`，仅 `compact` 在片尾 1.2s 自动收起）、房间开播跟随（`ready` / `always` / `manual`）、独立面板吸附侧（`window.panel_dock`）与界面外观。
@@ -39,7 +41,7 @@
   - 播片切回选片时，直接将**同一个 `#video-slot` 节点**通过 `.yqk-stage.has-mini-video` 定位到右上角 `176×99` 迷你位，小窗正下方紧贴 `.yqk-mini-dock-ctrl`（`-5 / ▶ / +5`，HWND-safe 不重叠）；
   - 切换时向宿主请求 `window.snapshot`，超出 80ms 或启用减少动态效果就直接切换。页面通过 `client.setVideoCover(true)` 将原生窗口一次定位到终点并遮盖，只在页面内缩放静帧。220ms 后请求解除遮盖，收到回执或额外等待 350ms 后撤销静帧。换片、断线和卸载时中止过渡。
 - **动态分裂拖放区（第二阶段）**：
-  - `client.js` 接管原生文件拖放时，调用 `ui.setDropState({ active, side, scope })` 显示/高亮分裂落点区（大屏/大厅为底部浮岛，小窗态精确贴合右上角小窗），调用 `ui.resolveDropMode(e.clientX, e.clientY)` 取得 `"play"` 或 `"queue"`；
+  - `client.js` 接管原生文件拖放时，调用 `ui.setDropState({ active, side, scope })` 在窗口底部显示固定分区。高亮和松手使用同一个 `ui.resolveDropTarget(x, y)`，返回 `play`、`queue`、`room` 或 `none`。拖入个人或房间片单可指定插入位置，垃圾桶不接收外部文件。
   - `ui.js` 监听 `window.drag` `{ active }` 事件：`active: true` 时自动以 80ms 超时取 `window.snapshot` 垫在 `.yqk-drag-backdrop`（位于 `#yqk-drop-zone` 之下且不拦截拖放事件），`active: false` / 断线 / 换片立即释放，确保挖空期间画面不发黑。
 
 ### 2. 与后端和客户端对齐的接口（遵循 `docs/TEST10_HOST_API.md` & `docs/TEST10_CLIENT_API.md`）

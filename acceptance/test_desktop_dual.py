@@ -68,6 +68,26 @@ async def drag_to_player(panel, player, clip):
     await drag(panel, {"items": [], "files": [str(other)]}, "queue")
     await panel.until("""Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
         .some(el=>el.offsetWidth && el.dataset.rowId!==last.item_id)""", 5)
+    removed = await panel.js("""(()=>{
+        const row=Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
+            .find(el=>el.dataset.rowId!==last.item_id);
+        const dt=new DataTransfer();
+        row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));
+        const bin=q('#yqk-landing .yqk-trash-btn[data-scope=personal]'),r=bin.getBoundingClientRect();
+        const init={bubbles:true,cancelable:true,dataTransfer:dt,clientX:r.left+r.width/2,clientY:r.top+r.height/2};
+        const hit=document.elementFromPoint(init.clientX,init.clientY);
+        hit.dispatchEvent(new DragEvent('dragover',init));
+        if(!bin.classList.contains('is-over'))throw Error('未高亮垃圾桶');
+        hit.dispatchEvent(new DragEvent('drop',init));
+        return row.dataset.rowId;
+    })()""")
+    present = """Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
+        .some(el=>el.dataset.rowId===%s)""" % json.dumps(removed)
+    await panel.until("!!q('[data-act=undo-trash]')?.offsetWidth && !" + present, 4)
+    assert other.is_file() and await panel.js("!last.paused")
+    await action(panel, "undo-trash")
+    await panel.until(present, 4)
+    print("通过  拖到列表头垃圾桶只移除片单记录，原文件保留，播放继续，可撤销")
     payload = await panel.js("""(()=>{
         const row=Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
             .find(el=>el.dataset.rowId!==last.item_id);
@@ -132,6 +152,17 @@ async def together(host, player, guest, settings):
         await fit(viewer)
         assert await guest.js("q('#yqk-chat-input').value==='草稿保留'")
         print("通过  两套双窗客户端同房，朋友开片时只显示面板，主动加入才展开，聊天草稿保留")
+        pos = await player.js("last.pos")
+        rig.u.PostMessageW(viewer.hwnd, 0x0010, 0, 0)
+        await guest.until("room.private && last.paused && !!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 5)
+        await player.until("!last.paused && !room.playback.paused && last.pos>%.3f" % (pos + .6), 5)
+        assert rig.u.IsWindowVisible(guest.hwnd) and not rig.u.IsWindowVisible(viewer.hwnd)
+        assert await guest.js("room.connected && q('#yqk-chat-input').value==='草稿保留'")
+        await action(guest, "go-player")
+        await docked(guest, viewer, "right")
+        await action(guest, "room-back")
+        await viewer.until("!room.private && !last.paused && last.ready", 8)
+        print("通过  关闭放映窗仅暂停自己，面板、房间及草稿保留，朋友继续播放，可重新加入同看")
         await action(guest, "go-home")
         await guest.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
         await action(player, "ctrl-toggle")

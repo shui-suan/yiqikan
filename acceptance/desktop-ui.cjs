@@ -73,7 +73,7 @@ check("窄窗内可以直接打开、存片单、粘贴、进房和切换主题"
       return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     }), key);
   }
-  for (const [key, focus] of [["drawer-url", "yqk-url-input"], ["drawer-join", "yqk-join-invite"]]) {
+  for (const [key, focus] of [["drawer-url", "yqk-url-input"], ["drawer-room", "yqk-join-invite"]]) {
     await act(key);
     assert.equal(await p.evaluate(() => document.activeElement.id), focus);
     assert.equal((await p.locator("#yqk-shell").boundingBox()).width, 360);
@@ -243,10 +243,31 @@ check("同片回看可智能追赶、取消和立即同步，换片不显示追�
   assert.equal(await p.locator(".yqk-catchup").count(), 0);
 });
 
+check("顶栏只有一个房间入口，切换加入和创建共用昵称，保留邀请和房间名", async (p, act, choose) => {
+  await choose("empty");
+  await p.waitForSelector(".compact #yqk-header [data-act=drawer-room]");
+  assert.equal(await p.locator("#yqk-header [data-act=drawer-join],#yqk-header [data-act=drawer-create]").count(), 0);
+  await act("drawer-room");
+  await p.fill("#yqk-join-nick", "试映员");
+  await p.fill("#yqk-join-invite", "YQK4-DEMO");
+  await act("drawer-create");
+  assert.equal(await p.inputValue("#yqk-create-nick"), "试映员");
+  await p.fill("#yqk-create-room", "周末场");
+  await p.fill("#yqk-create-nick", "周五");
+  await act("drawer-join");
+  assert.equal(await p.inputValue("#yqk-join-nick"), "周五");
+  assert.equal(await p.inputValue("#yqk-join-invite"), "YQK4-DEMO");
+  await act("drawer-create");
+  assert.equal(await p.inputValue("#yqk-create-room"), "周末场");
+  await act("drawer-room");
+  assert.equal(await p.isVisible("#yqk-drawer"), false);
+});
+
 check("首页建房时，播放进度刷新后保留输入值和焦点", async (p, act, choose) => {
   await choose("solo");
   await p.waitForSelector("#yqk-side [data-act=pick-personal]");
   await act("go-home");
+  await act("drawer-room");
   await act("drawer-create");
   const nick = p.locator("#yqk-drawer #yqk-create-nick");
   await nick.fill("昵称修改中");
@@ -269,6 +290,7 @@ for (const [preset, scope] of [["empty", "#yqk-drawer"], ["solo", "#yqk-drawer"]
   check("建房切换网卡、端口映射和独立服务器 " + preset, async (p, act, choose) => {
     await p.setViewportSize({width: 840, height: 565});
     await choose(preset);
+    await act("drawer-room");
     await act("drawer-create");
     const form = p.locator(scope + " #yqk-form-create");
     const select = kind => form.locator("[name=network][value=" + kind + "] + span").click();
@@ -298,6 +320,7 @@ for (const [preset, scope] of [["empty", "#yqk-drawer"], ["solo", "#yqk-drawer"]
 
 check("先监听再填外部地址，允许稍后填写、修改和取消", async (p, act, choose) => {
   await choose("empty");
+  await act("drawer-room");
   await act("drawer-create");
   const create = p.locator("#yqk-drawer #yqk-form-create");
   await create.locator("#yqk-create-nick").fill("小夏");
@@ -505,13 +528,13 @@ check("窄窗自己看和重连均能退出房间，切换与重连不清空聊�
   assert.equal(await p.inputValue("#yqk-chat-input"), "草稿");
   await act("drawer-leave");
   await act("confirm-leave");
-  await p.waitForSelector(".compact [data-act=drawer-join]");
+  await p.waitForSelector(".compact [data-act=drawer-room]");
 });
 
 check("首次加入有影片的房间停留在窄窗，主动加入同看才展开", async (p, act, choose) => {
   await choose("empty");
   await p.waitForSelector(".compact .panel-pick");
-  await act("drawer-join");
+  await act("drawer-room");
   await p.fill("#yqk-join-invite", "YQK4-TEST");
   await p.fill("#yqk-join-nick", "测试");
   await p.click("#yqk-form-join [type=submit]");
@@ -553,6 +576,25 @@ check("提示、成员和追赶不挤压画面，折叠侧栏时提示仍可见"
 });
 
 for (const scope of ["personal", "room"]) {
+  check((scope === "room" ? "房间" : "个人") + "片单可直接拖到列表头垃圾桶，误放空白处不播放，移除可撤销", async (p, act, choose) => {
+    await choose("lobby");
+    await p.waitForSelector(".compact #yqk-chat-input");
+    await p.addStyleTag({content:".preview-ribbon{display:none}"});
+    await p.setViewportSize({width:360,height:620});
+    if (scope === "personal") await act("list-personal");
+    const row = p.locator("#yqk-landing [data-drag-scope=" + scope + "]").first();
+    const id = await row.getAttribute("data-row-id");
+    await row.dragTo(p.locator("#yqk-header"), {targetPosition:{x:10,y:6}});
+    assert.equal(await row.getAttribute("data-row-id"), id);
+    assert.equal(await p.isVisible("#video-slot"), false);
+    const trash = p.locator("#yqk-landing .yqk-trash-btn[data-scope=" + scope + "]");
+    await row.dragTo(trash);
+    await p.waitForSelector("[data-act=undo-trash]");
+    assert.equal(await p.locator('#yqk-landing [data-row-id="'+id+'"]').count(), 0);
+    await act("undo-trash");
+    await p.waitForSelector('#yqk-landing [data-row-id="'+id+'"]');
+    assert.equal(await p.isVisible("#video-slot"), false);
+  });
   check((scope === "room" ? "房间" : "个人") + "片单拖入回收站，拖动只携带 ID 和来源，撤销恢复", async (p, act, choose) => {
     await choose("lobby");
     await p.waitForSelector(".compact #yqk-chat-input");
@@ -584,6 +626,30 @@ for (const scope of ["personal", "room"]) {
     assert.equal(await p.isVisible("#video-slot"), false);
   });
 }
+
+check("窄窗投放分区不随高亮移动，分界两侧与松手判断一致，垃圾桶不接外部链接", async (p, act, choose) => {
+  await p.addStyleTag({content:".preview-ribbon{display:none}"});
+  for (const [preset, height] of [["home-resume",610], ["lobby",416]]) {
+    await p.setViewportSize({width:360,height});
+    await p.evaluate(key => document.querySelector("[data-preset="+key+"]").click(), preset);
+    await p.waitForSelector(".compact #yqk-landing .yqk-trash-btn");
+    const hot = side => p.evaluate(side => YqkPreview.app.setDropState({active:true, side}), side);
+    await hot("play");
+    const left = p.locator("[data-drop-mode=play]");
+    const before = await left.boundingBox();
+    assert(before.height >= 84 && before.width > 150);
+    await hot("queue");
+    await p.waitForTimeout(260);
+    assert.deepEqual(await left.boundingBox(), before);
+    const results = await p.evaluate(({x,y,width,height}) => {
+      const hit = (x,y) => YqkPreview.app.resolveDropTarget(x,y).mode;
+      const bin = document.querySelector("#yqk-landing .yqk-trash-btn").getBoundingClientRect();
+      return [hit(x+width-1,y+20),hit(x+width+1,y+20),hit(bin.x+8,bin.y+8),hit(x+8,y+height+4)];
+    },before);
+    assert.deepEqual(results, ["play","queue","none",preset==="lobby"?"room":"queue"]);
+    await p.evaluate(() => YqkPreview.app.setDropState({active:false}));
+  }
+});
 
 check("房间片单标出播放状态，只有松手命中房间落点才加入且不抢播", async (p, act, choose) => {
   await choose("lobby");

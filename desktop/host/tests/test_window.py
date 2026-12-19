@@ -510,6 +510,12 @@ async def dual(tmp):
         u.ShowWindow(panel, 4)
         await asyncio.sleep(0.8)
         check("还原后两个窗口都回来", u.IsWindowVisible(main) and u.IsWindowVisible(panel))
+        u.PostMessageW(main, 0x0112, 0xF060, 0)  # WM_SYSCOMMAND / SC_CLOSE，放映窗的标题栏关闭按钮
+        await asyncio.sleep(0.5)
+        check("关放映窗后面板和程序保留", not u.IsWindowVisible(main) and u.IsWindowVisible(panel)
+              and app.proc.poll() is None, app.log()[-500:])
+        await ask("panel", "window.compact", {"on": False}, 0.6)
+        check("关放映窗后仍可再次显示", u.IsWindowVisible(main) and u.IsWindowVisible(panel))
         log = app.log()
         check("日志记了放映窗的显示和隐藏、分离和挂回", all(t in log for t in ("player window shown", "player window hidden",
                                                                           "panel detached", "panel docked: right")), log[-600:])

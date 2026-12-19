@@ -357,6 +357,10 @@
     const p = m.payload || {};
     if (m.type === "window.state") return windowState(p);
     if (!ui) return;
+    if (m.type === "window.player_closed") {
+      if (role !== "player") ui.openBrowse();
+      return;
+    }
     if (m.type === "window.key") {
       emit("window.key", p);
       if (p.key === "click") document.activeElement?.blur();
@@ -393,7 +397,7 @@
     e.preventDefault();
   });
 
-  // 内部片单拖放由列表自己处理。外部投放永远走个人片单，分享另行确认。
+  // 内部拖放由片单处理。外部投放只有命中房间区域才会分享。
   const dropTypes = ["Files", "text/uri-list", "text/plain", "text/html", "text/x-moz-url"];
   const imageName = /\.(?:jpe?g|png|gif|webp|avif|bmp|svg)(?:@.*)?$/i;
   function readDropLink(data) {
@@ -464,7 +468,8 @@
     if (!dragging) ui.setDropState({ active: true });
     dragging = true;
     const target = dropTarget(e);
-    ui.setDropState({ active: true, side: target.mode, index: target.index });
+    if (target.mode === "none") e.dataTransfer.dropEffect = "none";
+    ui.setDropState({ active: true, side: target.list ? "" : target.mode, index: target.index });
   }
   window.addEventListener("dragenter", updateDrop);
   window.addEventListener("dragover", updateDrop);
@@ -479,6 +484,7 @@
     if (!ui || !online || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
     const {mode, index: to} = dropTarget(e);
     endDrop();
+    if (mode === "none") return;
     if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
     const { url, cover } = readDropLink(e.dataTransfer);
     if (url) {

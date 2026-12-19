@@ -19,7 +19,7 @@ def bounds(app):
 
 async def launch(app):
     await app.start()
-    await app.until("!!document.querySelector('#yqk-header [data-act=drawer-create]')")
+    await app.until("!!document.querySelector('#yqk-header [data-act=drawer-room]')")
     await app.js("""
       window.q = s => document.querySelector(s);
       window.last = {};
@@ -115,7 +115,11 @@ async def check(app, clip):
     assert bounds(app) == expanded, bounds(app)
     await fit(app)
     print("通过  网址与本地文件入队不打断个人播放，收到有效转场截图", await app.js("snapshots"))
-    await action(app, "go-home")
+    await action(app, "ctrl-toggle")
+    await app.until("!last.paused")
+    rig.u.PostMessageW(app.hwnd, 0x0112, 0xF060, 0)  # SC_CLOSE
+    await app.until("last.paused && innerWidth===360 && !q('.yqk-flip-ghost')", 5)
+    print("通过  单窗口播放时点关闭会暂停并返回面板")
     await app.until("!!q('[data-act=toggle-history]')?.offsetWidth && !q('.yqk-flip-ghost')")
     await action(app, "toggle-history")
     await action(app, "history-clear")

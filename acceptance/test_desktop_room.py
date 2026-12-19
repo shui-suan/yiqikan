@@ -44,6 +44,11 @@ def released(tmp):
 
 
 async def action(app, key):
+    if key in ("drawer-create", "drawer-join") and await app.js(
+            "!!document.querySelector('#yqk-header [data-act=drawer-room]')"):
+        await click(app, "#yqk-header [data-act=drawer-room]")
+        if key == "drawer-join":
+            return
     await click(app, "[data-act=" + key + "]")
 
 

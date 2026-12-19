@@ -553,6 +553,7 @@
         marks[i].classList.remove("yqk-insert-before", "yqk-insert-after", "is-drop-target", "is-drop-tab");
       }
       elTrashDrop.classList.remove("is-over");
+      root.querySelectorAll(".yqk-trash-btn.is-over").forEach(btn => btn.classList.remove("is-over"));
     }
 
     function canDropToRoom() {
@@ -560,39 +561,28 @@
     }
 
     function findListInsertion(clientX, clientY) {
-      // 1. 优先识别悬停在「房间片单 / 我的片单」标签上
-      const tabs = root.querySelectorAll('[data-act="list-room"],[data-act="list-personal"]');
-      for (let i = 0; i < tabs.length; i += 1) {
-        const t = tabs[i];
-        const r = t.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
-          const scope = t.dataset.act === "list-room" ? "room" : "personal";
-          if (scope === "room" && !canDropToRoom()) continue;
-          return { scope: scope, tabEl: t, index: undefined };
+      // 只取鼠标下实际可见的列表，避免滚出视口的行、遮罩下方的标签截获松手。
+      const hit = document.elementFromPoint(clientX, clientY);
+      if (!hit || !root.contains(hit)) return null;
+      const tab = hit.closest('[data-act="list-room"],[data-act="list-personal"]');
+      if (tab) {
+        const scope = tab.dataset.act === "list-room" ? "room" : "personal";
+        if (scope === "room" && !canDropToRoom()) return null;
+        return { scope, tabEl: tab };
+      }
+      const box = hit.closest(".yqk-rows[data-list-scope],.yqk-list-empty[data-list-scope]");
+      if (!box) return null;
+      const scope = box.dataset.listScope === "room" ? "room" : "personal";
+      if (scope === "room" && !canDropToRoom()) return null;
+      const rows = box.querySelectorAll(".yqk-row[data-row-id]");
+      if (!rows.length) return { scope, boxEl: box, index: 0 };
+      for (let k = 0; k < rows.length; k += 1) {
+        const rr = rows[k].getBoundingClientRect();
+        if (clientY < rr.top + rr.height / 2) {
+          return { scope, boxEl: box, rowEl: rows[k], position: "before", index: k };
         }
       }
-      // 2. 识别可见片单列表或空片单区，计算精准插入下标
-      const boxes = root.querySelectorAll(".yqk-rows[data-list-scope],.yqk-list-empty[data-list-scope]");
-      for (let i = 0; i < boxes.length; i += 1) {
-        const box = boxes[i];
-        const r = box.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue;
-        const scope = box.dataset.listScope === "room" ? "room" : "personal";
-        if (scope === "room" && !canDropToRoom()) continue;
-        const rows = box.querySelectorAll(".yqk-row[data-row-id]");
-        if (!rows.length) {
-          return { scope: scope, boxEl: box, index: 0 };
-        }
-        for (let k = 0; k < rows.length; k += 1) {
-          const rr = rows[k].getBoundingClientRect();
-          if (clientY < rr.top + rr.height / 2) {
-            return { scope: scope, boxEl: box, rowEl: rows[k], position: "before", index: k };
-          }
-        }
-        return { scope: scope, boxEl: box, rowEl: rows[rows.length - 1], position: "after", index: rows.length };
-      }
-      return null;
+      return { scope, boxEl: box, rowEl: rows[rows.length - 1], position: "after", index: rows.length };
     }
 
     function paintListInsertion(info) {
@@ -621,6 +611,11 @@
 
     function renderTrashDropBar() {
       const show = Boolean(internalDrag && internalDrag.kind === "playlist" && internalDrag.scope !== "history");
+      if (show) {
+        elShell.dataset.trashSource = internalDrag.scope;
+        elTrashDrop.querySelector("span").textContent = internalDrag.scope === "room"
+          ? "拖到这里移入房间回收站" : "拖到这里移入个人回收站";
+      } else delete elShell.dataset.trashSource;
       elTrashDrop.hidden = !show;
       elTrashDrop.classList.toggle("is-open", show);
       if (!show) elTrashDrop.classList.remove("is-over");
@@ -638,14 +633,16 @@
       const isRoomTarget = dropState.scope === "room" && st.room.active;
       const isInternalRoom = Boolean(internalDrag && internalDrag.kind === "playlist" && internalDrag.scope === "room");
       const offerRoom = !isRoomTarget && canDropToRoom();
-      const mini = showMiniVideo();
-      const key = (isInternalRoom ? "fromroom" : isRoomTarget ? "room" : offerRoom ? "share" : "personal") + "|" + (mini ? "mini" : "dock");
+      const key = isInternalRoom ? "fromroom" : isRoomTarget ? "room" : offerRoom ? "share" : "personal";
+      // 窄面板中的片单只占上半屏，投放层必须相对整个面板定位。
+      const parent = showPlayerStage() ? elStage : elShell;
+      if (elDropZone.parentElement !== parent) parent.append(elDropZone);
       elDropZone.hidden = false;
       if (key !== dropRenderKey) {
         dropRenderKey = key;
         elDropZone.classList.toggle("has-room-target", offerRoom);
-        const playText = isRoomTarget ? "一起播放" : (mini ? "直接播放" : "立即播放");
-        const queueText = isInternalRoom ? "收藏到我的片单" : (isRoomTarget ? "加入房间片单" : (mini ? "添加到列表" : "加入我的片单"));
+        const playText = isRoomTarget ? "一起播放" : "立即播放";
+        const queueText = isInternalRoom ? "收藏到我的片单" : (isRoomTarget ? "加入房间片单" : "加入我的片单");
         const queueSub = isInternalRoom ? "仅自己可见" : (isRoomTarget ? "同步给同房成员" : "仅自己可见");
         elDropZone.innerHTML =
           '<div class="yqk-drop-half" data-drop-mode="play">' +
@@ -655,19 +652,17 @@
           '<div class="yqk-drop-half" data-drop-mode="queue">' +
             icon("plus", 16) +
             '<span>' + queueText + '</span>' +
-            (!mini ? '<small>' + queueSub + '</small>' : "") +
+            '<small>' + queueSub + '</small>' +
           '</div>' +
           (offerRoom ? '<div class="yqk-drop-half" data-drop-mode="room">' +
             icon("users", 15) + '<span>加入房间片单</span>' +
-            (!mini ? '<small>所有成员可见</small>' : "") + '</div>' : "");
+            '<small>所有成员可见</small></div>' : "");
       }
       const halves = elDropZone.querySelectorAll("[data-drop-mode]");
       for (let i = 0; i < halves.length; i += 1) {
         halves[i].classList.toggle("is-hot", halves[i].dataset.dropMode === dropState.side && dropState.index === undefined);
       }
-      requestAnimationFrame(function () {
-        if (dropState.active) elDropZone.classList.add("is-open");
-      });
+      elDropZone.classList.add("is-open");
     }
 
     function setDropState(next) {
@@ -687,42 +682,39 @@
       if (wasActive !== dropState.active) notifyLayout();
     }
 
+    function dropCellAt(x, y) {
+      if (!dropState.active || elDropZone.hidden) return "";
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !elDropZone.contains(hit)) return "";
+      const mode = hit.closest("[data-drop-mode]")?.dataset.dropMode;
+      if (!mode || (mode === "room" && !canDropToRoom())) return "none";
+      return mode;
+    }
+
     function resolveDropMode(clientX, clientY) {
-      const halves = elDropZone.querySelectorAll("[data-drop-mode]");
-      for (let i = 0; i < halves.length; i += 1) {
-        const r = halves[i].getBoundingClientRect();
-        if (r.width > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
-          const mode = halves[i].dataset.dropMode;
-          if (mode === "room" && (!dropState.active || !canDropToRoom())) return "";
-          return mode;
-        }
+      const cell = dropCellAt(clientX, clientY);
+      if (cell) return cell;
+      if (trashTargetAt(clientX, clientY)) return "none";
+      // 仅画面保留外部文件的左右投放手势，面板空白处默认存入私人片单。
+      if (!elVideoSlot.hidden) {
+        const r = elVideoSlot.getBoundingClientRect();
+        if (clientX >= r.left && clientX < r.right && clientY >= r.top && clientY < r.bottom)
+          return clientX >= r.left + r.width / 2 ? "queue" : "play";
       }
-      const box = elDropZone.getBoundingClientRect();
-      if (box.width > 0) {
-        return clientX >= box.left + box.width / 2 ? "queue" : "play";
-      }
-      const stageRect = (showMiniVideo() ? elVideoSlot : elStage).getBoundingClientRect();
-      return clientX >= stageRect.left + stageRect.width / 2 ? "queue" : "play";
+      return "queue";
     }
 
     function resolveDropTarget(clientX, clientY) {
-      // 1. 优先命中底部投放浮岛（保持精确落点语义）
-      const halves = elDropZone.querySelectorAll("[data-drop-mode]");
-      for (let i = 0; i < halves.length; i += 1) {
-        const r = halves[i].getBoundingClientRect();
-        if (r.width > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
-          clearDropIndicators();
-          const mode = halves[i].dataset.dropMode;
-          if (mode === "room" && (!dropState.active || !canDropToRoom())) return { mode: "queue" };
-          return { mode: mode };
-        }
+      const cell = dropCellAt(clientX, clientY);
+      if (cell) {
+        clearDropIndicators();
+        return { mode: cell };
       }
-      // 2. 直接落到片单列表缝隙或片单标签
       const listHit = findListInsertion(clientX, clientY);
       if (listHit) {
         paintListInsertion(listHit);
         return {
-          mode: listHit.scope === "room" ? "room" : "queue",
+          mode: listHit.scope === "room" ? "room" : "queue", list: true,
           index: Number.isInteger(listHit.index) ? listHit.index : undefined,
         };
       }
@@ -1718,8 +1710,8 @@
           '<button type="button" class="yqk-btn sm" data-act="drawer-leave" title="退出房间">退出房间</button>';
       } else {
         rightRoomHtml =
-          '<button type="button" class="yqk-btn sm" data-act="drawer-join"' + (!syncEnabled ? " disabled" : "") + '>加入房间</button>' +
-          '<button type="button" class="yqk-btn plain sm" data-act="drawer-create"' + (!syncEnabled ? " disabled" : "") + '>创建房间</button>';
+          '<button type="button" class="yqk-btn sm" data-act="drawer-room" aria-controls="yqk-drawer" title="加入或创建房间"' +
+          (!syncEnabled ? " disabled" : "") + '>' + icon("users", 15) + '房间</button>';
       }
 
       quick.hidden = inPlayer;
@@ -1730,7 +1722,7 @@
           (client.panelCommand ? '<div class="panel-caption">' +
             '<button type="button" class="yqk-btn icon sm" data-act="win-pin" title="' + (panelPinned ? '取消面板置顶' : '面板置顶') + '" aria-label="面板置顶" aria-pressed="' + panelPinned + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3l8 8-3 1-4 4-1 4-9-9 4-1 4-4zM9 15l-6 6"/></svg></button>' +
             '<button type="button" class="yqk-btn icon sm" data-act="win-min" title="最小化" aria-label="最小化"><svg width="12" height="12"><path d="M1 6h10" stroke="currentColor"/></svg></button>' +
-            '<button type="button" class="yqk-btn icon sm" data-act="win-close" title="关闭" aria-label="关闭">' + icon("close", 14) + '</button></div>' : '');
+            '<button type="button" class="yqk-btn icon sm" data-act="win-close" title="退出一起看" aria-label="退出一起看">' + icon("close", 14) + '</button></div>' : '');
         if (headerContent !== top) {
           headerContent = top;
           elHeader.innerHTML = top;
@@ -1857,7 +1849,7 @@
       syncWindow();
       const visible = !showPlayerStage();
       if (!showMiniVideo() && elVideoSlot.parentElement !== elStage) {
-        elDeck.before(elVideoSlot, elDropZone);
+        elDeck.before(elVideoSlot);
       }
       elLanding.hidden = !visible;
       if (!visible) {
@@ -2024,7 +2016,7 @@
       }
       // 复用真实节点并跟随布局，侧栏、横幅、滚动和 DPI 变化无需猜测坐标。
       const dock = miniBar && elLanding.querySelector(".yqk-mini-spacer");
-      if (dock && elVideoSlot.parentElement !== dock) dock.append(elVideoSlot, elDropZone);
+      if (dock && elVideoSlot.parentElement !== dock) dock.append(elVideoSlot);
     }
 
     function renderStageBanner() {
@@ -2373,10 +2365,17 @@
         );
       }
 
-      if (d.type === "create") {
+      if (d.type === "create" || d.type === "join") {
+        const create = d.type === "create";
         return (
-          head("创建房间") +
-          '<form id="yqk-form-create">' +
+          '<div class="yqk-drawer-head">' +
+            '<div class="yqk-seg yqk-room-tabs" role="group" aria-label="房间">' +
+              '<button type="button" data-act="drawer-join" aria-controls="yqk-form-join" aria-pressed="' + !create + '" class="' + (!create ? "on" : "") + '">加入房间</button>' +
+              '<button type="button" data-act="drawer-create" aria-controls="yqk-form-create" aria-pressed="' + create + '" class="' + (create ? "on" : "") + '">创建房间</button>' +
+            '</div>' +
+            '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-close" aria-label="关闭">' + icon("close", 15) + '</button>' +
+          '</div>' +
+          '<form id="yqk-form-create"' + (create ? "" : " hidden") + '>' +
             '<div class="yqk-field">' +
               '<label for="yqk-create-nick">我的昵称</label>' +
               '<input id="yqk-create-nick" class="yqk-input" maxlength="32" placeholder="显示给朋友的名字" value="' + esc(st.room.me || "") + '" required>' +
@@ -2393,14 +2392,8 @@
               '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">取消</button>' +
               '<button type="submit" class="yqk-btn primary sm">' + icon("adduser", 14) + '创建并生成邀请</button>' +
             '</div>' +
-          '</form>'
-        );
-      }
-
-      if (d.type === "join") {
-        return (
-          head("加入房间") +
-          '<form id="yqk-form-join">' +
+          '</form>' +
+          '<form id="yqk-form-join"' + (create ? " hidden" : "") + '>' +
             '<div class="yqk-field">' +
               '<label for="yqk-join-nick">我的昵称</label>' +
               '<input id="yqk-join-nick" class="yqk-input" maxlength="32" placeholder="显示给朋友的名字" value="' + esc(st.room.me || "") + '" required>' +
@@ -2626,6 +2619,7 @@
         drawerKey = "";
         return;
       }
+      if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
       const nextKey = JSON.stringify([
         st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
         st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.role, st.docked,
@@ -2674,7 +2668,33 @@
       }
       const createForm = container.querySelector("#yqk-form-create");
       if (createForm) {
-        global.YqkNetwork.bind(createForm, client);
+        // Keep both drafts in this drawer only. Defer network enumeration until creation is chosen.
+        const selectRoomForm = function (create) {
+          if (container.querySelector('form [type="submit"][aria-busy="true"]')) return;
+          const join = container.querySelector("#yqk-form-join");
+          const nick = container.querySelector(create ? "#yqk-create-nick" : "#yqk-join-nick");
+          nick.value = container.querySelector(create ? "#yqk-join-nick" : "#yqk-create-nick").value;
+          st.drawer.type = create ? "create" : "join";
+          join.hidden = create;
+          createForm.hidden = !create;
+          if (create && !createForm.dataset.bound) {
+            global.YqkNetwork.bind(createForm, client);
+            createForm.dataset.bound = "1";
+          }
+          container.querySelectorAll(".yqk-room-tabs button").forEach(function (button) {
+            const on = button.dataset.act === "drawer-" + st.drawer.type;
+            button.classList.toggle("on", on);
+            button.setAttribute("aria-pressed", String(on));
+          });
+          container.scrollTop = 0;
+          (create ? nick : container.querySelector("#yqk-join-invite")).focus();
+          syncWindow();
+        };
+        container.querySelector(".yqk-room-tabs").addEventListener("click", function (e) {
+          const tab = e.target.closest("button");
+          if (tab && tab.getAttribute("aria-pressed") !== "true") selectRoomForm(tab.dataset.act === "drawer-create");
+        });
+        if (!createForm.hidden) selectRoomForm(true);
         createForm.addEventListener("submit", async function (e) {
           e.preventDefault();
           const nick = ((container.querySelector("#yqk-create-nick") || {}).value || "").trim();
@@ -3106,11 +3126,9 @@
         case "drawer-url-queue":
           openDrawer({ type: "url", queueOnly: true });
           return;
-        case "drawer-create":
-          openDrawer({ type: "create" });
-          return;
-        case "drawer-join":
-          openDrawer({ type: "join" });
+        case "drawer-room":
+          if (st.drawer?.type === "join" || st.drawer?.type === "create") closeDrawer();
+          else openDrawer({ type: "join" });
           return;
         case "drawer-invite":
           openDrawer({ type: "invite" });
@@ -3672,26 +3690,25 @@
       setDropState({ active: false });
     }
 
-    function isOverTrashBar(x, y) {
-      if (elTrashDrop.hidden) return false;
-      const r = elTrashDrop.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    function trashTargetAt(x, y) {
+      const target = document.elementFromPoint(x, y)?.closest("#yqk-trash-drop,.yqk-trash-btn");
+      return target && root.contains(target) ? target : null;
     }
 
-    function isOverDropZone(x, y) {
-      if (elDropZone.hidden) return false;
-      const r = elDropZone.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    function acceptsTrash(target, item) {
+      return item && !item.crossWindow && item.kind === "playlist" &&
+        (item.scope === "personal" || item.scope === "room") &&
+        (target === elTrashDrop || target.dataset.scope === item.scope);
     }
 
     function itemDropMode(x, y) {
-      // The whole picture is a play target for playlist items. Only explicit
-      // drop buttons override it. External files retain the split fallback.
-      if (!elVideoSlot.hidden && !isOverDropZone(x, y)) {
+      const cell = dropCellAt(x, y);
+      if (cell) return cell;
+      if (!elVideoSlot.hidden) {
         const r = elVideoSlot.getBoundingClientRect();
         if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return "play";
       }
-      return resolveDropMode(x, y);
+      return "";
     }
 
     function onRootDragOver(e) {
@@ -3700,24 +3717,17 @@
       e.preventDefault();
       const x = e.clientX;
       const y = e.clientY;
-      // 1. 底部隐身回收站投放条（仅同窗口片单条目）
-      if (internalDrag && internalDrag.kind === "playlist" && internalDrag.scope !== "history" && isOverTrashBar(x, y)) {
+      // 仅接受本窗口原片单的条目，跨窗口载荷和历史条目不能触发删除。
+      const trash = trashTargetAt(x, y);
+      const cell = dropCellAt(x, y);
+      if (trash || cell) {
         clearDropIndicators();
-        elTrashDrop.classList.add("is-over");
-        if (dropState.side !== "") {
-          dropState.side = "";
-          renderDropZone();
+        if (trash) {
+          if (acceptsTrash(trash, internalDrag)) trash.classList.add("is-over");
+          else if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
         }
-        return;
-      }
-      elTrashDrop.classList.remove("is-over");
-
-      // 2. 优先命中浮起的分裂投放浮岛，避免穿透到底下被遮住的列表
-      if ((crossItem || (internalDrag && internalDrag.kind === "playlist")) && isOverDropZone(x, y)) {
-        clearDropIndicators();
-        const side = resolveDropMode(x, y);
-        if (side !== dropState.side) {
-          dropState.side = side;
+        if (cell !== dropState.side) {
+          dropState.side = cell;
           renderDropZone();
         }
         return;
@@ -3752,8 +3762,8 @@
       e.stopPropagation();
       const x = e.clientX;
       const y = e.clientY;
-      const overTrash = !dragged.crossWindow && dragged.kind === "playlist" && dragged.scope !== "history" && isOverTrashBar(x, y);
-      const overZone = !overTrash && dragged.kind === "playlist" && isOverDropZone(x, y);
+      const overTrash = trashTargetAt(x, y);
+      const overZone = dropCellAt(x, y);
       const listHit = (!overTrash && !overZone) ? findListInsertion(x, y) : null;
       const mode = (!overTrash && !listHit) ? itemDropMode(x, y) : "";
 
@@ -3765,7 +3775,7 @@
 
       // 1. 拖入底部回收站
       if (overTrash) {
-        await removePlaylistItemWithUndo(dragged.scope, dragged.id);
+        if (acceptsTrash(overTrash, dragged)) await removePlaylistItemWithUndo(dragged.scope, dragged.id);
         return;
       }
 
@@ -3779,7 +3789,7 @@
 
       // 2.5 历史记录拖入播放区直接续播
       if (dragged.scope === "history") {
-        if (mode === "play" || !listHit) {
+        if (mode === "play") {
           await requestHistoryResume(dragged.id);
         }
         return;

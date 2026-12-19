@@ -494,11 +494,12 @@ h1, h2, h3, p { margin: 0; }
   position: absolute;
   left: 50%;
   bottom: 24px;
-  transform: translateX(-50%) translateY(12px) scale(0.96);
-  width: min(420px, calc(100% - 36px));
-  height: 84px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  height: clamp(112px, 22%, 148px);
   z-index: 25;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   border-radius: var(--yqk-radius-lg);
   background: var(--yqk-surface-card);
   border: 1px solid var(--yqk-line-strong);
@@ -506,28 +507,14 @@ h1, h2, h3, p { margin: 0; }
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--yqk-ease), transform var(--yqk-ease-out);
+  transition: opacity var(--yqk-ease);
 }
 .yqk-drop-zone.is-open {
   opacity: 1;
   pointer-events: auto;
-  transform: translateX(-50%) translateY(0) scale(1);
-}
-/* 选片时让分裂拖放层贴合迷你画面 */
-.yqk-stage.has-mini-video .yqk-drop-zone {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: var(--yqk-radius-sm);
-  background: rgba(18, 20, 24, 0.92);
-  border-color: rgba(255, 255, 255, 0.16);
-  transform: scale(0.96);
-}
-.yqk-stage.has-mini-video .yqk-drop-zone.is-open {
-  transform: scale(1);
 }
 .yqk-drop-half {
-  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -538,17 +525,10 @@ h1, h2, h3, p { margin: 0; }
   font-weight: 500;
   color: var(--yqk-text-secondary);
   text-align: center;
-  transition: flex var(--yqk-ease-out), background-color var(--yqk-ease), color var(--yqk-ease);
-}
-.yqk-stage.has-mini-video .yqk-drop-half {
-  color: rgba(242, 244, 248, 0.88);
-  font-size: var(--yqk-fs-xs);
+  transition: background-color 80ms, color 80ms;
 }
 .yqk-drop-half + .yqk-drop-half {
   border-left: 1px solid var(--yqk-line);
-}
-.yqk-stage.has-mini-video .yqk-drop-half + .yqk-drop-half {
-  border-left-color: rgba(255, 255, 255, 0.16);
 }
 .yqk-drop-half small {
   font-size: var(--yqk-fs-xs);
@@ -556,16 +536,14 @@ h1, h2, h3, p { margin: 0; }
   opacity: 0.72;
 }
 .yqk-drop-half.is-hot {
-  flex: 1.32;
   background: var(--yqk-accent);
   color: var(--yqk-accent-ink);
 }
 .yqk-drop-half.is-hot small { opacity: 0.88; }
 /* 共享只在明确的第三块内生效。固定分界线，防止高亮动画改变松手目标。 */
 .yqk-drop-zone.has-room-target {
-  display: grid;
-  grid-template: 60% 40% / 1fr 1fr;
-  height: min(136px, 96%);
+  grid-template-rows: 55% 45%;
+  height: clamp(160px, 34%, 212px);
 }
 .yqk-drop-zone.has-room-target [data-drop-mode="room"] {
   grid-column: 1 / -1;
@@ -573,9 +551,15 @@ h1, h2, h3, p { margin: 0; }
   border-top: 1px solid var(--yqk-line-strong);
   border-left: 0;
 }
-.yqk-stage.has-mini-video .has-room-target .yqk-drop-half { padding: 2px; gap: 3px; }
-.compact .yqk-drop-zone { background: var(--yqk-surface-side); bottom: 16px; }
-.compact:has(#yqk-trash-drop.is-open) .yqk-drop-zone { bottom: 56px; }
+.compact > .yqk-drop-zone { background: var(--yqk-surface-side); bottom: 10px; }
+.compact[data-trash-source] > .yqk-drop-zone {
+  bottom: 68px;
+  max-height: min(32%, calc(100% - 200px));
+}
+.compact[data-trash-source] > .yqk-drop-zone .yqk-drop-half { padding: 3px; gap: 3px; }
+@media (max-height: 480px) {
+  .compact[data-trash-source] > .has-room-target .yqk-drop-half small { display: none; }
+}
 
 
 /* 第二阶段：大画面 ↔ 迷你小窗 FLIP 截帧平滑过渡幽灵层（仅内存图，动画完即销毁） */
@@ -1531,7 +1515,7 @@ h1, h2, h3, p { margin: 0; }
   left: 12px;
   right: 12px;
   bottom: 8px;
-  height: 40px;
+  height: 52px;
   z-index: 32;
   display: flex;
   align-items: center;
@@ -1545,22 +1529,35 @@ h1, h2, h3, p { margin: 0; }
   font-weight: 500;
   box-shadow: var(--yqk-shadow-pop);
   opacity: 0;
-  transform: translateY(6px);
-  transition: opacity var(--yqk-ease), transform var(--yqk-ease-out), background-color var(--yqk-ease), color var(--yqk-ease);
+  transition: opacity var(--yqk-ease), background-color 80ms, color 80ms;
 }
 .yqk-trash-drop.is-open {
   opacity: 1;
-  transform: translateY(0);
 }
 .yqk-trash-drop.is-over {
   background: var(--yqk-danger);
   border-color: var(--yqk-danger);
   color: #ffffff;
-  transform: translateY(-2px);
 }
 
 /* 回收站入口角标 */
 .yqk-trash-btn { position: relative; }
+.yqk-shell[data-trash-source="personal"] .yqk-trash-btn[data-scope="personal"],
+.yqk-shell[data-trash-source="room"] .yqk-trash-btn[data-scope="room"] {
+  background: var(--yqk-surface-side);
+  color: var(--yqk-danger);
+  box-shadow: 0 0 0 1px var(--yqk-danger-border);
+}
+.yqk-shell[data-trash-source] .yqk-trash-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px -5px;
+}
+.yqk-shell[data-trash-source] .yqk-trash-btn.is-over[data-scope] {
+  color: white;
+  background: var(--yqk-danger);
+  box-shadow: 0 0 0 4px var(--yqk-danger);
+}
 .yqk-mini-badge {
   position: absolute;
   top: 1px;
@@ -1600,6 +1597,7 @@ h1, h2, h3, p { margin: 0; }
   transition: background-color var(--yqk-ease), color var(--yqk-ease);
 }
 .yqk-seg button:hover { color: var(--yqk-text); }
+.yqk-room-tabs { flex: 1; margin-right: 8px; }
 .yqk-seg button.on {
   background: var(--yqk-surface-pill-active);
   color: var(--yqk-text);

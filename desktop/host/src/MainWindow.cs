@@ -327,7 +327,7 @@ namespace Yiqikan
                 MessageBox.Show(this, x is WebView2RuntimeNotFoundException
                     ? "这台电脑缺少 Microsoft Edge WebView2 运行时，请到微软官网安装后再打开。"
                     : "界面打不开：" + x.Message, "一起看", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
+                QuitApplication();
                 return;
             }
             bridge = new Bridge(settings.Data);
@@ -566,7 +566,9 @@ namespace Yiqikan
                     SaveLayout();
                     return State();
                 case "window.minimize": WindowState = FormWindowState.Minimized; return null;
-                case "window.close": BeginInvoke(new Action(Close)); return null;
+                case "window.close":
+                    BeginInvoke(fromPanel ? new Action(QuitApplication) : new Action(Close));
+                    return null;
                 case "window.networks": return NetworkChoices();
                 case "window.video": await PlaceVideo(p); return null;
                 case "window.snapshot": return await Snapshot(p);
@@ -1256,12 +1258,38 @@ namespace Yiqikan
         }
 
         // ============================================================== 退出
+        bool quitRequested;
+        internal void QuitApplication()
+        {
+            quitRequested = true;
+            Close();
+        }
+
         protected override async void OnFormClosing(FormClosingEventArgs e)
         {
+            Log.Write("closing: " + e.CloseReason + " requested=" + quitRequested + " shown=" + playerShown);
             base.OnFormClosing(e);
             if (closed) return;
             e.Cancel = true;                    // 先让 mpv 自己退干净，再真的关
             if (closing) return;
+            // WinForms 将直接收到的 WM_CLOSE 归为 TaskManagerClosing，标题栏的 SC_CLOSE 则是 UserClosing。
+            bool playerClose = settings.Dual && panel != null &&
+                (e.CloseReason == CloseReason.UserClosing || e.CloseReason == CloseReason.TaskManagerClosing);
+            // 单窗口的主窗也接受系统直接发来的退出请求。只拦截播放时用户点的 × / Alt+F4。
+            bool combinedClose = !settings.Dual && !compact && e.CloseReason == CloseReason.UserClosing &&
+                bridge != null && bridge.Ready && File.Exists(Path.Combine(settings.Ui, "client.js"));
+            if (!quitRequested && (playerClose || combinedClose))
+            {
+                // 放映窗的 × 和 Alt+F4 只结束本人的同看。普通收起仍允许后台播放。
+                if (playerClose && !playerShown) return;
+                ReleaseHeld();
+                if (playerClose) SetPlayerShown(false);
+                Send("window.player_closed", Json.Obj());
+                if (bridge != null && bridge.Ready)
+                    try { await bridge.Request("control.pause", Json.Obj("scope", "personal")); }
+                    catch (Exception x) { Log.Write("close player: " + x.GetType().Name); }
+                return;
+            }
             closing = true;
             Hide();
             if (panel != null) panel.Hide();

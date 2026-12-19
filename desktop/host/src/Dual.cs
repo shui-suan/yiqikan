@@ -81,7 +81,7 @@ namespace Yiqikan
             base.OnFormClosing(e);
             if (allowClose) return;
             e.Cancel = true;            // 关面板就是退出程序，由放映窗负责收尾（先让 mpv 退干净）
-            main.Close();
+            main.QuitApplication();
         }
 
         public void Shutdown()
