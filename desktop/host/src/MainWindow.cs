@@ -7,6 +7,7 @@ using System.IO;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -244,7 +245,13 @@ namespace Yiqikan
         bool compact, panelPinned;
         int panelHeight = 416;
         bool? pendingCompact;
+        // 播放器和面板的大小只在用户自己拖边框时记下来（存进 window.json），收放、贴边、换屏都不改它。
         SizeF playerSize96 = new SizeF(1280, 800);
+        bool panelHeightByUser;
+        string why;             // 下一次窗口尺寸变化的原因，写进 desktop.log
+        Size loggedSize;
+        bool sizing;
+        Size sizeAtEnter;
         bool playerMaximized, playerWide;
         Rectangle panelBefore, playerAfter;
         Rectangle pipBefore;
@@ -295,9 +302,12 @@ namespace Yiqikan
         protected override async void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+            LoadLayout();
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
             Location = area.Location;                                          // 先到那块屏幕上，缩放比例才对
-            int w = Math.Min((int)(1280 * Scale96), area.Width), h = Math.Min((int)(800 * Scale96), area.Height);
+            int w = Math.Min((int)Math.Round(playerSize96.Width * Scale96), area.Width);
+            int h = Math.Min((int)Math.Round(playerSize96.Height * Scale96), area.Height);
+            why = "启动";
             if (File.Exists(Path.Combine(settings.Ui, "client.js")) && settings.Open.Count == 0)
             {
                 compact = true;
@@ -306,6 +316,7 @@ namespace Yiqikan
                 Bounds = Anchored(area, area.Right - gap, area.Top + gap, PanelSize96);
             }
             else Bounds = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+            why = null;
             try { await StartWeb(); }
             catch (Exception x)
             {
@@ -389,7 +400,9 @@ namespace Yiqikan
         {
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
-                            "player", playerRunning, "bridge", bridge != null && bridge.Ready);
+                            "player", playerRunning, "bridge", bridge != null && bridge.Ready,
+                            "role", "combined", "docked", "none",
+                            "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
         void SendState() { Send("window.state", State()); }
@@ -418,10 +431,13 @@ namespace Yiqikan
                         throw new AppError("INVALID_MEDIA", "请一次拖入 1 到 20 个视频文件");
                     if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
                     // Only WebView2-provided files; paths stay between the host and local bridge.
+                    var args = Json.Obj("files", dropped);
+                    int to = DropIndex(payload);
+                    if (to >= 0) args["to"] = to;
                     data = await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync",
-                        "action", "room.add_files", "args", Json.Obj("files", dropped)));
+                        "action", "room.add_files", "args", args));
                 }
-                else if (type == "window.drop") data = await Open(dropped, Json.Str(payload, "mode") != "queue");
+                else if (type == "window.drop") data = await Open(dropped, Json.Str(payload, "mode") != "queue", DropIndex(payload));
                 else if (type.StartsWith("window.")) data = await OnWindowRequest(type, payload);
                 else if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
                 else data = await bridge.Request(type, payload);
@@ -474,22 +490,34 @@ namespace Yiqikan
             {
                 case "window.state": return State();
                 case "window.compact":
-                    int height = (int)Math.Max(360, Math.Min(700, Json.Num(p, "height", 700)));
-                    bool resizePanel = compact && panelHeight != height;
-                    panelHeight = height;
+                    // 页面给的高度只是默认值；用户拖过面板边框后就一直用用户的高度。
+                    bool resizePanel = false;
+                    if (!panelHeightByUser)
+                    {
+                        int height = (int)Math.Max(360, Math.Min(700, Json.Num(p, "height", 700)));
+                        resizePanel = compact && panelHeight != height;
+                        panelHeight = height;
+                    }
+                    why = Json.Bool(p, "on") ? (resizePanel ? "页面改面板高度" : "收起") : "展开";
                     SetCompact(Json.Bool(p, "on"), resizePanel);
+                    why = null;
                     return State();
                 case "window.panel_pin":
                     if (compact) TopMost = panelPinned = !panelPinned;
                     return Json.Obj("pinned", panelPinned);
                 case "window.panel_move":
-                    if (compact && (Native.GetAsyncKeyState(1) & 0x8000) != 0)
-                    {
-                        var pt = Cursor.Position;
-                        Native.ReleaseCapture();
-                        Native.PostMessage(Handle, 0x00A1, (IntPtr)2, (IntPtr)((pt.Y << 16) | (pt.X & 65535)));
-                    }
+                    if (compact) GrabFrame(2 /* HTCAPTION */);
                     return null;
+                case "window.panel_resize":
+                    // 页面上的拖动条：按住后由系统接着拖边框，松手时记下高度
+                    string edge = Json.Str(p, "edge") ?? "bottom";
+                    if (compact) GrabFrame(edge == "top" ? HTTOP : HTBOTTOM);
+                    return null;
+                case "window.layout_reset":
+                    panelHeightByUser = false;
+                    playerSize96 = new SizeF(1280, 800);
+                    SaveLayout();
+                    return State();
                 case "window.minimize": WindowState = FormWindowState.Minimized; return null;
                 case "window.close": BeginInvoke(new Action(Close)); return null;
                 case "window.networks": return NetworkChoices();
@@ -524,16 +552,26 @@ namespace Yiqikan
             }
         }
 
-        /// <summary>路径只在这里用，网页看不到。play：第一个马上放，其余进待播列表。</summary>
-        async Task<object> Open(IList<string> files, bool play)
+        /// <summary>拖放落点：片单里的零基插入位置，没有就是 -1（加到末尾）。</summary>
+        static int DropIndex(Dictionary<string, object> p)
+        {
+            double to = Json.Num(p, "to", -1);
+            return to >= 0 && to <= 100000 ? (int)to : -1;
+        }
+
+        /// <summary>路径只在这里用，网页看不到。play：第一个马上放，其余进待播列表。to：插到待播列表的这个位置。</summary>
+        async Task<object> Open(IList<string> files, bool play, int to = -1)
         {
             if (files.Count == 0) throw new AppError("INVALID_MEDIA", "没有收到文件");
             if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
-            for (int start = play ? 1 : 0; start < files.Count; start += 20)
+            int first = play ? 1 : 0;
+            for (int start = first; start < files.Count; start += 20)
             {
                 var items = new List<object>();
                 for (int i = start; i < Math.Min(files.Count, start + 20); i++) items.Add(Json.Obj("input", files[i]));
-                await bridge.Request("queue.add", Json.Obj("items", items));
+                var add = Json.Obj("items", items);
+                if (to >= 0) add["to"] = to + start - first;
+                await bridge.Request("queue.add", add);
             }
             object opened = play ? await bridge.Request("open", Json.Obj("input", files[0])) : null;
             return Json.Obj("opened", opened, "added", files.Count);
@@ -566,11 +604,15 @@ namespace Yiqikan
             if (coverNow || settle) SetCovered(true);       // 先在原处挖空（顺便留下这一帧）再挪，画面不会先跳到终点闪一下
             if (show)
             {
+                if (video.Size != r.Size || !video.Visible)
+                    Log.Write(string.Format("video {0}: {1}x{2} -> {3}x{4} at {5},{6}", Json.Str(p, "reason") ?? "页面布局",
+                                            video.Visible ? video.Width : 0, video.Visible ? video.Height : 0, r.Width, r.Height, r.X, r.Y));
                 if (video.Bounds != r) video.Bounds = r;
                 holes = Json.Get(p, "holes") as object[];
                 holesIn = r;
                 holesK = k;
             }
+            if (!show && video.Visible) Log.Write("video hidden: " + (Json.Str(p, "reason") ?? "页面布局"));
             if (video.Visible != show) video.Visible = show;
             video.KeepPlayerOutOfInput();
             if (settle)
@@ -843,6 +885,89 @@ namespace Yiqikan
             TopMost = on && panelPinned;
             int corners = on ? 2 : 0; // DWMWCP_ROUND，旧系统忽略
             Native.DwmSetWindowAttribute(Handle, 33, ref corners, sizeof(int));
+            // 无边框面板底下留一条窄边，鼠标放上去可以拖高度（网页盖住的地方收不到 WM_NCHITTEST）
+            Padding = on ? new Padding(0, 0, 0, Grip) : Padding.Empty;
+        }
+
+        const int HTCLIENT = 1, HTTOP = 12, HTBOTTOM = 15;
+        const int WM_NCHITTEST = 0x0084, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+        int Grip { get { return Math.Max(3, (int)Math.Round(4 * Scale96)); } }
+
+        /// <summary>页面上按住的拖动区交给系统：HTCAPTION 移动窗口，HTTOP/HTBOTTOM 拖边框。</summary>
+        void GrabFrame(int hit)
+        {
+            if ((Native.GetAsyncKeyState(1) & 0x8000) == 0) return;
+            var pt = Cursor.Position;
+            Native.ReleaseCapture();
+            Native.PostMessage(Handle, 0x00A1 /* WM_NCLBUTTONDOWN */, (IntPtr)hit, (IntPtr)((pt.Y << 16) | (pt.X & 65535)));
+        }
+
+        void OnEnterSizeMove()
+        {
+            sizing = true;
+            sizeAtEnter = Size;
+            why = "用户拖动";
+        }
+
+        /// <summary>用户拖完边框：面板记高度，播放器记大小，存进 window.json。只挪位置不算。</summary>
+        void LogSize(string reason)
+        {
+            if (Size == loggedSize || !IsHandleCreated || closing) return;
+            Log.Write(string.Format("window {0}: {1}x{2} -> {3}x{4} ({5})", reason, loggedSize.Width, loggedSize.Height,
+                                    Width, Height, compact ? "面板" : pip ? "画中画" : fullscreen ? "全屏" : "播放器"));
+            loggedSize = Size;
+        }
+
+        void OnExitSizeMove()
+        {
+            sizing = false;
+            LogSize("用户拖动");
+            why = null;
+            if (Size == sizeAtEnter || WindowState != FormWindowState.Normal || fullscreen || pip || closing) return;
+            if (compact)
+            {
+                panelHeight = (int)Math.Round(Height / Scale96);
+                panelHeightByUser = true;
+            }
+            else playerSize96 = new SizeF((float)(Width / Scale96), (float)(Height / Scale96));
+            Log.Write(string.Format("layout saved: {0} {1}", compact ? "panel height" : "player",
+                                    compact ? panelHeight.ToString() : playerSize96.Width.ToString("0") + "x" + playerSize96.Height.ToString("0")));
+            SaveLayout();
+            SendState();
+        }
+
+        string LayoutFile { get { return Path.Combine(settings.Data, "window.json"); } }
+
+        void LoadLayout()
+        {
+            try
+            {
+                if (!File.Exists(LayoutFile)) return;
+                var d = Json.Dict(Json.Parse(File.ReadAllText(LayoutFile, Encoding.UTF8)));
+                double w = Json.Num(d, "player_w", 0), h = Json.Num(d, "player_h", 0);
+                if (w >= 720 && h >= 480 && w <= 20000 && h <= 20000) playerSize96 = new SizeF((float)w, (float)h);
+                double ph = Json.Num(d, "panel_h", 0);
+                if (ph >= 360 && ph <= 10000)
+                {
+                    panelHeight = (int)ph;
+                    panelHeightByUser = true;
+                }
+            }
+            catch (Exception x) { Log.Write("window.json: " + x.Message); }
+        }
+
+        void SaveLayout()
+        {
+            try
+            {
+                string tmp = LayoutFile + ".tmp";
+                File.WriteAllText(tmp, Json.Text(Json.Obj(
+                    "player_w", Math.Round(playerSize96.Width, 2), "player_h", Math.Round(playerSize96.Height, 2),
+                    "panel_h", panelHeightByUser ? panelHeight : 0)), Encoding.UTF8);
+                if (File.Exists(LayoutFile)) File.Replace(tmp, LayoutFile, null);
+                else File.Move(tmp, LayoutFile);
+            }
+            catch (Exception x) { Log.Write("window.json: " + x.Message); }
         }
 
         void SetCompact(bool on, bool resizePanel = false)
@@ -874,8 +999,8 @@ namespace Yiqikan
             var area = Screen.FromHandle(Handle).WorkingArea;
             if (on)
             {
-                // 保留小数，在非整数 DPI 下反复收放也能还原原来的物理像素。
-                playerSize96 = new SizeF((float)(old.Width / Scale96), (float)(old.Height / Scale96));
+                // 收起时不再记当前大小：贴边被挤小、换屏缩放过的尺寸都不该变成下次展开的大小。
+                // 播放器大小只在用户拖边框松手时记（OnExitSizeMove）。
                 // 靠左或靠下展开时可能被工作区推开，收回时仍回到原面板位置。
                 if (old.Location == playerAfter.Location && old.Right == playerAfter.Right && !panelBefore.IsEmpty)
                     old = panelBefore;
@@ -899,6 +1024,14 @@ namespace Yiqikan
         void SetPip(bool on)
         {
             if (pip == on) return;
+            string was = why;
+            why = why ?? (on ? "进入画中画" : "退出画中画");
+            try { SetPipNow(on); }
+            finally { why = was; }
+        }
+
+        void SetPipNow(bool on)
+        {
             if (on)
             {
                 returnToFullscreen = fullscreen;
@@ -934,6 +1067,14 @@ namespace Yiqikan
         void SetFullscreen(bool on)
         {
             if (on == fullscreen) return;
+            string was = why;
+            why = why ?? (on ? "进入全屏" : "退出全屏");
+            try { SetFullscreenNow(on); }
+            finally { why = was; }
+        }
+
+        void SetFullscreenNow(bool on)
+        {
             fullscreen = on;
             if (on)
             {
@@ -984,6 +1125,9 @@ namespace Yiqikan
         protected override void OnSizeChanged(EventArgs e)
         {
             base.OnSizeChanged(e);
+            // 每次窗口尺寸变化都记原因；用户拖边框的过程不记，松手时记一次。没人说原因的多半是系统（贴靠、换屏）
+            if (!sizing) LogSize(why ?? (WindowState == shown ? "系统" : WindowState == FormWindowState.Maximized ? "最大化"
+                                         : WindowState == FormWindowState.Minimized ? "最小化" : "还原"));
             if (WindowState == shown) return;
             if (!pip && !fullscreen && !changingMode)
             {
@@ -1006,7 +1150,24 @@ namespace Yiqikan
             if (m.Msg == Native.WM_DPICHANGED && !fullscreen)
             {
                 var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
+                string was = why;
+                why = "换屏缩放 " + ((int)m.WParam & 0xFFFF) + " dpi";
+                if (compact) Padding = new Padding(0, 0, 0, Grip);
                 Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                why = was;
+                return;
+            }
+            if (m.Msg == WM_ENTERSIZEMOVE) OnEnterSizeMove();
+            if (m.Msg == WM_EXITSIZEMOVE) OnExitSizeMove();
+            if (m.Msg == WM_NCHITTEST && compact && !fullscreen && !pip && WindowState == FormWindowState.Normal)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == HTCLIENT)
+                {
+                    int lp = (int)(long)m.LParam;
+                    var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                    if (pt.Y >= ClientSize.Height - Grip) m.Result = (IntPtr)HTBOTTOM;
+                }
                 return;
             }
             if (m.Msg == Native.WM_GETMINMAXINFO && IsHandleCreated)
