@@ -9,8 +9,7 @@ Model (mirrors how Syncplay behaves):
     (paused, position, timestamp, revision);
   * clients send intents (pause / play / seek / playlist changes), the server
     applies them, bumps the revision and broadcasts the new state;
-  * while playing, the room position follows the slowest member that is in
-    sync, so faster members slow down or rewind to it.
+  * one server clock is authoritative. Reports measure lag and confirm EOF.
 """
 from __future__ import annotations
 
@@ -18,10 +17,11 @@ import asyncio
 import hmac
 import logging
 import secrets
+from bisect import bisect_left
 
 from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_LINE, MAX_NAME,
                      MAX_ROOM, MAX_TITLE, PROTO_VERSION, as_int, as_pos,
-                     auth_digest, clean_text, decode, encode, item_key, now,
+                     auth_digest, clean_text, decode, encode, item_key, item_label, now,
                      validate_item)
 
 MAX_ROOMS = 200
@@ -120,7 +120,7 @@ class Member:
             "paused": r.get("paused", True),
             "buffering": r.get("buffering", False),
             "synced": r.get("synced", False),
-            "noslow": self.noslow,
+            "noslow": self.noslow, "view": r.get("view"),
         }
 
 
@@ -130,6 +130,12 @@ class Room:
         self.members = {}
         self.items = []
         self.current = None
+        self.owner = None
+        self.control_mode = "free"
+        self.rate = 1.0
+        self.ended = False
+        self.burst = None
+        self.trash = []
         self.next_id = 1
         self.plrev = 0
         self.paused = True
@@ -142,23 +148,48 @@ class Room:
         self.members_dirty = False
 
     def pos_now(self, t):
-        return self.pos if self.paused else self.pos + (t - self.at)
+        return self.pos if self.paused else self.pos + (t - self.at) * self.rate
 
     def state_msg(self, t, cause):
         return {"t": "state", "rev": self.rev, "paused": self.paused,
                 "pos": round(self.pos_now(t), 3), "at": t, "by": self.by,
-                "cause": cause, "ref": self.ref}
+                "cause": cause, "ref": self.ref, "rate": self.rate}
 
     def playlist_msg(self, by, cause):
         return {"t": "playlist", "items": self.items, "current": self.current,
                 "plrev": self.plrev, "by": by, "cause": cause}
 
+    def recycle(self, indices):
+        # A slot includes hidden items. Even if several people undo deletes
+        # in different orders, each entry returns to its own place.
+        hidden = {i for i, _ in self.trash}
+        slots = [i for i in range(len(self.items) + len(hidden)) if i not in hidden]
+        self.trash[:0] = [(slots[i], self.items[i]) for i in indices]
+        if len(self.trash) > MAX_ITEMS:
+            self.forget(self.trash[MAX_ITEMS:])
+
+    def forget(self, entries):
+        gaps = sorted(i for i, _ in entries)
+        removed = set(gaps)
+        self.trash = [(i - bisect_left(gaps, i), it) for i, it in self.trash if i not in removed]
+
+    def trash_msg(self):
+        # Retain the media source only on the server, never rebroadcast deleted links.
+        items = []
+        for _, original in self.trash:
+            label = original.get("title") or ("在线视频" if original["kind"] == "url" else item_label(original))
+            items.append({"id": original["id"], "kind": original["kind"], "label": label[:80]})
+        return {"t": "trash", "items": items}
+
+    def policy(self):
+        return {"owner": self.owner.name if self.owner else None, "control_mode": self.control_mode}
+
     def members_msg(self, event=None):
         return {"t": "members", "members": [m.public() for m in self.members.values()],
-                "event": event}
+                "event": event, **self.policy()}
 
     def snapshot(self, t):
-        return {"t": "room", "room": self.name,
+        return {"t": "room", "room": self.name, **self.policy(),
                 "members": [m.public() for m in self.members.values()],
                 "items": self.items, "current": self.current, "plrev": self.plrev,
                 "state": self.state_msg(t, "snapshot")}
@@ -181,6 +212,7 @@ class Server:
         self._tick = None
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
+            "policy": self._on_policy, "trash": self._on_trash,
             "ctl": self._on_ctl, "chat": self._on_chat, "join": self._on_join,
             "pl_add": self._on_pl_add, "pl_remove": self._on_pl_remove,
             "pl_move": self._on_pl_move, "pl_select": self._on_pl_select,
@@ -313,11 +345,15 @@ class Server:
         m = Member(conn, name, sid)
         m.room = room
         conn.member = m
+        if room.owner is None or (old is room.owner and event is None):
+            room.owner = m
         room.members[name] = m
         room.empty_since = None
         t = now()
         conn.send({"t": "joined", "name": name, "room": room.name})
         conn.send(room.snapshot(t))
+        if room.trash:
+            conn.send(room.trash_msg())
         self._broadcast(room, room.members_msg(event))
         log.info("%s joined room %s from %s", name, room.name, conn.peer)
         return True
@@ -330,6 +366,10 @@ class Server:
         room = m.room
         if room.members.get(m.name) is m:
             del room.members[m.name]
+            if room.owner is m:
+                room.owner = next(iter(room.members.values()), None)
+                if room.owner is None:
+                    room.control_mode = "free"
             log.info("%s left room %s", m.name, room.name)
             if room.members:
                 self._broadcast(room, room.members_msg({"kind": "leave", "name": m.name}))
@@ -362,6 +402,8 @@ class Server:
         at = t if at is None else min(t, max(t - 5.0, at))
         r = {
             "pos": as_pos(msg.get("pos")),
+            "auto_next": msg.get("auto_next") is True,
+            "repeat": msg.get("repeat") if msg.get("repeat") in ("single", "all") else None,
             "paused": bool(msg.get("paused", True)),
             "buffering": bool(msg.get("buffering", False)),
             "synced": bool(msg.get("synced", False)),
@@ -369,6 +411,7 @@ class Server:
             "item": as_int(msg.get("item")),
             "loading": as_int(msg.get("loading")),
             "missing": as_int(msg.get("missing")),
+            "view": msg.get("view") if msg.get("view") in ("waiting", "catching_up", "away") else None,
             "file": file_info,
             "at": at,
             "recv": t,
@@ -378,6 +421,39 @@ class Server:
         m.noslow = bool(msg.get("noslow", False))
         if m.public() != old:
             m.room.members_dirty = True
+        if msg.get("ended") is True:
+            self._finish(m, t)
+
+    def _finish(self, m, t):
+        """Only finish an active, matching revision at the end of its clock.
+        A spectator's own EOF, a stale EOF and a second viewer's EOF are inert."""
+        room, r = m.room, m.report
+        if (room.paused or room.current is None or r["item"] != room.current
+                or r["rev"] != room.rev or r["view"] or r["buffering"]):
+            return
+        owner = room.owner.report or {}
+        # While the owner watches, their length/EOF wins. If they are in the
+        # lobby or watching privately, a follower can confirm the natural end.
+        if m is not room.owner and owner.get("item") == room.current and t - owner["recv"] <= REPORT_FRESH:
+            return
+        length = (r["file"] or {}).get("dur") or r["pos"]
+        if (not length or room.pos_now(t) < length - 0.35
+                or r["pos"] is not None and r["pos"] < length - 0.5):
+            return
+        idx = room.find(room.current)
+        if owner.get("auto_next") and owner.get("repeat") == "single":
+            room.pos = 0.0
+            cause = "seek"
+        elif owner.get("auto_next") and (idx + 1 < len(room.items) or owner.get("repeat") == "all"):
+            self._step(room.owner, {"from": room.current, "autoplay": True,
+                                    "loop": owner.get("repeat") == "all"}, 1)
+            return
+        else:
+            room.pos, room.paused, room.ended = length, True, True
+            cause = "pause"
+        room.at, room.by, room.burst = t, None, None
+        room.rev += 1
+        self._broadcast(room, room.state_msg(t, cause))
 
     def _on_ready(self, m, msg):
         ready = bool(msg.get("ready"))
@@ -386,7 +462,21 @@ class Server:
         m.ready = ready
         self._broadcast(m.room, m.room.members_msg({"kind": "ready", "name": m.name, "ready": ready}))
 
+    def _allow(self, m, owner_only=False):
+        if m.room.owner is m or not owner_only and m.room.control_mode == "free":
+            return True
+        self._error(m.conn, "forbidden", "此操作仅限房主")
+        return False
+
+    def _on_policy(self, m, msg):
+        if not self._allow(m, owner_only=True) or msg.get("mode") not in ("free", "host"):
+            return
+        m.room.control_mode = msg["mode"]
+        self._broadcast(m.room, m.room.members_msg({"kind": "policy", "name": m.name}))
+
     def _on_ctl(self, m, msg):
+        if not self._allow(m):
+            return
         room = m.room
         # Older clients omit item/rev. A delayed action from the previous
         # film must never seek, play or pause its successor.
@@ -394,30 +484,53 @@ class Server:
             return
         op = msg.get("op")
         pos = as_pos(msg.get("pos"))
-        if op not in ("pause", "play", "seek") or pos is None:
+        if op not in ("pause", "play", "seek", "rate") or pos is None:
             return
         t = now()
         if op == "seek" and "delta" in msg:
-            # Apply each tap once on the room clock, including overlapping taps
-            # from different members. pos is the fallback for older servers.
+            # Peers acting on the same revision share the first tap. Each
+            # member's second, third, ... taps are still real actions.
             delta = msg["delta"]
             if type(delta) not in (int, float) or not -1e7 <= delta <= 1e7:
                 return
+            base = as_int(msg.get("rev"))
+            if base is not None:
+                burst = room.burst
+                if not burst or burst[:2] != (base, delta) or t > burst[2]:
+                    # A user can reverse direction before their earlier
+                    # acknowledgements arrive. Start from the current clock.
+                    burst = room.burst = (base, delta, t + 2, {})
+                counts = burst[3]
+                last = max(counts.values(), default=0)
+                counts[m] = counts.get(m, 0) + 1
+                if counts[m] <= last:
+                    m.conn.send(room.state_msg(t, "snapshot"))
+                    return
             pos = min(1e7, max(0.0, room.pos_now(t) + delta))
             duration = as_pos(msg.get("duration"))
             if duration:
                 pos = min(duration, pos)
-        elif op != "seek" and "rev" in msg and as_int(msg["rev"]) != room.rev:
-            # A pause in flight must not undo another member's seek.
-            pos = room.pos_now(t)
-        if op == "pause":
+        else:
+            room.burst = None
+            if op != "seek" and ("rev" in msg or op == "rate"):
+                pos = room.pos_now(t)
+        if op == "rate":
+            rate = as_pos(msg.get("rate"))
+            if rate is None or not 0.25 <= rate <= 2:
+                return
+            room.rate = rate
+        elif op == "pause":
             room.paused = True
         elif op == "play":
+            if room.ended:
+                pos = 0.0
             room.paused = False
             index = room.find(room.current)
             if index >= 0 and not room.items[index].get("played"):
                 room.items[index]["played"] = True
                 self._publish_playlist(room, m.name, "played", False)
+        if op in ("seek", "play"):
+            room.ended = False
         room.pos = pos
         room.at = t
         room.rev += 1
@@ -442,6 +555,8 @@ class Server:
     # playlist ---------------------------------------------------------------
     def _set_current(self, room, item_id, by):
         t = now()
+        room.burst = None
+        room.ended = False
         room.current = item_id
         room.paused = True
         room.pos = 0.0
@@ -463,6 +578,10 @@ class Server:
 
     def _on_pl_add(self, m, msg):
         room = m.room
+        if msg.get("select") and not self._allow(m):
+            return
+        to = as_int(msg.get("to"))
+        to = len(room.items) if to is None else max(0, min(to, len(room.items)))
         raw_items = msg.get("items")
         if not isinstance(raw_items, list):
             return
@@ -481,7 +600,8 @@ class Server:
             it["id"] = room.next_id
             it["by"] = m.name
             room.next_id += 1
-            room.items.append(it)
+            room.items.insert(to, it)
+            to += 1
             ids.append(it["id"])
         if not ids:
             return
@@ -489,19 +609,46 @@ class Server:
         if msg.get("select"):
             idx = as_int(msg.get("select_index")) or 0
             select = ids[min(max(idx, 0), len(ids) - 1)]
-        elif room.current is None and not msg.get("queue_only"):
+        elif room.current is None and not msg.get("queue_only") and (room.owner is m or room.control_mode == "free"):
             select = ids[0]
         changed = select is not None and select != room.current
         if changed:
             self._set_current(room, select, m.name)
         self._publish_playlist(room, m.name, "add", changed)
 
+    def _on_trash(self, m, msg):
+        room, op = m.room, msg.get("op")
+        if not self._allow(m, owner_only=op in ("clear", "purge")):
+            return
+        if op == "clear":
+            room.trash.clear()
+        elif op in ("purge", "restore"):
+            entry = next((x for x in room.trash if x[1]["id"] == as_int(msg.get("id"))), None)
+            if entry is None:
+                return self._error(m.conn, "not_found", "记录已删除或已恢复")
+            if op == "restore":
+                index, item = entry
+                if len(room.items) >= MAX_ITEMS or any(item_key(it) == item_key(item) for it in room.items):
+                    return self._error(m.conn, "conflict", "房间片单已满或已有这部影片")
+                room.trash.remove(entry)
+                room.items.insert(index - sum(i < index for i, _ in room.trash), item)
+                self._publish_playlist(room, m.name, "restore", False)
+            else:
+                room.forget([entry])
+        else:
+            return
+        self._broadcast(room, room.trash_msg())
+
     def _on_pl_remove(self, m, msg):
+        if not self._allow(m):
+            return
         room = m.room
         idx = room.find(as_int(msg.get("id")))
         if idx < 0:
             return
+        room.recycle([idx])
         removed = room.items.pop(idx)
+        self._broadcast(room, room.trash_msg())
         changed = False
         if removed["id"] == room.current:
             changed = True
@@ -512,6 +659,8 @@ class Server:
         self._publish_playlist(room, m.name, "remove", changed)
 
     def _on_pl_move(self, m, msg):
+        if not self._allow(m):
+            return
         room = m.room
         idx = room.find(as_int(msg.get("id")))
         to = as_int(msg.get("to"))
@@ -523,6 +672,8 @@ class Server:
         self._publish_playlist(room, m.name, "move", False)
 
     def _on_pl_select(self, m, msg):
+        if not self._allow(m):
+            return
         room = m.room
         item_id = as_int(msg.get("id"))
         if room.find(item_id) < 0 or item_id == room.current:
@@ -531,6 +682,8 @@ class Server:
         self._publish_playlist(room, m.name, "select", True)
 
     def _step(self, m, msg, delta):
+        if not self._allow(m):
+            return
         room = m.room
         # only the first client that reaches the end moves the room on
         if as_int(msg.get("from")) != room.current or room.current is None:
@@ -541,6 +694,9 @@ class Server:
                 return
             idx %= len(room.items)
         self._set_current(room, room.items[idx]["id"], m.name)
+        if msg.get("autoplay") and room.owner is m:
+            room.paused = False
+            room.items[idx]["played"] = True
         self._publish_playlist(room, m.name, "next" if delta > 0 else "prev", True)
 
     def _on_pl_next(self, m, msg):
@@ -550,9 +706,13 @@ class Server:
         self._step(m, msg, -1)
 
     def _on_pl_clear(self, m, msg):
+        if not self._allow(m):
+            return
         room = m.room
         if not room.items:
             return
+        room.recycle(range(len(room.items)))
+        self._broadcast(room, room.trash_msg())
         room.items = []
         self._set_current(room, None, m.name)
         self._publish_playlist(room, m.name, "clear", True)
@@ -597,20 +757,12 @@ class Server:
     def _sync_room(self, room, t):
         lags = {}
         if room.current is not None and not room.paused:
-            best = None
-            exts = {}
-            for m in room.members.values():
-                if not self._eligible(room, m, t):
-                    continue
-                r = m.report
-                ext = r["pos"] + max(0.0, t - r["at"])
-                exts[m.name] = ext
-                if r["synced"] and not m.noslow and (best is None or ext < best[0]):
-                    best = (ext, m.name)
-            if best is not None:
-                room.pos, room.at, room.ref = best[0], t, best[1]
             ref_pos = room.pos_now(t)
-            lags = {name: round(ext - ref_pos, 2) for name, ext in exts.items()}
+            for m in room.members.values():
+                if self._eligible(room, m, t):
+                    r = m.report
+                    ext = r["pos"] + max(0.0, t - r["at"]) * room.rate
+                    lags[m.name] = round(ext - ref_pos, 2)
         msg = room.state_msg(t, "sync")
         msg["t"] = "sync"
         msg["lags"] = lags

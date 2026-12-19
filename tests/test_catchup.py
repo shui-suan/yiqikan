@@ -94,7 +94,7 @@ class CatchupTests(unittest.IsolatedAsyncioTestCase):
         for control in ("control.seek", "control.rate", None):
             stale = await self.start()
             if control:
-                self.assertFalse(await s.on_intercept_command(control, {}, None))
+                self.assertFalse(await s.on_intercept_command(control, {"pos": 30, "rate": 1.25}, None))
             else:
                 await s._do_cancel_catchup({})
             self.assertTrue(s.private)

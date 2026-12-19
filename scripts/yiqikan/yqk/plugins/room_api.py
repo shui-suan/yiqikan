@@ -84,6 +84,9 @@ class RoomApi:
         self._named = False
         self._desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
         self._osd_chat = True
+        self.owner, self.control_mode = None, "free"
+        self._room_trash = []
+        self.follow_pref = getattr(self.bridge, "follow_pref", "ready")
         self._follow_selection = False
         self.waiting = False           # desktop lobby, no playback until the member opts in
         if self._desktop:
@@ -292,9 +295,31 @@ class RoomApi:
         return await self._do_invitation({})
 
     # ---------------------------------------------------------------- together
+    def _can_control(self):
+        return getattr(self, "control_mode", "free") == "free" or self.owner == self.my_name
+
+    def _require_control(self, owner_only=False):
+        self._need_room()
+        if not self._can_control() or owner_only and self.owner != self.my_name:
+            raise BridgeError("FORBIDDEN", "此操作仅限房主")
+
+    async def _do_control_mode(self, args):
+        self._require_control(owner_only=True)
+        mode = args.get("mode")
+        if mode not in ("host", "free"):
+            raise BridgeError("BAD_REQUEST", "请选择自由同看或房主控制")
+        self._tell({"t": "policy", "mode": mode})
+
+    async def _do_pause_wait(self, args):
+        self._require_control()
+        if self.current is not None and not self.rs["paused"]:
+            self._send_ctl("pause", self._expected())
+
     async def _do_ready(self, args):
         self._need_room()
         self._set_ready(bool(args.get("ready", True)))
+        if self.ready and self.waiting and self.current is not None and self.follow_pref == "ready":
+            await self._back()
 
     async def _do_chat(self, args):
         text = str(args.get("text") or "").strip()
@@ -358,7 +383,7 @@ class RoomApi:
         """{"id"?, "play": true}: an entry of the personal list, or what is playing."""
         item_id = args.get("item_id") or args.get("id")
         play = bool(args.get("play_now", args.get("play", True)))
-        return {"label": await self._share(item_id, play, queue_only=not play and "play_now" in args)}
+        return {"label": await self._share(item_id, play, queue_only=not play and "play_now" in args, to=as_int(args.get("to")))}
 
     _do_share_item = _do_share
 
@@ -375,7 +400,7 @@ class RoomApi:
                 raise BridgeError("INVALID_MEDIA", "需要本地视频文件")
             raw = make_item({"input": path})
             items.append(await self._make_item(raw["local_path"]))
-        self._tell({"t": "pl_add", "items": items, "select": False, "queue_only": True})
+        self._tell({"t": "pl_add", "items": items, "select": False, "queue_only": True, "to": as_int(args.get("to"))})
         return {"added": len(items)}
 
     async def _do_add(self, args):
@@ -387,7 +412,10 @@ class RoomApi:
         if raw["kind"] == "url" and raw.get("title"):
             item["title"] = raw["title"]
         play = bool(args.get("play"))
-        self._tell({"t": "pl_add", "items": [item], "select": play, "queue_only": not play})
+        if play:
+            self._require_control()
+        self._tell({"t": "pl_add", "items": [item], "select": play, "queue_only": not play,
+                    "to": as_int(args.get("to"))})
         if play:
             self._follow_selection = item_key(item)
         return {"label": item_label(item)}
@@ -417,13 +445,57 @@ class RoomApi:
         if it["id"] == self.current:
             await self._do_back(args)   # it is on already: that is where he wants to go
         else:
+            self._require_control()
             self._tell({"t": "pl_select", "id": it["id"]})
             self._follow_selection = it["id"]
 
     async def _do_remove(self, args):
-        self._tell({"t": "pl_remove", "id": self._need_item(args)["id"]})
+        self._require_control()
+        target = self._need_item(args)["id"]
+        self._tell({"t": "pl_remove", "id": target})
+        return {"trash_id": target}
+
+    async def _do_collect(self, args):
+        from ..queue_store import handle
+        item = self._need_item(args)
+        if item["kind"] == "url":
+            raw = {"input": item["uri"], "title": item.get("title")}
+        else:
+            path = await asyncio.get_running_loop().run_in_executor(None, self.finder.find, item["name"])
+            if not path or item.get("size") and os.path.getsize(path) != item["size"]:
+                raise BridgeError("INVALID_MEDIA", "本机没有匹配的文件，暂时不能收藏")
+            raw = {"input": path}
+        payload = {"items": [raw]}
+        if args.get("to") is not None:
+            payload["to"] = args["to"]
+        result = handle(self.bridge.store, "queue.add", payload)
+        self.bridge._queue_changed()
+        return result
+
+    def _trash_page(self, args):
+        start = max(0, as_int(args.get("offset")) or 0)
+        limit = min(PAGE_ITEMS, max(1, as_int(args.get("limit")) or PAGE_ITEMS))
+        return {"items": self._room_trash[start:start + limit], "total": len(self._room_trash),
+                "offset": start, "has_more": start + limit < len(self._room_trash)}
+
+    async def _do_trash_list(self, args):
+        self._need_room()
+        return self._trash_page(args)
+
+    async def _do_trash_restore(self, args):
+        self._require_control()
+        self._tell({"t": "trash", "op": "restore", "id": as_int(args.get("id"))})
+
+    async def _do_trash_purge(self, args):
+        self._require_control(owner_only=True)
+        self._tell({"t": "trash", "op": "purge", "id": as_int(args.get("id"))})
+
+    async def _do_trash_clear(self, args):
+        self._require_control(owner_only=True)
+        self._tell({"t": "trash", "op": "clear"})
 
     async def _do_move(self, args):
+        self._require_control()
         to = as_int(args.get("to"))
         if to is None:
             raise BridgeError("BAD_REQUEST", "位置不对")
@@ -436,7 +508,7 @@ class RoomApi:
         self._step_room("pl_prev", -1)
 
     def _step_room(self, t, step):
-        self._need_room()
+        self._require_control()
         i = self._index_of(self.current)
         loop = self.cfg.bool("loop_playlist")
         if i < 0 or not (loop or 0 <= i + step < len(self.items)):
@@ -447,8 +519,14 @@ class RoomApi:
     # ================================================================== state
     def _status_of(self, name, mm):
         """What the others see of somebody. "away" does not say what he watches."""
+        if name == self.my_name and self._chase:
+            return "catching_up"
+        if name == self.my_name and self.waiting:
+            return "ready" if self.ready else "waiting"
+        if name != self.my_name and mm.get("view") in ("waiting", "catching_up", "away"):
+            return "ready" if mm.get("ready") and mm["view"] == "waiting" else mm["view"]
         if self.current is None:
-            return "idle"
+            return "ready" if mm.get("ready") else "idle"
         if name == self.my_name:        # our own report is up to a second old
             if self.private:
                 return "away"
@@ -478,6 +556,9 @@ class RoomApi:
                             "status": self._status_of(name, mm),
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
+                "owner": self.owner, "control_mode": self.control_mode,
+                "is_host": self.owner == self.my_name, "can_control": self._can_control(),
+                "trash_count": len(self._room_trash),
                 "transport": self._transport,
                 "hosting": self.local_server is not None and self._in_room(), "ended": self._ended,
                 "osd_chat": self._osd_chat, "room": self.room_name, "me": self.my_name, "named": self._named, "ready": self.ready,
@@ -491,6 +572,7 @@ class RoomApi:
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": item_label(it),
                                                     "uri": it.get("uri")},
                 "playback": None if it is None else {"paused": self.rs["paused"], "pos": round(self._expected(), 3),
+                                                     "rate": self.rs.get("rate", 1.0),
                                                      "ts": round(time.time(), 3)},
                 "missing": {"id": it["id"], "label": item_label(it)} if it and self._missing_now() else None,
                 "untrusted": None if pending is None else {"id": pending["id"], "host": host_of(pending["uri"]),

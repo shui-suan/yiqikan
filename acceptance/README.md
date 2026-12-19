@@ -48,6 +48,7 @@ python -B -X utf8 acceptance/test_desktop_room.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct
 python -B -X utf8 tests/test_history.py
+python -B -X utf8 tests/test_personal_trash.py
 python -B -X utf8 tests/test_catchup.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct --catchup
 python -B -X utf8 acceptance/test_desktop_room.py --direct --hold
@@ -74,7 +75,7 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 
 ## 桌面网址验收
 
-使用正式 Test13 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。带 `--bili` 或 `--online` 的命令会请求公开网站，其余测试只需本机服务。
+使用正式 Test14 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。带 `--bili` 或 `--online` 的命令会请求公开网站，其余测试只需本机服务。
 
 ~~~powershell
 python -B -X utf8 tests/test_room_actions.py

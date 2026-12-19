@@ -47,6 +47,39 @@ async def main(tmp):
         assert tmp not in str(room.items) and "a.mkv" not in str(room.items)
         assert not any(it["played"] for it in (await b.call("playlist"))["items"])
         print("通过  批量入房间片单，不自动选片，不写个人片单，不泄露路径")
+        await a.call("room.remove", id=2)
+        assert await until(lambda: len(b.comp._room_trash) == 1)
+        trash = await b.call("room.trash_list")
+        assert trash["items"][0]["id"] == 2 and tmp not in str(trash)
+        await b.call("room.trash_restore", id=2)
+        assert await until(lambda: len(a.comp.items) == 2 and not b.comp._room_trash)
+        assert not room.current and not b.mpv.loads
+        await a.call("room.add", input="https://example.org/view/52", to=1)
+        assert await until(lambda: len(b.comp.items) == 3)
+        assert [it["id"] for it in b.comp.items] == [1, 3, 2]
+        await b.call("room.collect", id=3)
+        assert b.bridge.store.page()["items"][0]["uri"] == "https://example.org/view/52"
+        saved = b.bridge.store.page()["items"][0]["id"]
+        result = await b.entry.ask("queue.remove", id=saved)
+        assert result["data"]["trash_id"] == saved
+        assert not (await b.entry.ask("queue.trash.list"))["ok"]
+        trash = await b.bridge.command("queue.trash.list", {}, "entry:desktop")
+        assert [it["id"] for it in trash["items"]] == [saved]
+        assert not a.bridge.store.page()["items"] and not room.trash
+        await b.bridge.command("queue.trash.restore", {"id": saved}, "entry:desktop")
+        await a.call("room.remove", id=1)
+        await a.call("room.remove", id=3)
+        assert await until(lambda: len(b.comp._room_trash) == 2)
+        await b.call("room.trash_restore", id=1)
+        await b.call("room.trash_restore", id=3)
+        assert await until(lambda: [it["id"] for it in a.comp.items] == [1, 3, 2])
+        assert not room.current and not a.mpv.loads and not b.mpv.loads
+        await a.call("room.remove", id=3)
+        assert await until(lambda: len(b.comp.items) == 2 and len(b.comp._room_trash) == 1)
+        await a.call("room.trash_clear")
+        assert await until(lambda: not b.comp._room_trash)
+        assert b.bridge.store.page()["items"] and not a.bridge.store.page()["items"]
+        print("通过  房间精确插入、收藏、按原位恢复、清空回收站不影响个人片单")
         await a.call("room.select", id=1)
         assert await until(lambda: a.comp._on_current() and b.comp.get_ui_state()["waiting"])
         assert not b.mpv.loads and not b.comp.loading
@@ -59,11 +92,14 @@ async def main(tmp):
         replies = await asyncio.gather(*(c.entry.start("control.seek", pos=5, mode="relative")
                                          for c in (a, b, a, b)))
         assert all(r["ok"] for r in replies), replies
-        assert await until(lambda: room.rev == rev + 4 and all(abs((c.pos() or 0) - 20) < 0.1 for c in (a, b)))
+        assert await until(lambda: room.rev == rev + 2 and all(abs((c.pos() or 0) - 10) < 0.1 for c in (a, b)))
         await asyncio.sleep(1.2)
-        assert room.rev == rev + 4 and room.pos == 20
-        print("通过  双方连续快进四次，准确累加到 20 秒，缓冲回执不反向改进度")
-        a.mpv.user_pause(False)
+        assert room.rev == rev + 2 and room.pos == 10
+        print("通过  双方根据相同进度各快进两次，共前进 10 秒")
+        await asyncio.gather(*(a.entry.start("control.seek", pos=5, mode="relative") for _ in range(3)))
+        assert await until(lambda: room.pos == 25 and abs(b.pos() - 25) < .1)
+        print("通过  同一人连按三次快进累计 15 秒")
+        await a.entry.ask("control.play")
         assert await until(lambda: not room.paused and not b.paused())
         late = await join("Late")
         assert late.comp.get_ui_state()["waiting"] and not late.mpv.loads
@@ -75,7 +111,7 @@ async def main(tmp):
         await a.call("room.catchup", id="1")
         await b.entry.ask("control.seek", pos=38)
         assert await until(lambda: a.comp._chase and a.comp._review["gap"] > 15)
-        b.mpv.user_pause(True)
+        await b.entry.ask("control.pause")
         assert await until(lambda: a.comp._review and a.comp._review["paused"])
         assert await until(lambda: not a.comp.private and a.paused() and abs(a.pos() - b.pos()) < .31, 15)
         assert a.mpv.props["speed"] == 1 and abs(b.pos() - room.pos) < .31
@@ -84,12 +120,71 @@ async def main(tmp):
         assert await until(lambda: a.comp.private and a.mpv.props["speed"] == 1.5)
         await a.call("room.back")
         assert await until(lambda: not a.comp.private and a.mpv.props["speed"] == 1)
+        await a.entry.ask("control.rate", scope="room", rate=1.5)
+        assert await until(lambda: room.rate == 1.5 and a.mpv.props["speed"] == b.mpv.props["speed"] == 1.5)
+        await b.entry.ask("control.seek", pos=room.pos + 1.8, scope="personal")
+        assert await until(lambda: b.comp._review and b.comp._review["direction"] == "ahead")
+        await b.call("room.wait_sync", id="1")
+        assert b.comp._review["waiting"] and b.paused()
+        await a.entry.ask("control.play")
+        assert await until(lambda: not b.comp.private and not b.paused() and abs(a.pos() - b.pos()) <= .31, 6)
+        assert b.mpv.props["speed"] == 1.5
+        print("通过  个人领先，暂停等待 1.5× 房间追上，按房间速度回归")
+        await a.entry.ask("control.pause")
+        assert await until(lambda: a.paused() and b.paused())
+        await a.call("room.control_mode", mode="host")
+        assert await until(lambda: not b.comp.get_ui_state()["can_control"])
+        rev = room.rev
+        result = await b.entry.ask("control.seek", scope="room", pos=1)
+        assert not result["ok"]
+        b.comp.net.send({"t": "ctl", "op": "play", "pos": 100})
+        b.comp.net.send({"t": "pl_select", "id": 2})
+        await asyncio.sleep(.6)
+        assert room.rev == rev and room.paused and room.current == 1
+        await a.call("room.control_mode", mode="free")
+        assert await until(lambda: b.comp.get_ui_state()["can_control"])
+        print("通过  禁止未授权的房间跳转、播放和换片，解锁后恢复")
         await a.call("room.select", id=2)
         assert await until(lambda: all(c.comp.loaded_item == 2 for c in (a, b)))
         b.comp.net.send({"t": "ctl", "item": 1, "op": "seek", "pos": 75})
         await asyncio.sleep(.6)
         assert room.current == 2 and room.pos == 0 and late.comp.waiting and not late.mpv.loads
         print("通过  个人变速再回房，换片后忽略旧片指令，等候者保持空闲")
+        await late.call("room.ready", ready=True)
+        assert await until(lambda: late.comp._on_current())
+        assert late.comp.loaded_item == 2
+        print("通过  等候者主动准备后加载当前影片")
+        await a.bridge.command("desktop.preferences", {"end": "stay", "follow": "manual"}, "entry:desktop")
+        assert a.comp.follow_pref == "manual" and a.bridge.end_pref == "stay"
+        await a.entry.ask("control.seek", pos=198)
+        assert await until(lambda: (b.pos() or 0) > 197 and (late.pos() or 0) > 197)
+        await a.call("room.private")
+        await b.entry.ask("control.play")
+        assert await until(lambda: room.ended and room.paused, 6)
+        assert room.current == 2 and room.pos == 200 and a.comp.private
+        await b.entry.ask("control.play")
+        assert await until(lambda: not room.ended and not b.paused() and not late.paused() and b.pos() < 3)
+        assert a.comp.private and a.paused()
+        print("通过  房主个人回看期间，其他人正常停在片尾，重播从头开始")
+        await a.call("room.control_mode", mode="host")
+        assert await until(lambda: not b.comp.get_ui_state()["can_control"])
+        await a.call("room.disconnect")
+        assert await until(lambda: b.comp.get_ui_state()["is_host"] and late.comp.owner == "Bob")
+        assert not late.comp.get_ui_state()["can_control"]
+        await b.bridge.command("desktop.preferences", {"end": "next", "follow": "always"}, "entry:desktop")
+        assert b.comp.follow_pref == "always" and b.bridge.end_pref == "next"
+        await b.call("room.select", id=1)
+        assert await until(lambda: all(c.comp.current == 1 and c.comp._on_current()
+                                      and not c.comp.after_load and c.pos() is not None
+                                      for c in (b, late)))
+        await b.entry.ask("control.seek", pos=198)
+        assert await until(lambda: (b.pos() or 0) > 197 and (late.pos() or 0) > 197)
+        await b.entry.ask("control.play")
+        assert await until(lambda: room.current == 2 and not b.paused() and not late.paused()
+                           and b.comp._on_current() and late.comp._on_current()
+                           and late.pos() is not None and late.pos() < 3, 6)
+        assert not room.ended and not room.paused and room.owner.name == "Bob"
+        print("通过  独立服务器转交房主权限，片尾自动连播只换一部")
     finally:
         for e in entries:
             e.close()

@@ -10,16 +10,18 @@ MAX_RATE = 2.0
 TARGET_SECONDS = 20.0
 
 
-def plan(gap, paused, remaining, budget=None):
+def plan(gap, paused, remaining, budget=None, room_rate=1.0):
     """Closing speed is the difference in rates, not the player's rate."""
-    pace = 0.0 if paused else 1.0
-    low = 1.0 if paused else 1.25
+    pace = 0.0 if paused else room_rate
+    if pace >= MAX_RATE:
+        return MAX_RATE, None
+    low = 1.0 if paused else pace + 0.25
     if budget is None:
         # For a stationary target use the same initial boost as for a moving
         # target, but predict arrival from the full playback rate.
         budget = gap / (1.0 + gap / TARGET_SECONDS) if paused else TARGET_SECONDS
     if not paused:
-        budget = min(budget, max(0.1, remaining - 0.5))
+        budget = min(budget, max(0.1, (remaining - 0.5) / pace))
     rate = min(MAX_RATE, max(low, pace + gap / max(0.1, budget)))
     rate = round(rate * 20) / 20
     return rate, gap / (rate - pace)
@@ -35,6 +37,8 @@ class Replay:
     deadline: float = 0.0
     timer: object = None
     suspended: bool = False
+    waiting: bool = False
+    was_paused: bool = False
 
 
 class CatchupMixin:
@@ -76,12 +80,15 @@ class CatchupMixin:
             raise BridgeError("BUSY", "影片正在加载，稍后再试")
         if not self.m.get("path"):
             raise BridgeError("PLAYER_UNAVAILABLE", "现在没有在放视频")
+        if self._chase and self._chase.waiting:
+            await self._end_chase()
         # A temporary room drift correction must never become a personal rate.
-        speed = self.user_speed if self.slowing else self.m.get("speed")
+        speed = self.user_speed if self.slowing or getattr(self, "_trim_rate", None) else self.m.get("speed")
         if not await self.mpv.set("speed", rate):
             raise BridgeError("PLAYER_UNAVAILABLE", "无法调节播放速度")
         if not self.private:
             self.slowing = False          # the press has already replaced the correction
+            self._trim_rate = None
             await self._on_private_open()
             self._set_ready(False)
         if self._hold is None:
@@ -120,13 +127,36 @@ class CatchupMixin:
         if self._same_video() and pos is not None and math.isfinite(pos):
             gap = self._expected() - pos
             if gap > TOLERANCE:
-                rate, eta = plan(gap, self.rs["paused"], self.m["duration"] - self._expected())
+                rate, eta = plan(gap, self.rs["paused"], self.m["duration"] - self._expected(),
+                                 room_rate=self.rs.get("rate", 1.0))
                 self._review = self._progress(gap, rate, eta)
+            elif gap < -TOLERANCE:
+                self._review = self._ahead(-gap)
+
+    def _ahead(self, lead):
+        return {"active": bool(self._chase), "waiting": bool(self._chase), "direction": "ahead",
+                "gap": round(lead, 1), "rate": 0, "limited": False, "suspended": False,
+                "eta": None if self.rs["paused"] else math.ceil(lead / self.rs.get("rate", 1.0)),
+                "paused": self.rs["paused"]}
+
+    async def _do_wait_sync(self, args):
+        self._need_room()
+        pos = await self.mpv.get("time-pos")
+        if (self._chase or not self._same_video() or str(args.get("id")) != str(self.current)
+                or pos is None or not math.isfinite(pos) or pos - self._expected() <= TOLERANCE):
+            raise BridgeError("BAD_REQUEST", "请在同一部影片且个人进度领先时使用")
+        self._chase = Replay(self.current, self.bridge.entry, self.user_speed,
+                             waiting=True, was_paused=bool(self.m.get("pause")))
+        await self._set_pause(True)
+        await self._chase_step(self._chase)
+        return self.get_ui_state()
 
     def _progress(self, gap, rate, eta):
         return {"active": bool(self._chase), "suspended": bool(self._chase and self._chase.suspended),
-                "gap": round(max(0, gap), 1), "rate": rate, "eta": math.ceil(max(0, eta)),
-                "limited": not self.rs["paused"] and eta > self.m["duration"] - self._expected(),
+                "direction": "behind", "waiting": False,
+                "gap": round(max(0, gap), 1), "rate": rate, "eta": None if eta is None else math.ceil(max(0, eta)),
+                "limited": eta is None or (not self.rs["paused"] and
+                            eta * self.rs.get("rate", 1.0) > self.m["duration"] - self._expected()),
                 "paused": self.rs["paused"]}
 
     async def _do_catchup(self, args):
@@ -138,6 +168,8 @@ class CatchupMixin:
             if pos is None or not math.isfinite(pos) or self._expected() - pos < -TOLERANCE:
                 raise BridgeError("BAD_REQUEST", "当前没有落后，或视频尚未就绪")
             self._review_sample(pos)
+            if self._review and self._review["eta"] is None:
+                raise BridgeError("BAD_REQUEST", "房间已达追赶上限，请使用立即同步")
             self._chase = Replay(self.current, self.bridge.entry, self.user_speed)
             await self._chase_step(self._chase, start=True)
         return self.get_ui_state()
@@ -150,19 +182,22 @@ class CatchupMixin:
     async def _end_chase(self, reason="", joining=False):
         ch, self._chase = self._chase, None
         self._review = None
+        room_rate = self.rs.get("rate", 1.0)
         if ch is None:
             await self._release_hold()
-            if joining and (self.user_speed != 1.0 or self.m.get("speed", 1.0) != 1.0):
-                self.user_speed = self.expect_speed = 1.0
+            if joining and (self.user_speed != room_rate or self.m.get("speed", 1.0) != room_rate):
+                self.user_speed = self.expect_speed = room_rate
                 self.slowing = False
-                await self.mpv.set("speed", 1.0)
+                await self.mpv.set("speed", room_rate)
             return
         # Cancelling the replay also retires its temporary override. A later
         # key-up must not restore the now-obsolete catch-up rate.
         self._hold = None
         if ch.timer is not None:
             ch.timer.cancel()
-        self.user_speed = self.expect_speed = 1.0 if joining else ch.restore
+        if ch.waiting and not joining and self.bridge.entry == ch.entry:
+            await self._set_pause(ch.was_paused)
+        self.user_speed = self.expect_speed = room_rate if joining else ch.restore
         await self.mpv.set("speed", self.user_speed)
         if reason:
             self.ctx.toast("info", reason)
@@ -172,7 +207,8 @@ class CatchupMixin:
         old = self._chase
         if old.timer is not None:
             old.timer.cancel()
-        replacement = self._chase = Replay(old.item, old.entry, old.restore, rate=old.rate)
+        replacement = self._chase = Replay(old.item, old.entry, old.restore, rate=old.rate,
+                                           waiting=old.waiting, was_paused=old.was_paused)
         await self._chase_step(replacement)
 
     async def _chase_step(self, ch, start=False):
@@ -186,6 +222,21 @@ class CatchupMixin:
             self._changed()
             return
         t = now()
+        if ch.waiting:
+            if pos is None or not math.isfinite(pos):
+                await self._end_chase("影片尚未就绪，已取消等待")
+                self._changed()
+                return
+            lead = pos - self._expected()
+            if lead <= TOLERANCE:
+                await self._back()
+                self.ctx.toast("info", "已恢复房间同看")
+            else:
+                self._review = self._ahead(lead)
+                delay = 0.1 if lead < 2 and not self.rs["paused"] else 0.5
+                ch.timer = asyncio.get_running_loop().call_later(delay, self.ctx.post, self._chase_step, ch)
+            self._changed()
+            return
         ch.suspended = bool(self._hold is not None or (self.m.get("pause") and not start)
                             or self.m.get("paused-for-cache")
                             or pos is None or not math.isfinite(pos))
@@ -209,13 +260,17 @@ class CatchupMixin:
             revision = (self.rs["rev"], self.rs["paused"])
             fresh = ch.revision != revision
             rate, eta = plan(gap, self.rs["paused"], self.m["duration"] - self._expected(),
-                             None if fresh else ch.deadline - t)
+                             None if fresh else ch.deadline - t, self.rs.get("rate", 1.0))
+            if eta is None:
+                await self._end_chase("房间已达追赶上限，请使用立即同步")
+                self._changed()
+                return
             if fresh:
                 ch.revision, ch.deadline = revision, t + eta
             # Do not keep nudging the audio tempo for a single frame of drift.
             if not fresh and abs(rate - ch.rate) < 0.09:
                 rate = ch.rate
-                eta = gap / (rate - (0 if self.rs["paused"] else 1))
+                eta = gap / (rate - (0 if self.rs["paused"] else self.rs.get("rate", 1.0)))
             if rate != ch.rate:
                 self.expect_speed = rate
                 if not await self.mpv.set("speed", rate):

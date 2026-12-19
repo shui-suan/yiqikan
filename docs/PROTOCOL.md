@@ -29,15 +29,16 @@ offset = s − (c + rtt/2)，取最近 12 次里往返时间最短的一次。
 ```
 C→S  {"t":"ctl","op":"pause"|"play"|"seek","pos":123.4}
 C→S  {"t":"ctl","op":"seek","item":3,"rev":7,"delta":5,"duration":180,"pos":128.4}
-S→C  {"t":"state","rev":7,"paused":false,"pos":123.4,"at":<服务器时钟>,"by":"A","cause":"pause|play|seek|load|snapshot","ref":null}
-S→C  {"t":"sync", ...同上..., "ref":"最慢的人","lags":{"A":0.0,"B":0.3}}       每秒一次
+C→S  {"t":"ctl","op":"rate","rate":1.5,"item":3,"rev":7,"pos":123.4}
+C→S  {"t":"policy","mode":"free|host"}
+S→C  {"t":"state","rev":7,"paused":false,"pos":123.4,"rate":1.5,"at":<服务器时钟>,"by":"A","cause":"pause|play|seek|rate|load|snapshot","ref":null}
+S→C  {"t":"sync", ...同上..., "lags":{"A":0.0,"B":0.3}}       每秒一次
 ```
 
-- 播放中的期望位置 = pos + (现在的服务器时间 − at)。
+- 播放中的期望位置 = pos + (现在的服务器时间 − at) × rate。旧服务器缺少 rate 时取 1。
 - 每个生效的 `ctl` 让 `rev` 加一。客户端发出 `ctl` 后，在收到更新的 `rev` 之前忽略旧的 `sync`。
-- Test13 的 `ctl` 可附上 `item` 和 `rev`。服务器丢弃来自旧影片的操作。播放或暂停时若版本已变化，服务器保留最新房间位置。相对跳转在服务器按到达顺序累加 `delta` 秒，按可选的 `duration` 截断。绝对跳转与旧服务器仍使用 `pos`。
-- 播放中，房间位置跟随已同步、在看当前视频、没有暂停或缓冲、没设 noslow 的成员里最慢的那个。
-  比它快的成员按阈值放慢 / 回退，慢太多的快进。
+- Test13 的 `ctl` 可附上 `item` 和 `rev`。服务器丢弃来自旧影片的操作。播放或暂停时若版本已变化，服务器保留最新房间位置。相对跳转提供 `delta` 秒，按可选的 `duration` 截断。Test14 合并不同成员基于同一版本提交的同向等量请求，保留每个成员连续按键中最长的次数。绝对跳转与旧服务器仍使用 `pos`。
+- Test14 按服务器时钟及 `rate` 推进，成员报告只计算偏差。房间控制接口和默认值见 [Test14 接口](TEST14_API.md)。缓冲和更换清晰度只影响当前设备。
 
 ## 成员报告（客户端每秒一次）
 
@@ -49,7 +50,8 @@ S→C  {"t":"members","members":[{"name","ready","item","loading","file","paused
       "event":{"kind":"join|leave|ready","name":"B","ready":true}|null}
 ```
 
-只有 `rev` 和房间当前一致、3.5 秒内的报告才参与计算房间位置。
+只有当前影片、当前版本、3.5 秒内的报告参与偏差统计。服务器不会用成员位置校正时钟。
+Test14 的报告可带 `view`、`ended`、`auto_next`、`repeat`。真实片尾会立即报告。服务器核对影片、版本和片长后只处理一次，按房主偏好停留末帧或连播。房主在大厅或个人回看时，同看成员也能确认片尾。独立服务端在房主退房后把权限交给最早仍在线的成员，本地建房者关闭服务器仍会结束房间。
 
 ## 共享播放列表
 
@@ -70,6 +72,8 @@ C→S  {"t":"pl_move","id":3,"to":0}
 C→S  {"t":"pl_next","from":3,"loop":false}      只有 from 等于当前项时才生效（多人同时播完只切一次）
 C→S  {"t":"pl_prev","from":3,"loop":false}
 C→S  {"t":"pl_clear"}
+C→S  {"t":"trash","op":"restore|purge|clear","id":3}
+S→C  {"t":"trash","items":[{"id":3,"label":"...","kind":"url"}]}
 C→S  {"t":"pl_title","id":3,"title":"..."}      只在条目还没有标题时生效
 S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"add|select|remove|move|next|prev|clear|title|played"}
 ```

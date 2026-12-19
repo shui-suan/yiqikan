@@ -18,6 +18,22 @@
   const listeners = new Set();
   let ui, nextID = 0, online = false, fullscreen = false, startupTimer;
   let videoUpdate = () => {};
+  let role = new URLSearchParams(location.search).get("role") || "combined";
+  function preferences(changes = {}) {
+    const end = changes.end ?? localStorage.getItem("yqk.end");
+    const follow = changes.follow ?? localStorage.getItem("yqk.follow");
+    return { end: ["stay", "next", "compact"].includes(end) ? end : "stay",
+      follow: ["ready", "manual", "always"].includes(follow) ? follow : "ready" };
+  }
+  function syncPrefs() {
+    if (online) send("desktop.preferences", preferences()).catch(e => toast(e.message, "warn"));
+  }
+  window.addEventListener("storage", e => {
+    if (e.key === "yqk.end" || e.key === "yqk.follow") {
+      syncPrefs();
+      emit("window.preferences", preferences());
+    }
+  });
   const emit = (type, payload) => {
     for (const fn of listeners) fn({ type, payload });
   };
@@ -84,9 +100,10 @@
   async function roomRequest(action, args) {
     if (action === "room.add" || action === "add") {
       checkUrl(args?.input);
-      args = { input: args.input, play: !!args.play };
+      args = { input: args.input, play: !!args.play, to: args.to ?? args.index };
     }
-    if (action === "room.select" || action === "room.remove") args = { ...args, id: Number(args.id) };
+    if (["room.select", "room.remove", "room.move", "room.collect", "room.trash_restore",
+         "room.trash_purge"].includes(action)) args = { ...args, id: Number(args.id) };
     const result = roomState(await sync(action, args));
     if (action === "room.create" || action === "room.join") {
       if (!result.connected) throw failure("NOT_IN_ROOM", "房间还没有连接成功。");
@@ -136,10 +153,25 @@
       return {};
     }
     if (!online) throw failure("PLAYER_UNAVAILABLE", "播放器尚未连接，请稍后重试。");
+    if (type === "window.preferences") {
+      const prefs = preferences(payload);
+      await send("desktop.preferences", prefs);
+      localStorage.setItem("yqk.end", prefs.end);
+      localStorage.setItem("yqk.follow", prefs.follow);
+      return prefs;
+    }
+    if (type.startsWith("trash.") || type.startsWith("queue.trash.")) {
+      const result = await send(type.startsWith("trash.") ? "queue." + type : type, payload);
+      if (!type.endsWith(".list")) emit("trash.updated", result);
+      return result;
+    }
     if (type === "open") checkUrl(payload.input);
     if (type === "queue.add") payload.items.forEach(item => checkUrl(item.input));
     if (type === "plugin.call" && payload.plugin_id === "sync") return roomRequest(payload.action, payload.args);
     const res = await send(type, payload);
+    if (type === "queue.remove" || type === "queue.clear") {
+      send("queue.trash.list").then(page => emit("trash.updated", page)).catch(() => {});
+    }
     if (type === "hello") {
       const s = snapshot(res.snapshot);
       const r = s.plugins?.find(p => p.plugin_id === "sync")?.ui;
@@ -162,10 +194,17 @@
 
   let layoutKey = "", shrinkTimer, pendingLayout = "";
   const client = {
+    get role() { return role; },
+    preferences,
     request,
     panelCommand: name => send("window." + name).catch(e => toast(e.message, "error")),
     setWindowMode(on, height, delay) {
-      const key = on ? "panel-" + height : "player";
+      if (role === "panel") return;
+      // A short-lived idle report during a load isn't a request to close
+      // the player. Manual transitions never use the delayed path.
+      if (delay && on && layoutKey === "player" &&
+          (!ui?.getState().playback.ended || preferences().end !== "compact")) return;
+      const key = on ? "panel" : "player";
       if (delay && pendingLayout === key) return;
       clearTimeout(shrinkTimer);
       pendingLayout = "";
@@ -246,7 +285,8 @@
     videoUpdate = () => { if (!frame && !transitioning) frame = requestAnimationFrame(recalc); };
     const resize = new ResizeObserver(videoUpdate);
     for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-tools", "yqk-meter", "yqk-boost"]) {
-      resize.observe(document.getElementById(id));
+      const el = document.getElementById(id);
+      if (el) resize.observe(el);
     }
     root.addEventListener("yqk-layout", videoUpdate);
     root.addEventListener("transitionend", e => {
@@ -261,15 +301,17 @@
   function windowState(state) {
     const wasOnline = online;
     online = !!state.bridge;
+    if (state.role) role = state.role;
+    if (online && !wasOnline) syncPrefs();
     if (!ui && online) {
       clearTimeout(startupTimer);
       ui = window.YqkUI.mount(root, client);
       window.YqkComments?.mount(root, client, ui);
-      followVideo(document.getElementById("video-slot"));
+      if (role !== "panel" && document.getElementById("video-slot")) followVideo(document.getElementById("video-slot"));
     } else if (ui && online !== wasOnline) {
       if (!online) {
         clearTimeout(shrinkTimer);
-        pendingLayout = layoutKey = "";
+        pendingLayout = "";
         for (const [id, item] of pending) {
           if (!item.type.startsWith("window.")) {
             settle(id, null, failure("PLAYER_UNAVAILABLE", "本机播放器已断开。"));
@@ -290,7 +332,7 @@
     const st = ui.getState();
     if (type === "state.snapshot") data = snapshot(data);
     if (type === "plugin.event" && data.plugin_id === "sync") {
-      const name = { room_updated: "room.state", playlist_updated: "room.playlist", chat: "room.chat" }[data.name] || data.name;
+      const name = { room_updated: "room.state", playlist_updated: "room.playlist", trash_updated: "room.trash", chat: "room.chat" }[data.name] || data.name;
       data = { ...data, name, data: name === "room.state" ? roomState(data.data) :
         name === "room.playlist" ? roomList(data.data) : data.data };
     }
@@ -322,10 +364,10 @@
     }
   });
 
-  async function dropFiles(files, mode) {
+  async function dropFiles(files, mode, to) {
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
-      const result = await send("window.drop", { mode }, files);
+      const result = await send("window.drop", { mode, to }, files);
       if (mode === "room") return toast("已加入房间片单");
       if (mode === "queue") {
         toast("已加入我的片单");
@@ -401,6 +443,11 @@
     if (dragging) ui.setDropState({ active: false });
     dragging = false;
   }
+  function dropTarget(e) {
+    const target = ui.resolveDropTarget?.(e.clientX, e.clientY);
+    if (target?.mode) return target;
+    return {mode: ui.resolveDropMode(e.clientX, e.clientY)};
+  }
   function updateDrop(e) {
     const types = Array.from(e.dataTransfer.types);
     if (types.includes("application/x-yiqikan-item") || e.defaultPrevented) return;
@@ -414,7 +461,8 @@
     e.dataTransfer.dropEffect = ["link", "linkMove"].includes(e.dataTransfer.effectAllowed) ? "link" : "copy";
     if (!dragging) ui.setDropState({ active: true });
     dragging = true;
-    ui.setDropState({ active: true, side: ui.resolveDropMode(e.clientX, e.clientY) });
+    const target = dropTarget(e);
+    ui.setDropState({ active: true, side: target.mode, index: target.index });
   }
   window.addEventListener("dragenter", updateDrop);
   window.addEventListener("dragover", updateDrop);
@@ -427,15 +475,22 @@
     if (editing(e) && !files.length) { endDrop(); return; }
     e.preventDefault();
     if (!ui || !online || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
-    const mode = ui.resolveDropMode(e.clientX, e.clientY);
+    const {mode, index: to} = dropTarget(e);
     endDrop();
     if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
     const { url, cover } = readDropLink(e.dataTransfer);
     if (url) {
       if (mode === "room") {
         try {
-          await roomRequest("room.add", { input: url, play: false });
+          await roomRequest("room.add", { input: url, play: false, to });
           toast("已加入房间片单");
+        } catch (err) { toast(err.message, "error"); }
+        return;
+      }
+      if (mode === "queue" && Number.isInteger(to)) {
+        try {
+          await request("queue.add", {items: [{input: url}], to});
+          toast("已加入我的片单");
         } catch (err) { toast(err.message, "error"); }
         return;
       }
@@ -446,7 +501,7 @@
     if (cover || (files.length && files.every(f => f.type.startsWith("image/") || imageName.test(f.name)))) {
       return toast("只收到封面图片，请拖动视频标题或复制视频链接。", "warn");
     }
-    if (files.length) return dropFiles(files, mode);
+    if (files.length) return dropFiles(files, mode, to);
     toast("请拖入视频文件或完整的 HTTP / HTTPS 链接。", "warn");
   });
   window.addEventListener("keydown", e => {

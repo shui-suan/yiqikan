@@ -88,6 +88,8 @@ class Bridge:
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
         self._comment_task = None
+        self.end_pref = "next"
+        self.follow_pref = "ready"
         self._redirects = {}
         self.item_id = None             # entry of the personal list that is playing
         self.item_index = None          # its place, for when it gets removed meanwhile
@@ -207,7 +209,8 @@ class Bridge:
 
     async def _intercept(self, kind, payload, origin):
         for p in list(self.plugins.values()):
-            if kind in ("control.boost", "control.seek", "control.rate") and p.plugin_id == "sync":
+            if kind in ("control.boost", "control.seek", "control.rate", "control.play", "control.pause",
+                        "control.toggle_pause") and p.plugin_id == "sync":
                 # A refused room operation must not fall through to the
                 # standalone player and change it while still synchronized.
                 try:
@@ -556,7 +559,8 @@ class Bridge:
             return
         # watched to the end: the next time it starts at the beginning
         self.store.update(self.item_id, start_pos=0.0)
-        await self._step(+1, auto=True)
+        if self.end_pref == "next":
+            await self._step(+1, auto=True)
 
     async def _on_tick(self):
         if self.loading is not None and now() > self.loading["deadline"]:
@@ -783,10 +787,27 @@ class Bridge:
                 raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件，或者没有启用")
             args = payload.get("args")
             return await p.on_call(str(payload.get("action") or ""), args if isinstance(args, dict) else {}) or {}
+        if kind == "desktop.preferences" and origin == "entry:desktop":
+            end, follow = payload.get("end", "stay"), payload.get("follow", "ready")
+            if end not in ("stay", "next", "compact") or follow not in ("manual", "always", "ready"):
+                raise BridgeError("BAD_REQUEST", "不支持的片尾或跟随设置")
+            self.end_pref, self.follow_pref = end, follow
+            if "sync" in self.plugins:
+                self.plugins["sync"].follow_pref = follow
+            return {"end": end, "follow": follow}
+        if kind in queue_store.TRASH_REQUESTS:
+            if origin != "entry:desktop":
+                raise BridgeError("FORBIDDEN", "只能从本机播放器管理回收站")
+            res = queue_store.handle(self.store, kind, payload)
+            if kind == "queue.trash.restore":
+                self._queue_changed()
+            return res
         if kind in ("queue.list", "queue.add", "queue.remove", "queue.move", "queue.clear"):
             res = queue_store.handle(self.store, kind, payload)
             if kind != "queue.list":
                 self._queue_changed()
+            if kind == "queue.remove":
+                res["trash_id"] = payload.get("id")
             if kind == "queue.add" and payload.get("select"):
                 await self.play_id(res["ids"][0], origin)
             return res

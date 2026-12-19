@@ -19,7 +19,7 @@ RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
 def released(tmp):
     apps = []
     for name in ["甲", "乙"]:
-        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test13")
+        version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else "Test14")
         archive = RELEASES / ("Yiqikan-Win64-UI-" + version + ".zip")
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         print("窗口", name, version)
@@ -56,7 +56,7 @@ async def playhead(app, pos):
 @contextlib.asynccontextmanager
 async def connection(mode, tmp):
     if mode == "server":
-        archive = RELEASES / "Yiqikan-Server-Test13.zip"
+        archive = RELEASES / "Yiqikan-Server-Test14.zip"
         assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive.with_suffix(".zip.sha256").read_text().split()[0]
         with zipfile.ZipFile(archive) as z:
             z.extract("yiqikan-room.pyz", tmp)
@@ -121,7 +121,8 @@ async def hold(a, b):
                       "/房间 \\d/.test(document.querySelector('#yqk-time-room').textContent)")
     await a.js(arrow % "keyup")
     await a.until("!room.boost && last.rate===1 && room.private && room.replay && "
-                  "document.querySelector('#yqk-boost').hidden && !!document.querySelector('.yqk-replay')", 4)
+                  "document.querySelector('#yqk-boost').hidden && room.catchup?.direction==='ahead' && "
+                  "!!document.querySelector('[data-act=room-back]')?.offsetWidth", 4)
     await asyncio.sleep(1.1)                    # playback.updated is sent once a second
     ahead = await a.js("last.pos") - await b.js("last.pos")
     assert ahead > 1.2, ahead
@@ -344,11 +345,11 @@ async def paired(a, b, mode, settings):
             document.dispatchEvent(new KeyboardEvent(t,{key:'ArrowRight',bubbles:true}))"""
         await asyncio.gather(a.js(taps), b.js(taps))
         for app in (a, b):
-            await app.until("last.paused && Math.abs(last.pos-24)<0.35", 6)
+            await app.until("last.paused && Math.abs(last.pos-14)<0.35", 6)
         await asyncio.sleep(1.1)
         for app in (a, b):
-            assert await app.js("last.paused && Math.abs(last.pos-24)<0.35")
-        print("通过  两人各快进两次，4 秒跳到 24 秒，已播放标记同步")
+            assert await app.js("last.paused && Math.abs(last.pos-14)<0.35")
+        print("通过  两人从同一进度各快进两次，4 秒跳到 14 秒，已播放标记同步")
     await playhead(a, 24)
     await b.until("last.paused && Math.abs(last.pos-24)<0.5", 8)
     print("通过  双向同步播放、暂停、跳转", await a.js("last.pos"), await b.js("last.pos"))

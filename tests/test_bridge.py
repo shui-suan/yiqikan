@@ -357,7 +357,8 @@ async def hidden_names(tmp):
     async def crash(what, payload):
         raise OSError(2, "gone", third)
     A.bridge._control = crash
-    r = await e.ask("control.pause")
+    # Pause can be handled by the room without ever calling the local driver.
+    r = await e.ask("control.volume", value=60)
     A.bridge._control = old
     check(code(r) == "INTERNAL_ERROR", "an internal error is reported")
     for what, text in (("a path", A.dir), ("a path", json.dumps(A.dir)[1:-1]), ("a name", "秘密影片"),
