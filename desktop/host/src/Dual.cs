@@ -18,8 +18,9 @@ namespace Yiqikan
         bool allowClose, wasMinimized;
         Size sizeAtEnter;
 
-        public Action Moved, Resized, Restored;
+        public Action Moved, Resized, Restored, MoveStarted, MoveEnded;
         public Func<bool> CanResize;
+        public bool Moving;             // 用户正在拖面板（系统的移动循环里）
 
         public PanelWindow(MainWindow main, string title, Icon icon)
         {
@@ -104,8 +105,18 @@ namespace Yiqikan
                 }
                 return;
             }
-            if (m.Msg == 0x0231) sizeAtEnter = Size;                                  // WM_ENTERSIZEMOVE
-            if (m.Msg == 0x0232 && Size.Height != sizeAtEnter.Height && Resized != null) Resized();   // WM_EXITSIZEMOVE
+            if (m.Msg == 0x0231)                                                      // WM_ENTERSIZEMOVE
+            {
+                sizeAtEnter = Size;
+                Moving = true;
+                if (MoveStarted != null) MoveStarted();
+            }
+            if (m.Msg == 0x0232)                                                      // WM_EXITSIZEMOVE
+            {
+                Moving = false;
+                if (Size.Height != sizeAtEnter.Height && Resized != null) Resized();
+                else if (MoveEnded != null) MoveEnded();
+            }
             if (m.Msg == Native.WM_DPICHANGED)
             {
                 var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
@@ -126,9 +137,46 @@ namespace Yiqikan
         }
     }
 
+    /// <summary>拖面板靠近放映窗时，在要挂上去的位置显示的半透明预览。不抢焦点，鼠标穿透。</summary>
+    class DockPreview : Form
+    {
+        public DockPreview()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(70, 135, 255);
+            Opacity = 0.35;
+            TopMost = true;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000 /* NOACTIVATE */ | 0x80 /* TOOLWINDOW */ | 0x20 /* TRANSPARENT */;
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int corners = 2;
+            Native.DwmSetWindowAttribute(Handle, 33, ref corners, sizeof(int));
+        }
+    }
+
     partial class MainWindow
     {
         PanelWindow panel;
+        DockPreview preview;
+        string previewSide;             // 松手就挂到这一边
+        Point panelDragFrom;
+        Point? savedPanelAt;            // window.json 里记的面板位置
         string dockSide = "right";      // right / left / none（分离）
         bool playerShown;               // 放映窗现在该不该露出来
         bool dualPlacing;               // 我们自己在摆窗口，别互相跟随
@@ -141,7 +189,12 @@ namespace Yiqikan
             panel = new PanelWindow(this, settings.Title, Icon);
             int gap = (int)(24 * Scale96);
             panel.Bounds = Anchored(area, area.Right - gap, area.Top + gap, PanelSize96);
+            if (savedPanelAt.HasValue && OnSomeScreen(new Rectangle(savedPanelAt.Value, panel.Size)))
+                panel.Location = savedPanelAt.Value;
+            if (detachedAt.HasValue && !OnSomeScreen(new Rectangle(detachedAt.Value, new Size(400, 300)))) detachedAt = null;
             panel.Moved = PanelMoved;
+            panel.MoveStarted = delegate { panelDragFrom = panel.Location; };
+            panel.MoveEnded = PanelMoveEnded;
             panel.Resized = PanelResized;
             panel.Restored = delegate { if (showWhenRestored) { showWhenRestored = false; SetPlayerShown(playerShown, true); } };
             panel.CanResize = delegate { return !(playerShown && dockSide != "none"); };
@@ -329,23 +382,113 @@ namespace Yiqikan
             finally { dualPlacing = false; }
         }
 
-        /// <summary>用户拖面板：挂载时放映窗跟着一起走。放映窗最大化时面板不能拖走。</summary>
+        /// <summary>面板动了。用户拖：拖开 12 像素就分离，靠近放映窗左右边缘时显示落点预览。
+        /// 程序挪的（换屏缩放之类）：挂载时贴回放映窗。整组移动请拖放映窗。</summary>
         void PanelMoved()
         {
-            if (dualPlacing || closing || !playerShown || dockSide == "none" || fullscreen || pip || !Visible) return;
-            if (WindowState == FormWindowState.Maximized)
+            if (dualPlacing || closing) return;
+            if (!panel.Moving)
             {
-                BeginInvoke(new Action(DockPanel));
+                if (playerShown && dockSide != "none") BeginInvoke(new Action(DockPanel));
                 return;
             }
-            if (WindowState != FormWindowState.Normal) return;
+            if (!playerShown || fullscreen || pip || !Visible || WindowState == FormWindowState.Minimized) return;
+            if (dockSide != "none")
+            {
+                // 最大化时不分离，松手弹回；没拖够 12 像素也弹回
+                if (WindowState == FormWindowState.Maximized) return;
+                int dx = panel.Left - panelDragFrom.X, dy = panel.Top - panelDragFrom.Y;
+                if (dx * dx + dy * dy < Math.Pow(12 * panel.Scale96, 2)) return;
+                detachedAt = Location;
+                dockSide = "none";
+                Log.Write("panel detached");
+                SendState();
+            }
+            ShowPreview(NearSide());
+        }
+
+        /// <summary>面板离放映窗看得见的左右边缘 24 像素以内、上下有重叠时，返回要挂的一边。</summary>
+        string NearSide()
+        {
+            if (!playerShown || !Visible || WindowState != FormWindowState.Normal) return null;
             var v = VisibleBounds();
-            int dx = dockSide == "left" ? panel.Right - v.Left : panel.Left - v.Right;
-            int dy = panel.Top - v.Top;
-            if (dx == 0 && dy == 0) return;
-            dualPlacing = true;
-            try { Location = new Point(Left + dx, Top + dy); }
-            finally { dualPlacing = false; }
+            var p = panel.Bounds;
+            int near = (int)Math.Round(24 * panel.Scale96);
+            if (p.Bottom <= v.Top + near || p.Top >= v.Bottom - near) return null;
+            if (Math.Abs(p.Left - v.Right) <= near) return "right";
+            if (Math.Abs(p.Right - v.Left) <= near) return "left";
+            return null;
+        }
+
+        void ShowPreview(string side)
+        {
+            previewSide = side;
+            if (side == null)
+            {
+                if (preview != null && preview.Visible) preview.Hide();
+                return;
+            }
+            var v = VisibleBounds();
+            var r = side == "left" ? new Rectangle(v.Left - panel.Width, v.Top, panel.Width, v.Height)
+                                   : new Rectangle(v.Right, v.Top, panel.Width, v.Height);
+            if (preview == null) preview = new DockPreview();
+            preview.Bounds = r;
+            if (!preview.Visible) preview.Show();
+        }
+
+        /// <summary>松手：有预览就挂上去；还挂着（没拖够）就弹回原位。然后记住布局。</summary>
+        void PanelMoveEnded()
+        {
+            string side = previewSide;
+            ShowPreview(null);
+            if (side != null)
+            {
+                dockSide = side;
+                detachedAt = Location;
+                Log.Write("panel docked: " + side);
+                DockPanel();
+                SendState();
+            }
+            else if (playerShown && dockSide != "none") DockPanel();
+            SaveLayout();
+        }
+
+        static bool OnSomeScreen(Rectangle r)
+        {
+            foreach (var s in Screen.AllScreens)
+                if (s.WorkingArea.IntersectsWith(new Rectangle(r.X + 20, r.Y + 20, Math.Max(1, r.Width - 40), Math.Max(1, r.Height - 40))))
+                    return true;
+            return false;
+        }
+
+        /// <summary>双窗口的布局（挂哪边、面板位置、分离时放映窗的位置）也存进 window.json。</summary>
+        void LoadDualLayout(Dictionary<string, object> d)
+        {
+            string side = Json.Str(d, "dock");
+            if (side == "right" || side == "left" || side == "none") dockSide = side;
+            if (Json.Get(d, "panel_x") != null) savedPanelAt = new Point((int)Json.Num(d, "panel_x", 0), (int)Json.Num(d, "panel_y", 0));
+            if (Json.Get(d, "player_x") != null) detachedAt = new Point((int)Json.Num(d, "player_x", 0), (int)Json.Num(d, "player_y", 0));
+        }
+
+        void SaveDualLayout(Dictionary<string, object> d)
+        {
+            if (panel == null) return;
+            d["dock"] = dockSide;
+            if (panel.WindowState == FormWindowState.Normal)
+            {
+                d["panel_x"] = panel.Left;
+                d["panel_y"] = panel.Top;
+            }
+            else if (savedPanelAt.HasValue)
+            {
+                d["panel_x"] = savedPanelAt.Value.X;
+                d["panel_y"] = savedPanelAt.Value.Y;
+            }
+            if (detachedAt.HasValue)
+            {
+                d["player_x"] = detachedAt.Value.X;
+                d["player_y"] = detachedAt.Value.Y;
+            }
         }
 
         /// <summary>用户拖完面板边框（放映窗没露出来时）：记下面板高度。</summary>
