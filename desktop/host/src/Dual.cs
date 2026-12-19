@@ -1,0 +1,378 @@
+// Test14 双窗口：放映窗（MainWindow，role=player）和面板窗（PanelWindow，role=panel）。
+// 在 desktop.json 里写 "windows": "dual" 才启用，默认仍是一个窗口。
+// 两个窗口共用一个浏览器环境、一条本机桥连接和同一个 mpv。任务栏按钮归面板窗，放映窗挂在它名下：
+// 面板最小化时放映窗跟着隐藏，放映窗永远在面板上面，不单独占任务栏和 Alt+Tab。
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Yiqikan
+{
+    class PanelWindow : Form
+    {
+        public readonly WebView2 Web = new WebView2();
+        readonly MainWindow main;
+        bool allowClose, wasMinimized;
+        Size sizeAtEnter;
+
+        public Action Moved, Resized, Restored;
+        public Func<bool> CanResize;
+
+        public PanelWindow(MainWindow main, string title, Icon icon)
+        {
+            this.main = main;
+            Text = title;
+            if (icon != null) Icon = icon;
+            BackColor = MainWindow.Dark;
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.Manual;
+            FormBorderStyle = FormBorderStyle.None;
+            Web.Dock = DockStyle.Fill;
+            Web.DefaultBackgroundColor = MainWindow.Dark;
+            Controls.Add(Web);
+        }
+
+        public double Scale96 { get { return Native.GetDpiForWindow(Handle) / 96.0; } }
+        int Grip { get { return Math.Max(3, (int)Math.Round(4 * Scale96)); } }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int on = 1, corners = 2;
+            Native.DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));         // 深色
+            Native.DwmSetWindowAttribute(Handle, 33, ref corners, sizeof(int));    // 圆角
+            Padding = new Padding(0, 0, 0, Grip);
+        }
+
+        public void Post(object msg, bool closing)
+        {
+            if (!closing && Web.CoreWebView2 != null) Web.CoreWebView2.PostWebMessageAsJson(Json.Text(msg));
+        }
+
+        /// <summary>页面上按住的地方交给系统：2 移动窗口，12/15 拖上/下边框。</summary>
+        public void Grab(int hit)
+        {
+            if ((Native.GetAsyncKeyState(1) & 0x8000) == 0) return;
+            var pt = Cursor.Position;
+            Native.ReleaseCapture();
+            Native.PostMessage(Handle, 0x00A1, (IntPtr)hit, (IntPtr)((pt.Y << 16) | (pt.X & 65535)));
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (Moved != null) Moved();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            bool minimized = WindowState == FormWindowState.Minimized;
+            if (wasMinimized && !minimized && Restored != null) Restored();
+            wasMinimized = minimized;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            base.OnFormClosing(e);
+            if (allowClose) return;
+            e.Cancel = true;            // 关面板就是退出程序，由放映窗负责收尾（先让 mpv 退干净）
+            main.Close();
+        }
+
+        public void Shutdown()
+        {
+            allowClose = true;
+            Web.Dispose();
+            Close();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_NCHITTEST = 0x0084, HTCLIENT = 1, HTBOTTOM = 15;
+            if (m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal && (CanResize == null || CanResize()))
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == HTCLIENT)
+                {
+                    int lp = (int)(long)m.LParam;
+                    var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                    if (pt.Y >= ClientSize.Height - Grip) m.Result = (IntPtr)HTBOTTOM;
+                }
+                return;
+            }
+            if (m.Msg == 0x0231) sizeAtEnter = Size;                                  // WM_ENTERSIZEMOVE
+            if (m.Msg == 0x0232 && Size.Height != sizeAtEnter.Height && Resized != null) Resized();   // WM_EXITSIZEMOVE
+            if (m.Msg == Native.WM_DPICHANGED)
+            {
+                var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
+                Padding = new Padding(0, 0, 0, Grip);
+                Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                return;
+            }
+            if (m.Msg == Native.WM_GETMINMAXINFO && IsHandleCreated)
+            {
+                base.WndProc(ref m);
+                var i = (Native.MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(Native.MINMAXINFO));
+                i.MinTrack.X = (int)(300 * Scale96);
+                i.MinTrack.Y = (int)(360 * Scale96);
+                Marshal.StructureToPtr(i, m.LParam, false);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
+    partial class MainWindow
+    {
+        PanelWindow panel;
+        string dockSide = "right";      // right / left / none（分离）
+        bool playerShown;               // 放映窗现在该不该露出来
+        bool dualPlacing;               // 我们自己在摆窗口，别互相跟随
+        bool ignoreDpi;                 // 按目标屏幕缩放算好了位置，不要再缩放一次
+        bool showWhenRestored;          // 面板最小化期间开播：不抢回来，还原时再露
+        Point? detachedAt;              // 分离时放映窗自己的位置
+
+        void StartDual(Rectangle area)
+        {
+            panel = new PanelWindow(this, settings.Title, Icon);
+            int gap = (int)(24 * Scale96);
+            panel.Bounds = Anchored(area, area.Right - gap, area.Top + gap, PanelSize96);
+            panel.Moved = PanelMoved;
+            panel.Resized = PanelResized;
+            panel.Restored = delegate { if (showWhenRestored) { showWhenRestored = false; SetPlayerShown(playerShown, true); } };
+            panel.CanResize = delegate { return !(playerShown && dockSide != "none"); };
+            panel.Show();
+            Owner = panel;
+            // 空闲时只有面板。放映窗先在屏幕外出现一下（mpv 要一个窗口句柄），随即隐藏。
+            Location = new Point(area.Left - 30000, area.Top - 30000);
+            BeginInvoke(new Action(delegate { if (!playerShown && !closing) Hide(); }));
+        }
+
+        IWin32Window DialogOwner(bool fromPanel)
+        {
+            return panel != null && (fromPanel || !Visible) ? (IWin32Window)panel : this;
+        }
+
+        /// <summary>双窗口时先过一遍窗口请求。返回 true 表示这里处理完了。</summary>
+        bool DualRequest(string type, Dictionary<string, object> p, bool fromPanel, out object result)
+        {
+            result = null;
+            switch (type)
+            {
+                case "window.state":
+                    result = State(fromPanel);
+                    return true;
+                case "window.video":
+                    return fromPanel;                       // 面板窗没有画面，它的布局不能把放映窗的画面藏掉
+                case "window.snapshot":
+                    if (fromPanel) throw new AppError("NO_VIDEO", "面板窗没有画面");
+                    return false;
+                case "window.compact":
+                    // 只听面板页的：on=true 收起（隐藏放映窗），false 露出放映窗。放映窗页发的忽略。
+                    if (fromPanel)
+                    {
+                        if (!panelHeightByUser) panelHeight = (int)Math.Max(360, Math.Min(700, Json.Num(p, "height", panelHeight)));
+                        SetPlayerShown(!Json.Bool(p, "on"));
+                    }
+                    result = State(fromPanel);
+                    return true;
+                case "window.panel_dock":
+                    string side = Json.Str(p, "side");
+                    if (side == "right" || side == "left" || side == "none")
+                    {
+                        if (side == "none" && playerShown) detachedAt = Location;
+                        dockSide = side;
+                        Log.Write("panel dock: " + side);
+                        if (playerShown && side != "none") SnapPlayerToPanel();
+                        SendState();
+                    }
+                    result = State(fromPanel);
+                    return true;
+                case "window.panel_move":
+                    if (fromPanel) panel.Grab(2);
+                    return true;
+                case "window.panel_resize":
+                    if (fromPanel && panel.CanResize()) panel.Grab(Json.Str(p, "edge") == "top" ? 12 : 15);
+                    return true;
+                case "window.panel_pin":
+                    panelPinned = !panelPinned;
+                    panel.TopMost = panelPinned;
+                    result = Json.Obj("pinned", panelPinned);
+                    return true;
+                case "window.minimize":
+                    panel.WindowState = FormWindowState.Minimized;
+                    return true;
+                case "window.pip":
+                    if (playerShown) SetPip(Json.Bool(p, "on"));
+                    result = State(fromPanel);
+                    return true;
+                case "window.fullscreen":
+                    if (playerShown)
+                    {
+                        if (pip) SetPip(false);
+                        object on = Json.Get(p, "on");
+                        SetFullscreen(on is bool ? (bool)on : !fullscreen);
+                    }
+                    result = State(fromPanel);
+                    return true;
+                case "window.wide":
+                    if (playerShown)
+                    {
+                        if (fullscreen) SetFullscreen(false);
+                        wide = Json.Bool(p, "on");
+                        TrackPointer();
+                        SendState();
+                    }
+                    result = State(fromPanel);
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>露出或隐藏放映窗。挂载时贴着面板出现，面板不动；放不下时两个一起往屏幕里挪。</summary>
+        void SetPlayerShown(bool show, bool force = false)
+        {
+            if (closing || panel == null) return;
+            if (!force && show == playerShown && Visible == show) return;
+            playerShown = show;
+            if (panel.WindowState == FormWindowState.Minimized)
+            {
+                showWhenRestored = true;        // 后台开播不能把用户最小化的窗口抢回来
+                SendState();
+                return;
+            }
+            if (show)
+            {
+                double k = panel.Scale96;
+                var area = Screen.FromHandle(panel.Handle).WorkingArea;
+                int room = area.Width - (dockSide == "none" ? 0 : panel.Width);
+                int w = Math.Min((int)Math.Round(playerSize96.Width * k), room);
+                int h = Math.Min((int)Math.Round(playerSize96.Height * k), area.Height);
+                Rectangle r;
+                if (dockSide == "none" && detachedAt.HasValue) r = new Rectangle(detachedAt.Value, new Size(w, h));
+                else if (dockSide == "left") r = new Rectangle(panel.Right, panel.Top, w, h);
+                else r = new Rectangle(panel.Left - w, panel.Top, w, h);
+                int minX = area.Left + (dockSide == "left" ? panel.Width : 0);
+                int maxX = area.Right - w - (dockSide == "right" ? panel.Width : 0);
+                r.X = Math.Max(minX, Math.Min(r.X, maxX));
+                r.Y = Math.Max(area.Top, Math.Min(r.Y, area.Bottom - h));
+                dualPlacing = ignoreDpi = true;
+                why = "露出放映窗";
+                try
+                {
+                    Bounds = r;
+                    Show();
+                    if (playerMaximized) WindowState = FormWindowState.Maximized;
+                }
+                finally { dualPlacing = ignoreDpi = false; why = null; }
+                if (dockSide != "none" && WindowState == FormWindowState.Normal) SnapPlayerToPanel();
+                DockPanel();
+                TrackPointer();
+            }
+            else
+            {
+                if (pip) SetPip(false);
+                if (fullscreen) SetFullscreen(false);
+                playerMaximized = WindowState == FormWindowState.Maximized;
+                if (Visible && dockSide == "none") detachedAt = playerMaximized ? RestoreBounds.Location : Location;
+                changingMode = true;
+                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                changingMode = false;
+                Hide();
+                // 面板回到自己的高度（用户拖过的，或页面给的默认值）
+                dualPlacing = true;
+                try { panel.Height = (int)Math.Round(panelHeight * panel.Scale96); }
+                finally { dualPlacing = false; }
+            }
+            Log.Write("player window " + (show ? "shown" : "hidden") + ", dock " + dockSide);
+            SendState();
+        }
+
+        /// <summary>放映窗四周有看不见的拖动边框，贴边按看得见的边算。</summary>
+        Rectangle VisibleBounds()
+        {
+            Native.RECT r;
+            if (Visible && Native.DwmGetWindowAttribute(Handle, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out r, Marshal.SizeOf(typeof(Native.RECT))) == 0)
+                return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+            return Bounds;
+        }
+
+        /// <summary>挪放映窗，让它看得见的边正好贴着面板。</summary>
+        void SnapPlayerToPanel()
+        {
+            if (panel == null || WindowState != FormWindowState.Normal || !Visible) return;
+            var v = VisibleBounds();
+            int dx = dockSide == "left" ? panel.Right - v.Left : panel.Left - v.Right;
+            int dy = panel.Top - v.Top;
+            if (dx == 0 && dy == 0) { DockPanel(); return; }
+            dualPlacing = true;
+            try { Location = new Point(Left + dx, Top + dy); }
+            finally { dualPlacing = false; }
+            DockPanel();
+        }
+
+        /// <summary>放映窗动了：挂载的面板跟着贴过去，高度和放映窗一样。</summary>
+        void DockPanel()
+        {
+            if (panel == null || dualPlacing || closing || !playerShown || dockSide == "none" || fullscreen || pip) return;
+            if (!Visible || WindowState == FormWindowState.Minimized) return;
+            var v = VisibleBounds();
+            var r = dockSide == "left" ? new Rectangle(v.Left - panel.Width, v.Top, panel.Width, v.Height)
+                                       : new Rectangle(v.Right, v.Top, panel.Width, v.Height);
+            if (panel.Bounds == r) return;
+            dualPlacing = true;
+            try { panel.Bounds = r; }
+            finally { dualPlacing = false; }
+        }
+
+        /// <summary>用户拖面板：挂载时放映窗跟着一起走。放映窗最大化时面板不能拖走。</summary>
+        void PanelMoved()
+        {
+            if (dualPlacing || closing || !playerShown || dockSide == "none" || fullscreen || pip || !Visible) return;
+            if (WindowState == FormWindowState.Maximized)
+            {
+                BeginInvoke(new Action(DockPanel));
+                return;
+            }
+            if (WindowState != FormWindowState.Normal) return;
+            var v = VisibleBounds();
+            int dx = dockSide == "left" ? panel.Right - v.Left : panel.Left - v.Right;
+            int dy = panel.Top - v.Top;
+            if (dx == 0 && dy == 0) return;
+            dualPlacing = true;
+            try { Location = new Point(Left + dx, Top + dy); }
+            finally { dualPlacing = false; }
+        }
+
+        /// <summary>用户拖完面板边框（放映窗没露出来时）：记下面板高度。</summary>
+        void PanelResized()
+        {
+            if (playerShown && dockSide != "none") return;
+            panelHeight = (int)Math.Round(panel.Height / panel.Scale96);
+            panelHeightByUser = true;
+            Log.Write("layout saved: panel height " + panelHeight);
+            SaveLayout();
+            SendState();
+        }
+
+        /// <summary>挂载时最大化放映窗，给面板留出一边。保留系统把边框推到屏幕外的那个量。</summary>
+        void LimitMaximized(ref Native.MINMAXINFO i)
+        {
+            if (!settings.Dual || panel == null || !playerShown || dockSide == "none" || fullscreen || pip) return;
+            var screen = Screen.FromHandle(Handle);
+            Rectangle work = screen.WorkingArea, mon = screen.Bounds;
+            int bx = -i.MaxPosition.X, by = -i.MaxPosition.Y;
+            if (bx < 0 || bx > 64) bx = 0;
+            if (by < 0 || by > 64) by = 0;
+            int w = panel.Width;
+            i.MaxPosition.X = work.Left - mon.Left - bx + (dockSide == "left" ? w : 0);
+            i.MaxPosition.Y = work.Top - mon.Top - by;
+            i.MaxSize.X = work.Width + 2 * bx - w;
+            i.MaxSize.Y = work.Height + 2 * by;
+        }
+    }
+}

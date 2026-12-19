@@ -37,6 +37,7 @@ namespace Yiqikan
         public string Ui, Page, Mpv, MpvConfig, Data, Title;
         public string BrowserArguments = "";         // 测试用，只有 --debug 时才读
         public bool Debug;
+        public bool Dual;                            // "windows": "dual"：放映窗和面板窗分开（Test14 双窗口，默认关）
         public List<string> Open = new List<string>();
 
         public static Settings Load(string[] args)
@@ -58,6 +59,7 @@ namespace Yiqikan
             s.MpvConfig = Full(dir, Json.Str(d, "mpv_config"));
             s.Data = Full(dir, Json.Str(d, "data") ?? "%LOCALAPPDATA%\\yiqikan");
             s.Title = Json.Str(d, "title") ?? "一起看";
+            s.Dual = Json.Str(d, "windows") == "dual";
             if (s.Debug) s.BrowserArguments = Json.Str(d, "browser_arguments") ?? "";
             if (s.Ui == null || !File.Exists(Path.Combine(s.Ui, s.Page))) throw new Exception("找不到界面文件，请重新完整解压。");
             if (s.Mpv == null || !File.Exists(s.Mpv)) throw new Exception("找不到播放器 mpv.exe，请重新完整解压。");

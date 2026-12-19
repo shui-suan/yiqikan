@@ -226,10 +226,10 @@ namespace Yiqikan
         }
     }
 
-    class MainWindow : Form
+    partial class MainWindow : Form
     {
-        const string Origin = "https://ui.yiqikan.example/";       // 只在本机有效的地址，对应 ui 文件夹
-        static readonly Color Dark = Color.FromArgb(18, 19, 23);
+        internal const string Origin = "https://ui.yiqikan.example/";       // 只在本机有效的地址，对应 ui 文件夹
+        internal static readonly Color Dark = Color.FromArgb(18, 19, 23);
 
         readonly Settings settings;
         readonly WebView2 web = new WebView2();
@@ -267,6 +267,7 @@ namespace Yiqikan
         {
             settings = s;
             Text = s.Title;
+            if (s.Dual) ShowInTaskbar = false;      // 双窗口时任务栏按钮归面板窗，放映窗挂在它名下
             BackColor = Dark;
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
@@ -308,7 +309,8 @@ namespace Yiqikan
             int w = Math.Min((int)Math.Round(playerSize96.Width * Scale96), area.Width);
             int h = Math.Min((int)Math.Round(playerSize96.Height * Scale96), area.Height);
             why = "启动";
-            if (File.Exists(Path.Combine(settings.Ui, "client.js")) && settings.Open.Count == 0)
+            if (settings.Dual) StartDual(area);
+            else if (File.Exists(Path.Combine(settings.Ui, "client.js")) && settings.Open.Count == 0)
             {
                 compact = true;
                 PanelFrame(true);
@@ -360,7 +362,25 @@ namespace Yiqikan
             var options = new CoreWebView2EnvironmentOptions(settings.BrowserArguments);
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(settings.Data, "webview"), options);
             await web.EnsureCoreWebView2Async(env);
-            var core = web.CoreWebView2;
+            ConfigureWeb(web.CoreWebView2);
+            web.CoreWebView2.Navigate(Origin + PageFor(settings.Dual ? "player" : null));
+            if (panel != null)
+            {
+                // 两个窗口共用一个浏览器环境和一条本机桥连接
+                await panel.Web.EnsureCoreWebView2Async(env);
+                ConfigureWeb(panel.Web.CoreWebView2);
+                panel.Web.CoreWebView2.Navigate(Origin + PageFor("panel"));
+            }
+        }
+
+        string PageFor(string role)
+        {
+            if (role == null) return settings.Page;
+            return settings.Page + (settings.Page.Contains("?") ? "&" : "?") + "role=" + role;
+        }
+
+        void ConfigureWeb(CoreWebView2 core)
+        {
             var s = core.Settings;
             s.AreDevToolsEnabled = settings.Debug;
             s.AreDefaultContextMenusEnabled = settings.Debug;
@@ -386,30 +406,47 @@ namespace Yiqikan
                 if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) core.Reload();
             };
             core.WebMessageReceived += OnWebMessage;
-            core.Navigate(Origin + settings.Page);
         }
 
-        void Send(string type, object payload) { Post(Json.Obj("event", true, "type", type, "payload", payload)); }
+        /// <summary>推送给页面。双窗口时两边都收到，画面上的鼠标和按键只给放映窗。</summary>
+        void Send(string type, object payload)
+        {
+            var msg = Json.Obj("event", true, "type", type, "payload", payload);
+            Post(msg);
+            if (panel != null && type != "window.gesture" && type != "window.pointer" && type != "window.drag" && type != "window.key")
+                panel.Post(msg, closing);
+        }
 
         void Post(object msg)
         {
             if (!closing && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(Json.Text(msg));
         }
 
-        Dictionary<string, object> State()
+        Dictionary<string, object> State(bool forPanel = false)
         {
+            if (settings.Dual)
+                return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", !playerShown, "maximized", WindowState == FormWindowState.Maximized,
+                                "minimized", panel != null && panel.WindowState == FormWindowState.Minimized,
+                                "player", playerRunning, "bridge", bridge != null && bridge.Ready,
+                                "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown,
+                                "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                            "role", "combined", "docked", "none",
+                            "role", "combined", "docked", "none", "player_visible", !compact,
                             "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
-        void SendState() { Send("window.state", State()); }
+        void SendState()
+        {
+            Post(Json.Obj("event", true, "type", "window.state", "payload", State()));
+            if (panel != null) panel.Post(Json.Obj("event", true, "type", "window.state", "payload", State(true)), closing);
+        }
 
         async void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (!e.Source.StartsWith(Origin)) return;
+            bool fromPanel = panel != null && sender == panel.Web.CoreWebView2;
             var msg = Json.Dict(Json.Parse(e.WebMessageAsJson));
             object id = Json.Get(msg, "id");
             string type = Json.Str(msg, "type") ?? "";
@@ -438,7 +475,7 @@ namespace Yiqikan
                         "action", "room.add_files", "args", args));
                 }
                 else if (type == "window.drop") data = await Open(dropped, Json.Str(payload, "mode") != "queue", DropIndex(payload));
-                else if (type.StartsWith("window.")) data = await OnWindowRequest(type, payload);
+                else if (type.StartsWith("window.")) data = await OnWindowRequest(type, payload, fromPanel);
                 else if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
                 else data = await bridge.Request(type, payload);
             }
@@ -449,7 +486,10 @@ namespace Yiqikan
                 Log.Write("request " + type + ": " + x);
                 error = Json.Obj("code", "INTERNAL_ERROR", "message", "出错了（详情见 desktop.log）");
             }
-            if (id != null) Post(Json.Obj("id", id, "ok", error == null, "data", data, "error", error));
+            if (id == null) return;
+            var reply = Json.Obj("id", id, "ok", error == null, "data", data, "error", error);
+            if (fromPanel) panel.Post(reply, closing);
+            else Post(reply);
         }
 
         // Only the local desktop UI receives interface names. The backend validates
@@ -484,11 +524,17 @@ namespace Yiqikan
             return Json.Obj("networks", entries);
         }
 
-        async Task<object> OnWindowRequest(string type, Dictionary<string, object> p)
+        async Task<object> OnWindowRequest(string type, Dictionary<string, object> p, bool fromPanel = false)
         {
+            if (settings.Dual)
+            {
+                object handled;
+                if (DualRequest(type, p, fromPanel, out handled)) return handled;
+            }
             switch (type)
             {
                 case "window.state": return State();
+                case "window.panel_dock": return State();       // 单窗口没有挂载可言
                 case "window.compact":
                     // 页面给的高度只是默认值；用户拖过面板边框后就一直用用户的高度。
                     bool resizePanel = false;
@@ -545,7 +591,7 @@ namespace Yiqikan
                         d.Multiselect = true;
                         d.Title = "选择视频";
                         d.Filter = "视频和音频|*.mkv;*.mp4;*.webm;*.avi;*.mov;*.flv;*.ts;*.m2ts;*.wmv;*.m4v;*.mpg;*.mpeg;*.rmvb;*.ogv;*.mp3;*.flac;*.m4a;*.wav;*.ogg;*.opus|所有文件|*.*";
-                        if (d.ShowDialog(this) != DialogResult.OK) return Json.Obj("cancelled", true);
+                        if (d.ShowDialog(DialogOwner(fromPanel)) != DialogResult.OK) return Json.Obj("cancelled", true);
                         return await Open(d.FileNames, Json.Str(p, "mode") != "queue");
                     }
                 default: throw new AppError("BAD_REQUEST", "不认识的请求：" + type);
@@ -1145,8 +1191,26 @@ namespace Yiqikan
             if (!changingMode && !closing && IsHandleCreated && pointer != null) { TrackPointer(); SendState(); }
         }
 
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            if (settings.Dual) DockPanel();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (settings.Dual) DockPanel();
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == Native.WM_DPICHANGED && ignoreDpi) return;     // 我们自己按目标屏幕的缩放算好了位置，不要再缩放一次
+            if (m.Msg == 0x0112 /* WM_SYSCOMMAND */ && settings.Dual && panel != null && ((int)m.WParam & 0xFFF0) == 0xF020 /* SC_MINIMIZE */)
+            {
+                panel.WindowState = FormWindowState.Minimized;              // 两个窗口一起进任务栏，放映窗不单独缩成小条
+                return;
+            }
             if (m.Msg == Native.WM_DPICHANGED && !fullscreen)
             {
                 var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
@@ -1176,6 +1240,7 @@ namespace Yiqikan
                 var i = (Native.MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(Native.MINMAXINFO));
                 i.MinTrack.X = (int)((pip || compact ? 300 : 720) * Scale96);
                 i.MinTrack.Y = (int)((pip ? 192 : compact ? 360 : 480) * Scale96);
+                LimitMaximized(ref i);
                 Marshal.StructureToPtr(i, m.LParam, false);
                 return;
             }
@@ -1191,6 +1256,7 @@ namespace Yiqikan
             if (closing) return;
             closing = true;
             Hide();
+            if (panel != null) panel.Hide();
             pointer.Dispose();
             guard.Dispose();
             dragWatch.Dispose();
@@ -1200,6 +1266,11 @@ namespace Yiqikan
                 try { await player.Stop(); }
                 catch (Exception x) { Log.Write("stop: " + x); }
             closed = true;
+            if (panel != null)
+            {
+                Owner = null;
+                panel.Shutdown();
+            }
             web.Dispose();
             Close();
         }
