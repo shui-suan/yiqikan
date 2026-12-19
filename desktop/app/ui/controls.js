@@ -11,9 +11,14 @@
     const abort = new AbortController();
     const on = (node, name, fn, opts = {}) =>
       node.addEventListener(name, fn, { ...opts, signal: abort.signal });
-    let menu = "", idleTimer, meterTimer, dragging = false, activeMode = "", soundIcon;
-    let holding = null, arrow = null, hintAt = 0;
+    let menu = "", idleTimer, meterTimer, volHoverTimer, dragging = false, activeMode = "", soundIcon;
+    let holding = null, arrow = null, hintAt = 0, rateScope = "personal";
     let focusButton, qualityRequest = 0, hadPlayback = false;
+    const canControlRoom = () => !st.room.active || st.room.canControl !== false;
+    const roomRateOf = () => {
+      const r = st.room.clock && typeof st.room.clock.rate === "number" && st.room.clock.rate > 0 ? st.room.clock.rate : 1;
+      return r;
+    };
     const plugin = () => st.plugins.find(p => p.plugin_id === "danmaku");
     const button = (name, glyph, hint) =>
       '<button type="button" class="yqk-btn icon" id="yqk-btn-' + name +
@@ -24,7 +29,7 @@
     sub.title = "弹幕设置";
     sub.setAttribute("aria-label", sub.title);
     rate.insertAdjacentHTML("beforebegin",
-      button("volume", "sound", "音量 · 画面右半边滚轮 / M 静音") +
+      button("volume", "sound", "点击静音（M）· 悬停调节音量 · 画面右半边滚轮") +
       button("brightness", "sun", "亮度 · 画面左半边滚轮") +
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
@@ -115,7 +120,9 @@
         volume.innerHTML = icon(muted ? "muted" : "sound", 19);
         soundIcon = muted;
       }
-      volume.title = (pb.muted ? "静音" : "音量 " + Math.round(pb.volume ?? 100) + "%") + " · 画面右半边滚轮 / M 静音";
+      volume.classList.toggle("is-muted", muted);
+      volume.setAttribute("aria-pressed", String(muted));
+      volume.title = (pb.muted ? "已静音 · 点击取消静音（M）" : "音量 " + Math.round(pb.volume ?? 100) + "% · 点击静音（M）") + " · 悬停调音量 / 右半边滚轮";
       brightness.title = "画面亮度 " + (pb.brightness ?? 0) + " · 画面左半边滚轮";
       quality.textContent = pb.height ? pb.height + "P" : "清晰度";
       for (const el of [quality, volume, brightness]) el.disabled = !pb.loaded;
@@ -127,12 +134,35 @@
         if (smart) {
           const changed = smart.hidden !== !c;
           smart.hidden = !c;
-          if (c) smart.textContent = c.active ? "取消追赶 · 手选倍速也会退出" :
-            "智能追赶 · " + c.rate + "× · " + (c.limited ? "时间不足" : "约 " + c.eta + " 秒");
+          if (c) {
+            if (c.direction === "ahead") {
+              smart.textContent = c.waiting ? "取消等待房间 · 手选倍速也会退出" :
+                "暂停等待房间追上 · 领先 " + c.gap + " 秒";
+            } else {
+              smart.textContent = c.active ? "取消追赶 · 手选倍速也会退出" :
+                "智能追赶 · " + c.rate + "× · " + (c.limited ? "时间不足" : "约 " + c.eta + " 秒");
+            }
+          }
           if (changed) place();
         }
-        for (const el of panel.querySelectorAll("[data-rate]"))
-          el.setAttribute("aria-pressed", Math.abs(+el.dataset.rate - pb.rate) < .01);
+        const roomMode = st.room.active && rateScope === "room";
+        const activeRate = roomMode ? roomRateOf() : pb.rate;
+        const allowRoom = canControlRoom();
+        for (const el of panel.querySelectorAll("[data-rate-scope]")) {
+          el.setAttribute("aria-pressed", String(el.dataset.rateScope === rateScope));
+        }
+        for (const el of panel.querySelectorAll("[data-rate]")) {
+          const val = +el.dataset.rate;
+          el.disabled = roomMode && (!allowRoom || val > 2);
+          el.setAttribute("aria-pressed", Math.abs(val - activeRate) < .01);
+        }
+        const meta = panel.querySelector(".tool-rate-meta");
+        if (meta) {
+          const rStr = roomRateOf().toFixed(2).replace(/\.?0+$/, "") + "×";
+          meta.textContent = roomMode && !allowRoom
+            ? "当前房间倍速 " + rStr + "（仅房主可调）"
+            : "当前房间倍速 " + rStr + (roomMode ? " · 最高 2×" : " · 长按仅作用于本机");
+        }
       }
       placeBoost();
     }
@@ -284,13 +314,22 @@
       const titles = { volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置" };
       let body;
       if (kind === "rate") {
-        body = '<button type="button" data-action="catchup" hidden class="yqk-btn primary sm"></button>' +
+        if (!st.room.active) rateScope = "personal";
+        const scopeBar = st.room.active
+          ? '<div class="tool-seg" role="group" aria-label="倍速范围">' +
+              option('data-rate-scope="personal"', "个人倍速", rateScope === "personal") +
+              option('data-rate-scope="room"', "房间倍速", rateScope === "room") +
+            '</div>'
+          : "";
+        body = scopeBar +
+          '<button type="button" data-action="catchup" hidden class="yqk-btn primary sm"></button>' +
           '<div class="tool-rates">' + speeds.map(n => option('data-rate="' + n + '"', n + "×",
-          Math.abs(n - st.playback.rate) < .01)).join("") + '</div>';
+          Math.abs(n - st.playback.rate) < .01)).join("") + '</div>' +
+          (st.room.active ? '<small class="tool-rate-meta yqk-num"></small>' : "");
       } else if (kind === "volume" || kind === "brightness") {
         const sound = kind === "volume";
         body = slider(kind, sound ? "播放器音量" : "视频亮度", sound ? 0 : -100, 100, 0, sound ? "%" : "") +
-          '<div class="tool-row"><small>' + (sound ? "在画面右半边滚动滚轮" : "在画面左半边滚动滚轮") +
+          '<div class="tool-row"><small>' + (sound ? "点击图标静音 · 右半边滚轮" : "在画面左半边滚动滚轮") +
           '</small><button class="yqk-btn sm plain" data-action="reset"></button></div>';
       } else if (kind === "quality") body = '<div id="quality-rows">正在读取片源…</div>';
       else body = danmaku();
@@ -446,8 +485,11 @@
       clearTimeout(arrow.timer);
       arrow = null;
     }
-    const seekBy = delta => client.request("control.seek",
-      { pos: delta, mode: "relative" }).catch(fail);
+    const seekBy = (delta, personalOnly) => {
+      const data = { pos: delta, mode: "relative" };
+      if (personalOnly) data.scope = "personal";
+      return client.request("control.seek", data).catch(fail);
+    };
 
     // Clicks on the picture reach the page through the window (mpv owns that part of the screen).
     function gesture(p) {
@@ -483,7 +525,7 @@
         // Short press: 5 seconds. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
         if (!e.repeat && !arrow && st.playback.loaded) {
           const fast = k === "arrowright";
-          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false };
+          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false, personal: !!e.shiftKey };
           a.timer = setTimeout(() => { a.held = true; startHold("key", fast ? 2 : 0.5); }, 350);
         }
       } else if (k === "p" || ((k === "escape" || k === "f") && st.pip)) {
@@ -499,12 +541,32 @@
       return true;
     }
 
+    function scheduleVolumeClose() {
+      clearTimeout(volHoverTimer);
+      if (menu !== "volume") return;
+      volHoverTimer = setTimeout(() => {
+        if (menu === "volume" && !dragging && !volume.matches(":hover") && !panel.matches(":hover")) close();
+      }, 260);
+    }
+    on(volume, "pointerenter", () => {
+      clearTimeout(volHoverTimer);
+      if (st.playback.loaded && !st.locked && st.view === "player" && menu !== "volume") show("volume", true);
+    });
+    on(volume, "pointerleave", scheduleVolumeClose);
+    on(panel, "pointerenter", () => clearTimeout(volHoverTimer));
+    on(panel, "pointerleave", scheduleVolumeClose);
+
     on(shell, "click", e => {
       const kind = e.target.closest("[data-tool]")?.dataset.tool;
       if (!kind) return;
       if (kind === "pip" || kind === "wide") mode(kind, !st[kind]);
       else if (kind === "lock") setLocked(!st.locked);
-      else show(kind);
+      else if (kind === "volume") {
+        if (st.playback.loaded && !st.locked) {
+          mute();
+          if (menu !== "volume") show("volume", true);
+        }
+      } else show(kind);
     });
     on(panel, "input", e => {
       const input = e.target;
@@ -515,18 +577,32 @@
     on(panel, "click", async e => {
       const target = e.target.closest("button");
       if (!target) return;
+      if (target.dataset.rateScope) {
+        rateScope = target.dataset.rateScope === "room" ? "room" : "personal";
+        update();
+        return;
+      }
       if (target.dataset.rate) {
+        if (target.disabled) return;
         cancelArrow();
         endHold();
+        const chosenScope = st.room.active ? rateScope : "personal";
         close();
-        controls("rate", { rate: +target.dataset.rate }).catch(fail);
+        controls("rate", st.room.active ? { rate: +target.dataset.rate, scope: chosenScope } : { rate: +target.dataset.rate }).catch(fail);
         return;
       }
       try {
         switch (target.dataset.action) {
           case "catchup":
             close();
-            if (st.room.catchup) await handleAction(st.room.catchup.active ? "cancel-catchup" : "room-catchup");
+            if (st.room.catchup) {
+              const c = st.room.catchup;
+              if (c.direction === "ahead") {
+                await handleAction(c.waiting ? "cancel-catchup" : "room-wait-sync");
+              } else {
+                await handleAction(c.active ? "cancel-catchup" : "room-catchup");
+              }
+            }
             break;
           case "close": close(); break;
           case "reset":
@@ -590,7 +666,7 @@
       const a = arrow;
       cancelArrow();
       if (a.held) endHold("key");
-      else if (!st.locked) seekBy(a.dir * 5);
+      else if (!st.locked) seekBy(a.dir * 5, a.personal);
     }, { capture: true });
     // A key or button let go somewhere else must not leave the video running fast.
     const letGo = () => { cancelArrow(); endHold(); };
@@ -610,6 +686,7 @@
       abort.abort();
       clearTimeout(idleTimer);
       clearTimeout(meterTimer);
+      clearTimeout(volHoverTimer);
       ++qualityRequest;
     } };
   }
