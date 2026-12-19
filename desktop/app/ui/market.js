@@ -1,0 +1,393 @@
+/* Built-in marketplace UI. Only the local bridge knows installed packages.
+ * All metadata is displayed as text. No external images, scripts or URLs. */
+(function (global) {
+  "use strict";
+  const titles = { break: "健康", danmaku: "弹幕" };
+  const permissions = {
+    "playback.clock": "累计本机观看时长", "ui.notice": "显示休息提醒", "danmaku.style": "调整本机弹幕样式"
+  };
+  const fields = {
+    minutes: ["提醒间隔", 1, 180, 1, "分钟"], size: ["字号", 20, 80, 1, ""],
+    area: ["显示区域", 10, 100, 1, "%"], duration: ["滚动时长", 4, 20, .5, "秒"],
+    opacity: ["不透明度", 10, 100, 1, "%"]
+  };
+  const paths = {
+    break: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Zm13 1h1.5a3 3 0 1 1 0 6H17M3 22h16M7 6V3m4 3V2m4 4V3"/>',
+    danmaku: '<rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M6 9h6m3 0h3M6 13h2m3 0h7M6 16h8"/>',
+    refresh: '<path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/>',
+    import: '<path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
+    back: '<path d="m10 5-7 7 7 7M3 12h17"/>',
+    check: '<path d="m4 12 5 5L20 6"/>',
+    right: '<path d="m9 5 7 7-7 7"/>',
+    shield: '<path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5Zm-4 9 3 3 5-5"/>'
+  };
+  const glyph = (name, n = 16) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"
+    aria-hidden="true">${paths[name]}</svg>`;
+  const newer = (ver, base) => {
+    if (!base) return true;
+    const a = ver.split(".").map(Number), b = base.split(".").map(Number);
+    for (let i = 0; i < 3; ++i) if (a[i] !== b[i]) return a[i] > b[i];
+    return false;
+  };
+  const symbol = kind => `<span class="mk-symbol mk-${kind}">${glyph(kind, 21)}</span>`;
+  const btn = (action, label, classes = "plain", extra = "") =>
+    `<button type="button" class="yqk-btn sm ${classes}" data-mk="${action}" ${extra}>${label}</button>`;
+  const choice = (key, label, selected) =>
+    `<option value="${key}"${key === selected ? " selected" : ""}>${label}</option>`;
+  const describe = obj => obj.permissions.map(k => permissions[k]).join(" · ");
+  const scale = key => fields[key][4] === "%" ? 100 : 1;
+
+  function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
+    let tab = "all", category = "all", filter = "installed", query = "";
+    let offset = 0, page, detail, preview, revision, busy = false, dead = false;
+    let queryTimer, serial = 0, lastFocus, dirty = false;
+    let nativeKey, hasDanmaku = enabled("danmaku");
+    const request = (action, data = {}) => client.request("market." + action, data);
+    const $ = selector => root.querySelector(selector);
+    root.innerHTML = `<div class="mk-bar">
+      <button type="button" class="yqk-btn icon sm quiet" data-mk="back" aria-label="返回插件列表" hidden>${glyph("back")}</button>
+      <h3>插件市场</h3>
+      <button type="button" data-mk="import" class="yqk-btn quiet sm" title="导入本地 .yqk.json 插件">${glyph("import", 14)} 离线导入</button>
+      <input type="file" accept=".json,application/json" hidden>
+      <button type="button" data-mk="refresh" class="yqk-btn quiet icon sm" title="从 GitHub 刷新市场索引" aria-label="从 GitHub 刷新市场索引">${glyph("refresh")}</button>
+      <button type="button" class="yqk-btn quiet icon sm" data-act="drawer-close" aria-label="关闭">${closeIcon}</button>
+    </div>
+    <div class="mk-nav" role="group" aria-label="插件页面">
+      ${[["all", "发现"], ["installed", "已安装"], ["builtin", "内置"]].map(([key, name]) =>
+        btn("tab", name, "quiet", `data-tab="${key}"`)).join("")}
+    </div>
+    <div class="mk-filters">
+      <label class="mk-search">${glyph("search", 15)}<input type="search" aria-label="搜索插件或作者" maxlength="128" placeholder="搜索插件或作者"></label>
+      <select aria-label="插件分类" class="mk-category"><option value="all">全部分类</option><option value="break">健康</option><option value="danmaku">弹幕</option></select>
+      <select aria-label="安装状态" class="mk-filter"><option value="installed">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="updates">可更新</option></select>
+    </div>
+    <div class="mk-status" role="status" aria-live="polite" hidden></div>
+    <div class="mk-content"></div>`;
+    const content = $(".mk-content"), status = $(".mk-status");
+    const setStatus = (msg = "", error = false) => {
+      if (dead) return;
+      status.textContent = msg;
+      status.hidden = !msg;
+      status.classList.toggle("mk-error", error);
+    };
+    function fail(err) {
+      setStatus(err?.message || "未连接插件市场，请稍后重试", true);
+    }
+    function chrome(subpage) {
+      $(".mk-nav").hidden = subpage;
+      $(".mk-filters").hidden = subpage || tab === "builtin";
+      $(".mk-filter").hidden = tab !== "installed";
+      $('[data-mk="back"]').hidden = !subpage;
+      $('[data-mk="refresh"]').hidden = subpage || tab === "builtin";
+      $('[data-mk="import"]').hidden = subpage || tab === "builtin";
+      $("h3").textContent = subpage ? (preview ? "确认离线包" : "插件详情") : "插件市场";
+      root.querySelectorAll("[data-tab]").forEach(el => el.setAttribute("aria-pressed", el.dataset.tab === tab));
+    }
+    function showBuiltin() {
+      const html = builtin();
+      if (content.firstElementChild?.classList.contains("mk-native") && html === nativeKey) return;
+      nativeKey = html;
+      content.innerHTML = `<p class="mk-meta mk-native">随播放器提供，沿用本机设置。</p>${html}`;
+    }
+    function renderList(keepPosition) {
+      const top = content.scrollTop;
+      const rows = page.items.map((row, i) => {
+        const needsDanmaku = row.enabled && row.kind === "danmaku" && !enabled("danmaku");
+        const action = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" : row.update ? "有更新" :
+          row.installed ? row.enabled ? "已启用" : "已停用" : "安装";
+        const install = !row.installed && row.compatible && !page.damaged && !page.active[row.kind];
+        const info = row.installed ? `${esc(row.author)} · v${row.version}` : describe(row);
+        return `<article class="mk-row" data-market-id="${esc(row.id)}">
+          <button type="button" data-mk="detail" data-i="${i}" class="mk-view" title="查看详情">
+            ${symbol(row.kind)}
+            <span><strong>${esc(row.name)}</strong><small>${info}</small></span>
+          </button>
+          ${btn(install ? "quick" : "detail", action, install ? "mk-install" : (row.update || needsDanmaku) ? "mk-update" : "quiet",
+            `data-i="${i}" aria-label="${action} ${esc(row.name)}"`)}
+          <p>${esc(row.description)}</p></article>`;
+      }).join("");
+      const footer = `<p class="mk-note">${glyph("shield", 14)}<span>插件只使用列出的权限。仅手动刷新时连接 GitHub。</span></p>`;
+      content.innerHTML = (page.damaged ? `<div class="mk-warning">插件存档损坏，已隔离异常记录。${btn("repair", "备份并修复")}</div>` : "") +
+        page.warnings.map(w => `<p class="mk-warning">${esc(w)}</p>`).join("") +
+        (rows || `<div class="mk-empty">${query || category !== "all" ? "没有符合条件的插件" :
+          tab === "installed" ? (filter === "updates" ? "已安装的插件均为最新兼容版本" : "没有符合条件的已安装插件") : "暂无可用插件"}
+          ${btn("reset", "浏览全部", "quiet")}</div>`) +
+        (offset || page.total > page.items.length ? `<div class="mk-pages">
+          ${btn("prev", "上一页", "quiet", offset ? "" : "disabled")}<span>${offset + 1}–${offset + page.items.length} / ${page.total}</span>
+          ${btn("next", "下一页", "quiet", offset + page.items.length < page.total ? "" : "disabled")}</div>` : "") + footer;
+      content.scrollTop = keepPosition ? top : 0;
+    }
+    async function list(keepPosition = false) {
+      clearTimeout(queryTimer);
+      const seq = ++serial;
+      detail = preview = null;
+      dirty = false;
+      chrome(false);
+      if (tab === "builtin") return showBuiltin();
+      if (!keepPosition) content.innerHTML = '<p class="mk-meta">正在读取本机索引…</p>';
+      try {
+        const data = await request("list", { query, category, offset, filter: tab === "all" ? "all" : filter });
+        if (dead || seq !== serial) return;
+        if (!Array.isArray(data?.items)) throw new Error("请在桌面版中使用插件市场");
+        if (!data.items.length && offset) { offset = 0; return list(); }
+        page = data;
+        revision = page.revision;
+        renderList(keepPosition);
+      } catch (err) {
+        if (seq !== serial || dead) return;
+        content.innerHTML = btn("retry", "重试");
+        fail(err);
+      }
+    }
+    function slider(key, settings) {
+      const [name, min, max, step, unit] = fields[key];
+      const val = Math.round(settings[key] * scale(key) * 100) / 100;
+      return `<label class="mk-slider"><span>${name}</span>
+        <input type="range" name="${key}" min="${min}" max="${max}" step="${step}" value="${val}">
+        <output>${val}${unit}</output></label>`;
+    }
+    function editForm(d) {
+      const m = d.manifest;
+      const perms = m.permissions.map(key => `<label><input type="checkbox" value="${key}" ${d.grants.includes(key) ? "checked" : ""}>${permissions[key]}</label>`);
+      return `<div class="mk-section"><div class="mk-section-head"><h4>插件设置</h4>${btn("defaults", "恢复默认", "quiet")}</div>
+        <div class="mk-values">${Object.keys(fields).filter(key => Object.hasOwn(d.settings, key)).map(key => slider(key, d.settings)).join("")}</div>
+        <div class="mk-buttons">${btn("save", "保存设置", "plain", "disabled")}</div>
+      </div>
+      <div class="mk-section"><h4>本机权限</h4><div class="mk-grants">${perms.join("")}</div>
+        <div class="mk-buttons">${btn("grants", "保存权限", "plain", "disabled")}<small>撤销权限会停用插件</small></div>
+      </div>`;
+    }
+    function renderDetail() {
+      const d = detail, obj = d.manifest;
+      const current = obj.version === d.installed, update = newer(obj.version, d.installed);
+      const versions = [...d.releases];
+      if (!versions.some(r => r.version === obj.version)) versions.unshift({ version: obj.version, compatible: d.compatible });
+      let action = "";
+      if (!d.compatible) {
+        action = `<span class="mk-warning">不兼容 · 需要 API ${obj.api.min}–${obj.api.max}，当前 ${d.api}</span>`;
+      } else if (d.damaged) {
+        action = '<span class="mk-warning">请先返回列表修复插件存档</span>';
+      } else if (!d.installed) {
+        action = btn("install", "允许并安装", "mk-install");
+      } else if (current) {
+        if (d.update && !preview) action += btn("latest", "查看更新 " + d.update, "mk-install");
+        if (!d.needs_grant || d.enabled) action += btn("toggle", d.enabled ? "停用" : "启用", "plain");
+        else action += '<small>允许下方权限后可启用</small>';
+      } else if (update) {
+        action = btn("update", "更新到 " + obj.version, "mk-install");
+      } else if (d.previous !== obj.version) {
+        action = "<small>仅供查阅</small>";
+      }
+      const versionList = versions.map(r => choice(r.version, "v" + r.version + (r.compatible ? "" : " · 不兼容"), obj.version)).join("");
+      const label = d.installed ? `已装 v${d.installed} · ${d.enabled ? "已启用" : "已停用"}` : "尚未安装";
+      content.innerHTML = `<div class="mk-detail">
+        <div class="mk-intro">${symbol(obj.kind)}<div><strong>${esc(obj.name)}</strong>
+          <small>${esc(obj.author)} · ${titles[obj.kind]} · ${d.source === "local" || preview ? "离线包" : "市场"}</small></div></div>
+        <p>${esc(obj.description)}</p>
+        <div class="mk-version">${!preview && versions.length > 1 ?
+          `<select class="mk-release" aria-label="查看版本">${versionList}</select>` : `<span>v${obj.version}</span>`}
+          <small>${label}</small></div>
+        <p class="mk-changes">${esc(obj.changes)}</p>
+        ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
+        ${d.active_other && !d.enabled ? `<p class="mk-warning">启用后会停用「${esc(d.active_other)}」</p>` : ""}
+        ${obj.kind === "danmaku" && !enabled("danmaku") ?
+          `<div class="mk-warning mk-dependency">开启后，播放 B 站视频时会向该站请求弹幕。${btn("enable-danmaku", "开启内置弹幕", "plain")}</div>` : ""}
+        <div class="mk-buttons">${action}${d.installed && !current && !preview ? btn("current", "已装版本", "quiet") : ""}</div>
+        ${current && d.compatible && !d.damaged && !preview ? editForm(d) : ""}
+        ${d.installed && !d.damaged && !preview ? `<div class="mk-section mk-buttons">
+          ${d.previous ? btn("rollback", "回退到 " + d.previous) : ""}
+          ${btn("uninstall", "卸载", "quiet mk-remove")}</div>` : ""}
+        <details class="mk-more"><summary>包信息</summary><p>${esc(obj.id)} · API ${obj.api.min}–${obj.api.max}</p><small>SHA-256<br>${esc(d.sha256)}</small></details>
+      </div>`;
+    }
+    async function show(id, version, keepPosition = false, raw = null) {
+      clearTimeout(queryTimer);
+      const seq = ++serial, top = content.scrollTop;
+      const d = raw == null ? await request("detail", { id, version }) : await request("inspect", { package: raw });
+      if (dead || seq !== serial) return;
+      if (!d?.manifest) throw new Error("请在桌面版中查看插件");
+      revision = d.revision;
+      preview = raw;
+      detail = d;
+      dirty = false;
+      chrome(true);
+      renderDetail();
+      content.scrollTop = keepPosition ? top : 0;
+      if (!keepPosition) $('[data-mk="back"]').focus({ preventScroll: true });
+    }
+    async function modify(action, args, message, leave = false) {
+      const id = args.id || detail?.manifest.id;
+      await request(action, { id, revision, ...args });
+      if (dead) return;
+      if (leave || !detail) await list(true);
+      else await show(id, undefined, !preview && !["install", "update", "rollback"].includes(action));
+      if (!status.classList.contains("mk-error")) setStatus(message);
+    }
+    async function change(fn) {
+      if (busy || dead) return;
+      busy = true;
+      clearTimeout(queryTimer);
+      root.setAttribute("aria-busy", "true");
+      setStatus();
+      try { await fn(); } catch (err) {
+        fail(err);
+        if (["STALE", "DAMAGED"].includes(err?.code)) await list();
+      } finally {
+        root.removeAttribute("aria-busy");
+        busy = false;
+      }
+    }
+    async function importFile(file) {
+      if (!(file.size > 0 && file.size <= 8192)) throw new Error("请选取小于等于 8 KB 的插件 JSON 文件");
+      let data;
+      try { data = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); }
+      catch (_) { throw new Error("请选取 UTF-8 编码的 JSON 文件"); }
+      if (!dead) await show(null, null, false, data);
+    }
+    function selectTab(next) {
+      tab = next;
+      query = $('input[type="search"]').value = "";
+      category = $(".mk-category").value = "all";
+      filter = $(".mk-filter").value = "installed";
+      offset = 0;
+      return list();
+    }
+    async function click(target) {
+      const action = target.dataset.mk, obj = detail?.manifest;
+      const row = page?.items[target.dataset.i];
+      switch (action) {
+        case "tab": return selectTab(target.dataset.tab);
+        case "reset": return selectTab("all");
+        case "enable-danmaku":
+          await togglePlugin("danmaku", true);
+          if (enabled("danmaku")) {
+            $(".mk-dependency")?.remove();
+            setStatus("已开启内置弹幕");
+          }
+          return;
+        case "back":
+          await list();
+          if (lastFocus) $(`[data-market-id="${lastFocus}"] .mk-view`)?.focus();
+          return;
+        case "prev": offset = Math.max(0, offset - page.page_size); return list();
+        case "next": offset += page.items.length; return list();
+        case "retry": return list();
+        case "refresh": {
+          setStatus("正在从 GitHub 刷新…");
+          const res = await request("refresh");
+          await list();
+          return setStatus(`索引已刷新，共 ${res.count} 个插件`);
+        }
+        case "import": return $('input[type="file"]').click();
+        case "detail":
+          lastFocus = row.id;
+          return show(row.id);
+        case "latest": return show(obj.id, detail.update);
+        case "current": return show(obj.id);
+        case "quick": return modify("install", { id: row.id, version: row.version,
+          grants: row.permissions, sha256: row.sha256 }, "已安装并启用");
+        case "install":
+        case "update": {
+          const args = { version: obj.version, sha256: detail.sha256 };
+          if (action === "install") args.grants = obj.permissions;
+          if (preview) args.package = preview;
+          return modify(action, args, action === "install" ? "已安装并启用" : "版本已更新");
+        }
+        case "toggle": return modify("toggle", { enabled: !detail.enabled }, detail.enabled ? "已停用" : "已启用");
+        case "defaults":
+          for (const el of root.querySelectorAll(".mk-values input")) {
+            el.value = obj.defaults[el.name] * scale(el.name);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          return;
+        case "save": {
+          const settings = {};
+          for (const el of root.querySelectorAll(".mk-values input")) settings[el.name] = Number(el.value) / scale(el.name);
+          return modify("settings", { settings }, "设置已保存在本机");
+        }
+        case "grants": {
+          const grants = Array.from(root.querySelectorAll(".mk-grants input:checked"), el => el.value);
+          return modify("permissions", { grants }, grants.length < obj.permissions.length ? "权限已撤销，插件已停用" : "已保存权限");
+        }
+        case "repair":
+        case "uninstall":
+        case "rollback": {
+          const label = { repair: "保留原始备份，跳过不可读的插件记录", uninstall: "卸载会移除本插件的设置和回退版本",
+                          rollback: "回退将恢复上一版本和当时的设置" }[action];
+          target.parentElement.querySelector(".mk-confirm")?.remove();
+          const box = document.createElement("div");
+          box.className = "mk-confirm";
+          box.innerHTML = `<span>${label}</span>${btn("cancel", "取消", "quiet")}${btn("confirm-" + action, "确认", "plain")}`;
+          target.parentElement.append(box);
+          box.querySelector("button").focus();
+          return;
+        }
+        case "cancel": return target.closest(".mk-confirm").remove();
+        case "confirm-uninstall": return modify("uninstall", {}, "已卸载", true);
+        case "confirm-repair": return modify("repair", { confirm: true }, "已备份并修复", true);
+        case "confirm-rollback": return modify("rollback", {}, "已回退到上一版本");
+      }
+    }
+    root.addEventListener("click", e => {
+      const target = e.target.closest("[data-mk]");
+      if (target && !target.disabled) change(() => click(target));
+    });
+    root.addEventListener("change", e => {
+      const el = e.target;
+      if (el.type === "file") {
+        const file = el.files[0];
+        el.value = "";
+        if (file) change(() => importFile(file));
+      } else if (el.matches(".mk-release")) change(() => show(detail.manifest.id, el.value));
+      else if (el.matches(".mk-category, .mk-filter")) {
+        category = $(".mk-category").value;
+        filter = $(".mk-filter").value;
+        offset = 0;
+        list();
+      }
+    });
+    root.addEventListener("input", e => {
+      const el = e.target;
+      if (el.type === "search") {
+        query = el.value;
+        offset = 0;
+        ++serial;
+        clearTimeout(queryTimer);
+        queryTimer = setTimeout(list, 120);
+      } else if (el.type === "range") {
+        dirty = true;
+        el.nextElementSibling.value = el.value + fields[el.name][4];
+        $('[data-mk="save"]').disabled = false;
+      } else if (el.type === "checkbox" && el.closest(".mk-grants")) {
+        dirty = true;
+        $('[data-mk="grants"]').disabled = false;
+      }
+    });
+    if (focusId) change(() => show(focusId));
+    else list();
+    return {
+      changed() {
+        if (dead || busy || tab === "builtin") return;
+        if (dirty || preview) return setStatus("其他窗口已更新插件，保存前请重新打开详情", true);
+        if (detail) change(() => show(detail.manifest.id, undefined, true));
+        else list(true);
+      },
+      builtinsChanged() {
+        if (tab === "builtin" && !detail) return showBuiltin();
+        if (hasDanmaku !== enabled("danmaku")) {
+          hasDanmaku = enabled("danmaku");
+          if (!detail && page) renderList(true);
+          else if (detail?.manifest.kind === "danmaku" && !dirty) {
+            const top = content.scrollTop;
+            renderDetail();
+            content.scrollTop = top;
+          }
+        }
+      },
+      destroy() { dead = true; ++serial; clearTimeout(queryTimer); }
+    };
+  }
+  global.YqkMarket = { mount };
+})(window);

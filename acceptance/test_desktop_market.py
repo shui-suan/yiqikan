@@ -1,0 +1,185 @@
+"""Smoke-test the packaged marketplace with real mpv, Python and both WebViews.
+No network, desktop input injection, clipboard, personal profile or mutable source directory.
+"""
+import asyncio
+import base64
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from test_desktop_dual import pages
+from test_desktop_room import released, action, click, rig
+from test_desktop_browse import drag
+
+ROOT = Path(__file__).resolve().parents[1]
+BREAK = '[data-market-id="yiqikan.break"]'
+STYLE = '[data-market-id="yiqikan.danmaku"]'
+
+
+async def snap(page, name):
+    dest = os.environ.get("YQK_SHOTS")
+    if dest:
+        await asyncio.sleep(.3)
+        image = await page.cdp.send("Page.captureScreenshot", {"format": "png"}, session=page.session)
+        (Path(dest) / ("market-" + name + ".png")).write_bytes(base64.b64decode(image["data"]))
+
+
+async def ready(page, selector):
+    await page.until("!!q(%s)?.offsetWidth && !q('.yqk-market[aria-busy]')" % json.dumps(selector), 6)
+
+
+async def tap(page, selector):
+    await ready(page, selector)
+    await click(page, selector)
+    await page.until("!q('.yqk-market[aria-busy]')", 8)
+
+
+async def button(page, name):
+    await tap(page, "[data-mk=" + name + "]")
+
+
+async def change(page, selector, value, event="change"):
+    await page.js("""(()=>{const el=q(%s);el.value=%s;el.dispatchEvent(new Event('%s',{bubbles:true}))})()"""
+                  % (json.dumps(selector), json.dumps(value), event))
+    await page.until("!q('.yqk-market[aria-busy]')", 6)
+
+
+async def file_input(page, path):
+    dom = await page.cdp.send("DOM.getDocument", {}, session=page.session)
+    item = await page.cdp.send("DOM.querySelector",
+                               {"nodeId": dom["root"]["nodeId"], "selector": ".yqk-market input[type=file]"},
+                               session=page.session)
+    await page.cdp.send("DOM.setFileInputFiles", {"nodeId": item["nodeId"], "files": [str(path)]},
+                        session=page.session)
+
+
+async def open_market(page):
+    await page.until("Array.from(document.querySelectorAll('[data-act=drawer-plugins]')).some(e=>e.offsetWidth)", 6)
+    await action(page, "drawer-plugins")
+    await ready(page, ".mk-row")
+    assert await page.js("!q('.mk-error') && q('.mk-content').clientWidth >= q('.mk-content').scrollWidth")
+    assert await page.js("q('.mk-filters').scrollWidth <= q('.mk-filters').clientWidth")
+
+
+async def first(panel):
+    player = await pages(panel)
+    await open_market(panel)
+    await snap(panel, "home")
+    await change(panel, ".mk-search input", "弹幕", "input")
+    await panel.until("document.querySelectorAll('.mk-row').length===1")
+    await ready(panel, STYLE)
+    await change(panel, ".mk-search input", "", "input")
+    await change(panel, ".mk-category", "break")
+    await ready(panel, BREAK)
+    assert not await panel.js("!!q('"+STYLE+"')")
+    await change(panel, ".mk-category", "all")
+    await ready(panel, STYLE)
+    print("通过  本机发现页、搜索、分类")
+    await tap(panel, BREAK + " .mk-view")
+    await change(panel, ".mk-release", "1.0.0")
+    await button(panel, "install")
+    await ready(panel, '[name="minutes"]')
+    assert await panel.js("q('[name=minutes]').value==='30'")
+    await change(panel, "[name=minutes]", 53, "input")
+    await button(panel, "save")
+    await button(panel, "latest")
+    await button(panel, "update")
+    await ready(panel, "[data-mk=rollback]")
+    assert await panel.js("q('[name=minutes]').value==='53'")
+    await button(panel, "rollback")
+    await button(panel, "confirm-rollback")
+    assert await panel.js("q('.mk-release').value==='1.0.0' && q('[name=minutes]').value==='53'")
+    await button(panel, "back")
+    await tap(panel, '[data-tab="installed"]')
+    await change(panel, ".mk-filter", "updates")
+    await ready(panel, BREAK)
+    await tap(panel, '[data-tab="all"]')
+    await tap(panel, STYLE + " [data-mk=quick]")
+    await tap(panel, STYLE + " .mk-view")
+    await ready(panel, "[name=area]")
+    await button(panel, "enable-danmaku")
+    assert await panel.js("!q('.mk-dependency')")
+    await snap(panel, "settings")
+    await change(panel, "[name=area]", 33, "input")
+    await button(panel, "save")
+    await tap(panel, ".mk-grants input")
+    await button(panel, "grants")
+    assert await panel.js("!q('[data-mk=toggle]') && !q('.mk-grants input').checked")
+    await tap(panel, ".mk-grants input")
+    await button(panel, "grants")
+    await button(panel, "toggle")
+    assert await panel.js("q('[data-mk=toggle]').textContent==='停用'")
+    print("通过  旧版安装、更新、回滚、保存设置、一键安装、撤权即停用、再授权和启用")
+    await button(panel, "back")
+    await tap(panel, '[data-tab="builtin"]')
+    await ready(panel, "[data-act=toggle-plugin][data-id=sync]")
+    await action(panel, "drawer-close")
+    await action(panel, "cycle-theme")
+    await action(panel, "cycle-theme")
+    await panel.until("document.documentElement.dataset.theme==='dark'")
+    await open_market(panel)
+    await snap(panel, "theme")
+    broken = Path(panel.config).parent / "broken.yqk.json"
+    broken.write_text('{"schema":1,"script":"unsupported.js"}', encoding="utf-8")
+    await file_input(panel, broken)
+    await ready(panel, ".mk-error")
+    await file_input(panel, ROOT / "market/templates/break.yqk.json")
+    await ready(panel, "[data-mk=install]")
+    assert await panel.js("q('.mk-detail').innerText.includes('每小时休息')")
+    await button(panel, "install")
+    await button(panel, "uninstall")
+    await button(panel, "confirm-uninstall")
+    await ready(panel, BREAK)
+    assert not await panel.js("!!q('[data-market-id=\"example.break\"]')")
+    print("通过  内置插件仍在，非法离线包拒绝，合法离线包可装卸")
+    await action(panel, "drawer-close")
+    await drag(panel, {"items": [], "files": [str(Path(panel.config).parent / "media/SyncCheck.mkv")]}, "play")
+    await player.until("last.ready && last.pos>0 && !last.paused", 12)
+    await click(player, "#yqk-btn-sub")
+    await ready(player, "#yqk-tools [data-action=market]")
+    await click(player, "#yqk-tools [data-action=market]")
+    await ready(player, ".mk-row")
+    await open_market(panel)
+    await tap(panel, STYLE + " .mk-view")
+    await button(panel, "toggle")
+    await player.until("q('"+STYLE+"').innerText.includes('已停用')")
+    await button(panel, "toggle")
+    await player.until("q('"+STYLE+"').innerText.includes('已启用')")
+    await action(player, "drawer-close")
+    start = await player.js("last.pos")
+    await player.until("last.pos>%s" % (start + .4))
+    print("通过  双窗插件状态一致，启停时视频继续播放")
+
+
+async def second(panel):
+    await pages(panel)
+    await open_market(panel)
+    await tap(panel, STYLE + " .mk-view")
+    await ready(panel, "[name=area]")
+    assert await panel.js("q('[name=area]').value==='33' && q('[data-mk=toggle]').textContent==='停用'")
+    await button(panel, "back")
+    await tap(panel, BREAK + " .mk-view")
+    assert await panel.js("q('[name=minutes]').value==='53' && q('[data-mk=toggle]').textContent==='启用'")
+    print("通过  重启后恢复两个插件的版本、设置和互斥状态")
+
+
+async def run(panel):
+    rig.HOST = panel.host_dir
+    panel.settings["windows"] = "dual"
+    panel.args = []
+    for phase in (first, second):
+        await panel.start()
+        try:
+            await phase(panel)
+        except Exception:
+            await snap(panel, "failure")
+            print(await panel.js("document.querySelector('#yqk-drawer')?.innerText.slice(0,500)"))
+            raise
+        finally:
+            await panel.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="yqk-market-", ignore_cleanup_errors=True) as tmp:
+        asyncio.run(run(released(tmp)[1]))

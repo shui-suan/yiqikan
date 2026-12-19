@@ -62,6 +62,7 @@ def _summary(pid, catalog, row):
     update = (installed and latest and s.compatible(latest)
               and s.version(latest["version"]) > s.version(installed["version"]))
     return dict(id=pid, kind=item["kind"], name=item["name"], author=item["author"],
+                sha256=s.digest(item), permissions=item["permissions"],
                 description=item["description"], version=item["version"],
                 compatible=s.compatible(item), installed=bool(row),
                 enabled=bool(row and row["enabled"] and s.compatible(item)),
@@ -93,7 +94,8 @@ def _list(payload, state, catalog):
             continue
         items.append(info)
     items.sort(key=lambda row: (not row["update"], not row["compatible"], row["id"]))
-    return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset,
+    active = {metadata(r)["kind"]: metadata(r)["name"] for r in installed.values() if r["enabled"]}
+    return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
                 installed=len(installed), updates=updates)
 
 
@@ -123,6 +125,7 @@ def _detail(pid, state, catalog, payload, local=None):
         manifest=target, sha256=s.digest(target), compatible=s.compatible(target),
         installed=current["version"] if current else None,
         enabled=bool(info and info["enabled"]), update=info["update"] if info else None,
+        needs_grant=bool(row and set(row["grants"]) != set(target["permissions"])),
         source="local" if local else (row["source"] if row and current == target else "catalog"),
         grants=row["grants"] if row else [], settings=options(row) if row else target["defaults"],
         active_other=active,

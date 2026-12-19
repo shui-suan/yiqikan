@@ -273,6 +273,7 @@
     let destroyed = false;
     let toastTimer = null;
     let drawerKey = "";
+    let marketView = null;
     let headerContent = "";
     let landingHtml = "";
     let chatMounted = false;
@@ -1338,6 +1339,8 @@
           changed = true;
         }
         if (changed) renderAll();
+      } else if (type === "plugin.event" && payload.plugin_id === "market") {
+        if (marketView) marketView.changed();
       } else if (type === "ui.toast") {
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {
@@ -2572,7 +2575,8 @@
       }
 
       if (d.type === "plugins") {
-        return head("插件") + buildPluginsListHtml();
+        return global.YqkMarket ? '<section class="yqk-market" aria-label="插件市场"></section>'
+          : head("内置插件") + buildPluginsListHtml();
       }
 
       if (d.type === "settings") {
@@ -2704,6 +2708,15 @@
     }
 
     function renderDrawer(force) {
+      if (marketView) {
+        if (st.drawer?.type === "plugins") {
+          marketView.builtinsChanged();
+          return;
+        }
+        marketView.destroy();
+        marketView = null;
+        elDrawer.classList.remove("market-drawer");
+      }
       if (!st.drawer) {
         elDrawer.hidden = true;
         elDrawer.innerHTML = "";
@@ -2722,6 +2735,14 @@
       elDrawer.hidden = false;
       elDrawer.className = "yqk-drawer" + (st.drawer.type === "trust" ? " warn" : "");
       elDrawer.innerHTML = buildDrawerHtml(st.drawer);
+      if (st.drawer.type === "plugins" && global.YqkMarket) {
+        elDrawer.classList.add("market-drawer");
+        marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
+          client, esc, builtin: buildPluginsListHtml, enabled: isPluginEnabled, togglePlugin,
+          closeIcon: icon("close", 15), focusId: st.drawer.focusId
+        });
+        return;
+      }
       bindDrawerForms(elDrawer);
     }
 
@@ -2966,10 +2987,8 @@
     }
 
     function buildPluginsListHtml() {
-      const list = st.plugins.length ? st.plugins : [
-        { plugin_id: "sync", name: "同步观影", enabled: true },
-        { plugin_id: "danmaku", name: "B 站弹幕", enabled: true },
-      ];
+      const list = st.plugins;
+      if (!list.length) return '<p class="yqk-drawer-note">尚未收到本机插件状态</p>';
       const descMap = {
         sync: "与朋友同步播控、聊天与共享片单",
         danmaku: "自动加载 B 站视频弹幕",
@@ -2979,7 +2998,7 @@
         return (
           '<div class="yqk-plugin-row">' +
             '<div><strong>' + esc(p.name || p.plugin_id) + '</strong><small>' + esc(descMap[p.plugin_id] || "") + '</small></div>' +
-            '<button type="button" class="yqk-switch" data-act="toggle-plugin" data-id="' + esc(p.plugin_id) + '">' +
+            '<button type="button" class="yqk-switch" data-act="toggle-plugin" aria-label="' + esc(p.name || p.plugin_id) + '" aria-pressed="' + !!p.enabled + '" data-id="' + esc(p.plugin_id) + '">' +
               '<span class="yqk-toggle ' + (p.enabled ? "yes" : "") + '"><i></i></span>' +
             '</button>' +
           '</div>'
@@ -4095,6 +4114,7 @@
         cancelTransition();
         clearDragBackdrop();
         tools.destroy();
+        if (marketView) marketView.destroy();
         clearTimeout(endTimer);
         clearTimeout(toastTimer);
         clearTimeout(readyTimeout);

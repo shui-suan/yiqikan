@@ -1,0 +1,100 @@
+# 声明式插件开发指南 · API 1
+
+[使用说明](../market/README.md) · [示例和历史版本](../market/packages/) · [校验器](../scripts/yiqikan/yqk/market/schema.py) · [索引工具](../tools/build_market.py)
+
+## 做一个可安装的插件
+
+下面是一份完整的本地休息提醒。保存为 UTF-8 文件 `studio.hourly.yqk.json`，在插件市场选择「离线导入」。开发时可把 `minutes` 改为 1，在实际播放中验证。修改已安装的包时要同时提高版本号，也可先卸载测试版。
+
+```json
+{
+  "schema": 1,
+  "id": "studio.hourly",
+  "version": "1.0.0",
+  "name": "整点休息",
+  "author": "Studio",
+  "description": "每累计看一小时，提醒起身休息。",
+  "changes": "第一版",
+  "api": { "min": 1, "max": 1 },
+  "kind": "break",
+  "permissions": ["playback.clock", "ui.notice"],
+  "defaults": { "minutes": 60 }
+}
+```
+
+也可复制 [break.yqk.json](../market/templates/break.yqk.json) 或 [danmaku.yqk.json](../market/templates/danmaku.yqk.json)。作者只定义元数据、类型和数字参数。当前宿主仅提供两种行为，不支持 JavaScript、Python、Lua、表达式、外部资源、命令、回调或自定义 HTML。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
+
+### 字段
+
+| 字段 | 规则 |
+| --- | --- |
+| `schema` | 必须为整数 1。仅支持下列字段，全部必填。 |
+| `id` | `author.plugin`，两个片段都以小写字母开头，后续仅小写字母、数字或连字符，分别为 2–24、2–31 个字符。不要使用其他人的命名空间。 |
+| `version` | 3 段以点号分隔的 0–9999 整数，无多余前导零。按数字比较，如 1.10.0 高于 1.9.0。 |
+| `name`、`author` | 非空纯文本，分别最多 40、48 个字符。相同插件不同版本必须保持作者和类型一致。 |
+| `description`、`changes` | 分别最多 240 个字符的非空纯文本。禁止尖括号、换行、不可见控制字符等。 |
+| `api` | `min` 和 `max` 均为 1–9999 的整数，包含两端。客户端优先展示最新兼容版本，不兼容时禁用安装。 |
+| `kind`、`permissions`、`defaults` | 严格按下表成套填写。权限缺失、重复或额外申请都会被拒绝。 |
+
+| 类型 | 权限 | 可调参数（含范围两端） |
+| --- | --- | --- |
+| `break` | `playback.clock` 和 `ui.notice` | `minutes` 为 1–180 的整数 |
+| `danmaku` | `danmaku.style` | `size` 为 20–80 的整数，`duration` 为 4–20 秒，`area` 和 `opacity` 均为 0.1–1 的比例 |
+
+单包最大 8192 字节。只接受 UTF-8 JSON。重复字段、非有限浮点、超过 12 层嵌套、错误类型或未声明的字段均被拒绝。模板数据不包含 HTML 或 URL 入口，所有显示文字都按文本转义。包中的 `author` 是作者自述。哈希用于一致性检查，不能证明发布者身份。
+
+## 静态仓库工作流
+
+在仓库根目录执行。仅用 Python 标准库。单包校验不改写文件。
+
+```powershell
+python -B tools/build_market.py --validate market/templates/danmaku.yqk.json
+python -B tools/build_market.py --validate market/templates/break.yqk.json
+```
+
+1. 准备目录 `market/packages/<id>/<version>.yqk.json`，目录名和文件名要与清单相符。保留老版本便于检查改动，禁止原地改写已经发布的版本。不要在包目录放脚本、链接文件或说明文档。
+2. 运行下面的生成和测试命令。另建独立仓库时，可给生成命令加 `--root 路径`，其下也要有 `packages/`。只对受审源树运行工具。
+3. 审核生成差异，包括作者归属、所有版本、权限与更新说明。审核后才可按仓库权限流程发布。生成工具只在本机写入文件，不调用 Git，也不会上传。
+4. 桌面端固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.json`。只有含该文件的提交已由维护者发布到该仓库的 main，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
+
+```powershell
+python -B tools/build_market.py
+python -B tools/build_market.py --check
+python -B tests/test_market.py
+python -B tests/test_danmaku.py
+$env:YQK_WATCH_TEST = "1"
+python -B acceptance/test_player.py
+```
+
+构建桌面包会先执行 `--check`，再将索引复制到 `yqk/market/index.json`。索引内联清单而不分发可执行文件，最多 256 个版本和 512 KiB。按插件 ID 和数字版本升序排列。每项为 `{"manifest": {...}, "sha256": "..."}`，摘要针对 Python 中 `json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")`。请用生成器消除不同语言数值格式差异。
+
+## 运行时和权限
+
+- 本机桥的 `market.*` 操作只接受桌面入口。UI 不把导入文件的磁盘路径发给桥，只传校验过大小的文本。摘要和版本从详情页核对后再次在安装端检查。离线安装不会自动刷新 GitHub。
+- 只有受信任的宿主处理器能接触播放器。运行时只投影已校验的类型和参数。休息提醒由已有的一秒心跳驱动，按单调时钟采样。跳转、持续卡顿和长时间休眠不会被当作观看。提醒不会驱动播放控制或发送房间消息。
+- 弹幕预设覆盖内置弹幕生成 ASS 时的四个样式参数。内置插件停用时预设休眠，不代用户开启任何联网功能。启用预设时在预设中编辑，停用或卸载后恢复内置原值。预设不提供弹幕内容或解析器。
+- 同类仅启用一个实例，最多安装 32 个插件。更新保留自定义参数和授权，回退只保留一步。低版本只有在已有回退副本时可直接恢复。其他版本可以先记下设置再卸载，从版本列表选择或单独导入。卸载会删除该插件本机设置。
+- 缓存与安装状态独立。索引读取、刷新和写盘放在串行播放队列外处理。存档通过跨进程锁、修订号、临时文件与原子替换保护。损坏记录不激活，恢复原件保存在本机。刷新失败或摘要不匹配不会替换上次有效索引。
+- 新增能力需修改受信任的客户端及处理器，审查数据去向并补齐权限撤销、异常和兼容性测试。切勿把任意脚本入口加入清单。
+
+## 桥请求
+
+`revision` 由读取结果返回。界面写操作应携带该值，发生 `STALE` 时先重新读取，禁止自动重放。全部操作在本机完成。事件 `plugin.event` 的 `plugin_id` 为 `market`，`name` 为 `changed`，`data` 只含修订号。
+
+| 请求 | 载荷和效果 |
+| --- | --- |
+| `market.list` | 可选 `query`、`category`、`filter`、`offset`。分类为 all、break 或 danmaku，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、当前配置及上次版本号。 |
+| `market.inspect` | `package` 为离线 JSON 文本，返回预览，未确认不会安装。 |
+| `market.install` | `id`、`version`、`sha256`、`grants`，离线时另附 `package`。明确同意全部所需权限后生效。 |
+| `market.toggle` | `id` 与布尔值 `enabled`。 |
+| `market.settings` | `id` 和完整 `settings`。回到默认值时取消该字段的自定义覆盖。 |
+| `market.permissions` | `id` 与权限名数组 `grants`。撤权即停用。 |
+| `market.update` | `id`、`version`、`sha256`，更新离线包时附 `package`。不能借升级扩权。 |
+| `market.rollback`、`market.uninstall` | `id`。仅回退会保留当前权限和启用状态。 |
+| `market.refresh` | 无参数。只按用户操作发起请求。 |
+| `market.repair` | `confirm: true`。保留备份并尽可能恢复有效记录。 |
+
+## 桌面验收
+
+准备带双窗的便携包并将 `YQK_RELEASES` 指向 ZIP 所在目录，再运行 `python -B acceptance/test_desktop_market.py`。该脚本解压到临时目录，走真实 WebView2、桥、存档和 mpv。可设置 `YQK_SHOTS` 为已有目录保存验证截图。测试不会使用个人数据或操作桌面鼠标。

@@ -299,7 +299,9 @@
       const d = { ...defaults, ...plugin()?.ui?.settings };
       return '<div class="tool-row"><span>自动加载 B 站弹幕</span>' +
         option('data-action="plugin"', enabled ? "已开启" : "开启", !!enabled) + '</div>' +
-        (enabled ?
+        (enabled && plugin()?.ui?.preset ?
+          '<div class="tool-row"><span>弹幕预设已接管样式</span><button type="button" class="yqk-btn plain sm" data-action="market">管理预设</button></div>' :
+          enabled ?
           slider("size", "字号", 20, 80, d.size) +
           slider("opacity", "不透明度", 10, 100, Math.round(d.opacity * 100), "%") +
           slider("area", "显示区域", 10, 100, Math.round(d.area * 100), "%") +
@@ -613,6 +615,10 @@
           case "reset":
             if (menu === "volume") mute();
             else adjust("brightness", 0);
+            break;
+          case "market":
+            close();
+            await handleAction("drawer-plugins");
             break;
           case "plugin":
             target.disabled = true;

@@ -1,8 +1,9 @@
-# 一起看桌面 UI（`desktop/app/ui/` · Test14）
+# 一起看桌面 UI（`desktop/app/ui/` · Test15）
 
 本目录为桌面版前端正式页面模块，遵循 [BRIDGE_PROTOCOL.md](../../../docs/BRIDGE_PROTOCOL.md) 与 [TEST14_API.md](../../../docs/TEST14_API.md)。
 
 ## 文件清单
+- `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)，同时保留内置插件的独立开关。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
 - `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观及细滚动条变量，兼容 `controls.css` 与 `network.css`。
 - `ui.css`：单一空间骨架样式，同时支持一体化窗口（`role="combined"`）与独立播放器/控制面板双窗口（`role="player"` / `role="panel"`），包含精准插入线、底部隐身回收站投放条、偏好设置与独立回收站抽屉。
 - `controls.js` & `controls.css`：播控栏浮动工具（一级点击静音 + 悬停音量滑条、个人/房间双倍速分段切换、双向追赶/领先等待、按需双进度条与冷蓝个人态、画质/亮度/弹幕、`Shift+←/→` 个人微调）。

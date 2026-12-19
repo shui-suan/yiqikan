@@ -98,6 +98,8 @@ Test10 的续播和拖放功能随 v0.5.0 发布，Test12 的网页封面拖放�
 
 ## 仓库结构
 
+开发版 Test15 可以从桌面的拼图按钮进入[插件市场](market/README.md)。随包提供观影休息提醒和弹幕舒适预设，支持离线安装、设置、撤权和版本回退。开发自定义提醒或弹幕样式请看[声明式插件指南](docs/MARKET.md)。
+
 | 目录 / 文件 | 说明 |
 | --- | --- |
 | `scripts/yiqikan/` | 后端核心：mpv 入口脚本、本机桥、个人待播队列、同步房间/弹幕插件、独立服务端（纯 Python 标准库） |
@@ -105,6 +107,7 @@ Test10 的续播和拖放功能随 v0.5.0 发布，Test12 的网页封面拖放�
 | [desktop/host/](desktop/host/README.md) | Windows 桌面窗口宿主（C# WinForms + WebView2 + 内嵌 `mpv`） |
 | [desktop/app/](desktop/app/ui/README.md) | 桌面前端正式界面（含主题变量 `theme.css` 与本地离线预览入口 [preview.html](desktop/app/ui/preview.html)） |
 | [extension/](extension/README.md) | Chrome / Edge 浏览器扩展（Manifest V3） |
+| [market/](market/) | 插件清单、离线模板、[静态索引生成工具](tools/build_market.py) |
 | [packaging/](packaging/BUILD.md) | Windows 便携包与独立服务端构建脚本、依赖哈希与[第三方组件清单](packaging/THIRD_PARTY.md) |
 | `docs/` | [本机桥协议 v1.4](docs/BRIDGE_PROTOCOL.md)、[房间同步协议](docs/PROTOCOL.md)、[mpv 插件使用指南](docs/mpv-plugin.md) |
 | `tests/`、`acceptance/` | 单元/集成测试（[tests/README.md](tests/README.md)）与独立验收套件（[acceptance/README.md](acceptance/README.md)） |

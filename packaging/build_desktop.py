@@ -19,6 +19,7 @@ DESKTOP = ROOT / "desktop"
 APP = "Yiqikan-Win64-UI-Test14"
 SERVER = "Yiqikan-Server-Test14"
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
+         "ui/market.js", "ui/market.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/controls.js", "ui/controls.css", "ui/ui.js")
 NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",
            "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
