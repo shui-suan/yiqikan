@@ -950,3 +950,60 @@ check("评论重开合并请求、回复按原文显示、刷新失败保留、�
   assert.equal(await rows.count(), 1);
   assert.equal(await rows.locator("p").innerText(), "这部");
 });
+
+check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {
+  await choose("solo");
+  const result = await p.evaluate(() => {
+    const {mock,app} = YqkPreview;
+    const q = sel => document.querySelector(sel);
+    const send = patch => mock.hostEvent("playback.updated", {
+      ...app.getState().playback, loaded:true, ready:true, paused:true, pos:60, dur:120, ...patch
+    });
+    return ["player", "panel"].map(role => {
+      mock.hostEvent("window.presentation",{role, docked:"right", player_visible:true, panel_visible:true});
+      send({title:"片段甲",muted:false});
+      const observer = new MutationObserver(() => {});
+      observer.observe(document.body, {subtree:true, attributes:true, characterData:true, childList:true});
+      for (let i=0;i<5;i++) send({});
+      const same = observer.takeRecords().length;
+      send({pos:62});
+      const advancing = observer.takeRecords().length;
+      observer.disconnect();
+      const time = q(role === "player" ? "#yqk-time-cur" : ".yqk-mini-bar .yqk-hero-sub").textContent;
+      send({pos:62, muted:true, title:"片段乙", item_id:"new"});
+      return {same, advancing, time,
+        muted:q("#yqk-btn-volume").getAttribute("aria-pressed"),
+        title:q(role === "player" ? "#yqk-deck-title" : ".yqk-mini-bar .yqk-hero-title").textContent};
+    });
+  });
+  for (const row of result) {
+    assert.equal(row.same,0,JSON.stringify(row));
+    assert.ok(row.advancing > 0 && row.advancing <= 3, JSON.stringify(row));
+    assert.match(row.time,/01:02/);
+    assert.equal(row.muted,"true");
+    assert.equal(row.title,"片段乙");
+  }
+});
+
+check("个人暂停时房间轨继续走，拖动时保留预览进度", async (p, act, choose) => {
+  await choose("private");
+  const marks = await p.evaluate(() => {
+    const {mock,app} = YqkPreview;
+    const state = app.getState(), pb = {...state.playback, loaded:true, paused:true, pos:62, dur:300};
+    const update = () => mock.hostEvent("playback.updated",pb);
+    const room = document.querySelector("#yqk-seek-public"), mine = document.querySelector("#yqk-seek");
+    state.room.clock = {pos:120, rate:1, paused:false, ts:Date.now()/1000};
+    state.room.replay = true;
+    update();
+    const initial = Number(room.value);
+    state.room.clock.ts -= 8;
+    update();
+    const elapsed = Number(room.value) - initial;
+    mine.value = "95";
+    mine.dispatchEvent(new Event("input"));
+    state.room.clock.ts -= 8;
+    update();
+    return [initial,elapsed,Number(mine.value),Number(room.value)];
+  });
+  assert.deepEqual(marks,[120,8,95,136]);
+});

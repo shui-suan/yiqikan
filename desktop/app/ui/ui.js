@@ -1306,7 +1306,8 @@
       } else if (type === "playback.updated") {
         const wasLoaded = st.playback.loaded;
         const wasLoading = st.playback.loading;
-        const previousItem = st.playback.item_id;
+        const previous = st.playback;
+        const previousItem = previous.item_id;
         applyPlayback(payload);
         if (st.playback.loading || (!wasLoaded && st.playback.loaded) ||
             (st.playback.item_id && previousItem !== st.playback.item_id)) discardRetry();
@@ -1327,6 +1328,15 @@
         // 收起时仍接收完整心跳并处理换片、片尾、错误。再次显示会由 window.state
         // 用最新进度重绘，后台不必反复改写不可见的播控和标题。
         if (st.role === "player" && st.playerVisible === false && previousItem === st.playback.item_id) return;
+        // 一秒一次的心跳通常只改进度。两页都保留完整状态，只有可见的轨道或
+        // 播报时间需要刷新。个人暂停时公共时钟仍在走，不能只比较个人位置。
+        const next = st.playback;
+        if (next.loaded && !st.loadingLabel &&
+            Object.keys(next).every(k => k === "pos" || Object.is(next[k], previous[k]))) {
+          if (showPlayerStage()) renderTimes();
+          else if (next.pos !== previous.pos) updateLandingTime();
+          return;
+        }
         renderDeck();
         renderVideoSlot();
         renderHeader();
@@ -1955,13 +1965,24 @@
       );
     }
 
-    function updateLandingPlaybackText() {
+    function miniLabel() {
+      return st.playback.ended ? "已播完" : st.room.active && st.room.following ? "房间正在放映" : "正在播放";
+    }
+
+    function updateLandingTime() {
       const sub = elLanding.querySelector(".yqk-hero-sub");
       if (sub && st.playback.loaded) {
-        sub.textContent = st.playback.dur
+        const time = st.playback.dur
           ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur)
           : "正在播放";
+        if (sub.textContent !== time) sub.textContent = time;
       }
+    }
+
+    function updateLandingPlaybackText() {
+      updateLandingTime();
+      const label = elLanding.querySelector(".yqk-mini-bar .yqk-kicker");
+      if (label) label.textContent = miniLabel();
       const titleEl = elLanding.querySelector(".yqk-hero-title");
       if (titleEl && st.playback.loaded && st.playback.title) {
         titleEl.textContent = st.playback.title;
@@ -2000,7 +2021,7 @@
         blocks.push(
           '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
             '<div class="yqk-mini-meta">' +
-              '<span class="yqk-kicker">' + (st.playback.ended ? "已播完" : inRoom && st.room.following ? "房间正在放映" : "正在播放") + '</span>' +
+              '<span class="yqk-kicker">' + miniLabel() + '</span>' +
               '<div class="yqk-hero-title">' + esc(st.playback.title || "当前影片") + '</div>' +
               '<div class="yqk-hero-sub yqk-num">' +
                 (st.playback.dur ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur) : "正在播放") +
@@ -2330,14 +2351,69 @@
       }
     }
 
+    function currentRoomRate() {
+      const clock = st.room.clock;
+      return clock && typeof clock.rate === "number" && clock.rate > 0 ? clock.rate : 1;
+    }
+
+    function formatRoomRate(roomRate = currentRoomRate()) {
+      return Math.abs(roomRate - 1) >= 0.01 ? " · " + roomRate.toFixed(2).replace(/\.?0+$/, "") + "×" : "";
+    }
+
+    function renderTimes() {
+      const pb = st.playback;
+      const hasDur = pb.loaded && typeof pb.dur === "number" && pb.dur > 0;
+      const shownPos = st.draggingSeek ? st.dragPos : (typeof pb.pos === "number" ? pb.pos : 0);
+      const pct = hasDur ? Math.max(0, Math.min(100, (shownPos / pb.dur) * 100)) : 0;
+      const clock = st.room.clock;
+      const roomRate = currentRoomRate();
+      if (!st.draggingSeek) {
+        const position = String(Math.floor(shownPos));
+        if (elSeek.value !== position) elSeek.value = position;
+        elSeek.style.setProperty("--v", pct.toFixed(2) + "%");
+      }
+      const cur = pb.loaded ? fmtTime(shownPos) : "--:--";
+      const dur = hasDur ? fmtTime(pb.dur) : "--:--";
+      if (elTimeCur.textContent !== cur) elTimeCur.textContent = cur;
+      if (elTimeDur.textContent !== dur) elTimeDur.textContent = dur;
+
+      const roomPos = hasDur && isPrivateInRoom() && st.room.replay && clock && typeof clock.pos === "number"
+        ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts) * roomRate)))
+        : null;
+      const showDual = roomPos !== null;
+      if (elSeekRoom.hidden === showDual) elSeekRoom.hidden = !showDual;
+      if (elTimeRoom.hidden === showDual) elTimeRoom.hidden = !showDual;
+      if (elSeekPublicRow.hidden === showDual) elSeekPublicRow.hidden = !showDual;
+      if (showDual) {
+        const canRoom = canControlRoom();
+        elSeekRoom.style.left = (roomPos / pb.dur * 100).toFixed(2) + "%";
+        const marker = "房间进度 " + fmtTime(roomPos);
+        if (elSeekRoom.title !== marker) elSeekRoom.title = marker;
+
+        elSeekPublicRow.classList.toggle("readonly", !canRoom);
+        elSeekPublic.disabled = !canRoom || st.locked;
+        const max = String(Math.floor(pb.dur));
+        if (elSeekPublic.max !== max) elSeekPublic.max = max;
+        const pubShown = st.draggingPublicSeek ? st.dragPublicPos : roomPos;
+        const pubPct = Math.max(0, Math.min(100, (pubShown / pb.dur) * 100));
+        const label = "房间进度 " + fmtTime(pubShown) + (canRoom ? "（拖动修改全房进度）" : "（仅房主可调）");
+        if (elSeekPublic.title !== label) elSeekPublic.title = label;
+        if (!st.draggingPublicSeek) {
+          const position = String(Math.floor(pubShown));
+          if (elSeekPublic.value !== position) elSeekPublic.value = position;
+          elSeekPublic.style.setProperty("--v", pubPct.toFixed(2) + "%");
+          const time = " · 房间 " + fmtTime(pubShown) + formatRoomRate(roomRate);
+          if (elTimeRoom.textContent !== time) elTimeRoom.textContent = time;
+        }
+      }
+    }
+
     function renderDeck() {
       const visible = showPlayerStage() && (st.playback.loaded || st.playback.replacing);
       elDeck.hidden = !visible;
 
       const pb = st.playback;
       const hasDur = pb.loaded && typeof pb.dur === "number" && pb.dur > 0;
-      const shownPos = st.draggingSeek ? st.dragPos : (typeof pb.pos === "number" ? pb.pos : 0);
-      const pct = hasDur ? Math.max(0, Math.min(100, (shownPos / pb.dur) * 100)) : 0;
       const danmakuEnabled = isPluginEnabled("danmaku");
 
       elDeckTitle.textContent = pb.loaded ? (pb.title || "") : (st.loadingLabel || "");
@@ -2348,9 +2424,7 @@
       const showSync = inRoom && st.room.following;
       const canRoom = canControlRoom();
       const personalScope = Boolean(inRoom && (isPrivateInRoom() || !canRoom));
-      const clock = st.room.clock;
-      const roomRate = clock && typeof clock.rate === "number" && clock.rate > 0 ? clock.rate : 1;
-      const roomRateTag = Math.abs(roomRate - 1) >= 0.01 ? " · " + roomRate.toFixed(2).replace(/\.?0+$/, "") + "×" : "";
+      const roomRateTag = formatRoomRate();
       const syncDesc = st.room.syncText || (st.room.members.length > 1 ? "已同步" : "等待成员");
       const latency = typeof st.room.latencyMs === "number" ? " · " + Math.round(st.room.latencyMs) + " ms" : "";
       const chase = st.room.catchup;
@@ -2395,35 +2469,7 @@
         ? (personalScope ? "个人进度（仅调整自己）" : "房间公共进度（按住 Shift 拖动仅调个人进度）")
         : "拖动调整播放进度";
       elSeek.max = String(hasDur ? Math.floor(pb.dur) : 100);
-      if (!st.draggingSeek) {
-        elSeek.value = String(Math.floor(shownPos));
-        elSeek.style.setProperty("--v", pct.toFixed(2) + "%");
-      }
-      elTimeCur.textContent = pb.loaded ? fmtTime(shownPos) : "--:--";
-      elTimeDur.textContent = hasDur ? fmtTime(pb.dur) : "--:--";
-
-      const roomPos = hasDur && isPrivateInRoom() && st.room.replay && clock && typeof clock.pos === "number"
-        ? Math.max(0, Math.min(pb.dur, clock.pos + (clock.paused ? 0 : Math.max(0, Date.now() / 1000 - clock.ts) * roomRate)))
-        : null;
-      const showDual = roomPos !== null;
-      elSeekRoom.hidden = elTimeRoom.hidden = !showDual;
-      elSeekPublicRow.hidden = !showDual;
-      if (showDual) {
-        elSeekRoom.style.left = (roomPos / pb.dur * 100).toFixed(2) + "%";
-        elSeekRoom.title = "房间进度 " + fmtTime(roomPos);
-
-        elSeekPublicRow.classList.toggle("readonly", !canRoom);
-        elSeekPublic.disabled = !canRoom || st.locked;
-        elSeekPublic.max = String(Math.floor(pb.dur));
-        const pubShown = st.draggingPublicSeek ? st.dragPublicPos : roomPos;
-        const pubPct = Math.max(0, Math.min(100, (pubShown / pb.dur) * 100));
-        elSeekPublic.title = "房间进度 " + fmtTime(pubShown) + (canRoom ? "（拖动修改全房进度）" : "（仅房主可调）");
-        if (!st.draggingPublicSeek) {
-          elSeekPublic.value = String(Math.floor(pubShown));
-          elSeekPublic.style.setProperty("--v", pubPct.toFixed(2) + "%");
-          elTimeRoom.textContent = " · 房间 " + fmtTime(pubShown) + roomRateTag;
-        }
-      }
+      renderTimes();
 
       elBtnToggle.disabled = !pb.loaded;
       if (lastTogglePaused !== pb.paused) {
