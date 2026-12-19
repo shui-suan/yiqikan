@@ -199,7 +199,9 @@
     request,
     panelCommand: name => send("window." + name).catch(e => toast(e.message, "error")),
     setWindowMode(on, height, delay) {
-      if (role === "panel") return;
+      // Only the panel owns the visibility of the separate playback window.
+      // Its own HTML stays compact even while the other page renders video.
+      if (role === "player") return;
       // A short-lived idle report during a load isn't a request to close
       // the player. Manual transitions never use the delayed path.
       if (delay && on && layoutKey === "player" &&
