@@ -4,11 +4,13 @@
     python tests/test_window.py            全部自动项目
     python tests/test_window.py --dual     只测双窗口（不控制鼠标键盘）
     python tests/test_window.py --placement  只测多显示器布局计算
+    python tests/test_window.py --layout-data  只测窗口存档保护
     python tests/test_window.py --input    只测真实鼠标键盘和拖文件到画面上（等电脑空闲 20 秒才开始，大约占用 12 秒）
 """
 import asyncio
 import ctypes
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -268,6 +270,59 @@ def size_of(h):
 
 def near(a, b):
     return all(abs(x - y) <= 1 for x, y in zip(a, b))
+
+
+async def layout_data(tmp):
+    print("\n--- 窗口布局存档：两个窗口模式与不同进程共用数据目录")
+    app = App(tmp, "saved")
+    path = Path(app.data) / "window.json"
+    path.write_text(json.dumps(dict(player_w=1000, player_h=600, panel_h=540, dock="left",
+                                    panel_x=144, panel_y=203, custom={"count": 8})), encoding="utf-8-sig")
+    await ready(app)
+    try:
+        k = u.GetDpiForWindow(app.hwnd) / 96
+
+        async def resize(width):
+            user_resize(app.hwnd, round(k * width), round(k * 620))
+            await asyncio.sleep(.15)
+
+        await resize(1030)
+        d = json.loads(path.read_bytes())
+        check("单窗拖动不抹除独立面板位置和未知字段",
+              d.get("dock") == "left" and d.get("panel_x") == 144 and d.get("custom") == {"count": 8}
+              and near((d.get("player_w", 0), d.get("player_h", 0)), (1030, 620)), d)
+        d.update(dock="right", panel_h=642)
+        path.write_text(json.dumps(d), encoding="utf-8")
+        old_temp = path.with_suffix(".json.tmp")
+        old_temp.write_bytes(b"other writer")
+        await resize(1020)
+        d = json.loads(path.read_bytes())
+        check("保留另一个实例更改的面板高度和挂载方向",
+              d.get("panel_h") == 642 and d.get("dock") == "right", d)
+        check("不复用或删除其他写入者的暂存文件",
+              old_temp.is_file() and old_temp.read_bytes() == b"other writer")
+        bad = b'{"player_w":1040, "custom":"damaged'
+        path.write_bytes(bad)
+        await resize(1010)
+        check("覆盖损坏的布局前保留原始字节",
+              [p.read_bytes() for p in path.parent.glob("window.broken-*.json")] == [bad]
+              and abs(json.loads(path.read_bytes())["player_w"] - 1010) <= 1)
+        for width, data in [(1000, b'{"schema":2,"player_w":975}'), (990, b" " * 65537)]:
+            path.write_bytes(data)
+            await resize(width)
+            check("保留未支持或过大的窗口存档 %s" % len(data), path.read_bytes() == data)
+        err = await app.js("demo.client.request('window.layout_reset',{}).then(()=>null,e=>e.code)")
+        check("无法保存重置结果时返回明确错误，存档仍完整",
+              err == "STORAGE_ERROR" and path.read_bytes() == data, err)
+        path.write_text('{"player_w":732,"player_h":514,"panel_h":400,"dock":"left"}', encoding="utf-8")
+        await app.js("demo.client.request('window.layout_reset',{})")
+        d = json.loads(path.read_bytes())
+        check("明确重置覆盖旧尺寸且保留面板侧别",
+              (d.get("player_w"), d.get("player_h"), d.get("panel_h"), d.get("dock")) ==
+              (1280, 800, 0, "left"), d)
+        check("保存失败后没有遗留本进程临时文件", not list(path.parent.glob("window.*.tmp~")))
+    finally:
+        await app.close()
 
 
 async def sizes(tmp):
@@ -877,10 +932,13 @@ async def main():
             await dual(tmp)
         elif "--placement" in sys.argv:
             placement(tmp)
+        elif "--layout-data" in sys.argv:
+            await layout_data(tmp)
         else:
             placement(tmp)
             await layout(tmp)
             await sizes(tmp)
+            await layout_data(tmp)
             await menus(tmp)
             await dual(tmp)
             await transition(tmp)

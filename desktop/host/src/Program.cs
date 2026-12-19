@@ -83,6 +83,7 @@ namespace Yiqikan
             path = p;
             try { if (File.Exists(p) && new FileInfo(p).Length > 1000000) File.Delete(p); }
             catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         public static void Write(string text)

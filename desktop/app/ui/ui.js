@@ -3720,7 +3720,8 @@
             await client.request("window.layout_reset", {});
             showToast("ok", "已恢复默认窗口尺寸");
           } catch (err) {
-            showToast("info", "当前环境未启用自定义窗口记忆");
+            if (err?.code === "STORAGE_ERROR") showToast("warn", err.message);
+            else showToast("info", "当前环境未启用自定义窗口记忆");
           }
           return;
         case "edit-external":

@@ -7,7 +7,6 @@ using System.IO;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -1152,20 +1151,21 @@ namespace Yiqikan
                 panelHeightByUser = true;
             }
             else playerSize96 = new SizeF((float)(Width / Scale96), (float)(Height / Scale96));
-            Log.Write(string.Format("layout saved: {0} {1}", compact ? "panel height" : "player",
-                                    compact ? panelHeight.ToString() : playerSize96.Width.ToString("0") + "x" + playerSize96.Height.ToString("0")));
             SaveLayout();
             SendState();
         }
 
         string LayoutFile { get { return Path.Combine(settings.Data, "window.json"); } }
+        Dictionary<string, object> lastLayout;
+        bool layoutWarning;
 
         void LoadLayout()
         {
             try
             {
-                if (!File.Exists(LayoutFile)) return;
-                var d = Json.Dict(Json.Parse(File.ReadAllText(LayoutFile, Encoding.UTF8)));
+                bool damaged;
+                var d = WindowLayout.Read(LayoutFile, out damaged);
+                if (damaged) Log.Write("window.json: 无法识别旧布局，暂用默认大小");
                 double w = Json.Num(d, "player_w", 0), h = Json.Num(d, "player_h", 0);
                 if (w >= 720 && h >= 480 && w <= 20000 && h <= 20000) playerSize96 = new SizeF((float)w, (float)h);
                 double ph = Json.Num(d, "panel_h", 0);
@@ -1176,22 +1176,38 @@ namespace Yiqikan
                 }
                 if (settings.Dual) LoadDualLayout(d);
             }
-            catch (Exception x) { Log.Write("window.json: " + x.Message); }
+            catch (Exception x) { Log.Write("window.json load: " + x.GetType().Name); }
+            lastLayout = LocalLayout();
         }
 
-        void SaveLayout()
+        Dictionary<string, object> LocalLayout()
+        {
+            var d = Json.Obj("player_w", Math.Round(playerSize96.Width, 2), "player_h", Math.Round(playerSize96.Height, 2),
+                             "panel_h", panelHeightByUser ? panelHeight : 0);
+            SaveDualLayout(d);
+            return d;
+        }
+
+        bool SaveLayout(bool reset = false)
         {
             try
             {
-                string tmp = LayoutFile + ".tmp";
-                var d = Json.Obj("player_w", Math.Round(playerSize96.Width, 2), "player_h", Math.Round(playerSize96.Height, 2),
-                                 "panel_h", panelHeightByUser ? panelHeight : 0);
-                SaveDualLayout(d);
-                File.WriteAllText(tmp, Json.Text(d), Encoding.UTF8);
-                if (File.Exists(LayoutFile)) File.Replace(tmp, LayoutFile, null);
-                else File.Move(tmp, LayoutFile);
+                var local = LocalLayout();
+                WindowLayout.Save(LayoutFile, lastLayout, local, reset);
+                lastLayout = local;
+                layoutWarning = false;
+                Log.Write(string.Format("layout saved: player {0}x{1}, panel {2}",
+                          local["player_w"], local["player_h"], local["panel_h"]));
+                return true;
             }
-            catch (Exception x) { Log.Write("window.json: " + x.Message); }
+            catch (Exception x)
+            {
+                Log.Write("window.json save: " + x.GetType().Name);
+                if (!layoutWarning && !reset)
+                    Send("ui.toast", Json.Obj("level", "warn", "text", "本次布局未保存，请检查文件占用、版本和写入权限。"));
+                layoutWarning = true;
+                return false;
+            }
         }
 
         void ResetWindowSize()
@@ -1217,8 +1233,9 @@ namespace Yiqikan
                     SnapPlayerToPanel();
                 }
             }
-            SaveLayout();
+            bool saved = SaveLayout(true);
             SendState();
+            if (!saved) throw new AppError("STORAGE_ERROR", "已恢复本次窗口尺寸，但未能保存。请检查文件占用、版本和写入权限。");
         }
 
         void SetCompact(bool on, bool resizePanel = false)

@@ -553,9 +553,9 @@ namespace Yiqikan
 
         void SaveDualLayout(Dictionary<string, object> d)
         {
-            if (panel == null) return;
+            if (!settings.Dual) return;
             d["dock"] = dockSide;
-            if (panel.WindowState == FormWindowState.Normal)
+            if (panel != null && panel.WindowState == FormWindowState.Normal)
             {
                 d["panel_x"] = panel.Left;
                 d["panel_y"] = panel.Top;
@@ -578,7 +578,6 @@ namespace Yiqikan
             if (playerShown && dockSide != "none") return;
             panelHeight = (int)Math.Round(panel.Height / panel.Scale96);
             panelHeightByUser = true;
-            Log.Write("layout saved: panel height " + panelHeight);
             SaveLayout();
             SendState();
         }
