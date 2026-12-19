@@ -32,6 +32,20 @@ namespace Yiqikan
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
+
+        // 任务栏按钮：双窗口收起面板时，放映窗临时自己占一个
+        [ComImport, Guid("56FDF342-FD6D-11d0-958A-006097C9A090"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface ITaskbarList
+        {
+            void HrInit();
+            void AddTab(IntPtr hwnd);
+            void DeleteTab(IntPtr hwnd);
+            void ActivateTab(IntPtr hwnd);
+            void SetActiveAlt(IntPtr hwnd);
+        }
+
+        [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090"), ClassInterface(ClassInterfaceType.None)]
+        public class TaskbarList { }
         [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr hwnd, bool enable);
         [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr cursor);

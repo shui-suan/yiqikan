@@ -384,7 +384,7 @@ namespace Yiqikan
         {
             var s = core.Settings;
             s.AreDevToolsEnabled = settings.Debug;
-            s.AreDefaultContextMenusEnabled = settings.Debug;
+            s.AreDefaultContextMenusEnabled = true;     // 只留编辑用的几项，见 OnContextMenu
             s.AreBrowserAcceleratorKeysEnabled = settings.Debug;
             s.AreHostObjectsAllowed = false;
             s.IsStatusBarEnabled = false;
@@ -407,6 +407,35 @@ namespace Yiqikan
                 if (a.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) core.Reload();
             };
             core.WebMessageReceived += OnWebMessage;
+            core.ContextMenuRequested += OnContextMenu;
+        }
+
+        static readonly HashSet<string> EditMenu = new HashSet<string> { "undo", "redo", "cut", "copy", "paste", "selectAll", "emoji" };
+
+        /// <summary>右键菜单：输入框里有剪切、复制、粘贴、全选，选中的文字可以复制，别处不弹。
+        /// 后退、刷新、另存为、打印这些浏览器项都去掉（调试模式多留一个「检查」）。</summary>
+        void OnContextMenu(object sender, CoreWebView2ContextMenuRequestedEventArgs a)
+        {
+            var target = a.ContextMenuTarget;
+            bool editable = target.IsEditable, selected = target.HasSelection;
+            var items = a.MenuItems;
+            for (int i = items.Count - 1; i >= 0; i--)
+            {
+                var it = items[i];
+                bool keep = it.Kind == CoreWebView2ContextMenuItemKind.Separator
+                    || (editable && EditMenu.Contains(it.Name))
+                    || (!editable && selected && it.Name == "copy")
+                    || (settings.Debug && it.Name == "inspectElement");
+                if (!keep) items.RemoveAt(i);
+            }
+            for (int i = items.Count - 1; i >= 0; i--)            // 去掉开头、结尾和连着的分隔线
+                if (items[i].Kind == CoreWebView2ContextMenuItemKind.Separator &&
+                    (i == 0 || i == items.Count - 1 || items[i - 1].Kind == CoreWebView2ContextMenuItemKind.Separator))
+                    items.RemoveAt(i);
+            var names = new List<string>();
+            foreach (var it in items) if (it.Kind != CoreWebView2ContextMenuItemKind.Separator) names.Add(it.Name);
+            Log.Write("context menu: " + (editable ? "input" : selected ? "selection" : "page") + " [" + string.Join(",", names) + "]");
+            if (names.Count == 0) a.Handled = true;
         }
 
         /// <summary>推送给页面。双窗口时两边都收到，画面上的鼠标和按键只给放映窗。</summary>
@@ -427,14 +456,14 @@ namespace Yiqikan
         {
             if (settings.Dual)
                 return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", !playerShown, "maximized", WindowState == FormWindowState.Maximized,
-                                "minimized", panel != null && panel.WindowState == FormWindowState.Minimized,
+                                "minimized", panel != null && (panelHidden ? WindowState : panel.WindowState) == FormWindowState.Minimized,
                                 "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                                "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown,
+                                "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden,
                                 "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                            "role", "combined", "docked", "none", "player_visible", !compact,
+                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true,
                             "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
@@ -1216,7 +1245,7 @@ namespace Yiqikan
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == Native.WM_DPICHANGED && ignoreDpi) return;     // 我们自己按目标屏幕的缩放算好了位置，不要再缩放一次
-            if (m.Msg == 0x0112 /* WM_SYSCOMMAND */ && settings.Dual && panel != null && ((int)m.WParam & 0xFFF0) == 0xF020 /* SC_MINIMIZE */)
+            if (m.Msg == 0x0112 /* WM_SYSCOMMAND */ && settings.Dual && panel != null && !panelHidden && ((int)m.WParam & 0xFFF0) == 0xF020 /* SC_MINIMIZE */)
             {
                 panel.WindowState = FormWindowState.Minimized;              // 两个窗口一起进任务栏，放映窗不单独缩成小条
                 return;

@@ -362,6 +362,50 @@ def work_area(h):
     return mi.work.left, mi.work.top, mi.work.right, mi.work.bottom
 
 
+async def menus(tmp):
+    print("\n--- 右键菜单：输入框里能粘贴，别处不弹浏览器菜单")
+    app = App(tmp, "m")
+    await app.start()
+    try:
+        await app.until("window.demo && demo.state && demo.state.bridge", 30)
+        web = {int(p) for p, n in children(app.proc.pid).items() if n.lower().startswith("msedgewebview2")}
+
+        def menus_open():
+            return [h for h in windows() if pid_of(h) in web and u.IsWindowVisible(h)]
+
+        async def right_click(sel):
+            x, y = await app.js("(()=>{const e=document.querySelector(%s);e.focus();const b=e.getBoundingClientRect();"
+                                "return [b.left+b.width/2,b.top+b.height/2]})()" % json.dumps(sel))
+            n = app.log().count("context menu:")
+            for t in ("mousePressed", "mouseReleased"):
+                await app.cdp.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "right", "clickCount": 1},
+                                   session=app.session)
+            for _ in range(30):
+                await asyncio.sleep(0.1)
+                if app.log().count("context menu:") > n:
+                    break
+            await asyncio.sleep(0.3)
+            line = [ln for ln in app.log().splitlines() if "context menu:" in ln][-1:]
+            opened = menus_open()
+            for h in opened:                                                # Esc 关掉菜单
+                u.PostMessageW(h, 0x0100, 0x1B, 0)
+                u.PostMessageW(h, 0x0101, 0x1B, 0)
+            await asyncio.sleep(0.3)
+            return (line[0].split("context menu: ", 1)[1] if line else ""), bool(opened)
+
+        got, opened = await right_click("#say")
+        items = got[got.find("[") + 1:-1].split(",")
+        check("输入框右键：有剪切、复制、粘贴、全选，弹出了菜单",
+              got.startswith("input") and {"cut", "copy", "paste", "selectAll"} <= set(items) and opened, got)
+        check("输入框右键：没有后退、刷新、另存为、打印这些浏览器项",
+              not {"back", "forward", "reload", "saveAs", "print", "pasteAndMatchStyle"} & set(items), got)
+        got, _ = await right_click("#log")
+        check("别处右键：没有可用的菜单项（正式版不弹，调试版只留「检查」）", got == "page [inspectElement]", got)
+        check("菜单都关掉了", not menus_open())
+    finally:
+        await app.close()
+
+
 async def dual(tmp):
     print("\n--- 双窗口：面板窗 + 放映窗（desktop.json 里 windows: dual）")
     app = App(tmp, "d")
@@ -493,6 +537,40 @@ async def dual(tmp):
         u.ShowWindow(main, 4)
         await asyncio.sleep(0.6)
 
+        def appwindow(h):
+            return bool(u.GetWindowLongW(h, -20) & 0x40000)
+
+        st = await ask("player", "window.panel_visible", {"on": False}, 0.6)
+        sp = await ask("panel", "window.state", {}, 0.1)
+        check("放映窗页收起面板：面板藏起来，放映窗自己进任务栏，两个页面都知道",
+              st.get("panel_visible") is False and sp.get("panel_visible") is False and not u.IsWindowVisible(panel)
+              and u.IsWindowVisible(main) and appwindow(main), (st.get("panel_visible"), sp.get("panel_visible"), appwindow(main)))
+        u.ShowWindow(main, 3)
+        await asyncio.sleep(0.8)
+        m, wa = seen_rect(main), work_area(main)
+        check("面板收起时最大化放映窗占满整个屏幕", abs(m[0] - wa[0]) <= 2 and abs(m[2] - wa[2]) <= 2, (m, wa))
+        st = await ask("player", "window.panel_visible", {}, 0.8)                   # 不给 on 就是切换
+        m, pn, wa = seen_rect(main), seen_rect(panel), work_area(main)
+        check("再点一下面板回来，最大化的放映窗给面板让出右边，任务栏按钮还给面板",
+              st.get("panel_visible") is True and u.IsWindowVisible(panel) and abs(m[2] - pn[0]) <= 2 and abs(pn[2] - wa[2]) <= 2
+              and not appwindow(main), (st.get("panel_visible"), m, pn, wa))
+        u.ShowWindow(main, 9)
+        await asyncio.sleep(0.6)
+        await ask("player", "window.panel_visible", {"on": False}, 0.6)
+        await ask("player", "window.minimize", {}, 0.6)
+        check("面板收起时最小化：只有放映窗进任务栏，面板不冒出来", u.IsIconic(main) and not u.IsWindowVisible(panel))
+        u.ShowWindow(main, 9)
+        await asyncio.sleep(0.6)
+        u.PostMessageW(main, 0x0112, 0xF060, 0)                                  # 面板收着时点放映窗的 ×
+        await asyncio.sleep(0.8)
+        sp = await ask("panel", "window.state", {}, 0.1)
+        check("面板收起时关放映窗：面板先回来，不会两个窗口都看不见",
+              u.IsWindowVisible(panel) and not u.IsWindowVisible(main) and sp.get("panel_visible") is True and app.proc.poll() is None,
+              (u.IsWindowVisible(panel), u.IsWindowVisible(main), sp.get("panel_visible")))
+        st = await ask("panel", "window.panel_visible", {"on": False}, 0.4)
+        check("放映窗没露出来时不能收起面板", st.get("panel_visible") is True and u.IsWindowVisible(panel), st.get("panel_visible"))
+        await ask("panel", "window.compact", {"on": False}, 0.8)
+
         await ask("panel", "window.compact", {"on": True, "height": 500}, 0.6)
         pn = seen_rect(panel)
         check("面板页要收起：放映窗隐藏，面板回到自己的高度", not u.IsWindowVisible(main) and abs((pn[3] - pn[1]) - round(500 * k)) <= 1,
@@ -518,7 +596,8 @@ async def dual(tmp):
         check("关放映窗后仍可再次显示", u.IsWindowVisible(main) and u.IsWindowVisible(panel))
         log = app.log()
         check("日志记了放映窗的显示和隐藏、分离和挂回", all(t in log for t in ("player window shown", "player window hidden",
-                                                                          "panel detached", "panel docked: right")), log[-600:])
+                                                                          "panel detached", "panel docked: right",
+                                                                          "panel window hidden", "panel window shown")), log[-600:])
         await ask("panel", "window.compact", {"on": True}, 0.6)
         u.SendMessageW(panel, 0x0231, 0, 0)
         u.GetWindowRect(panel, ctypes.byref(r1))
@@ -756,6 +835,7 @@ async def main():
         else:
             await layout(tmp)
             await sizes(tmp)
+            await menus(tmp)
             await dual(tmp)
             await transition(tmp)
             await crash(tmp)

@@ -183,6 +183,55 @@ namespace Yiqikan
         bool ignoreDpi;                 // 按目标屏幕缩放算好了位置，不要再缩放一次
         bool showWhenRestored;          // 面板最小化期间开播：不抢回来，还原时再露
         Point? detachedAt;              // 分离时放映窗自己的位置
+        bool panelHidden;               // 放映窗上点了「收起侧边栏」：面板藏起来，放映窗临时自己占任务栏和 Alt+Tab
+        Native.ITaskbarList taskbar;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                if (panelHidden) cp.ExStyle |= 0x40000;    // WS_EX_APPWINDOW
+                return cp;
+            }
+        }
+
+        /// <summary>收起或展开面板窗。只在放映窗露出来时能收起：两个窗口不能同时看不见。</summary>
+        void SetPanelHidden(bool hide)
+        {
+            if (panel == null || closing) return;
+            if (hide && (!playerShown || !Visible || panel.WindowState == FormWindowState.Minimized)) return;
+            if (hide == panelHidden) return;
+            panelHidden = hide;
+            bool active = Form.ActiveForm == this;
+            ShowPreview(null);
+            if (taskbar == null)
+                try { taskbar = (Native.ITaskbarList)new Native.TaskbarList(); taskbar.HrInit(); }
+                catch (Exception x) { Log.Write("taskbar: " + x.GetType().Name); taskbar = null; }
+            UpdateStyles();
+            if (hide)
+            {
+                if (taskbar != null) taskbar.AddTab(Handle);      // 先给放映窗按钮再藏面板，任务栏上不会空一下
+                panel.Hide();
+            }
+            else
+            {
+                DockPanel();
+                panel.Show();
+                if (taskbar != null) taskbar.DeleteTab(Handle);
+            }
+            // 最大化的放映窗重新算一次大小：收起时占满，展开时给面板留出一边
+            if (WindowState == FormWindowState.Maximized)
+            {
+                changingMode = true;
+                why = hide ? "收起面板" : "展开面板";
+                try { WindowState = FormWindowState.Normal; WindowState = FormWindowState.Maximized; }
+                finally { changingMode = false; why = null; }
+            }
+            if (active && Visible && WindowState != FormWindowState.Minimized) Activate();     // 用户在放映窗上点的，焦点留在放映窗
+            Log.Write("panel window " + (hide ? "hidden" : "shown"));
+            SendState();
+        }
 
         void StartDual(Rectangle area)
         {
@@ -207,7 +256,7 @@ namespace Yiqikan
 
         IWin32Window DialogOwner(bool fromPanel)
         {
-            return panel != null && (fromPanel || !Visible) ? (IWin32Window)panel : this;
+            return panel != null && !panelHidden && (fromPanel || !Visible) ? (IWin32Window)panel : this;
         }
 
         /// <summary>双窗口时先过一遍窗口请求。返回 true 表示这里处理完了。</summary>
@@ -256,8 +305,15 @@ namespace Yiqikan
                     panel.TopMost = panelPinned;
                     result = Json.Obj("pinned", panelPinned);
                     return true;
+                case "window.panel_visible":
+                    // 放映窗顶栏的「收起 / 展开侧边栏」。on 不给就是切换
+                    object want = Json.Get(p, "on");
+                    SetPanelHidden(want is bool ? !(bool)want : !panelHidden);
+                    result = State(fromPanel);
+                    return true;
                 case "window.minimize":
-                    panel.WindowState = FormWindowState.Minimized;
+                    if (panelHidden) WindowState = FormWindowState.Minimized;
+                    else panel.WindowState = FormWindowState.Minimized;
                     return true;
                 case "window.pip":
                     if (playerShown) SetPip(Json.Bool(p, "on"));
@@ -328,6 +384,7 @@ namespace Yiqikan
             }
             else
             {
+                if (panelHidden) SetPanelHidden(false);         // 放映窗要藏了，面板先回来
                 if (pip) SetPip(false);
                 if (fullscreen) SetFullscreen(false);
                 playerMaximized = WindowState == FormWindowState.Maximized;
@@ -505,7 +562,7 @@ namespace Yiqikan
         /// <summary>挂载时最大化放映窗，给面板留出一边。保留系统把边框推到屏幕外的那个量。</summary>
         void LimitMaximized(ref Native.MINMAXINFO i)
         {
-            if (!settings.Dual || panel == null || !playerShown || dockSide == "none" || fullscreen || pip) return;
+            if (!settings.Dual || panel == null || panelHidden || !playerShown || dockSide == "none" || fullscreen || pip) return;
             var screen = Screen.FromHandle(Handle);
             Rectangle work = screen.WorkingArea, mon = screen.Bounds;
             int bx = -i.MaxPosition.X, by = -i.MaxPosition.Y;
