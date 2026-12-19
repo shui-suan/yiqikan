@@ -3,7 +3,7 @@ import asyncio
 import math
 from dataclasses import dataclass
 
-from ..common import BridgeError, item_key, now
+from ..common import BridgeError, now
 
 TOLERANCE = 0.30
 MAX_RATE = 2.0
@@ -113,10 +113,7 @@ class CatchupMixin:
                 or self._room_clock_at is None or now() - self._room_clock_at > 5):
             return False
         it = self._current_item()
-        if not it or self._key_for_path(self.m.get("path")) != item_key(it):
-            return False
-        if (it.get("kind") == "file" and it.get("size") and self.m.get("file-size")
-                and it["size"] != self.m["file-size"]):
+        if not it or not self._playing_item_matches(it, self._key_for_path(self.m.get("path"))):
             return False
         duration = self.m.get("duration")
         return (isinstance(duration, (float, int)) and math.isfinite(duration)

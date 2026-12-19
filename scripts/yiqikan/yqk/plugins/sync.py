@@ -270,9 +270,19 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return ("url", normalize_url(path))
         return ("file", privacy_name(os.path.basename(path), self.privacy).lower())
 
+    def _playing_item_matches(self, it, key):
+        if key != item_key(it):
+            return False
+        size = self.m.get("file-size")
+        return it["kind"] == "url" or it.get("size") is None or size is None or it["size"] == size
+
     def _item_for_path(self, path):
         key = self._key_for_path(path)
-        return next((it for it in self.items if item_key(it) == key), None)
+        return next((it for it in self.items if self._playing_item_matches(it, key)), None)
+
+    async def _find_room_file(self, item):
+        return await asyncio.get_running_loop().run_in_executor(
+            None, self.finder.find, item.get("name"), item.get("size"))
 
     # ========================================================= mpv commands
     async def _set_pause(self, value):
@@ -424,7 +434,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self._end_chase()
         if origin is not None:
             it = self._current_item()
-            if not self._desktop and it is not None and self._in_room() and self._key_for_path(path) == item_key(it):
+            if (not self._desktop and it is not None and self._in_room()
+                    and self._playing_item_matches(it, self._key_for_path(path))):
                 # the very video the room is watching: that is joining in
                 self.private = False
                 self.loaded_item = it["id"]
@@ -691,7 +702,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         self._failed = None
         self.pending_untrusted = None
-        if self.loading is None and self._key_for_path(self.m.get("path")) == item_key(item):
+        if self.loading is None and self._playing_item_matches(item, self._key_for_path(self.m.get("path"))):
             self.loaded_item = item["id"]
             self.synced = False
             self.private = False
@@ -708,7 +719,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 return
             target = uri
         else:
-            target = await asyncio.get_running_loop().run_in_executor(None, self.finder.find, item["name"])
+            target = await self._find_room_file(item)
             if not target:
                 self.missing = item["id"]
                 await self._set_pause(True)

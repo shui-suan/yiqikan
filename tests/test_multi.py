@@ -224,7 +224,7 @@ class Room:
         cfg = {k: v for k, v in cfg.items() if v is not None}
         c = Client(name, self.tmp, link.port, None, FILES, control=True, **cfg)
         for f in c.files:
-            Path(f).write_bytes(b"x" * 1000)      # FakeMpv reports file-size 1000
+            Path(f).write_bytes(b"x" * 1000)
         await c.start()
         c.link = link
         c.entry = await entry_for(c)

@@ -463,8 +463,8 @@ class RoomApi:
         if item["kind"] == "url":
             raw = {"input": item["uri"], "title": item.get("title")}
         else:
-            path = await asyncio.get_running_loop().run_in_executor(None, self.finder.find, item["name"])
-            if not path or item.get("size") and os.path.getsize(path) != item["size"]:
+            path = await self._find_room_file(item)
+            if not path:
                 raise BridgeError("INVALID_MEDIA", "本机没有匹配的文件，暂时不能收藏")
             raw = {"input": path}
         payload = {"items": [raw]}

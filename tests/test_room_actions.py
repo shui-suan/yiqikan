@@ -18,7 +18,7 @@ async def main(tmp):
     async def join(name):
         c = Client(name, tmp, port, None, {"a.mkv": 200, "b.mkv": 200}, control=True,
                    auto_connect="no", filename_privacy="hash", unpause_action="always")
-        # FakeMpv reports a file-size of 1000. Replay checks the size as well as the name.
+        # Use a consistent reference copy for replay and later add a second edition.
         for file in c.files:
             Path(file).write_bytes(b"x" * 1000)
         await c.start()
@@ -198,6 +198,36 @@ async def main(tmp):
                            and late.pos() is not None and late.pos() < 3, 6)
         assert not room.ended and not room.paused and room.owner.name == "Bob"
         print("通过  独立服务器转交房主权限，片尾自动连播只换一部")
+        # Two clips have the same hidden name. The guest only has the older one.
+        def edition(client):
+            path = Path(client.dir) / "新版本" / "a.mkv"
+            path.parent.mkdir()
+            path.write_bytes(b"v" * 2345)
+            client.mpv.files[str(path)] = 215.0
+            return str(path)
+
+        newer = edition(b)
+        before = len(late.mpv.loads)
+        await b.call("room.add_files", files=[newer])
+        assert await until(lambda: any(it.get("size") == 2345 for it in b.comp.items))
+        new_id = next(it["id"] for it in b.comp.items if it.get("size") == 2345)
+        await b.call("room.select", id=new_id)
+        assert await until(lambda: late.comp.missing == new_id and b.comp._on_current()
+                           and b.mpv.props["path"] == newer), (
+                               new_id, room.current, late.comp.missing, b.comp.missing,
+                               b.comp._on_current(), b.mpv.props["path"] == newer)
+        assert len(late.mpv.loads) == before
+        assert "a.mkv" not in str(room.items) and "新版本" not in str(room.items)
+        failure = await late.entry.ask("plugin.call", plugin_id="sync", action="room.collect", args={"id": new_id})
+        assert not failure["ok"] and failure["error"]["code"] == "INVALID_MEDIA"
+        matching = edition(late)
+        assert (await late.call("room.rescan"))["found"]
+        assert await until(lambda: late.comp._on_current() and late.mpv.props["path"] == matching)
+        result = await late.call("room.collect", id=new_id)
+        exported = late.bridge.store.page()["items"]
+        assert all("local_path" not in it for it in exported) and "新版本" not in str(result)
+        assert any(late.bridge.store.get(it["id"]).get("local_path") == matching for it in exported)
+        print("通过  同名不同版本仅匹配字节数相同的本地文件，缺片不误播，补齐后可重扫和收藏")
     finally:
         for e in entries:
             e.close()

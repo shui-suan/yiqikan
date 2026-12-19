@@ -6,9 +6,13 @@ import hashlib
 import logging
 import os
 import re
+import stat
 import time
 import urllib.request
+from collections import deque
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
+
+from .common import as_int, bare_filename
 
 log = logging.getLogger("yiqikan.media")
 
@@ -163,31 +167,56 @@ class FileFinder:
     def __init__(self, media_dirs, privacy="raw"):
         self.media_dirs = [d for d in media_dirs if d]
         self.known_dirs = []
+        self._recent = deque(maxlen=128)
         self.privacy = privacy
         self._index = {}
         self._index_time = 0.0
 
     def note_path(self, path):
-        d = os.path.dirname(os.path.abspath(path))
+        full = os.path.abspath(path)
+        d = os.path.dirname(full)
+        # Explicitly shared paths can be outside configured folders and too new
+        # for the index, especially when the incoming name is a privacy alias.
+        hint = (self._key(os.path.basename(full)), full)
+        if hint in self._recent:
+            self._recent.remove(hint)
+        self._recent.appendleft(hint)
         if d and d not in self.known_dirs:
             self.known_dirs.insert(0, d)
             del self.known_dirs[20:]
+            self.invalidate()
 
     def _key(self, name):
         return privacy_name(name, self.privacy).lower()
 
-    def find(self, name):
-        """Blocking; call it from an executor."""
+    @staticmethod
+    def _matches(path, size):
+        try:
+            info = os.stat(path)
+        except (ValueError, OSError):
+            return False
+        return stat.S_ISREG(info.st_mode) and (size is None or size == info.st_size)
+
+    def find(self, name, size=None):
+        """Blocking. Only resolve bare room names, inside our own search roots."""
+        if not bare_filename(name) or (size is not None and (as_int(size) is None or size < 0)):
+            return None
         want = name.lower()
+        for key, path in tuple(self._recent):
+            if key == want and self._matches(path, size):
+                return path
         if not name.startswith("#"):
             for d in self.known_dirs + self.media_dirs:
                 p = os.path.join(d, name)
-                if os.path.isfile(p):
+                if self._matches(p, size):
                     return p
         if time.monotonic() - self._index_time > self.REBUILD_EVERY or want not in self._index:
             if time.monotonic() - self._index_time > 2.0:
                 self._rebuild()
-        return self._index.get(want)
+        paths = self._index.get(want, ())
+        if isinstance(paths, str):
+            paths = (paths,)
+        return next((p for p in paths if self._matches(p, size)), None)
 
     def invalidate(self):
         self._index_time = 0.0
@@ -204,7 +233,14 @@ class FileFinder:
                     dirnames[:] = []
                 dirnames[:] = [d for d in dirnames if not d.startswith((".", "$"))]
                 for fn in filenames:
-                    index.setdefault(self._key(fn), os.path.join(dirpath, fn))
+                    key = self._key(fn)
+                    path = os.path.join(dirpath, fn)
+                    previous = index.setdefault(key, path)
+                    # Most names are unique. Only allocate a list for collisions.
+                    if isinstance(previous, list):
+                        previous.append(path)
+                    elif previous != path:
+                        index[key] = [previous, path]
                     count += 1
                 if count > self.MAX_FILES:
                     break

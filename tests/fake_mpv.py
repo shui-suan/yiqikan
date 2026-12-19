@@ -226,7 +226,7 @@ class FakeMpv:
             self._set("eof-reached", False)
             self._set("path", target)
             self._set("duration", dur)
-            self._set("file-size", 1000)
+            self._set("file-size", os.path.getsize(target) if target in self.files and os.path.isfile(target) else 1000)
             if target.startswith("http"):
                 self._set("media-title", "Title of " + target.rsplit("/", 2)[-2])
             else:

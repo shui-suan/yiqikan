@@ -21,8 +21,8 @@ from bisect import bisect_left
 
 from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, as_int, as_number, as_pos,
-                     auth_digest, clean_text, decode, encode, item_key, item_label, now,
-                     report_label, room_title, validate_item)
+                     auth_digest, clean_text, decode, encode, item_label, now,
+                     report_label, room_title, same_item, validate_item)
 
 MAX_ROOMS = 200
 MAX_MEMBERS = 50
@@ -616,8 +616,7 @@ class Server:
             it = validate_item(raw)
             if it is None:
                 continue
-            key = item_key(it)
-            existing = next((x for x in room.items if item_key(x) == key), None)
+            existing = next((x for x in room.items if same_item(x, it)), None)
             if existing is not None:
                 ids.append(existing["id"])
                 continue
@@ -654,7 +653,7 @@ class Server:
                 return self._error(m.conn, "not_found", "记录已删除或已恢复")
             if op == "restore":
                 index, item = entry
-                if len(room.items) >= MAX_ITEMS or any(item_key(it) == item_key(item) for it in room.items):
+                if len(room.items) >= MAX_ITEMS or any(same_item(it, item) for it in room.items):
                     return self._error(m.conn, "conflict", "房间片单已满或已有这部影片")
                 room.trash.remove(entry)
                 room.items.insert(index - sum(i < index for i, _ in room.trash), item)

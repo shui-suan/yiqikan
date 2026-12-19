@@ -128,6 +128,13 @@ def room_title(value, uri=None):
     return title
 
 
+def bare_filename(name):
+    """A room may name a file but may never choose its directory."""
+    return (isinstance(name, str) and 0 < len(name) <= MAX_FILENAME
+            and name == clean_text(name, MAX_FILENAME)
+            and not name.endswith(".") and not any(c in name for c in '/\\:*?"<>|'))
+
+
 def validate_item(raw):
     """Validate a playlist item coming from the network.
 
@@ -148,8 +155,8 @@ def validate_item(raw):
             return None
         item = {"kind": "url", "uri": uri}
     elif kind == "file":
-        name = clean_text(raw.get("name"), MAX_FILENAME)
-        if not name or name in (".", "..") or any(c in name for c in '/\\:*?"<>|'):
+        name = raw.get("name")
+        if not bare_filename(name):
             return None
         item = {"kind": "file", "name": name}
         size = as_int(raw.get("size"))
@@ -170,6 +177,13 @@ def item_key(item):
     if item.get("kind") == "url":
         return ("url", item.get("uri", ""))
     return ("file", item.get("name", "").lower())
+
+
+def same_item(first, second):
+    """Older clients only supplied a name. Prefer byte length when both know it."""
+    return (item_key(first) == item_key(second)
+            and (first.get("kind") == "url" or first.get("size") is None
+                 or second.get("size") is None or first["size"] == second["size"]))
 
 
 _WEB_ADDRESS = re.compile(r"""https?://[^\s"'<>（）]+""", re.I)
