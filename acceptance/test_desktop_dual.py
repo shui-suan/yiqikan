@@ -4,6 +4,7 @@ import copy
 import ctypes
 from ctypes import wintypes
 import json
+import shutil
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -58,6 +59,37 @@ async def docked(panel, player, side):
             return
         await asyncio.sleep(.1)
     raise AssertionError((side, p, v))
+
+
+async def drag_to_player(panel, player, clip):
+    """Replay the actual dragstart payload in the other WebView, without controlling the mouse."""
+    other = clip.with_name("second.mkv")
+    shutil.copyfile(clip, other)
+    await drag(panel, {"items": [], "files": [str(other)]}, "queue")
+    await panel.until("""Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
+        .some(el=>el.offsetWidth && el.dataset.rowId!==last.item_id)""", 5)
+    payload = await panel.js("""(()=>{
+        const row=Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
+            .find(el=>el.dataset.rowId!==last.item_id);
+        const dt=new DataTransfer();
+        row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));
+        const data=dt.getData('application/x-yiqikan-item');
+        row.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));
+        return data;
+    })()""")
+    item = json.loads(payload)
+    assert set(item) == {"id", "scope"} and item["scope"] == "queue"
+    await player.js("""(()=>{
+        const slot=q('#video-slot'),r=slot.getBoundingClientRect();
+        const dt=new DataTransfer();
+        dt.setData('application/x-yiqikan-item',%s);
+        const init={bubbles:true,cancelable:true,dataTransfer:dt,clientX:r.left+r.width*.75,clientY:r.top+r.height*.4};
+        for(const type of ['dragover','drop'])slot.dispatchEvent(new DragEvent(type,init));
+    })()""" % json.dumps(payload))
+    for page in (panel, player):
+        await page.until("last.ready && last.item_id===%s && !last.paused" % json.dumps(item["id"]), 7)
+    print("通过  跨页回放片单拖动载荷，落在视频右半区也能开播，两页切换到同一条目")
+    return other
 
 
 async def together(host, player, guest, settings):
@@ -155,6 +187,10 @@ async def check(panel, guest, tmp):
         await action(panel, "ctrl-toggle")
         await player.until("!last.paused")
         print("通过  通过设置分离和左右挂载，共享暂停状态，来回切换未改变画面尺寸")
+        current = await drag_to_player(panel, player, clip)
+        # Local media is matched by name on each machine. Neither client
+        # transfers the file itself when sharing the currently playing item.
+        shutil.copyfile(current, Path(guest.config).parent / "media" / current.name)
         async with connection("server", tmp) as settings:
             await together(panel, player, guest, settings)
     finally:

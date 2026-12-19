@@ -3684,6 +3684,16 @@
       return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }
 
+    function itemDropMode(x, y) {
+      // The whole picture is a play target for playlist items. Only explicit
+      // drop buttons override it. External files retain the split fallback.
+      if (!elVideoSlot.hidden && !isOverDropZone(x, y)) {
+        const r = elVideoSlot.getBoundingClientRect();
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return "play";
+      }
+      return resolveDropMode(x, y);
+    }
+
     function onRootDragOver(e) {
       const crossItem = !internalDrag && hasCrossWindowItem(e);
       if (!internalDrag && !crossItem) return;
@@ -3727,7 +3737,7 @@
 
       // 4. 兜底播放区
       if (crossItem || (internalDrag && internalDrag.kind === "playlist")) {
-        const side = resolveDropMode(x, y);
+        const side = itemDropMode(x, y);
         if (side !== dropState.side) {
           dropState.side = side;
           renderDropZone();
@@ -3745,7 +3755,7 @@
       const overTrash = !dragged.crossWindow && dragged.kind === "playlist" && dragged.scope !== "history" && isOverTrashBar(x, y);
       const overZone = !overTrash && dragged.kind === "playlist" && isOverDropZone(x, y);
       const listHit = (!overTrash && !overZone) ? findListInsertion(x, y) : null;
-      const mode = (!overTrash && !listHit) ? resolveDropMode(x, y) : "";
+      const mode = (!overTrash && !listHit) ? itemDropMode(x, y) : "";
 
       internalDrag = null;
       root.querySelectorAll(".is-dragging").forEach(function (el) { el.classList.remove("is-dragging"); });
