@@ -29,6 +29,7 @@ from ..plugin import BridgePlugin
 from ..queue_store import public_item
 from .catchup import CatchupMixin
 from .room_api import RoomApi
+from .room_lookup import RoomLookup
 
 log = logging.getLogger("yiqikan.sync")
 
@@ -91,6 +92,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     )
 
     # ========================================================== plugin interface
+    def __init__(self):
+        self.lookup = RoomLookup(self)
+
     async def on_enable(self, ctx):
         self.ctx = ctx
         bridge = self.bridge = ctx.bridge
@@ -289,10 +293,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         key = self._key_for_path(path)
         return next((it for it in self.items if self._playing_item_matches(it, key)), None)
 
-    async def _find_room_file(self, item):
-        return await asyncio.get_running_loop().run_in_executor(
-            None, self.finder.find, item.get("name"), item.get("size"))
-
     # ========================================================= mpv commands
     async def _set_pause(self, value):
         value = bool(value)
@@ -423,6 +423,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _on_private_open(self):
         """The bridge opens something this user asked for. It is his own business
         until he shares it."""
+        self.lookup.cancel_play()
         await self._end_chase()
         if self.loading is not None:
             self.loading = None
@@ -589,6 +590,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.sys("你已准备好。再按一次播放就开始")
 
     async def _user_load(self, path):
+        self.lookup.cancel_play()
         self.synced = False
         self.loaded_item = None
         if not path:
@@ -749,7 +751,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         if self.loading is not None and self.loading["id"] == item["id"]:
             return
+        if self.lookup.play is not None:
+            return self.lookup.play
         self._failed = None
+        self.missing = None
         self.pending_untrusted = None
         if self.loading is None and self._playing_item_matches(item, self._key_for_path(self.m.get("path"))):
             self.loaded_item = item["id"]
@@ -766,14 +771,21 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 if not self._desktop:
                     self.sys("房间在放不在信任列表里的网站：%s 。输入 /trust 允许它（本次运行有效）" % host_of(uri), "error")
                 return
-            target = uri
-        else:
-            target = await self._find_room_file(item)
-            if not target:
-                self.missing = item["id"]
-                await self._set_pause(True)
-                self.sys("找不到文件：%s 。把它放进媒体文件夹（media_dirs）后输入 /rescan" % item_label(item), "error")
-                return
+            await self._load_room_target(item, uri)
+            return
+        return self.lookup.start(item, self._found_room_file, playback=True)
+
+    async def _found_room_file(self, item, target, expired):
+        if not target:
+            self.missing = item["id"]
+            await self._set_pause(True)
+            self.sys("查找文件超时，请检查媒体文件夹后重试" if expired else
+                     "找不到文件：%s 。把它放进媒体文件夹（media_dirs）后输入 /rescan" % item_label(item), "error")
+            return {"found": False}
+        await self._load_room_target(item, target)
+        return {"found": True}
+
+    async def _load_room_target(self, item, target):
         self.missing = None
         self.pending_untrusted = None
         exp = self._expected()
@@ -953,6 +965,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.sys("服务器：%s" % msg.get("text", msg.get("code")), "error")
 
     async def _on_snapshot(self, msg):
+        self.lookup.disconnect()
         self.joined = True
         self._room_session = secrets.token_hex(12)
         again, self.entered = self.entered, True
@@ -1027,6 +1040,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if by == self.my_name and cause in ("add", "select", "next", "prev"):
             self._follow_selection = False
         if self.current != old:
+            self.lookup.cancel_play()
             await self._end_chase("房间已换片，已停止追赶")
             self.pending_ctl = self.user_seeking = self.own_seek = None
             self._room_clock_at = None
@@ -1090,6 +1104,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._was_connected = True
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
+            self.lookup.disconnect()
             await self._end_chase("连接断开，已停止追赶")
             await self._set_slow(False)
             self._room_clock_at = None
@@ -1157,7 +1172,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                            and not (self.own_seek and now() < self.own_seek[1])
                            and not (self.pending_ctl and now() < self.pending_ctl[1])),
             "item": self.current if on_cur else None,
-            "loading": self.loading["id"] if self.loading else None,
+            "loading": self.current if self.lookup.play is not None else self.loading["id"] if self.loading else None,
             "missing": self.current if self._missing_now() else None,
             "file": f, "noslow": self.cfg.bool("dont_slow_down_with_me"), "at": self.net.server_now(),
         })
@@ -1191,6 +1206,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
 
     async def _disconnect(self, quiet=False):
+        self.lookup.disconnect()
         await self._end_chase()
         self.waiting = False
         self.pending_ctl = self.user_seeking = self.own_seek = None

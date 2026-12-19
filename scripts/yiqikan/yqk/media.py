@@ -171,6 +171,7 @@ class FileFinder:
         self.privacy = privacy
         self._index = {}
         self._index_time = 0.0
+        self._generation, self._indexed = 0, -1
 
     def note_path(self, path):
         full = os.path.abspath(path)
@@ -206,47 +207,76 @@ class FileFinder:
             if key == want and self._matches(path, size):
                 return path
         if not name.startswith("#"):
-            for d in self.known_dirs + self.media_dirs:
+            for d in self._roots():
                 p = os.path.join(d, name)
                 if self._matches(p, size):
                     return p
-        if time.monotonic() - self._index_time > self.REBUILD_EVERY or want not in self._index:
-            if time.monotonic() - self._index_time > 2.0:
-                self._rebuild()
+        age = time.monotonic() - self._index_time
+        if (self._generation != self._indexed or age > self.REBUILD_EVERY
+                or (age > 2.0 and want not in self._index)):
+            self._rebuild()
         paths = self._index.get(want, ())
         if isinstance(paths, str):
             paths = (paths,)
         return next((p for p in paths if self._matches(p, size)), None)
 
     def invalidate(self):
-        self._index_time = 0.0
+        # A directory can be added while the existing walk is still running.
+        # Mark its generation stale even if that walk publishes afterwards.
+        self._generation += 1
+
+    def _roots(self):
+        seen = set()
+        for root in self.known_dirs + self.media_dirs:
+            canonical = os.path.normcase(os.path.abspath(root))
+            if canonical not in seen:
+                seen.add(canonical)
+                yield root
+
+    def _files(self):
+        # Keep the usual precedence (explicit roots first, parent before
+        # children). scandir yields one entry at a time even for a huge folder.
+        seen = {}
+        stack = [(root, 0) for root in reversed(list(self._roots()))]
+        while stack:
+            root, depth = stack.pop()
+            key = os.path.normcase(os.path.abspath(root))
+            before = seen.get(key)
+            if before is not None and before <= depth:
+                continue
+            seen[key] = depth
+            children = []
+            try:
+                with os.scandir(root) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if (depth < self.MAX_DEPTH and not entry.name.startswith((".", "$"))
+                                        and not (hasattr(entry, "is_junction") and entry.is_junction())):
+                                    children.append((entry.path, depth + 1))
+                            elif before is None and entry.is_file():
+                                yield entry.name, entry.path
+                        except OSError:
+                            continue
+            except (OSError, ValueError):
+                continue
+            stack.extend(reversed(children))
 
     def _rebuild(self):
+        generation = self._generation
         index = {}
-        count = 0
-        for root in self.known_dirs + self.media_dirs:
-            if not os.path.isdir(root):
-                continue
-            base_depth = root.rstrip("\\/").count(os.sep)
-            for dirpath, dirnames, filenames in os.walk(root):
-                if dirpath.count(os.sep) - base_depth >= self.MAX_DEPTH:
-                    dirnames[:] = []
-                dirnames[:] = [d for d in dirnames if not d.startswith((".", "$"))]
-                for fn in filenames:
-                    key = self._key(fn)
-                    path = os.path.join(dirpath, fn)
-                    previous = index.setdefault(key, path)
-                    # Most names are unique. Only allocate a list for collisions.
-                    if isinstance(previous, list):
-                        previous.append(path)
-                    elif previous != path:
-                        index[key] = [previous, path]
-                    count += 1
-                if count > self.MAX_FILES:
-                    break
-            if count > self.MAX_FILES:
+        for count, (fn, path) in enumerate(self._files()):
+            if count == self.MAX_FILES:
                 log.warning("media folders hold more than %d files, index truncated", self.MAX_FILES)
                 break
+            key = self._key(fn)
+            previous = index.setdefault(key, path)
+            # Most names are unique. Only allocate a list for collisions.
+            if isinstance(previous, list):
+                previous.append(path)
+            elif previous != path:
+                index[key] = [previous, path]
         self._index = index
+        self._indexed = generation
         self._index_time = time.monotonic()
         log.info("indexed %d files", len(index))

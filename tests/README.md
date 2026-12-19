@@ -4,6 +4,8 @@
 
 | 命令 | 内容 |
 |---|---|
+| `python tests/test_room_files.py`、`python tests/test_slow_media.py` | 本地同名文件匹配、目录去重、查找超时、切片和退出。加 `--measure` 可单独测量慢盘期间聊天回执 |
+| `python tests/test_shortlinks.py`、`python tests/test_loading.py` | 慢短链接解析与房间授权，迟到的媒体标题和打开请求，不误改其他条目 |
 | `python tests/test_market_tools.py` | 在临时仓库验证模板生成、真实离线及索引安装、历史比对、拒绝链接和写盘中断 |
 | `python tests/test_comments.py` | 公开评论解析、分页和体积限制、换片时丢弃旧响应、刷新失败保留、Unicode 异常 |
 | `python tests/test_bridge.py` | 桥：单机播放、待播列表、房间里的隐私、插件出错隔离、本机控制口（假 mpv） |

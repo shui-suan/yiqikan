@@ -33,6 +33,7 @@ yqk/plugins/catchup.py
 yqk/plugins/danmaku.py
 yqk/plugins/panel.py
 yqk/plugins/room_api.py
+yqk/plugins/room_lookup.py
 yqk/plugins/sync.py
 yqk/preferences.py
 yqk/quality.py

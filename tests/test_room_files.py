@@ -1,4 +1,5 @@
 """Room file matching. Only test-owned files, never the user's configured folders."""
+import asyncio
 import os
 from pathlib import Path
 import sys
@@ -65,6 +66,39 @@ class Matching(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIsNone(finder.find(name))
 
+    def test_overlapping_roots_do_not_drop_deeper_media_or_count_files_twice(self):
+        deep = self.a.parent / "sub"
+        deep.mkdir()
+        target = deep / "find.mkv"
+        target.touch()
+        finder = FileFinder([str(self.root), self.dirs[0], str(self.root)], "hash")
+        finder.MAX_DEPTH = 1
+        name = privacy_name(self.a.name, "hash")
+        self.assertEqual(finder.find(privacy_name(target.name, "hash")), str(target))
+        self.assertCountEqual(finder._index[name], [str(self.a), str(self.b)])
+
+    def test_index_budget_also_applies_to_a_single_directory(self):
+        finder = FileFinder(self.dirs[:1])
+        finder.MAX_FILES = 4
+        for i in range(9):
+            (self.a.parent / str(i)).touch()
+        with self.assertLogs(level="WARNING"):
+            finder._rebuild()
+        self.assertEqual(len(finder._index), 4)
+
+    def test_invalidation_while_walking_survives_publication(self):
+        finder = FileFinder([self.dirs[0]], "hash")
+        walk = finder._files
+
+        def scan():
+            yield from walk()
+            finder.note_path(self.b.parent / "another-file.mkv")
+
+        finder._files = scan
+        name = privacy_name(self.a.name, "hash")
+        self.assertIsNone(finder.find(name, 21))
+        self.assertEqual(finder.find(name, 21), str(self.b))
+
     def test_room_can_keep_both_versions_and_undo_without_name_collision(self):
         server = Server()
         room = Room("观影")
@@ -101,13 +135,16 @@ class RoomSelection(unittest.IsolatedAsyncioTestCase):
             ctx.bridge.cfg.list.return_value = [root]
             ctx.bridge.cfg.bool.return_value = False
             await s.on_enable(ctx)
+            ctx.bridge.plugins = {"sync": s}
+            ctx.bridge.post = lambda fn, *args: asyncio.create_task(fn(*args))
             s.net = Mock(connected=True)
             s._changed = Mock()
             s.joined, s._desktop = True, True
             s.current = 1
             s.items = [dict(kind="file", id=1, name=opened.name, size=6)]
             s._apply = AsyncMock()
-            await s._ensure_loaded()
+            future = await s._ensure_loaded()
+            self.assertEqual(await future, {"found": False})
             self.assertEqual(s.missing, 1)
             self.assertIsNone(s.loaded_item)
             s.mpv.command.assert_not_called()

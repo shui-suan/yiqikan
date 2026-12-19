@@ -385,7 +385,9 @@ class RoomApi:
         self._need_room()
         self.finder.invalidate()
         if self.current is not None and self.loaded_item != self.current and not self.private:
-            await self._ensure_loaded()
+            pending = await self._ensure_loaded()
+            if pending is not None:
+                return pending
         return {"found": self.missing is None}
 
     # --------------------------------------------------------- the room's list
@@ -474,21 +476,23 @@ class RoomApi:
         return {"trash_id": target}
 
     async def _do_collect(self, args):
-        from ..queue_store import handle
+        from ..queue_store import make_item
         item = self._need_item(args)
+        to = as_int(args.get("to"))
+        if args.get("to") is not None and to is None:
+            raise BridgeError("BAD_REQUEST", "插入位置必须是整数")
+
+        async def collect(actual, local, expired):
+            if not local:
+                raise BridgeError("INVALID_MEDIA", "本机没有匹配的文件，暂时不能收藏")
+            result = self.bridge.store.add([local], to=to)
+            self.bridge._queue_changed()
+            return result
+
         if item["kind"] == "url":
             raw = {"input": item["uri"], "title": item.get("title")}
-        else:
-            path = await self._find_room_file(item)
-            if not path:
-                raise BridgeError("INVALID_MEDIA", "本机没有匹配的文件，暂时不能收藏")
-            raw = {"input": path}
-        payload = {"items": [raw]}
-        if args.get("to") is not None:
-            payload["to"] = args["to"]
-        result = handle(self.bridge.store, "queue.add", payload)
-        self.bridge._queue_changed()
-        return result
+            return await collect(item, make_item(raw), False)
+        return self.lookup.start(item, collect)
 
     def _trash_page(self, args):
         start = max(0, as_int(args.get("offset")) or 0)
@@ -586,7 +590,7 @@ class RoomApi:
                 "boost": self._hold is not None,
                 "private": self.private and self._in_room(), "members": members,
                 "waiting": bool(self.waiting and it and self._in_room()),
-                "loading": self.loading is not None,
+                "loading": self.loading is not None or self.lookup.play is not None,
                 "title": item_label(it) if it else "", "count": len(self.items),
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": item_label(it),
                                                     "uri": it.get("uri")},
