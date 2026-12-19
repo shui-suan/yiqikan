@@ -188,6 +188,8 @@
 .mk-intro { margin-bottom: 12px; }
 .mk-intro .mk-symbol { width: 44px; height: 44px; }
 .mk-intro strong { font-size: 15px; }
+.yqk-market .mk-params { margin-top: 12px; font-variant-numeric: tabular-nums; }
+.mk-params b { margin-right: 4px; font-weight: 600; }
 .mk-version { justify-content: space-between; margin: 12px 0 6px; }
 .mk-buttons { flex-wrap: wrap; margin-top: 10px; }
 .mk-section, .mk-more { border-top: 1px solid var(--yqk-line); padding-top: 12px; margin-top: 14px; }

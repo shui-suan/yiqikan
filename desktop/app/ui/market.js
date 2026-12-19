@@ -38,6 +38,8 @@
     `<option value="${key}"${key === selected ? " selected" : ""}>${label}</option>`;
   const describe = obj => obj.permissions.map(k => permissions[k]).join(" · ");
   const scale = key => fields[key][4] === "%" ? 100 : 1;
+  const params = settings => Object.keys(fields).filter(k => Object.hasOwn(settings, k))
+    .map(k => fields[k][0] + " " + Math.round(settings[k] * scale(k) * 100) / 100 + fields[k][4]).join(" · ");
   const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
   function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
@@ -245,17 +247,23 @@
         action = `<span class="mk-warning">${esc(d.blocked || "请先返回列表修复插件存档")}</span>`;
       } else if (!d.installed) {
         action = btn("install", "允许并安装", "mk-install");
+      } else if (current && preview) {
+        action = btn("current", "同一版本已安装，查看设置", "plain");
       } else if (current) {
         if (d.update && !preview) action += btn("latest", "查看更新 " + d.update, "mk-install");
         if (!d.needs_grant || d.enabled) action += btn("toggle", d.enabled ? "停用" : "启用", "plain");
         else action += '<small>允许下方权限后可启用</small>';
       } else if (update) {
         action = btn("update", "更新到 " + obj.version, "mk-install");
+      } else if (preview) {
+        action = btn("current", "查看已装版本", "plain");
       } else if (d.previous !== obj.version) {
         action = "<small>仅供查阅</small>";
       }
       const versionList = versions.map(r => choice(r.version, "v" + r.version + (r.compatible ? "" : " · 不兼容"), obj.version)).join("");
       const label = d.installed ? `已装 v${d.installed} · ${d.enabled ? "已启用" : "已停用"}` : "尚未安装";
+      const configLabel = d.installed && update ? "更新后" : obj.version === d.previous ? "回退后" : "默认设置";
+      const canRollback = d.previous && versions.some(r => r.version === d.previous && r.compatible);
       content.innerHTML = `<div class="mk-detail">
         <div class="mk-intro">${symbol(obj.kind)}<div><strong>${esc(obj.name)}</strong>
           <small>${esc(obj.author)} · ${titles[obj.kind]} · ${d.source === "local" || preview ? "离线包" : "市场"}</small></div></div>
@@ -264,6 +272,7 @@
           `<select class="mk-release" aria-label="查看版本">${versionList}</select>` : `<span>v${obj.version}</span>`}
           <small>${label}</small></div>
         <p class="mk-changes">${esc(obj.changes)}</p>
+        ${!current ? `<p class="mk-params"><b>${configLabel}</b> ${params(d.settings)}</p>` : ""}
         ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
         ${d.active_other && !d.enabled ? `<p class="mk-warning">启用后会停用「${esc(d.active_other)}」</p>` : ""}
         ${obj.kind === "danmaku" && !enabled("danmaku") ?
@@ -272,7 +281,7 @@
         ${current && !preview && !d.damaged ? clockSlot(obj.id, d.clock, true) : ""}
         ${current && d.compatible && !d.damaged && !preview ? editForm(d) : ""}
         ${d.installed && !d.damaged && !preview ? `<div class="mk-section mk-buttons">
-          ${d.previous ? btn("rollback", "回退到 " + d.previous) : ""}
+          ${canRollback ? btn("rollback", "回退到 " + d.previous) : ""}
           ${btn("uninstall", "卸载", "quiet mk-remove")}</div>` : ""}
         <details class="mk-more"><summary>包信息</summary><p>${esc(obj.id)} · API ${obj.api.min}–${obj.api.max}</p><small>SHA-256<br>${esc(d.sha256)}</small></details>
       </div>`;

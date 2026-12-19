@@ -109,23 +109,41 @@ def _list(payload, state, catalog, summaries):
 
 def _detail(pid, state, catalog, payload, local=None):
     row = state["installed"].get(pid)
-    group = _group(pid, catalog, row)
+    group = dict(_group(pid, catalog, row))
     if not group and not row and not local:
         raise BridgeError("NOT_FOUND", "找不到插件")
     current = metadata(row) if row else None
     if local and current and (current["author"] != local["author"] or current["kind"] != local["kind"]):
         raise BridgeError("CONFLICT", "已安装同名插件，请核对作者和类别")
+    # A local or rolled-back release may no longer exist in the feed. Prefer
+    # the exact stored bytes for review and never show a different manifest
+    # under the version of an installed or restorable package.
+    saved = {}
+    if row:
+        for copy in (row, row["previous"]):
+            if copy:
+                obj = metadata(copy)
+                saved[obj["version"]] = copy
+                group[obj["version"]] = obj
+        if local and local["version"] in saved and s.digest(local) != saved[local["version"]]["release"]["sha256"]:
+            raise BridgeError("CONFLICT", "同版本内容与本机记录不一致，请核对来源或使用新版本号")
     ver = payload.get("version")
     if ver is not None:
         s.version(ver)
     if local:
         target = local
     elif ver is not None:
-        target = current if current and current["version"] == ver else group.get(ver)
+        target = group.get(ver)
     else:
         target = current or _latest(group)
     if not target:
         conflict()
+    stored = saved.get(target["version"])
+    effective = dict(target["defaults"])
+    if stored:
+        effective = options(stored)
+    elif row and s.version(target["version"]) > s.version(current["version"]):
+        effective.update(row["overrides"])
     info = _summary(pid, catalog, row) if row or group else None
     active = next((metadata(r)["name"] for i, r in state["installed"].items()
                    if i != pid and r["enabled"] and metadata(r)["kind"] == target["kind"]), None)
@@ -134,8 +152,8 @@ def _detail(pid, state, catalog, payload, local=None):
         installed=current["version"] if current else None,
         enabled=bool(info and info["enabled"]), update=info["update"] if info else None,
         needs_grant=bool(row and set(row["grants"]) != set(target["permissions"])),
-        source="local" if local else (row["source"] if row and current == target else "catalog"),
-        grants=row["grants"] if row else [], settings=options(row) if row else target["defaults"],
+        source="local" if local else (stored["source"] if stored else "catalog"),
+        grants=row["grants"] if row else [], settings=effective,
         active_other=active,
         previous=metadata(row["previous"])["version"] if row and row["previous"] else None,
         releases=[{"version": obj["version"], "compatible": s.compatible(obj)}

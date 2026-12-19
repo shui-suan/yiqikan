@@ -209,6 +209,36 @@ class StoreTests(unittest.TestCase):
         self.cmd("rollback", id=obj["id"])
         self.assertEqual(self.cmd("detail", id=obj["id"])["installed"], "1.0.0")
 
+    def test_offline_preview_cannot_relabel_installed_or_rollback_package(self):
+        one = custom()
+        two = custom(version="1.1.0", defaults=dict(minutes=90))
+        self.install(one["id"], one["version"], package=as_file(one))
+        self.install(two["id"], two["version"], "update", as_file(two))
+        for obj in (one, two):
+            with self.subTest(version=obj["version"]):
+                with self.assertRaises(BridgeError) as fail:
+                    self.cmd("inspect", package=as_file(dict(obj, changes="different")))
+                self.assertEqual(fail.exception.code, "CONFLICT")
+                self.assertEqual(self.cmd("inspect", package=as_file(obj))["manifest"], obj)
+
+    def test_offline_revision_selector_previews_effective_settings(self):
+        one = custom()
+        two = custom(version="1.1.0", defaults=dict(minutes=90))
+        pid = one["id"]
+        self.install(pid, one["version"], package=as_file(one))
+        self.assertEqual(self.cmd("inspect", package=as_file(two))["settings"], {"minutes": 90})
+        self.cmd("settings", id=pid, settings={"minutes": 23})
+        self.assertEqual(self.cmd("inspect", package=as_file(two))["settings"], {"minutes": 23})
+        self.install(pid, two["version"], "update", as_file(two))
+        self.cmd("settings", id=pid, settings={"minutes": 53})
+        previous = self.cmd("detail", id=pid, version="1.0.0")
+        self.assertEqual(previous["manifest"], one)
+        self.assertEqual(previous["settings"], {"minutes": 23})
+        self.assertEqual(previous["source"], "local")
+        self.assertEqual([r["version"] for r in previous["releases"]], ["1.1.0", "1.0.0"])
+        self.cmd("rollback", id=pid)
+        self.assertEqual(self.cmd("detail", id=pid)["settings"], previous["settings"])
+
     def test_exclusivity_offline_and_search(self):
         self.install()
         self.install(STYLE)
