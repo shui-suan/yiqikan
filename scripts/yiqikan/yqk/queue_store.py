@@ -69,9 +69,10 @@ def file_lock(path, timeout=3.0):
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except OSError:
-                if time.monotonic() > deadline:
-                    raise BridgeError("INTERNAL_ERROR", "片单文件正被别的程序占用，请再试一次")
-                time.sleep(0.01)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise BridgeError("STORAGE_BUSY", "其他程序正在保存本机数据，请稍后重试")
+                time.sleep(min(.01, remaining))
         try:
             yield
         finally:
@@ -341,8 +342,9 @@ def _copy(data):
 
 
 class QueueStore:
-    def __init__(self, data_dir=None, privacy="raw"):
+    def __init__(self, data_dir=None, privacy="raw", *, lock_timeout=3.0):
         self.dir = data_dir or default_data_dir()
+        self.lock_timeout = lock_timeout
         self.privacy = privacy          # how pages for the entries show file names
         self.path = os.path.join(self.dir, "queue.json")
         self.lock = os.path.join(self.dir, "queue.lock")
@@ -391,8 +393,13 @@ class QueueStore:
         if _trim(data) and rejected is None:
             # Re-read under the lock before committing expiry. A second process
             # may have added items since our first read.
-            with self._edit() as fresh:
-                return fresh
+            try:
+                with self._edit(wait=False) as fresh:
+                    return fresh
+            except (BridgeError, OSError):
+                # Never lose the readable playlist over an opportunistic
+                # cleanup. _trim already removed expired rows in memory.
+                data["warning"] = "回收站已隐藏过期记录，磁盘清理将在下次读写时重试。"
         if rejected is not None:
             data["warning"] = "已跳过损坏的片单记录。下次保存前会在数据目录备份原文件。"
         return data
@@ -506,8 +513,8 @@ class QueueStore:
 
     # ------------------------------------------------------------- writing
     @contextlib.contextmanager
-    def _edit(self):
-        with file_lock(self.lock):
+    def _edit(self, wait=True):
+        with file_lock(self.lock, self.lock_timeout if wait else 0):
             data, rejected = self._read()
             # Edits replace fields on live rows and slots on trash records.
             # Nested values (including recycled media) are immutable here.

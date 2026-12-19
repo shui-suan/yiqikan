@@ -80,8 +80,9 @@ def _order(items):
 class History:
     SAVE_EVERY = 15.0     # seconds of playing between two saves (tests make it shorter)
 
-    def __init__(self, data_dir, privacy="raw", enabled=True):
+    def __init__(self, data_dir, privacy="raw", enabled=True, *, lock_timeout=3.0):
         self.dir = data_dir
+        self.lock_timeout = lock_timeout
         self.path = os.path.join(data_dir, "history.json")
         self.lock = os.path.join(data_dir, "history.lock")
         self.privacy = privacy
@@ -110,7 +111,7 @@ class History:
     def _edit(self, change, clearing=False):
         """Read, change, write under the lock. True if the list as the page shows
         it (which entries, in which order, which are done) is different now."""
-        with file_lock(self.lock):
+        with file_lock(self.lock, self.lock_timeout):
             items, rejected = self._read()
             before = _order(items)
             if change(items) is False:
@@ -225,7 +226,11 @@ class History:
 
     def due(self):
         s = self.session
-        return s is not None and time.monotonic() - s["at"] >= self.SAVE_EVERY
+        return (self.enabled and s is not None and not s["dropped"]
+                and time.monotonic() - s["at"] >= (2 if s.get("busy") else self.SAVE_EVERY))
+
+    def retry_due(self):
+        return self.due() and self.session.get("busy", False)
 
     def note(self, ended=False):
         """Remember where the playing file is. True if the page should be told."""
@@ -241,6 +246,8 @@ class History:
         done = ended or finished(pos, dur)
         progress = round(pos, 1), round(dur, 1), done, s["title"]
         if s.get("last") == progress:
+            s.pop("busy", None)
+            s.pop("failures", None)
             s["at"] = time.monotonic()
             return False
 
@@ -260,9 +267,16 @@ class History:
         try:
             changed = self._edit(change)
         except (BridgeError, OSError) as err:
-            log.warning("history not saved: %s", getattr(err, "code", type(err).__name__))
+            s["failures"] = s.get("failures", 0) + 1
+            if s["failures"] == 1:
+                log.warning("history not saved: %s", getattr(err, "code", type(err).__name__))
+            # Keep the newest position only for this session. Never schedule
+            # a late write that might undo a deletion or overwrite another play.
+            s["busy"] = getattr(err, "code", None) == "STORAGE_BUSY"
             s["at"] = time.monotonic()
             return False
+        s.pop("busy", None)
+        s.pop("failures", None)
         s["saved"] = True
         s["last"] = progress
         s["at"] = time.monotonic()

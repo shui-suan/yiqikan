@@ -81,8 +81,11 @@ class Bridge:
         self.lua_name = lua_name
         self.script_dir = script_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.instance_id = "yqk-" + secrets.token_hex(4)
-        self.store = QueueStore(data_dir, cfg.str("filename_privacy"))
-        self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"))
+        # Don't hold the shared playback, room and chat queue for the three
+        # seconds a standalone importer can afford to wait for another writer.
+        self.store = QueueStore(data_dir, cfg.str("filename_privacy"), lock_timeout=.04)
+        self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"),
+                               lock_timeout=.04)
         self.queue = None
         self.m = {k: None for k in OBSERVED}
         self.pos = None
@@ -101,6 +104,7 @@ class Bridge:
         self._redirects = {}
         self.item_id = None             # entry of the personal list that is playing
         self._played_id = None
+        self._played_retry = None
         self.item_index = None          # its place, for when it gets removed meanwhile
         self.pending_trust = None
         self.session_trusted = set()
@@ -473,6 +477,7 @@ class Bridge:
             self.entry = e.get("playlist_entry_id")
             self.frame_ready = False
             self._played_id = None
+            self._played_retry = None
             self._push_playback()
         elif name == "playback-restart":
             self.frame_ready = True        # also after seeks; the page only waits after start-file
@@ -678,8 +683,11 @@ class Bridge:
         if self.m.get("path"):
             self.pos = await self.mpv.get("time-pos")
             self._push_playback()
-            if not self.m.get("pause"):
+            if not self.m.get("pause") or self.history.retry_due():
                 self._history()
+            if self._played_retry and now() >= self._played_retry:
+                self._played_retry = None
+                self._mark_personal_played()
         else:
             self.pos = None
         await self._quality.tick()
@@ -859,7 +867,8 @@ class Bridge:
     def _history(self, force=False, ended=False, end=False):
         """Keep the watch history up to date; tell the page only when its list changes."""
         h = self.history
-        if h.session is None:
+        session = h.session
+        if session is None:
             return
         h.track(self.pos, self.m.get("duration"))
         if end:
@@ -870,6 +879,13 @@ class Bridge:
             return
         if changed:
             self.emit_entry("history.updated", h.page())
+        failures = session.get("failures", 0)
+        if not failures:
+            session.pop("warned", None)
+        elif (not session["dropped"] and not session.get("warned")
+              and (end or ended or failures > 1 or not session.get("busy"))):
+            session["warned"] = True
+            self.toast("warn", "这次观看进度暂未保存，请检查文件占用、磁盘空间和写入权限。")
 
     def _push_playback(self):
         if self.control and self.control.listening("playback"):
@@ -889,9 +905,12 @@ class Bridge:
         try:
             changed = self.store.mark_played(self.item_id)
             self._played_id = self.item_id
+            self._played_retry = None
             if changed:
                 self._queue_changed()
         except (BridgeError, OSError) as exc:
+            if getattr(exc, "code", None) == "STORAGE_BUSY":
+                self._played_retry = now() + 2
             log.warning("could not mark the personal queue entry played: %s", type(exc).__name__)
 
     def _queue_changed(self):
