@@ -11,9 +11,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rig import (CHECK_VIDEO, HOST, App, click, client, glide, idle_seconds, json, key, mouse, pid_of,  # noqa: E402
+from rig import (CHECK_VIDEO, HOST, App, class_of, click, client, glide, idle_seconds, json, key, mouse, pid_of,  # noqa: E402
                  press, region, release, u, w, wheel, windows)
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -336,6 +337,158 @@ async def sizes(tmp):
         await again.close()
 
 
+u.GetWindow.argtypes = [w.HWND, w.UINT]
+u.GetWindow.restype = w.HWND
+u.IsIconic.argtypes = u.IsWindowVisible.argtypes = [w.HWND]
+dwm = ctypes.WinDLL("dwmapi")
+
+
+def seen_rect(h):
+    """窗口看得见的部分（不含四周看不见的拖动边框）。"""
+    r = w.RECT()
+    if dwm.DwmGetWindowAttribute(w.HWND(h), 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+        u.GetWindowRect(h, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def work_area(h):
+    class MI(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("monitor", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
+    u.MonitorFromWindow.restype = w.HANDLE
+    u.MonitorFromWindow.argtypes = [w.HWND, w.DWORD]
+    mi = MI()
+    mi.size = ctypes.sizeof(MI)
+    u.GetMonitorInfoW(u.MonitorFromWindow(h, 2), ctypes.byref(mi))
+    return mi.work.left, mi.work.top, mi.work.right, mi.work.bottom
+
+
+async def dual(tmp):
+    print("\n--- 双窗口：面板窗 + 放映窗（desktop.json 里 windows: dual）")
+    app = App(tmp, "d")
+    app.settings["windows"] = "dual"
+    await app.start()
+    sessions = {}
+    try:
+        for _ in range(100):
+            pages = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json" % app.port, timeout=2))
+            pages = [p for p in pages if p["type"] == "page" and "role=" in p["url"]]
+            if len(pages) == 2:
+                break
+            await asyncio.sleep(0.1)
+        check("两个页面，地址分别带 role=player 和 role=panel",
+              sorted("panel" if "role=panel" in p["url"] else "player" for p in pages) == ["panel", "player"], [p["url"] for p in pages])
+        for pg in pages:
+            r = await app.cdp.send("Target.attachToTarget", {"targetId": pg["id"], "flatten": True})
+            sessions["panel" if "role=panel" in pg["url"] else "player"] = r["sessionId"]
+
+        async def js(role, expr):
+            r = await app.cdp.send("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True},
+                                   session=sessions[role], timeout=60)
+            if r.get("exceptionDetails"):
+                raise AssertionError(json.dumps(r["exceptionDetails"], ensure_ascii=False)[:600])
+            return r["result"].get("value")
+
+        async def ask(role, kind, payload=None, wait=0.4):
+            v = await js(role, "demo.client.request(%s,%s).then(r=>r,e=>({error:e.code}))" % (json.dumps(kind), json.dumps(payload or {})))
+            await asyncio.sleep(wait)
+            return v
+
+        async def until(role, expr, timeout=20):
+            for _ in range(int(timeout * 10)):
+                if await js(role, expr):
+                    return True
+                await asyncio.sleep(0.1)
+            return False
+
+        for role in ("panel", "player"):
+            await until(role, "window.demo && demo.state && demo.state.bridge", 30)
+        forms = [h for h in windows() if pid_of(h) == app.proc.pid and class_of(h).startswith("WindowsForms")]
+        main = next((h for h in forms if u.GetWindow(h, 4) in forms), None)
+        panel = u.GetWindow(main, 4) if main else None
+        app.hwnd = panel or app.hwnd
+        await asyncio.sleep(0.8)
+        check("放映窗挂在面板窗名下（任务栏只有面板）", bool(main and panel))
+        check("空闲时只显示面板", u.IsWindowVisible(panel) and not u.IsWindowVisible(main))
+        sp, sv = await ask("panel", "window.state"), await ask("player", "window.state")
+        check("window.state 按页面给角色", sp.get("role") == "panel" and sv.get("role") == "player"
+              and sp.get("docked") == "right" and sp.get("player_visible") is False, (sp, sv))
+
+        r = await ask("panel", "open", {"input": CHECK_VIDEO})
+        check("面板页能开视频", r.get("status") == "loaded", r)
+        both = await until("player", "demo.play.pos > 0.2") and await until("panel", "demo.play.pos > 0.2")
+        check("本机桥的推送两边都收到", both)
+        await ask("player", "window.compact", {"on": False})
+        check("放映窗页发的收放请求不算", not u.IsWindowVisible(main))
+        snap = await ask("panel", "window.snapshot", {})
+        check("面板页截图返回 NO_VIDEO", snap.get("error") == "NO_VIDEO", snap)
+
+        await ask("panel", "window.compact", {"on": False, "height": 500}, 0.8)
+        m, pn = seen_rect(main), seen_rect(panel)
+        k = u.GetDpiForWindow(panel) / 96
+        check("面板页要展开：放映窗出现在面板左边，贴边、顶对齐、等高",
+              u.IsWindowVisible(main) and abs(m[2] - pn[0]) <= 1 and m[1] == pn[1] and abs((m[3] - m[1]) - (pn[3] - pn[1])) <= 1, (m, pn))
+        mpv = next((h for h in windows(main) if class_of(h) == "mpv"), None)
+        check("放映窗里有画面，面板页的布局没把它藏掉", mpv is not None and client(mpv)[2] > 300, mpv and client(mpv))
+
+        r0 = w.RECT()
+        u.GetWindowRect(main, ctypes.byref(r0))
+        u.SetWindowPos(main, None, r0.left - 80, r0.top + 40, 0, 0, 0x15)
+        await asyncio.sleep(0.3)
+        m, pn = seen_rect(main), seen_rect(panel)
+        check("拖放映窗，面板跟着走", abs(m[2] - pn[0]) <= 1 and m[1] == pn[1], (m, pn))
+        r1 = w.RECT()
+        u.GetWindowRect(panel, ctypes.byref(r1))
+        u.SetWindowPos(panel, None, r1.left + 50, r1.top - 20, 0, 0, 0x15)
+        await asyncio.sleep(0.3)
+        m, pn = seen_rect(main), seen_rect(panel)
+        check("拖面板，放映窗跟着走", abs(m[2] - pn[0]) <= 1 and m[1] == pn[1], (m, pn))
+
+        st = await ask("panel", "window.panel_dock", {"side": "left"})
+        m, pn = seen_rect(main), seen_rect(panel)
+        check("window.panel_dock left：面板换到左边", st.get("docked") == "left" and abs(pn[2] - m[0]) <= 1, (st.get("docked"), m, pn))
+        await ask("panel", "window.panel_dock", {"side": "right"})
+
+        u.ShowWindow(main, 3)
+        await asyncio.sleep(0.8)
+        m, pn, wa = seen_rect(main), seen_rect(panel), work_area(main)
+        check("最大化放映窗，给面板留出右边",
+              abs(m[0] - wa[0]) <= 2 and abs(m[2] - pn[0]) <= 2 and abs(pn[2] - wa[2]) <= 2 and abs((pn[3] - pn[1]) - (wa[3] - wa[1])) <= 2,
+              (m, pn, wa))
+        u.ShowWindow(main, 4)
+        await asyncio.sleep(0.6)
+
+        await ask("panel", "window.compact", {"on": True, "height": 500}, 0.6)
+        pn = seen_rect(panel)
+        check("面板页要收起：放映窗隐藏，面板回到自己的高度", not u.IsWindowVisible(main) and abs((pn[3] - pn[1]) - round(500 * k)) <= 1,
+              (u.IsWindowVisible(main), pn))
+
+        u.ShowWindow(panel, 7)                                              # 最小化，不激活
+        await asyncio.sleep(0.4)
+        await ask("panel", "window.compact", {"on": False}, 0.6)
+        check("面板最小化时开播不把窗口抢回来", u.IsIconic(panel) and not u.IsWindowVisible(main))
+        u.ShowWindow(panel, 4)
+        await asyncio.sleep(0.8)
+        check("还原面板后放映窗再露出来", u.IsWindowVisible(main) and not u.IsIconic(panel))
+        await ask("player", "window.minimize", {}, 0.6)
+        check("放映窗页最小化：两个窗口一起进任务栏", u.IsIconic(panel) and not u.IsWindowVisible(main))
+        u.ShowWindow(panel, 4)
+        await asyncio.sleep(0.8)
+        check("还原后两个窗口都回来", u.IsWindowVisible(main) and u.IsWindowVisible(panel))
+        log = app.log()
+        check("日志记了放映窗的显示和隐藏", "player window shown" in log and "player window hidden" in log, log[-600:])
+
+        kids = children(app.proc.pid)
+        await js("panel", "demo.client.request('window.close')")
+        for _ in range(100):
+            if app.proc.poll() is not None:
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(0.5)
+        check("面板页 window.close 退出整个程序，mpv 一起结束", app.proc.poll() is not None and not alive(kids), alive(kids))
+    finally:
+        await app.close()
+
+
 async def scales(tmp):
     print("\n--- 界面缩放（用浏览器的强制缩放模拟，没有改系统设置）")
     for scale in (1.25, 1.5, 1.75, 2):
@@ -535,6 +688,7 @@ async def main():
         else:
             await layout(tmp)
             await sizes(tmp)
+            await dual(tmp)
             await transition(tmp)
             await crash(tmp)
             await scales(tmp)

@@ -10,14 +10,23 @@
 - 面板高度：用户拖过面板边框以后一直用用户的高度，`window.compact` 里的 `height` 不再生效。没拖过时，`height` 是默认值（仍限 360–700）。
 - 无边框面板最下面留了一条约 4 px 的窄边，鼠标放上去就能拖高度。页面想自己画拖动条，按下时调 `window.panel_resize {edge:"bottom"|"top"}`，和 `window.panel_move` 用法一样。
 - `window.layout_reset` 清掉记下的大小，恢复默认 1280×800 和页面给的面板高度。
-- `window.state` 新增 `role`（现在固定 `"combined"`）、`docked`（现在固定 `"none"`）、`panel_height`（逻辑像素）、`panel_height_fixed`（用户拖过为 true）。
+- `window.state` 新增 `role`（单窗口时为 `"combined"`）、`docked`（单窗口时为 `"none"`）、`player_visible`、`panel_height`（逻辑像素）、`panel_height_fixed`（用户拖过为 true）。
 - `desktop.log` 记录每次窗口尺寸变化和原因，例如 `window 收起: 1280x800 -> 360x416 (面板)`、`window 用户拖动`、`window 换屏缩放 144 dpi`、`window 最大化`、`window 系统`。画面尺寸变化记为 `video <原因>: 旧 -> 新 at x,y`。页面可以在 `window.video` 里带上可选的 `reason` 字符串，日志就写这个原因，不带就写「页面布局」。
 
 ### 拖放插入位置
 
 - `window.drop {mode, to?}`：`to` 是零基插入位置，宿主原样转给 `room.add_files {files, to}` 或 `queue.add {items, to}`。播放模式下第一个文件直接播放，其余从 `to` 开始插入。不带 `to` 时加到末尾。现在的后端会忽略 `to`。
 
-## 二、双窗口（下一步，按这个约定开发页面）
+## 二、双窗口
+
+第 1 步已经可用，在 `desktop.json` 里写 `"windows": "dual"` 打开，默认仍是单窗口。已经做到：两个窗口共用一条本机桥连接，左右挂载，空闲时只显示面板，拖动任一窗口另一个都跟着走，最大化时给面板让出一边，最小化两窗一起，面板最小化期间开播不会被抢回来。第 2 步（拖动分离和挂载的落点预览、跨屏、记住布局、自定义拖动类型挖空画面）还没做。
+
+**对页面的要求（双窗口时）：**
+
+- 只有面板页发的 `window.compact` 有效，放映窗页发的会被忽略。面板页要按单窗口的同一套规则判断「现在该不该显示画面」，再把结果发出来：`on: true` 隐藏放映窗，`on: false` 露出放映窗。不能因为自己是 panel 就固定发 `on: true`。
+- 面板页发的 `window.video` 会被忽略，`window.snapshot` 返回 `NO_VIDEO`。
+- `window.gesture`、`window.pointer`、`window.drag`、`window.key` 只推给放映窗页。本机桥的推送和 `window.state` 两边都会收到，其中 `window.state` 的 `role` 按页面分别给出，另外带 `player_visible`。
+- 放映窗不在任务栏单独出现，永远叠在面板上面。点放映窗标题栏的最小化，两个窗口一起最小化。点关闭，或从任何一边发 `window.close`，都会退出程序。
 
 ### 结构
 
@@ -43,5 +52,5 @@
 
 ### 宿主分两步交付
 
-1. 两个窗口、共享一条 bridge 连接、右侧挂载、空闲时只显示面板。
-2. 拖动分离与挂载、落点预览、左侧挂载、跨屏和缩放、记住布局、接受自定义拖动类型。
+1. 已完成：两个窗口共用一条 bridge 连接，左右挂载（`window.panel_dock`），空闲时只显示面板。
+2. 待做：拖动分离和挂载、落点预览、跨屏和缩放、记住布局、接受自定义拖动类型。

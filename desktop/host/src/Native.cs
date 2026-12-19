@@ -31,6 +31,7 @@ namespace Yiqikan
         [DllImport("gdi32.dll")] public static extern int CombineRgn(IntPtr dest, IntPtr a, IntPtr b, int mode);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
         [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr hwnd, bool enable);
         [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern IntPtr SetCursor(IntPtr cursor);
