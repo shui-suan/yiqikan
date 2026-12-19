@@ -287,6 +287,9 @@
       '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
     let headerContent = "";
     let landingHtml = "";
+    let membersHtml = "";
+    let listRender = null;
+    let sideListHtml = "";
     let chatMounted = false;
     let chatDraft = "";
     let displayedChat = null;
@@ -975,7 +978,10 @@
         height = Math.min(700, Math.max(416, 210 + st.queue.items.length * 52 +
           (st.playback.loaded ? 164 : st.history.length ? 130 : 0)));
       }
-      windowResize = client.setWindowMode(compact, height, compact && !compactByChoice && !st.playback.loaded && !st.drawer);
+      // The detached panel must fit chat and playlists even when launched empty.
+      // Only an explicit native resize should override its steady default.
+      windowResize = client.setWindowMode(compact, st.role === "panel" ? 680 : height,
+        compact && !compactByChoice && !st.playback.loaded && !st.drawer);
     }
 
     // 提示留在片单与成员之间。侧栏关闭时改用浮层，不占用画面尺寸。
@@ -1112,6 +1118,8 @@
         chatDraft = "";
         chatSession++;
         displayedChat = null;
+        listRender = null;
+        membersHtml = sideListHtml = "";
         r.chat = [];
         unread = 0;
         r.following = false;
@@ -1900,10 +1908,22 @@
     }
 
     function buildUnifiedPlaylistHtml(items, scope, opts) {
-      const o = opts || {};
+      // List updates replace their item array. A latency or chat event must
+      // not rebuild hundreds of rows, remove focus or interrupt a drag.
+      const compact = !!opts?.compact;
+      const total = scope === "room" ? st.room.playlistTotal : st.queue.total;
+      const key = [items, scope, compact, total, st.playedOpen[scope], st.room.active,
+        st.room.following, st.room.currentItemId, st.room.clock?.paused, st.currentId,
+        st.playback.loaded, st.playback.paused, st.playback.ended];
+      if (!listRender || key.some((value, i) => value !== listRender.key[i])) {
+        listRender = {key, html:buildRowGroups(items, scope, compact, total)};
+      }
+      return listRender.html;
+    }
+
+    function buildRowGroups(items, scope, compact, total) {
       const showRoom = scope === "room";
       const inRoom = st.room.active;
-      const compact = Boolean(o.compact);
 
       if (!items.length) {
         return (
@@ -1969,24 +1989,25 @@
       const scopeKey = showRoom ? "room" : "personal";
       const isPlayedOpen = playedList.length > 0 && st.playedOpen[scopeKey];
       const groupTitle = unplayedList.some(entry => entry.isCur) ? "当前与未播放" : "未播放";
+      const partial = items.length < total;
+      const count = n => partial ? "已加载 " + n : n;
       const listAttr = ' data-list-scope="' + scopeKey + '"';
       const html =
-        '<div class="yqk-group-label"' + listAttr + '><span>' + groupTitle + '</span><span class="yqk-num">' + unplayedList.length + '</span></div>' +
+        '<div class="yqk-group-label"' + listAttr + '><span>' + groupTitle + '</span><span class="yqk-num">' + count(unplayedList.length) + '</span></div>' +
         (unplayedList.length
           ? '<div class="yqk-rows"' + listAttr + '>' + unplayedList.map(renderRow).join("") + '</div>'
-          : '<div class="yqk-group-empty"' + listAttr + '>没有未播放的影片</div>') +
+          : '<div class="yqk-group-empty"' + listAttr + '>' + (partial ? "已加载的影片都看过了" : "没有未播放的影片") + '</div>') +
         (playedList.length
           ? '<button type="button" class="yqk-group-toggle" data-act="toggle-played" data-scope="' + scopeKey + '"' + listAttr + ' aria-expanded="' + isPlayedOpen + '">' +
-              '<span>已播放<span class="yqk-num">' + playedList.length + '</span></span>' +
+              '<span>已播放<span class="yqk-num">' + count(playedList.length) + '</span></span>' +
               icon(isPlayedOpen ? "down" : "right", 13) +
             '</button>' +
             '<div class="yqk-rows yqk-played-rows"' + listAttr + (isPlayedOpen ? "" : " hidden") + '>' +
               playedList.map(renderRow).join("") +
             '</div>'
-          : '<div class="yqk-group-label"' + listAttr + '><span>已播放</span><span class="yqk-num">0</span></div>');
+          : '<div class="yqk-group-label"' + listAttr + '><span>已播放</span><span class="yqk-num">' + count(0) + '</span></div>');
 
-      return html + moreButton(showRoom ? "room-more" : "queue-more", scope,
-        items.length, showRoom ? st.room.playlistTotal : st.queue.total);
+      return html + moreButton(showRoom ? "room-more" : "queue-more", scope, items.length, total);
     }
 
     function miniLabel() {
@@ -2771,7 +2792,7 @@
             '</div>' +
           '</div>' +
           '<div class="yqk-drawer-foot">' +
-            '<button type="button" class="yqk-btn quiet sm" data-act="reset-layout" title="恢复默认窗口尺寸和位置">恢复默认尺寸</button>' +
+            '<button type="button" class="yqk-btn quiet sm" data-act="reset-layout" title="恢复默认窗口尺寸">恢复默认尺寸</button>' +
             '<button type="button" class="yqk-btn plain sm" data-act="drawer-plugins">' + icon("plug", 14) + '插件管理</button>' +
             '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">完成</button>' +
           '</div>'
@@ -3204,7 +3225,13 @@
       // 保持聊天框稳定不销毁（跨大厅 ↔ 放映切换不断输入焦点与草稿）
       if (activeTab === "room" && st.room.active && chatMounted && elSideBody.querySelector("#yqk-messages")) {
         const memBox = elSideBody.querySelector("#yqk-room-members");
-        if (memBox) memBox.innerHTML = buildRoomMembersInner();
+        const html = buildRoomMembersInner();
+        if (memBox && html !== membersHtml) {
+          const top = memBox.querySelector(".yqk-member-list").scrollTop;
+          membersHtml = html;
+          memBox.innerHTML = html;
+          memBox.querySelector(".yqk-member-list").scrollTop = top;
+        }
         const osdToggle = elSideBody.querySelector("#yqk-osd-toggle");
         if (osdToggle) osdToggle.className = "yqk-toggle" + (st.room.osdChat ? " yes" : "");
         renderChatMessagesOnly();
@@ -3216,8 +3243,10 @@
       displayedChat = null;
 
       if (activeTab === "room" && st.room.active) {
+        membersHtml = buildRoomMembersInner();
+        sideListHtml = "";
         elSideBody.innerHTML =
-          '<section class="yqk-room-members" id="yqk-room-members">' + buildRoomMembersInner() + '</section>' +
+          '<section class="yqk-room-members" id="yqk-room-members">' + membersHtml + '</section>' +
           '<div class="yqk-chat-head">' +
             '<span>房间聊天</span>' +
             '<button type="button" class="yqk-chat-latest" data-act="chat-latest" hidden></button>' +
@@ -3290,11 +3319,17 @@
               '<button type="button" class="yqk-btn icon sm" data-act="drawer-open" title="添加影片">' + icon("plus", 15) + '</button>' +
             '</div>' +
           '</div>';
-        elSideBody.innerHTML =
-          '<div class="yqk-side-scroll">' +
+        const html = '<div class="yqk-side-scroll" data-scope="' + st.listScope + '">' +
             headHtml +
             buildUnifiedPlaylistHtml(rows, showRoom ? "room" : "personal", { compact: true }) +
           '</div>';
+        const current = elSideBody.querySelector(".yqk-side-scroll");
+        if (!current || html !== sideListHtml) {
+          const top = current?.dataset.scope === st.listScope ? current.scrollTop : 0;
+          sideListHtml = html;
+          elSideBody.innerHTML = html;
+          elSideBody.firstElementChild.scrollTop = top;
+        }
         return;
       }
 

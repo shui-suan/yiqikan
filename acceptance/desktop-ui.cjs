@@ -208,6 +208,29 @@ check("禁用历史不展示旧记录，首帧就绪和纯音频状态独立", a
   assert.match(await p.innerText("#video-slot"), /纯音频/);
 });
 
+check("成员与片单在状态更新后保留滚动位置和聚焦的操作", async (p, act) => {
+  const members = Array.from({length:30}, (_,i) => ({
+    me:i === 0, name:"成员 " + i, status:"watching",
+  }));
+  const playlist = members.map((m,i) => ({id:String(i+1), kind:"url", title:m.name}));
+  await pushRoomState(p, {members, playlist, playlistTotal:40, current_id:null});
+  const membersBox = p.locator(".yqk-member-list");
+  const top = await membersBox.evaluate(box => box.scrollTop=135);
+  await pushRoomState(p, {members:members.map((m,i)=>i ? m : {...m, status:"loading"})});
+  assert.equal(await membersBox.evaluate(box => box.scrollTop), top);
+  await p.click("[data-act=side-tab][data-tab=list]");
+  await act("list-room");
+  const list = p.locator("#yqk-side .yqk-side-scroll");
+  assert.match(await list.locator(".yqk-group-label").first().innerText(), /已加载/);
+  const focused = await list.locator("[data-act=pick-room]").nth(17).elementHandle();
+  await focused.focus();
+  const scroll = await list.evaluate(box => box.scrollTop);
+  assert(scroll > 0);
+  await pushRoomState(p, {latency_ms:50});
+  assert(await focused.evaluate(el => el===document.activeElement));
+  assert.equal(await list.evaluate(box => box.scrollTop), scroll);
+});
+
 check("聊天追加保留选区、时间和阅读位置，满 300 条后仍可回到最新消息", async (p, act) => {
   const result = await p.evaluate(() => {
     const {mock} = YqkPreview;

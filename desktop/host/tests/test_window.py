@@ -2,6 +2,8 @@
 """桌面窗口 + 真 mpv 的自动测试。窗口不抢前台，只拍自己的窗口。
 
     python tests/test_window.py            全部自动项目
+    python tests/test_window.py --dual     只测双窗口（不控制鼠标键盘）
+    python tests/test_window.py --placement  只测多显示器布局计算
     python tests/test_window.py --input    只测真实鼠标键盘和拖文件到画面上（等电脑空闲 20 秒才开始，大约占用 12 秒）
 """
 import asyncio
@@ -453,6 +455,16 @@ async def dual(tmp):
         await asyncio.sleep(0.8)
         check("放映窗挂在面板窗名下（任务栏只有面板）", bool(main and panel))
         check("空闲时只显示面板", u.IsWindowVisible(panel) and not u.IsWindowVisible(main))
+        k = u.GetDpiForWindow(panel) / 96
+        work = work_area(panel)
+        expected_height = min(round(680 * k), work[3] - work[1])
+        check("双窗默认面板能容纳聊天输入栏", abs(size_of(panel)[1] - expected_height) <= 1, size_of(panel))
+        user_resize(panel, round(360 * k), round(420 * k))
+        fixed = await ask("panel", "window.state", {}, .1)
+        reset = await ask("panel", "window.layout_reset", {}, .2)
+        check("恢复默认尺寸即时生效，状态仍来自面板", fixed["panel_height_fixed"] and
+              not reset["panel_height_fixed"] and reset["role"] == "panel" and
+              abs(size_of(panel)[1] - expected_height) <= 1, (reset["role"], size_of(panel)))
         sp, sv = await ask("panel", "window.state"), await ask("player", "window.state")
         check("window.state 按页面给角色", sp.get("role") == "panel" and sv.get("role") == "player"
               and sp.get("docked") == "right" and sp.get("player_visible") is False, (sp, sv))
@@ -473,6 +485,16 @@ async def dual(tmp):
               u.IsWindowVisible(main) and abs(m[2] - pn[0]) <= 1 and m[1] == pn[1] and abs((m[3] - m[1]) - (pn[3] - pn[1])) <= 1, (m, pn))
         mpv = next((h for h in windows(main) if class_of(h) == "mpv"), None)
         check("放映窗里有画面，面板页的布局没把它藏掉", mpv is not None and client(mpv)[2] > 300, mpv and client(mpv))
+
+        await ask("player", "window.panel_visible", {"on": False}, .2)
+        before = seen_rect(main)
+        origin = w.RECT()
+        u.GetWindowRect(main, ctypes.byref(origin))
+        u.SetWindowPos(main, None, origin.left + work[2] - before[2] - 8, origin.top, 0, 0, 0x15)
+        await ask("player", "window.panel_visible", {"on": True}, .3)
+        m, pn = seen_rect(main), seen_rect(panel)
+        check("放映窗移动到工作区尽头再恢复面板，两窗都可访问",
+              pn[2] <= work[2]+1 and abs(m[2]-pn[0]) <= 1, (work, m, pn))
 
         r0 = w.RECT()
         u.GetWindowRect(main, ctypes.byref(r0))
@@ -599,6 +621,24 @@ async def dual(tmp):
                                                                           "panel detached", "panel docked: right",
                                                                           "panel window hidden", "panel window shown")), log[-600:])
         await ask("panel", "window.compact", {"on": True}, 0.6)
+        # Tight corners used to apply the work-area clamp, then undo it when
+        # snapping back to the old panel coordinates.
+        start = seen_rect(panel)
+        wa = work_area(panel)
+        for side in ("right", "left"):
+            await ask("panel", "window.panel_dock", {"side": side}, 0.1)
+            x = wa[0]+8 if side == "right" else wa[2]-(start[2]-start[0])-8
+            drag_panel(x, wa[3]-(start[3]-start[1])-8)
+            await ask("panel", "window.compact", {"on": False}, 0.4)
+            m, pn = seen_rect(main), seen_rect(panel)
+            check("面板靠近对侧下角展开，两个窗口仍可见 " + side,
+                  min(m[0], pn[0]) >= wa[0]-1 and min(m[1], pn[1]) >= wa[1]-1
+                  and max(m[2], pn[2]) <= wa[2]+1 and max(m[3], pn[3]) <= wa[3]+1
+                  and abs(m[2]-pn[0] if side == "right" else m[0]-pn[2]) <= 1,
+                  (wa, m, pn))
+            await ask("panel", "window.compact", {"on": True, "height": 500}, 0.2)
+        await ask("panel", "window.panel_dock", {"side": "right"}, 0.1)
+        drag_panel(start[0], start[1])
         u.SendMessageW(panel, 0x0231, 0, 0)
         u.GetWindowRect(panel, ctypes.byref(r1))
         drag_panel(r1.left - 150, r1.top + 30)
@@ -827,12 +867,27 @@ async def drag_onto_picture(app, tmp):
         src.kill()
 
 
+def placement(tmp):
+    compiler = os.path.join(os.environ["WINDIR"], r"Microsoft.NET\Framework64\v4.0.30319\csc.exe")
+    exe = os.path.join(tmp, "placement.exe")
+    subprocess.run([compiler, "/nologo", "/target:exe", "/r:System.Drawing.dll",
+                    "/out:" + exe, os.path.join(HOST, "src", "WindowPlacement.cs"),
+                    os.path.join(HOST, "tests", "placement.cs")], check=True)
+    subprocess.run([exe], check=True)
+    check("多屏位置和 DPI 布局计算", True)
+
+
 async def main():
     tmp = tempfile.mkdtemp(prefix="yqk-desktop-")
     try:
         if "--input" in sys.argv:
             await real_input(tmp)
+        elif "--dual" in sys.argv:
+            await dual(tmp)
+        elif "--placement" in sys.argv:
+            placement(tmp)
         else:
+            placement(tmp)
             await layout(tmp)
             await sizes(tmp)
             await menus(tmp)

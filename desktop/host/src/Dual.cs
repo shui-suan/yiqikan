@@ -17,6 +17,7 @@ namespace Yiqikan
         readonly MainWindow main;
         bool allowClose, wasMinimized;
         Size sizeAtEnter;
+        bool dpiChangedDuringMove;
 
         public Action Moved, Resized, Restored, MoveStarted, MoveEnded;
         public Func<bool> CanResize;
@@ -107,6 +108,7 @@ namespace Yiqikan
             }
             if (m.Msg == 0x0231)                                                      // WM_ENTERSIZEMOVE
             {
+                dpiChangedDuringMove = false;
                 sizeAtEnter = Size;
                 Moving = true;
                 if (MoveStarted != null) MoveStarted();
@@ -114,11 +116,12 @@ namespace Yiqikan
             if (m.Msg == 0x0232)                                                      // WM_EXITSIZEMOVE
             {
                 Moving = false;
-                if (Size.Height != sizeAtEnter.Height && Resized != null) Resized();
+                if (!dpiChangedDuringMove && Size.Height != sizeAtEnter.Height && Resized != null) Resized();
                 else if (MoveEnded != null) MoveEnded();
             }
             if (m.Msg == Native.WM_DPICHANGED)
             {
+                if (Moving) dpiChangedDuringMove = true;
                 var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
                 Padding = new Padding(0, 0, 0, Grip);
                 Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
@@ -128,8 +131,9 @@ namespace Yiqikan
             {
                 base.WndProc(ref m);
                 var i = (Native.MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(Native.MINMAXINFO));
-                i.MinTrack.X = (int)(300 * Scale96);
-                i.MinTrack.Y = (int)(360 * Scale96);
+                var work = Screen.FromHandle(Handle).WorkingArea;
+                i.MinTrack.X = Math.Min(work.Width, (int)(300 * Scale96));
+                i.MinTrack.Y = Math.Min(work.Height, (int)(360 * Scale96));
                 Marshal.StructureToPtr(i, m.LParam, false);
                 return;
             }
@@ -217,30 +221,35 @@ namespace Yiqikan
             else
             {
                 DockPanel();
+                SnapPlayerToPanel();
                 panel.Show();
                 if (taskbar != null) taskbar.DeleteTab(Handle);
             }
-            // 最大化的放映窗重新算一次大小：收起时占满，展开时给面板留出一边
-            if (WindowState == FormWindowState.Maximized)
-            {
-                changingMode = true;
-                why = hide ? "收起面板" : "展开面板";
-                try { WindowState = FormWindowState.Normal; WindowState = FormWindowState.Maximized; }
-                finally { changingMode = false; why = null; }
-            }
+            RefitMaximized(hide ? "收起面板" : "展开面板");
             if (active && Visible && WindowState != FormWindowState.Minimized) Activate();     // 用户在放映窗上点的，焦点留在放映窗
             Log.Write("panel window " + (hide ? "hidden" : "shown"));
             SendState();
         }
 
+        void RefitMaximized(string reason)
+        {
+            if (!playerShown || WindowState != FormWindowState.Maximized || pip || fullscreen) return;
+            changingMode = true;
+            why = reason;
+            try { WindowState = FormWindowState.Normal; WindowState = FormWindowState.Maximized; }
+            finally { changingMode = false; why = null; }
+        }
+
         void StartDual(Rectangle area)
         {
             panel = new PanelWindow(this, settings.Title, Icon);
-            int gap = (int)(24 * Scale96);
-            panel.Bounds = Anchored(area, area.Right - gap, area.Top + gap, PanelSize96);
-            if (savedPanelAt.HasValue && OnSomeScreen(new Rectangle(savedPanelAt.Value, panel.Size)))
-                panel.Location = savedPanelAt.Value;
-            if (detachedAt.HasValue && !OnSomeScreen(new Rectangle(detachedAt.Value, new Size(400, 300)))) detachedAt = null;
+            var work = WorkAt(ref savedPanelAt, area);
+            panel.Location = work.Location;   // Set the monitor before reading its actual DPI.
+            double scale = panel.Scale96;
+            int gap = (int)(24 * scale);
+            var size = WindowPlacement.Pixels(PanelSize96, scale);
+            var anchor = savedPanelAt ?? new Point(work.Right - gap - size.Width, work.Top + gap);
+            panel.Bounds = WindowPlacement.Fit(work, anchor, size);
             panel.Moved = PanelMoved;
             panel.MoveStarted = delegate { panelDragFrom = panel.Location; };
             panel.MoveEnded = PanelMoveEnded;
@@ -284,12 +293,15 @@ namespace Yiqikan
                     return true;
                 case "window.panel_dock":
                     string side = Json.Str(p, "side");
-                    if (side == "right" || side == "left" || side == "none")
+                    if (side != dockSide && (side == "right" || side == "left" || side == "none"))
                     {
-                        if (side == "none" && playerShown) detachedAt = Location;
+                        if (side == "none" && playerShown)
+                            detachedAt = WindowState == FormWindowState.Normal ? Location : RestoreBounds.Location;
                         dockSide = side;
                         Log.Write("panel dock: " + side);
                         if (playerShown && side != "none") SnapPlayerToPanel();
+                        RefitMaximized("切换挂载位置");
+                        SaveLayout();
                         SendState();
                     }
                     result = State(fromPanel);
@@ -356,24 +368,17 @@ namespace Yiqikan
             }
             if (show)
             {
-                double k = panel.Scale96;
                 var area = Screen.FromHandle(panel.Handle).WorkingArea;
-                int room = area.Width - (dockSide == "none" ? 0 : panel.Width);
-                int w = Math.Min((int)Math.Round(playerSize96.Width * k), room);
-                int h = Math.Min((int)Math.Round(playerSize96.Height * k), area.Height);
-                Rectangle r;
-                if (dockSide == "none" && detachedAt.HasValue) r = new Rectangle(detachedAt.Value, new Size(w, h));
-                else if (dockSide == "left") r = new Rectangle(panel.Right, panel.Top, w, h);
-                else r = new Rectangle(panel.Left - w, panel.Top, w, h);
-                int minX = area.Left + (dockSide == "left" ? panel.Width : 0);
-                int maxX = area.Right - w - (dockSide == "right" ? panel.Width : 0);
-                r.X = Math.Max(minX, Math.Min(r.X, maxX));
-                r.Y = Math.Max(area.Top, Math.Min(r.Y, area.Bottom - h));
                 dualPlacing = ignoreDpi = true;
                 why = "露出放映窗";
                 try
                 {
-                    Bounds = r;
+                    if (dockSide == "none") area = WorkAt(ref detachedAt, area);
+                    if (!Visible && Screen.FromHandle(Handle).WorkingArea != area)
+                        Bounds = new Rectangle(area.Location, new Size(320, 240));
+                    double k = dockSide == "none" ? Scale96 : panel.Scale96;
+                    Bounds = WindowPlacement.Player(area, panel.Bounds,
+                        WindowPlacement.Pixels(playerSize96, k), dockSide, detachedAt);
                     Show();
                     if (playerMaximized) WindowState = FormWindowState.Maximized;
                 }
@@ -393,13 +398,23 @@ namespace Yiqikan
                 if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
                 changingMode = false;
                 Hide();
-                // 面板回到自己的高度（用户拖过的，或页面给的默认值）
-                dualPlacing = true;
-                try { panel.Height = (int)Math.Round(panelHeight * panel.Scale96); }
-                finally { dualPlacing = false; }
+                FitPanel();
             }
             Log.Write("player window " + (show ? "shown" : "hidden") + ", dock " + dockSide);
             SendState();
+        }
+
+        void FitPanel()
+        {
+            if (panel == null || panel.WindowState != FormWindowState.Normal) return;
+            dualPlacing = true;
+            try
+            {
+                var work = Screen.FromHandle(panel.Handle).WorkingArea;
+                panel.Bounds = WindowPlacement.Fit(work, panel.Location,
+                    WindowPlacement.Pixels(PanelSize96, panel.Scale96));
+            }
+            finally { dualPlacing = false; }
         }
 
         /// <summary>放映窗四周有看不见的拖动边框，贴边按看得见的边算。</summary>
@@ -414,13 +429,20 @@ namespace Yiqikan
         /// <summary>挪放映窗，让它看得见的边正好贴着面板。</summary>
         void SnapPlayerToPanel()
         {
-            if (panel == null || WindowState != FormWindowState.Normal || !Visible) return;
+            if (panel == null || WindowState != FormWindowState.Normal || !Visible ||
+                dockSide == "none" || fullscreen || pip) return;
             var v = VisibleBounds();
-            int dx = dockSide == "left" ? panel.Right - v.Left : panel.Left - v.Right;
-            int dy = panel.Top - v.Top;
-            if (dx == 0 && dy == 0) { DockPanel(); return; }
+            var work = Screen.FromHandle(panel.Handle).WorkingArea;
+            var target = WindowPlacement.Player(work, panel.Bounds, v.Size, dockSide, null);
+            if (v == target) { DockPanel(); return; }
             dualPlacing = true;
-            try { Location = new Point(Left + dx, Top + dy); }
+            try
+            {
+                // Apply only the visible frame delta. An unconditional snap back
+                // to the old panel origin can push the entire video off screen.
+                Bounds = new Rectangle(Left + target.Left - v.Left, Top + target.Top - v.Top,
+                    Width + target.Width - v.Width, Height + target.Height - v.Height);
+            }
             finally { dualPlacing = false; }
             DockPanel();
         }
@@ -510,12 +532,14 @@ namespace Yiqikan
             SaveLayout();
         }
 
-        static bool OnSomeScreen(Rectangle r)
+        static Rectangle WorkAt(ref Point? saved, Rectangle fallback)
         {
-            foreach (var s in Screen.AllScreens)
-                if (s.WorkingArea.IntersectsWith(new Rectangle(r.X + 20, r.Y + 20, Math.Max(1, r.Width - 40), Math.Max(1, r.Height - 40))))
-                    return true;
-            return false;
+            if (!saved.HasValue) return fallback;
+            var work = WindowPlacement.WorkAt(saved, Rectangle.Empty,
+                Array.ConvertAll(Screen.AllScreens, screen => screen.WorkingArea));
+            if (!work.IsEmpty) return work;
+            saved = null;
+            return fallback;
         }
 
         /// <summary>双窗口的布局（挂哪边、面板位置、分离时放映窗的位置）也存进 window.json。</summary>

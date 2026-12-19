@@ -282,6 +282,7 @@ namespace Yiqikan
         bool fullscreen, pip, wide, normalWide;
         bool compact, panelPinned;
         int panelHeight = 416;
+        int DefaultPanelHeight { get { return settings.Dual ? 680 : 416; } }
         bool? pendingCompact;
         // 播放器和面板的大小只在用户自己拖边框时记下来（存进 window.json），收放、贴边、换屏都不改它。
         SizeF playerSize96 = new SizeF(1280, 800);
@@ -347,6 +348,7 @@ namespace Yiqikan
         protected override async void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+            panelHeight = DefaultPanelHeight;
             LoadLayout();
             var area = Screen.FromPoint(Cursor.Position).WorkingArea;
             Location = area.Location;                                          // 先到那块屏幕上，缩放比例才对
@@ -691,10 +693,8 @@ namespace Yiqikan
                     if (compact) GrabFrame(edge == "top" ? HTTOP : HTBOTTOM);
                     return null;
                 case "window.layout_reset":
-                    panelHeightByUser = false;
-                    playerSize96 = new SizeF(1280, 800);
-                    SaveLayout();
-                    return State();
+                    ResetWindowSize();
+                    return State(fromPanel);
                 case "window.minimize": WindowState = FormWindowState.Minimized; return null;
                 case "window.close":
                     BeginInvoke(fromPanel ? new Action(QuitApplication) : new Action(Close));
@@ -1117,8 +1117,10 @@ namespace Yiqikan
             Native.PostMessage(Handle, 0x00A1 /* WM_NCLBUTTONDOWN */, (IntPtr)hit, (IntPtr)((pt.Y << 16) | (pt.X & 65535)));
         }
 
+        bool dpiChangedDuringMove;
         void OnEnterSizeMove()
         {
+            dpiChangedDuringMove = false;
             sizing = true;
             sizeAtEnter = Size;
             why = "用户拖动";
@@ -1141,9 +1143,9 @@ namespace Yiqikan
             if (panel != null && playerShown && WindowState == FormWindowState.Normal && Visible && !fullscreen && !pip)
             {
                 if (dockSide == "none") detachedAt = Location;
-                if (Size == sizeAtEnter) SaveLayout();                  // 只挪了位置：记住布局
+                if (Size == sizeAtEnter || dpiChangedDuringMove) SaveLayout();
             }
-            if (Size == sizeAtEnter || WindowState != FormWindowState.Normal || fullscreen || pip || closing) return;
+            if (dpiChangedDuringMove || Size == sizeAtEnter || WindowState != FormWindowState.Normal || fullscreen || pip || closing) return;
             if (compact)
             {
                 panelHeight = (int)Math.Round(Height / Scale96);
@@ -1190,6 +1192,33 @@ namespace Yiqikan
                 else File.Move(tmp, LayoutFile);
             }
             catch (Exception x) { Log.Write("window.json: " + x.Message); }
+        }
+
+        void ResetWindowSize()
+        {
+            panelHeightByUser = false;
+            panelHeight = DefaultPanelHeight;
+            playerSize96 = new SizeF(1280, 800);
+            if (panel != null && (!playerShown || dockSide == "none")) FitPanel();
+            if (Visible && WindowState == FormWindowState.Normal && !fullscreen && !pip)
+            {
+                var area = Screen.FromHandle(Handle).WorkingArea;
+                if (panel == null)
+                    Bounds = Anchored(area, Right, Top, compact ? PanelSize96 : playerSize96);
+                else if (playerShown)
+                {
+                    dualPlacing = true;
+                    try
+                    {
+                        var size = WindowPlacement.Pixels(playerSize96, Scale96);
+                        Bounds = WindowPlacement.Player(area, panel.Bounds, size, dockSide, Location);
+                    }
+                    finally { dualPlacing = false; }
+                    SnapPlayerToPanel();
+                }
+            }
+            SaveLayout();
+            SendState();
         }
 
         void SetCompact(bool on, bool resizePanel = false)
@@ -1391,6 +1420,7 @@ namespace Yiqikan
             }
             if (m.Msg == Native.WM_DPICHANGED && !fullscreen)
             {
+                if (sizing) dpiChangedDuringMove = true;
                 var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
                 string was = why;
                 why = "换屏缩放 " + ((int)m.WParam & 0xFFFF) + " dpi";
@@ -1416,8 +1446,10 @@ namespace Yiqikan
             {
                 base.WndProc(ref m);
                 var i = (Native.MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(Native.MINMAXINFO));
-                i.MinTrack.X = (int)((pip || compact ? 300 : 720) * Scale96);
-                i.MinTrack.Y = (int)((pip ? 192 : compact ? 360 : 480) * Scale96);
+                var work = Screen.FromHandle(Handle).WorkingArea;
+                int reserve = panel == null || panelHidden || dockSide == "none" || pip || fullscreen ? 0 : panel.Width;
+                i.MinTrack.X = Math.Min((int)((pip || compact ? 300 : 720) * Scale96), Math.Max(1, work.Width - reserve));
+                i.MinTrack.Y = Math.Min((int)((pip ? 192 : compact ? 360 : 480) * Scale96), work.Height);
                 LimitMaximized(ref i);
                 Marshal.StructureToPtr(i, m.LParam, false);
                 return;

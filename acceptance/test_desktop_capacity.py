@@ -64,14 +64,24 @@ async def run(app):
           form.requestSubmit()""" % json.dumps(invitation))
         await app.until("room.connected && room.count===106", 10)
         await app.until("!!q('#yqk-landing [data-drag-scope=room]')", 5)
+        await snap(app, "long-room")
+        assert await app.js("""(() => {
+            const rect = q('#yqk-chat-input').getBoundingClientRect();
+            return rect.height > 0 && q('#yqk-chat-input') ===
+                document.elementFromPoint(rect.left + 12, rect.top + rect.height/2);
+        })()"""), "默认面板聊天输入框需滚动才能访问"
+        assert await app.js("""q('.yqk-member-list').scrollWidth <= q('.yqk-member-list').clientWidth""")
+        assert await app.js("""q('#yqk-landing .yqk-group-label').innerText.includes('已加载')""")
         displayed = await app.js("q('#yqk-landing [data-act=list-room] .yqk-scope-count').innerText")
         assert displayed == "106", displayed
         ids = await more(app, "#yqk-landing [data-act=room-more]",
                          "#yqk-landing [data-drag-scope=room]", 106)
+        assert await app.js("""!q('#yqk-landing .yqk-group-label').innerText.includes('已加载')""")
         assert list(map(int, ids)) == list(range(1, 107))
         assert await app.js("q('#yqk-landing [data-row-id=\"106\"]').dataset.origIdx==='105'")
         await click(app, "#yqk-landing .yqk-trash-btn")
         await app.until("!!q('.yqk-trash-row')", 5)
+        await snap(app, "room-trash")
         trash = await more(app, "[data-act=trash-more]", ".yqk-trash-row", 106)
         assert set(map(int, trash)) == set(range(107, 213))
         await click(app, '[data-trash-id="212"] [data-act=trash-restore]')

@@ -1714,6 +1714,7 @@ h1, h2, h3, p { margin: 0; }
   overflow-y: auto;
   margin-bottom: 8px;
 }
+.compact .yqk-trash-list { max-height: clamp(130px, calc(100vh - 288px), 740px); }
 .yqk-trash-empty { padding: 24px 12px; }
 .yqk-trash-row {
   display: flex;
@@ -1794,8 +1795,8 @@ h1, h2, h3, p { margin: 0; }
   border: 0;
   font: inherit;
   text-align: left;
-  margin: 0 -6px;
-  padding: 2px 6px;
+  margin: 0;
+  padding: 2px 0;
   border-radius: var(--yqk-radius-sm);
   cursor: pointer;
   transition: background-color var(--yqk-ease);
