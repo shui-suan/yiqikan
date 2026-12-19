@@ -20,6 +20,8 @@ from yqk.common import BridgeError
 from yqk.config import Config
 from yqk.server import Server
 
+CHECK_VIDEO = Path(os.environ.get("YQK_CHECK_VIDEO") or SRC / "packaging/deps/SyncCheck.mkv")
+
 
 def make_wave(path, seconds=30):
     with wave.open(str(path), "wb") as wav:
@@ -208,7 +210,7 @@ else:
 
     @unittest.skipUnless(os.environ.get("YQK_WATCH_TEST") == "1", "开启 YQK_WATCH_TEST=1 验证真实一分钟提醒")
     async def test_market_watch(self):
-        clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"
+        clip = CHECK_VIDEO
         self.assertTrue(clip.is_file())
         await self.install("yiqikan.break")
         await self.market("settings", id="yiqikan.break", settings={"minutes": 1})
@@ -237,7 +239,7 @@ else:
         self.assertFalse(await self.bridge.mpv.get("pause"))
 
     async def _subtitles(self):
-        clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"
+        clip = CHECK_VIDEO
         if not clip.is_file():
             self.skipTest("需要便携包的 SyncCheck.mkv")
         await self.command("open", input=str(clip))
@@ -344,7 +346,7 @@ else:
         self.assertEqual(sum(t["type"] == "sub" for t in await m.get("track-list")), 2)
 
     async def test_quality_burst(self):
-        clip = SRC / "packaging" / "deps" / "SyncCheck.mkv"
+        clip = CHECK_VIDEO
         if not clip.is_file():
             self.skipTest("需要便携包的 SyncCheck.mkv")
         await self.command("open", input=str(clip))

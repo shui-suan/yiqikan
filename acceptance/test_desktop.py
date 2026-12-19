@@ -194,7 +194,7 @@ async def run(app, scale):
 async def main():
     with tempfile.TemporaryDirectory(prefix="yiqikan-ui-", ignore_cleanup_errors=True) as tmp:
         # 用副本运行，避免占用窗口开发者的构建输出。
-        shutil.copytree(Path(rig.HOST) / "bin", Path(tmp) / "bin")
+        shutil.copytree(rig.host_bin(), Path(tmp) / "bin")
         rig.HOST = tmp
         for n, scale in enumerate((1, 1.25, 1.5)):
             app = rig.App(tmp, name="独立验收" + str(n), ui=str(ROOT / "desktop" / "app"),

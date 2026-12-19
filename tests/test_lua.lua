@@ -1,6 +1,9 @@
 package.path = './tests/?.lua;' .. package.path
 CONF_PATH = os.tmpname()
-local f = io.open(CONF_PATH, 'w')
+if package.config:sub(1, 1) == '\\' and CONF_PATH:match('^\\[^\\]+$') and os.getenv('TEMP') then
+    CONF_PATH = os.getenv('TEMP') .. CONF_PATH
+end
+local f = assert(io.open(CONF_PATH, 'w'))
 f:write('\239\187\191# comment\nkey_ready = Alt+q\nchat_max_lines=2\nserver=1.2.3.4:8999\npython=auto\n')
 f:close()
 local H = require('lua_harness')
@@ -79,4 +82,42 @@ H2calls.props['options/scripts'] = {}
 H2calls.props['input-ipc-server'] = '\\\\.\\pipe\\mpv-socket_1234'
 dofile('scripts/yiqikan/main.lua')
 check(#H2calls.async == 0, 'stays inactive with Syncplay pipe name')
+-- Desktop recovery uses only the interpreter that had successfully registered.
+local function desktop()
+    c.opts['yiqikan-desktop'] = 'yes'
+    c.opts['yiqikan-bili-tune'] = 'yes'
+    c.props['input-ipc-server'] = ''
+    c.props['option-info/curl-http-version'] = {}
+    c.async, c.timeouts = {}, {}
+    dofile('scripts/yiqikan/main.lua')
+    c.msgs.state('{"hello":true}')
+end
+desktop()
+local first = c.async[1].t.args[1]
+for i, delay in ipairs({0.35, 1, 3}) do
+    c.async[i].cb(true, {status=1}, nil)
+    check(#c.async == i and c.timeouts[i].delay == delay, 'retry waits ' .. delay .. ' seconds')
+    c.timeouts[i].fire()
+    local args = c.async[i+1].t.args
+    check(args[1] == first and args[#args] == '--recover', 'reuse interpreter with recovery flag')
+end
+c.async[4].cb(true, {status=1}, nil)
+check(#c.timeouts == 3 and #c.async == 4, 'stops after three crashes in 120 seconds')
+desktop()
+c.async[1].cb(true, {status=1}, nil)
+c.events.shutdown()
+c.timeouts[1].fire()
+check(#c.async == 1, 'shutdown prevents a delayed restart')
+desktop()
+c.async[1].cb(true, {status=1, killed_by_us=true}, nil)
+check(#c.timeouts == 0, 'deliberately stopped child never restarts')
+c.props.path = 'https://bilibili.com.example.invalid/video/demo'
+c.hooks.on_load()
+check(c.props['file-local-options/curl-http-version'] == nil, 'unrelated domains keep their network settings')
+c.props.path = 'https://www.bilibili.com/video/demo'
+c.hooks.on_load()
+check(c.props['file-local-options/curl-http-version'] == '1.1' and
+      c.props['file-local-options/curl-max-request-size'] == '1MiB', 'Bilibili options are per file')
+os.remove(CONF_PATH)
+CONF_PATH = nil
 print('all lua tests passed')

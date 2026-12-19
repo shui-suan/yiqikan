@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """测试工具：在临时文件夹里开一个真的桌面窗口，用 DevTools 看网页，用 Win32 看窗口和画面。
 
-环境变量 YQK_SRC：yiqikan_plugin 源码文件夹；YQK_MPV：mpv.exe。
+用 YQK_SRC 指定项目源码根目录，YQK_MPV 指定 mpv.exe，
+YQK_TEST_BIN 指定带 DLL 的宿主目录，YQK_CHECK_VIDEO 指定测试片。
 """
 import asyncio
 import ctypes
@@ -23,7 +24,14 @@ PROJECT = os.path.dirname(os.path.dirname(HOST))
 SRC = os.environ.get("YQK_SRC", PROJECT)
 MPV = os.environ.get("YQK_MPV") or next((p for p in (os.path.join(PROJECT, "packaging", "deps", "mpv.exe"),)
                                          if os.path.isfile(p)), None) or shutil.which("mpv") or "mpv.exe"
-CHECK_VIDEO = os.path.join(PROJECT, "packaging", "deps", "SyncCheck.mkv")
+CHECK_VIDEO = os.environ.get("YQK_CHECK_VIDEO") or os.path.join(PROJECT, "packaging", "deps", "SyncCheck.mkv")
+
+
+def host_bin():
+    # Packaged tests set HOST to their own isolated extraction.
+    if HOST == os.path.dirname(HERE) and os.environ.get("YQK_TEST_BIN"):
+        return os.environ["YQK_TEST_BIN"]
+    return os.path.join(HOST, "bin")
 urllib.request.install_opener(urllib.request.build_opener(urllib.request.ProxyHandler({})))      # 本机地址不走系统代理
 sys.path.insert(0, os.path.join(SRC, "scripts", "yiqikan"))
 from yqk.cdp import CDP  # noqa: E402
@@ -236,6 +244,10 @@ class App:
         os.makedirs(os.path.join(home, "script-opts"))
         shutil.copytree(os.path.join(SRC, "scripts", "yiqikan"), os.path.join(home, "scripts", "yiqikan"),
                         ignore=shutil.ignore_patterns("__pycache__", "*.log*"))
+        index = os.path.join(SRC, "market", "index.json")
+        market = os.path.join(home, "scripts", "yiqikan", "yqk", "market")
+        if os.path.isdir(market) and os.path.isfile(index):
+            shutil.copyfile(index, os.path.join(market, "index.json"))
         with open(os.path.join(home, "mpv.conf"), "w", encoding="utf-8") as f:
             f.write("ao=null\n")
         with open(os.path.join(home, "script-opts", "yiqikan.conf"), "w", encoding="utf-8") as f:
@@ -252,7 +264,7 @@ class App:
             extra += " --force-device-scale-factor=%s" % self.scale
         with open(self.config, "w", encoding="utf-8") as f:
             json.dump(dict(self.settings, browser_arguments=extra), f)
-        self.proc = subprocess.Popen([os.path.join(HOST, "bin", "Yiqikan.exe"), "--debug", "--config", self.config] + self.args)
+        self.proc = subprocess.Popen([os.path.join(host_bin(), "Yiqikan.exe"), "--debug", "--config", self.config] + self.args)
         for _ in range(60):
             await asyncio.sleep(0.1)
             try:

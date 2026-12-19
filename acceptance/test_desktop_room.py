@@ -367,7 +367,8 @@ async def paired(a, b, mode, settings):
             from test_desktop_browse import drag
             await drag(b, {"items": [{"mimeType": "text/uri-list", "data": "https://example.invalid/news.mp4"}]}, "room")
             extra = Path(b.dir) / "room-extra.mkv"
-            shutil.copyfile(rig.CHECK_VIDEO, extra)
+            source = Path(b.config).parent / "media/SyncCheck.mkv" if "--zip" in sys.argv else rig.CHECK_VIDEO
+            shutil.copyfile(source, extra)
             await drag(b, {"items": [], "files": [str(extra)]}, "room")
             await a.until("entriesSeen.length===3", 6)
             assert await a.js("entriesSeen[1].kind==='url' && entriesSeen[2].kind==='file' && !entriesSeen.some(x=>x.played)")
@@ -461,7 +462,7 @@ async def main():
         if "--zip" in sys.argv:
             apps = released(tmp)
         else:
-            shutil.copytree(Path(rig.HOST) / "bin", Path(tmp) / "bin")
+            shutil.copytree(rig.host_bin(), Path(tmp) / "bin")
             rig.HOST = tmp
             media = Path(tmp) / "media"
             media.mkdir()

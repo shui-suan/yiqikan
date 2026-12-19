@@ -1,0 +1,198 @@
+"""Run selected Test15 checks from a clean tree. See acceptance/README.md.
+
+Runs each program in a fresh process. Never registers an extension or sends
+real mouse input. Only 'online' opts into live video sites.
+Use only local archives built from trusted sources. SHA files detect mix-ups,
+not an untrusted publisher.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from zipfile import BadZipFile, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = [sys.executable, "-B", "-X", "utf8", "-u"]
+GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
+CORE = """bridge capacity catchup comments contention danmaku danmaku_session dock dock_loop
+history hold library loading netclient packaging panel_events personal_trash preferences
+quality recovery room_actions room_files room_reports seek_burst shortlinks slow_media start_alignment verify"""
+
+
+def programs(group, env):
+    def test(name, *args):
+        return name, [*PY, "tests/test_" + name + ".py", *args], {}
+
+    def accept(name, *args):
+        return name, [*PY, "acceptance/test_" + name + ".py", *args], {}
+
+    def desktop(name, *args):
+        return accept("desktop_" + name, *args)
+
+    if group == "core":
+        for name in CORE.split():
+            yield test(name)
+        yield accept("privacy")
+    if group == "market":
+        yield "index", [*PY, "tools/build_market.py", "--check"], {}
+        for name in ("market", "market_tools", "market_transport"):
+            yield test(name)
+    if group == "room":
+        yield accept("room_transport")
+        yield test("integration")
+        yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
+        yield test("multi", "--strict")
+    if group == "web":
+        for name in ("bridge.test.mjs", "desktop-ui.cjs"):
+            yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
+    if group == "player":
+        yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",
+                      "--script=tests/run_lua_in_mpv.lua"], {}
+        yield test("native_host")
+        yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
+    if group == "host":
+        yield "window", [*PY, "desktop/host/tests/test_window.py"], {}
+        yield accept("surface_input")
+        yield desktop("controls")
+        yield accept("desktop")
+    if group == "dual":
+        for name in ("launch", "dual", "market", "market_ux", "catalog", "library", "capacity", "share"):
+            yield desktop(name)
+        yield desktop("recovery", "--limit")
+    if group == "single":
+        yield desktop("browse", "--zip")
+        yield desktop("drop")
+        for args in ("--actions", "--hold", "--catchup", "--server", "--server --wrong-key", "--map --deferred"):
+            yield "room " + args, desktop("room", "--zip", *args.split())[1], {}
+        for args in ("--formats", "--interrupted", "--personal-retry", "--room --retry"):
+            yield "url " + args, desktop("url", *args.split())[1], {}
+    if group == "upgrade":
+        yield desktop("upgrade")
+    if group == "online":
+        yield desktop("comments", "--online")
+        yield desktop("url", "--bili", "--quality", "--preset", "--stress")
+
+
+def check_zip(path):
+    with path.open("rb") as f:
+        actual = hashlib.file_digest(f, "sha256").hexdigest()
+    if path.with_suffix(".zip.sha256").read_text(encoding="ascii").split() != [actual, path.name]:
+        raise ValueError(f"请检查 {path.name} 和对应 .sha256")
+    return actual
+
+
+def stage(folder, mode, work, hashes, tools=False):
+    if not folder:
+        raise ValueError("缺少 --" + mode + " 指向的本地 ZIP 目录")
+    path = folder / "Yiqikan-Win64-UI-Test15.zip"
+    hashes[mode] = check_zip(path)
+    if mode == "single":
+        hashes["server"] = check_zip(folder / "Yiqikan-Server-Test15.zip")
+    with ZipFile(path) as z:
+        config = json.loads(z.read(path.stem + "/desktop.json"))
+        if (config.get("windows") == "dual") != (mode == "dual"):
+            raise ValueError(f"{mode} 目录中的单双窗口配置不匹配")
+        if tools:
+            files = ("Yiqikan.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+                     "WebView2Loader.dll", "app/mpv.exe", "media/SyncCheck.mkv")
+            for rel in files:
+                dest = work / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(path.stem + "/" + rel) as src, dest.open("xb") as out:
+                    shutil.copyfileobj(src, out)
+    return str(folder)
+
+
+def record(path, report):
+    if not path:
+        return
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
+        partial = Path(f.name)
+        json.dump(report, f, indent=2)
+        f.write("\n")
+    try:
+        partial.replace(path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def run(args, temp, report):
+    groups = set(args.groups)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("YQK_")}
+    env.pop("PYTHONOPTIMIZE", None)
+    env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", YQK_PYTHON=sys.executable)
+    hashes = report["sha256"]
+    tools = bool(groups & {"host", "player"})
+    dual = single = None
+    if groups & {"dual", "upgrade"} or (tools and args.dual):
+        dual = stage(args.dual, "dual", temp, hashes, tools)
+    if groups & {"single", "online"} or (tools and not dual):
+        single = stage(args.single, "single", temp, hashes, tools and not dual)
+    if tools:
+        env.update(YQK_TEST_BIN=str(temp), YQK_MPV=str(temp / "app/mpv.exe"),
+                   YQK_CHECK_VIDEO=str(temp / "media/SyncCheck.mkv"))
+    if "upgrade" in groups:
+        if not args.previous:
+            raise ValueError("升级测试需要 --previous 指向旧包目录")
+        hashes["previous"] = check_zip(args.previous / "Yiqikan-Win64-UI-Test14.zip")
+        env["YQK_PREVIOUS"] = str(args.previous)
+    for group in dict.fromkeys(args.groups):
+        scope = env.copy()
+        if group in ("single", "online"):
+            scope["YQK_RELEASES"] = single
+        if group in ("dual", "upgrade"):
+            scope["YQK_RELEASES"] = dual
+        for name, cmd, extra in programs(group, scope):
+            report["running"] = dict(group=group, name=name)
+            record(args.report, report)
+            t = time.monotonic()
+            print(f"{group}/{name}", end=" ", flush=True)
+            result = subprocess.run(cmd, cwd=ROOT, env={**scope, **extra}, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+            elapsed = round(time.monotonic() - t, 3)
+            skipped = re.search(r"OK \(skipped=[1-9]|^ℹ skipped [1-9]|mpv not found, second part skipped",
+                                result.stdout, re.M)
+            status = "failed" if result.returncode else "skipped" if skipped else "passed"
+            print(status, elapsed, "s", flush=True)
+            report["results"].append(dict(group=group, name=name, status=status,
+                                          exit=result.returncode, seconds=elapsed))
+            if args.verbose or status != "passed":
+                print(result.stdout, flush=True)
+    report.update(running=None, complete=True)
+    record(args.report, report)
+    return bool(report["results"]) and all(row["status"] == "passed" for row in report["results"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("groups", nargs="+", choices=GROUPS)
+    for option in ("single", "dual", "previous"):
+        parser.add_argument("--" + option, type=lambda s: Path(s).resolve(), help="含 ZIP 和校验文件的目录")
+    parser.add_argument("--report", type=Path, help="新建不含路径和原始日志的 JSON 进度报告")
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args()
+    if sys.version_info < (3, 13):
+        parser.error("验收工具需要 Python 3.13 或以上版本")
+    report = dict(groups=list(dict.fromkeys(args.groups)), sha256={}, results=[], complete=False)
+    try:
+        if args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.touch(exist_ok=False)
+            record(args.report, report)
+        with tempfile.TemporaryDirectory(prefix="yqk-check-") as work:
+            success = run(args, Path(work), report)
+    except (OSError, KeyError, ValueError, BadZipFile) as err:
+        parser.error(str(err))
+    print(len(report["results"]), "programs,", sum(r["status"] == "passed" for r in report["results"]), "passed")
+    return 0 if success else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

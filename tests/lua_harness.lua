@@ -1,5 +1,6 @@
 -- Fake mpv environment for running main.lua outside mpv (texlua / Lua 5.3)
-local calls = {commands={}, bindings={}, msgs={}, async={}, overlays={}, props={}}
+local calls = {commands={}, bindings={}, msgs={}, async={}, overlays={}, props={},
+               events={}, opts={}, timeouts={}, hooks={}}
 local timers = {}
 local clock = 0
 local function json_encode(v)
@@ -21,7 +22,7 @@ package.preload['mp'] = function()
   function mp.get_script_name() return 'yiqikan' end
   function mp.get_script_directory() return '/scripts/yiqikan' end
   function mp.find_config_file(p) return CONF_PATH end
-  function mp.get_opt(k) return nil end
+  function mp.get_opt(k) return calls.opts[k] end
   function mp.get_property_native(k) return calls.props[k] end
   function mp.get_property(k, d) local v = calls.props[k]; if v == nil then return d end; return v end
   function mp.set_property(k, v) calls.props[k] = v end
@@ -34,8 +35,15 @@ package.preload['mp'] = function()
     calls.msgs[name] = fn           -- mpv does this as well
   end
   function mp.register_script_message(name, fn) calls.msgs[name] = fn end
+  function mp.register_event(name, fn) calls.events[name] = fn end
+  function mp.add_hook(name, priority, fn) calls.hooks[name] = fn end
   function mp.add_periodic_timer(t, fn) timers[#timers+1] = fn; return {kill=function() end, resume=function() end} end
-  function mp.add_timeout(t, fn) return {kill=function() end} end
+  function mp.add_timeout(t, fn)
+    local entry = {delay=t, fire=fn}
+    function entry:kill() self.fire = nil end
+    calls.timeouts[#calls.timeouts+1] = entry
+    return entry
+  end
   function mp.command_native_async(t, cb) calls.async[#calls.async+1] = {t=t, cb=cb} end
   function mp.create_osd_overlay(fmt)
     local ov = {data='', visible=false}

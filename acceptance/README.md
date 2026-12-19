@@ -1,4 +1,32 @@
-# 极简桥独立验收
+# 一起看验收
+
+## 从源码包复测 Test15
+
+从源码根目录执行，使用 Python 3.13+。先按[构建说明](../packaging/BUILD.md)分别在 `dist/dual` 和 `dist/single` 生成含校验文件的本地测试包。只对自己信任的本机构建运行，校验文件仅用于排除混用或损坏。播放器、宿主和便携版验收需要 Windows x64、WebView2、可用桌面和 .NET Framework 编译器。窗口测试会打开并关闭独立的测试窗口。请避免在同一桌面并行运行两组窗口测试。
+
+~~~powershell
+python -B -X utf8 acceptance/verify.py core market room --report dist/service.json
+python -B -X utf8 acceptance/verify.py web --report dist/web.json
+python -B -X utf8 acceptance/verify.py player host dual --dual dist/dual --report dist/desktop.json
+python -B -X utf8 acceptance/verify.py single --single dist/single --report dist/single.json
+~~~
+
+| 组名 | 范围 |
+| --- | --- |
+| `core` | 桥、日志和数据隐私、片单与历史、媒体加载、聊天、弹幕、存储异常及打包输入 |
+| `market` | 静态索引、插件生命周期、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
+| `room` | 本机房间传输、正常及双向各 120ms 延迟的集成测试、严格多端场景。播放器为模拟实例 |
+| `web` | 浏览器扩展桥和桌面页面。使用 Node.js 24、Edge 和本地 `playwright-core` |
+| `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含多轨切换和一分钟提醒 |
+| `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控与文件框 |
+| `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、列表容量、分享和子进程异常退出 |
+| `single` | 单窗口成品的拖放、同看、回收站、独立服务、端口映射及本机 HTTP 播放、失败重试 |
+| `upgrade` | 加 `--dual dist/dual --previous 旧包目录`，读取 Dock4 原始 ZIP 和校验文件，只使用临时生成的旧数据 |
+| `online` | 加 `--single dist/single`，访问真实公开视频页、切换画质和预设，加载 B 站与 AcFun 评论 |
+
+`player`、`host` 可指定 `--dual` 或 `--single`。验收入口会从包中提取需要的播放器、宿主和测试片到临时目录。单独运行测试脚本时可以设置 `YQK_MPV`、`YQK_TEST_BIN`、`YQK_CHECK_VIDEO`。临时证书不放入系统证书库。该入口不注册浏览器扩展，不移动真实鼠标，不操作个人数据。
+
+每个组可单独运行。`--verbose` 显示完整测试输出，可能包含测试路径。可选的 `--report` 须指向新文件，包含测试程序、状态、耗时以及所用压缩包的 SHA-256。中断后看 `running`，重新执行对应组时改用另一文件名。`complete` 只表示执行结束。请同时检查退出码与每行 `status`，有失败或跳过都会返回非零。程序数量与单项断言数分开统计。
 
 ## 双窗性能复测
 
