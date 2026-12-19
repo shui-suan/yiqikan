@@ -122,6 +122,37 @@ class StoreTests(unittest.TestCase):
     def enabled(self):
         return active(self.market.local.load()[0])
 
+    def test_save_settings_and_revocation_together(self):
+        self.install()
+        before = self.cmd("detail", id=REST)
+        self.assertFalse(self.cmd("list", filter="installed")["items"][0]["needs_grant"])
+        self.cmd("configure", id=REST, revision=before["revision"], settings={"minutes": 88},
+                 grants=["ui.notice"])
+        after = self.cmd("detail", id=REST)
+        self.assertEqual(after["revision"], before["revision"] + 1)
+        self.assertEqual(after["settings"], {"minutes": 88})
+        self.assertEqual(after["grants"], ["ui.notice"])
+        self.assertFalse(self.enabled())
+        self.assertTrue(self.cmd("list", filter="installed")["items"][0]["needs_grant"])
+        with self.assertRaises(BridgeError) as stale:
+            self.cmd("configure", id=REST, revision=before["revision"], settings={"minutes": 99},
+                     grants=before["grants"])
+        self.assertEqual(stale.exception.code, "STALE")
+        self.assertEqual(self.cmd("detail", id=REST), after)
+
+    def test_invalid_combined_edit_changes_nothing(self):
+        self.install()
+        before = self.cmd("detail", id=REST)
+        for payload in ({"settings": {"minutes": 500}, "grants": []},
+                        {"settings": {"minutes": 18}, "grants": ["unknown"]},
+                        {"settings": {"minutes": 18}}, {"grants": []}):
+            with self.assertRaises(BridgeError):
+                self.cmd("configure", id=REST, revision=before["revision"], **payload)
+            self.assertEqual(self.cmd("detail", id=REST), before)
+        with self.assertRaises(BridgeError):
+            self.cmd("configure", id=REST, settings={"minutes": 12}, grants=[])
+        self.assertEqual(self.cmd("detail", id=REST), before)
+
     def test_offline_install_restart_revoke(self):
         obj = custom()
         with patch("yqk.market.catalog.download", side_effect=AssertionError("no automatic network")):

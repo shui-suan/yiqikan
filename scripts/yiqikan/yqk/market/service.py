@@ -10,7 +10,8 @@ from .catalog import Catalog
 from .state import LocalState, enable, make_release, metadata, options
 
 PAGE = 12
-ACTIONS = ("install", "update", "toggle", "permissions", "settings", "rollback", "uninstall", "repair")
+ACTIONS = ("install", "update", "toggle", "permissions", "settings", "configure",
+           "rollback", "uninstall", "repair")
 
 
 def bad(text="插件请求无效"):
@@ -67,6 +68,7 @@ def _summary(pid, catalog, row):
                 description=item["description"], version=item["version"],
                 compatible=s.compatible(item), installed=bool(row),
                 enabled=bool(row and row["enabled"] and s.compatible(item)),
+                needs_grant=bool(row and set(row["grants"]) != set(item["permissions"])),
                 source=row["source"] if row else "catalog",
                 update=latest["version"] if update else None)
 
@@ -109,7 +111,7 @@ def _detail(pid, state, catalog, payload, local=None):
     row = state["installed"].get(pid)
     group = _group(pid, catalog, row)
     if not group and not row and not local:
-        bad("找不到插件")
+        raise BridgeError("NOT_FOUND", "找不到插件")
     current = metadata(row) if row else None
     if local and current and (current["author"] != local["author"] or current["kind"] != local["kind"]):
         raise BridgeError("CONFLICT", "已安装同名插件，请核对作者和类别")
@@ -189,13 +191,18 @@ def _change(action, payload, catalog, state):
         if type(payload.get("enabled")) is not bool:
             bad()
         enable(state, pid, payload["enabled"])
-    elif action == "permissions":
-        row["grants"] = s.permissions(kind, payload.get("grants"))
-        if set(row["grants"]) != set(item["permissions"]):
-            row["enabled"] = False
-    elif action == "settings":
-        options = s.settings(kind, payload.get("settings"))
-        row["overrides"] = {k: v for k, v in options.items() if v != item["defaults"][k]}
+    elif action in ("permissions", "settings", "configure"):
+        # Both forms can be edited at once. Validate in one revision-checked
+        # transaction so a re-render cannot silently discard a revocation.
+        if action == "configure" and type(payload.get("revision")) is not int:
+            bad("请重新打开插件详情后保存")
+        if action != "permissions":
+            values = s.settings(kind, payload.get("settings"))
+            row["overrides"] = {k: v for k, v in values.items() if v != item["defaults"][k]}
+        if action != "settings":
+            row["grants"] = s.permissions(kind, payload.get("grants"))
+            if set(row["grants"]) != set(item["permissions"]):
+                row["enabled"] = False
     elif action == "rollback":
         prev = row["previous"]
         if not prev:

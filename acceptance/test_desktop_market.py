@@ -54,6 +54,25 @@ async def file_input(page, path):
                         session=page.session)
 
 
+async def drop_package(page, *paths):
+    x, y = await page.js("""(()=>{const b=q('.mk-content').getBoundingClientRect();
+                           return [b.x + b.width / 2, b.y + b.height / 2]})()""")
+    for kind in ("dragEnter", "dragOver", "dragOver", "drop"):
+        await page.cdp.send("Input.dispatchDragEvent",
+                            {"type": kind, "x": x, "y": y,
+                             "data": {"items": [], "files": [str(f) for f in paths], "dragOperationsMask": 1}},
+                            session=page.session)
+        if kind == "dragOver":
+            await page.until("!!q('.yqk-market.is-importing') && !q('#yqk-drop-zone.is-open')", 3)
+    await page.until("!q('.yqk-market.is-importing') && !q('.yqk-market[aria-busy]')", 6)
+
+
+async def key(page, name, vk, modifiers=0):
+    for kind in ("rawKeyDown", "keyUp"):
+        await page.cdp.send("Input.dispatchKeyEvent", {"type": kind, "key": name,
+                            "modifiers": modifiers, "windowsVirtualKeyCode": vk}, session=page.session)
+
+
 async def open_market(page):
     await page.until("Array.from(document.querySelectorAll('[data-act=drawer-plugins]')).some(e=>e.offsetWidth)", 6)
     await action(page, "drawer-plugins")
@@ -66,10 +85,17 @@ async def first(panel):
     player = await pages(panel)
     await open_market(panel)
     await snap(panel, "home")
+    await key(panel, "f", 70, 2)
+    await panel.until("document.activeElement===q('.mk-search input')", 2)
     await change(panel, ".mk-search input", "弹幕", "input")
     await panel.until("document.querySelectorAll('.mk-row').length===1")
     await ready(panel, STYLE)
-    await change(panel, ".mk-search input", "", "input")
+    await key(panel, "Enter", 13)
+    await ready(panel, ".mk-detail")
+    await key(panel, "Escape", 27)
+    await ready(panel, STYLE)
+    await key(panel, "Escape", 27)
+    await ready(panel, BREAK)
     await change(panel, ".mk-category", "break")
     await ready(panel, BREAK)
     assert not await panel.js("!!q('"+STYLE+"')")
@@ -92,6 +118,10 @@ async def first(panel):
     assert await panel.js("q('.mk-release').value==='1.0.0' && q('[name=minutes]').value==='53'")
     await button(panel, "back")
     await tap(panel, '[data-tab="installed"]')
+    await tap(panel, BREAK + " [data-mk=quick-toggle]")
+    assert await panel.js("q('"+BREAK+" [data-mk=quick-toggle]').getAttribute('aria-pressed')==='false'")
+    await tap(panel, BREAK + " [data-mk=quick-toggle]")
+    await snap(panel, "installed")
     await change(panel, ".mk-filter", "updates")
     await ready(panel, BREAK)
     await tap(panel, '[data-tab="all"]')
@@ -102,10 +132,10 @@ async def first(panel):
     assert await panel.js("!q('.mk-dependency')")
     await snap(panel, "settings")
     await change(panel, "[name=area]", 33, "input")
-    await button(panel, "save")
     await tap(panel, ".mk-grants input")
-    await button(panel, "grants")
+    await button(panel, "save")
     assert await panel.js("!q('[data-mk=toggle]') && !q('.mk-grants input').checked")
+    assert await panel.js("q('[name=area]').value==='33'")
     await tap(panel, ".mk-grants input")
     await button(panel, "grants")
     await button(panel, "toggle")
@@ -124,9 +154,17 @@ async def first(panel):
     broken.write_text('{"schema":1,"script":"unsupported.js"}', encoding="utf-8")
     await file_input(panel, broken)
     await ready(panel, ".mk-error")
-    await file_input(panel, ROOT / "market/templates/break.yqk.json")
+    package = ROOT / "market/templates/break.yqk.json"
+    await drop_package(panel, broken, package)
+    await panel.until("q('.mk-error')?.textContent.includes('一个')")
+    await drop_package(panel, package)
     await ready(panel, "[data-mk=install]")
     assert await panel.js("q('.mk-detail').innerText.includes('每小时休息')")
+    assert not await panel.js("!!last?.loaded")
+    await button(panel, "back")
+    assert not await panel.js("!!q('[data-market-id=\"example.break\"]')")
+    await file_input(panel, package)
+    await ready(panel, "[data-mk=install]")
     await button(panel, "install")
     await button(panel, "uninstall")
     await button(panel, "confirm-uninstall")
@@ -142,14 +180,24 @@ async def first(panel):
     await ready(player, ".mk-row")
     await open_market(panel)
     await tap(panel, STYLE + " .mk-view")
-    await button(panel, "toggle")
+    await tap(player, STYLE + " .mk-view")
+    await change(player, "[name=area]", 42, "input")
+    await tap(panel, ".mk-grants input")
+    await button(panel, "grants")
+    await ready(player, "[data-mk=reload]")
+    assert await player.js("q('[name=area]').value==='42' && q('[data-mk=save]').disabled")
+    await button(player, "reload")
+    assert await player.js("q('[name=area]').value==='33' && !q('.mk-grants input').checked")
+    await button(player, "back")
     await player.until("q('"+STYLE+"').innerText.includes('已停用')")
+    await tap(panel, ".mk-grants input")
+    await button(panel, "grants")
     await button(panel, "toggle")
     await player.until("q('"+STYLE+"').innerText.includes('已启用')")
     await action(player, "drawer-close")
     start = await player.js("last.pos")
     await player.until("last.pos>%s" % (start + .4))
-    print("通过  双窗插件状态一致，启停时视频继续播放")
+    print("通过  双窗旧草稿不能写回已撤权限，重新读取和启停时视频继续播放")
 
 
 async def second(panel):

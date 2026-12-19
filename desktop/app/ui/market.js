@@ -42,7 +42,7 @@
   function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
     let tab = "all", category = "all", filter = "installed", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
-    let queryTimer, serial = 0, lastFocus, dirty = false;
+    let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft;
     let nativeKey, hasDanmaku = enabled("danmaku");
     const request = (action, data = {}) => client.request("market." + action, data);
     const $ = selector => root.querySelector(selector);
@@ -59,7 +59,7 @@
         btn("tab", name, "quiet", `data-tab="${key}"`)).join("")}
     </div>
     <div class="mk-filters">
-      <label class="mk-search">${glyph("search", 15)}<input type="search" aria-label="搜索插件或作者" maxlength="128" placeholder="搜索插件或作者"></label>
+      <label class="mk-search">${glyph("search", 15)}<input type="search" aria-label="搜索插件或作者" aria-keyshortcuts="Control+F" maxlength="128" placeholder="搜索插件或作者"></label>
       <select aria-label="插件分类" class="mk-category"><option value="all">全部分类</option><option value="break">健康</option><option value="danmaku">弹幕</option></select>
       <select aria-label="安装状态" class="mk-filter"><option value="installed">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="updates">可更新</option></select>
     </div>
@@ -98,13 +98,18 @@
         const action = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" : row.update ? "有更新" :
           row.installed ? row.enabled ? "已启用" : "已停用" : "安装";
         const install = !row.installed && row.compatible && !page.damaged && !page.active[row.kind];
-        const info = row.installed ? `${esc(row.author)} · v${row.version}` : describe(row);
+        const quickToggle = tab === "installed" && row.compatible && !page.damaged && !row.needs_grant &&
+          (row.enabled || !page.active[row.kind]);
+        const hint = quickToggle && (needsDanmaku || row.update) ? ` · ${action}` : "";
+        const info = row.installed ? `${esc(row.author)} · v${row.version}${hint}` : describe(row);
         return `<article class="mk-row" data-market-id="${esc(row.id)}">
           <button type="button" data-mk="detail" data-i="${i}" class="mk-view" title="查看详情">
             ${symbol(row.kind)}
             <span><strong>${esc(row.name)}</strong><small>${info}</small></span>
           </button>
-          ${btn(install ? "quick" : "detail", action, install ? "mk-install" : (row.update || needsDanmaku) ? "mk-update" : "quiet",
+          ${quickToggle ? btn("quick-toggle", row.enabled ? "停用" : "启用", row.enabled ? "plain" : "mk-update",
+            `data-i="${i}" aria-pressed="${row.enabled}" aria-label="启用 ${esc(row.name)}"`) :
+          btn(install ? "quick" : "detail", action, install ? "mk-install" : (row.update || needsDanmaku) ? "mk-update" : "quiet",
             `data-i="${i}" aria-label="${action} ${esc(row.name)}"`)}
           <p>${esc(row.description)}</p></article>`;
       }).join("");
@@ -123,7 +128,8 @@
       clearTimeout(queryTimer);
       const seq = ++serial;
       detail = preview = null;
-      dirty = false;
+      dirty = stale = false;
+      draft = null;
       chrome(false);
       if (tab === "builtin") return showBuiltin();
       if (!keepPosition) content.innerHTML = '<p class="mk-meta">正在读取本机索引…</p>';
@@ -135,6 +141,7 @@
         page = data;
         revision = page.revision;
         renderList(keepPosition);
+        return page;
       } catch (err) {
         if (seq !== serial || dead) return;
         content.innerHTML = btn("retry", "重试");
@@ -158,6 +165,33 @@
       <div class="mk-section"><h4>本机权限</h4><div class="mk-grants">${perms.join("")}</div>
         <div class="mk-buttons">${btn("grants", "保存权限", "plain", "disabled")}<small>撤销权限会停用插件</small></div>
       </div>`;
+    }
+    // Keep the exact number from a local package until that specific slider
+    // moves. A grant-only edit must not round a third party preset to UI steps.
+    function editState() {
+      if (!draft) return;
+      const grants = Array.from(root.querySelectorAll(".mk-grants input:checked"), el => el.value);
+      const permissionsChanged = grants.length !== detail.grants.length || grants.some(k => !detail.grants.includes(k));
+      const settingsChanged = Object.keys(draft).some(k => draft[k] !== detail.settings[k]);
+      const save = $('[data-mk="save"]'), apply = $('[data-mk="grants"]');
+      const both = settingsChanged && permissionsChanged;
+      save.textContent = both ? "保存设置和权限" : "保存设置";
+      apply.textContent = both ? "保存设置和权限" : "保存权限";
+      save.disabled = stale || !settingsChanged;
+      apply.disabled = stale || !permissionsChanged;
+      dirty = permissionsChanged || settingsChanged;
+      for (const el of content.querySelectorAll('.mk-release,[data-mk="toggle"],[data-mk="latest"],[data-mk="rollback"],[data-mk="uninstall"]')) {
+        el.disabled = stale || dirty;
+      }
+      if (dirty) content.querySelector(".mk-confirm")?.remove();
+      return { grants, settings: draft };
+    }
+    function externalEdit() {
+      stale = true;
+      editState();
+      for (const el of content.querySelectorAll("button, input, select")) el.disabled = true;
+      setStatus(preview ? "插件已变更，请重新核对离线包。" : "插件已变更，重新读取会放弃本页修改。", true);
+      status.insertAdjacentHTML("beforeend", btn("reload", "重新读取"));
     }
     function renderDetail() {
       const d = detail, obj = d.manifest;
@@ -201,6 +235,8 @@
           ${btn("uninstall", "卸载", "quiet mk-remove")}</div>` : ""}
         <details class="mk-more"><summary>包信息</summary><p>${esc(obj.id)} · API ${obj.api.min}–${obj.api.max}</p><small>SHA-256<br>${esc(d.sha256)}</small></details>
       </div>`;
+      draft = $(".mk-values") ? { ...d.settings } : null;
+      dirty = stale = false;
     }
     async function show(id, version, keepPosition = false, raw = null) {
       clearTimeout(queryTimer);
@@ -211,7 +247,6 @@
       revision = d.revision;
       preview = raw;
       detail = d;
-      dirty = false;
       chrome(true);
       renderDetail();
       content.scrollTop = keepPosition ? top : 0;
@@ -230,16 +265,22 @@
       busy = true;
       clearTimeout(queryTimer);
       root.setAttribute("aria-busy", "true");
+      if (draft) content.inert = true;
       setStatus();
       try { await fn(); } catch (err) {
-        fail(err);
-        if (["STALE", "DAMAGED"].includes(err?.code)) await list();
+        if (detail && (stale || err?.code === "STALE" && (dirty || preview))) externalEdit();
+        else {
+          fail(err);
+          if (["STALE", "DAMAGED"].includes(err?.code)) await list();
+        }
       } finally {
+        content.inert = false;
         root.removeAttribute("aria-busy");
         busy = false;
       }
     }
     async function importFile(file) {
+      if (!/\.json$/i.test(file.name)) throw new Error("请选取插件 JSON 文件");
       if (!(file.size > 0 && file.size <= 8192)) throw new Error("请选取小于等于 8 KB 的插件 JSON 文件");
       let data;
       try { data = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); }
@@ -274,6 +315,13 @@
         case "prev": offset = Math.max(0, offset - page.page_size); return list();
         case "next": offset += page.items.length; return list();
         case "retry": return list();
+        case "reload":
+          try { await show(obj.id, undefined, true, preview); }
+          catch (err) {
+            if (err?.code !== "NOT_FOUND") throw err;
+            await list();
+          }
+          return;
         case "refresh": {
           setStatus("正在从 GitHub 刷新…");
           const res = await request("refresh");
@@ -288,6 +336,10 @@
         case "current": return show(obj.id);
         case "quick": return modify("install", { id: row.id, version: row.version,
           grants: row.permissions, sha256: row.sha256 }, "已安装并启用");
+        case "quick-toggle":
+          await modify("toggle", { id: row.id, enabled: !row.enabled }, row.enabled ? "已停用" : "已启用");
+          $(`[data-market-id="${row.id}"] [data-mk="quick-toggle"]`)?.focus({ preventScroll: true });
+          return;
         case "install":
         case "update": {
           const args = { version: obj.version, sha256: detail.sha256 };
@@ -297,19 +349,20 @@
         }
         case "toggle": return modify("toggle", { enabled: !detail.enabled }, detail.enabled ? "已停用" : "已启用");
         case "defaults":
+          draft = { ...obj.defaults };
           for (const el of root.querySelectorAll(".mk-values input")) {
-            el.value = obj.defaults[el.name] * scale(el.name);
-            el.dispatchEvent(new Event("input", { bubbles: true }));
+            const val = Math.round(draft[el.name] * scale(el.name) * 100) / 100;
+            el.value = val;
+            el.nextElementSibling.value = val + fields[el.name][4];
           }
+          editState();
           return;
-        case "save": {
-          const settings = {};
-          for (const el of root.querySelectorAll(".mk-values input")) settings[el.name] = Number(el.value) / scale(el.name);
-          return modify("settings", { settings }, "设置已保存在本机");
-        }
+        case "save":
         case "grants": {
-          const grants = Array.from(root.querySelectorAll(".mk-grants input:checked"), el => el.value);
-          return modify("permissions", { grants }, grants.length < obj.permissions.length ? "权限已撤销，插件已停用" : "已保存权限");
+          const edits = editState();
+          if (stale || !dirty) return;
+          return modify("configure", edits, edits.grants.length < obj.permissions.length ?
+            "已保存，插件权限不足，已停用" : "设置和权限已保存在本机");
         }
         case "repair":
         case "uninstall":
@@ -330,6 +383,26 @@
         case "confirm-rollback": return modify("rollback", {}, "已回退到上一版本");
       }
     }
+    // Consume files inside this drawer. They must never reach window.drop or
+    // a room. The same read-only inspection is used by the system file picker.
+    function dragPackage(e) {
+      if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const allowed = !dead && !busy && !detail && tab !== "builtin";
+      root.classList.toggle("is-importing", allowed && e.type !== "drop");
+      if (e.type === "drop") {
+        if (!allowed) return;
+        const files = e.dataTransfer.files;
+        if (files.length !== 1) return setStatus("每次请拖入一个插件 JSON 文件", true);
+        const file = files[0];
+        change(() => importFile(file));
+      } else e.dataTransfer.dropEffect = allowed ? "copy" : "none";
+    }
+    for (const name of ["dragenter", "dragover", "drop"]) root.addEventListener(name, dragPackage);
+    root.addEventListener("dragleave", e => {
+      if (!root.contains(e.relatedTarget)) root.classList.remove("is-importing");
+    });
     root.addEventListener("click", e => {
       const target = e.target.closest("[data-mk]");
       if (target && !target.disabled) change(() => click(target));
@@ -355,22 +428,42 @@
         offset = 0;
         ++serial;
         clearTimeout(queryTimer);
-        queryTimer = setTimeout(list, 120);
-      } else if (el.type === "range") {
-        dirty = true;
+        if (!e.isComposing) queryTimer = setTimeout(list, 120);
+      } else if (draft && el.type === "range" && el.closest(".mk-values")) {
+        draft[el.name] = Number(el.value) / scale(el.name);
         el.nextElementSibling.value = el.value + fields[el.name][4];
-        $('[data-mk="save"]').disabled = false;
+        editState();
       } else if (el.type === "checkbox" && el.closest(".mk-grants")) {
-        dirty = true;
-        $('[data-mk="grants"]').disabled = false;
+        editState();
       }
     });
     if (focusId) change(() => show(focusId));
     else list();
     return {
+      key(e) {
+        if (dead || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return false;
+        const search = $(".mk-search input");
+        if (e.ctrlKey && e.key.toLowerCase() === "f" && !detail && tab !== "builtin") {
+          search.focus();
+          search.select();
+        } else if (e.key === "Enter" && e.target === search) {
+          change(async () => {
+            const data = await list();
+            if (!dead && data?.items.length) await click($(".mk-view"));
+          });
+        } else if (e.key === "Escape" && detail) {
+          change(() => click($('[data-mk="back"]')));
+        } else if (e.key === "Escape" && query) {
+          search.value = "";
+          search.dispatchEvent(new Event("input", { bubbles: true }));
+          search.focus();
+        } else return false;
+        e.preventDefault();
+        return true;
+      },
       changed() {
         if (dead || busy || tab === "builtin") return;
-        if (dirty || preview) return setStatus("其他窗口已更新插件，保存前请重新打开详情", true);
+        if (dirty || preview) return externalEdit();
         if (detail) change(() => show(detail.manifest.id, undefined, true));
         else list(true);
       },
@@ -379,7 +472,7 @@
         if (hasDanmaku !== enabled("danmaku")) {
           hasDanmaku = enabled("danmaku");
           if (!detail && page) renderList(true);
-          else if (detail?.manifest.kind === "danmaku" && !dirty) {
+          else if (detail?.manifest.kind === "danmaku" && !dirty && !stale) {
             const top = content.scrollTop;
             renderDetail();
             content.scrollTop = top;

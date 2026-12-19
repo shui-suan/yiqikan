@@ -4213,6 +4213,7 @@
 
     function onKeyDown(e) {
       if (destroyed || e.defaultPrevented || e.isComposing) return;
+      if (marketView && marketView.key(e)) return;
       if (global.YqkLibrary && !st.locked && e.ctrlKey && !e.altKey && !e.shiftKey &&
           e.key.toLowerCase() === "f" && (!st.drawer || libraryView || st.drawer.type === "trash")) {
         if (!libraryView && document.activeElement?.matches("input, textarea, select, [contenteditable='true']")) return;

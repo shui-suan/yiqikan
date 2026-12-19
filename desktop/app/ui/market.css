@@ -10,6 +10,7 @@
 }
 .yqk-side:has(.market-drawer:not([hidden])) .yqk-side-body { display: none; }
 .yqk-market {
+  position: relative;
   --mk-muted: var(--yqk-text-secondary);
   --mk-tint: color-mix(in srgb, var(--yqk-accent) 13%, transparent);
   --mk-ink: color-mix(in srgb, var(--yqk-accent) 58%, var(--yqk-text));
@@ -36,6 +37,20 @@
 .yqk-market .yqk-btn.icon { width: 28px; padding: 0; }
 .yqk-market :is(.mk-view, select, summary) { cursor: pointer; }
 .yqk-market[aria-busy=true] :is([data-mk], select) { pointer-events: none; }
+.yqk-market.is-importing::after {
+  content: "松开预览插件 · 确认后才安装";
+  position: absolute;
+  inset: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--yqk-text);
+  border: 1px dashed var(--mk-ink);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--yqk-surface-side) 94%, transparent);
+  font-weight: 600;
+}
 .mk-bar, .mk-nav, .mk-filters, .mk-section-head, .mk-buttons, .mk-version, .mk-pages, .mk-confirm {
   display: flex;
   align-items: center;
