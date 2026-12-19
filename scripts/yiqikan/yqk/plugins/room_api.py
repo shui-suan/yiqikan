@@ -124,6 +124,8 @@ class RoomApi:
         fn = getattr(self, "_do_" + action, None) if action.isidentifier() else None
         if fn is None:
             raise BridgeError("BAD_REQUEST", "同步插件不认识这个操作：%s" % action)
+        if "room_session" in args:
+            self._check_session(args)
         res = await fn(args)
         self._changed()
         return res if res is not None else {}
@@ -131,6 +133,10 @@ class RoomApi:
     def _need_room(self):
         if not self._in_room():
             raise BridgeError("NOT_IN_ROOM", "还没加入房间")
+
+    def _check_session(self, args):
+        if not self._in_room() or not self._room_session or args.get("room_session") != self._room_session:
+            raise BridgeError("STALE_ROOM", "房间连接已改变，请确认后重试")
 
     def _need_item(self, args):
         it = next((x for x in self.items if x.get("id") == as_int(args.get("id"))), None)
@@ -384,10 +390,20 @@ class RoomApi:
 
     # --------------------------------------------------------- the room's list
     async def _do_share(self, args):
-        """{"id"?, "play": true}: an entry of the personal list, or what is playing."""
-        item_id = args.get("item_id") or args.get("id")
+        """Bind a desktop confirmation to exactly one selection and one room."""
+        ids = [args[k] for k in ("item_id", "id") if k in args]
+        if ids and ("entry" in args or any(not isinstance(v, str) or not v.strip()
+                                           or v != ids[0] or len(v) > 128 for v in ids)):
+            raise BridgeError("BAD_REQUEST", "分享的片单条目无效，请重新选择")
+        if "entry" in args and type(args["entry"]) is not int:
+            raise BridgeError("STALE_MEDIA", "请等影片加载完成后重新分享")
+        if self._desktop and not ids and "entry" not in args:
+            raise BridgeError("BAD_REQUEST", "请选择要分享的影片")
+        if self._desktop and "entry" in args and "room_session" not in args:
+            raise BridgeError("STALE_ROOM", "请重新确认分享的房间")
         play = bool(args.get("play_now", args.get("play", True)))
-        return {"label": await self._share(item_id, play, queue_only=not play and "play_now" in args, to=as_int(args.get("to")))}
+        return {"label": await self._share(ids[0] if ids else None, play, entry=args.get("entry"),
+                                           queue_only=not play and "play_now" in args, to=as_int(args.get("to")))}
 
     _do_share_item = _do_share
 
@@ -563,6 +579,7 @@ class RoomApi:
                             "status": self._status_of(name, mm),
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
+                "room_session": self._room_session if self._in_room() else None,
                 "owner": self.owner, "control_mode": self.control_mode,
                 "is_host": self.owner == self.my_name, "can_control": self._can_control(),
                 "trash_count": len(self._room_trash),

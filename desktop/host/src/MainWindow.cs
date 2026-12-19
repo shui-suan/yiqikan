@@ -600,7 +600,7 @@ namespace Yiqikan
                         throw new AppError("INVALID_MEDIA", "请一次拖入 1 到 20 个视频文件");
                     if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
                     // Only WebView2-provided files; paths stay between the host and local bridge.
-                    var args = Json.Obj("files", dropped);
+                    var args = Json.Obj("files", dropped, "room_session", Json.Get(payload, "room_session"));
                     int to = DropIndex(payload);
                     if (to >= 0) args["to"] = to;
                     data = await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync",

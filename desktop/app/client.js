@@ -101,7 +101,8 @@
     if (action === "room.playlist" || action === "playlist") return roomList(await sync(action, args));
     if (action === "room.add" || action === "add") {
       checkUrl(args?.input);
-      args = { input: args.input, play: !!args.play, to: args.to ?? args.index };
+      args = { input: args.input, play: !!args.play, to: args.to ?? args.index,
+        room_session: args.room_session ?? ui.getState().room.session ?? null };
     }
     if (["room.select", "room.remove", "room.move", "room.collect", "room.trash_restore",
          "room.trash_purge"].includes(action)) args = { ...args, id: Number(args.id) };
@@ -113,8 +114,12 @@
       result.mapping = info.mapping || null;
       if (action === "room.create" && args.share_current) {
         try {
-          await sync("room.share", { play_now: true });
+          // Confirm the film picked before the connection started. Never fall
+          // back to the latest mpv path, even if one window changed films.
+          await sync("room.share", { entry: args.share_entry ?? null,
+            room_session: result.room_session ?? null, play_now: true });
         } catch (err) {
+          result.following = false;
           setTimeout(() => toast("已建房，分享失败。" + err.message, "warn"), 0);
         }
       }
@@ -386,7 +391,9 @@
   async function dropFiles(files, mode, to) {
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
-      const result = await send("window.drop", { mode, to, entry: ui.getState().playback.entry }, files);
+      const state = ui.getState();
+      const result = await send("window.drop", { mode, to, entry: state.playback.entry,
+        room_session: mode === "room" ? state.room.session ?? null : undefined }, files);
       if (result.subtitle) return toast("已加载本地字幕，仅自己可见");
       if (mode === "room") return toast("已加入房间片单");
       if (mode === "queue") {

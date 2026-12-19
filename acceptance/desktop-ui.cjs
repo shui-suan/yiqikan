@@ -856,7 +856,9 @@ check("房间已播组上方的空区仍可拖入房间，混排条目原位松�
     drop("a","c");
     return moves;
   });
-  assert.deepEqual(moves,[{id:"a",to:2}]);
+  const session = await p.evaluate(() => YqkPreview.app.getState().room.session);
+  assert.ok(session);
+  assert.deepEqual(moves,[{id:"a", to:2, room_session:session}]);
   await act("list-personal");
   await p.evaluate(items => YqkPreview.mock.hostEvent("queue.updated",{items,total:items.length}),items);
   const states = () => p.locator("#yqk-landing [data-item-state]:visible").allTextContents();
@@ -918,6 +920,50 @@ for (const scope of ["personal", "room"]) {
     assert.equal(await p.isVisible("#video-slot"), false);
   });
 }
+
+check("拒绝不完整的跨窗条目，不以当前影片补位，打开抽屉时不接收投放", async (p, act, choose) => {
+  await choose("lobby");
+  await p.waitForSelector("#yqk-landing [data-drag-scope=room]");
+  const drop = () => p.evaluate(() => {
+    const mock = YqkPreview.mock, request = mock.request.bind(mock), calls = [];
+    mock.request = (type, body) => {
+      if (body?.action === "room.share") calls.push(body.args);
+      return request(type, body);
+    };
+    const target = document.querySelector("#yqk-landing [data-drag-scope=room]");
+    const r = target.getBoundingClientRect(), init = {bubbles:true,cancelable:true,
+      clientX:r.left+r.width/2,clientY:r.top+r.height/2};
+    for (const [scope,id] of [["queue",null], ["queue",""], ["unknown","it_1"],
+      ["queue",["it_1"]], ["queue","a".repeat(129)], ["queue","my/file"]]) {
+      const transfer = new DataTransfer();
+      transfer.setData("application/x-yiqikan-item",JSON.stringify({scope,id}));
+      for (const type of ["dragover","drop"])
+        target.dispatchEvent(new DragEvent(type,{...init,dataTransfer:transfer}));
+    }
+    return calls;
+  });
+  assert.deepEqual(await drop(), []);
+  assert.equal(await p.isVisible("#yqk-drop-zone"), false);
+  await act("drawer-invite");
+  await p.waitForSelector("#yqk-drawer:not([hidden])");
+  const accepted = await p.evaluate(() => {
+    const dt = new DataTransfer(), el = document.querySelector("#yqk-drawer");
+    dt.setData("application/x-yiqikan-item",JSON.stringify({scope:"queue",id:"it_1"}));
+    el.dispatchEvent(new DragEvent("dragover",{bubbles:true,cancelable:true,dataTransfer:dt}));
+    return document.querySelector("#yqk-drop-zone").classList.contains("is-open");
+  });
+  assert.equal(accepted,false);
+});
+
+check("房间撤销与原房间绑定，重连后不可操作新房间里的同号条目", async (p, act, choose) => {
+  await choose("lobby");
+  const row = p.locator("#yqk-landing [data-drag-scope=room]").first();
+  await row.waitFor();
+  await row.dragTo(p.locator("#yqk-landing .yqk-trash-btn[data-scope=room]"));
+  await p.waitForSelector("[data-act=undo-trash]");
+  await pushRoomState(p, {room_session:"next-room"});
+  assert.equal(await p.isVisible("[data-act=undo-trash]"), false);
+});
 
 check("窄窗投放分区不随高亮移动，分界两侧与松手判断一致，垃圾桶不接外部链接", async (p, act, choose) => {
   await p.addStyleTag({content:".preview-ribbon{display:none}"});

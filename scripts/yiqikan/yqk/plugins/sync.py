@@ -106,6 +106,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.room_name = cfg.str("room") or "default"
         self.joined = False
         self.entered = False            # got into this room at least once
+        self._room_session = None       # local boundary for open share dialogs in either window
         self.private = False            # watching something of his own
         self._was_connected = False
         self.last_error = ""
@@ -591,7 +592,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if not is_url(path):
             self.finder.note_path(path)
         item = self._item_for_path(path)
-        share = self.cfg.bool("share_opened_files")
+        share = not self._desktop and self.cfg.bool("share_opened_files")
         if item is not None and (share or item["id"] == self.current):
             self.loaded_item = item["id"]
             if item["id"] != self.current:
@@ -630,7 +631,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             it["dur"] = round(self.m["duration"], 3)
         return it
 
-    async def _share(self, item_id=None, play=True, queue_only=False, to=None):
+    async def _share(self, item_id=None, play=True, queue_only=False, to=None, *, entry=None):
         """Put one personal entry, or what is playing right now, into the room."""
         if not self._in_room():
             raise BridgeError("REJECTED_BY_PLUGIN", "还没加入房间：按 Alt+j 或输入 /connect")
@@ -642,6 +643,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             title = room_title(public_item(it, self.privacy).get("title"), it.get("uri"))
             if title:
                 item["title"] = title
+        elif entry is not None:
+            if self.loading is not None or self._between_files:
+                raise BridgeError("STALE_MEDIA", "正在换片，请确认后重新分享")
+            item = await self._make_item(self.bridge.share_source(entry), with_duration=True)
         elif self.m.get("path"):
             item = await self._make_item(self.m["path"], with_duration=True)
         else:
@@ -905,6 +910,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _on_snapshot(self, msg):
         self.joined = True
+        self._room_session = secrets.token_hex(12)
         again, self.entered = self.entered, True
         before = self.current
         previous = self._current_item()

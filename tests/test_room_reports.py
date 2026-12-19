@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
-from yqk.common import as_pos, validate_item
+from yqk.common import BridgeError, as_pos, validate_item
 from yqk.plugins.sync import SyncPlugin
 from yqk.server import Server, Member, Room
 
@@ -100,6 +100,45 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         s.current = s.loaded_item = 7
         s.synced = True
         s.items = [dict(kind="url", id=7, uri=s.m["path"])]
+
+    async def test_desktop_share_needs_a_valid_selection_in_the_same_room(self):
+        s = self.sync
+        s.joined = True
+        s._room_session = "new"
+        s.bridge.share_source.return_value = "https://public.example/picked"
+        for args in ({}, {"entry": 1}, {"entry": True}, {"entry": None, "room_session": "new"},
+                     {"entry": 1, "room_session": "old"}, {"id": None}, {"id": ""},
+                     {"id": 1}, {"id": "one", "item_id": "two"}, {"id": "a", "entry": 1},
+                     {"item_id": [], "id": "two"}, {"item_id": "xx", "room_session": "old"}):
+            with self.subTest(args=args), self.assertRaises(BridgeError):
+                await s.on_call("room.share", args)
+        s.bridge.share_source.assert_not_called()
+        s.net.send.assert_not_called()
+        await s.on_call("room.share", dict(entry=1, room_session="new", play_now=False))
+        s.bridge.share_source.assert_called_once_with(1)
+        sent = s.net.send.call_args.args[0]
+        self.assertTrue(sent["queue_only"])
+        self.assertEqual(sent["items"], [dict(kind="url", uri="https://public.example/picked")])
+        for name in ("room_session", "entry", "local_path", "item_id"):
+            self.assertNotIn(name, sent)
+
+    async def test_delayed_actions_cannot_target_another_room_with_reused_ids(self):
+        s = self.sync
+        s.joined = True
+        s._room_session = "new"
+        for command in ("trash_restore", "remove", "add", "add_files", "chat", "select"):
+            with self.subTest(command=command), self.assertRaises(BridgeError) as error:
+                await s.on_call("room." + command, dict(room_session="old", id=7, text="Only them"))
+            self.assertEqual(error.exception.code, "STALE_ROOM")
+        s.net.send.assert_not_called()
+
+    async def test_desktop_personal_open_keeps_legacy_mpv_preference_local(self):
+        s = self.sync
+        s.joined = True
+        s.cfg.bool.return_value = True
+        await s._user_load("https://public.example/personal?secret=keep-local")
+        self.assertTrue(s.private)
+        s.net.send.assert_not_called()
 
     async def test_snapshot_resumes_same_item(self):
         s = self.sync

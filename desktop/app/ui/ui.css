@@ -1177,7 +1177,8 @@ h1, h2, h3, p { margin: 0; }
   margin: 8px 0 12px;
   cursor: pointer;
 }
-.yqk-check input { accent-color: var(--yqk-accent); width: 14px; height: 14px; }
+.yqk-check input { accent-color: var(--yqk-accent); width: 14px; height: 14px; flex-shrink: 0; }
+.yqk-check span { overflow-wrap: anywhere; }
 .yqk-drawer-note {
   font-size: var(--yqk-fs-xs);
   color: var(--yqk-text-muted);

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 from yqk import runtime
 from yqk.bridge import Bridge
-from yqk.common import item_label
+from yqk.common import BridgeError, item_label
 from yqk.config import Config
 from yqk.history import item_for
 from yqk.queue_store import make_item
@@ -95,6 +95,25 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
         await b._adopt()
         b._history(force=True)
         self.assertAlmostEqual(b.history.load()[0]["pos"], 31.5)
+
+    async def test_share_binds_to_confirmed_entry_even_on_reattach(self):
+        b = self.b
+        await b._adopt()
+        self.assertEqual(b.share_source(29), self.path)
+        for val in (None, True, 29.0, "29", 30):
+            with self.assertRaises(BridgeError):
+                b.share_source(val)
+        b.m["path"] = "https://example.org/private?token=ignored"
+        with self.assertRaises(BridgeError):
+            b.share_source(29)
+        b.m["path"] = self.path
+        b.loading = {"target": "other.mp4"}
+        with self.assertRaises(BridgeError):
+            b.share_source(29)
+        b.loading = None
+        b._share_source = (29, self.path, "https://example.org/original")
+        self.assertEqual(b.share_source(29), "https://example.org/original")
+        self.assertNotIn("/original", str(b.playback_state()))
 
     async def test_removed_history_is_not_recreated(self):
         self.existing()

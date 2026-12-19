@@ -58,6 +58,7 @@
   function createMockClient() {
     const listeners = new Set();
     let seq = 10;
+    let mediaSeq = 0, roomSeq = 0;
     let tickTimer = null;
 
     const sim = {
@@ -183,6 +184,7 @@
       const canControl = sim.room.control_mode !== "host" || !!sim.room.is_host || !!sim.room.hosting;
       return {
         active: sim.room.active,
+        room_session: sim.room.active ? "preview-room-" + roomSeq : null,
         following: sim.room.following,
         waiting: !!sim.room.waiting,
         loading: !!sim.room.loading,
@@ -267,6 +269,7 @@
       endChase();
       sim.playback = {
         loaded: true,
+        entry: ++mediaSeq,
         title: item.title || item.name || item.uri,
         kind: item.kind,
         source_hint: item.source_hint || "",
@@ -830,7 +833,8 @@
             { name: sim.room.me, me: true, ready: true, private_viewing: false, lag: 0 },
           ];
           sim.room.chat = [{ kind: "sys", text: "房间已创建，等待朋友粘贴邀请加入。" }];
-          if (a.share_current && sim.playback.loaded) {
+          ++roomSeq;
+          if (a.share_current && sim.playback.loaded && a.share_entry === sim.playback.entry) {
             const cur = sim.queue.find(function (x) { return x.id === sim.currentId; }) || {
               id: "rm_1", kind: sim.playback.kind || "file", title: sim.playback.title, dur: sim.playback.dur,
             };
@@ -862,6 +866,7 @@
           return { invitation: sim.room.invite };
         }
         if (act === "room.join") {
+          ++roomSeq;
           sim.room.mapping = null;
           sim.room.hosting = false;
           sim.room.is_host = false;
@@ -922,6 +927,8 @@
           return { ok: true };
         }
         if (act === "room.share") {
+          if (a.room_session !== makeRoomPayload().room_session ||
+              ("entry" in a && a.entry !== sim.playback.entry)) throw new Error("请确认影片和房间后重新分享");
           const itemId = a.item_id || a.id;
           const src = sim.queue.find(function (x) { return String(x.id) === String(itemId); }) || {
             id: "it_cur",

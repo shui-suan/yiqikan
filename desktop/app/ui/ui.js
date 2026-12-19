@@ -1040,8 +1040,18 @@
       if (!data || typeof data !== "object") return;
       const r = st.room;
       const wasActive = r.active;
+      const previousSession = r.session;
       if (typeof data.active === "boolean") r.active = data.active;
       if (typeof data.connected === "boolean") r.active = data.connected;
+      if ("room_session" in data || !r.active) r.session = data.room_session || null;
+      if (previousSession && previousSession !== r.session) {
+        if (st.toast?.action?.scope === "room") {
+          st.toast = null;
+          renderToast();
+        }
+        if (st.trash.scope === "room") st.trash.confirmClear = false;
+        if (internalDrag) onRowDragEnd();
+      }
       if (typeof data.connecting === "boolean") r.connecting = data.connecting;
       // 网络重连期间保留同一间房的入口、聊天草稿和窗口布局。
       if (wasActive && !r.active && r.connecting) {
@@ -1744,6 +1754,10 @@
     }
 
     async function syncCall(action, args) {
+      // A WebView request can arrive after the other window has changed rooms.
+      if (/^room\.(?:add|chat|remove|select|move|collect|trash_(?:restore|purge|clear))$/.test(action)) {
+        args = { room_session: st.room.session ?? null, ...args };
+      }
       return client.request("plugin.call", {
         plugin_id: "sync",
         action: action,
@@ -2643,8 +2657,10 @@
               '<input id="yqk-create-room" class="yqk-input" maxlength="64" placeholder="例如：周五放映室" value="' + esc(st.room.name || "放映室") + '">' +
             '</div>' +
             global.YqkNetwork.markup() +
-            (st.playback.loaded
-              ? '<label class="yqk-check"><input id="yqk-create-share" type="checkbox">创建后分享当前影片</label>'
+            (st.playback.loaded && Number.isSafeInteger(st.playback.entry)
+              ? '<label class="yqk-check"><input id="yqk-create-share" type="checkbox" data-entry="' +
+                st.playback.entry + '"><span>创建后分享《' + esc(st.playback.title || "当前影片") + '》' +
+                (st.playback.kind === "url" ? "（含完整网址）" : "") + '</span></label>'
               : "") +
             '<div class="yqk-drawer-foot">' +
               '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">取消</button>' +
@@ -2996,7 +3012,9 @@
           e.preventDefault();
           const nick = ((container.querySelector("#yqk-create-nick") || {}).value || "").trim();
           const roomName = ((container.querySelector("#yqk-create-room") || {}).value || "").trim() || "放映室";
-          const shareCur = Boolean((container.querySelector("#yqk-create-share") || {}).checked);
+          const shareBox = container.querySelector("#yqk-create-share");
+          const shareCur = Boolean(shareBox?.checked);
+          const shareEntry = shareCur ? Number(shareBox.dataset.entry) : null;
           if (!nick) {
             showToast("warn", "请填写昵称");
             return;
@@ -3010,7 +3028,8 @@
           submit.setAttribute("aria-busy", "true");
           submit.lastChild.textContent = "连接中…";
           try {
-            const res = await syncCall("room.create", Object.assign({}, settings, { name: nick, room: roomName, share_current: shareCur }));
+            const res = await syncCall("room.create", Object.assign({}, settings, { name: nick, room: roomName,
+              share_current: shareCur, share_entry: shareEntry }));
             createForm.reset();
             applySyncState(Object.assign({ active: true, me: nick, name: roomName, following: shareCur }, res || {}));
             // 仅在已有影片播放或分享当前片时留在放映视图；无片时留在房间大厅
@@ -3383,12 +3402,13 @@
       }
     }
 
-    async function removePlaylistItemWithUndo(scope, itemId) {
+    async function removePlaylistItemWithUndo(scope, itemId, session = st.room.session) {
       const targetScope = scope === "room" ? "room" : "personal";
       try {
         const res = targetScope === "room"
-          ? await syncCall("room.remove", { id: itemId })
+          ? await syncCall("room.remove", { id: itemId, room_session: session ?? null })
           : await client.request("queue.remove", { id: itemId });
+        if (targetScope === "room" && session !== st.room.session) return;
         const trashId = (res && (res.trash_id || (res.trash && res.trash.id))) || itemId;
         fetchTrashQuietly(targetScope);
         showToast("info", targetScope === "room" ? "已移入房间回收站" : "已移入回收站", {
@@ -4001,7 +4021,8 @@
         case "drawer-share-current":
           openDrawer({
             type: "share",
-            item_id: st.playback.item_id || "",
+            entry: st.playback.entry ?? null,
+            session: st.room.session,
             title: st.playback.title || "当前影片",
             kind: st.playback.kind || "url",
             source: sourceLabel(st.playback),
@@ -4013,6 +4034,7 @@
           openDrawer({
             type: "share",
             item_id: item.id,
+            session: st.room.session,
             title: itemLabel(item),
             kind: item.kind,
             source: sourceLabel(item),
@@ -4028,7 +4050,8 @@
           if (!d || d.type !== "share") return;
           const playNow = act === "share-now";
           try {
-            const res = await syncCall("room.share", { item_id: d.item_id, play_now: playNow });
+            const picked = "entry" in d ? { entry: d.entry } : { item_id: d.item_id };
+            const res = await syncCall("room.share", { ...picked, room_session: d.session ?? null, play_now: playNow });
             applySyncState(Object.assign(playNow ? { following: true } : {}, res || {}));
             closeDrawer();
             st.listScope = "room";
@@ -4050,11 +4073,13 @@
             showToast("error", (err && err.message) || "切换房间影片失败");
           }
           return;
-        case "rm-room-item":
+        case "rm-room-item": {
+          const session = st.room.session;
           animateRowRemove(target, function () {
-            removePlaylistItemWithUndo("room", id);
+            if (session === st.room.session) removePlaylistItemWithUndo("room", id, session);
           });
           return;
+        }
 
         // 插件开关
         case "enable-sync":
@@ -4120,11 +4145,14 @@
       if (!e || !e.dataTransfer) return null;
       try {
         const raw = e.dataTransfer.getData("application/x-yiqikan-item");
-        if (!raw) return null;
+        if (!raw || raw.length > 512) return null;
         const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== "object" || parsed.id == null) return null;
-        const sc = parsed.scope === "room" ? "room" : parsed.scope === "history" ? "history" : "personal";
-        return { kind: "playlist", id: String(parsed.id), scope: sc, crossWindow: true };
+        if (!parsed || !["room", "queue", "history"].includes(parsed.scope)) return null;
+        const id = parsed.scope === "room" && Number.isSafeInteger(parsed.id) && parsed.id > 0
+          ? String(parsed.id) : parsed.id;
+        if (typeof id !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(id)) return null;
+        return { kind: "playlist", id: id, scope: parsed.scope === "queue" ? "personal" : parsed.scope,
+          crossWindow: true, session: st.room.session };
       } catch (err) {
         return null;
       }
@@ -4148,7 +4176,7 @@
       const rawScope = row.dataset.dragScope;
       const scope = rawScope === "room" ? "room" : rawScope === "history" ? "history" : "personal";
       const wireScope = scope === "room" ? "room" : scope === "history" ? "history" : "queue";
-      internalDrag = { kind: "playlist", id: row.dataset.rowId, scope: scope };
+      internalDrag = { kind: "playlist", id: row.dataset.rowId, scope: scope, session: st.room.session };
       row.classList.add("is-dragging");
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "copyMove";
@@ -4191,6 +4219,10 @@
       const crossItem = !internalDrag && hasCrossWindowItem(e);
       if (!internalDrag && !crossItem) return;
       e.preventDefault();
+      if (st.locked || (st.drawer && internalDrag?.kind !== "trash")) {
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+        return;
+      }
       const x = e.clientX;
       const y = e.clientY;
       // 仅接受本窗口原片单的条目，跨窗口载荷和历史条目不能触发删除。
@@ -4233,9 +4265,14 @@
 
     async function onRootDrop(e) {
       const dragged = internalDrag || readCrossWindowItem(e);
-      if (!dragged) return;
+      if (!dragged && !hasCrossWindowItem(e)) return;
       e.preventDefault();
       e.stopPropagation();
+      if (!dragged || st.locked || (st.drawer && dragged.kind !== "trash")) {
+        onRowDragEnd();
+        setDropState({ active: false });
+        return;
+      }
       const x = e.clientX;
       const y = e.clientY;
       const overTrash = trashTargetAt(x, y);
@@ -4299,7 +4336,7 @@
         // 个人 → 房间：直接分享到目标位置
         if (dragged.scope === "personal" && listHit.scope === "room" && canDropToRoom()) {
           try {
-            const args = { id: dragged.id, item_id: dragged.id, play_now: false };
+            const args = { id: dragged.id, item_id: dragged.id, play_now: false, room_session: dragged.session ?? null };
             if (Number.isInteger(listHit.index)) args.to = listHit.index;
             await syncCall("room.share", args);
             st.listScope = "room";
@@ -4341,7 +4378,7 @@
       }
       if (mode === "room" && canDropToRoom()) {
         try {
-          await syncCall("room.share", { id: dragged.id, item_id: dragged.id, play_now: false });
+          await syncCall("room.share", { id: dragged.id, item_id: dragged.id, play_now: false, room_session: dragged.session ?? null });
           st.listScope = "room";
           renderAll();
           showToast("ok", "已分享到房间片单");

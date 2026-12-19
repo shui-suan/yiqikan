@@ -92,6 +92,7 @@ class Bridge:
         self.frame_ready = False        # the first picture of this file is on screen (playback-restart)
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
+        self._share_source = None       # (mpv id, confirmed path, original target), never serialized
         self._quality = QualitySwitch(self)
         self.market = None
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
@@ -472,6 +473,7 @@ class Bridge:
                     await self._on_lua(payload)
             return
         if name == "start-file":
+            self._share_source = None
             self._quality.reset()
             self._comment_feed = None
             self.entry = e.get("playlist_entry_id")
@@ -536,6 +538,9 @@ class Bridge:
                 self._settle(ld, BridgeError("LOAD_FAILED", "被另一个视频打断了"))
                 ld = None
         self._last_origin = origin or IN_MPV
+        # Prefer the URL the user requested over a resolved stream URL. A property
+        # change alone (including path changes between files) is not confirmation.
+        self._share_source = (self.entry, path, ld["target"] if ld else path) if path else None
         await self.emit("media.loaded", {"path": path, "origin": origin})
         if ld is not None:
             self._remember_item(ld)
@@ -604,6 +609,7 @@ class Bridge:
             if self.entry is None and type(entry) is int and type(pos) in (int, float):
                 self.entry = entry
                 self.m["path"] = path
+                self._share_source = (entry, path, path)
                 self.pos = pos
                 self.frame_ready = True
                 if self.history.enabled:
@@ -616,8 +622,17 @@ class Bridge:
                         log.info("could not restore previous history entry")
                 self._push_playback()
 
+    def share_source(self, entry):
+        """Return only the source of the confirmed item shown when consent was given."""
+        src = self._share_source
+        if (type(entry) is not int or not src or entry != self.entry or src[0] != entry
+                or self.loading is not None or src[1] != self.m.get("path")):
+            raise BridgeError("STALE_MEDIA", "影片已更换或仍在加载，请确认后重新分享")
+        return src[2]
+
     async def _on_end_file(self, e):
         if e.get("playlist_entry_id", self.entry) == self.entry:
+            self._share_source = None
             self._quality.reset()
             self._comment_feed = None
             self._overlays.clear()
