@@ -114,7 +114,7 @@
 
 /* Pointer activity can reveal the two locks, never the locked transport.
    Zero-size hidden buttons also remove the corresponding native video cut-outs. */
-.yqk-shell.locked :is(#yqk-header, #yqk-deck) { display: none !important; pointer-events: none; }
+.yqk-shell.locked :is(#yqk-header, #yqk-deck, #yqk-side-ear) { display: none !important; pointer-events: none; }
 .yqk-edge-lock {
   display: none;
   position: absolute;
@@ -135,6 +135,13 @@
 .yqk-shell:is(.cinema, .locked) .yqk-edge-lock { top: 50%; }
 #yqk-btn-lock { left: clamp(8px, 1.5%, 20px); }
 #yqk-btn-lock-right { right: clamp(8px, 1.5%, 20px); }
+/* 侧边拉耳存在时，同侧锁屏按钮自动向内让出呼吸间距，避免重叠 */
+.yqk-shell:not(.locked):not(.mini):has(#yqk-side-ear:not([hidden])[data-side="right"]) #yqk-btn-lock-right {
+  right: clamp(32px, 3.6%, 48px);
+}
+.yqk-shell:not(.locked):not(.mini):has(#yqk-side-ear:not([hidden])[data-side="left"]) #yqk-btn-lock {
+  left: clamp(32px, 3.6%, 48px);
+}
 .yqk-edge-lock[aria-pressed=true] { color: #ffac70; }
 .yqk-edge-lock:is(:hover, :focus-visible) { background: #373a42; border-color: currentColor; }
 
@@ -250,9 +257,13 @@
 .cinema:is(.peek, :has(#yqk-drawer:not([hidden]))) :is(.yqk-stage-banner,.yqk-toast-bar) {
   right: var(--yqk-aside-w);
 }
-.cinema.idle :is(.yqk-header,.yqk-deck,.yqk-side,.yqk-stage-banner,#yqk-seek-public-row) { display: none !important; }
+.cinema:is(.peek, :has(#yqk-drawer:not([hidden]))) #yqk-side-ear[data-side="right"] {
+  right: var(--yqk-aside-w);
+}
+.cinema #yqk-side-ear { top: 50%; }
+.cinema.idle :is(.yqk-header,.yqk-deck,.yqk-side,.yqk-stage-banner,#yqk-seek-public-row,#yqk-side-ear) { display: none !important; }
 .cinema.idle .yqk-toast-bar { top: 0; }
-.cinema.mini :is(.yqk-header,.yqk-titleline,.yqk-stage-banner,.yqk-side,#yqk-seek-public-row,#yqk-btn-quality,#yqk-btn-brightness,
+.cinema.mini :is(.yqk-header,.yqk-titleline,.yqk-stage-banner,.yqk-side,#yqk-seek-public-row,#yqk-side-ear,#yqk-btn-quality,#yqk-btn-brightness,
                  #yqk-btn-sub,#yqk-btn-wide,#yqk-btn-rate,#yqk-btn-fs,#yqk-btn-back10,#yqk-btn-fwd10) { display: none !important; }
 .cinema.mini .yqk-deck { gap: 0; padding: 0 10px 3px; }
 .cinema.mini .yqk-transport { flex-wrap: nowrap; justify-content: space-between; }

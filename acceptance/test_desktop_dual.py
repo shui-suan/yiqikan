@@ -67,7 +67,8 @@ async def docked(panel, player, side):
 
 async def toggle_panel(panel, player, visible):
     """从放映页操作真实按钮，同时核对两个页面和系统窗口。"""
-    selector = "#yqk-header [data-act=toggle-fold]"
+    selector = "#yqk-side-ear[data-act=toggle-fold][data-video-hole]"
+    assert await player.js("!q('#yqk-header [data-act=toggle-fold]') && !q('#yqk-header [data-act=drawer-plugins]')")
     await click(player, selector)
     for page in (player, panel):
         await page.until("hostState.player_visible && hostState.panel_visible===%s" % json.dumps(visible), 5)
@@ -355,7 +356,7 @@ async def check(panel, guest, tmp):
         await toggle_panel(panel, player, True)
         await docked(panel, player, "right")
         assert await fit(player) == before
-        print("通过  放映窗顶栏可独立收放侧栏，播放继续，普通窗口画面尺寸不变")
+        print("通过  放映窗侧边按钮可独立收放侧栏，播放继续，普通窗口画面尺寸不变")
         await action(panel, "go-home")
         await panel.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
         await player.until("hostState.player_visible===false", 4)

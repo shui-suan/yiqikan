@@ -321,6 +321,7 @@
           '<section class="yqk-stage" id="yqk-stage">' +
             '<section class="yqk-landing" id="yqk-landing"></section>' +
             '<div id="video-slot" aria-label="视频播放区域" hidden></div>' +
+            '<button type="button" class="yqk-dock-ear yqk-side-ear" id="yqk-side-ear" data-act="toggle-fold" data-video-hole hidden></button>' +
             '<div class="yqk-drop-zone" id="yqk-drop-zone" data-video-hole hidden></div>' +
             '<div class="yqk-deck" id="yqk-deck" hidden></div>' +
           '</section>' +
@@ -342,6 +343,7 @@
       '</div>';
     const quick = root.querySelector("#yqk-quick");
     const elDockEar = root.querySelector("#yqk-dock-ear");
+    const elSideEar = root.querySelector("#yqk-side-ear");
     const elTrashDrop = root.querySelector("#yqk-trash-drop");
 
     const elShell = root.querySelector("#yqk-shell");
@@ -416,6 +418,8 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
+    let lastDockEarKey = "";
+    let lastSideEarKey = "";
 
     const tools = global.YqkControls
       ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard })
@@ -1037,6 +1041,7 @@
       elShell.classList.toggle("in-room", !!st.room.active);
       placeNotices();
       renderDockEar();
+      renderSideEar();
       tools.updateSideButton();
     }
 
@@ -1511,6 +1516,7 @@
       } else if (type === "window.fullscreen_changed") {
         st.fullscreen = Boolean(payload.enabled);
         renderDeck();
+        renderSideEar();
       } else if (type === "plugin.event" && payload.plugin_id === "sync") {
         const name = payload.name;
         const data = payload.data || {};
@@ -1921,15 +1927,10 @@
       }
       quick.replaceChildren();
       delete quick.dataset.theme;
-      const showSideToggle = inRoom || inPlayer;
-      const sideExpanded = st.role === "player" ? st.panelVisible !== false : !st.folded;
-      const sideLabel = st.role === "player"
-        ? (sideExpanded ? "收起侧边栏" : "展开侧边栏")
-        : (sideExpanded ? "收起侧栏" : "展开侧栏");
-      const rightHtml =
-        '<div class="yqk-header-group">' +
-          rightRoomHtml +
-          '<span class="yqk-sep"></span>' +
+      // 双窗口放映窗顶栏不重复放外观/设置/插件（面板底栏已有）；侧栏折叠统一改到画面侧边拉耳
+      const extraToolsHtml = st.role === "player"
+        ? ""
+        : '<span class="yqk-sep"></span>' +
           '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' +
             icon(themeIconName(), 16) +
           '</button>' +
@@ -1938,11 +1939,11 @@
           '</button>' +
           '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' +
             icon("plug", 16) +
-          '</button>' +
-          (showSideToggle
-            ? '<button type="button" class="yqk-btn icon sm ' + (sideExpanded ? "lit" : "") + '" data-act="toggle-fold" title="' +
-              sideLabel + '" aria-label="' + sideLabel + '" aria-expanded="' + sideExpanded + '">' + icon("panel", 17) + '</button>'
-            : "") +
+          '</button>';
+      const rightHtml =
+        '<div class="yqk-header-group">' +
+          rightRoomHtml +
+          extraToolsHtml +
         '</div>';
 
       const content = leftHtml + rightHtml;
@@ -3400,17 +3401,63 @@
 
     function renderDockEar() {
       const show = Boolean(st.role === "panel" && !st.drawer && (st.docked === "right" || st.docked === "left"));
-      elDockEar.hidden = !show;
-      if (!show) return;
+      if (!show) {
+        if (lastDockEarKey !== "off") {
+          lastDockEarKey = "off";
+          elDockEar.hidden = true;
+        }
+        return;
+      }
       const side = st.docked === "right" ? "left" : "right";
       const open = wantPlayerStage();
-      const arrow = side === "left" ? (open ? "right" : "back") : (open ? "back" : "right");
+      // 箭头朝向物理推拉方向：展开时指向放映窗侧（推回/收起放映窗），收起时反向拉出
+      const arrow = side === "left" ? (open ? "back" : "right") : (open ? "right" : "back");
       const label = open ? "收起放映窗" : "展开放映窗";
+      const key = side + "|" + open;
+      if (key === lastDockEarKey) return;
+      lastDockEarKey = key;
+      elDockEar.hidden = false;
       elDockEar.dataset.side = side;
       elDockEar.title = label;
       elDockEar.setAttribute("aria-label", label);
       elDockEar.setAttribute("aria-expanded", String(open));
-      elDockEar.innerHTML = icon(arrow, 13);
+      const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
+      elDockEar.innerHTML = side === "left" ? (icon(arrow, 13) + tipHtml) : (tipHtml + icon(arrow, 13));
+    }
+
+    function renderSideEar() {
+      const show = Boolean(showPlayerStage() && !st.fullscreen && !st.pip &&
+        (st.role === "player" || st.role === "combined"));
+      if (!show) {
+        if (lastSideEarKey !== "off") {
+          lastSideEarKey = "off";
+          elSideEar.hidden = true;
+          notifyLayout();
+        }
+        return;
+      }
+      const side = st.role === "player" && st.docked === "left" ? "left" : "right";
+      const expanded = st.role === "player"
+        ? st.panelVisible !== false
+        : (elShell.classList.contains("cinema") ? (!!st.drawer || elShell.classList.contains("peek")) : !st.folded);
+      // 展开时箭头指向侧边栏一侧（向右/左推回），收起时反向拉出；与接缝对面拉耳相向防误认
+      const arrow = side === "right" ? (expanded ? "right" : "back") : (expanded ? "back" : "right");
+      const label = st.role === "player"
+        ? (expanded ? "收起侧边栏" : "展开侧边栏")
+        : (expanded ? "收起侧栏" : "展开侧栏");
+      const key = side + "|" + expanded + "|" + st.role;
+      if (key === lastSideEarKey) return;
+      const wasHidden = elSideEar.hidden;
+      lastSideEarKey = key;
+      elSideEar.hidden = false;
+      elSideEar.dataset.side = side;
+      elSideEar.classList.toggle("lit", expanded);
+      elSideEar.title = label;
+      elSideEar.setAttribute("aria-label", label);
+      elSideEar.setAttribute("aria-expanded", String(expanded));
+      const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
+      elSideEar.innerHTML = side === "left" ? (icon(arrow, 13) + tipHtml) : (tipHtml + icon(arrow, 13));
+      if (wasHidden) notifyLayout();
     }
 
     function renderAll() {
@@ -3616,7 +3663,7 @@
             try {
               const res = await client.request("window.panel_visible", { on });
               st.panelVisible = typeof res?.panel_visible === "boolean" ? res.panel_visible : on;
-              renderHeader();
+              renderSideEar();
               tools.updateSideButton();
             } catch (err) {
               showToast("error", (err && err.message) || "切换侧边栏失败");
@@ -4489,6 +4536,14 @@
       }
     }
 
+    function syncSideEarHole() {
+      notifyLayout();
+    }
+    elSideEar.addEventListener("pointerenter", syncSideEarHole);
+    elSideEar.addEventListener("pointerleave", syncSideEarHole);
+    elSideEar.addEventListener("focus", syncSideEarHole);
+    elSideEar.addEventListener("blur", syncSideEarHole);
+
     root.addEventListener("click", onRootClick);
     document.addEventListener("keydown", onKeyDown);
 
@@ -4512,6 +4567,10 @@
         clearTimeout(snapTimer);
         clearTimeout(tabHoverTimer);
         elShell.removeEventListener("yqk-layout", placeNotices);
+        elSideEar.removeEventListener("pointerenter", syncSideEarHole);
+        elSideEar.removeEventListener("pointerleave", syncSideEarHole);
+        elSideEar.removeEventListener("focus", syncSideEarHole);
+        elSideEar.removeEventListener("blur", syncSideEarHole);
         root.removeEventListener("click", onRootClick);
         elHeader.removeEventListener("mousedown", movePanel);
         root.removeEventListener("dragstart", onRowDragStart);

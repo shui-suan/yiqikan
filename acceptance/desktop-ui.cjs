@@ -549,7 +549,10 @@ check("两侧锁在画面中线，锁住后普通窗口与宽屏移动鼠标只�
       const b = await p.locator(edge).boundingBox();
       assert.ok(b && Math.abs(b.y + b.height / 2 - frame.y - frame.height / 2) < 1);
       const gap = edge.endsWith("right") ? frame.x + frame.width - b.x - b.width : b.x - frame.x;
-      assert.ok(gap > 0 && gap <= 24);
+      const ear = p.locator('#yqk-side-ear[data-side="' + (edge.endsWith("right") ? "right" : "left") + '"]:visible');
+      const handle = await ear.count() ? await ear.boundingBox() : null;
+      assert.ok(gap > 0 && gap <= (handle ? 48 : 24));
+      if (handle) assert.ok(gap > handle.width, "锁与侧栏按钮须各有独立点击区域");
     }
   };
   for (const wide of [false, true]) {
@@ -559,6 +562,7 @@ check("两侧锁在画面中线，锁住后普通窗口与宽屏移动鼠标只�
     const before = await slot.boundingBox();
     await p.click("#yqk-btn-lock-right");
     assert.equal(await chrome.count(), 0);
+    assert.equal(await p.isVisible("#yqk-side-ear"), false);
     assert.equal(await p.locator("[data-tool=lock][aria-pressed=true]").count(), 2);
     const locked = await slot.boundingBox();
     await locks.first().waitFor({ state: "hidden", timeout: 4500 });
@@ -860,11 +864,23 @@ check("提示、成员和追赶不挤压画面，收起侧栏后回房和追赶�
   assert.equal(await p.isVisible("#yqk-deck-right [data-act=room-catchup]"), false);
 });
 
-check("独立放映窗顶栏收放侧栏，按钮响应窗口状态，保留未提交的链接", async p => {
+check("独立放映窗边缘收放侧栏，按钮响应窗口状态，保留未提交的链接", async p => {
   await p.setViewportSize({width:765,height:540});
   await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation",
     {role:"player", docked:"right", player_visible:true, panel_visible:true}));
-  const toggle = p.locator(".role-player #yqk-header [data-act=toggle-fold]");
+  const toggle = p.locator(".role-player #yqk-side-ear[data-act=toggle-fold][data-video-hole]");
+  await toggle.waitFor();
+  for (const action of ["toggle-fold", "cycle-theme", "drawer-settings", "drawer-plugins"])
+    assert.equal(await p.locator('#yqk-header [data-act="' + action + '"]').count(), 0);
+  for (const docked of ["left", "none", "right"]) {
+    await p.evaluate(docked => YqkPreview.mock.hostEvent("window.state", {docked}), docked);
+    const side = docked === "left" ? "left" : "right";
+    await p.waitForSelector('#yqk-side-ear[data-side="' + side + '"]');
+    const rect = await toggle.boundingBox();
+    const video = await p.locator("#video-slot").boundingBox();
+    assert.ok(Math.abs(rect.y + rect.height/2 - video.y - video.height/2) <= 1);
+    assert.ok(Math.abs(side === "left" ? rect.x - video.x : rect.x + rect.width - video.x - video.width) <= 1);
+  }
   async function expectPanel(visible) {
     const name = visible ? "收起侧边栏" : "展开侧边栏";
     await p.getByRole("button", { name, exact:true }).waitFor();

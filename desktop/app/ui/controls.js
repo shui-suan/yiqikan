@@ -80,6 +80,7 @@
       }
       idleTimer = setTimeout(hide, 2500);
     }
+    let lastSideState = "";
     function updateSideButton() {
       const toggle = $('[data-act="toggle-fold"]');
       if (!toggle) return;
@@ -89,6 +90,23 @@
       const label = st.role === "player"
         ? (expanded ? "收起侧边栏" : "展开侧边栏")
         : (expanded ? "收起侧栏" : "展开侧栏");
+      const side = st.role === "player" && st.docked === "left" ? "left" : "right";
+      const hideByMode = Boolean(st.fullscreen || st.pip);
+      const nextHidden = hideByMode || deck.hidden || (st.role !== "player" && st.role !== "combined");
+      const stateKey = [toggle.id, st.role, side, expanded, label, nextHidden].join("|");
+      if (stateKey === lastSideState) return;
+      lastSideState = stateKey;
+      if (toggle.id === "yqk-side-ear") {
+        if (toggle.hidden !== nextHidden) {
+          toggle.hidden = nextHidden;
+          layout();
+        }
+        if (nextHidden) return;
+        toggle.dataset.side = side;
+        const arrow = side === "right" ? (expanded ? "right" : "back") : (expanded ? "back" : "right");
+        const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
+        toggle.innerHTML = side === "left" ? (icon(arrow, 13) + tipHtml) : (tipHtml + icon(arrow, 13));
+      }
       if (toggle.title !== label) toggle.title = label;
       toggle.setAttribute("aria-label", label);
       toggle.classList.toggle("lit", expanded);
