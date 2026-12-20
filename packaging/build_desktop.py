@@ -100,7 +100,36 @@ def make_server(tmp, scripts):
             z.write(ROOT / "LICENSE", "LICENSE")
 
 
-def make_desktop(tmp, scripts, deps, dual=False):
+def online_name(tag):
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise argparse.ArgumentTypeError("版本号格式应为 v主版本.次版本.修订号")
+    return f"Yiqikan-{tag}-Win64-Online"
+
+
+def prepare_online(folder, text):
+    """Use the same tested inputs for the installer and the portable build."""
+    source = HERE / "online"
+    installer = ast.parse((source / "setup_media.py").read_text(encoding="utf-8"))
+    pins = {item.targets[0].id: item.value.value for item in installer.body
+            if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name)
+            and isinstance(item.value, ast.Constant)}
+    for name, key in (("mpv.exe", "MPV_EXE"), ("yt-dlp.exe", "YTDLP_SHA")):
+        if digest(folder / "app" / name) != pins.get(key):
+            raise ValueError(f"准备脚本与构建用的 {name} 版本不同")
+    copy(source / "setup_media.py", folder / "setup_media.py")
+    (folder / "Setup.cmd").write_text((source / "Setup.cmd").read_text(encoding="ascii"),
+                                      encoding="ascii", newline="\r\n")
+    intro = (source / "first-run.txt").read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    steps = [i for i, line in enumerate(lines) if "双击根目录的 Yiqikan.exe" in line]
+    if len(steps) != 1:
+        raise ValueError("请检查联网版说明与原版的安装步骤")
+    lines[0] = lines[0].replace("本地测试版", "联网便携版")
+    lines[steps[0]] = intro.rstrip() + "\n"
+    return "".join(lines)
+
+
+def make_desktop(tmp, scripts, deps, dual=False, online=None):
     inputs = input_files(deps)
     folder = tmp / APP
     app = folder / "app"
@@ -173,8 +202,10 @@ def make_desktop(tmp, scripts, deps, dual=False):
     copy(HERE / "runtime.sha256", folder / "licenses/runtime.sha256")
     if (ROOT / "LICENSE").is_file():
         copy(ROOT / "LICENSE", folder / "LICENSE")
-    (folder / "先读我.txt").write_text(guide(HERE / "desktop-network-guide.txt", desktop=True),
-                                  encoding="utf-8-sig", newline="\r\n")
+    text = guide(HERE / "desktop-network-guide.txt", desktop=True)
+    if online:
+        text = prepare_online(folder, text)
+    (folder / "先读我.txt").write_text(text, encoding="utf-8-sig", newline="\r\n")
     # Only synthetic frames. No personal media or configuration is read.
     clip = folder / "media/SyncCheck.mkv"
     clip.parent.mkdir()
@@ -184,16 +215,19 @@ def make_desktop(tmp, scripts, deps, dual=False):
                    cwd=tmp, check=True, timeout=60, stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     if not clip.is_file() or clip.stat().st_size < 50000:
         raise ValueError("测试片生成失败")
-    with ZipFile(tmp / (APP + ".zip"), "w", ZIP_DEFLATED, compresslevel=5) as z:
+    name = online or APP
+    with ZipFile(tmp / (name + ".zip"), "w", ZIP_DEFLATED, compresslevel=5) as z:
         for file in sorted(folder.rglob("*")):
             if not file.is_file():
                 continue
             rel = file.relative_to(folder)
+            if online and file.name.lower() in {"mpv.exe", "yt-dlp.exe"}:
+                continue
             if (set(rel.parts) & {".git", "data", "webview", "__pycache__", "tests", "yiqikan-browser"}
                     or file.suffix.lower() in {".log", ".pyc", ".key", ".bak"}
                     or file.name in {"profile.json", "queue.json", "history.json", "runtime.json", "mock-client.js", "preview.html"}):
                 raise ValueError(f"意外的生成文件 {rel}")
-            z.write(file, Path(APP) / rel)
+            z.write(file, Path(name) / rel)
 
 
 def main():
@@ -201,7 +235,9 @@ def main():
     parser.add_argument("--scripts", type=Path, default=ROOT / "scripts/yiqikan")
     parser.add_argument("--deps", type=Path, default=HERE / "deps")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
-    parser.add_argument("--server-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--server-only", action="store_true")
+    mode.add_argument("--online", type=online_name, metavar="vX.Y.Z", help="联网便携包，首次运行 Setup.cmd 准备播放组件")
     parser.add_argument("--dual", action="store_true", help="桌面包默认启用独立面板和放映窗")
     args = parser.parse_args()
     if sys.version_info < (3, 13):
@@ -217,8 +253,8 @@ def main():
         try:
             make_server(tmp, args.scripts.resolve())
             if not args.server_only:
-                make_desktop(tmp, args.scripts.resolve(), args.deps.resolve(), dual=args.dual)
-            for name in ([SERVER] if args.server_only else [SERVER, APP]):
+                make_desktop(tmp, args.scripts.resolve(), args.deps.resolve(), dual=args.dual, online=args.online)
+            for name in ([SERVER] if args.server_only else [SERVER, args.online or APP]):
                 archive = tmp / (name + ".zip")
                 with ZipFile(archive) as z:
                     if z.testzip() is not None:

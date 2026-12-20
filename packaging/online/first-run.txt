@@ -1,0 +1,10 @@
+首次使用
+
+1. 使用 Windows 10 或 11 x64，并确认已安装 Microsoft Edge WebView2 Runtime。把整个压缩包解压到一个能写入的新目录。
+2. 双击 Setup.cmd，从 GitHub 下载并校验本版指定的 mpv 与 yt-dlp。两个组件都准备完成后，再双击 Yiqikan.exe。以后可直接运行 Yiqikan.exe。无需另装 Python。
+3. 用 media 文件夹内的 SyncCheck.mkv 试播。插件市场已随包提供两款可安装的插件，离线也能用。
+
+离线准备或下载失败
+
+在可联网的电脑上，用同一份原始压缩包解压并运行 Setup.cmd。只把校验通过的 app\mpv.exe 和 app\yt-dlp.exe 复制到离线电脑的 app 文件夹，再运行 Setup.cmd 校验。两个文件齐全时无需联网。文件哈希见 licenses\runtime.sha256，下载地址见 setup_media.py。
+如果提示已有文件不匹配，请在新目录重新解压并准备组件。请保留旧目录用于回退。请勿转发运行后的 data 文件夹，其中包括观看记录、个人片单和昵称。

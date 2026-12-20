@@ -1,9 +1,12 @@
 """Offline packaging checks without any user configuration, binary downloads or registry access."""
+import argparse
+import hashlib
 from pathlib import Path
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +23,49 @@ class BuildInputs(unittest.TestCase):
     def test_real_guides(self):
         build.guide(build.HERE / "secure-server-guide.txt")
         build.guide(build.HERE / "desktop-network-guide.txt", desktop=True)
+
+    def test_online_name(self):
+        self.assertEqual(build.online_name("v0.8.0"), "Yiqikan-v0.8.0-Win64-Online")
+        for tag in ("", "../v1.0.0", "v0.8.0/test", "v0.8.0.zip", "v0x8x0"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                build.online_name(tag)
+
+    @unittest.skipIf(sys.version_info < (3, 13), "Windows packages require Python 3.13")
+    def test_online_version_and_guide(self):
+        pins = {name: sha for sha, name in (line.split() for line in
+                (build.HERE / "runtime.sha256").read_text(encoding="ascii").splitlines())}
+        guide = build.guide(build.HERE / "desktop-network-guide.txt", desktop=True)
+        with patch.object(build, "digest", side_effect=lambda p: pins[p.name]):
+            online = build.prepare_online(self.work, guide)
+            self.assertIn("Setup.cmd", online)
+            self.assertIn(build.SERVER + ".zip", online)
+            self.assertIn("从旧版迁移", online)
+            self.assertNotIn("双击根目录的 Yiqikan.exe", online)
+            cmd = (self.work / "Setup.cmd").read_bytes()
+            self.assertIn(b"\r\n", cmd)
+            self.assertNotIn(b"\r\r", cmd)
+            pins["mpv.exe"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "mpv.exe"):
+                build.prepare_online(self.work, guide)
+
+    @unittest.skipIf(sys.version_info < (3, 13), "Installer uses embedded Python")
+    def test_setup_validates_before_downloading_and_never_replaces_local_file(self):
+        from online import setup_media as setup
+        files = {name: hashlib.sha256(name.encode()).hexdigest() for name in setup.FILES}
+        with patch.object(setup, "APP", self.work), patch.object(setup, "FILES", files), \
+                patch.object(setup, "install") as install, patch("builtins.print"):
+            ytdlp = self.work / "yt-dlp.exe"
+            ytdlp.write_bytes(b"mismatch")
+            self.assertEqual(setup.main(), 1)
+            self.assertEqual(ytdlp.read_bytes(), b"mismatch")
+            install.assert_not_called()
+            ytdlp.write_bytes(ytdlp.name.encode())
+            self.assertEqual(setup.main(), 0)
+            install.assert_called_once_with(self.work / "mpv.exe")
+            install.reset_mock()
+            (self.work / "mpv.exe").write_bytes(b"mpv.exe")
+            self.assertEqual(setup.main(), 0)
+            install.assert_not_called()
 
     def test_old_title_or_archive_rejected(self):
         file = self.work / "guide.txt"

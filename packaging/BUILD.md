@@ -46,9 +46,24 @@ Test15 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-fl
 
 生成的两份 ZIP 和各自的 `.sha256` 默认在 `dist/`，可用 `--out` 指定单独目录。重复运行会替换同名产物。构建会重新编译 C#、生成无声测试片、写入不含个人信息的默认配置。ZIP 时间戳、编译产物和测试片允许变化。请使用本轮生成的校验文件。
 
+## 联网便携版
+
+准备和上面相同的输入。运行以下命令生成 GitHub 预览版的三份附件和对应的 SHA-256 文件。请使用新的输出目录，以免混入本地完整包。
+
+~~~powershell
+python -B tools/build_market.py --check
+python -B packaging/build_desktop.py --dual --online v0.8.0 --out dist/public
+python -B packaging/build_market_kit.py --out dist/public
+~~~
+
+`--online` 只更改桌面压缩包的打包方式，构建时仍然离线。编译时使用本机校验过的 mpv 生成测试片，归档时排除 `mpv.exe` 和 `yt-dlp.exe`。安装脚本、脚本所用的哈希及离线准备方法见 [online](online/)。两个固定版本必须与 `runtime.sha256` 一致。
+
+在全新目录解压联网包后运行 `Setup.cmd`。脚本会先检查已有组件，再从上游获取缺项。哈希不符时保留原件并报错。用同一版本组件进行离线验收时，先将两份 EXE 复制到解压目录的 `app` 下，再运行 `Setup.cmd --no-pause` 检查退出码。请勿将准备完成的目录重新压缩上传。
+
 ## 发布前检查
 
 1. 核对项目许可证、第三方组件和对应源码提供方式。请勿将运行过的目录重新压缩。
 2. 分别解压两份全新桌面包，跑通「打开测试片 → 建房 → 加入 → 分享 → 暂停和跳转 → 退房」。
 3. 在接收端测试一条可信的公开直链，先拒绝再回房授权。确认来源提示、重试及片单隔离。
 4. 独立服务端在单独的空目录中测试。首次运行生成的密钥不得随包上传。
+5. 复核[市场索引](../docs/MARKET.md)及历史版本。源码进入 `main` 后，将 GitHub 上的 `market/index.json` 与随包索引逐字节比对，再用干净的客户端手动刷新、安装和回退。若 GitHub 尚无新索引，客户端仍可使用随包目录。

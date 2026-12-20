@@ -1,5 +1,6 @@
 * text=auto
 *.bat text eol=crlf
+*.cmd text eol=crlf
 *.png binary
 *.mkv binary
 market/index.json text eol=lf
