@@ -1,0 +1,50 @@
+name: 报告问题 · Bug report
+description: 安装、播放、房间同步、扩展或插件出现异常
+body:
+  - type: markdown
+    attributes:
+      value: |
+        尽量使用随包的 `media/SyncCheck.mkv` 复现。这里的内容公开可见，请遮住整行邀请、连接码、私人地址、路径、聊天和网址凭证。请勿上传 `data/` 目录。
+        如果涉及未授权访问或隐私泄露，请改用[安全反馈渠道](https://github.com/shui-suan/yiqikan/blob/main/SECURITY.md)。
+  - type: input
+    id: environment
+    attributes:
+      label: 使用环境与版本 / Environment and versions
+      description: 同看问题请写明两端和独立服务端的版本。扩展问题请写明浏览器。
+      placeholder: Windows 11 x64，双方均为 v0.8.0 双窗口版
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 连接方式 / Connection
+      options:
+        - 单机或与房间无关
+        - 局域网
+        - 虚拟组网
+        - TCP 端口映射
+        - 独立服务器
+        - 其他或不确定
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样复现 / Steps to reproduce
+      description: 写明使用的入口、片源类型和操作顺序。同看时请区分房主与朋友的操作。
+      placeholder: |
+        1. 房主打开随包测试片并创建房间。
+        2. 朋友加入同看。
+        3. 房主在第 20 秒暂停。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果 / Expected and actual behavior
+      description: 在哪一步出现了差异？两端各看到什么？能否重复出现？
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 补充信息 / Additional context
+      description: 可附脱敏后的截图或简短报错。请先检查图片边缘、地址栏和文件名，避免上传完整日志。

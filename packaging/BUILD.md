@@ -40,7 +40,14 @@ python -B packaging/build_desktop.py --deps ..\yiqikan-deps
 Get-FileHash .\dist\*.zip -Algorithm SHA256
 ~~~
 
-需要独立面板和放映窗时，加 `--dual --out dist/dual`。构建器会在便携包的 `desktop.json` 中设置 `"windows": "dual"`。两个版本的文件名相同，使用不同输出目录可同时保留单窗口版和双窗口版。
+为[分组验收](../acceptance/README.md)准备独立目录时，按需选择下面的命令。
+
+~~~powershell
+python -B packaging/build_desktop.py --deps ..\yiqikan-deps --out dist/single
+python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --out dist/dual
+~~~
+
+`--dual` 启用独立面板和放映窗。构建器会在便携包的 `desktop.json` 中设置 `"windows": "dual"`。两个版本的文件名相同，使用不同输出目录可同时保留单窗口版和双窗口版。
 
 Test15 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-flatten-editions)暴露多个清晰度，并配置 [libcurl](https://mpv.io/manual/master/#options-curl-enabled) 的连接超时、传输重试和按范围读取。这些配置只写入新便携包。早期 mpv 可能不支持这些选项，请避免只替换 exe 或直接覆盖旧配置。保留原版，解压到独立目录，退出旧客户端后复制所需的本机数据。测试时使用全新的临时目录。
 
@@ -52,7 +59,7 @@ Test15 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-fl
 
 ~~~powershell
 python -B tools/build_market.py --check
-python -B packaging/build_desktop.py --dual --online v0.8.0 --out dist/public
+python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.8.0 --out dist/public
 python -B packaging/build_market_kit.py --out dist/public
 ~~~
 

@@ -2,11 +2,18 @@
 
 ## 从源码包复测 Test15
 
-从源码根目录执行，使用 Python 3.13+。先按[构建说明](../packaging/BUILD.md)分别在 `dist/dual` 和 `dist/single` 生成含校验文件的本地测试包。只对自己信任的本机构建运行，校验文件仅用于排除混用或损坏。播放器、宿主和便携版验收需要 Windows x64、WebView2、可用桌面和 .NET Framework 编译器。窗口测试会打开并关闭独立的测试窗口。请避免在同一桌面并行运行两组窗口测试。
+从源码根目录执行，使用 Python 3.13+。第一次参与可先看[贡献指南](../CONTRIBUTING.md)。`core`、`market`、`room` 和 `web` 组无需预先构建桌面包。各组依赖见下表，按需单独运行即可。
 
 ~~~powershell
 python -B -X utf8 acceptance/verify.py core market room --report dist/service.json
 python -B -X utf8 acceptance/verify.py web --report dist/web.json
+~~~
+
+运行 `player`、`host`、`dual`、`single`、`upgrade` 或 `online` 前，请按[构建说明](../packaging/BUILD.md)在 `dist/dual` 或 `dist/single` 生成对应的完整本地测试包和校验文件。公开下载的联网 ZIP 缺少播放器组件，无法直接替代完整测试包。只使用自己信任的构建，校验文件用于排除混用或损坏。
+
+这些测试需要 Windows x64、WebView2、可用桌面和 .NET Framework 编译器。窗口测试会打开并关闭独立测试窗口。请避免在同一桌面并行运行两组窗口测试。
+
+~~~powershell
 python -B -X utf8 acceptance/verify.py player host dual --dual dist/dual --report dist/desktop.json
 python -B -X utf8 acceptance/verify.py single --single dist/single --report dist/single.json
 ~~~

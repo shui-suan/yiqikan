@@ -1,0 +1,28 @@
+name: 提出建议 · Feature request
+description: 描述一次不方便的操作、希望改善的体验或文档缺口
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎描述你的使用场景。[已知问题](https://github.com/shui-suan/yiqikan/issues)里可能已有类似建议。
+        本页公开可见。请勿粘贴邀请、连接码、私人路径或含访问凭证的链接。涉及安全问题时请看[安全指南](https://github.com/shui-suan/yiqikan/blob/main/SECURITY.md)。
+  - type: textarea
+    id: context
+    attributes:
+      label: 使用场景 / What are you trying to do?
+      description: 你在哪里遇到了不便？如果是文档建议，欢迎附上对应页面。
+      placeholder: 例如，朋友第一次加入房间时，找不到下一步该点哪个按钮。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望的体验 / Desired behavior
+      description: 描述你希望发生的变化。涉及同看时，可以说明只影响自己还是整个房间。
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 目前的做法 / Current workaround
+      description: 可选。你现在怎么处理？还有哪些限制？

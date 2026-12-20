@@ -1,27 +1,33 @@
-# yiqikan 浏览器扩展（第一批 MVP）
+# 一起看浏览器扩展
 
-适用于 **Chrome / Edge（Manifest V3）**，实现 [BRIDGE_PROTOCOL.md](../docs/BRIDGE_PROTOCOL.md) 第一批 `OPEN / QUEUE / STATE` 闭环。
+在 Windows 上把 Chrome 或 Edge 中的视频送到 mpv 播放，或先加入个人待播列表。扩展使用 Manifest V3，通过[本机桥](../docs/BRIDGE_PROTOCOL.md)和播放器通信。
 
-## 原则与边界
-- **零常驻网页脚本**：不向 B站 / YouTube 注入任何按钮，**100% 保留网页原左键、中键行为**。
-- **开侧边栏不自动启 `mpv`**：打开侧边栏只进入 `standby` 待机态查看/管理本机个人片单，仅点击播放（`open` / `queue.select`）时才按需唤醒 `mpv`。
-- **精准单目标暂停与加载确认**：仅在用户显式触发时通过 `activeTab` 定位单个主 `<video>` 并缓存弱引用，**必须等 `mpv` 确认 `file-loaded`（返回 `status: "loaded"`）后才暂停该唯一视频**，失败则保留原网页播放。
-- **独立进度与白名单安全**：在 URL 被后端 `media.py` 规范化前独立提取 `start_pos`；保留 `trusted_domains` 白名单，陌生域名首次播放弹出确认条，确认后带 `trust_once: true` 重试。
-- **单机队列动态分页与幂等迁移**：收发两端均按**实际 UTF-8 字节数（≤ 48 KB 安全预算，硬上限 64 KB，单批/单页 ≤ 50 条）**动态分批/分页；未装桥时先暂存浏览器，装桥后单飞按 `client_item_id` 幂等迁移，且只清除已成功迁移的 ID，不丢迁移期间新增项。
-
-## 文件说明
-- `manifest.json`：Manifest V3 清单（右键菜单、侧边栏、快捷键、Native Messaging）。
-- `protocol.js`：协议 v1 请求信封封装与 URL 时间参数解析（`extractStartPosFromUrl`）。
-- `background.js`：Native Messaging 通道管理、右键与快捷键响应、离线队列自动回迁。
-- `sidepanel.html / sidepanel.css / sidepanel.js`：「放映厅」深色侧边栏，负责 `OPEN / QUEUE / STATE` 展示与控制。
+请先按 [mpv 脚本指南](../docs/mpv-plugin.md)完成脚本安装。只使用[桌面便携版](../README.md)时，无需加载扩展或登记本机组件。
 
 ## 在 Chrome / Edge 中加载与登记
+
 1. 打开 `chrome://extensions/`（Edge 为 `edge://extensions/`），开启右上角**开发者模式**。
-2. 点击**加载已解压的扩展程序**，选择本 `extension` 目录（`manifest.json` 已内置固定 `key`，扩展 ID 固定为 `pjmkapoakjbehbmjiaifijhhhklkblna`）。
-3. 在 `scripts\yiqikan` 目录下运行登记脚本（自动写入 `%LOCALAPPDATA%\yiqikan` 并在 Chrome / Edge 的当前用户注册表登记 `com.yiqikan.bridge`，无需管理员权限）：
+2. 点「加载已解压的扩展程序」，选择源码中的 [extension](./) 文件夹。默认扩展 ID 为 `pjmkapoakjbehbmjiaifijhhhklkblna`，由 [manifest.json](manifest.json) 内的密钥确定。
+3. 如果 `install.bat` 已完成登记，可直接打开侧边栏测试。手动登记时，先进入 mpv 安装目录下的 `portable_config\scripts\yiqikan`，再运行下面的命令。它会在 `%LOCALAPPDATA%\yiqikan` 写入启动文件，并在当前用户的 Chrome 和 Edge 注册表中登记 `com.yiqikan.bridge`，无需管理员权限。
 
 ```powershell
 python register_host.py
 ```
 
 如需指定其他扩展 ID 可加 `--ext <扩展ID>`，取消登记运行 `python register_host.py --remove`。
+
+## 确认连接
+
+1. 打开扩展侧边栏，查看个人片单。仅查看列表时，播放器会保持待机。
+2. 在有视频的公开页面上用右键菜单加入待播列表，确认侧边栏出现新条目。浏览器仍可继续播放。
+3. 选择播放。扩展收到 mpv 加载成功的确认后才会尝试暂停对应的网页视频。若来源不在信任列表中，先核对域名再确认。
+
+如果连不上，请确认已安装脚本、浏览器中显示的扩展 ID 与登记时一致。登记脚本会记录本机组件的位置，移动 mpv 文件夹后请在新位置重新登记。排查时可以检查 `%LOCALAPPDATA%\yiqikan\native_host.log`，请勿上传包含私人路径或链接的完整日志。
+
+## 开发与测试
+
+- [background.js](background.js) 管理右键菜单、快捷键、Native Messaging 连接和暂存队列。扩展不向网页常驻注入按钮。用户主动操作后，扩展才通过 `activeTab` 定位网页视频。
+- [protocol.js](protocol.js) 处理本机桥请求和网址中的起播时间。陌生域名需要单次确认。
+- [sidepanel.js](sidepanel.js) 管理侧边栏交互。未连接本机桥时，待播项先保存在浏览器中。恢复连接后按 `client_item_id` 分批迁移，只清理已成功迁移的条目。每批或每页最多 50 项，按 UTF-8 编码后的大小分批，目标上限为 48 KiB，硬上限为 64 KiB。
+
+用 Node.js 24 在源码根目录运行 `node --test acceptance/bridge.test.mjs`，检查排队、站点确认、加载结果和暂存迁移。真实 Edge 环境的验证步骤见[测试说明](../tests/README.md)。

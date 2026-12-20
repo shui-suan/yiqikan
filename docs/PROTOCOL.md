@@ -5,6 +5,8 @@ TCP 连接，每行一个 UTF-8 JSON 对象（最长 64 KB），每个对象都�
 
 ## 握手
 
+使用桌面版 `YQK4-` 邀请时，客户端先建立 TLS 1.3 连接，再交换 v1 消息。下例中的密码认证字段只适用于旧版握手，新邀请无需发送这些字段。连接方式和兼容范围见[桌面窗口增量](#桌面窗口增量兼容-v1)。旧版明文服务仅适合可信内网。部署桌面版配套服务请看[独立服务器指南](../packaging/secure-server-guide.txt)。
+
 ```
 S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.1.0","nonce":"<hex>","auth":true,"motd":""}
 C→S  {"t":"hello","v":1,"client":"yiqikan/0.1.0","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
@@ -101,7 +103,7 @@ S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"ad
 - `report` 和 `members` 可包含 `missing`，表示缺少的房间条目编号。个人播放不会报告文件或位置。
 - 桌面创建者关闭服务器前可发送 `bye` 通知，收到后停止重连。普通掉线保留重连逻辑。
 - Test03 邀请由地址和端口、随机口令、经过网址编码的房间名组成，以空格分隔。接收方兼容 Test02 的两段邀请。旧邀请仍为明文传输，只供可信内网使用。
-- Test04 至 Test06 的邀请格式为 `YQK4-<mode> <host:port> <code> <room>`，四段由空格分隔。模式为 `lan`、`vpn`、`map` 或 `server`。域名转 IDNA，IPv6 地址用方括号包围。连接码为 32 个随机字节，房间名为 UTF-8，均使用无填充的 Base64URL。邀请只通过本机请求读取，不放入状态广播、聊天或日志。
+- 从 Test04 开始，桌面版新邀请的格式为 `YQK4-<mode> <host:port> <code> <room>`，四段由空格分隔。模式为 `lan`、`vpn`、`map` 或 `server`。域名转 IDNA，IPv6 地址用方括号包围。连接码为 32 个随机字节，房间名为 UTF-8，均使用无填充的 Base64URL。邀请只通过本机请求读取，不放入状态广播、聊天或日志。
 - Test05 允许 `room.create` 在 `mode=map` 时省略 `external`，本机先启动 TCP 监听并加入本地房间。此时单独请求 `invitation` 返回空邀请与 `mapping` 中的本地监听地址、进程名和 PID。外部入口确定后，由创建者在本机调用 `room.set_external`，参数为 `{external}`，生成或更新邀请。无效地址不会覆盖原邀请。变更地址不会重开监听或轮换密钥。监听信息不在房间事件中传播。
 - 新邀请连接先完成 TLS 1.3 PSK 握手（固定身份 `yiqikan-room-4`，密钥为连接码解码值），完成验证后才交换 v1 的 JSON 行。新连接不发送旧式密码或 HMAC，认证失败不尝试明文。端口映射需透明转发 TCP，创建者回连本地监听地址，其他人通过邀请中的外部入口连接。
 - 本机模式每次开房生成新密钥。独立服务端在相同连接码文件下重启会沿用原密钥，认证范围是整个进程中的房间。服务端可读取房间内消息。隔离不同用户组时须分别配置端口及密钥文件。
@@ -124,7 +126,7 @@ S→C  {"t":"room","room":"r1","members":[...],"items":[...],"current":3,"plrev"
 
 ## 旧版面板（`panel` 插件 ↔ 面板浏览器）
 
-浏览器扩展不走这里，它用的是本机桥协议 `BRIDGE_PROTOCOL.md`。没进房间时，面板的 `add` 加进个人待播列表。
+浏览器扩展不走这里，它使用[本机桥协议](BRIDGE_PROTOCOL.md)。没进房间时，面板的 `add` 加进个人待播列表。
 
 伴随程序启动 Edge / Chrome（`--app` 窗口、独立配置目录、`--remote-debugging-port=0`），通过 DevTools 协议：
 
