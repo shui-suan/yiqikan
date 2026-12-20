@@ -1,6 +1,6 @@
 # 一起看（Yiqikan）
 
-[下载 Windows x64 预览版](https://github.com/shui-suan/yiqikan/releases) · [Test15 更新说明](docs/TEST15_RELEASE.md) · [插件市场](market/README.md) · [开发插件](docs/MARKET.md)
+[**下载 v0.8.0 Windows x64 联网便携版**](https://github.com/shui-suan/yiqikan/releases/download/v0.8.0/Yiqikan-v0.8.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.8.0/Yiqikan-v0.8.0-Win64-Online.zip.sha256) · [Test15 更新说明](docs/TEST15_RELEASE.md) · [插件市场](market/README.md) · [开发插件](docs/MARKET.md)
 
 **Windows 10 / 11 x64**　下载发布页中以 `Win64-Online.zip` 结尾的附件，解压后先运行 `Setup.cmd`，准备完成后再运行 `Yiqikan.exe`。自行编译请使用对应版本的源码标签。
 
@@ -28,10 +28,11 @@ Test15 还支持按 `Ctrl+F` 查找个人片单与回收站里的影片。锁定
 
 ## 版本下载
 
-请以[发布页](https://github.com/shui-suan/yiqikan/releases)列出的附件为准。Test15 的功能需要对应版本的客户端。下列历史版本可用于回退。
+日常观影和建房只需下载客户端。自建独立服务或开发插件可另取 [Test15 独立服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.8.0/Yiqikan-Server-Test15.zip) 和 [API 1 插件开发包](https://github.com/shui-suan/yiqikan/releases/download/v0.8.0/Yiqikan-Plugin-Kit-API1.zip)。[发布页](https://github.com/shui-suan/yiqikan/releases)提供校验文件和历史版本。
 
 | Windows x64 预览版 | 对应构建 | 这一版可以做什么 |
 | --- | --- | --- |
+| [v0.8.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.8.0) | [Test15](https://github.com/shui-suan/yiqikan/tree/v0.8.0) | 安装离线插件、搜索片单和回收站、用侧边三角收放窗口、锁定画面隐藏上下栏 |
 | [v0.7.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.7.0) | [Test14 Dock3](https://github.com/shui-suan/yiqikan/tree/v0.7.0) | 分离或挂载面板、用双进度条回看、设置房主控权、恢复误删的片单条目 |
 | [v0.6.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.6.0) | Test13 | 主动加入同看、把影片拖入房间片单、查看支持站点的公开评论 |
 | [v0.5.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.5.0) | Test11 | 在桌面小面板选片、按本机记录续播 |
