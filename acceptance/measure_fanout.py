@@ -111,4 +111,3 @@ if __name__ == "__main__":
     sys.path.insert(0, str(args.source.resolve() / "scripts/yiqikan"))
     for params in ((3, 50), (10, 250), (50, 1000)):
         print(json.dumps(asyncio.run(loopback(*params, args.rounds)) if args.loopback else run(*params, args.rounds)))
-

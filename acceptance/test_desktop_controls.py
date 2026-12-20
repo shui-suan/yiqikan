@@ -89,15 +89,20 @@ async def check(app):
     await tool("sub")
     print("PASS danmaku settings restored after disable/enable")
     await app.until("find('#yqk-toast').hidden", 6)
+    ear = "#yqk-side-ear[data-act=toggle-fold][data-video-hole]"
     for name in ["wide", "fs", "pip"]:
         await tool(name)
         await app.until("find('#yqk-shell').classList.contains('cinema')")
         if name == "pip":
             await app.until("innerWidth<500")
             assert rig.u.GetWindowLongW(app.hwnd, -20) & 8  # WS_EX_TOPMOST
-        else:
-            await click(app, "[data-act=toggle-fold]")
+        if name == "wide":
+            await click(app, ear)
             await app.until("find('#yqk-side').clientWidth>0")
+        else:
+            # Fullscreen and PiP leave both edges available for the lock controls.
+            assert await app.js("!!find('%s') && !find('%s').offsetWidth" % (ear, ear)), name
+            assert await app.js("!find('#yqk-header [data-act=toggle-fold]') && !find('#yqk-side').offsetWidth")
         await shot(name)
         before = await fit(app)
         # The workstation can be in use. Move only our test window out of the way
@@ -110,8 +115,10 @@ async def check(app):
         assert rig.u.SetWindowPos(app.hwnd, None, bounds.left, bounds.top, 0, 0, 0x15)
         await app.js("chrome.webview.dispatchEvent(new MessageEvent('message',{data:{event:true,type:'window.pointer',payload:{active:true}}}))")
         await app.until("!!find('#yqk-deck').offsetHeight", 3)
+        assert bool(await app.js("find('%s').offsetWidth" % ear)) == (name == "wide")
         await tool(name)
         await app.until("!find('#yqk-shell').classList.contains('cinema')")
+        await app.until("!!find('%s').offsetWidth" % ear)
         assert await fit(app) == initial
         assert not rig.u.GetWindowLongW(app.hwnd, -20) & 8
         assert await app.js("last.paused && !errors.length")

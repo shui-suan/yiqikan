@@ -170,4 +170,3 @@ async def test(tmp):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="yqk-scan-", ignore_cleanup_errors=True) as tmp:
         asyncio.run(test(tmp))
-
