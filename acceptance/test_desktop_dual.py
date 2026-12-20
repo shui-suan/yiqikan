@@ -97,16 +97,10 @@ async def empty_player(panel, player):
     print("通过  空闲时可反复用侧边箭头展开、收起，关闭空放映窗后仍可重开")
 
 
-async def drag_to_player(panel, player, clip):
-    """Replay the actual dragstart payload in the other WebView, without controlling the mouse."""
-    other = clip.with_name("second.mkv")
-    shutil.copyfile(clip, other)
-    await drag(panel, {"items": [], "files": [str(other)]}, "queue")
-    await panel.until("""Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
-        .some(el=>el.offsetWidth && el.dataset.rowId!==last.item_id)""", 5)
+async def trash_drop(panel, current):
     removed = await panel.js("""(()=>{
         const row=Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
-            .find(el=>el.dataset.rowId!==last.item_id);
+            .find(el=>el.offsetWidth && (el.dataset.rowId===last.item_id)===%s);
         const dt=new DataTransfer();
         row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));
         const bin=q('#yqk-landing .yqk-trash-btn[data-scope=personal]'),r=bin.getBoundingClientRect();
@@ -116,23 +110,45 @@ async def drag_to_player(panel, player, clip):
         if(!bin.classList.contains('is-over'))throw Error('未高亮垃圾桶');
         hit.dispatchEvent(new DragEvent('drop',init));
         return row.dataset.rowId;
-    })()""")
+    })()""" % json.dumps(current))
     present = """Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
         .some(el=>el.dataset.rowId===%s)""" % json.dumps(removed)
     await panel.until("!!q('[data-act=undo-trash]')?.offsetWidth && !" + present, 4)
-    assert other.is_file() and await panel.js("!last.paused")
+    return removed, present
+
+
+async def drag_to_player(panel, player, clip):
+    """Replay the actual dragstart payload in the other WebView, without controlling the mouse."""
+    other = clip.with_name("second.mkv")
+    shutil.copyfile(clip, other)
+    await drag(panel, {"items": [], "files": [str(other)]}, "queue")
+    await panel.until("""Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
+        .some(el=>el.offsetWidth && el.dataset.rowId!==last.item_id)""", 5)
+    original = await panel.js("last.item_id")
+    other_id, present = await trash_drop(panel, False)
+    assert other.is_file() and await panel.js("!last.paused") and await panel.js("last.item_id") == original
     await action(panel, "undo-trash")
     await panel.until(present, 4)
-    print("通过  拖到列表头垃圾桶只移除片单记录，原文件保留，播放继续，可撤销")
+    print("通过  非当前条目拖到垃圾桶不打断播放，原文件保留，可撤销")
+    removed, present = await trash_drop(panel, True)
+    assert removed == original and clip.is_file()
+    stopped = "last.paused && !last.entry && !last.item_id && !last.ready && !last.dur && !last.loading"
+    for page in (panel, player):
+        await page.until(stopped, 5)
+    await action(panel, "undo-trash")
+    await panel.until(present, 4)
+    for page in (panel, player):
+        assert await page.js(stopped)
+    print("通过  个人当前条目移入回收站后两页停播，不跳下一部，撤销只恢复记录")
     payload = await panel.js("""(()=>{
         const row=Array.from(document.querySelectorAll('#yqk-landing [data-drag-scope=personal]'))
-            .find(el=>el.dataset.rowId!==last.item_id);
+            .find(el=>el.dataset.rowId===%s);
         const dt=new DataTransfer();
         row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));
         const data=dt.getData('application/x-yiqikan-item');
         row.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));
         return data;
-    })()""")
+    })()""" % json.dumps(other_id))
     item = json.loads(payload)
     assert set(item) == {"id", "scope"} and item["scope"] == "queue"
     await panel.until("personal.some(it=>it.id===%s && it.played===false)" % json.dumps(item["id"]), 4)
@@ -294,6 +310,19 @@ async def together(host, player, guest, settings):
         assert abs(await viewer.js("last.pos") - await player.js("last.pos")) < .31
         assert not rig.u.IsWindowVisible(viewer.hwnd)
         print("通过  收起后仍同步朋友的暂停，两边误差小于 0.31 秒，放映窗保持隐藏")
+        await action(player, "ctrl-toggle")
+        await viewer.until("last.ready && !last.paused", 5)
+        await click(host, "#yqk-landing .chosen [data-act=rm-room-item]")
+        stopped = "room.connected && !room.current && !last.entry && !last.dur && !last.ready && last.paused"
+        for page in (player, viewer, host, guest):
+            await page.until(stopped, 7)
+        await host.until("!!q('[data-act=undo-trash]')?.offsetWidth", 4)
+        await action(host, "undo-trash")
+        for page in (host, guest):
+            await page.until("!!q('#yqk-landing [data-drag-scope=room]')", 5)
+            assert await page.js(stopped)
+        assert await guest.js("q('#yqk-chat-input').value==='草稿保留'")
+        print("通过  移除房间当前影片两端同时停播，聊天和房间保留，撤销后不自动开播")
         await action(guest, "drawer-leave")
         await action(guest, "confirm-leave")
         await host.until("room.members.length===1", 8)

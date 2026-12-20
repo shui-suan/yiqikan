@@ -47,6 +47,27 @@ class Reports(unittest.TestCase):
         self.assertEqual(self.report(item=2)["file"]["name"], "#abcde")
         self.assertNotIn("personal", str(self.m.public()))
 
+    def test_remove_current_rejects_late_controls_and_eof_even_after_undo(self):
+        r, srv, m = self.room, self.server, self.m
+        srv._on_ctl(m, dict(item=1, op="play", pos=20))
+        old_rev = r.rev
+        srv._on_pl_remove(m, dict(id=1))
+        self.assertEqual((r.current, r.paused, r.pos), (None, True, 0))
+        self.assertEqual([row["id"] for row in r.items], [2])
+        srv._on_trash(m, dict(op="restore", id=1))
+        srv._on_ctl(m, dict(op="play", pos=20))          # older clients omit item
+        srv._on_ctl(m, dict(item=1, op="seek", pos=20, rev=old_rev))
+        srv._on_pl_next(m, {"autoplay": True, "from": 1})
+        self.report(ended=True, auto_next=True, rev=old_rev)
+        self.assertEqual((r.current, r.paused, r.pos, r.rev), (None, True, 0, old_rev + 1))
+        self.assertEqual([row["id"] for row in r.items], [1, 2])
+        self.assertTrue(r.items[0]["played"])
+        srv._on_pl_select(m, dict(id=1))
+        srv._on_ctl(m, dict(item=1, op="play", pos=20, rev=old_rev))
+        self.assertTrue(r.paused)
+        srv._on_ctl(m, dict(item=1, op="play", pos=0, rev=r.rev))
+        self.assertFalse(r.paused)
+
     def test_monotonic_uptime_is_not_a_video_position(self):
         with patch("yqk.server.now", return_value=20_000_000):
             self.assertEqual(self.report(at=19_999_999.8)["at"], 19_999_999.8)
@@ -90,6 +111,8 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         ctx.bridge.cfg.bool.return_value = False
         ctx.bridge.cfg.list.return_value = []
         ctx.bridge.mpv.set = AsyncMock()
+        ctx.bridge.loading = None
+        ctx.bridge.stop_removed = AsyncMock()
         ctx.bridge.mpv.path = ""
         await s.on_enable(ctx)
         s._desktop = s.entered = True
@@ -186,6 +209,40 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(s.after_load)
         self.assertFalse(s.synced)
         s.mpv.set.assert_awaited_once_with("start", "none")
+        s.bridge.stop_removed.assert_awaited_once_with({"id": 7, "target": s.m["path"]})
+
+    async def test_legacy_server_selecting_neighbor_on_remove_waits_for_consent(self):
+        s = self.sync
+        s.joined, s.follow_pref = True, "always"
+        replacement = dict(id=8, kind="url", uri="https://public.example/next")
+        await s._on_playlist(dict(current=8, items=[replacement], cause="remove"))
+        s.bridge.stop_removed.assert_awaited_once_with(None)
+        self.assertTrue(s.waiting)
+        self.assertIsNone(s.loaded_item)
+        self.assertIsNone(s.loading)
+        s.bridge.trusted.assert_not_called()
+
+    async def test_clear_while_replaying_stops_the_same_room_entry(self):
+        s = self.sync
+        s.bridge.entry = 17
+        await s._on_private_open()
+        self.assertTrue(s.private)
+        await s._on_playlist(dict(current=None, items=[], cause="clear"))
+        s.bridge.stop_removed.assert_awaited_once_with(None)
+        self.assertTrue(s.waiting)
+
+    async def test_independently_opened_copy_survives_room_removal(self):
+        s = self.sync
+        s.bridge.entry = 17
+        await s._on_private_open()
+        s.bridge.entry = 18
+        await s._on_mpv(dict(event="start-file", playlist_entry_id=18))
+        await s._on_file_loaded(s.m["path"], "entry:desktop")
+        s._hold = 1.0
+        await s._on_playlist(dict(current=None, items=[], cause="clear"))
+        s.bridge.stop_removed.assert_not_awaited()
+        self.assertTrue(s.private)
+        self.assertEqual(s._hold, 1.0)
 
     async def test_review_stays_private_even_if_id_reused(self):
         s = self.sync

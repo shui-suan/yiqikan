@@ -261,6 +261,14 @@
       emit("playback.updated", Object.assign({}, sim.playback));
     }
 
+    function stopRemoved(id) {
+      if (id == null || sim.playback.item_id !== id) return;
+      endChase();
+      sim.playback = {loaded: false, entry: null, item_id: null, title: "", paused: true,
+        pos: 0, dur: 0, rate: 1, ready: false, buffering: false};
+      pushPlayback();
+    }
+
     function pushRoom() {
       emit("plugin.event", { plugin_id: "sync", name: "room.state", data: makeRoomPayload() });
     }
@@ -575,7 +583,10 @@
           sim.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, orig_index: idx, deleted_at: Math.floor(Date.now() / 1000) }));
           pushTrash();
         }
-        if (sim.currentId === p.id) sim.currentId = null;
+        if (idx >= 0 && sim.currentId === p.id) {
+          sim.currentId = null;
+          stopRemoved(p.id);
+        }
         sim.queueRev += 1;
         pushQueue();
         return { rev: sim.queueRev, trash_id: trashId };
@@ -615,6 +626,7 @@
       }
 
       if (type === "queue.clear") {
+        stopRemoved(sim.currentId);
         sim.queue = [];
         sim.currentId = null;
         sim.queueRev += 1;
@@ -1060,9 +1072,12 @@
             sim.room.trash.unshift(Object.assign({}, removed, { id: trashId, orig_id: removed.id, orig_index: idx, deleted_at: Math.floor(Date.now() / 1000) }));
             pushRoomTrash();
           }
-          if (sim.room.current_id === a.id) {
+          if (idx >= 0 && sim.room.current_id === a.id) {
             sim.room.current_id = null;
             sim.room.room_item = null;
+            sim.room.room_pos = 0;
+            sim.room.room_paused = true;
+            stopRemoved(a.id);
           }
           pushRoom();
           return Object.assign(makeRoomPayload(), { trash_id: trashId });

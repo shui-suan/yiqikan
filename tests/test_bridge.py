@@ -248,16 +248,33 @@ async def alone(tmp):
     check(code(await e.ask("control.boost", rate=9)) == "BAD_REQUEST", "speed out of range refused")
     await e.ask("control.rate", rate=1.0)
 
-    # removing the current one: the one after it comes next
+    # Recycle cancels playback, including while the selected entry is loading.
     A.chat("/clear")
-    await until(lambda: not ids(A))
+    check(await until(lambda: not ids(A) and not A.mpv.active), "clearing the list stops the personal video")
     for f in ("b.mkv", "a.mkv", "c.mkv"):
         A.chat("/add " + A.path(f))
     await until(lambda: len(ids(A)) == 3)
     A.chat("/sel 1")
-    await until(lambda: A.mpv.props["path"] == A.path("b.mkv"))
+    check(await until(lambda: A.bridge.item_id == ids(A)[0]), "selected the one-second clip")
+    before = list(A.mpv.loads)
     A.chat("/del 1")
-    check(await until(lambda: A.mpv.props["path"] == A.path("a.mkv"), 5), "deleting the playing entry: its successor follows")
+    check(await until(lambda: not A.mpv.active and not A.bridge.entry and len(ids(A)) == 2, .8),
+          "deleting the playing entry stops mpv before EOF")
+    await asyncio.sleep(1.1)
+    check(A.mpv.loads == before and not e.seen("queue.updated")[-1]["current_id"]
+          and not e.seen("playback.updated")[-1]["entry"], "no autoplay after recycling the playing entry")
+    aid, cid = ids(A)
+    A.mpv.load_delay = .6
+    pending = e.start("queue.select", id=cid)
+    check(await until(lambda: A.bridge.loading and A.mpv.active), "a queue selection is loading")
+    check((await e.ask("queue.remove", id=cid))["data"]["trash_id"] == cid, "cancel the exact loading selection")
+    cancel = await pending
+    check(code(cancel) == "LOAD_FAILED" and cancel["error"]["interrupted"], "the pending select is answered")
+    await A.bridge.command("queue.trash.restore", {"id": cid}, "entry:desktop")
+    await asyncio.sleep(.7)
+    check(not A.mpv.active and not A.bridge.item_id and ids(A) == [aid, cid], "restoring does not resume playback")
+    A.mpv.load_delay = .15
+    check((await e.ask("queue.select", id=aid))["ok"] and A.bridge.item_id == aid, "an explicit new play works")
 
     # another program (the browser while mpv runs) writes the file
     QueueStore(A.bridge.store.dir).add([make_item({"input": BV + "?p=7"})])
@@ -588,6 +605,9 @@ async def rooms(tmp):
     check(await until(lambda: A.comp._on_current()), "A is in sync with it as well")
     check(any(p["plugin_id"] == "sync" and len(p["data"].get("members", [])) == 2 for p in e.seen("plugin.event")),
           "entries get the room's state")
+    result = await e.ask("queue.remove", id=ids(A)[-1])
+    check(result["ok"] and A.mpv.props["path"] == BV and B.mpv.props["path"] == BV
+          and A.comp._on_current(), "deleting the personal copy of a shared URL leaves room playback intact")
 
     # leaving
     mine = ids(A)

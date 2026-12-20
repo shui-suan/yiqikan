@@ -34,7 +34,18 @@
       button("brightness", "sun", "亮度 · 画面左半边滚轮") +
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
-    $("#yqk-btn-fs").insertAdjacentHTML("beforebegin", button("lock", "lock", "锁定画面操作（L）"));
+    // Keep overlays beside the slot. A child of the slot would hide the entire native video.
+    const slot = $("#video-slot");
+    const locks = ["lock", "lock-right"].map(name => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.id = "yqk-btn-" + name;
+      el.className = "yqk-edge-lock";
+      el.dataset.tool = "lock";
+      el.dataset.videoHole = "";
+      slot.after(el);
+      return el;
+    });
     shell.insertAdjacentHTML("beforeend",
       '<section id="yqk-tools" role="dialog" hidden></section>' +
       '<div id="yqk-meter" role="status" hidden></div>' +
@@ -42,8 +53,6 @@
     const panel = $("#yqk-tools");
     const meter = $("#yqk-meter");
     const boost = $("#yqk-boost");
-    const lock = $("#yqk-btn-lock");
-    const slot = $("#video-slot");
     const volume = $("#yqk-btn-volume");
     const brightness = $("#yqk-btn-brightness");
     const pip = $("#yqk-btn-pip");
@@ -54,13 +63,18 @@
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
     const controls = (kind, data) => client.request("control." + kind, data);
     const insideText = () => document.activeElement?.matches("textarea,input:not([type=range]),select,[contenteditable=true]");
-    try { st.locked = localStorage.getItem("yqk-locked") === "1"; } catch { st.locked = false; }
+    let lockWanted = false, canLock = false;
+    try { lockWanted = localStorage.getItem("yqk-locked") === "1"; } catch {}
 
     // Only hide during viewing. Explicit decisions and in-progress input always win.
     function wake() {
       clearTimeout(idleTimer);
-      if (!activeMode) return;
-      if (shell.classList.contains("idle")) {
+      if (canLock && !shell.classList.contains("show-locks")) {
+        shell.classList.add("show-locks");
+        layout();
+      }
+      if (!activeMode && !canLock) return;
+      if (activeMode && !st.locked && shell.classList.contains("idle")) {
         shell.classList.remove("idle");
         layout();
       }
@@ -81,6 +95,11 @@
       toggle.setAttribute("aria-expanded", String(expanded));
     }
     function hide() {
+      if (shell.classList.contains("show-locks")) {
+        shell.classList.remove("show-locks");
+        layout();
+      }
+      if (st.locked) return;
       if (!activeMode || !st.playback.loaded || !st.connected) return;
       if (st.drawer || st.room.untrusted || dragging || menu || st.draggingSeek || insideText()) {
         idleTimer = setTimeout(hide, 600);
@@ -98,7 +117,14 @@
         cancelArrow();
         endHold();
       }
-      syncLockTargets();
+      const enableLocks = !deck.hidden && !!(pb.loaded || pb.replacing) && st.connected;
+      if (canLock !== enableLocks) {
+        canLock = enableLocks;
+        paintLock();
+        if (canLock) wake();
+        else shell.classList.remove("show-locks");
+        layout();
+      }
       const nextMode = st.view !== "player" ? "" : st.pip ? "pip" : st.fullscreen ? "full" :
         st.wide ? "wide" : "";
       if (nextMode !== activeMode) {
@@ -533,32 +559,33 @@
     }
 
     // ---------------------------------------------------------------- lock
-    function syncLockTargets() {
-      // pointer-events alone still leaves Tab, Enter and focused sliders active.
-      for (const el of deck.querySelectorAll("button:not(#yqk-btn-lock),input")) {
-        if (el.inert !== !!st.locked) el.inert = !!st.locked;
+    function paintLock() {
+      st.locked = canLock && lockWanted;
+      deck.inert = st.locked;
+      shell.classList.toggle("locked", st.locked);
+      for (const lock of locks) {
+        lock.innerHTML = icon(st.locked ? "lock" : "unlock", 20);
+        lock.title = st.locked ? "解锁画面操作（L）" : "锁定画面操作（L）";
+        lock.setAttribute("aria-label", lock.title);
+        lock.setAttribute("aria-pressed", String(st.locked));
       }
     }
-    function paintLock() {
-      syncLockTargets();
-      shell.classList.toggle("locked", !!st.locked);
-      lock.classList.toggle("lit", !!st.locked);
-      lock.innerHTML = icon("lock", 19);
-      lock.title = st.locked ? "已锁定 · 点这里或按 L 解锁" : "锁定画面操作（L）";
-      lock.setAttribute("aria-label", lock.title);
-      lock.setAttribute("aria-pressed", String(!!st.locked));
-    }
     function setLocked(on) {
-      st.locked = on;
+      if (!canLock) return;
+      lockWanted = on;
       try { localStorage.setItem("yqk-locked", on ? "1" : "0"); } catch {}
-      if (on) { endHold(); cancelArrow(); close(); st.draggingSeek = false; }
+      if (on) {
+        endHold(); cancelArrow(); close(); st.draggingSeek = false;
+        shell.classList.remove("peek");
+        updateSideButton();
+      }
       paintLock();
       layout();
-      notice(on ? "已锁定画面操作 · 按 L 或点锁形按钮解锁" : "已解锁");
+      notice(on ? "已锁定 · 按 L 或点击画面两侧的锁解锁" : "已解锁");
       wake();
     }
     function lockedHint() {
-      wake();                       // bring back the bar so the lock button can be found
+      wake();
       if (performance.now() - hintAt < 1500) return;
       hintAt = performance.now();
       notice("已锁定 · 按 L 或点锁形按钮解锁");

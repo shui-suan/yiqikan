@@ -330,6 +330,18 @@ namespace Yiqikan
             };
             VisibleChanged += delegate { if (!closing) TrackPointer(); };
             video.Gesture = OnGesture;
+            // 普通窗口不轮询鼠标。画面盖住网页时也要能唤出两侧的锁。
+            Point previous = Point.Empty;
+            int sentAt = Environment.TickCount - 150;
+            video.MouseMove += delegate(object sender, MouseEventArgs e)
+            {
+                if (pointer.Enabled || closing || e.Location == previous) return;
+                previous = e.Location;
+                int now = Environment.TickCount;
+                if (unchecked((uint)(now - sentAt)) < 150) return;
+                sentAt = now;
+                Send("window.pointer", Json.Obj("active", true));
+            };
             video.DragIn = StartDrag;
             video.Dropped = OnSurfaceDrop;
             dragWatch.Tick += delegate { WatchDrag(); };

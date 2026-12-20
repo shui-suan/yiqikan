@@ -537,6 +537,44 @@ check("打开影片位于播控区，倍速可直接选择，按 Esc 只关闭�
   assert.equal(await p.locator(".yqk-shell.cinema").count(), 1);
 });
 
+check("两侧锁在画面中线，锁住后普通窗口与宽屏移动鼠标只唤醒锁，解锁恢复原布局", async p => {
+  const slot = p.locator("#video-slot");
+  const locks = p.locator("[data-tool=lock][data-video-hole]");
+  const chrome = p.locator("#yqk-header:visible,#yqk-deck:visible");
+  const move = () => p.evaluate(() => window.YqkPreview.mock.hostEvent("window.pointer", {active: true}));
+  const centered = async () => {
+    const frame = await slot.boundingBox();
+    assert.equal(await locks.count(), 2);
+    for (const edge of ["#yqk-btn-lock", "#yqk-btn-lock-right"]) {
+      const b = await p.locator(edge).boundingBox();
+      assert.ok(b && Math.abs(b.y + b.height / 2 - frame.y - frame.height / 2) < 1);
+      const gap = edge.endsWith("right") ? frame.x + frame.width - b.x - b.width : b.x - frame.x;
+      assert.ok(gap > 0 && gap <= 24);
+    }
+  };
+  for (const wide of [false, true]) {
+    if (wide) await p.click("#yqk-btn-wide");
+    await move();
+    await centered();
+    const before = await slot.boundingBox();
+    await p.click("#yqk-btn-lock-right");
+    assert.equal(await chrome.count(), 0);
+    assert.equal(await p.locator("[data-tool=lock][aria-pressed=true]").count(), 2);
+    const locked = await slot.boundingBox();
+    await locks.first().waitFor({ state: "hidden", timeout: 4500 });
+    await move();
+    await centered();
+    for (const y of [locked.y + 3, locked.y + locked.height - 3]) {
+      await p.mouse.move(locked.x + 80, y);
+      assert.equal(await chrome.count(), 0);
+      assert.deepEqual(await slot.boundingBox(), locked);
+    }
+    await p.click("#yqk-btn-lock");
+    assert.equal(await chrome.count(), 2);
+    assert.deepEqual(await slot.boundingBox(), before);
+  }
+});
+
 check("宽屏静置隐藏三边，唤回后不打断输入，画中画可还原", async (p, act) => {
   await p.click("#yqk-btn-wide");
   await act("toggle-fold");
@@ -1021,6 +1059,8 @@ check("房间撤销与原房间绑定，重连后不可操作新房间里的同�
   await row.waitFor();
   await row.dragTo(p.locator("#yqk-landing .yqk-trash-btn[data-scope=room]"));
   await p.waitForSelector("[data-act=undo-trash]");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("ui.toast", {level:"info", text:"共享播放列表空了"}));
+  assert.equal(await p.isVisible("[data-act=undo-trash]"), true);
   await pushRoomState(p, {room_session:"next-room"});
   assert.equal(await p.isVisible("[data-act=undo-trash]"), false);
 });

@@ -39,6 +39,8 @@ log = logging.getLogger("yiqikan.core")
 OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
             "paused-for-cache", "speed", "media-title", "sub-visibility", "focused",
             "volume", "mute", "brightness", "height", "vid", "secondary-sub-visibility"]
+IDLE_MEDIA = {"path": None, "duration": None, "file-size": None, "media-title": None,
+              "height": None, "vid": None, "eof-reached": False, "paused-for-cache": False}
 LOAD_TIMEOUT = 25.0            # the browser pauses its own video after our answer
 LINK_TIMEOUT = 8.0
 LINK_WORKERS = 4
@@ -94,6 +96,7 @@ class Bridge:
         self.frame_ready = False        # the first picture of this file is on screen (playback-restart)
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
+        self._removed_entries = None    # suppress queued mpv events until the next start-file
         self._share_source = None       # (mpv id, confirmed path, original target), never serialized
         self._needs_title = False
         self._quality = QualitySwitch(self)
@@ -105,6 +108,7 @@ class Bridge:
         self._library_reads = set()
         self._short_reads = set()
         self._short_open = None
+        self._short_item_id = None
         self.end_pref = "next"
         self.follow_pref = "ready"
         self._redirects = {}
@@ -441,6 +445,21 @@ class Bridge:
     # ============================================================== mpv events
     async def _on_mpv(self, e):
         name = e.get("event")
+        if self._removed_entries is not None:
+            # stop can complete before the queue has drained even start-file.
+            # Neither a late file-loaded nor an EOF may restore or advance it.
+            if name == "start-file":
+                if e.get("playlist_entry_id") in self._removed_entries:
+                    return
+                self._removed_entries = None
+            elif name == "end-file":
+                if e.get("playlist_insert_id") is not None:
+                    self._removed_entries.add(e["playlist_insert_id"])
+                return
+            elif name in ("file-loaded", "playback-restart", "seek"):
+                return
+            elif name == "property-change" and e.get("name") in IDLE_MEDIA:
+                return
         if name == "property-change":
             prop, value = e.get("name"), e.get("data")
             old = self.m.get(prop)
@@ -484,6 +503,7 @@ class Bridge:
         if name == "start-file":
             if not self.loading:
                 self._cancel_short("换成了别的视频")
+            self.item_id = None
             self._share_source = None
             self._needs_title = False
             self.m["media-title"] = None
@@ -710,6 +730,63 @@ class Bridge:
         if ld is not None:
             self._settle(ld, BridgeError("LOAD_FAILED", why, interrupted=True))
 
+    async def _personal_removed(self, item_id):
+        """Run only after the store commits. None means the whole list."""
+        def removed(uid):
+            return uid is not None and (item_id is None or item_id == uid)
+
+        if removed(self._short_item_id):
+            self._cancel_short("已移入回收站，播放已取消")
+        if self.pending_trust:
+            item, _, selected = self.pending_trust
+            if selected is not None and removed(item["id"]):
+                self.pending_trust = None
+
+        ld = self.loading
+        if ld is not None:
+            if ld["selected"] is None or not removed(ld["item"]["id"]):
+                return
+            self.loading = None
+            self._settle(ld, BridgeError("LOAD_FAILED", "已移入回收站，播放已取消", interrupted=True))
+        elif not removed(self.item_id):
+            return
+        self.item_id = None
+        if not self._owned():
+            await self.stop_removed(ld)
+
+    async def stop_removed(self, loading=None):
+        """Stop an exact, removed selection. Caller checks playback ownership."""
+        retired = {self.entry}
+        if loading:
+            retired.update(loading.get("replaced", ()))
+            retired.add(loading.get("entry"))
+        retired.discard(None)
+        retired |= {self._entry_now(i) for i in retired}
+        try:
+            await self.mpv.command("stop", timeout=2.0)
+        except MpvError:
+            # Deletion is durable. Try to silence the old playback without
+            # blocking the room or claiming the player has actually stopped.
+            self.mpv.send_nowait("set_property", "pause", True)
+            self._push_playback()
+            self.toast("warn", "影片已移入回收站，播放器未确认停止，请检查播放状态。")
+            return
+        self._removed_entries = retired
+        self._history(end=True)
+        # Give plugins the confirmed stop once, while the entry still matches.
+        await self.emit("mpv.event", {"event": "end-file", "reason": "stop",
+                                      "playlist_entry_id": self.entry})
+        self.item_id = self.entry = self.pos = None
+        self._played_id = self._played_retry = self._share_source = self._comment_feed = None
+        self._needs_title = self.frame_ready = False
+        self._quality.reset()
+        self._overlays.clear()
+        self._danmaku_visible = None
+        self.m.update(IDLE_MEDIA)
+        if self.held_speed is not None:
+            await self._control("boost", {})
+        self._push_playback()
+
     async def _on_eof(self):
         self._history(ended=True)
         if self.item_id is None or self.loading is not None or self._owned():
@@ -838,6 +915,7 @@ class Bridge:
 
     def _cancel_short(self, why):
         pending, self._short_open = self._short_open, None
+        self._short_item_id = None
         if pending and not pending.done():
             pending.set_result(BridgeError("LOAD_FAILED", why, interrupted=True))
 
@@ -851,7 +929,7 @@ class Bridge:
             self.pending_trust = None
 
             async def resolved(full):
-                self._short_open = None
+                self._short_open = self._short_item_id = None
                 if selected is not None:
                     current = self.store.get(item["id"])
                     if not current or target_of(current) != selected:
@@ -860,10 +938,11 @@ class Bridge:
 
             request = self.defer_link(item["uri"], resolved, report=origin == IN_MPV)
             self._short_open = request
+            self._short_item_id = item["id"] if selected is not None else None
 
             def release(done):
                 if self._short_open is done:
-                    self._short_open = None
+                    self._short_open = self._short_item_id = None
 
             request.add_done_callback(release)
             return request
@@ -1133,6 +1212,8 @@ class Bridge:
             return res
         if kind in ("queue.list", "queue.add", "queue.remove", "queue.move", "queue.clear"):
             res = queue_store.handle(self.store, kind, payload)
+            if kind in ("queue.remove", "queue.clear"):
+                await self._personal_removed(payload["id"] if kind == "queue.remove" else None)
             if kind != "queue.list":
                 self._queue_changed()
             if kind == "queue.remove":
@@ -1395,16 +1476,14 @@ class Bridge:
             await self.play(item, IN_MPV, selected=target_of(item))
         elif cmd in ("del", "qd", "remove"):
             item = self.by_number(arg)
-            self.store.remove(item["id"])
-            self._queue_changed()
+            await self.command("queue.remove", {"id": item["id"]}, IN_MPV)
             self.sys_about(item, "已从待播列表删除：%s")
         elif cmd in ("next", "n"):
             await self._step(+1)
         elif cmd == "prev":
             await self._step(-1)
         elif cmd == "clear":
-            self.store.clear()
-            self._queue_changed()
+            await self.command("queue.clear", {}, IN_MPV)
             self.sys("待播列表已清空")
         else:
             raise BridgeError("BAD_REQUEST", "用法：/my、/my 序号、/my add 网址、/my del 序号、/my next、/my clear")

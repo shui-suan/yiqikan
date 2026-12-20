@@ -122,6 +122,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.lags = {}
         self.ready = False
         self.loaded_item = None
+        self._review_source = None      # room item id and mpv entry retained during personal replay
         self._between_files = False
         self.synced = False
         self.loading = None
@@ -368,6 +369,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         name = e.get("event")
         if name == "start-file":
             self._between_files = True
+            self._review_source = None
         elif name == "property-change":
             await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
         elif name == "seek":
@@ -429,6 +431,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.loading = None
             await self.mpv.set("start", "none")     # was meant for the room's video
         self.after_load = False
+        if self.loaded_item is not None and self.bridge.entry is not None:
+            self._review_source = (self.loaded_item, self.bridge.entry)
         self.loaded_item = None
         self.synced = False
         self.private = True
@@ -964,6 +968,24 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif t == "error":
             self.sys("服务器：%s" % msg.get("text", msg.get("code")), "error")
 
+    async def _stop_removed(self, old):
+        """Stop only the room's own selection, never a separate personal open."""
+        ld = self.loading
+        if ld is not None and ld["id"] != old:
+            return
+        replay = self._review_source == (old, self.bridge.entry)
+        self._review_source = None
+        if self.bridge.loading is not None or self.waiting:
+            return
+        if ld is None and (self._between_files or self.loaded_item != old and not replay):
+            return
+        self.loading = self.loaded_item = None
+        self.after_load = self._between_files = False
+        self.private = False
+        if ld is not None:
+            await self.mpv.set("start", "none")
+        await self.bridge.stop_removed(ld)
+
     async def _on_snapshot(self, msg):
         self.lookup.disconnect()
         self.joined = True
@@ -989,8 +1011,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                       or previous.get("size") != selected.get("size")):
             # After a server restart the same numeric id can refer to another
             # film. Never bind an old playback session to a new public item.
+            if before is not None and self.current is None:
+                await self._stop_removed(before)
+                if self._desktop and not self.private:
+                    self.waiting = True
             if self.loading is not None:
                 await self.mpv.set("start", "none")
+            self._review_source = None
             self.loaded_item = self.loading = self.missing = self.pending_untrusted = None
             self.synced = self.after_load = False
             self._failed = None
@@ -1041,15 +1068,24 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._follow_selection = False
         if self.current != old:
             self.lookup.cancel_play()
-            await self._end_chase("房间已换片，已停止追赶")
+            removed = old is not None and (self.current is None or cause in ("remove", "clear"))
+            if removed and self.private and not self._chase and self._review_source != (old, self.bridge.entry):
+                self._review = None  # preserve a long press on an unrelated private film
+            else:
+                await self._end_chase("房间已换片，已停止追赶")
             self.pending_ctl = self.user_seeking = self.own_seek = None
             self._room_clock_at = None
-            self.pending_untrusted = self._failed = None
+            self.missing = self.pending_untrusted = self._failed = None
             # the server resets the play state on every switch; mirror it now so
             # the new file is not started from the old position
             self.rs.update(paused=True, pos=0.0, at_local=now())
             self.synced = False
             await self._set_slow(False)
+            if removed:
+                self._play_link = None
+                if self._follow_selection == old:
+                    self._follow_selection = False
+                await self._stop_removed(old)
             if self.loaded_item != self.current:
                 self.loaded_item = None
             if self._desktop and self.waiting and selected and self.follow_pref == "ready" and self.ready:
@@ -1058,6 +1094,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if self.cfg.bool("ready_at_start"):
                 self._set_ready(True)
             it = self._current_item()
+            if removed:
+                # Old servers select a neighbour on removal. Wait for an
+                # explicit room.back instead of loading it automatically.
+                if not self.private or self.waiting:
+                    self.waiting, self.private = self._desktop or it is not None, False
+                self.notify("当前影片已移入房间回收站" if self.items else "共享播放列表空了")
+                self._changed()
+                return
             if it is None:
                 self.notify("共享播放列表空了")
             elif by and by != self.my_name:
@@ -1231,6 +1275,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.owner, self.control_mode, self._room_trash = None, "free", []
         self.ready = False
         self.members, self.items, self.current = {}, [], None
+        self._review_source = None
         self.loaded_item, self.loading, self.synced = None, None, False
         self.lags = {}
         await self._set_slow(False)

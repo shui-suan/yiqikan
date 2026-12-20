@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """Personal queue editing and recovery. Run: python tests/test_personal_trash.py"""
+import asyncio
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 
@@ -14,6 +15,7 @@ from yqk.bridge import Bridge  # noqa: E402
 from yqk.config import Config  # noqa: E402
 from yqk.common import BridgeError, MAX_LINE  # noqa: E402
 from yqk.history import History  # noqa: E402
+from yqk.mpvipc import MpvError  # noqa: E402
 
 
 def entry(name):
@@ -363,6 +365,129 @@ class PersonalQueueTest(unittest.TestCase):
             with self.assertRaises(BridgeError):
                 self.add("bad", to=invalid)
         self.assertEqual(self.store.load(), before)
+
+
+class PersonalPlaybackTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="yqk-playing-")
+        self.addCleanup(tmp.cleanup)
+        self.b = b = Bridge("", Config({"only_trusted_domains": "no"}), data_dir=tmp.name)
+        self.url = "https://www.bilibili.com/video/BV17Ky6zqETA/"
+        self.first, self.second = b.store.add([Q.make_item({"input": self.url, "start_pos": pos})
+                                                for pos in (0, 27)])["ids"]
+        b.mpv.get = AsyncMock(side_effect={"path": self.url, "time-pos": 28}.get)
+        b.mpv.command = AsyncMock(return_value={"playlist_entry_id": 41})
+        b.m.update({"pause": False, "duration": 300})
+
+    async def request(self, kind, **kwargs):
+        return await self.b.command("queue." + kind, kwargs, "entry:desktop")
+
+    async def loaded(self, uid, number=41):
+        b = self.b
+        b.mpv.command.return_value = {"playlist_entry_id": number}
+        pending = await self.request("select", id=uid)
+        await b._on_mpv({"event": "start-file", "playlist_entry_id": number})
+        await b._on_mpv({"event": "file-loaded"})
+        await b._on_mpv({"event": "playback-restart"})
+        self.assertEqual(pending.result()["item_id"], uid)
+        b.mpv.command.reset_mock()
+
+    async def test_same_url_different_entry_and_failed_removal_do_not_stop_playback(self):
+        await self.loaded(self.second)
+        await self.request("remove", id=self.first)
+        with self.assertRaises(BridgeError):
+            await self.request("remove", id=self.first)
+        with patch.object(Q, "write_json", side_effect=OSError), self.assertRaises(OSError):
+            await self.request("remove", id=self.second)
+        self.b.mpv.command.assert_not_awaited()
+        self.assertEqual(self.b.item_id, self.second)
+        self.assertEqual(self.b.playback_state()["entry"], 41)
+
+    async def test_paused_clear_stops_and_undo_never_restarts(self):
+        b = self.b
+        await self.loaded(self.first)
+        b.m["pause"] = True
+        b._quality.entry, b._quality.active = 41, 3
+        await self.request("clear")
+        self.assertEqual(b.mpv.command.await_args.args, ("stop",))
+        self.assertIsNone(b._quality.active)
+        self.assertIsNone(b.history.session)
+        self.assertEqual(b.history.page()["items"][0]["pos"], 28)
+        with self.assertRaises(BridgeError):
+            b.share_source(41)
+        await self.request("trash.restore", id=self.first)
+        self.assertEqual(b.mpv.command.await_count, 1)
+        state = b.playback_state()
+        self.assertFalse(any(state[k] for k in ("entry", "item_id", "title", "ready", "loading", "pos", "dur")))
+
+    async def test_delayed_redirect_and_eof_do_not_revive_selection_or_advance_list(self):
+        b = self.b
+        pending = await self.request("select", id=self.first)
+        await self.request("remove", id=self.first)
+        self.assertTrue(pending.result().extra["interrupted"])
+        await self.request("trash.restore", id=self.first)
+        b.mpv.command.reset_mock()
+        for event in ({"event": "start-file", "playlist_entry_id": 41},
+                      {"event": "end-file", "reason": "redirect", "playlist_entry_id": 41,
+                       "playlist_insert_id": 42},
+                      {"event": "start-file", "playlist_entry_id": 42},
+                      {"event": "property-change", "name": "path", "data": self.url},
+                      {"event": "file-loaded"}, {"event": "playback-restart"},
+                      {"event": "property-change", "name": "eof-reached", "data": True}):
+            await b._on_mpv(event)
+        self.assertIsNone(b.m["path"])
+        self.assertIsNone(b.item_id)
+        self.assertFalse(b.store.get(self.first).get("played"))
+        b.mpv.command.assert_not_awaited()
+        await self.loaded(self.second, 43)
+
+    async def test_delete_and_restore_during_short_link_lookup_cancels_only_that_request(self):
+        b = self.b
+        await self.loaded(self.first)
+        short, = b.store.add([Q.make_item({"input": "https://b23.tv/offline-test"})])["ids"]
+        reply = asyncio.get_running_loop().create_future()
+        with patch.object(b, "defer_link", return_value=reply):
+            pending = await self.request("select", id=short)
+        await self.request("remove", id=short)
+        await self.request("trash.restore", id=short)
+        self.assertTrue(pending.result().extra["interrupted"])
+        b.mpv.command.assert_not_awaited()
+        self.assertEqual(b.item_id, self.first)
+
+    async def test_deleted_selection_cannot_be_reopened_by_late_trust(self):
+        b = self.b
+        with patch.object(b, "trusted", return_value=False), self.assertRaises(BridgeError):
+            await self.request("select", id=self.first)
+        self.assertTrue(b.pending_trust)
+        await self.request("remove", id=self.first)
+        self.assertIsNone(b.pending_trust)
+
+    async def test_failed_stop_does_not_lose_trash_or_report_false_idle(self):
+        b = self.b
+        await self.loaded(self.first)
+        b.mpv.command.side_effect = MpvError("timeout")
+        b.mpv.send_nowait, b.toast = Mock(), Mock()
+        self.assertEqual((await self.request("remove", id=self.first))["trash_id"], self.first)
+        self.assertEqual((await self.request("trash.list"))["items"][0]["id"], self.first)
+        self.assertIsNone(b.item_id)
+        self.assertEqual(b.playback_state()["entry"], 41)
+        b.mpv.send_nowait.assert_called_once_with("set_property", "pause", True)
+        b.toast.assert_called_once()
+
+    async def test_removal_ends_temporary_boost(self):
+        b = self.b
+        await self.loaded(self.first)
+        b.held_speed = 1.25
+        await self.request("remove", id=self.first)
+        self.assertIsNone(b.held_speed)
+        self.assertEqual(b.mpv.command.await_args.args, ("set_property", "speed", 1.25))
+
+    async def test_plugin_owned_playback_is_not_stopped_by_personal_removal(self):
+        await self.loaded(self.first)
+        self.b.plugins["owner"] = Mock(owns_playback=Mock(return_value=True))
+        await self.request("remove", id=self.first)
+        self.b.mpv.command.assert_not_awaited()
+        self.assertEqual(self.b.entry, 41)
 
 
 if __name__ == "__main__":

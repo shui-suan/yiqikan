@@ -53,6 +53,27 @@ async def check(app):
         assert await app.js("gestures.at(-2).x<0.5 && gestures.at(-1).x>0.5")
         print("PASS left brightness, right volume", await app.js("[last.brightness,last.volume]"))
 
+    # Ordinary windows have no fullscreen pointer poller. Send a real WM_MOUSEMOVE
+    # to the video surface after the WebView cut-outs have disappeared.
+    locks = "document.querySelectorAll('[data-tool=lock][data-video-hole]')"
+    no_bars = "!document.querySelector('#yqk-deck').offsetWidth && !document.querySelector('#yqk-header').offsetWidth"
+    before_lock = await fit(app)
+    await app.until("![...%s].some(el=>el.offsetWidth)" % locks, 5)
+    send(0x200, .24)
+    await app.until("[...%s].filter(el=>el.offsetWidth).length===2" % locks, 3)
+    await click(app, "#yqk-btn-lock-right")
+    await app.until(no_bars, 3)
+    locked_size = await fit(app)
+    await app.until("![...%s].some(el=>el.offsetWidth)" % locks, 5)
+    await asyncio.sleep(.15)
+    assert rig.region(view) == 0
+    send(0x200, .72)
+    await app.until("[...%s].filter(el=>el.offsetWidth).length===2" % locks, 3)
+    assert await fit(app) == locked_size and await app.js(no_bars)
+    assert rig.region(view) == 3
+    await click(app, "#yqk-btn-lock")
+    assert await fit(app) == before_lock
+    print("PASS normal window: move over mpv restores both lock buttons only, idle removes cut-outs")
     await wheel()
     await tap()
     await app.until("last.paused", 3)
@@ -78,6 +99,7 @@ async def check(app):
     send(0x20a, .8, 120)
     await tap()
     await asyncio.sleep(.45)
+    assert await app.js(no_bars)
     assert before == await app.js("[last.brightness,last.volume,last.rate,last.paused]")
     await click(app, "#yqk-btn-lock")
     await tap()

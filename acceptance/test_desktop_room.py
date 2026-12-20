@@ -243,11 +243,13 @@ async def catchup(a, b):
     await a.until("!room.private && !room.catchup && last.rate===1 && !last.paused", 27)
     assert await b.js("!last.paused && last.pos>25")
     if "--hold" in sys.argv:
+        await a.js("q('#video-slot').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))")
         await click(a, "#yqk-btn-lock")
         await a.until("document.querySelector('#yqk-btn-lock').getAttribute('aria-pressed')==='true'")
     await action(b, "ctrl-toggle")
     await a.until("last.paused && !room.private", 6)
     if "--hold" in sys.argv:
+        await a.js("q('#video-slot').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))")
         await click(a, "#yqk-btn-lock")
         print("通过  本机锁住播放操作后仍响应对方暂停")
     # playback.updated caches position at 1 Hz. Sample both after the pause.

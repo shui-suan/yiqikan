@@ -174,6 +174,7 @@ class Room:
         self.pos = 0.0
         self.at = now()
         self.rev = 0
+        self.selection_rev = 0
         self.by = None
         self.ref = None
         self.empty_since = None
@@ -532,7 +533,12 @@ class Server:
         room = m.room
         # Older clients omit item/rev. A delayed action from the previous
         # film must never seek, play or pause its successor.
-        if "item" in msg and as_int(msg["item"]) != room.current:
+        if room.current is None or ("item" in msg and as_int(msg["item"]) != room.current):
+            return
+        # Undo preserves the row id. Commands from the old playback must
+        # still be ignored if that same row is selected again.
+        base = as_int(msg.get("rev"))
+        if base is not None and base < room.selection_rev:
             return
         op = msg.get("op")
         pos = as_pos(msg.get("pos"))
@@ -546,7 +552,6 @@ class Server:
             delta = msg["delta"]
             if type(delta) not in (int, float) or not -1e7 <= delta <= 1e7:
                 return
-            base = as_int(msg.get("rev"))
             if base is not None:
                 burst = room.burst
                 if not burst or burst.delta != delta or t - burst.last > SEEK_HISTORY:
@@ -610,6 +615,7 @@ class Server:
         room.pos = 0.0
         room.at = t
         room.rev += 1
+        room.selection_rev = room.rev
         room.by = by
         room.ref = None
         for mm in room.members.values():
@@ -701,13 +707,10 @@ class Server:
         room.recycle([idx])
         removed = room.items.pop(idx)
         self._broadcast(room, room.trash_msg())
-        changed = False
-        if removed["id"] == room.current:
-            changed = True
-            if room.items:
-                self._set_current(room, room.items[min(idx, len(room.items) - 1)]["id"], m.name)
-            else:
-                self._set_current(room, None, m.name)
+        changed = removed["id"] == room.current
+        if changed:
+            # Removal is an explicit stop. Only a real EOF can auto-advance.
+            self._set_current(room, None, m.name)
         self._publish_playlist(room, m.name, "remove", changed)
 
     def _on_pl_move(self, m, msg):

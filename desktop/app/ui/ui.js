@@ -1474,6 +1474,8 @@
         const dm = pluginById("danmaku");
         if (dm && dm.enabled && payload.data?.settings) dm.ui = payload.data;
       } else if (type === "ui.toast") {
+        // 房间广播可能晚于删除回执。保留发起者的撤销入口，仍及时展示警告和错误。
+        if (st.toast?.action?.act === "undo-trash" && (!payload.level || payload.level === "info")) return;
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {
         const active = Boolean(payload.active) && !st.drawer && !st.locked;
@@ -3430,7 +3432,8 @@
     // -------------------------------------------------------- 交互动作路由
     function animateRowRemove(triggerEl, commitFn) {
       const row = triggerEl && triggerEl.closest ? triggerEl.closest(".yqk-row") : null;
-      if (row) {
+      // 当前项和载入中的选择要立即提交，避免在收行动画期间提前播完或开始出声。
+      if (row && !row.classList.contains("chosen") && !st.loadingLabel && !st.playback.loading && !st.room.loading) {
         row.classList.add("is-removing");
         setTimeout(commitFn, 180);
       } else {

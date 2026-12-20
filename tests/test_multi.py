@@ -552,6 +552,40 @@ async def end_of_file():
         print("        片尾后房间：%s，%s" % (cur, "暂停" if A.paused() else "播放"))
 
 
+@scenario("房间移除当前影片时停止同看与慢加载，撤销不重播，个人播放和等候不受影响")
+async def remove_playing():
+    async with Room() as r:
+        await r.watch()
+        A, B, C = r["A"], r["B"], r["C"]
+        D = await r.join("D")
+        private = "https://media.example/personal"
+        result = await C.ask("open", input=private, trust_once=True)
+        expect(result["ok"] and C.comp.private and C.mpv.props["path"] == private, "个人影片未加载")
+        playing, other = r.state.current, r.state.items[-1]["id"]
+        loads = [len(c.mpv.loads) for c in r.clients]
+        await B.call("room.remove", id=other)
+        expect(await until(lambda: all(c.comp._index_of(other) < 0 for c in r.clients)), "未移除其他项")
+        expect(all(c.comp._on_current() and not c.paused() for c in (A, B)), "删除其他项干扰同看")
+        await B.call("room.remove", id=playing)
+        expect(await until(lambda: all(c.comp.current is None for c in r.clients)
+                           and all(not c.mpv.active and c.bridge.entry is None for c in (A, B))),
+               "房间仍在播放或已自动换片")
+        expect(r.state.paused and r.pos() == 0, "移除后房间时钟没有停止归零")
+        await A.call("room.trash_restore", id=playing)
+        expect(await until(lambda: all(c.comp._index_of(playing) == 0 for c in r.clients)), "未恢复到原位")
+        expect(r.state.current is None and [len(c.mpv.loads) for c in r.clients] == loads,
+               "删除或撤销触发了额外播放")
+        A.mpv.load_delay = 1.2
+        await A.call("room.select", id=playing)
+        expect(await until(lambda: A.comp.loading and A.mpv.active), "未进入慢加载")
+        await B.call("room.remove", id=playing)
+        expect(await until(lambda: A.comp.loading is None and not A.mpv.active, .9), "未取消加载")
+        await asyncio.sleep(1.3)
+        expect(not A.mpv.active and A.bridge.entry is None and not A.comp._failed, "迟到的加载仍生效")
+        expect(C.comp.private and C.mpv.props["path"] == private and C.mpv.active, "个人播放被中断")
+        expect(not D.mpv.loads and D.comp.waiting, "等候成员被自动加载")
+
+
 @scenario("第一次点播放直接全房开播，不再自动暂停等人", new=True)
 async def first_play():
     async with Room(unpause_action=None) as r:
