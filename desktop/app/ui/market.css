@@ -191,7 +191,7 @@
   color: color-mix(in srgb, #349c8d 60%, var(--yqk-text));
   background: color-mix(in srgb, #329880 12%, transparent);
 }
-.mk-seekbar {
+.mk-seekbar, .mk-wavebar {
   color: color-mix(in srgb, var(--yqk-private) 60%, var(--yqk-text));
   background: color-mix(in srgb, var(--yqk-private) 12%, transparent);
 }

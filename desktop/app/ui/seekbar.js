@@ -140,6 +140,7 @@
         if (waves) {
           waves.set(wave);
           waves.state({ playing: wavy, stalled: false });
+          setTimeout(waves.wake, 120);        // 详情页淡入的头一帧完全透明，波浪会当作看不见而停下
         }
         return Boolean(skin);
       },

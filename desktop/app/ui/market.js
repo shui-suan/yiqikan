@@ -2,7 +2,7 @@
  * All metadata is displayed as text. No external images, scripts or URLs. */
 (function (global) {
   "use strict";
-  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", theme: "主题" };
+  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题" };
   const permissions = {
     "playback.clock": "累计本机观看时长", "ui.notice": "显示休息提醒", "danmaku.style": "调整本机弹幕样式",
     "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色"
@@ -13,6 +13,7 @@
     opacity: ["不透明度", 10, 100, 1, "%"],
     hue: ["主色", 0, 360, 1, "°"], mine: ["个人色", 0, 360, 1, "°"],
     tint: ["配色强度", 0, 100, 1, "%"], height: ["展开高度", 4, 10, .5, "像素"],
+    sway: ["起伏幅度", 0, 100, 1, "%"], speed: ["流动速度", .2, 2.5, .1, "倍"], tangle: ["缭乱程度", 0, 100, 1, "%"],
     slant: ["斜切角度", 0, 45, 1, "°"], trail: ["残影时长", 0, 1.5, .05, "秒"],
     vivid: ["鲜艳程度", 0, 100, 1, "%"], base: ["底色", 0, 360, 1, "°"], wash: ["底色浓度", 0, 100, 1, "%"]
   };
@@ -20,6 +21,7 @@
     break: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Zm13 1h1.5a3 3 0 1 1 0 6H17M3 22h16M7 6V3m4 3V2m4 4V3"/>',
     danmaku: '<rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M6 9h6m3 0h3M6 13h2m3 0h7M6 16h8"/>',
     seekbar: '<path d="M6 5h15l-3 6H3Zm8 0-3 6M5 15.5h11L14.2 19H3.3Z"/>',
+    wavebar: '<path d="M2.5 12c3.2-8 6.3-8 9.5 0s6.3 8 9.5 0"/><path d="M2.5 12c3.2 8 6.3 8 9.5 0s6.3-8 9.5 0"/>',
     theme: '<path d="M12 3a9 9 0 1 0 0 18c1.8 0 2.2-1.2 1.6-2.4-.7-1.4.2-2.9 1.9-2.9H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 11.5h.01M10 7.5h.01M15 7.5h.01"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/>',
     import: '<path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
@@ -39,6 +41,9 @@
     for (let i = 0; i < 3; ++i) if (a[i] !== b[i]) return a[i] > b[i];
     return false;
   };
+  // 两种进度条外观共用一条进度条，同时只能启用一个。
+  const barKinds = ["seekbar", "wavebar"];
+  const occupied = (active, kind) => (barKinds.includes(kind) ? barKinds : [kind]).some(k => active[k]);
   const symbol = kind => `<span class="mk-symbol mk-${kind}">${glyph(kind, 21)}</span>`;
   const btn = (action, label, classes = "plain", extra = "") =>
     `<button type="button" class="yqk-btn sm ${classes}" data-mk="${action}" ${extra}>${label}</button>`;
@@ -68,7 +73,7 @@
   function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
     let tab = "all", category = "all", filter = "installed", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
-    let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, selectedTheme;
+    let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, selectedTheme, sample;
     let nativeKey, hasDanmaku = enabled("danmaku");
     let pendingLeave = null, returnFocus = null, confirmFocus = null;
     let refreshing = false, pendingCatalog = false, pendingState = null;
@@ -252,15 +257,15 @@
         const switchPreset = !row.enabled && presets?.some(p => p.enabled);
         if (row.needs_grant && !row.enabled) {
           actions += action("detail", "授权", "plain");
-        } else if (!row.enabled && page.active[row.kind] && !switchPreset) {
+        } else if (!row.enabled && occupied(page.active, row.kind) && !switchPreset) {
           actions += action("detail", "切换", "plain");
         } else {
           actions += action("quick-toggle", row.enabled ? "停用" : switchPreset ? "切换" : "启用",
             row.enabled ? "plain" : "mk-update", `aria-pressed="${row.enabled}"`);
         }
       } else if (!row.installed && row.compatible && !page.damaged) {
-        const install = !page.active[row.kind];
-        if (install && ["theme", "seekbar"].includes(row.kind)) actions += action("detail", "预览", "quiet");
+        const install = !occupied(page.active, row.kind);
+        if (install && ["theme", ...barKinds].includes(row.kind)) actions += action("detail", "预览", "quiet");
         actions += action(install ? "quick" : "detail", install ? "安装" : "安装…", install ? "mk-install" : "plain");
       } else {
         actions = action("detail", row.compatible ? "查看详情" : "不兼容", "plain");
@@ -343,7 +348,7 @@
         <i class="mk-rail"></i>
         <span class="yqk-btn sm primary">继续播放</span><span class="yqk-btn sm plain">加入片单</span><em>自己看</em>
       </div><small class="mk-tint-note">当前是${getComputedStyle(root).colorScheme === "dark" ? "深色" : "浅色"}外观下的效果，另一种外观会自动换成对应的深浅。</small>`;
-      if (kind !== "seekbar" || !global.YqkSeekbar) return "";
+      if (!barKinds.includes(kind) || !global.YqkSeekbar) return "";
       return `<div class="mk-bars">
         <div class="yqk-seek-stack" inert aria-hidden="true">
           <div class="yqk-seek-public-row"><input type="range" class="yqk-range" style="--v:68%;--buf:84%"></div>
@@ -353,19 +358,20 @@
       </div>`;
     }
     function paintPreview(values) {
-      const card = $(".mk-tint"), box = $(".mk-bars");
+      const card = $(".mk-tint"), box = $(".mk-bars"), kind = detail?.manifest.kind;
       if (card) global.YqkAppearance.theme(card, values);
       if (!box) return;
-      global.YqkSeekbar.paint(box, values);
-      box.querySelector("small").textContent = "粗条是主进度，细条是房间里的个人进度。平时收细，靠近时展开。" +
-        (values.tint ? "" : "颜色跟随主题。");
+      if (sample?.box !== box) {
+        sample?.destroy();
+        sample = Object.assign(global.YqkSeekbar.sample(box), { box });
+      }
+      sample.paint(kind, values);
+      box.querySelector("small").textContent = (kind === "wavebar" ?
+        "上面是主进度，下面是房间里的个人进度。播放时起伏，暂停后平静下来，卡顿时泛红。" :
+        "粗条是主进度，细条是房间里的个人进度。平时收细，靠近时展开。") + (values.tint ? "" : "颜色跟随主题。");
     }
     function tryJump() {
-      const bar = $(".mk-bars .yqk-range");
-      if (!bar) return;
-      const from = parseFloat(bar.style.getPropertyValue("--v")), to = from > 50 ? 30 : 68;
-      bar.style.setProperty("--v", to + "%");
-      global.YqkSeekbar.recede(bar, from, to, (draft || detail.settings).trail);
+      if ($(".mk-bars")) sample?.jump();
     }
     function editForm(d) {
       const m = d.manifest;
@@ -839,7 +845,7 @@
           }
         }
       },
-      destroy() { dead = true; ++serial; clearTimeout(queryTimer); }
+      destroy() { dead = true; ++serial; clearTimeout(queryTimer); sample?.destroy(); }
     };
   }
   global.YqkMarket = { mount };

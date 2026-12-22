@@ -1700,6 +1700,38 @@ check("拖动外观参数时预览同步变化，保存完整的六个数字，�
   assert.notEqual(await p.locator("#yqk-seek").evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
 });
 
+check("波浪进度条安装前可预览，拖动参数和试跳转即时可见，保存完整的七个数字", async (p, act, choose) => {
+  const wilds = { ...SKINS[0], id: "yiqikan.wilds", name: "荒野血条", kind: "wavebar", defaults: WILD };
+  await choose("solo");
+  await waveTools(p);
+  await openSkins(p, true, [wilds, ...SKINS]);
+  await p.locator(".mk-view").first().click();
+  const box = p.locator(".mk-bars");
+  await box.waitFor();
+  assert.equal(await box.evaluate(el => el.className), "mk-bars bar-wave");
+  assert(await frames(p, 400) >= 4, "样张会动");
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-wave")), false, "只预览，不影响播放器");
+  assert.deepEqual(await p.locator(".mk-values input").evaluateAll(all => all.map(el => el.name).sort()), Object.keys(WILD).sort());
+  await p.locator('.mk-values input[name="sway"]').evaluate(el => {
+    el.value = 40;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await p.click('[data-mk="try"]');
+  await p.waitForTimeout(150);
+  assert((await p.evaluate(() => ink(0.35, 0.62))).red > 60, "往回跳变红");
+  assert.equal(await p.locator(".yqk-wave").count(), 1);
+  await p.click('[data-mk="save"]');
+  await p.waitForFunction(() => window.saved.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.saved[0]), { ...WILD, sway: 0.4 });
+  await settled(p);
+  assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await p.evaluate(() => { window.saved = []; });
+  await p.click('[data-mk="back"]');
+  await p.locator(".mk-view").nth(1).click();
+  await p.waitForSelector(".mk-bars.bar-skin");
+  assert.equal(await p.locator(".yqk-wave").count(), 0);
+});
+
 const THEME = { hue: 250, vivid: 0.8, base: 255, wash: 0.7 };
 
 check("主题配色在任何色相下都清楚，深浅两套都生效，数据不合法或停用时恢复默认", async (p, act, choose) => {
