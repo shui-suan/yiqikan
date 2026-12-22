@@ -135,7 +135,7 @@ def _list(payload, state, catalog, summaries):
                 or (only == "updates" and not info["update"])
                 or (only == "enabled" and not info["enabled"])
                 or (only == "disabled" and (not info["installed"] or info["enabled"]))
-                or (category != "all" and category != info["kind"])):
+                or category not in ("all", info["kind"], s.slot(info["kind"]))):
             continue
         colors = _preset_settings(info, catalog, installed) if group_themes else None
         if terms:
@@ -198,8 +198,9 @@ def _detail(pid, state, catalog, payload, local=None):
     elif row and s.version(target["version"]) > s.version(current["version"]):
         effective.update(row["overrides"])
     info = _summary(pid, catalog, row) if row or group else None
+    slot = s.slot(target["kind"])
     active = next((metadata(r)["name"] for i, r in state["installed"].items()
-                   if i != pid and r["enabled"] and metadata(r)["kind"] == target["kind"]), None)
+                   if i != pid and r["enabled"] and s.slot(metadata(r)["kind"]) == slot), None)
     return dict(
         manifest=target, sha256=s.digest(target), compatible=s.compatible(target),
         installed=current["version"] if current else None,

@@ -22,6 +22,7 @@
     const lanes = bars.map(el => ({ el, kick: 0, kickFor: 0, lost: null, ink: null }));
     let look = null, raf = 0, timer = 0, last = 0, phase = 0, energy = CALM.pause, heat = 0;
     let playing = false, stalled = false, inkAt = 0, width = 0, height = 0, dpr = 1;
+    let restingFrame = null;
 
     const still = () => !global.YqkMotion || global.YqkMotion.off();
     const shown = () => stack.isConnected && stack.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -120,7 +121,7 @@
       ctx.fill();
     }
 
-    function draw(now) {
+    function draw(now, resting = false) {
       const box = stack.getBoundingClientRect();
       const ratio = global.devicePixelRatio || 1;
       if (box.width !== width || box.height !== height || ratio !== dpr) {
@@ -129,10 +130,19 @@
         canvas.height = Math.round(height * dpr);
       }
       readInk(now);
+      const rows = lanes.filter(lane => lane.el.offsetWidth);
+      // 暂停后仍有播放心跳。画面没变时保留上一帧，但缓冲推进、房间另一条轨道
+      // 移动、窗口缩放、配色改变时仍须更新。播放时不计算这个标记。
+      if (resting) {
+        const frame = JSON.stringify([width, height, dpr, energy, rows.map(({ el, ink, lost }) =>
+          [el.id, own(el), el.offsetTop, el.offsetWidth, el.offsetHeight,
+            percent(el, "--v"), percent(el, "--buf"), ink, lost?.now])]);
+        if (frame === restingFrame) return;
+        restingFrame = frame;
+      } else restingFrame = null;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
       ctx.lineJoin = ctx.lineCap = "round";
-      const rows = lanes.filter(lane => lane.el.offsetWidth);
       for (const lane of rows) {
         const r = lane.el.getBoundingClientRect(), pad = lane.el.id === "yqk-seek-public" ? 4.5 : 5.5;     // 滑块半宽
 
@@ -168,6 +178,13 @@
     function tick(now) {
       raf = 0;
       if (!look || document.hidden || !shown()) return;      // 下一次进度上报会再叫醒
+      if (still()) {
+        energy = CALM.play;
+        heat = 0;
+        for (const lane of lanes) { lane.kick = 0; lane.lost = null; }
+        draw(now, true);
+        return;
+      }
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       const goal = stalled ? CALM.stall : !playing ? CALM.pause : stack.matches(":hover") ? CALM.hover : CALM.play;
@@ -190,21 +207,15 @@
         }
       }
       const kick = Math.max(...lanes.map(lane => lane.kick));
-      phase += dt * look.speed * (1.1 + 5.2 * energy + 5 * kick);
-      draw(now);
+      if (busy) phase += dt * look.speed * (1.1 + 5.2 * energy + 5 * kick);
+      else energy = goal;
+      draw(now, !busy);
       if (busy) timer = setTimeout(() => { timer = 0; raf = requestAnimationFrame(tick); }, FRAME);
     }
 
     // 减少动态效果时只画一张静止的波形，位置变了才重画。
     function wake() {
-      if (!look || raf || timer) return;
-      if (still()) {
-        energy = CALM.play;
-        for (const lane of lanes) { lane.kick = 0; lane.lost = null; }
-        if (shown()) draw(performance.now());
-        return;
-      }
-      if (document.hidden) return;
+      if (!look || raf || timer || document.hidden) return;
       last = performance.now() - FRAME;
       raf = requestAnimationFrame(tick);
     }
@@ -221,7 +232,8 @@
       wake,
       set(values) {
         look = values;
-        inkAt = 0;
+        inkAt = -Infinity;
+        restingFrame = null;
         if (!look) {
           stop();
           canvas.remove();

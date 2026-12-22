@@ -259,6 +259,35 @@
         "version": "1.0.0"
       },
       "sha256": "d886bf9931d4246e07ede7b10176097b6fccf3767daa5a6345c6256486e827a7"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版加入波浪进度条、跳转残影和缓冲变色。暂停后波浪逐渐静止。",
+        "defaults": {
+          "hue": 146,
+          "mine": 48,
+          "speed": 1,
+          "sway": 0.95,
+          "tangle": 0.6,
+          "tint": 1,
+          "trail": 1
+        },
+        "description": "两股绿线随播放起伏，金色飘带标记个人回看进度。可调整波浪的起伏、流速和缭乱程度。",
+        "id": "yiqikan.wilds",
+        "kind": "wavebar",
+        "name": "荒野血条",
+        "permissions": [
+          "ui.seekbar"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "f62332af81891c4abfe8a67fd8b5eb26351a05c1954c913a3b173c47720ac9d1"
     }
   ],
   "schema": 1

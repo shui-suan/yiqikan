@@ -45,7 +45,7 @@ class Runtime:
         self.busy = 0
         self.refreshing = False
         self.style = self.clock = self.clock_id = None
-        self.seekbar = self.theme = None
+        self._appearance = dict.fromkeys(("seekbar", "wavebar", "theme"))
         self.revision = -1
         self.issue = None
         self.retry_at = None
@@ -131,8 +131,8 @@ class Runtime:
 
     def appearance(self):
         # Never expose a mutable reference to the settings or the package metadata.
-        return {"seekbar": dict(self.seekbar) if self.seekbar is not None else None,
-                "theme": dict(self.theme) if self.theme is not None else None}
+        return {kind: dict(values) if values is not None else None
+                for kind, values in self._appearance.items()}
 
     def _apply(self, state):
         effects = active(state)
@@ -146,9 +146,9 @@ class Runtime:
             self.clock = WatchClock(reminder["minutes"])
         self.revision = state["revision"]
         # Subscribers replace their whole appearance, including on cold start.
-        seekbar, theme = effects.get("seekbar"), effects.get("theme")
-        if self.seekbar != seekbar or self.theme != theme:
-            self.seekbar, self.theme = seekbar, theme
+        appearance = {kind: effects.get(kind) for kind in self._appearance}
+        if self._appearance != appearance:
+            self._appearance = appearance
             self.bridge.emit_entry("appearance.updated", self.appearance())
         if self.style != effects.get("danmaku"):
             self.style = effects.get("danmaku")

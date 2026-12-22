@@ -16,6 +16,7 @@ from yqk.market import schema as s
 from yqk.market.service import Market
 
 HUNTER = "yiqikan.hunter"
+WILDS = "yiqikan.wilds"
 SLANT = "yiqikan.slant"
 NIGHT = "yiqikan.night"
 MATCHA = "yiqikan.matcha"
@@ -35,20 +36,42 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual({item["kind"] for group in old.values() for item in group.values()},
                          {"break", "danmaku"})
 
-    def test_parameters_require_the_exact_fields_and_permission(self):
-        self.assertEqual(SKIN["permissions"], ["ui.seekbar"])
-        for key, (lo, hi) in s.LIMITS["seekbar"].items():
+    def check_bar(self, obj, bounds):
+        self.assertEqual(obj["permissions"], ["ui.seekbar"])
+        self.assertEqual(s.LIMITS[obj["kind"]], bounds)
+        for key, (lo, hi) in bounds.items():
             for value in (lo, hi):
-                s.manifest(dict(SKIN, defaults=dict(SKIN["defaults"], **{key: value})))
+                s.manifest(dict(obj, defaults=dict(obj["defaults"], **{key: value})))
             for value in (lo - .01, hi + .01, False, None, "red", float("inf")):
                 with self.subTest(key=key, value=value), self.assertRaises(BridgeError):
-                    s.manifest(dict(SKIN, defaults=dict(SKIN["defaults"], **{key: value})))
+                    s.manifest(dict(obj, defaults=dict(obj["defaults"], **{key: value})))
             with self.assertRaises(BridgeError):
-                s.manifest(dict(SKIN, defaults={k: v for k, v in SKIN["defaults"].items() if k != key}))
+                s.manifest(dict(obj, defaults={k: v for k, v in obj["defaults"].items() if k != key}))
         for edit in (dict(permissions=[]), dict(permissions=["ui.seekbar", "playback.clock"]),
-                     dict(defaults=dict(SKIN["defaults"], css="color: red")), dict(script="x.js")):
+                     dict(defaults=dict(obj["defaults"], css="color: red")), dict(script="x.js")):
             with self.assertRaises(BridgeError):
-                s.manifest(dict(SKIN, **edit))
+                s.manifest(dict(obj, **edit))
+
+    def test_parameters_require_the_exact_fields_and_permission(self):
+        self.check_bar(SKIN, dict(hue=(0, 360), mine=(0, 360), tint=(0, 1),
+                                  height=(4, 10), slant=(0, 45), trail=(0, 1.5)))
+
+    def test_wavebar_is_a_separate_bounded_language(self):
+        wilds = PACKAGES[WILDS]["1.0.0"]
+        self.assertEqual(wilds["kind"], "wavebar")
+        self.assertEqual(wilds["defaults"], dict(hue=146, mine=48, tint=1, sway=.95,
+                                                speed=1, tangle=.6, trail=1))
+        self.check_bar(wilds, dict(hue=(0, 360), mine=(0, 360), tint=(0, 1), sway=(0, 1),
+                                   speed=(.2, 2.5), tangle=(0, 1), trail=(0, 1.5)))
+        for obj, kind in ((wilds, "seekbar"), (SKIN, "wavebar")):
+            with self.assertRaises(BridgeError):
+                s.manifest(dict(obj, kind=kind))
+
+    def test_reading_catalog_without_wave_support_preserves_old_kinds(self):
+        known = {k: v for k, v in s.PERMISSIONS.items() if k != "wavebar"}
+        with patch.object(s, "PERMISSIONS", known):
+            old = s.parse_index(INDEX, skip_unknown=True)
+            self.assertEqual(old, {k: v for k, v in PACKAGES.items() if k != WILDS})
 
     def test_theme_only_accepts_four_bounded_numbers_and_one_permission(self):
         theme = PACKAGES[NIGHT]["1.0.0"]
@@ -145,8 +168,8 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
                            sha256=info["sha256"], revision=info["revision"], **extra)
         return info["settings"]
 
-    async def verify(self, expected, changed=True, *, theme=None):
-        payload = {"seekbar": expected, "theme": theme}
+    async def verify(self, expected, changed=True, *, theme=None, wavebar=None):
+        payload = {"seekbar": expected, "wavebar": wavebar, "theme": theme}
         emitted = [ev["payload"] for ev in self.events if ev["type"] == "appearance.updated"]
         self.assertEqual(emitted, [payload] if changed else [])
         hello = await self.bridge.command("hello", {}, "entry:desktop")
@@ -157,7 +180,7 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(None, False)
         self.assertIsNone(self.bridge.market)
         found = await self.request("list", category="seekbar")
-        self.assertEqual({row["id"] for row in found["items"]}, {SLANT, HUNTER})
+        self.assertEqual({row["id"] for row in found["items"]}, {SLANT, HUNTER, WILDS})
         await self.install("yiqikan.break")
         self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
         hunter = await self.install(HUNTER)
@@ -184,6 +207,62 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(None, False)
         self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
         self.assertTrue((await self.request("detail", id="yiqikan.break"))["enabled"])
+
+    async def test_wavebar_switch_restart_revoke_and_downgrade(self):
+        single = await self.request("list", category="wavebar")
+        self.assertEqual([r["id"] for r in single["items"]], [WILDS])
+        night = await self.install(NIGHT)
+        await self.verify(None, theme=night)
+        hunter = await self.install(HUNTER)
+        await self.verify(hunter, theme=night)
+        self.assertEqual((await self.request("detail", id=WILDS))["active_other"], SKIN["name"])
+        wave = await self.install(WILDS)
+        await self.verify(None, wavebar=wave, theme=night)
+        self.assertEqual((await self.request("detail", id=HUNTER))["active_other"], "荒野血条")
+        current = await self.request("list", category="seekbar", filter="enabled")
+        self.assertEqual([r["id"] for r in current["items"]], [WILDS])
+        self.bridge.snapshot()["appearance"]["wavebar"].clear()
+        with self.assertRaises(BridgeError):
+            await self.request("settings", id=WILDS, settings=dict(wave, speed=0))
+        await self.verify(None, False, wavebar=wave, theme=night)
+        custom = dict(wave, speed=2.5, tangle=0, trail=0)
+        await self.request("settings", id=WILDS, settings=custom)
+        await self.verify(None, wavebar=custom, theme=night)
+        self.restart()
+        await self.bridge._market().request("_startup", {})
+        await self.verify(None, wavebar=custom, theme=night)
+        await self.request("toggle", id=HUNTER, enabled=True)
+        await self.verify(hunter, theme=night)
+        await self.request("permissions", id=WILDS, grants=[])
+        with self.assertRaises(BridgeError):
+            await self.request("toggle", id=WILDS, enabled=True)
+        await self.verify(hunter, False, theme=night)
+        store = self.bridge.market.service.local
+        self.assertEqual(store.load()[0]["schema"], 4)
+        before = store.path.read_bytes()
+        with patch("yqk.market.state.LATEST_FORMAT", 3):
+            self.assertEqual(store.load()[1], "NEWER_FORMAT")
+            with self.assertRaises(BridgeError):
+                store.transaction(lambda _: None, repair=True)
+        self.assertEqual(store.path.read_bytes(), before)
+        await self.request("uninstall", id=WILDS)
+        self.assertEqual(store.load()[0]["schema"], 3)
+        await self.verify(hunter, False, theme=night)
+
+    async def test_conflicting_enabled_bars_in_storage_are_isolated(self):
+        hunter = await self.install(HUNTER)
+        await self.verify(hunter)
+        self.assertTrue(await self.install(WILDS))
+        await self.verify(None, wavebar=PACKAGES[WILDS]["1.0.0"]["defaults"])
+        store = self.bridge.market.service.local
+        data = json.loads(store.path.read_bytes())
+        data["installed"][HUNTER]["enabled"] = True
+        data["installed"] = {k: data["installed"][k] for k in (HUNTER, WILDS)}
+        raw = s.encode(data)
+        store.path.write_bytes(raw)
+        self.assertEqual((await self.request("list"))["issue"], "DAMAGED")
+        await self.verify(hunter)
+        self.assertEqual(store.path.read_bytes(), raw)
 
     async def test_themes_share_events_with_bars_but_not_activation_or_permissions(self):
         themes = await self.request("list", category="theme")

@@ -13,7 +13,7 @@ from . import schema as s
 
 SOURCES = ("catalog", "local")
 # Earliest reader that understands each installed kind, including disabled ones.
-STATE_FORMAT = {"break": 1, "danmaku": 1, "seekbar": 2, "theme": 3}
+STATE_FORMAT = {"break": 1, "danmaku": 1, "seekbar": 2, "theme": 3, "wavebar": 4}
 LATEST_FORMAT = max(STATE_FORMAT.values())
 BLOCKED = {
     "STORAGE_ERROR": "暂时读不到插件存档，已暂停插件并会自动重试。请检查文件占用和读取权限。",
@@ -82,9 +82,9 @@ def enable(state, pid, on):
         s.require_compatible(metadata(row))
         if set(row["grants"]) != set(s.PERMISSIONS[kind]):
             raise BridgeError("PERMISSION_REQUIRED", "请先在插件详情中允许所需权限")
-        # A single clock and a single style avoid duplicate toasts and stacked overrides.
+        # Never layer two handlers on the same control, even across kinds.
         for other in rows.values():
-            if metadata(other)["kind"] == kind:
+            if s.slot(metadata(other)["kind"]) == s.slot(kind):
                 other["enabled"] = False
     row["enabled"] = on
 
@@ -116,9 +116,10 @@ class LocalState:
             try:
                 obj = validate_row(pid, row)
                 if row["enabled"]:
-                    if obj["kind"] in enabled:
+                    slot = s.slot(obj["kind"])
+                    if slot in enabled:
                         s.invalid()
-                    enabled.add(obj["kind"])
+                    enabled.add(slot)
             except BridgeError:
                 issue = "DAMAGED"
                 del state["installed"][pid]

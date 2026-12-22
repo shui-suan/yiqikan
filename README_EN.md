@@ -54,7 +54,7 @@ The [network guide](docs/GUIDE.md#联机方式) also covers virtual networks, TC
 
 - **Watch independently.** Click **自己看** to play on your own. When replaying the same film, the upper timeline tracks the room and the lower one tracks your position. Hover to see the target time and who a seek will affect. Choose **追赶** to catch up gradually or **回到房间** to jump back into sync.
 - **Control playback.** Click to pause, double-click for fullscreen, press `J` for subtitles, `P` for picture-in-picture or `L` to lock the controls. Use `Ctrl+F` to search your personal queue or trash.
-- **Add a plugin.** Click the puzzle icon to browse eight plugins available offline. Pair any of four color themes with either of two timeline styles. Preview the colors and try a seek before installing. The catalog also includes a break reminder and a Bilibili on-screen comment preset. Plugins use a restricted JSON format and cannot run third-party scripts.
+- **Add a plugin.** Click the puzzle icon to browse the eight offline plugins bundled with v0.9.0. Pair any of four color themes with either timeline style. The catalog also includes a break reminder and a Bilibili on-screen comment preset. Builds from the current source add a ninth plugin, 荒野血条, with an animated waveform. Preview a seek before installing, then open the plugin's settings to adjust the waves. Plugins use a restricted JSON format and cannot run third-party scripts.
 
 All four themes adapt to light and dark mode. This preview uses example titles and chat messages.
 

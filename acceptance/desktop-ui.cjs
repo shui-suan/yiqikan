@@ -1541,11 +1541,25 @@ check("波浪条只在播放时动，暂停后停下，往回跳变红，卡顿�
   await p.evaluate(() => play({ pos: 120, paused: true }));
   await p.waitForTimeout(4200);
   assert.equal(await frames(p, 400), 0, "暂停后完全停下");
+  const resting = await p.evaluate(() => window.frames);
+  for (let i = 0; i < 3; i++) {
+    await p.evaluate(() => play({ pos: 120, paused: true }));
+    await p.waitForTimeout(90);
+  }
+  assert.equal(await p.evaluate(() => window.frames), resting, "重复暂停心跳不重画");
+  await p.evaluate(() => play({ pos: 120, paused: true, buffered_until: 160 }));
+  await p.waitForFunction(count => window.frames > count, resting, { timeout: 2000 });
   assert.equal((await p.evaluate(() => ink(0.1, 0.55))).red, 0);
   await p.emulateMedia({ reducedMotion: "reduce" });
   await p.evaluate(() => play({ pos: 121 }));
   assert(await frames(p, 400) <= 1, "减少动态效果时不连续画");
   assert((await p.evaluate(() => ink(0.1, 0.55))).green > 100);
+  await p.emulateMedia({ reducedMotion: "no-preference" });
+  await p.evaluate(() => play({ pos: 122 }));
+  assert(await frames(p, 400) >= 4, "恢复动画后正常流动");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await p.waitForTimeout(150);
+  assert.equal(await frames(p, 400), 0, "播放期间关闭动画也会停下");
 });
 
 check("波浪条上仍可拖动，换到看不见的页面就不再画，样张不影响正在播放的进度条", async (p, act, choose) => {

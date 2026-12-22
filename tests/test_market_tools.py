@@ -34,7 +34,9 @@ class CatalogToolTests(unittest.TestCase):
 
     def test_templates_load_from_index_and_offline(self):
         offline = Market(self.folder / "offline")
-        templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观", "theme": "本地配色"}
+        templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观",
+                     "wavebar": "波浪外观", "theme": "本地配色"}
+        self.assertEqual(set(templates), set(tool.schema.PERMISSIONS))
         for kind, name in templates.items():
             pid = "studio." + kind
             self.run_tool("--new", kind, "--id", pid, "--name", name, "--author", "独立开发者")
@@ -60,7 +62,27 @@ class CatalogToolTests(unittest.TestCase):
             via_index.dispatch("install", dict(id=pid, version="1.0.0", sha256=info["sha256"],
                                                grants=info["manifest"]["permissions"]))
         self.assertEqual(active(offline.local.load()[0]), active(via_index.local.load()[0]))
-        self.assertEqual(set(active(via_index.local.load()[0])), set(templates))
+        # The wave template installed last among the two progress styles.
+        for market in (offline, via_index):
+            current = active(market.local.load()[0])
+            self.assertEqual(set(current), set(templates) - {"seekbar"})
+            self.assertEqual(current["wavebar"], dict(hue=146, mine=48, tint=1, sway=.95,
+                                                      speed=1, tangle=.6, trail=1))
+            market.dispatch("toggle", dict(id="studio.seekbar", enabled=True))
+            self.assertEqual(set(active(market.local.load()[0])), set(templates) - {"wavebar"})
+
+    def test_wavebar_rejects_mixed_fields_without_replacing_catalog(self):
+        path = tool.new_package(self.root, "wavebar", "team.wave", "测试", "波浪")
+        self.run_tool()
+        self.assertFalse(self.index.exists())
+        before = self.full.read_bytes()
+        item = tool.read_package(path)
+        self.assertEqual(item["permissions"], ["ui.seekbar"])
+        item["defaults"]["height"] = 7
+        path.write_text(json.dumps(item), encoding="utf-8")
+        self.run_tool("--validate", path, ok=False)
+        self.run_tool(ok=False)
+        self.assertEqual(self.full.read_bytes(), before)
 
     def test_seekbar_only_store_and_history(self):
         path = tool.new_package(self.root, "seekbar", "team.bar", "测试", "斜切")

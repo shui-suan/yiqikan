@@ -522,7 +522,7 @@ class StoreTests(unittest.TestCase):
         self.install(THEMES[2], "1.0.0")
         self.assertEqual(self.cmd("list", group_themes=True)["items"][-1]["id"], THEMES[2])
         second = self.cmd("list", group_themes=True, offset=first["page_size"])
-        self.assertEqual([row["id"] for row in second["items"]], ["yiqikan.slant"])
+        self.assertEqual([row["id"] for row in second["items"]], ["yiqikan.slant", "yiqikan.wilds"])
 
     def test_pagination_does_not_exhaust_ipc_frame(self):
         big = [custom(pid="series.entry%d" % i, name="片" * 40, author="云" * 48, description="💡" * 240)

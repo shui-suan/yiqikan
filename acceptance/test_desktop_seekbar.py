@@ -2,12 +2,15 @@
 import asyncio
 import tempfile
 
-from test_desktop_market import pages, released, rig
+from test_desktop_market import (action, button, change, open_market, pages, released,
+                                 rig, snap, tap)
 from test_desktop_upgrade import call
 
 
 HUNTER = "yiqikan.hunter"
 SLANT = "yiqikan.slant"
+WILDS = "yiqikan.wilds"
+WAVE = dict(hue=146, mine=48, tint=1, sway=.95, speed=1, tangle=.6, trail=1)
 NIGHT = "yiqikan.night"
 MATCHA = "yiqikan.matcha"
 THEMES = {
@@ -53,8 +56,20 @@ async def check_theme(view, theme, initial):
         assert colors == view.original_colors, (colors, view.original_colors)
 
 
-async def check(panel, player, expected, theme=None, *, initial=False, snapshot=False):
-    appearance = {"seekbar": expected, "theme": theme}
+async def wave_drawn(view, parent):
+    # 等实际画出绿色线条，空画布或只画了灰色背景轨道都不能通过。
+    await view.until("""(() => {
+        const c = q('%s canvas.yqk-wave');
+        if (!c?.offsetWidth || !c.width || !c.height || getComputedStyle(c).pointerEvents!=='none') return false;
+        const pixels = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        for (let i=0; i<pixels.length; i+=4)
+            if (pixels[i+3]>110 && pixels[i+1]>pixels[i]+25) return true;
+        return false;
+    })()""" % parent, 5)
+
+
+async def check(panel, player, expected, theme=None, *, wave=None, initial=False, snapshot=False):
+    appearance = {"seekbar": expected, "wavebar": wave, "theme": theme}
     for view in (panel, player):
         if not initial:
             queue = "skinSnapshots" if snapshot else "skinEvents"
@@ -81,6 +96,74 @@ async def check(panel, player, expected, theme=None, *, initial=False, snapshot=
         wanted = [True, str(expected["hue"]), str(expected["mine"]), f"{expected['tint'] * 100:g}%",
                   f"{expected['height']}px", f"{-expected['slant']}deg"]
     assert painted == wanted, (painted, wanted)
+    painted = await player.js("""(() => {
+        const el = q('#yqk-shell');
+        return [el.classList.contains('bar-wave'), el.querySelectorAll('#yqk-deck canvas.yqk-wave').length,
+            ...['hue','mine','tint'].map(name => el.style.getPropertyValue('--wave-' + name))];
+    })()""")
+    wanted = [False, 0, "", "", ""]
+    if wave:
+        wanted = [True, 1, str(wave["hue"]), str(wave["mine"]), f"{wave['tint'] * 100:g}%"]
+        await wave_drawn(player, "#yqk-deck")
+    assert painted == wanted, (painted, wanted)
+
+
+async def exercise_wavebar(panel, player, hunter, theme, height):
+    await open_market(panel)
+    await change(panel, ".mk-category", "seekbar")
+    await panel.until("document.querySelectorAll('.mk-row').length===3", 5)
+    rows = await panel.js("Array.from(document.querySelectorAll('.mk-row'), el=>el.dataset.marketId)")
+    assert set(rows) == {HUNTER, SLANT, WILDS}, rows
+    row = '[data-market-id="yiqikan.wilds"]'
+    assert not await panel.js("!!q('" + row + " [data-mk=quick]')")
+    await tap(panel, row + " .mk-view")
+    await wave_drawn(panel, ".mk-bars.bar-wave")
+    assert await panel.js("q('.mk-warning').innerText.includes('猎人血条') && !q('.mk-values')")
+    await button(panel, "try")
+    assert await panel.js("q('.mk-bars .yqk-range').style.getPropertyValue('--v')==='30%'")
+    assert await player.js("!!q('#yqk-shell.bar-skin') && !q('#yqk-deck .yqk-wave') && !skinEvents.length")
+    await snap(panel, "wave-preview")
+
+    await button(panel, "install")
+    await check(panel, player, None, theme, wave=WAVE)
+    assert await player.js("q('#video-slot').offsetHeight") == height
+    assert not (await call(player, "market.detail", id=HUNTER))["enabled"]
+    info = await call(player, "market.detail", id=WILDS)
+    assert info["manifest"]["kind"] == "wavebar" and info["grants"] == ["ui.seekbar"]
+    assert info["installed"] == "1.0.0" and info["enabled"]
+    keys = await panel.js("Array.from(document.querySelectorAll('.mk-values input'), el=>el.name)")
+    assert len(keys) == len(WAVE) and set(keys) == set(WAVE), keys
+    await change(panel, "[name=hue]", 164, "input")
+    await change(panel, "[name=sway]", 48, "input")
+    await change(panel, "[name=speed]", 1.5, "input")
+    await change(panel, "[name=tangle]", 80, "input")
+    assert await panel.js("q('.mk-bars').style.getPropertyValue('--wave-hue')==='164'")
+    assert (await call(player, "market.detail", id=WILDS))["settings"] == WAVE
+    await button(panel, "save")
+    custom = dict(WAVE, hue=164, sway=.48, speed=1.5, tangle=.8)
+    await check(panel, player, None, theme, wave=custom)
+    await button(panel, "back")
+    assert not await panel.js("!!q('.yqk-market .yqk-wave')")
+    await action(panel, "drawer-close")
+    print("通过  进度条分类三款，荒野血条预览、试跳转、确认替换、七项设置与双窗保存")
+
+    await call(player, "market.toggle", id=HUNTER, enabled=True)
+    await check(panel, player, hunter, theme)
+    assert not (await call(panel, "market.detail", id=WILDS))["enabled"]
+    await call(panel, "market.toggle", id=WILDS, enabled=True)
+    await check(panel, player, None, theme, wave=custom)
+    await call(player, "market.permissions", id=WILDS, grants=[])
+    await check(panel, player, None, theme)
+    assert (await call(panel, "market.detail", id=WILDS))["needs_grant"]
+    await call(panel, "market.permissions", id=WILDS, grants=["ui.seekbar"])
+    await call(panel, "market.toggle", id=WILDS, enabled=True)
+    await check(panel, player, None, theme, wave=custom)
+    await call(panel, "market.uninstall", id=WILDS)
+    await check(panel, player, None, theme)
+    await call(panel, "market.toggle", id=HUNTER, enabled=True)
+    await check(panel, player, hunter, theme)
+    assert await player.js("q('#video-slot').offsetHeight") == height
+    print("通过  波浪与斜切外观互斥，撤权及卸载清除画布，主题保留，原斜切设置可恢复")
 
 
 async def exercise(panel):
@@ -108,7 +191,9 @@ async def exercise(panel):
     night = await install(panel, NIGHT)
     await check(panel, player, custom, night)
 
-    # 在本地测试片上切换内置弹幕，验证真实 state.snapshot。卸载后复原，再验两项均为空。
+    await exercise_wavebar(panel, player, custom, night, height)
+
+    # 在本地测试片上切换内置弹幕，验证真实 state.snapshot。卸载后复原，再验三项均为空。
     plugins = (await call(panel, "plugin.list"))["plugins"]
     original = next(p["enabled"] for p in plugins if p["plugin_id"] == "danmaku")
     for view in (panel, player):

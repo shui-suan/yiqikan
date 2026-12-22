@@ -1167,7 +1167,8 @@ class Bridge:
         return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                 "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
                 "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states(),
-                "appearance": self.market.appearance() if self.market else {"seekbar": None, "theme": None},
+                "appearance": self.market.appearance() if self.market else {
+                    "seekbar": None, "wavebar": None, "theme": None},
                 "history": self.history.page()}
 
     def _history(self, force=False, ended=False, end=False):
