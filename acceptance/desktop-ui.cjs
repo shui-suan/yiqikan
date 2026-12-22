@@ -1508,7 +1508,7 @@ const SKINS = ["hunter", "slant"].map(name =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/packages/yiqikan." + name + "/1.0.0.yqk.json"), "utf8")));
 
 // 用真实清单和假的本机桥检查市场页面，安装流程由 test_desktop_seekbar.py 验收。
-async function openSkins(p, installed) {
+async function openSkins(p, installed, skins = SKINS) {
   await p.evaluate(({ skins, installed }) => {
     const { mock } = YqkPreview, request = mock.request;
     window.saved = [];
@@ -1525,7 +1525,7 @@ async function openSkins(p, installed) {
       const items = skins.filter(s => !data.category || ["all", s.kind].includes(data.category)).map(row);
       return { items, total: items.length, offset: 0, page_size: 20, active: {}, warnings: [], revision: 1 };
     };
-  }, { skins: SKINS, installed });
+  }, { skins, installed });
   await p.locator('[data-act="drawer-plugins"]:visible').first().click();
   await p.locator(".mk-row").first().waitFor();
 }
@@ -1581,6 +1581,88 @@ check("拖动外观参数时预览同步变化，保存完整的六个数字，�
   const volume = await p.waitForSelector("#adjust-volume");
   assert.equal(await volume.evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
   assert.notEqual(await p.locator("#yqk-seek").evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
+});
+
+const THEME = { hue: 250, vivid: 0.8, base: 255, wash: 0.7 };
+
+check("主题配色在任何色相下都清楚，深浅两套都生效，数据不合法或停用时恢复默认", async (p, act, choose) => {
+  await choose("solo");
+  const apply = theme => p.evaluate(theme => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, theme }), theme);
+  const colors = () => p.evaluate(() => {
+    const css = getComputedStyle(document.documentElement);
+    return ["accent", "private", "bg", "surface-card"].map(k => css.getPropertyValue("--yqk-" + k));
+  });
+  for (const mode of ["light", "dark"]) {
+    await p.click('[data-theme-pick="' + mode + '"]');
+    await apply(null);
+    const normal = await colors();
+    await apply(THEME);
+    assert((await colors()).every((c, i) => c !== normal[i]), mode);
+    for (const bad of [undefined, { ...THEME, hue: "250" }, { ...THEME, wash: NaN }, { hue: 1 }, "red"]) {
+      await apply(THEME);
+      await apply(bad);
+      assert.deepEqual(await colors(), normal, JSON.stringify(bad));
+    }
+    const weak = await p.evaluate(() => {
+      const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+      const probe = document.body.appendChild(document.createElement("i"));
+      const light = name => {
+        probe.style.color = "var(--yqk-" + name + ")";
+        ctx.fillStyle = getComputedStyle(probe).color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ratio = (a, b) => { const x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const low = {};
+      for (let hue = 0; hue < 360; hue += 15) for (const vivid of [0, 1]) for (const wash of [0, 1]) {
+        YqkAppearance.theme(document.documentElement, { hue, vivid, base: hue, wash });
+        for (const [a, b] of [["accent-ink", "accent"], ["accent", "bg"], ["accent", "surface-card"], ["private", "bg"], ["text", "surface-card-hover"], ["text-secondary", "surface-card"]]) {
+          const key = a + "/" + b;
+          low[key] = Math.min(low[key] || 99, ratio(a, b));
+        }
+      }
+      probe.remove();
+      return low;
+    });
+    assert(Object.values(weak).every(v => v >= 3.6) && weak["accent-ink/accent"] >= 4.2, mode + JSON.stringify(weak));
+  }
+});
+
+check("主题下次打开先用上次的颜色，停用后不再保留", async (p, act, choose) => {
+  await choose("solo");
+  const send = theme => p.evaluate(theme => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, theme }), theme);
+  const saved = () => p.evaluate(() => localStorage.getItem("yqk-tint"));
+  await send(THEME);
+  assert.deepEqual(JSON.parse(await saved()), THEME);
+  await p.reload();
+  await p.waitForSelector("#yqk-chat-input");
+  assert(await p.evaluate(() => document.documentElement.classList.contains("yqk-tinted")));
+  await send(null);
+  assert.equal(await saved(), null);
+  await p.evaluate(() => localStorage.setItem("yqk-tint", "{坏数据"));
+  await p.reload();
+  await p.waitForSelector("#yqk-chat-input");
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("yqk-tinted")), false);
+});
+
+check("主题插件安装前可预览，拖动参数只改预览卡片，不改当前窗口", async (p, act, choose) => {
+  await choose("solo");
+  const theme = { ...SKINS[0], id: "yiqikan.night", name: "夜航", kind: "theme", permissions: ["ui.theme"], defaults: THEME };
+  await openSkins(p, true, [theme]);
+  await p.selectOption(".mk-category", "theme");
+  await p.locator(".mk-view").first().click();
+  const card = p.locator(".mk-tint");
+  await card.waitFor();
+  assert.equal(await p.locator(".mk-values input").count(), 4);
+  const paint = () => card.evaluate(el => getComputedStyle(el).getPropertyValue("--yqk-accent"));
+  const before = await paint();
+  await p.locator('.mk-values input[name="hue"]').evaluate(el => { el.value = "20"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+  assert.notEqual(await paint(), before);
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("yqk-tinted")), false);
+  await p.click('[data-mk="save"]');
+  await p.waitForFunction(() => window.saved.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.saved[0]), { ...THEME, hue: 20 });
 });
 
 check("另一个窗口换外观立即跟上，路过音量按钮不顶掉已打开的菜单", async (p, act, choose) => {

@@ -927,6 +927,22 @@
       elShell.classList.toggle("compact", !shouldDim);
     }
 
+    // 主题记一份在本机页面里，下次打开先用它，免得连上播放器前闪一下默认颜色。
+    // 是否启用始终以本机桥发来的为准。
+    function applyTint(raw) {
+      if (!global.YqkAppearance) return;
+      const values = global.YqkAppearance.theme(document.documentElement, raw);
+      try {
+        if (values) global.localStorage.setItem("yqk-tint", JSON.stringify(values));
+        else global.localStorage.removeItem("yqk-tint");
+      } catch (e) {}
+    }
+    function applyAppearance(look) {
+      bar.apply(look.seekbar);
+      applyTint(look.theme);
+    }
+    try { applyTint(JSON.parse(global.localStorage.getItem("yqk-tint"))); } catch (e) {}
+
     function setTheme(mode) {
       if (THEME_MODES.indexOf(mode) < 0) return;
       st.theme = mode;
@@ -1344,7 +1360,7 @@
       if (snap.room && typeof snap.room === "object") {
         applySyncState(snap.room);
       }
-      if (snap.appearance && typeof snap.appearance === "object") bar.apply(snap.appearance.seekbar);
+      if (snap.appearance && typeof snap.appearance === "object") applyAppearance(snap.appearance);
     }
 
     async function fetchHistoryQuietly(limit) {
@@ -1470,7 +1486,7 @@
           updateLandingPlaybackText();
         }
       } else if (type === "appearance.updated") {
-        bar.apply(payload && payload.seekbar);
+        applyAppearance(payload || {});
       } else if (type === "queue.updated") {
         st.queue = normalizeQueuePage(payload);
         libraryView?.changed();

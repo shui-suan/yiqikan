@@ -4,35 +4,12 @@
  */
 (function (global) {
   "use strict";
-  const LIMITS = { hue: [0, 360], mine: [0, 360], tint: [0, 1], height: [4, 10], slant: [0, 45], trail: [0, 1.5] };
-  const VARS = {
-    hue: v => ["--bar-hue", v], mine: v => ["--bar-mine", v], tint: v => ["--bar-tint", v * 100 + "%"],
-    height: v => ["--bar-h", v + "px"], slant: v => ["--bar-slant", -v + "deg"]
-  };
-  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-
-  // 缺项、类型不对时一律当作没有外观，回到默认进度条。
-  function clean(raw) {
-    if (!raw || typeof raw !== "object") return null;
-    const out = {};
-    for (const [key, [lo, hi]] of Object.entries(LIMITS)) {
-      if (typeof raw[key] !== "number" || !Number.isFinite(raw[key])) return null;
-      out[key] = clamp(raw[key], lo, hi);
-    }
-    return out;
-  }
-
   // 主界面和插件详情里的预览共用这一处。
-  function paint(el, raw) {
-    const skin = clean(raw);
-    el.classList.toggle("bar-skin", Boolean(skin));
-    for (const [key, make] of Object.entries(VARS)) {
-      const [name, value] = make(skin ? skin[key] : 0);
-      if (skin) el.style.setProperty(name, String(value));
-      else el.style.removeProperty(name);
-    }
-    return skin;
-  }
+  const paint = global.YqkAppearance.painter("bar-skin", {
+    hue: [0, 360, "--bar-hue"], mine: [0, 360, "--bar-mine"], tint: [0, 1, "--bar-tint", v => v * 100 + "%"],
+    height: [4, 10, "--bar-h", v => v + "px"], slant: [0, 45, "--bar-slant", v => -v + "deg"], trail: [0, 1.5]
+  });
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
   const still = () => !global.YqkMotion || global.YqkMotion.off();
   function run(el, id, frames, options) {
@@ -130,5 +107,5 @@
     };
   }
 
-  global.YqkSeekbar = { mount, paint, recede, LIMITS };
+  global.YqkSeekbar = { mount, paint, recede };
 })(window);

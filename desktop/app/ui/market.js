@@ -2,10 +2,10 @@
  * All metadata is displayed as text. No external images, scripts or URLs. */
 (function (global) {
   "use strict";
-  const titles = { break: "健康", danmaku: "弹幕", seekbar: "外观" };
+  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", theme: "主题" };
   const permissions = {
     "playback.clock": "累计本机观看时长", "ui.notice": "显示休息提醒", "danmaku.style": "调整本机弹幕样式",
-    "ui.seekbar": "更换本机进度条外观"
+    "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色"
   };
   const fields = {
     minutes: ["提醒间隔", 1, 180, 1, "分钟"], size: ["字号", 20, 80, 1, ""],
@@ -13,12 +13,14 @@
     opacity: ["不透明度", 10, 100, 1, "%"],
     hue: ["主色", 0, 360, 1, "°"], mine: ["个人色", 0, 360, 1, "°"],
     tint: ["配色强度", 0, 100, 1, "%"], height: ["展开高度", 4, 10, .5, "像素"],
-    slant: ["斜切角度", 0, 45, 1, "°"], trail: ["残影时长", 0, 1.5, .05, "秒"]
+    slant: ["斜切角度", 0, 45, 1, "°"], trail: ["残影时长", 0, 1.5, .05, "秒"],
+    vivid: ["鲜艳程度", 0, 100, 1, "%"], base: ["底色", 0, 360, 1, "°"], wash: ["底色浓度", 0, 100, 1, "%"]
   };
   const paths = {
     break: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Zm13 1h1.5a3 3 0 1 1 0 6H17M3 22h16M7 6V3m4 3V2m4 4V3"/>',
     danmaku: '<rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M6 9h6m3 0h3M6 13h2m3 0h7M6 16h8"/>',
     seekbar: '<path d="M6 5h15l-3 6H3Zm8 0-3 6M5 15.5h11L14.2 19H3.3Z"/>',
+    theme: '<path d="M12 3a9 9 0 1 0 0 18c1.8 0 2.2-1.2 1.6-2.4-.7-1.4.2-2.9 1.9-2.9H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 11.5h.01M10 7.5h.01M15 7.5h.01"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/>',
     import: '<path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
@@ -87,7 +89,7 @@
     </div>
     <div class="mk-filters">
       <label class="mk-search">${glyph("search", 15)}<input type="search" aria-label="搜索插件或作者" aria-keyshortcuts="Control+F" maxlength="128" placeholder="搜索插件或作者"></label>
-      <select aria-label="插件分类" class="mk-category"><option value="all">全部分类</option><option value="break">健康</option><option value="danmaku">弹幕</option><option value="seekbar">外观</option></select>
+      <select aria-label="插件分类" class="mk-category"><option value="all">全部分类</option><option value="break">健康</option><option value="danmaku">弹幕</option><option value="seekbar">进度条</option><option value="theme">主题</option></select>
       <select aria-label="安装状态" class="mk-filter"><option value="installed">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="updates">可更新</option></select>
     </div>
     <div class="mk-status" role="status" aria-live="polite" hidden></div>
@@ -269,12 +271,18 @@
     function slider(key, settings) {
       const [name, min, max, step, unit] = fields[key];
       const val = Math.round(settings[key] * scale(key) * 100) / 100;
-      return `<label class="mk-slider${key === "hue" || key === "mine" ? " is-hue" : ""}"><span>${name}</span>
+      return `<label class="mk-slider${["hue", "mine", "base"].includes(key) ? " is-hue" : ""}"><span>${name}</span>
         <input type="range" name="${key}" min="${min}" max="${max}" step="${step}" value="${val}" aria-label="${name}" aria-valuetext="${val}${unit}">
         <output>${val}${unit}</output></label>`;
     }
     // 与播放器用同一套绘制，安装前就能看到效果，拖动参数时同步变化。
-    function barSlot(kind) {
+    function previewSlot(kind) {
+      if (kind === "theme" && global.YqkAppearance) return `<div class="mk-tint" inert aria-hidden="true">
+        <b>周五放映室</b><span class="yqk-tag accent">同步中</span>
+        <p>正在播放 <span>片名</span></p>
+        <i class="mk-rail"></i>
+        <span class="yqk-btn sm primary">继续播放</span><span class="yqk-btn sm plain">加入片单</span><em>自己看</em>
+      </div><small class="mk-tint-note">当前是${getComputedStyle(root).colorScheme === "dark" ? "深色" : "浅色"}外观下的效果，另一种外观会自动换成对应的深浅。</small>`;
       if (kind !== "seekbar" || !global.YqkSeekbar) return "";
       return `<div class="mk-bars">
         <div class="yqk-seek-stack" inert aria-hidden="true">
@@ -284,8 +292,9 @@
         <div class="mk-section-head"><small></small>${btn("try", "试跳转", "quiet")}</div>
       </div>`;
     }
-    function paintBar(values) {
-      const box = $(".mk-bars");
+    function paintPreview(values) {
+      const card = $(".mk-tint"), box = $(".mk-bars");
+      if (card) global.YqkAppearance.theme(card, values);
       if (!box) return;
       global.YqkSeekbar.paint(box, values);
       box.querySelector("small").textContent = "粗条是主进度，细条是房间里的个人进度。平时收细，靠近时展开。" +
@@ -375,7 +384,7 @@
           `<select class="mk-release" aria-label="查看版本">${versionList}</select>` : `<span>v${obj.version}</span>`}
           <small>${label}</small></div>
         <p class="mk-changes">${esc(obj.changes)}</p>
-        ${barSlot(obj.kind)}
+        ${previewSlot(obj.kind)}
         ${!current ? compare(configLabel, compareSettings ? d.installed_settings : null, d.settings) : ""}
         ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
         ${d.active_other && !d.enabled ? `<p class="mk-warning">启用后会停用「${esc(d.active_other)}」</p>` : ""}
@@ -391,7 +400,7 @@
       </div>`;
       draft = $(".mk-values") ? { ...d.settings } : null;
       dirty = stale = false;
-      paintBar(d.settings);
+      paintPreview(d.settings);
       renderClock(d.clock, true);
     }
     async function show(id, version, keepPosition = false, raw = null) {
@@ -588,7 +597,7 @@
             el.nextElementSibling.value = val + fields[el.name][4];
             el.setAttribute("aria-valuetext", el.nextElementSibling.value);
           }
-          paintBar(draft);
+          paintPreview(draft);
           editState();
           return;
         case "save":
@@ -681,7 +690,7 @@
         draft[el.name] = Number(el.value) / scale(el.name);
         el.nextElementSibling.value = el.value + fields[el.name][4];
         el.setAttribute("aria-valuetext", el.nextElementSibling.value);
-        paintBar(draft);
+        paintPreview(draft);
         editState();
       } else if (el.type === "checkbox" && el.closest(".mk-grants")) {
         editState();

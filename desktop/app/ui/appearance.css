@@ -1,0 +1,36 @@
+/* 主题配色。只换色相和浓淡，明度写死，浅色和深色各一套。
+ * 预览卡片 .mk-tint 用同一组规则，所以派生颜色都要在这里重写一遍。
+ */
+:is(:root[data-theme], .mk-tint).yqk-tinted {
+  --tint-chroma: calc(0.02 + 0.13 * var(--tint-vivid));
+  --tint-paper: oklch(0.95 0.035 var(--tint-base));
+  --yqk-accent: oklch(0.52 var(--tint-chroma) var(--tint-hue));
+  --yqk-accent-hover: oklch(0.46 var(--tint-chroma) var(--tint-hue));
+  --yqk-accent-ink: #fffdfa;
+  --yqk-accent-soft: color-mix(in srgb, var(--yqk-accent) 13%, transparent);
+  --yqk-accent-border: color-mix(in srgb, var(--yqk-accent) 30%, transparent);
+  /* “自己看”始终与强调色隔开半个色环，换成蓝色主题也分得清。 */
+  --yqk-private: oklch(0.51 0.14 calc(var(--tint-hue) + 180));
+  --yqk-private-soft: color-mix(in srgb, var(--yqk-private) 11%, transparent);
+  --yqk-private-border: color-mix(in srgb, var(--yqk-private) 28%, transparent);
+  --yqk-bg: color-mix(in oklab, var(--tint-paper) var(--tint-wash), #f6f5f0);
+  --yqk-surface-bar: var(--yqk-bg);
+  --yqk-surface-side: color-mix(in oklab, var(--yqk-bg) 97%, #1c1e22);
+  --yqk-surface-card: color-mix(in oklab, var(--yqk-bg) 96%, #1c1e22);
+  --yqk-surface-card-hover: color-mix(in oklab, var(--yqk-bg) 92%, #1c1e22);
+}
+:root.yqk-tinted:is([data-theme="dark"], [data-theme="auto"].yqk-dim),
+:root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) .mk-tint.yqk-tinted {
+  --tint-paper: oklch(0.225 0.035 var(--tint-base));
+  --yqk-accent: oklch(0.76 calc(var(--tint-chroma) * 0.85) var(--tint-hue));
+  --yqk-accent-hover: oklch(0.82 calc(var(--tint-chroma) * 0.8) var(--tint-hue));
+  --yqk-accent-ink: oklch(0.2 0.03 var(--tint-hue));
+  --yqk-private: oklch(0.77 0.11 calc(var(--tint-hue) + 180));
+  --yqk-bg: color-mix(in oklab, var(--tint-paper) var(--tint-wash), #17191d);
+  --yqk-surface-side: color-mix(in oklab, var(--yqk-bg) 97%, white);
+  --yqk-surface-card: color-mix(in oklab, var(--yqk-bg) 94%, white);
+  --yqk-surface-card-hover: color-mix(in oklab, var(--yqk-bg) 90%, white);
+  --yqk-surface-pill-active: color-mix(in oklab, var(--yqk-bg) 88%, white);
+}
+/* 锁按钮叠在画面上，底色固定，只让亮起的颜色跟着变。 */
+.yqk-tinted .yqk-edge-lock[aria-pressed=true] { color: oklch(0.82 calc(var(--tint-chroma) * 0.8) var(--tint-hue)); }
