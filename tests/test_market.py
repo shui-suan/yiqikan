@@ -17,12 +17,12 @@ from yqk.market import schema as s
 from yqk.market.catalog import INDEX_URL, download
 from yqk.market.runtime import Runtime, WatchClock
 from yqk.market.service import Market
-from yqk.market.state import active
+from yqk.market.state import LATEST_FORMAT, active
 from yqk.plugin import PluginContext
 
 REST = "yiqikan.break"
 STYLE = "yiqikan.danmaku"
-INDEX = (ROOT / "market/index.json").read_bytes()
+INDEX = (ROOT / "market/index.v2.json").read_bytes()
 CATALOG = s.parse_index(INDEX)
 
 
@@ -264,7 +264,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.cmd("list", query=" 一起看 计时 ")["items"][0]["id"], REST)
         self.assertEqual(self.cmd("list", query="一起看  舒适", category="break")["total"], 0)
         self.assertEqual(self.cmd("list", query="计划 未命中")["total"], 0)
-        self.assertEqual(self.cmd("list", query="　 ")["total"], 3)
+        self.assertEqual(self.cmd("list", query="　 ")["total"], len(CATALOG) + 1)
         with self.assertRaises(BridgeError):
             self.cmd("list", query="a" * 129)
 
@@ -320,7 +320,7 @@ class StoreTests(unittest.TestCase):
     def test_future_schema_is_read_only_even_after_confirmed_repair(self):
         self.install()
         path = self.market.local.path
-        future = as_file(dict(schema=2, installed={}, unknown="leave intact")).encode()
+        future = as_file(dict(schema=LATEST_FORMAT + 1, installed={}, unknown="leave intact")).encode()
         path.write_bytes(future)
         page = self.cmd("list")
         self.assertTrue(page["damaged"])
@@ -383,7 +383,7 @@ class StoreTests(unittest.TestCase):
         good = s.build_index([custom()])
         with patch("yqk.market.catalog.download", return_value=good):
             self.cmd("refresh")
-        self.assertEqual(self.cmd("list")["total"], 3)
+        self.assertEqual(self.cmd("list")["total"], len(CATALOG) + 1)
         for raw in (b"broken", s.build_index([custom(name="mutated")])):
             with patch("yqk.market.catalog.download", return_value=raw), self.assertRaises(BridgeError):
                 self.cmd("refresh")
@@ -432,7 +432,7 @@ class StoreTests(unittest.TestCase):
         cache.write_bytes(other.replace("乙乙".encode(), "丙丙".encode()))
         os.utime(cache, ns=(stamp, stamp))
         broken = self.cmd("list")
-        self.assertEqual(broken["total"], 2)
+        self.assertEqual(broken["total"], len(CATALOG))
         self.assertTrue(broken["warnings"])
         cache.unlink()
         self.assertFalse(self.cmd("list")["warnings"])
@@ -452,11 +452,11 @@ class StoreTests(unittest.TestCase):
         self.market.catalog.cache.parent.mkdir()
         self.market.catalog.cache.write_bytes(s.build_index(big))
         seen = set()
-        for offset in range(0, 92, 12):
+        for offset in range(0, len(big) + len(CATALOG), 12):
             result = self.cmd("list", offset=offset)
             self.assertLess(len(frame(result)), MAX_LINE - 500)
             seen.update(obj["id"] for obj in result["items"])
-        self.assertEqual(len(seen), 92)
+        self.assertEqual(len(seen), len(big) + len(CATALOG))
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
@@ -564,7 +564,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(BridgeError):
                         runtime.request("refresh", {})
                     result = await asyncio.wait_for(runtime.request("list", {}), 1)
-                    self.assertEqual(result["total"], 2)
+                    self.assertEqual(result["total"], len(CATALOG))
                     self.assertFalse(refresh.done())
                     event = bridge.emit_entry.call_args[0][1]
                     self.assertEqual(event["data"]["reason"], "state")
@@ -577,7 +577,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
                 error = await runtime.request("list", {})
                 self.assertEqual(error.code, "UNAVAILABLE")
                 self.assertNotIn("private", error.message)
-            self.assertEqual((await runtime.request("list", {}))["total"], 2)
+            self.assertEqual((await runtime.request("list", {}))["total"], len(CATALOG))
 
 
 if __name__ == "__main__":

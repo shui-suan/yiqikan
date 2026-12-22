@@ -22,7 +22,7 @@
 }
 ```
 
-也可复制 [break.yqk.json](../market/templates/break.yqk.json) 或 [danmaku.yqk.json](../market/templates/danmaku.yqk.json)。作者只定义元数据、类型和数字参数。当前宿主仅提供两种行为，不支持 JavaScript、Python、Lua、表达式、外部资源、命令、回调或自定义 HTML。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
+也可复制[休息提醒](../market/templates/break.yqk.json)、[弹幕预设](../market/templates/danmaku.yqk.json)、[进度条外观](../market/templates/seekbar.yqk.json)或[主题配色](../market/templates/theme.yqk.json)模板。作者只定义元数据、类型和数字参数。宿主不接受 JavaScript、Python、Lua、表达式、外部资源、命令、回调、自定义 HTML 或 CSS。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
 
 ### 字段
 
@@ -40,6 +40,34 @@
 | --- | --- | --- |
 | `break` | `playback.clock` 和 `ui.notice` | `minutes` 为 1–180 的整数 |
 | `danmaku` | `danmaku.style` | `size` 为 20–80 的整数，`duration` 为 4–20 秒，`area` 和 `opacity` 均为 0.1–1 的比例 |
+| `seekbar` | `ui.seekbar` | 仅调整本机进度条外观，必须同时提供「进度条外观」中的六个有限数字 |
+| `theme` | `ui.theme` | 仅调整本机界面配色，必须同时提供「主题配色」中的四个有限数字 |
+
+### 进度条外观
+
+| 字段 | 范围 | 用途 |
+| --- | --- | --- |
+| `hue` | 0–360 度 | 主进度条色相 |
+| `mine` | 0–360 度 | 个人回看进度条色相 |
+| `tint` | 0–1 | 0 跟随主题，1 使用插件色相，中间值混合两者 |
+| `height` | 4–10 像素 | 鼠标靠近或拖动时的展开高度 |
+| `slant` | 0–45 度 | 两端斜切角度 |
+| `trail` | 0–1.5 秒 | 跳转残影时长，0 关闭残影 |
+
+例如[猎人血条](../market/packages/yiqikan.hunter/1.0.0.yqk.json)采用绿金双色，[斜切进度条](../market/packages/yiqikan.slant/1.0.0.yqk.json)跟随主题。播放器绘制图形，插件无法读取时间、跳转或改变房间控权。撤权、停用或卸载后恢复默认。系统启用减少动态效果时跳过残影动画。
+
+### 主题配色
+
+| 字段 | 范围 | 用途 |
+| --- | --- | --- |
+| `hue` | 0–360 度 | 主色的色相，用于按钮、选中状态等 |
+| `vivid` | 0–1 | 主色的鲜艳程度，0 最淡 |
+| `base` | 0–360 度 | 界面底色的色相 |
+| `wash` | 0–1 | 底色浓度，0 保留默认底色 |
+
+四项都可填 0，不能省略。界面以百分比显示的数值在清单中用比例表示。例如将 `defaults` 设为 `{"hue": 240, "vivid": 0.8, "base": 0, "wash": 0}`，即可改变主色并保留默认底色。播放器根据当前深浅模式计算明度。主题和进度条各自授权，可同时生效，即使两者都有 `hue` 也要分别保存。
+
+### 通用限制
 
 单包最大 8192 字节。只接受 UTF-8 JSON。重复字段、非有限浮点、超过 12 层嵌套、错误类型或未声明的字段均被拒绝。模板数据不包含 HTML 或 URL 入口，所有显示文字都按文本转义。包中的 `author` 是作者自述。哈希用于一致性检查，不能证明发布者身份。
 
@@ -49,16 +77,20 @@
 
 ```powershell
 python -B tools/build_market.py --validate market/templates/danmaku.yqk.json
+python -B tools/build_market.py --validate market/templates/seekbar.yqk.json
+python -B tools/build_market.py --validate market/templates/theme.yqk.json
 python -B tools/build_market.py --validate market/templates/break.yqk.json
 ```
 
 ### 从模板创建可安装的插件
 
-以下命令在独立目录中创建两个可直接导入的插件。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
+以下命令在独立目录中创建四个可直接导入的插件。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
 
 ```powershell
 python -B tools/build_market.py --root my-market --new break --id studio.hourly --name "整点休息" --author "Studio"
 python -B tools/build_market.py --root my-market --new danmaku --id studio.upper --name "顶部弹幕" --author "Studio"
+python -B tools/build_market.py --root my-market --new seekbar --id studio.mint --name "薄荷进度条" --author "Studio"
+python -B tools/build_market.py --root my-market --new theme --id studio.ocean --name "海蓝主题" --author "Studio"
 python -B tools/build_market.py --root my-market
 python -B tools/build_market.py --root my-market --check
 ```
@@ -72,7 +104,9 @@ python -B tools/build_market.py --root my-market --check
 1. 准备目录 `market/packages/<id>/<version>.yqk.json`，目录名和文件名要与清单相符。保留老版本便于检查改动，禁止原地改写已经发布的版本。不要在包目录放脚本、链接文件或说明文档。
 2. 运行下面的生成和测试命令。另建独立仓库时，可给生成命令加 `--root 路径`，其下也要有 `packages/`。只对受审源树运行工具。
 3. 审核生成差异，包括作者归属、所有版本、权限与更新说明。审核后才可按仓库权限流程发布。生成工具只在本机写入文件，不调用 Git，也不会上传。
-4. 桌面端固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.json`。只有含该文件的提交已由维护者发布到该仓库的 main，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
+4. 新客户端手动刷新时固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v2.json`。由维护者把该文件发布到仓库 main 后，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
+
+完整目录 `index.v2.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。进度条和主题只进入完整目录。若仓库中有休息提醒或弹幕预设，生成器会把这两类另存为兼容目录 `index.json`。请勿手工把新类型加入兼容目录，v0.8.0 遇到未知类型会拒绝整份索引。新版客户端读取时先核对元数据、摘要和标识冲突，再跳过不认识的类型。构建工具、离线导入和安装仍严格拒绝不支持的类型。
 
 ```powershell
 python -B tools/build_market.py
@@ -84,18 +118,29 @@ python -B tools/build_market.py --check
 ```powershell
 python -B tests/test_market_tools.py
 python -B tests/test_market.py
+python -B tests/test_market_seekbar.py
 python -B tests/test_danmaku.py
 $env:YQK_WATCH_TEST = "1"
 python -B acceptance/test_player.py
 ```
 
-构建桌面包会先执行 `--check`，再将索引复制到 `yqk/market/index.json`。索引内联清单而不分发可执行文件，最多 256 个版本和 512 KiB。按插件 ID 和数字版本升序排列。每项为 `{"manifest": {...}, "sha256": "..."}`，摘要针对 Python 中 `json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")`。请用生成器消除不同语言数值格式差异。
+构建桌面包会先执行 `--check`，再将完整索引复制到 `yqk/market/index.v2.json`。索引内联清单而不分发可执行文件，最多 256 个版本和 512 KiB。按插件 ID 和数字版本升序排列。每项为 `{"manifest": {...}, "sha256": "..."}`，摘要针对 Python 中 `json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")`。请用生成器消除不同语言数值格式差异。
 
 客户端仅在手动刷新时读取 GitHub 原始索引。缺版本、修改已发布内容、校验不通过、超时或下载截断都会保留上次有效的缓存。随包索引可领先于线上版本。已安装包的完整清单另存于本机，删除缓存或离线不影响已装插件。离线重导入也会比对当前和留存的上一版。同一标识的相同版本必须通过清单摘要比对，修改包内容请递增版本号。
 
 ## 运行时和权限
 
-运行期间如果系统占用权限存档，客户端会暂停这两类插件并在约三秒后重试。遇到新版存档会保留原文件并提示升级播放器。这两种情况都不提供修复按钮。只有确认是数据损坏时，才可选择「备份并修复」。备份与存档同目录，文件名为 `installed.<随机串>.bak`。单条记录损坏不会停掉其余可验证的插件。
+运行期间如果系统占用权限存档，客户端会暂停市场插件并在约三秒后重试。遇到新版存档会保留原文件并提示升级播放器。这两种情况都不提供修复按钮。只有确认是数据损坏时，才可选择「备份并修复」。备份与存档同目录，文件名为 `installed.<随机串>.bak`。单条记录损坏不会停掉其余可验证的插件。
+
+本机 `market/installed.json` 的格式由已安装的插件决定，与插件 API 和索引格式相互独立。停用不会改变存档格式，卸载后会按剩余插件自动降级。
+
+| 已安装的类型 | 存档格式 |
+| --- | --- |
+| 无插件，或只有休息提醒、弹幕预设 | 1 |
+| 装有进度条，未装主题 | 2 |
+| 装有主题，含同时装有进度条的情况 | 3 |
+
+格式 3 可防止只支持进度条的内部版把主题误判为损坏记录。旧客户端遇到超出自身支持范围的格式会保留原件并暂停市场插件。退回该内部版前，请先在新版卸载所有主题。退回 v0.8.0 还需卸载全部进度条插件，或使用升级前的独立备份。
 
 - 本机桥的 `market.*` 操作只接受桌面入口。UI 不把导入文件的磁盘路径发给桥，只传校验过大小的文本。摘要和版本从详情页核对后再次在安装端检查。离线安装不会自动刷新 GitHub。
 - 只有受信任的宿主处理器能接触播放器。运行时只投影已校验的类型和参数。休息提醒由已有的一秒心跳驱动，按单调时钟采样。跳转、持续卡顿和长时间休眠不会被当作观看。提醒不会驱动播放控制或发送房间消息。
@@ -106,11 +151,19 @@ python -B acceptance/test_player.py
 
 ## 桥请求
 
-`revision` 由读取结果返回。界面写操作应携带该值，发生 `STALE` 时先重新读取，禁止自动重放。全部操作在本机完成。事件 `plugin.event` 的 `plugin_id` 为 `market`，`name` 为 `changed`，`data` 只含修订号。
+`revision` 由读取结果返回。界面写操作应携带该值，发生 `STALE` 时先重新读取，禁止自动重放。
+
+`hello.snapshot.appearance` 和 `state.snapshot.appearance` 都包含 `seekbar` 和 `theme`。任一外观变化时，订阅 `plugins` 的本机窗口收到 `appearance.updated`，载荷同样包含两项的完整状态。未启用的项为 `null`。例如只停用进度条时，仍要带上当前主题的四个数字。
+
+```json
+{"seekbar": null, "theme": {"hue": 240, "vivid": 0.8, "base": 0, "wash": 0}}
+```
+
+两项都停用时返回 `{"seekbar": null, "theme": null}`。详情页预览可使用 `market.detail.settings`，无需写盘或广播事件。
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `query`、`category`、`filter`、`offset`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。各词须在标识、作者、名称、简介中找到。分类为 all、break 或 danmaku，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.list` | 可选 `query`、`category`、`filter`、`offset`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。各词须在标识、作者、名称、简介中找到。分类为 all、break、danmaku、seekbar 或 theme，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
 | `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
 | `market.inspect` | `package` 为离线 JSON 文本，返回预览，未确认不会安装。 |
 | `market.install` | `id`、`version`、`sha256`、`grants`，离线时另附 `package`。明确同意全部所需权限后生效。 |
@@ -132,4 +185,5 @@ python -B acceptance/test_player.py
 准备带双窗的便携包并将 `YQK_RELEASES` 指向 ZIP 所在目录，再运行 `python -B acceptance/test_desktop_market.py`。该脚本解压到临时目录，走真实 WebView2、桥、存档和 mpv。可设置 `YQK_SHOTS` 为已有目录保存验证截图。测试不会使用个人数据或操作桌面鼠标。
 
 - `python -B acceptance/test_desktop_market_ux.py` 检查 360×360 面板、键盘操作和慢响应。只在测试页延迟刷新和详情响应，本地安装与跨窗撤权走真实接口。
+- `python -B acceptance/test_desktop_seekbar.py` 在双窗口播放测试片时，经本机桥安装、切换和卸载主题及进度条，检查两类外观独立生效、快照、事件、实际样式、画面高度和播放连续性。
 - `python -B acceptance/test_desktop_catalog.py` 在临时解压副本中把索引端点和信任证书指向本机 HTTPS 测试站。需要 OpenSSL，可使用 Git for Windows 随附的版本。它验证传输期间仍能播放、安装和编辑，随后检验新包、更新、回退及 503 后缓存。不会修改系统证书或软件压缩包。

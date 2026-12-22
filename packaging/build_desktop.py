@@ -23,7 +23,8 @@ APP = "Yiqikan-Win64-UI-" + VERSION
 SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/market.js", "ui/market.css", "ui/library.js", "ui/library.css",
-         "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/controls.js", "ui/controls.css", "ui/ui.js")
+         "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/motion.js", "ui/controls.js", "ui/controls.css",
+         "ui/appearance.js", "ui/appearance.css", "ui/seekbar.js", "ui/seekbar.css", "ui/ui.js")
 NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",
            "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
 
@@ -157,7 +158,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
             raise ValueError(f"无效源码路径 {name}")
         copy(scripts / rel, dest / rel)
     subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
-    copy(ROOT / "market/index.json", dest / "yqk/market/index.json")
+    copy(ROOT / "market/index.v2.json", dest / "yqk/market/index.v2.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
          "if IS_WINDOWS then return { utils.join_path(mp.get_script_directory(), '../../../python/pythonw.exe') } end")
     edit(dest / "yiqikan_companion.py", "    cfg = Config.load(args.conf)",
@@ -176,7 +177,8 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "    importlib.import_module(mod.name)\n"
                     "from yqk.market import catalog, schema\n"
                     "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
-                    "for pid in ('yiqikan.break', 'yiqikan.danmaku'):\n"
+                    "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
+                    "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)

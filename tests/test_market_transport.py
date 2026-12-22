@@ -24,12 +24,12 @@ from yqk.market.service import Market
 from yqk.market.state import active
 
 REST = "yiqikan.break"
-SOURCE = schema.parse_index((ROOT / "market/index.json").read_bytes())[REST]
+SOURCE = schema.parse_index((ROOT / "market/index.v2.json").read_bytes())[REST]
 FIRST = SOURCE["1.0.0"]
 SECOND = SOURCE["1.1.0"]
 V1 = schema.build_index([FIRST])
 BOTH = schema.build_index([FIRST, SECOND])
-ENDPOINT = "/shui-suan/yiqikan/main/market/index.json"
+ENDPOINT = "/shui-suan/yiqikan/main/market/index.v2.json"
 
 
 class Feed(BaseHTTPRequestHandler):

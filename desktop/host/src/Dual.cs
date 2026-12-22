@@ -149,7 +149,7 @@ namespace Yiqikan
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(70, 135, 255);
+            BackColor = Color.FromArgb(217, 107, 56);
             Opacity = 0.35;
             TopMost = true;
         }

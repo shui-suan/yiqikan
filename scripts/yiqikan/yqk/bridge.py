@@ -24,7 +24,7 @@ from . import plugin as plugins_
 from . import queue_store
 from . import comments
 from . import subtitles
-from .common import (APP_VERSION, BridgeError, as_pos, fmt_time, item_label, now,
+from .common import (APP_VERSION, BridgeError, as_number, as_pos, fmt_time, item_label, now,
                      room_title, web_label, without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
@@ -78,6 +78,25 @@ def parse_time(text, current):
     return secs
 
 
+def _buffer_end(state, pos, duration):
+    """mpv lists seekable ranges in arbitrary order. Never paint across a gap."""
+    ranges = state.get("seekable-ranges") if isinstance(state, dict) else None
+    if not isinstance(ranges, list) or len(ranges) > 256:
+        return None
+    spans = []
+    for row in ranges:
+        if isinstance(row, dict):
+            start, end = as_number(row.get("start")), as_pos(row.get("end"))
+            if start is not None and end is not None and start < end:
+                spans.append((start, end))
+    until = pos
+    for start, end in sorted(spans):
+        if start > until:
+            break
+        until = max(until, end)
+    return min(until, duration) if until > pos else None
+
+
 class Bridge:
     def __init__(self, ipc_path, cfg, lua_name="yiqikan", script_dir=None, data_dir=None, control=False):
         self.cfg = cfg
@@ -93,6 +112,8 @@ class Bridge:
         self.queue = None
         self.m = {k: None for k in OBSERVED}
         self.pos = None
+        self._buffer_probe = self._buffered_until = None
+        self._buffer_seeking = False
         self.frame_ready = False        # the first picture of this file is on screen (playback-restart)
         self.loading = None             # an open that mpv has not confirmed yet
         self.entry = None               # mpv's number for the file it is opening / playing
@@ -155,6 +176,7 @@ class Bridge:
         self._history(end=True)
         ticker.cancel()
         consumer.cancel()
+        self._clear_buffer()
         if self.control:
             await self.control.stop()
         for pid in reversed(list(self.plugins)):
@@ -464,6 +486,8 @@ class Bridge:
             prop, value = e.get("name"), e.get("data")
             old = self.m.get(prop)
             self.m[prop] = value
+            if prop in ("path", "vid", "duration", "eof-reached") and old != value:
+                self._clear_buffer()
             if prop in ("path", "media-title"):
                 await self._check_title()
                 if prop == "media-title" and self._share_source and not self.loading:
@@ -508,6 +532,8 @@ class Bridge:
             self._needs_title = False
             self.m["media-title"] = None
             self.pos = None
+            self._clear_buffer()
+            self._buffer_seeking = False
             self._quality.reset()
             self._comment_feed = None
             self.entry = e.get("playlist_entry_id")
@@ -515,7 +541,14 @@ class Bridge:
             self._played_id = None
             self._played_retry = None
             self._push_playback()
+        elif name == "seek":
+            self._buffer_seeking = True
+            had_buffer = self._buffered_until is not None
+            self._clear_buffer()
+            if had_buffer:
+                self._push_playback()
         elif name == "playback-restart":
+            self._buffer_seeking = False
             self.frame_ready = True        # also after seeks; the page only waits after start-file
         elif name == "file-loaded":
             if not await self._on_file_loaded():
@@ -684,6 +717,8 @@ class Bridge:
 
     async def _on_end_file(self, e):
         if e.get("playlist_entry_id", self.entry) == self.entry:
+            self._clear_buffer()
+            self._buffer_seeking = True
             self._share_source = None
             self._quality.reset()
             self._comment_feed = None
@@ -779,6 +814,7 @@ class Bridge:
         self.item_id = self.entry = self.pos = None
         self._played_id = self._played_retry = self._share_source = self._comment_feed = None
         self._needs_title = self.frame_ready = False
+        self._clear_buffer()
         self._quality.reset()
         self._overlays.clear()
         self._danmaku_visible = None
@@ -796,6 +832,46 @@ class Bridge:
         if self.end_pref == "next" and not self._short_open:
             await self._step(+1, auto=True)
 
+    def _clear_buffer(self):
+        self._buffered_until = None
+        if self._buffer_probe is not None:
+            self._buffer_probe.cancel()
+            self._buffer_probe = None
+
+    def _playback_tick(self):
+        # Query once for both local views. Never observe cache state: mpv can
+        # publish it many times per second, including every old seek range.
+        pos, duration = as_pos(self.pos), as_pos(self.m.get("duration"))
+        if (not self.control or not self.control.listening("playback")
+                or not self.frame_ready or self.loading is not None or self._buffer_seeking
+                or self._quality.active is not None or self.m.get("eof-reached")
+                or pos is None or not duration or pos >= duration):
+            self._clear_buffer()
+            self._push_playback()
+            return
+        if self._buffer_probe is None:
+            self._buffer_probe = asyncio.ensure_future(self._read_buffer(pos, duration))
+
+    async def _read_buffer(self, pos, duration):
+        # Stay off the playback/room queue. Re-enter it with a scalar only.
+        try:
+            state = await asyncio.wait_for(self.mpv.get("demuxer-cache-state"), .08)
+            end = _buffer_end(state, pos, duration)
+        except (MpvError, OSError, asyncio.TimeoutError):
+            end = None
+        except Exception as exc:
+            # An optional measurement must never suppress playback updates.
+            log.debug("cache sample unavailable: %s", type(exc).__name__)
+            end = None
+        self.post(self._publish_buffer, asyncio.current_task(), end)
+
+    async def _publish_buffer(self, probe, end):
+        if probe is not self._buffer_probe:
+            return  # a queued result from before a seek, track or file change
+        self._buffer_probe = None
+        self._buffered_until = end if self._quality.active is None else None
+        self._push_playback()
+
     async def _on_tick(self):
         if self.loading is not None and now() > self.loading["deadline"]:
             try:
@@ -807,7 +883,7 @@ class Bridge:
             self._queue_changed()                    # another process changed the list
         if self.m.get("path"):
             self.pos = await self.mpv.get("time-pos")
-            self._push_playback()
+            self._playback_tick()
             if not self.m.get("pause") or self.history.retry_due():
                 self._history()
             if self._played_retry and now() >= self._played_retry:
@@ -815,6 +891,7 @@ class Bridge:
                 self._mark_personal_played()
         else:
             self.pos = None
+            self._clear_buffer()
         await self._quality.tick()
         if not self._poll_market() and self.market:
             self.market.tick()
@@ -963,6 +1040,7 @@ class Bridge:
         previous = self.loading or {}
         replaced = (*previous.get("replaced", ()), previous.get("entry"), self.entry)[-16:]
         self.cancel_open("换成了别的视频")
+        self._clear_buffer()
         self._quality.reset()
         target = target_of(item)
         start = item.get("start_pos") or 0.0
@@ -1058,6 +1136,7 @@ class Bridge:
         def num(v):
             return round(v, 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         path = self.m.get("path")
+        buffered = bool(path) and self.frame_ready and self.loading is None and self._quality.active is None
         title = self.m.get("media-title")
         src = self._comment_source()
         if not path:
@@ -1071,6 +1150,7 @@ class Bridge:
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "comments": {"platform": src[0], "entry": self.entry} if src else None,
                 "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,
+                "buffered_until": num(self._buffered_until) if buffered else None,
                 "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
                 "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
                 "vid": num(self.m.get("vid")), "sub_visible": self.m.get(self.overlay_visibility()) is not False,
@@ -1087,6 +1167,7 @@ class Bridge:
         return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                 "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
                 "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states(),
+                "appearance": self.market.appearance() if self.market else {"seekbar": None, "theme": None},
                 "history": self.history.page()}
 
     def _history(self, force=False, ended=False, end=False):

@@ -7,11 +7,11 @@
 - `scripts/yiqikan/` 存放插件入口、`yiqikan_secure_server.py` 和 `yqk/`。若后端在其他位置，用 `--scripts` 指到含 `main.lua` 的目录。
 - `desktop/app/` 存放正式页面。`desktop/host/` 需要 `build.py` 和 `src/`，不需要预编译目录或已安装的播放器。
 - `packaging/` 存放本目录全部文件。运行时源码清单见 [backend-files.txt](backend-files.txt)。若新增脚本，需要同步更新清单。
-- 仓库根目录存在 `LICENSE` 时会自动随包附带。当前桌面和服务端共用 `VERSION`。构建时会检查说明的版本、服务端文件名、正式页面的脚本和样式清单，并用随包解释器核对两个内置示例都有兼容版本。
+- 仓库根目录存在 `LICENSE` 时会自动随包附带。当前桌面和服务端共用 `VERSION`。构建时会检查说明的版本、服务端文件名、正式页面的脚本和样式清单，并用随包解释器核对八款示例都有兼容版本。
 
 ## 单独构建插件开发包
 
-在仓库根目录运行 `python -B packaging/build_market_kit.py --out dist`。只需 Python 3.10 及以上版本。产物为 `Yiqikan-Plugin-Kit-API1.zip` 和校验文件。解压后参阅 `docs/MARKET.md` 与 `market/README.md`。构建时在临时目录单独验证两种模板生成、单包检查、重建和历史对照，测试文件不会装入开发包。
+在仓库根目录运行 `python -B packaging/build_market_kit.py --out dist`。只需 Python 3.10 及以上版本。产物为 `Yiqikan-Plugin-Kit-API1.zip` 和校验文件。解压后参阅 `docs/MARKET.md` 与 `market/README.md`。构建时在临时目录单独验证三种模板生成、单包检查、重建和历史对照，测试文件不会装入开发包。
 
 ## 只构建房间服务端
 
@@ -73,4 +73,4 @@ python -B packaging/build_market_kit.py --out dist/public
 2. 分别解压两份全新桌面包，跑通「打开测试片 → 建房 → 加入 → 分享 → 暂停和跳转 → 退房」。
 3. 在接收端测试一条可信的公开直链，先拒绝再回房授权。确认来源提示、重试及片单隔离。
 4. 独立服务端在单独的空目录中测试。首次运行生成的密钥不得随包上传。
-5. 复核[市场索引](../docs/MARKET.md)及历史版本。源码进入 `main` 后，将 GitHub 上的 `market/index.json` 与随包索引逐字节比对，再用干净的客户端手动刷新、安装和回退。若 GitHub 尚无新索引，客户端仍可使用随包目录。
+5. 复核[市场索引](../docs/MARKET.md)及历史版本。源码进入 `main` 后，将 GitHub 上的 `market/index.v2.json` 与随包索引逐字节比对，再用干净的客户端手动刷新、安装和回退。同时确认 `market/index.json` 仍可被 v0.8.0 读取。若 GitHub 尚无新索引，客户端仍可使用随包目录。

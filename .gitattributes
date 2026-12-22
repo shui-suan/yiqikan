@@ -4,4 +4,5 @@
 *.png binary
 *.mkv binary
 market/index.json text eol=lf
+market/index.v2.json text eol=lf
 *.yqk.json text eol=lf

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "example.theme",
+  "version": "1.0.0",
+  "name": "海盐",
+  "author": "Example",
+  "description": "蓝绿色的按钮与轻微染色的背景。切换深浅模式时保留配色。",
+  "changes": "初始版本。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 205,
+    "vivid": 0.65,
+    "base": 190,
+    "wash": 0.3
+  }
+}

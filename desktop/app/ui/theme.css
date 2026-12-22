@@ -60,6 +60,7 @@
   --yqk-private-border: rgba(43, 116, 199, 0.25);
 
   --yqk-rail-bg: rgba(28, 30, 34, 0.15);
+  --yqk-buffer-bg: rgba(28, 30, 34, 0.32);
   --yqk-scroll-thumb: rgba(28, 30, 34, 0.16);
   --yqk-scroll-thumb-hover: rgba(28, 30, 34, 0.28);
 
@@ -105,8 +106,12 @@
   /* ---------- 9. 阴影与缓动 ---------- */
   --yqk-shadow-soft: 0 8px 24px rgba(20, 22, 27, 0.08);
   --yqk-shadow-pop: 0 14px 36px rgba(20, 22, 27, 0.14);
-  --yqk-ease: 0.16s cubic-bezier(0.2, 0, 0, 1);
-  --yqk-ease-out: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  --yqk-curve: cubic-bezier(0.2, 0, 0, 1);
+  --yqk-curve-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 这两个自带时长，只能直接用在 transition。再写一个时长会变成延迟，
+     animation 和自定义时长请用上面的 --yqk-curve。 */
+  --yqk-ease: 0.16s var(--yqk-curve);
+  --yqk-ease-out: 0.22s var(--yqk-curve-out);
 }
 
 /* 雾灰轻暗主题（手动深色，或 auto 模式下进入放映大画面自动柔暗） */
@@ -158,6 +163,7 @@
   --yqk-private-border: rgba(124, 185, 248, 0.30);
 
   --yqk-rail-bg: rgba(255, 255, 255, 0.20);
+  --yqk-buffer-bg: rgba(255, 255, 255, 0.42);
   --yqk-scroll-thumb: rgba(255, 255, 255, 0.16);
   --yqk-scroll-thumb-hover: rgba(255, 255, 255, 0.30);
 

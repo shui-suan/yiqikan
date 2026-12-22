@@ -21,6 +21,8 @@
   border-radius: var(--yqk-radius-lg);
   box-shadow: var(--yqk-shadow-pop);
 }
+/* 宿主按这些方框挖洞，出现时只淡入，不移动。 */
+#yqk-tools, #yqk-meter, #yqk-boost, .yqk-edge-lock { animation: yqkFadeIn 0.13s var(--yqk-curve-out); }
 #yqk-tools {
   width: min(264px, calc(100vw - 16px));
   display: flex;
@@ -158,14 +160,9 @@
   display: flex;
   align-items: center;
   height: 11px;
-  animation: yqkFadeIn 0.14s var(--yqk-ease-out);
+  animation: yqkFadeIn 0.14s var(--yqk-curve-out);
 }
-.yqk-seek-public-row.readonly #yqk-seek-public::-webkit-slider-runnable-track {
-  background: linear-gradient(to right, var(--yqk-text-muted) var(--v, 0%), var(--yqk-rail-bg) var(--v, 0%));
-}
-.yqk-seek-public-row.readonly #yqk-seek-public::-webkit-slider-thumb {
-  background: var(--yqk-text-muted);
-}
+.yqk-seek-public-row.readonly #yqk-seek-public { --fill: var(--yqk-text-muted); }
 #yqk-seek-public {
   flex: 1;
   min-width: 0;
@@ -177,10 +174,7 @@
 #yqk-seek-public:disabled { opacity: 0.7; }
 .yqk-seek-wrap { position: relative; display: flex; align-items: center; height: 14px; }
 .yqk-seek-wrap .yqk-seek-track-box { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
-.yqk-deck.is-personal-scope #yqk-seek::-webkit-slider-runnable-track {
-  background: linear-gradient(to right, var(--yqk-private) var(--v, 0%), var(--yqk-rail-bg) var(--v, 0%));
-}
-.yqk-deck.is-personal-scope #yqk-seek::-webkit-slider-thumb { background: var(--yqk-private); }
+.yqk-deck.is-personal-scope #yqk-seek { --fill: var(--yqk-private); }
 .yqk-scope-pill {
   display: inline-flex;
   align-items: center;
@@ -193,6 +187,9 @@
   white-space: nowrap;
   flex: none;
 }
+.yqk-chase-gap, .yqk-chase-eta { white-space: pre; font-weight: 400; }
+@container (max-width: 645px) { .yqk-chase-eta { display: none; } }
+@container (max-width: 500px) { .yqk-chase-gap { display: none; } }
 .yqk-scope-pill.is-room { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
 .yqk-scope-pill.is-personal { background: var(--yqk-private-soft); color: var(--yqk-private); }
 .yqk-scope-pill.is-locked { background: var(--yqk-surface-pill); color: var(--yqk-text-secondary); }

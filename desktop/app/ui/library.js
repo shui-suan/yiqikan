@@ -2,6 +2,7 @@
 (function (global) {
   "use strict";
   const limit = 30;
+  const motion = global.YqkMotion || { enter() {}, swap(box, change) { change(); } };
   function mount(root, { client, icon, esc, play, remove, restore, trash, current }) {
     root.innerHTML = `<div class="lib-head">
       <div class="lib-tabs" role="group" aria-label="范围">
@@ -35,11 +36,13 @@
     const button = k => $('[data-lib="' + k + '"]');
     const value = k => $('select[name="' + k + '"]').value;
     let closed = false, editing = false, composing = false, seq = 0, timer;
-    let offset = 0, prev = [], rows = [], confirmId = null, revision = null;
+    let offset = 0, prev = [], rows = [], confirmId = null, revision = null, turn = 0;
 
     function header() {
-      button("queue").setAttribute("aria-pressed", String(!trash));
-      button("trash").setAttribute("aria-pressed", String(trash));
+      motion.swap($(".lib-tabs"), () => {
+        button("queue").setAttribute("aria-pressed", String(!trash));
+        button("trash").setAttribute("aria-pressed", String(trash));
+      });
       input.setAttribute("aria-label", trash ? "搜索我的回收站" : "搜索我的片单");
       $('select[name="sort"] option').textContent = trash ? "移出顺序" : "片单顺序";
       button("reset").hidden = !input.value && value("kind") === "all" &&
@@ -106,8 +109,12 @@
           button("next").disabled = !res.has_more;
           pages.querySelector("span").textContent = `${offset + 1}–${offset + rows.length} / ${res.total}`;
           const top = list.scrollTop;
-          render();
-          list.scrollTop = first ? 0 : top;
+          motion.swap(list, () => {
+            render();
+            list.scrollTop = first ? 0 : top;
+          }, !!turn);
+          if (turn) motion.enter(list, { x: turn });
+          turn = 0;
         } catch (err) {
           if (closed || token !== seq) return;
           rows = [];
@@ -135,6 +142,7 @@
       if (!target || target.disabled || editing || closed) return;
       const action = target.dataset.lib;
       if (action === "queue" || action === "trash") {
+        if (trash !== (action === "trash")) turn = trash ? -10 : 10;
         trash = action === "trash";
         refresh(true, 0);
         return;

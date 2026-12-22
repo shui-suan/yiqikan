@@ -104,11 +104,38 @@ def write_index(path, data):
         Path(tmp).unlink(missing_ok=True)
 
 
+def sync_indexes(root, data, catalog, check):
+    # v0.8.0 rejects the whole feed on an unknown kind, even with an API range.
+    legacy = [item for versions in catalog.values() for item in versions.values()
+              if item["kind"] in ("break", "danmaku")]
+    # A private store may have no legacy releases. v0.8.0 rejects empty feeds.
+    targets = (("index.json", schema.build_index(legacy) if legacy else None),
+               ("index.v2.json", data))
+    pending = []
+    for name, expected in targets:
+        path = root / name
+        try:
+            check_path(path)
+        except FileNotFoundError:
+            current = None
+        else:
+            current = schema.read_file(path, schema.MAX_INDEX).replace(b"\r\n", b"\n")
+        if current == expected:
+            continue
+        if expected is None:
+            raise ValueError("index.json exists but no legacy packages remain. Check published history.")
+        if check:
+            raise ValueError(f"{name} is missing or stale. Run tools/build_market.py")
+        pending.append((path, expected))
+    for path, expected in pending:
+        write_index(path, expected)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--root", type=Path, default=ROOT / "market", help="directory containing packages/")
     mode = cli.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="fail if index.json is not current")
+    mode.add_argument("--check", action="store_true", help="check the full and v0.8.0 catalogs")
     mode.add_argument("--validate", type=Path, help="validate a single package without modifying the index")
     mode.add_argument("--new", choices=sorted(schema.PERMISSIONS), help="create one package from a template")
     cli.add_argument("--id", help="author.plugin for --new")
@@ -132,16 +159,10 @@ def main():
                   "compatible" if schema.compatible(item) else "incompatible")
             return 0
         data = generate(args.root)
-        target = args.root / "index.json"
         catalog = schema.parse_index(data)
         if args.against:
             check_history(catalog, args.against)
-        if args.check:
-            check_path(target)
-            if schema.read_file(target, schema.MAX_INDEX).replace(b"\r\n", b"\n") != data:
-                raise ValueError("index.json is stale. Run tools/build_market.py")
-        else:
-            write_index(target, data)
+        sync_indexes(args.root, data, catalog, args.check)
         print("%d plugins, %d releases, %d bytes" %
               (len(catalog), sum(map(len, catalog.values())), len(data)))
         return 0

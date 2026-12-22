@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.sakura",
+  "version": "1.0.0",
+  "name": "樱粉",
+  "author": "一起看",
+  "description": "用樱花粉标出选中的按钮和标签，背景带一点暖色。",
+  "changes": "主色 0°，底色 10°，鲜艳程度 70%，底色浓度 50%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 0,
+    "vivid": 0.7,
+    "base": 10,
+    "wash": 0.5
+  }
+}

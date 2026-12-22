@@ -1,4 +1,5 @@
 // 独立预览的浏览器回归测试。不启动桌面宿主，不加载网络资源。
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const assert = require("node:assert/strict");
@@ -727,6 +728,10 @@ check("画面手势、方向键长按变速，长按时离开房间进度并标�
   assert.equal(await p.evaluate(() => localStorage.getItem("yqk-locked")), "0");
 });
 
+// 列表换位动画约 0.2 秒，量位置前先等它停下。
+const settled = p => p.waitForFunction(() => document.getAnimations().every(a =>
+  a.playState !== "running" || a.effect.getTiming().iterations === Infinity));
+
 function pushRoomState(p, data) {
   return p.evaluate(data => YqkPreview.mock.hostEvent("plugin.event",
     { plugin_id: "sync", name: "room.state", data }), data);
@@ -951,6 +956,7 @@ check("房间已播组上方的空区仍可拖入房间，混排条目原位松�
   });
   assert.deepEqual(target, {mode:"room",list:true,index:0});
   await pushRoomState(p, {current_id:null, playlist:items});
+  await settled(p);
   const moves = await p.evaluate(() => {
     const moves = [];
     const mock = YqkPreview.mock, request = mock.request.bind(mock);
@@ -1295,6 +1301,385 @@ check("评论重开合并请求、回复按原文显示、刷新失败保留、�
   assert.equal(await rows.locator("p").innerText(), "这部");
 });
 
+test("动画不把自带时长的变量再叠一个时长，浮在画面上的方框只淡入", () => {
+  const dir = path.resolve(__dirname, "../desktop/app/ui");
+  const css = fs.readdirSync(dir).filter(name => name.endsWith(".css"))
+    .map(name => fs.readFileSync(path.join(dir, name), "utf8")).join("\n");
+  // 写成 “0.16s var(--yqk-ease-out)” 时第二个时长是延迟，弹层会先闪一下再消失。
+  assert.deepEqual(css.match(/[\d.]+m?s\s+var\(--yqk-ease[^)]*\)/g), null);
+});
+
+check("提示和抽屉立即进场，画面上的提示不移动", async (p, act, choose) => {
+  const motionOf = sel => p.locator(sel).evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.animationName, css.animationDelay];
+  });
+  await choose("home-resume");
+  await act("cycle-theme");
+  await p.waitForSelector("#yqk-toast:visible");
+  assert.deepEqual(await motionOf("#yqk-toast"), ["yqkFadeIn", "0s"]);
+  await act("drawer-settings");
+  assert.deepEqual(await motionOf("#yqk-drawer"), ["yqkSlideDown", "0s"]);
+  assert.deepEqual(await motionOf("#yqk-toast"), ["yqkSlideDown", "0s"]);
+});
+
+check("移出条目时平滑收起，提交失败会放回原处，减少动态效果时直接提交", async (p, act, choose) => {
+  await choose("home-resume");
+  const rows = p.locator("#yqk-landing .yqk-row[data-drag-scope=personal]");
+  const count = await rows.count();
+  assert(count > 1);
+  const full = (await rows.first().boundingBox()).height;
+  await p.evaluate(() => {
+    const { mock } = YqkPreview, request = mock.request.bind(mock);
+    window.calls = 0;
+    mock.request = (name, args) => {
+      if (name !== "queue.remove") return request(name, args);
+      ++window.calls;
+      return window.reject ? Promise.reject(new Error("片单写入失败")) : request(name, args);
+    };
+    window.reject = true;
+  });
+  const frames = () => p.evaluate(() => new Promise(done => {
+    const row = document.querySelector("#yqk-landing .yqk-row[data-drag-scope=personal]"), heights = [];
+    row.querySelector("[data-act=rm-personal-item]").click();
+    const tick = () => {
+      if (window.calls || heights.length > 90) return done(heights);
+      heights.push(row.getBoundingClientRect().height);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  const heights = await frames();
+  assert(heights.some(h => h > 1 && h < full - 1), JSON.stringify(heights));
+  assert(heights.every((h, i) => !i || h <= heights[i - 1] + 0.5), JSON.stringify(heights));
+  await p.waitForFunction(() => !document.querySelector(".is-removing"));
+  assert.equal(await rows.count(), count);
+  assert.equal((await rows.first().boundingBox()).height, full);
+  assert.match(await p.innerText("#yqk-toast"), /片单写入失败/);
+
+  await p.evaluate(() => { window.reject = false; window.calls = 0; });
+  await frames();
+  await p.waitForFunction(n => document.querySelectorAll("#yqk-landing .yqk-row[data-drag-scope=personal]").length === n, count - 1);
+
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await p.evaluate(() => {
+    window.calls = 0;
+    document.querySelector("#yqk-landing [data-act=rm-personal-item]").click();
+    return window.calls;
+  }), 1);
+});
+
+check("片单重排从旧位置滑到新位置，结束后不留偏移，长列表和减少动态效果时直接换", async (p, act, choose) => {
+  await choose("home-resume");
+  const reorder = size => p.evaluate(size => {
+    const { mock, app } = YqkPreview, box = document.querySelector("#yqk-landing");
+    const base = app.getState().queue.items;
+    const items = size ? Array.from({ length: size }, (_, i) => ({ id: "long" + i, title: "长列表 " + i, kind: "file" }))
+      : base.slice().reverse();
+    if (size) mock.hostEvent("queue.updated", { items: items.slice().reverse(), total: size, rev: 900 });
+    box.getAnimations({ subtree: true }).forEach(a => a.cancel());
+    const first = () => box.querySelector(".yqk-row[data-drag-scope=personal]");
+    const top = first().getBoundingClientRect().top;
+    mock.hostEvent("queue.updated", { items, total: items.length, rev: 901 });
+    const moving = box.getAnimations({ subtree: true }).filter(a => a.effect.target.matches(".yqk-row") && !a.transitionProperty);
+    const start = first().getBoundingClientRect().top;
+    moving.forEach(a => a.finish());
+    return { moving: moving.length, top, start, end: first().getBoundingClientRect().top };
+  }, size);
+  const moved = await reorder();
+  assert(moved.moving >= 2 && moved.start > moved.top + 10, JSON.stringify(moved));
+  assert.equal(moved.end, moved.top);
+  assert.equal((await reorder(450)).moving, 0);
+  await choose("home-resume");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal((await reorder()).moving, 0);
+});
+
+check("视频所在的节点从不位移，切换标签时选中底色滑到新位置", async (p, act, choose) => {
+  await choose("room");
+  const shifted = () => p.evaluate(() => {
+    const bad = [];
+    for (let el = document.querySelector("#video-slot"); el; el = el.parentElement) {
+      for (const a of el.getAnimations()) {
+        if (a.effect.getKeyframes().some(k => k.transform && k.transform !== "none")) bad.push(el.id || el.className);
+      }
+    }
+    return bad;
+  });
+  await p.evaluate(() => YqkPreview.app.openBrowse());
+  assert.deepEqual(await shifted(), []);
+  await p.evaluate(() => YqkPreview.app.openPlayer());
+  assert.deepEqual(await shifted(), []);
+  const glide = await p.evaluate(() => {
+    const at = sel => document.querySelector(sel);
+    at("#yqk-nav [data-tab=list]").click();
+    const move = document.getAnimations().find(a => a.effect.pseudoElement === "::after" && a.effect.target.matches("#yqk-nav .selected"));
+    return move?.effect.getKeyframes()[0].transform;
+  });
+  assert.match(glide || "", /translateX\(-\d/);
+});
+
+const HUNTER = { hue: 128, mine: 45, tint: 1, height: 9, slant: 30, trail: 0.7 };
+
+check("进度条外观可换可还原，展开和双轨都不改变播控栏高度，数据不合法时保持默认", async (p, act, choose) => {
+  await choose("private");
+  const apply = seekbar => p.evaluate(value => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: value }), seekbar);
+  const deck = () => p.locator("#yqk-deck").evaluate(el => el.offsetHeight);
+  const on = () => p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin"));
+  const height = await deck();
+  await apply(HUNTER);
+  assert.equal(await on(), true);
+  assert.equal(await deck(), height);
+  await p.hover("#yqk-seek");
+  await p.waitForTimeout(220);
+  assert.equal(await deck(), height);
+  for (const bad of [null, { ...HUNTER, hue: "red" }, { ...HUNTER, height: NaN }, { hue: 1 }, "url(x)"]) {
+    await apply(HUNTER);
+    await apply(bad);
+    assert.equal(await on(), false, JSON.stringify(bad));
+    assert.equal(await p.locator("#yqk-shell").evaluate(el => el.style.getPropertyValue("--bar-hue")), "");
+  }
+  await apply({ ...HUNTER, height: 900 });
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.style.getPropertyValue("--bar-h")), "10px");
+});
+
+check("跳转才留残影，正常走时、换片和减少动态效果时没有", async (p, act, choose) => {
+  await choose("solo");
+  const trail = patch => p.evaluate(patch => {
+    const { mock, app } = YqkPreview, bar = document.querySelector("#yqk-seek");
+    bar.getAnimations().forEach(a => a.cancel());
+    mock.hostEvent("playback.updated", { ...app.getState().playback, loaded: true, ready: true, paused: true, dur: 200, ...patch });
+    const a = bar.getAnimations().find(a => a.id === "trail");
+    return a ? [a.effect.getKeyframes()[0]["--yqk-trail"], bar.classList.contains("is-gain")] : null;
+  }, patch);
+  assert.equal(await trail({ pos: 50 }), null);
+  assert.equal(await trail({ pos: 120 }), null, "没有外观时不播放");
+  await p.evaluate(value => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: value }), HUNTER);
+  await p.waitForTimeout(300);
+  assert.deepEqual(await trail({ pos: 40 }), ["60%", false]);
+  await p.waitForTimeout(300);
+  assert.equal(await trail({ pos: 41 }), null);
+  assert.deepEqual(await trail({ pos: 141 }), ["20.5%", true]);
+  await p.waitForTimeout(300);
+  assert.equal(await trail({ pos: 10, entry: 77, item_id: "another" }), null);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await trail({ pos: 150 }), null);
+});
+
+check("悬停进度条显示目标时间和影响范围，提示不超出播控栏", async (p, act, choose) => {
+  const tip = p.locator(".yqk-seek-tip");
+  const at = async part => {
+    const box = await p.locator("#yqk-seek").boundingBox();
+    await p.mouse.move(box.x + box.width * part, box.y + box.height / 2);
+    return tip.innerText();
+  };
+  await choose("solo");
+  assert.match(await at(0.5), /^\d+:\d\d(:\d\d)?$/);
+  for (const part of [0.001, 0.999]) {
+    await at(part);
+    const [a, b] = [await tip.boundingBox(), await p.locator("#yqk-deck").boundingBox()];
+    assert(a.x >= b.x && a.x + a.width <= b.x + b.width + 0.5 && a.y >= b.y, JSON.stringify([a, b]));
+  }
+  await p.mouse.move(5, 300);
+  assert.equal(await tip.isVisible(), false);
+  await choose("room");
+  assert.match(await at(0.5), /全房间$/);
+  await p.keyboard.down("Shift");
+  assert.match(await at(0.4), /仅自己$/);
+  await p.keyboard.up("Shift");
+});
+
+check("缓冲段只画在自己的进度条上，没有可靠数据时消失", async (p, act, choose) => {
+  await choose("private");
+  const send = patch => p.evaluate(patch => {
+    const { mock, app } = YqkPreview, bar = document.querySelector("#yqk-seek");
+    mock.hostEvent("playback.updated", { ...app.getState().playback, loaded: true, ready: true, paused: true, dur: 200, ...patch });
+    return [bar.style.getPropertyValue("--buf"), document.querySelector("#yqk-seek-public").style.getPropertyValue("--buf")];
+  }, patch);
+  assert.deepEqual(await send({ pos: 50, buffered_until: 80 }), ["40.0%", ""]);
+  for (const value of [null, undefined, 20, "90", NaN]) {
+    await send({ pos: 50, buffered_until: 80 });
+    assert.equal((await send({ pos: 50, buffered_until: value }))[0], "0%", String(value));
+  }
+  assert.equal((await send({ pos: 50, buffered_until: 900 }))[0], "100.0%");
+});
+
+const SKINS = ["hunter", "slant"].map(name =>
+  JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/packages/yiqikan." + name + "/1.0.0.yqk.json"), "utf8")));
+
+// 用真实清单和假的本机桥检查市场页面，安装流程由 test_desktop_seekbar.py 验收。
+async function openSkins(p, installed, skins = SKINS) {
+  await p.evaluate(({ skins, installed }) => {
+    const { mock } = YqkPreview, request = mock.request;
+    window.saved = [];
+    mock.request = async (type, data) => {
+      if (!type.startsWith("market.")) return request(type, data);
+      if (type === "market.configure") { window.saved.push(data.settings); return {}; }
+      const row = m => ({ id: m.id, version: m.version, name: m.name, author: m.author, description: m.description,
+        kind: m.kind, permissions: m.permissions, compatible: true, installed: installed ? m.version : null, enabled: installed, update: null });
+      if (type === "market.detail") {
+        const m = skins.find(s => s.id === data.id), settings = window.saved.at(-1) || m.defaults;
+        return { manifest: m, sha256: "0", compatible: true, installed: installed ? m.version : null, installed_settings: installed ? settings : null,
+          enabled: installed, grants: installed ? m.permissions : [], settings, releases: [{ version: m.version, compatible: true }], revision: 1, api: 1 };
+      }
+      const items = skins.filter(s => !data.category || ["all", s.kind].includes(data.category)).map(row);
+      return { items, total: items.length, offset: 0, page_size: 20, active: {}, warnings: [], revision: 1 };
+    };
+  }, { skins, installed });
+  await p.locator('[data-act="drawer-plugins"]:visible').first().click();
+  await p.locator(".mk-row").first().waitFor();
+}
+
+check("安装前就能预览进度条外观，外观分类可以筛选，说明里写明用途", async (p, act, choose) => {
+  await choose("solo");
+  await openSkins(p, false);
+  await p.selectOption(".mk-category", "seekbar");
+  await p.locator(".mk-row").nth(1).waitFor();
+  assert.match(await p.locator(".mk-row").first().innerText(), /更换本机进度条外观/);
+  await p.locator(".mk-view").first().click();
+  const box = p.locator(".mk-bars");
+  await box.waitFor();
+  const read = name => box.evaluate((el, name) => el.style.getPropertyValue(name), name);
+  assert.equal(await read("--bar-hue"), String(SKINS[0].defaults.hue));
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin")), false, "只预览，不影响播放器");
+  assert.equal(await p.locator(".mk-values").count(), 0);
+  await p.click('[data-mk="back"]');
+  await p.locator(".mk-view").nth(1).click();
+  await p.waitForFunction(() => /颜色跟随主题/.test(document.querySelector(".mk-bars small")?.textContent));
+  await settled(p);
+  assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
+});
+
+check("拖动外观参数时预览同步变化，保存完整的六个数字，音量滑条不受影响", async (p, act, choose) => {
+  await choose("solo");
+  await openSkins(p, true);
+  await p.locator(".mk-view").first().click();
+  await p.waitForSelector(".mk-bars");
+  assert.equal(await p.locator(".mk-values input").count(), 6);
+  const set = (name, value) => p.locator('.mk-values input[name="' + name + '"]').evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }, String(value));
+  const read = name => p.locator(".mk-bars").evaluate((el, name) => el.style.getPropertyValue(name), name);
+  const jumping = () => p.locator(".mk-bars .yqk-range").first().evaluate(el => el.getAnimations().some(a => a.id === "trail"));
+  await set("hue", 210);
+  await set("tint", 40);
+  await set("height", 6.5);
+  assert.deepEqual([await read("--bar-hue"), await read("--bar-tint"), await read("--bar-h")], ["210", "40%", "6.5px"]);
+  assert.equal(await jumping(), false);
+  await set("trail", 1.5);
+  assert.equal(await jumping(), true, "改残影时长后演示一次");
+  await p.click('[data-mk="save"]');
+  await p.waitForFunction(() => window.saved.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.saved[0]), { ...SKINS[0].defaults, hue: 210, tint: 0.4, height: 6.5, trail: 1.5 });
+  await p.click('[data-mk="defaults"]');
+  assert.equal(await read("--bar-hue"), String(SKINS[0].defaults.hue));
+
+  await p.evaluate(value => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: value }), SKINS[0].defaults);
+  await p.hover("#yqk-btn-volume");
+  const volume = await p.waitForSelector("#adjust-volume");
+  assert.equal(await volume.evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
+  assert.notEqual(await p.locator("#yqk-seek").evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
+});
+
+const THEME = { hue: 250, vivid: 0.8, base: 255, wash: 0.7 };
+
+check("主题配色在任何色相下都清楚，深浅两套都生效，数据不合法或停用时恢复默认", async (p, act, choose) => {
+  await choose("solo");
+  const apply = theme => p.evaluate(theme => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, theme }), theme);
+  const colors = () => p.evaluate(() => {
+    const css = getComputedStyle(document.documentElement);
+    return ["accent", "private", "bg", "surface-card"].map(k => css.getPropertyValue("--yqk-" + k));
+  });
+  for (const mode of ["light", "dark"]) {
+    await p.click('[data-theme-pick="' + mode + '"]');
+    await apply(null);
+    const normal = await colors();
+    await apply(THEME);
+    assert((await colors()).every((c, i) => c !== normal[i]), mode);
+    for (const bad of [undefined, { ...THEME, hue: "250" }, { ...THEME, wash: NaN }, { hue: 1 }, "red"]) {
+      await apply(THEME);
+      await apply(bad);
+      assert.deepEqual(await colors(), normal, JSON.stringify(bad));
+    }
+    const weak = await p.evaluate(() => {
+      const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+      const probe = document.body.appendChild(document.createElement("i"));
+      const light = name => {
+        probe.style.color = "var(--yqk-" + name + ")";
+        ctx.fillStyle = getComputedStyle(probe).color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ratio = (a, b) => { const x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const low = {};
+      for (let hue = 0; hue < 360; hue += 15) for (const vivid of [0, 1]) for (const wash of [0, 1]) {
+        YqkAppearance.theme(document.documentElement, { hue, vivid, base: hue, wash });
+        for (const [a, b] of [["accent-ink", "accent"], ["accent", "bg"], ["accent", "surface-card"], ["private", "bg"], ["text", "surface-card-hover"], ["text-secondary", "surface-card"]]) {
+          const key = a + "/" + b;
+          low[key] = Math.min(low[key] || 99, ratio(a, b));
+        }
+      }
+      probe.remove();
+      return low;
+    });
+    assert(Object.values(weak).every(v => v >= 3.6) && weak["accent-ink/accent"] >= 4.2, mode + JSON.stringify(weak));
+  }
+});
+
+check("主题下次打开先用上次的颜色，停用后不再保留", async (p, act, choose) => {
+  await choose("solo");
+  const send = theme => p.evaluate(theme => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, theme }), theme);
+  const saved = () => p.evaluate(() => localStorage.getItem("yqk-tint"));
+  await send(THEME);
+  assert.deepEqual(JSON.parse(await saved()), THEME);
+  await p.reload();
+  await p.waitForSelector("#yqk-chat-input");
+  assert(await p.evaluate(() => document.documentElement.classList.contains("yqk-tinted")));
+  await send(null);
+  assert.equal(await saved(), null);
+  await p.evaluate(() => localStorage.setItem("yqk-tint", "{坏数据"));
+  await p.reload();
+  await p.waitForSelector("#yqk-chat-input");
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("yqk-tinted")), false);
+});
+
+check("主题插件安装前可预览，拖动参数只改预览卡片，不改当前窗口", async (p, act, choose) => {
+  await choose("solo");
+  const theme = { ...SKINS[0], id: "yiqikan.night", name: "夜航", kind: "theme", permissions: ["ui.theme"], defaults: THEME };
+  await openSkins(p, true, [theme]);
+  await p.selectOption(".mk-category", "theme");
+  await p.locator(".mk-view").first().click();
+  const card = p.locator(".mk-tint");
+  await card.waitFor();
+  assert.equal(await p.locator(".mk-values input").count(), 4);
+  const paint = () => card.evaluate(el => getComputedStyle(el).getPropertyValue("--yqk-accent"));
+  const before = await paint();
+  await p.locator('.mk-values input[name="hue"]').evaluate(el => { el.value = "20"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+  assert.notEqual(await paint(), before);
+  assert.equal(await p.evaluate(() => document.documentElement.classList.contains("yqk-tinted")), false);
+  await p.click('[data-mk="save"]');
+  await p.waitForFunction(() => window.saved.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.saved[0]), { ...THEME, hue: 20 });
+});
+
+check("另一个窗口换外观立即跟上，路过音量按钮不顶掉已打开的菜单", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "yqk-theme", newValue: "light" })));
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "light");
+  await p.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "yqk-theme", newValue: "bad" })));
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "light");
+  await p.click("#yqk-btn-rate");
+  await p.hover("#yqk-btn-volume");
+  assert(await p.isVisible("#yqk-tools .tool-rates"));
+  await p.keyboard.press("Escape");
+  await p.mouse.move(5, 300);
+  await p.hover("#yqk-btn-volume");
+  await p.waitForSelector("#adjust-volume");
+});
+
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {
   await choose("solo");
   const result = await p.evaluate(() => {
@@ -1310,7 +1695,7 @@ check("双窗静止心跳不写入界面，走时只更新进度，静音与换�
       observer.observe(document.body, {subtree:true, attributes:true, characterData:true, childList:true});
       for (let i=0;i<5;i++) send({});
       const same = observer.takeRecords().length;
-      send({pos:62});
+      send({pos:62, buffered_until:90});
       const advancing = observer.takeRecords().length;
       observer.disconnect();
       const time = q(role === "player" ? "#yqk-time-cur" : ".yqk-mini-bar .yqk-hero-sub").textContent;
@@ -1322,7 +1707,7 @@ check("双窗静止心跳不写入界面，走时只更新进度，静音与换�
   });
   for (const row of result) {
     assert.equal(row.same,0,JSON.stringify(row));
-    assert.ok(row.advancing > 0 && row.advancing <= 3, JSON.stringify(row));
+    assert.ok(row.advancing > 0 && row.advancing <= 4, JSON.stringify(row));
     assert.match(row.time,/01:02/);
     assert.equal(row.muted,"true");
     assert.equal(row.title,"片段乙");

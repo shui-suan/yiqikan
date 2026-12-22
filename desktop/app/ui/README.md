@@ -8,6 +8,9 @@
 - `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观及细滚动条变量，兼容 `controls.css` 与 `network.css`。
 - `ui.css`：单一空间骨架样式，同时支持一体化窗口（`role="combined"`）与独立播放器/控制面板双窗口（`role="player"` / `role="panel"`），包含精准插入线、底部隐身回收站投放条、偏好设置与独立回收站抽屉。
 - `controls.js` & `controls.css`：播控栏浮动工具（一级点击静音 + 悬停音量滑条、个人/房间双倍速分段切换、双向追赶/领先等待、按需双进度条与冷蓝个人态、画质/亮度/弹幕、`Shift+←/→` 个人微调）。
+- `motion.js`：一次性的界面动效（`enter` 淡入、`swap` 包住重绘后让条目和标签底色从旧位置滑到新位置、`collapse` 收行、`pop` 图标轻弹），跟随系统的“减少动态效果”。浮在视频上的方框和 `#video-slot` 的祖先节点只能淡入，不能位移，否则宿主会按移动中的位置挖洞。样式里写 `animation` 用 `--yqk-curve` / `--yqk-curve-out`，`--yqk-ease*` 自带时长，只能用于 `transition`。
+- `appearance.js` 和 `appearance.css`：声明式外观的共用入口，检查数字范围后写入 CSS 变量，并提供主题配色。主题由 `appearance.updated { theme }` 或快照字段 `appearance.theme` 给出，为 `null` 时用默认配色。`theme` 必须同时包含四个数字：`hue`（0–360，强调色）、`vivid`（0–1，鲜艳程度）、`base`（0–360，底色）、`wash`（0–1，底色浓度，0 为默认底色）。明度写在样式里，深浅两套自动换算，任何色相都保证文字可读。两个窗口都会换色，跟随主题的进度条也一起变。事件每次都要带齐 `seekbar` 和 `theme` 两项，缺少的一项按 `null` 处理。
+- `seekbar.js` 和 `seekbar.css`：进度条悬停时间（房间内标明「仅自己 / 全房间」）、跳转残影、卡顿提醒和可替换的外观。外观由事件 `appearance.updated { seekbar }` 或快照字段 `appearance.seekbar` 给出，为 `null` 时用默认样式。`seekbar` 必须同时包含六个数字：`hue`、`mine`（0–360，主色和个人条色相）、`tint`（0–1，0 为主题色）、`height`（4–10 像素，展开高度）、`slant`（0–45 度）、`trail`（0–1.5 秒，0 为关闭残影）。缺项或类型不对时整体忽略，超出范围的收到边界。只作用于播控栏的两条进度条，音量、亮度滑条不变。`YqkSeekbar.paint(el, values)` 也用来画插件详情里的预览，安装前就能看到效果，拖动参数时同步变化，不影响正在播放的窗口。`playback.buffered_until` 只画在自己的进度条上，为 `null` 时不画。
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
@@ -31,6 +34,7 @@
 ## Test11 桌面窗口
 
 - 未播放时使用宽 360 逻辑像素的无标题栏面板。空片单高 416，按内容调整到 360～700。底部 `#yqk-quick` 提供打开文件、链接、存片单、外观和插件入口。
+- 小面板与播放器共用 `theme.css` 里的一套颜色，不再单独配色。
 - `client.setWindowMode(on, height, delay)` 通过 `window.compact` 调整同一原生窗口。用当前窗口右上角定位，在 Windows 工作区内展开。最小化期间延后到还原时再改尺寸。拖动标题区使用 `window.panel_move`，图钉使用 `window.panel_pin`，置顶仅对面板生效。
 - 通过 `playback.updated.ended` 区分片尾和暂停。片尾延迟 1.2 秒收回面板并保留末帧。切片、回拖和重新播放取消倒计时。手动点「选片」只改变视图和窗口尺寸。
 

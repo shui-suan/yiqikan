@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.ink",
+  "version": "1.0.0",
+  "name": "墨白",
+  "author": "一起看",
+  "description": "接近灰阶的蓝灰配色，让片单和控制栏的颜色更淡。",
+  "changes": "主色和底色均为 260°，鲜艳程度降到最低，底色浓度 10%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 260,
+    "vivid": 0,
+    "base": 260,
+    "wash": 0.1
+  }
+}

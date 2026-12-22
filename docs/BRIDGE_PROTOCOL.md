@@ -247,12 +247,15 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 
 | `type` | `payload` 要点 | 触发时机 |
 |---|---|---|
-| `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。 |
-| `playback.updated` | `{ "paused", "pos", "dur", "rate", "buffering", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放/暂停/跳秒/加载/每秒心跳变化时推送。`ready`：本次换片后第一帧已出（纯音频加载完即为真，拖进度不复位）；`has_video`：当前文件有画面。 |
+| `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history", "appearance" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。旧版快照可缺少 `appearance`。 |
+| `appearance.updated` | `{ "seekbar": null, "theme": null }`，启用时分别为六个和四个数字组成的对象 | 仅发给本机 `plugins` 订阅者。事件和快照中的 `appearance` 总是同时包含两项，`null` 只恢复对应项目的默认值。旧客户端可能缺少 `theme`。见[外观参数](MARKET.md#进度条外观)。 |
+| `playback.updated` | `{ "paused", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
 | `history.updated` | 同 `history.list` | 观看历史新增、看完、删除、清空时推送；只换位置不推。控制会话订阅主题 `history`。 |
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
 | `plugin.event` | `{ "plugin_id": "sync", "name": "members_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
 | `ui.toast` | `{ "level": "info\|warn\|error", "text": "中文提示", "action?": { ... } }` | 统一替代原 `self.sys` 面板气泡提示（如解析失败提示切回网页、管理员模式提示、陌生域名确认提示）。 |
+
+播放事件中的 `buffered_until` 与快照的 `playback.buffered_until` 均表示本机 mpv 报告的覆盖当前位置的连续缓存区间终点，单位为秒。仅在该值大于当前位置时绘制本机缓冲条。缺少可靠的区间、无时长、换片、跳转或切换画质时为 `null`，旧版可缺省。此值不保证无卡顿，不随房间状态同步。
 
 ---
 

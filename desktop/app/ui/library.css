@@ -36,14 +36,19 @@
 }
 .lib-head { min-height: 42px; }
 .lib-head, .lib-filters, .lib-find, .lib-meta, .lib-pages { flex-shrink: 0; }
-.lib-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--yqk-surface-pill); }
+.lib-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 9px; background: var(--yqk-surface-pill); isolation: isolate; }
 .lib-tabs button, .lib-play { cursor: pointer; background: none; border: 0; padding: 0; }
-.lib-tabs button { height: 25px; padding-inline: 12px; border-radius: 7px; color: var(--yqk-text-secondary); }
-.lib-tabs button[aria-pressed=true] {
+.lib-tabs button { position: relative; height: 25px; padding-inline: 12px; border-radius: 7px; color: var(--yqk-text-secondary); }
+.lib-tabs button[aria-pressed=true] { color: var(--yqk-text); font-weight: 600; }
+.lib-tabs button[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
   background: var(--yqk-surface-pill-active);
-  color: var(--yqk-text);
-  font-weight: 600;
   box-shadow: 0 1px 3px #0000000e;
+  transform-origin: 0 50%;
 }
 .lib-find {
   display: flex;

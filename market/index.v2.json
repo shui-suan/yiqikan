@@ -1,0 +1,265 @@
+{
+  "releases": [
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "默认连续观看 30 分钟后提醒。",
+        "defaults": {
+          "minutes": 30
+        },
+        "description": "按实际播放时间提醒起身活动。暂停、加载和缓冲时不计时，提醒只在自己的设备出现。",
+        "id": "yiqikan.break",
+        "kind": "break",
+        "name": "观影休息提醒",
+        "permissions": [
+          "playback.clock",
+          "ui.notice"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "50f56c04b309da989622b4b65c4cf4a545f37839c97c53c5e5342524bc3df16c"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "新安装默认间隔延长至 45 分钟，支持在设置中调回 30 分钟。",
+        "defaults": {
+          "minutes": 45
+        },
+        "description": "按实际播放时间提醒起身活动。暂停、加载和缓冲时不计时，提醒只在自己的设备出现。",
+        "id": "yiqikan.break",
+        "kind": "break",
+        "name": "观影休息提醒",
+        "permissions": [
+          "playback.clock",
+          "ui.notice"
+        ],
+        "schema": 1,
+        "version": "1.1.0"
+      },
+      "sha256": "c1e5cc9921c7c2571ec47ea201e8d6d3ccb1cd20e96e948fee6d408b992ee562"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "使用 42 号字和上半屏布局，8 秒滚动。",
+        "defaults": {
+          "area": 0.5,
+          "duration": 8,
+          "opacity": 0.75,
+          "size": 42
+        },
+        "description": "将弹幕限制在画面上方，调低不透明度并放慢滚动，为字幕留出空间。需打开内置弹幕。",
+        "id": "yiqikan.danmaku",
+        "kind": "danmaku",
+        "name": "弹幕舒适预设",
+        "permissions": [
+          "danmaku.style"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "6188ebd6f685d3ad9c72252cdf8ac700da60cfbe3404a0b0f330ca9d7279ea17"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "缩至 38 号字，默认仅覆盖上方 40%，用 10 秒滚动并降低不透明度。",
+        "defaults": {
+          "area": 0.4,
+          "duration": 10,
+          "opacity": 0.65,
+          "size": 38
+        },
+        "description": "将弹幕限制在画面上方，调低不透明度并放慢滚动，为字幕留出空间。需打开内置弹幕。",
+        "id": "yiqikan.danmaku",
+        "kind": "danmaku",
+        "name": "弹幕舒适预设",
+        "permissions": [
+          "danmaku.style"
+        ],
+        "schema": 1,
+        "version": "1.1.0"
+      },
+      "sha256": "7d49475c53c953aa2ee179f14f68de0cdc402a839e8f5863fbd05f6ade632128"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版提供双色进度条和 0.7 秒跳转残影。",
+        "defaults": {
+          "height": 9,
+          "hue": 128,
+          "mine": 45,
+          "slant": 30,
+          "tint": 1,
+          "trail": 0.7
+        },
+        "description": "主进度用绿色，个人回看用金色。悬停时展开斜切进度条，跳转后保留短暂残影。",
+        "id": "yiqikan.hunter",
+        "kind": "seekbar",
+        "name": "猎人血条",
+        "permissions": [
+          "ui.seekbar"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "90c282e1a07c7abbfc06868f21f59db338bddf8f9f35d60d8ac7a14f9d635d86"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色和底色均为 260°，鲜艳程度降到最低，底色浓度 10%。",
+        "defaults": {
+          "base": 260,
+          "hue": 260,
+          "vivid": 0,
+          "wash": 0.1
+        },
+        "description": "接近灰阶的蓝灰配色，让片单和控制栏的颜色更淡。",
+        "id": "yiqikan.ink",
+        "kind": "theme",
+        "name": "墨白",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "f101110f4725822c48876e9a4dadb1ce6ffbdb21dbbc06198a35060bb662f49d"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 145°，底色 130°，鲜艳程度 60%，底色浓度 55%。",
+        "defaults": {
+          "base": 130,
+          "hue": 145,
+          "vivid": 0.6,
+          "wash": 0.55
+        },
+        "description": "清新的茶绿色按钮配浅绿底色。深色模式下保留柔和的绿调。",
+        "id": "yiqikan.matcha",
+        "kind": "theme",
+        "name": "抹茶",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "2c1b80f58cba1b33d40d9535e7931119ac220fd2a1318cc0b7a7602316323272"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 250°，底色 255°，鲜艳程度 75%，底色浓度 55%。",
+        "defaults": {
+          "base": 255,
+          "hue": 250,
+          "vivid": 0.75,
+          "wash": 0.55
+        },
+        "description": "深蓝强调色搭配淡蓝底色。放映窗和侧边栏同时变色，深浅模式仍可单独切换。",
+        "id": "yiqikan.night",
+        "kind": "theme",
+        "name": "夜航",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "c569af6d72d4f6876d9584dd855244d9f2eda1838888f1ef4bddce80ebcbd5e7"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 0°，底色 10°，鲜艳程度 70%，底色浓度 50%。",
+        "defaults": {
+          "base": 10,
+          "hue": 0,
+          "vivid": 0.7,
+          "wash": 0.5
+        },
+        "description": "用樱花粉标出选中的按钮和标签，背景带一点暖色。",
+        "id": "yiqikan.sakura",
+        "kind": "theme",
+        "name": "樱粉",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "2761715f0de3a44bcf832abd92378b5c32e19f18cd59f23ea0b1e8cff3676c16"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版采用 24 度斜角，跳转残影持续半秒。",
+        "defaults": {
+          "height": 7,
+          "hue": 0,
+          "mine": 0,
+          "slant": 24,
+          "tint": 0,
+          "trail": 0.5
+        },
+        "description": "跟随播放器主题色，悬停时展开斜切进度条，快进或后退时显示跳过的区间。",
+        "id": "yiqikan.slant",
+        "kind": "seekbar",
+        "name": "斜切进度条",
+        "permissions": [
+          "ui.seekbar"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "d886bf9931d4246e07ede7b10176097b6fccf3767daa5a6345c6256486e827a7"
+    }
+  ],
+  "schema": 1
+}

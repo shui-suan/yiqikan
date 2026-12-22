@@ -71,12 +71,19 @@
   background: var(--yqk-surface-input);
   border-radius: 10px;
   gap: 2px;
+  isolation: isolate;
 }
-.mk-nav .yqk-btn { flex: 1; font-weight: 500; color: var(--mk-muted); border-radius: 7px; }
-.mk-nav .yqk-btn[aria-pressed=true] {
+.mk-nav .yqk-btn { position: relative; flex: 1; font-weight: 500; color: var(--mk-muted); border-radius: 7px; }
+.mk-nav .yqk-btn[aria-pressed=true] { background: transparent; color: var(--yqk-text); }
+.mk-nav .yqk-btn[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
   background: var(--yqk-surface-pill-active);
-  color: var(--yqk-text);
   box-shadow: 0 1px 3px var(--yqk-line);
+  transform-origin: 0 50%;
 }
 .mk-filters { padding: 12px var(--mk-gutter) 7px; }
 .mk-search, .yqk-market select {
@@ -144,6 +151,10 @@
 .mk-danmaku {
   color: color-mix(in srgb, #349c8d 60%, var(--yqk-text));
   background: color-mix(in srgb, #329880 12%, transparent);
+}
+.mk-seekbar {
+  color: color-mix(in srgb, var(--yqk-private) 60%, var(--yqk-text));
+  background: color-mix(in srgb, var(--yqk-private) 12%, transparent);
 }
 .mk-row p { grid-column: 1 / -1; color: var(--mk-muted); line-height: 1.65; padding-left: 48px; }
 .mk-clock {
@@ -232,6 +243,53 @@
 .mk-slider { display: grid; grid-template-columns: 4.5em 1fr 4.2em; gap: 6px; align-items: center; min-height: 30px; }
 .mk-slider input { width: 100%; min-width: 0; height: 16px; cursor: pointer; accent-color: var(--mk-ink); }
 .mk-slider output { text-align: right; font-variant-numeric: tabular-nums; }
+.mk-slider.is-hue input { appearance: none; background: transparent; }
+.mk-slider.is-hue input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(in hsl longer hue to right, hsl(0 60% 50%), hsl(360 60% 50%));
+}
+.mk-slider.is-hue input::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border: 3px solid var(--yqk-surface-side);
+  border-radius: 50%;
+  background: var(--yqk-text);
+  box-shadow: 0 0 0 1px var(--yqk-line-strong);
+}
+.mk-bars {
+  margin-top: 12px;
+  padding: 10px 16px 6px;
+  border: 1px solid var(--yqk-line);
+  border-radius: 10px;
+  background: var(--yqk-surface-side);
+}
+.mk-bars .mk-section-head { margin: 4px 0 0; align-items: center; }
+.mk-bars.bar-skin .yqk-seek-stack .yqk-range { --bar-now: var(--bar-h); height: 11px; }
+.mk-bars.bar-skin .yqk-seek-stack .yqk-seek-wrap .yqk-range {
+  --fill: var(--bar-self);
+  --bar-now: clamp(3px, calc(var(--bar-h) * 0.55), 5px);
+}
+/* 主题预览：一小块界面，颜色全部来自主题变量。 */
+.mk-tint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--yqk-line-strong);
+  border-radius: 10px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--yqk-accent) 9%, var(--yqk-bg)), var(--yqk-bg) 53%);
+}
+.mk-tint b { flex: 1; font-size: 13px; }
+.mk-tint p { flex-basis: 100%; color: var(--yqk-text-secondary); }
+.mk-tint p span { color: var(--yqk-accent); }
+.mk-tint em { margin-left: auto; padding: 1px 8px; border-radius: 99px; font-style: normal; font-size: 11px; color: var(--yqk-private); background: var(--yqk-private-soft); }
+.mk-rail { flex-basis: 100%; height: 3px; border-radius: 3px; background: linear-gradient(to right, var(--yqk-accent) 42%, var(--yqk-rail-bg) 42%); }
+.yqk-market .mk-tint-note { margin-top: 6px; }
 .mk-grants { margin-top: 6px; }
 .mk-grants label { display: flex; align-items: center; gap: 6px; min-height: 27px; cursor: pointer; }
 .mk-grants input { accent-color: var(--mk-ink); }

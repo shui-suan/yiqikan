@@ -18,7 +18,7 @@ from yqk.market.service import Market
 
 
 def exercise(root, size, rounds):
-    bundle = ROOT / "market/index.json"
+    bundle = ROOT / "market/index.v2.json"
     docs = s.parse_index(bundle.read_bytes())
     if size:
         sample = [versions[max(versions, key=s.version)] for versions in docs.values()]

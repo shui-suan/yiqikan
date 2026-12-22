@@ -23,6 +23,7 @@ class CatalogToolTests(unittest.TestCase):
         self.folder = Path(tmp.name)
         self.root = self.folder / "插件库"
         self.index = self.root / "index.json"
+        self.full = self.root / "index.v2.json"
 
     def run_tool(self, *args, ok=True):
         proc = subprocess.run([sys.executable, "-B", "-I", "-X", "utf8", str(ROOT / "tools/build_market.py"),
@@ -31,9 +32,10 @@ class CatalogToolTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0 if ok else 2, proc.stdout + proc.stderr)
         return proc.stdout if ok else proc.stderr
 
-    def test_both_templates_load_from_index_and_offline(self):
+    def test_templates_load_from_index_and_offline(self):
         offline = Market(self.folder / "offline")
-        for kind, name in (("break", "休息一下"), ("danmaku", "轻松弹幕")):
+        templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观", "theme": "本地配色"}
+        for kind, name in templates.items():
             pid = "studio." + kind
             self.run_tool("--new", kind, "--id", pid, "--name", name, "--author", "独立开发者")
             path = self.root / "packages" / pid / "1.0.0.yqk.json"
@@ -44,19 +46,50 @@ class CatalogToolTests(unittest.TestCase):
             offline.dispatch("install", dict(id=pid, version="1.0.0", package=data, sha256=info["sha256"],
                                              grants=info["manifest"]["permissions"]))
         self.assertFalse(self.index.exists())
+        self.assertFalse(self.full.exists())
         self.run_tool()
         before = self.index.read_bytes()
+        self.assertEqual(set(tool.schema.parse_index(before)), {"studio.break", "studio.danmaku"})
         self.run_tool("--check", "--against", self.index)
         self.run_tool()
         self.assertEqual(before, self.index.read_bytes())
-        via_index = Market(self.folder / "index", bundled=self.index)
-        for kind in ("break", "danmaku"):
+        via_index = Market(self.folder / "index", bundled=self.full)
+        for kind in templates:
             pid = "studio." + kind
             info, _ = via_index.dispatch("detail", dict(id=pid))
             via_index.dispatch("install", dict(id=pid, version="1.0.0", sha256=info["sha256"],
                                                grants=info["manifest"]["permissions"]))
         self.assertEqual(active(offline.local.load()[0]), active(via_index.local.load()[0]))
-        self.assertEqual(set(active(via_index.local.load()[0])), {"danmaku", "break"})
+        self.assertEqual(set(active(via_index.local.load()[0])), set(templates))
+
+    def test_seekbar_only_store_and_history(self):
+        path = tool.new_package(self.root, "seekbar", "team.bar", "测试", "斜切")
+        self.run_tool()
+        self.run_tool("--check", "--against", self.full)
+        self.assertFalse(self.index.exists())
+        before = self.full.read_bytes()
+        self.assertEqual(set(tool.schema.parse_index(before)), {"team.bar"})
+        item = tool.read_package(path)
+        path.write_text(json.dumps(dict(item, changes="修改已发版本")), encoding="utf-8")
+        self.assertIn("modified published release", self.run_tool("--against", self.full, ok=False))
+        self.assertEqual(self.full.read_bytes(), before)
+
+    def test_check_each_catalog_and_do_not_rewrite_unchanged_legacy(self):
+        self.first()
+        self.run_tool()
+        old = self.index.read_bytes()
+        tool.new_package(self.root, "seekbar", "team.bar", "测试", "斜切")
+        self.assertIn("index.v2.json", self.run_tool("--check", ok=False))
+        with patch.object(tool, "write_index", wraps=tool.write_index) as write:
+            data = tool.generate(self.root)
+            tool.sync_indexes(self.root, data, tool.schema.parse_index(data), check=False)
+            write.assert_called_once_with(self.full, data)
+        self.assertEqual(self.index.read_bytes(), old)
+        self.index.write_bytes(self.full.read_bytes())
+        self.assertIn("index.json", self.run_tool("--check", ok=False))
+        self.run_tool()
+        self.assertEqual(self.index.read_bytes(), old)
+        self.run_tool("--check")
 
     def first(self):
         path = tool.new_package(self.root, "break", "team.break", "测试", "提醒")

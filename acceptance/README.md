@@ -21,12 +21,12 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 | 组名 | 范围 |
 | --- | --- |
 | `core` | 桥、日志和数据隐私、片单与历史、媒体加载、聊天、弹幕、存储异常及打包输入 |
-| `market` | 静态索引、插件生命周期、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
+| `market` | 双版本静态索引、插件生命周期、外观事件、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
 | `room` | 本机房间传输、正常及双向各 120ms 延迟的集成测试、严格多端场景。播放器为模拟实例 |
 | `web` | 浏览器扩展桥和桌面页面。使用 Node.js 24、Edge 和本地 `playwright-core` |
 | `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含多轨切换和一分钟提醒 |
 | `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控与文件框 |
-| `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、列表容量、分享和子进程异常退出 |
+| `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、进度条外观切换、列表容量、分享和子进程异常退出 |
 | `single` | 单窗口成品的拖放、同看、回收站、独立服务、端口映射及本机 HTTP 播放、失败重试 |
 | `upgrade` | 加 `--dual dist/dual --previous 旧包目录`，读取 Dock4 原始 ZIP 和校验文件，只使用临时生成的旧数据 |
 | `online` | 加 `--single dist/single`，访问真实公开视频页、切换画质和预设，加载 B 站与 AcFun 评论 |
