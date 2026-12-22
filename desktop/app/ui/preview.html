@@ -67,6 +67,7 @@
       <button class="preview-btn" data-theme-pick="light" type="button">浅色</button>
       <button class="preview-btn" data-theme-pick="dark" type="button">深色</button>
       <button class="preview-btn active" data-bar-pick="" type="button">进度条：默认</button>
+      <button class="preview-btn" data-bar-pick="wild" type="button">荒野血条</button>
       <button class="preview-btn" data-bar-pick="hunter" type="button">猎人血条</button>
       <button class="preview-btn" data-bar-pick="slash" type="button">斜切主题色</button>
       <button class="preview-btn" id="btn-hide-ribbon" type="button">收起预览条</button>
@@ -78,6 +79,7 @@
   <script src="motion.js"></script>
   <link rel="stylesheet" href="appearance.css" />
   <script src="appearance.js"></script>
+  <script src="wave.js"></script>
   <link rel="stylesheet" href="seekbar.css" />
   <script src="seekbar.js"></script>
   <link rel="stylesheet" href="market.css" />
@@ -122,12 +124,13 @@
       });
 
       const bars = {
-        hunter: { hue: 128, mine: 45, tint: 1, height: 9, slant: 30, trail: 0.7 },
-        slash: { hue: 20, mine: 210, tint: 0, height: 7, slant: 24, trail: 0.5 }
+        wild: { wavebar: { hue: 146, mine: 48, tint: 1, sway: 0.95, speed: 1, tangle: 0.6, trail: 1 } },
+        hunter: { seekbar: { hue: 128, mine: 45, tint: 1, height: 9, slant: 30, trail: 0.7 } },
+        slash: { seekbar: { hue: 20, mine: 210, tint: 0, height: 7, slant: 24, trail: 0.5 } }
       };
       document.querySelectorAll("[data-bar-pick]").forEach(function (btn, _, all) {
         btn.addEventListener("click", function () {
-          mock.hostEvent("appearance.updated", { seekbar: bars[btn.dataset.barPick] || null });
+          mock.hostEvent("appearance.updated", bars[btn.dataset.barPick] || {});
           all.forEach(function (b) { b.classList.toggle("active", b === btn); });
         });
       });

@@ -426,7 +426,7 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
-    let lastStalled = false, lastBuffer = "";
+    let lastBuffer = "";
     let lastDockEarKey = "";
     let lastSideEarKey = "";
 
@@ -442,7 +442,7 @@
         const mine = el === elSeek && (isPrivateInRoom() || !canControlRoom() || (st.draggingSeek ? seekGesture?.personal : e.shiftKey));
         return fmtTime(sec) + (mine ? " · 仅自己" : " · 全房间");
       }
-    }) : { follow() {}, hold() {}, drag() {}, release() {}, wave() {}, hide() {}, apply() {}, destroy() {} };
+    }) : { follow() {}, hold() {}, drag() {}, release() {}, state() {}, hide() {}, apply() {}, destroy() {} };
 
     function notifyLayout() {
       elShell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
@@ -938,7 +938,7 @@
       } catch (e) {}
     }
     function applyAppearance(look) {
-      bar.apply(look.seekbar);
+      bar.apply(look);
       applyTint(look.theme);
     }
     try { applyTint(JSON.parse(global.localStorage.getItem("yqk-tint"))); } catch (e) {}
@@ -2621,8 +2621,7 @@
 
       elDeckTitle.textContent = pb.loaded ? (pb.title || "") : (st.loadingLabel || "");
       const stalled = Boolean(pb.loaded && pb.buffering);
-      if (stalled && !lastStalled && visible) bar.wave();
-      lastStalled = stalled;
+      bar.state({ playing: Boolean(visible && pb.loaded && !pb.paused && !pb.ended), stalled: stalled && visible });
       elDeckBuf.hidden = !(pb.loaded && (pb.buffering || (pb.has_video && pb.ready === false && readyTimedOut)));
 
       // 播控栏右侧：区分同看 / 仅房主可控 / 自己看（直接放「回到房间」主按钮，不再用底部浮层遮视频）

@@ -62,6 +62,35 @@
 /* 填充的亮边就是当前位置，原来的圆点只保留拖动用的尺寸。 */
 .bar-skin .yqk-seek-stack .yqk-range::-webkit-slider-thumb { opacity: 0; }
 
+/* 波浪样式画在一张盖住两条进度条的画布上。滑条本身仍负责点击、拖动和键盘。 */
+.bar-wave {
+  --wave-main: color-mix(in oklab, hsl(var(--wave-hue) 68% 40%) var(--wave-tint), var(--yqk-accent));
+  --wave-self: color-mix(in oklab, hsl(var(--wave-mine) 92% 46%) var(--wave-tint), var(--yqk-private));
+}
+.bar-wave .yqk-seek-stack .yqk-range::-webkit-slider-runnable-track { background: none; box-shadow: none; }
+.bar-wave .yqk-seek-stack .yqk-range::-webkit-slider-thumb { opacity: 0; }
+.bar-wave #yqk-seek-room { background: var(--wave-main); }
+.bar-wave .yqk-progress-rail > i { background: var(--wave-main); }
+.yqk-wave { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* 画布读不到 CSS 变量，借这个不显示的元素把颜色算好。 */
+.yqk-wave-ink {
+  --ink: var(--wave-main);
+  color: color-mix(in oklab, var(--ink), black 6%);
+  background-color: color-mix(in oklab, var(--ink) 46%, transparent);
+  border-top-color: color-mix(in oklab, var(--ink) 62%, white);
+  outline-color: #c8352b;
+  text-decoration-color: color-mix(in srgb, var(--yqk-text) 26%, transparent);
+  column-rule-color: color-mix(in srgb, var(--yqk-text) 40%, transparent);
+}
+.yqk-wave-ink.is-own { --ink: var(--wave-self); }
+.yqk-wave-ink.is-muted { --ink: color-mix(in oklab, var(--wave-main) 60%, var(--yqk-text-muted)); }
+:root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) .yqk-wave-ink {
+  color: color-mix(in oklab, var(--ink) 66%, white);
+  background-color: color-mix(in oklab, var(--ink) 72%, transparent);
+  border-top-color: color-mix(in oklab, var(--ink) 26%, white);
+  outline-color: #e2453a;
+}
+
 /* 平时细，靠近、拖动或用键盘选中时展开。总高度始终是原来的 27px。 */
 .bar-skin #yqk-seek { --bar-now: 3px; }
 .bar-skin #yqk-seek-public { --bar-now: 5px; }

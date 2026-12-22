@@ -1466,6 +1466,123 @@ check("跳转才留残影，正常走时、换片和减少动态效果时没有"
   assert.equal(await trail({ pos: 150 }), null);
 });
 
+const WILD = { hue: 146, mine: 48, tint: 1, sway: 0.95, speed: 1, tangle: 0.6, trail: 1 };
+// 波浪条画在画布上，数它画了几帧，并读某一段的颜色：偏红、偏绿还是没有线。
+const waveTools = p => p.evaluate(() => {
+  for (let id = setInterval(() => {}, 1e6); id > 0; id--) clearInterval(id);     // 模拟端每秒会自己上报“正在播放”
+  const clear = CanvasRenderingContext2D.prototype.clearRect;
+  window.frames = 0;
+  CanvasRenderingContext2D.prototype.clearRect = function (...args) { window.frames++; return clear.apply(this, args); };
+  window.play = patch => {
+    const { mock, app } = YqkPreview;
+    mock.hostEvent("playback.updated", { ...app.getState().playback, loaded: true, ready: true, paused: false, buffering: false, dur: 200, ...patch });
+  };
+  window.ink = (from, to) => {
+    const c = document.querySelector(".yqk-wave"), x = Math.round(c.width * from), w = Math.round(c.width * (to - from));
+    const d = c.getContext("2d").getImageData(x, 0, w, c.height).data;
+    let red = 0, green = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 60) continue;
+      if (d[i] > d[i + 1] + 50) red++;
+      else if (d[i + 1] > d[i] + 25) green++;
+    }
+    return { red, green };
+  };
+});
+const frames = async (p, ms) => {
+  const start = await p.evaluate(() => window.frames);
+  await p.waitForTimeout(ms);
+  return await p.evaluate(() => window.frames) - start;
+};
+
+check("波浪进度条可换可还原，优先于斜切样式，不改变播控栏高度，数据不合法时保持默认", async (p, act, choose) => {
+  await choose("private");
+  const shell = p.locator("#yqk-shell");
+  const apply = look => p.evaluate(look => YqkPreview.mock.hostEvent("appearance.updated", look), look);
+  const deck = () => p.locator("#yqk-deck").evaluate(el => el.offsetHeight);
+  const on = () => shell.evaluate(el => [el.classList.contains("bar-wave"), el.classList.contains("bar-skin"),
+    document.querySelectorAll(".yqk-wave").length]);
+  const height = await deck();
+  await apply({ wavebar: WILD, seekbar: HUNTER, theme: null });
+  assert.deepEqual(await on(), [true, false, 1]);
+  assert.equal(await deck(), height);
+  assert.equal(await p.locator(".yqk-wave").evaluate(el => getComputedStyle(el).pointerEvents), "none");
+  await apply({ wavebar: null, seekbar: HUNTER, theme: null });
+  assert.deepEqual(await on(), [false, true, 0]);
+  for (const bad of [null, { ...WILD, sway: "1" }, { ...WILD, speed: NaN }, { hue: 1 }, "url(x)"]) {
+    await apply({ wavebar: WILD, seekbar: null, theme: null });
+    await apply({ wavebar: bad, seekbar: null, theme: null });
+    assert.deepEqual(await on(), [false, false, 0], JSON.stringify(bad));
+    assert.equal(await shell.evaluate(el => el.style.getPropertyValue("--wave-hue")), "");
+  }
+});
+
+check("波浪条只在播放时动，暂停后停下，往回跳变红，卡顿泛红，减少动态效果时静止", async (p, act, choose) => {
+  await choose("solo");
+  await waveTools(p);
+  await p.evaluate(wavebar => { play({ pos: 100 }); YqkPreview.mock.hostEvent("appearance.updated", { wavebar, seekbar: null, theme: null }); }, WILD);
+  await p.mouse.move(5, 300);
+  assert(await frames(p, 500) >= 5, "播放时在动");
+  assert.equal((await p.evaluate(() => ink(0.1, 0.45))).red, 0);
+  assert((await p.evaluate(() => ink(0.1, 0.45))).green > 100);
+  await p.evaluate(() => play({ pos: 40 }));
+  await p.waitForTimeout(150);
+  const lost = await p.evaluate(() => [ink(0.03, 0.18), ink(0.23, 0.47)]);
+  assert(lost[0].red < 20 && lost[1].red > 100, JSON.stringify(lost));
+  await p.waitForTimeout(1200);
+  assert.equal((await p.evaluate(() => ink(0.23, 0.47))).red, 0, "失去的一段会收走");
+  await p.evaluate(() => play({ pos: 120 }));
+  await p.waitForTimeout(150);
+  assert.equal((await p.evaluate(() => ink(0.23, 0.55))).red, 0, "往前跳不变红");
+  await p.waitForTimeout(1200);
+  await p.evaluate(() => play({ pos: 120, buffering: true }));
+  await p.waitForTimeout(900);
+  assert((await p.evaluate(() => ink(0.1, 0.55))).red > 200, "卡顿时泛红");
+  await p.evaluate(() => play({ pos: 120, paused: true }));
+  await p.waitForTimeout(4200);
+  assert.equal(await frames(p, 400), 0, "暂停后完全停下");
+  assert.equal((await p.evaluate(() => ink(0.1, 0.55))).red, 0);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await p.evaluate(() => play({ pos: 121 }));
+  assert(await frames(p, 400) <= 1, "减少动态效果时不连续画");
+  assert((await p.evaluate(() => ink(0.1, 0.55))).green > 100);
+});
+
+check("波浪条上仍可拖动，换到看不见的页面就不再画，样张不影响正在播放的进度条", async (p, act, choose) => {
+  await choose("solo");
+  await waveTools(p);
+  await p.evaluate(wavebar => { play({ pos: 60 }); YqkPreview.mock.hostEvent("appearance.updated", { wavebar, seekbar: null, theme: null }); }, WILD);
+  const box = await p.locator("#yqk-seek").boundingBox();
+  await p.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 4 });
+  assert(Math.abs(Number(await p.locator("#yqk-seek").inputValue()) - 160) < 6);
+  await p.waitForTimeout(120);
+  assert((await p.evaluate(() => ink(0.4, 0.75))).green > 100, "拖动时画面跟手");
+  await p.mouse.up();
+  await p.evaluate(() => {
+    document.querySelector("#yqk-deck").style.display = "none";
+    play({ pos: 160 });
+  });
+  await p.waitForTimeout(100);
+  assert.equal(await frames(p, 300), 0, "看不见时不画");
+  const kinds = await p.evaluate(([wild, hunter]) => {
+    const box = document.createElement("div");
+    box.innerHTML = '<div class="yqk-seek-stack"><input type="range" class="yqk-range" style="--v:68%"><input type="range" class="yqk-range" style="--v:42%"></div>';
+    document.body.append(box);
+    const sample = YqkSeekbar.sample(box), seen = [];
+    for (const [kind, values] of [["wavebar", wild], ["seekbar", hunter], ["wavebar", { hue: 1 }]]) {
+      const ok = sample.paint(kind, values);
+      sample.jump();
+      seen.push([ok, box.className, box.querySelectorAll(".yqk-wave").length]);
+    }
+    sample.destroy();
+    box.remove();
+    return [seen, document.querySelector("#yqk-shell").classList.contains("bar-wave")];
+  }, [WILD, HUNTER]);
+  assert.deepEqual(kinds, [[[true, "bar-wave", 1], [true, "bar-skin", 0], [false, "", 0]], true]);
+});
+
 check("悬停进度条显示目标时间和影响范围，提示不超出播控栏", async (p, act, choose) => {
   const tip = p.locator(".yqk-seek-tip");
   const at = async part => {
