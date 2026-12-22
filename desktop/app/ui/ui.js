@@ -426,7 +426,7 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
-    let lastStalled = false;
+    let lastStalled = false, lastBuffer = "";
     let lastDockEarKey = "";
     let lastSideEarKey = "";
 
@@ -1308,6 +1308,7 @@
         dur: pb.dur !== undefined ? pb.dur : prev.dur,
         rate: typeof pb.rate === "number" && pb.rate > 0 ? pb.rate : prev.rate,
         buffering: pb.buffering !== undefined ? Boolean(pb.buffering) : prev.buffering,
+        buffered_until: typeof pb.buffered_until === "number" ? pb.buffered_until : null,
         sub_visible: pb.sub_visible !== undefined ? Boolean(pb.sub_visible) : prev.sub_visible,
         entry: pb.entry !== undefined ? pb.entry : prev.entry,
         danmaku_track: pb.danmaku_track !== undefined ? Boolean(pb.danmaku_track) : prev.danmaku_track,
@@ -1457,7 +1458,7 @@
         // 播报时间需要刷新。个人暂停时公共时钟仍在走，不能只比较个人位置。
         const next = st.playback;
         if (next.loaded && !st.loadingLabel &&
-            Object.keys(next).every(k => k === "pos" || Object.is(next[k], previous[k]))) {
+            Object.keys(next).every(k => k === "pos" || k === "buffered_until" || Object.is(next[k], previous[k]))) {
           if (showPlayerStage()) renderTimes();
           else if (next.pos !== previous.pos) updateLandingTime();
           return;
@@ -2554,6 +2555,9 @@
         elSeek.style.setProperty("--v", pct.toFixed(2) + "%");
         if (hasDur) bar.follow(elSeek, { pos: shownPos, pct, key: pb.entry ?? pb.item_id, rate: pb.paused ? 0 : pb.rate || 1 });
       }
+      // 缓冲属于本机正在看的画面，所以只画在自己的进度条上。
+      const buffer = hasDur && pb.buffered_until > pb.pos ? Math.min(100, pb.buffered_until / pb.dur * 100).toFixed(1) + "%" : "0%";
+      if (buffer !== lastBuffer) elSeek.style.setProperty("--buf", lastBuffer = buffer);
       const cur = pb.loaded ? fmtTime(shownPos) : "--:--";
       const dur = hasDur ? fmtTime(pb.dur) : "--:--";
       if (elTimeCur.textContent !== cur) elTimeCur.textContent = cur;

@@ -1053,6 +1053,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* 细巧进度滑块 */
 .yqk-range {
+  --fill: var(--yqk-accent);
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -1065,7 +1066,11 @@ h1, h2, h3, p { margin: 0; }
 .yqk-range::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--yqk-accent) var(--v, 0%), var(--yqk-rail-bg) var(--v, 0%));
+  /* 已播放、已缓冲、未加载。没有缓冲数据时只有前后两段。 */
+  background: linear-gradient(to right,
+    var(--fill) var(--v, 0%),
+    var(--yqk-buffer-bg) var(--v, 0%) max(var(--v, 0%), var(--buf, 0%)),
+    var(--yqk-rail-bg) max(var(--v, 0%), var(--buf, 0%)));
   transition: height 0.12s;
 }
 .yqk-range:hover:not(:disabled)::-webkit-slider-runnable-track { height: 5px; }
@@ -1075,7 +1080,7 @@ h1, h2, h3, p { margin: 0; }
   height: 11px;
   margin-top: -4px;
   border-radius: 50%;
-  background: var(--yqk-accent);
+  background: var(--fill);
   border: none;
   transform: scale(0.8);
   transition: transform var(--yqk-ease);

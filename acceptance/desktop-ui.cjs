@@ -1483,6 +1483,99 @@ check("悬停进度条显示目标时间和影响范围，提示不超出播控�
   await p.keyboard.up("Shift");
 });
 
+check("缓冲段只画在自己的进度条上，没有可靠数据时消失", async (p, act, choose) => {
+  await choose("private");
+  const send = patch => p.evaluate(patch => {
+    const { mock, app } = YqkPreview, bar = document.querySelector("#yqk-seek");
+    mock.hostEvent("playback.updated", { ...app.getState().playback, loaded: true, ready: true, paused: true, dur: 200, ...patch });
+    return [bar.style.getPropertyValue("--buf"), document.querySelector("#yqk-seek-public").style.getPropertyValue("--buf")];
+  }, patch);
+  assert.deepEqual(await send({ pos: 50, buffered_until: 80 }), ["40.0%", ""]);
+  for (const value of [null, undefined, 20, "90", NaN]) {
+    await send({ pos: 50, buffered_until: 80 });
+    assert.equal((await send({ pos: 50, buffered_until: value }))[0], "0%", String(value));
+  }
+  assert.equal((await send({ pos: 50, buffered_until: 900 }))[0], "100.0%");
+});
+
+const SKINS = ["hunter", "slant"].map(name =>
+  JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/packages/yiqikan." + name + "/1.0.0.yqk.json"), "utf8")));
+
+// 用真实清单和假的本机桥检查市场页面，安装流程由 test_desktop_seekbar.py 验收。
+async function openSkins(p, installed) {
+  await p.evaluate(({ skins, installed }) => {
+    const { mock } = YqkPreview, request = mock.request;
+    window.saved = [];
+    mock.request = async (type, data) => {
+      if (!type.startsWith("market.")) return request(type, data);
+      if (type === "market.configure") { window.saved.push(data.settings); return {}; }
+      const row = m => ({ id: m.id, version: m.version, name: m.name, author: m.author, description: m.description,
+        kind: m.kind, permissions: m.permissions, compatible: true, installed: installed ? m.version : null, enabled: installed, update: null });
+      if (type === "market.detail") {
+        const m = skins.find(s => s.id === data.id), settings = window.saved.at(-1) || m.defaults;
+        return { manifest: m, sha256: "0", compatible: true, installed: installed ? m.version : null, installed_settings: installed ? settings : null,
+          enabled: installed, grants: installed ? m.permissions : [], settings, releases: [{ version: m.version, compatible: true }], revision: 1, api: 1 };
+      }
+      const items = skins.filter(s => !data.category || ["all", s.kind].includes(data.category)).map(row);
+      return { items, total: items.length, offset: 0, page_size: 20, active: {}, warnings: [], revision: 1 };
+    };
+  }, { skins: SKINS, installed });
+  await p.locator('[data-act="drawer-plugins"]:visible').first().click();
+  await p.locator(".mk-row").first().waitFor();
+}
+
+check("安装前就能预览进度条外观，外观分类可以筛选，说明里写明用途", async (p, act, choose) => {
+  await choose("solo");
+  await openSkins(p, false);
+  await p.selectOption(".mk-category", "seekbar");
+  await p.locator(".mk-row").nth(1).waitFor();
+  assert.match(await p.locator(".mk-row").first().innerText(), /更换本机进度条外观/);
+  await p.locator(".mk-view").first().click();
+  const box = p.locator(".mk-bars");
+  await box.waitFor();
+  const read = name => box.evaluate((el, name) => el.style.getPropertyValue(name), name);
+  assert.equal(await read("--bar-hue"), String(SKINS[0].defaults.hue));
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin")), false, "只预览，不影响播放器");
+  assert.equal(await p.locator(".mk-values").count(), 0);
+  await p.click('[data-mk="back"]');
+  await p.locator(".mk-view").nth(1).click();
+  await p.waitForFunction(() => /颜色跟随主题/.test(document.querySelector(".mk-bars small")?.textContent));
+  assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
+});
+
+check("拖动外观参数时预览同步变化，保存完整的六个数字，音量滑条不受影响", async (p, act, choose) => {
+  await choose("solo");
+  await openSkins(p, true);
+  await p.locator(".mk-view").first().click();
+  await p.waitForSelector(".mk-bars");
+  assert.equal(await p.locator(".mk-values input").count(), 6);
+  const set = (name, value) => p.locator('.mk-values input[name="' + name + '"]').evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }, String(value));
+  const read = name => p.locator(".mk-bars").evaluate((el, name) => el.style.getPropertyValue(name), name);
+  const jumping = () => p.locator(".mk-bars .yqk-range").first().evaluate(el => el.getAnimations().some(a => a.id === "trail"));
+  await set("hue", 210);
+  await set("tint", 40);
+  await set("height", 6.5);
+  assert.deepEqual([await read("--bar-hue"), await read("--bar-tint"), await read("--bar-h")], ["210", "40%", "6.5px"]);
+  assert.equal(await jumping(), false);
+  await set("trail", 1.5);
+  assert.equal(await jumping(), true, "改残影时长后演示一次");
+  await p.click('[data-mk="save"]');
+  await p.waitForFunction(() => window.saved.length === 1);
+  assert.deepEqual(await p.evaluate(() => window.saved[0]), { ...SKINS[0].defaults, hue: 210, tint: 0.4, height: 6.5, trail: 1.5 });
+  await p.click('[data-mk="defaults"]');
+  assert.equal(await read("--bar-hue"), String(SKINS[0].defaults.hue));
+
+  await p.evaluate(value => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: value }), SKINS[0].defaults);
+  await p.hover("#yqk-btn-volume");
+  const volume = await p.waitForSelector("#adjust-volume");
+  assert.equal(await volume.evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
+  assert.notEqual(await p.locator("#yqk-seek").evaluate(el => getComputedStyle(el).getPropertyValue("--bar-paint")), "");
+});
+
 check("另一个窗口换外观立即跟上，路过音量按钮不顶掉已打开的菜单", async (p, act, choose) => {
   await choose("solo");
   await p.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "yqk-theme", newValue: "light" })));
@@ -1513,7 +1606,7 @@ check("双窗静止心跳不写入界面，走时只更新进度，静音与换�
       observer.observe(document.body, {subtree:true, attributes:true, characterData:true, childList:true});
       for (let i=0;i<5;i++) send({});
       const same = observer.takeRecords().length;
-      send({pos:62});
+      send({pos:62, buffered_until:90});
       const advancing = observer.takeRecords().length;
       observer.disconnect();
       const time = q(role === "player" ? "#yqk-time-cur" : ".yqk-mini-bar .yqk-hero-sub").textContent;
@@ -1525,7 +1618,7 @@ check("双窗静止心跳不写入界面，走时只更新进度，静音与换�
   });
   for (const row of result) {
     assert.equal(row.same,0,JSON.stringify(row));
-    assert.ok(row.advancing > 0 && row.advancing <= 3, JSON.stringify(row));
+    assert.ok(row.advancing > 0 && row.advancing <= 4, JSON.stringify(row));
     assert.match(row.time,/01:02/);
     assert.equal(row.muted,"true");
     assert.equal(row.title,"片段乙");
