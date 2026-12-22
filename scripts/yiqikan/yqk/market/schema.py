@@ -26,12 +26,14 @@ PERMISSIONS = {
     "break": ("playback.clock", "ui.notice"),
     "danmaku": ("danmaku.style",),
     "seekbar": ("ui.seekbar",),
+    "theme": ("ui.theme",),
 }
 LIMITS = {
     "break": {"minutes": (1, 180)},
     "danmaku": {"size": (20, 80), "duration": (4, 20), "area": (.1, 1), "opacity": (.1, 1)},
     "seekbar": {"hue": (0, 360), "mine": (0, 360), "tint": (0, 1),
                 "height": (4, 10), "slant": (0, 45), "trail": (0, 1.5)},
+    "theme": {"hue": (0, 360), "vivid": (0, 1), "base": (0, 360), "wash": (0, 1)},
 }
 FIELDS = {"schema", "id", "version", "name", "author", "description", "changes", "api",
           "kind", "permissions", "defaults"}

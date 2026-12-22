@@ -135,6 +135,110 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "主色和底色均为 260°，鲜艳程度降到最低，底色浓度 10%。",
+        "defaults": {
+          "base": 260,
+          "hue": 260,
+          "vivid": 0,
+          "wash": 0.1
+        },
+        "description": "接近灰阶的蓝灰配色，让片单和控制栏的颜色更淡。",
+        "id": "yiqikan.ink",
+        "kind": "theme",
+        "name": "墨白",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "f101110f4725822c48876e9a4dadb1ce6ffbdb21dbbc06198a35060bb662f49d"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 145°，底色 130°，鲜艳程度 60%，底色浓度 55%。",
+        "defaults": {
+          "base": 130,
+          "hue": 145,
+          "vivid": 0.6,
+          "wash": 0.55
+        },
+        "description": "清新的茶绿色按钮配浅绿底色。深色模式下保留柔和的绿调。",
+        "id": "yiqikan.matcha",
+        "kind": "theme",
+        "name": "抹茶",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "2c1b80f58cba1b33d40d9535e7931119ac220fd2a1318cc0b7a7602316323272"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 250°，底色 255°，鲜艳程度 75%，底色浓度 55%。",
+        "defaults": {
+          "base": 255,
+          "hue": 250,
+          "vivid": 0.75,
+          "wash": 0.55
+        },
+        "description": "深蓝强调色搭配淡蓝底色。放映窗和侧边栏同时变色，深浅模式仍可单独切换。",
+        "id": "yiqikan.night",
+        "kind": "theme",
+        "name": "夜航",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "c569af6d72d4f6876d9584dd855244d9f2eda1838888f1ef4bddce80ebcbd5e7"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 0°，底色 10°，鲜艳程度 70%，底色浓度 50%。",
+        "defaults": {
+          "base": 10,
+          "hue": 0,
+          "vivid": 0.7,
+          "wash": 0.5
+        },
+        "description": "用樱花粉标出选中的按钮和标签，背景带一点暖色。",
+        "id": "yiqikan.sakura",
+        "kind": "theme",
+        "name": "樱粉",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "2761715f0de3a44bcf832abd92378b5c32e19f18cd59f23ea0b1e8cff3676c16"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "首版采用 24 度斜角，跳转残影持续半秒。",
         "defaults": {
           "height": 7,

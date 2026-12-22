@@ -177,7 +177,8 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "    importlib.import_module(mod.name)\n"
                     "from yqk.market import catalog, schema\n"
                     "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
-                    "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant'):\n"
+                    "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
+                    "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)

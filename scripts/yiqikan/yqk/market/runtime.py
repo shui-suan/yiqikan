@@ -44,7 +44,8 @@ class Runtime:
         self.lock = asyncio.Lock()
         self.busy = 0
         self.refreshing = False
-        self.style = self.clock = self.clock_id = self.seekbar = None
+        self.style = self.clock = self.clock_id = None
+        self.seekbar = self.theme = None
         self.revision = -1
         self.issue = None
         self.retry_at = None
@@ -130,7 +131,8 @@ class Runtime:
 
     def appearance(self):
         # Never expose a mutable reference to the settings or the package metadata.
-        return {"seekbar": dict(self.seekbar) if self.seekbar is not None else None}
+        return {"seekbar": dict(self.seekbar) if self.seekbar is not None else None,
+                "theme": dict(self.theme) if self.theme is not None else None}
 
     def _apply(self, state):
         effects = active(state)
@@ -143,8 +145,10 @@ class Runtime:
             self.clock_id = clock_id
             self.clock = WatchClock(reminder["minutes"])
         self.revision = state["revision"]
-        if self.seekbar != effects.get("seekbar"):
-            self.seekbar = effects.get("seekbar")
+        # Subscribers replace their whole appearance, including on cold start.
+        seekbar, theme = effects.get("seekbar"), effects.get("theme")
+        if self.seekbar != seekbar or self.theme != theme:
+            self.seekbar, self.theme = seekbar, theme
             self.bridge.emit_entry("appearance.updated", self.appearance())
         if self.style != effects.get("danmaku"):
             self.style = effects.get("danmaku")

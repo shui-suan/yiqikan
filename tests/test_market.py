@@ -17,7 +17,7 @@ from yqk.market import schema as s
 from yqk.market.catalog import INDEX_URL, download
 from yqk.market.runtime import Runtime, WatchClock
 from yqk.market.service import Market
-from yqk.market.state import active
+from yqk.market.state import LATEST_FORMAT, active
 from yqk.plugin import PluginContext
 
 REST = "yiqikan.break"
@@ -320,7 +320,7 @@ class StoreTests(unittest.TestCase):
     def test_future_schema_is_read_only_even_after_confirmed_repair(self):
         self.install()
         path = self.market.local.path
-        future = as_file(dict(schema=3, installed={}, unknown="leave intact")).encode()
+        future = as_file(dict(schema=LATEST_FORMAT + 1, installed={}, unknown="leave intact")).encode()
         path.write_bytes(future)
         page = self.cmd("list")
         self.assertTrue(page["damaged"])

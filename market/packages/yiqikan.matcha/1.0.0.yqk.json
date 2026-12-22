@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.matcha",
+  "version": "1.0.0",
+  "name": "抹茶",
+  "author": "一起看",
+  "description": "清新的茶绿色按钮配浅绿底色。深色模式下保留柔和的绿调。",
+  "changes": "主色 145°，底色 130°，鲜艳程度 60%，底色浓度 55%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 145,
+    "vivid": 0.6,
+    "base": 130,
+    "wash": 0.55
+  }
+}

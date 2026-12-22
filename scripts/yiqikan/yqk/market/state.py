@@ -12,6 +12,9 @@ from ..queue_store import file_lock, write_json
 from . import schema as s
 
 SOURCES = ("catalog", "local")
+# Earliest reader that understands each installed kind, including disabled ones.
+STATE_FORMAT = {"break": 1, "danmaku": 1, "seekbar": 2, "theme": 3}
+LATEST_FORMAT = max(STATE_FORMAT.values())
 BLOCKED = {
     "STORAGE_ERROR": "暂时读不到插件存档，已暂停插件并会自动重试。请检查文件占用和读取权限。",
     "NEWER_FORMAT": "该存档需要新版播放器，插件已暂停。原文件已保留。",
@@ -94,10 +97,10 @@ class LocalState:
     def load(self):
         try:
             state = s.loads(s.read_file(self.path, s.MAX_STATE), s.MAX_STATE)
-            if isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] > 2:
+            if isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] > LATEST_FORMAT:
                 return empty(), "NEWER_FORMAT"
             s.fields(state, ("schema", "revision", "installed"))
-            if (type(state["schema"]) is not int or state["schema"] not in (1, 2) or
+            if (type(state["schema"]) is not int or not 1 <= state["schema"] <= LATEST_FORMAT or
                     type(state["revision"]) is not int or not 0 <= state["revision"] < 2**52 or
                     not isinstance(state["installed"], dict) or len(state["installed"]) > s.MAX_INSTALLED):
                 s.invalid()
@@ -145,12 +148,10 @@ class LocalState:
             state["revision"] = (state["revision"] + 1) % 2**52 or 1
             if len(state["installed"]) > s.MAX_INSTALLED:
                 raise BridgeError("LIMIT", "最多安装 %d 个插件" % s.MAX_INSTALLED)
-            for pid, row in state["installed"].items():
-                validate_row(pid, row)
-            # v0.8.0 treats an unknown kind as a damaged record and offers to
-            # delete it during repair. Its newer-schema guard is read-only.
-            state["schema"] = 2 if any(metadata(r)["kind"] == "seekbar"
-                                       for r in state["installed"].values()) else 1
+            # Old clients may discard unknown kinds during repair. Use their
+            # read-only newer-format guard until the last such plugin is removed.
+            state["schema"] = max((STATE_FORMAT[validate_row(pid, row)["kind"]]
+                                   for pid, row in state["installed"].items()), default=1)
             if len(json.dumps(state, ensure_ascii=False, indent=1).encode()) >= s.MAX_STATE:
                 raise BridgeError("LIMIT", "插件配置过大")
             write_json(str(self.path), state)

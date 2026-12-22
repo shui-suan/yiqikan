@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.night",
+  "version": "1.0.0",
+  "name": "夜航",
+  "author": "一起看",
+  "description": "深蓝强调色搭配淡蓝底色。放映窗和侧边栏同时变色，深浅模式仍可单独切换。",
+  "changes": "主色 250°，底色 255°，鲜艳程度 75%，底色浓度 55%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 250,
+    "vivid": 0.75,
+    "base": 255,
+    "wash": 0.55
+  }
+}

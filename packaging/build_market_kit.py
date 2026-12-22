@@ -15,6 +15,7 @@ KIT = "Yiqikan-Plugin-Kit-API1"
 FILES = (
     "LICENSE", "docs/MARKET.md", "market/README.md", "market/index.json", "market/index.v2.json",
     "market/templates/break.yqk.json", "market/templates/danmaku.yqk.json", "market/templates/seekbar.yqk.json",
+    "market/templates/theme.yqk.json",
     "tools/build_market.py", "scripts/yiqikan/yqk/__init__.py", "scripts/yiqikan/yqk/common.py",
     "scripts/yiqikan/yqk/market/__init__.py", "scripts/yiqikan/yqk/market/schema.py",
 )
@@ -51,7 +52,7 @@ def build(destination):
             z.extractall(folder)
         out = folder / KIT
         run(out, "--check", "--against", "market/index.v2.json")
-        for kind in ("break", "danmaku", "seekbar"):
+        for kind in ("break", "danmaku", "seekbar", "theme"):
             pid = "studio." + kind
             run(out, "--root", "trial", "--new", kind, "--id", pid, "--name", kind, "--author", "Studio")
             run(out, "--validate", f"trial/packages/{pid}/1.0.0.yqk.json")

@@ -34,7 +34,7 @@ class CatalogToolTests(unittest.TestCase):
 
     def test_templates_load_from_index_and_offline(self):
         offline = Market(self.folder / "offline")
-        templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观"}
+        templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观", "theme": "本地配色"}
         for kind, name in templates.items():
             pid = "studio." + kind
             self.run_tool("--new", kind, "--id", pid, "--name", name, "--author", "独立开发者")

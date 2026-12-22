@@ -1,4 +1,4 @@
-"""Local seekbar lifecycle and subscriptions. No display, mpv or network."""
+"""Local seekbar and theme lifecycles. No display, mpv or network."""
 import json
 from pathlib import Path
 import sys
@@ -17,6 +17,8 @@ from yqk.market.service import Market
 
 HUNTER = "yiqikan.hunter"
 SLANT = "yiqikan.slant"
+NIGHT = "yiqikan.night"
+MATCHA = "yiqikan.matcha"
 INDEX = (ROOT / "market/index.v2.json").read_bytes()
 OLD_INDEX = (ROOT / "market/index.json").read_bytes()
 PACKAGES = s.parse_index(INDEX)
@@ -27,7 +29,9 @@ class CatalogTests(unittest.TestCase):
     def test_legacy_catalog_is_only_the_original_kinds(self):
         self.assertEqual(s.API, 1)
         old = s.parse_index(OLD_INDEX)
-        self.assertEqual(old, {k: v for k, v in PACKAGES.items() if k not in (HUNTER, SLANT)})
+        legacy = {pid: versions for pid, versions in PACKAGES.items()
+                  if next(iter(versions.values()))["kind"] in ("break", "danmaku")}
+        self.assertEqual(old, legacy)
         self.assertEqual({item["kind"] for group in old.values() for item in group.values()},
                          {"break", "danmaku"})
 
@@ -45,6 +49,23 @@ class CatalogTests(unittest.TestCase):
                      dict(defaults=dict(SKIN["defaults"], css="color: red")), dict(script="x.js")):
             with self.assertRaises(BridgeError):
                 s.manifest(dict(SKIN, **edit))
+
+    def test_theme_only_accepts_four_bounded_numbers_and_one_permission(self):
+        theme = PACKAGES[NIGHT]["1.0.0"]
+        self.assertEqual(theme["permissions"], ["ui.theme"])
+        for key, high in (("hue", 360), ("base", 360), ("vivid", 1), ("wash", 1)):
+            for value in (0, .5, high):
+                s.manifest(dict(theme, defaults=dict(theme["defaults"], **{key: value})))
+            for value in (-.01, high + .01, True, None, "red", float("inf"), float("nan")):
+                with self.subTest(key=key, value=value), self.assertRaises(BridgeError):
+                    s.manifest(dict(theme, defaults=dict(theme["defaults"], **{key: value})))
+            with self.assertRaises(BridgeError):
+                s.manifest(dict(theme, defaults={k: v for k, v in theme["defaults"].items() if k != key}))
+        for extra in (dict(permissions=[]), dict(permissions=["ui.seekbar"]),
+                      dict(permissions=["ui.theme", "ui.seekbar"]), dict(script="color.js"),
+                      dict(defaults=dict(theme["defaults"], css="color:red"))):
+            with self.assertRaises(BridgeError):
+                s.manifest(dict(theme, **extra))
 
     def test_future_kinds_are_skipped_only_for_readers(self):
         other = dict(SKIN, id="later.example", kind="later", permissions=["ui.later"])
@@ -124,8 +145,8 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
                            sha256=info["sha256"], revision=info["revision"], **extra)
         return info["settings"]
 
-    async def verify(self, expected, changed=True):
-        payload = {"seekbar": expected}
+    async def verify(self, expected, changed=True, *, theme=None):
+        payload = {"seekbar": expected, "theme": theme}
         emitted = [ev["payload"] for ev in self.events if ev["type"] == "appearance.updated"]
         self.assertEqual(emitted, [payload] if changed else [])
         hello = await self.bridge.command("hello", {}, "entry:desktop")
@@ -163,6 +184,70 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(None, False)
         self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
         self.assertTrue((await self.request("detail", id="yiqikan.break"))["enabled"])
+
+    async def test_themes_share_events_with_bars_but_not_activation_or_permissions(self):
+        themes = await self.request("list", category="theme")
+        self.assertEqual({r["name"] for r in themes["items"]}, {"夜航", "抹茶", "樱粉", "墨白"})
+        self.assertEqual((await self.request("list", category="theme", query="夜航"))["total"], 1)
+        night = await self.install(NIGHT)
+        await self.verify(None, theme=night)
+        self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 3)
+        hunter = await self.install(HUNTER)
+        await self.verify(hunter, theme=night)
+        green = await self.install(MATCHA)
+        await self.verify(hunter, theme=green)
+        self.assertFalse((await self.request("detail", id=NIGHT))["enabled"])
+        self.bridge.snapshot()["appearance"]["theme"].clear()
+        await self.verify(hunter, False, theme=green)
+        self.restart()
+        await self.bridge._market().request("_startup", {})
+        await self.verify(hunter, theme=green)
+        custom = dict(green, hue=0, vivid=0, wash=0)
+        await self.request("settings", id=MATCHA, settings=custom)
+        await self.verify(hunter, theme=custom)
+        await self.request("toggle", id=HUNTER, enabled=False)
+        await self.verify(None, theme=custom)
+        await self.request("toggle", id=HUNTER, enabled=True)
+        await self.verify(hunter, theme=custom)
+        await self.request("permissions", id=MATCHA, grants=[])
+        await self.verify(hunter)
+        with self.assertRaises(BridgeError):
+            await self.request("toggle", id=MATCHA, enabled=True)
+        await self.request("uninstall", id=MATCHA)
+        # Even an inactive theme must be protected from older readers.
+        self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 3)
+        await self.request("uninstall", id=NIGHT)
+        await self.verify(hunter, False)
+        self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 2)
+        await self.request("uninstall", id=HUNTER)
+        await self.verify(None)
+        self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
+
+    async def test_local_theme_update_and_storage_failure(self):
+        pid = "studio.ocean"
+        obj = dict(PACKAGES[NIGHT]["1.0.0"], id=pid, author="Studio")
+        slant = await self.install(SLANT)
+        await self.verify(slant)
+        theme = await self.install(pid, obj)
+        await self.verify(slant, theme=theme)
+        custom = dict(theme, wash=.25)
+        await self.request("settings", id=pid, settings=custom)
+        await self.verify(slant, theme=custom)
+        with self.assertRaises(BridgeError):
+            await self.request("settings", id=pid, settings=dict(custom, base="360"))
+        await self.verify(slant, False, theme=custom)
+        update = dict(obj, version="1.0.1", defaults=dict(theme, hue=15, wash=.1))
+        await self.install(pid, update, "update")
+        await self.verify(slant, theme=dict(custom, hue=15))
+        await self.request("rollback", id=pid)
+        await self.verify(slant, theme=custom)
+        with patch.object(s, "read_file", side_effect=PermissionError):
+            await self.bridge.market.request("_startup", {})
+            await self.verify(None)
+        await self.bridge.market.request("_startup", {})
+        await self.verify(slant, theme=custom)
+        await self.request("uninstall", id=pid)
+        await self.verify(slant)
 
     async def test_local_update_rollback_and_bad_save(self):
         pid = "studio.custom"
