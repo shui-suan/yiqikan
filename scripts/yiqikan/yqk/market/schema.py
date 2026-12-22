@@ -25,10 +25,13 @@ VERSION = re.compile(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}")
 PERMISSIONS = {
     "break": ("playback.clock", "ui.notice"),
     "danmaku": ("danmaku.style",),
+    "seekbar": ("ui.seekbar",),
 }
 LIMITS = {
     "break": {"minutes": (1, 180)},
     "danmaku": {"size": (20, 80), "duration": (4, 20), "area": (.1, 1), "opacity": (.1, 1)},
+    "seekbar": {"hue": (0, 360), "mine": (0, 360), "tint": (0, 1),
+                "height": (4, 10), "slant": (0, 45), "trail": (0, 1.5)},
 }
 FIELDS = {"schema", "id", "version", "name", "author", "description", "changes", "api",
           "kind", "permissions", "defaults"}
@@ -151,7 +154,7 @@ def permissions(kind, names, required=False):
     return [key for key in allowed if key in names]
 
 
-def manifest(obj):
+def _metadata(obj):
     fields(obj, FIELDS)
     if type(obj["schema"]) is not int or obj["schema"] != 1:
         invalid("无法识别的插件格式版本")
@@ -163,13 +166,27 @@ def manifest(obj):
     fields(api, ("min", "max"))
     if any(type(n) is not int for n in api.values()) or not 1 <= api["min"] <= api["max"] <= 9999:
         invalid("兼容版本范围不合法")
+    if not isinstance(obj["kind"], str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", obj["kind"]):
+        invalid("无效的插件类型")
+    try:
+        length = len(encode(obj))
+    except (ValueError, OverflowError):
+        invalid()
+    if length > MAX_PACKAGE:
+        invalid("插件过大")
+
+
+def _behavior(obj):
     kind = obj["kind"]
-    if not isinstance(kind, str) or kind not in PERMISSIONS:
+    if kind not in PERMISSIONS:
         invalid("当前版本不支持这种插件类型")
     permissions(kind, obj["permissions"], required=True)
     settings(kind, obj["defaults"])
-    if len(encode(obj)) > MAX_PACKAGE:
-        invalid("插件过大")
+
+
+def manifest(obj):
+    _metadata(obj)
+    _behavior(obj)
     return obj
 
 
@@ -187,20 +204,25 @@ def release(obj):
     return {"sha256": digest(obj), "manifest": obj}
 
 
-def check_release(row):
+def check_release(row, *, skip_unknown=False):
     fields(row, ("sha256", "manifest"))
-    obj = manifest(row["manifest"])
+    obj = row["manifest"]
+    _metadata(obj)
+    if not skip_unknown or obj["kind"] in PERMISSIONS:
+        _behavior(obj)
+    elif not isinstance(obj["defaults"], dict) or not isinstance(obj["permissions"], list):
+        invalid()
     if digest(obj) != row["sha256"]:
         invalid("插件校验失败，内容与索引不一致")
     return obj
 
 
-def catalog(rows):
+def catalog(rows, *, skip_unknown=False):
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_RELEASES:
         invalid("索引条目数量不合法")
     result = {}
     for row in rows:
-        obj = check_release(row)
+        obj = check_release(row, skip_unknown=skip_unknown)
         key = obj["id"]
         versions = result.setdefault(key, {})
         if obj["version"] in versions:
@@ -210,15 +232,22 @@ def catalog(rows):
             if any(first[k] != obj[k] for k in ("kind", "author")):
                 invalid("同一插件的作者和类型必须一致")
         versions[obj["version"]] = obj
+    if skip_unknown:
+        # Only the feed reader can opt in. Check the entire envelope, hashes
+        # and namespace collisions before discarding unsupported entries.
+        result = {key: group for key, group in result.items()
+                  if next(iter(group.values()))["kind"] in PERMISSIONS}
+        if not result:
+            invalid("索引中没有当前播放器支持的插件类型")
     return result
 
 
-def parse_index(raw):
+def parse_index(raw, *, skip_unknown=False):
     doc = loads(raw, MAX_INDEX)
     fields(doc, ("schema", "releases"))
     if type(doc["schema"]) is not int or doc["schema"] != 1:
         invalid("无法识别的索引版本")
-    return catalog(doc["releases"])
+    return catalog(doc["releases"], skip_unknown=skip_unknown)
 
 
 def build_index(packages):

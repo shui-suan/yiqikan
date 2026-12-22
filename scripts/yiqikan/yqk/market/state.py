@@ -62,7 +62,7 @@ def validate_row(pid, row):
 
 
 def active(state):
-    """Only project the settings required by the two trusted handlers."""
+    """Only project the settings required by the trusted handlers."""
     result = {}
     for row in state["installed"].values():
         obj = metadata(row)
@@ -94,10 +94,10 @@ class LocalState:
     def load(self):
         try:
             state = s.loads(s.read_file(self.path, s.MAX_STATE), s.MAX_STATE)
-            if isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] > 1:
+            if isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] > 2:
                 return empty(), "NEWER_FORMAT"
             s.fields(state, ("schema", "revision", "installed"))
-            if (type(state["schema"]) is not int or state["schema"] != 1 or
+            if (type(state["schema"]) is not int or state["schema"] not in (1, 2) or
                     type(state["revision"]) is not int or not 0 <= state["revision"] < 2**52 or
                     not isinstance(state["installed"], dict) or len(state["installed"]) > s.MAX_INSTALLED):
                 s.invalid()
@@ -147,6 +147,10 @@ class LocalState:
                 raise BridgeError("LIMIT", "最多安装 %d 个插件" % s.MAX_INSTALLED)
             for pid, row in state["installed"].items():
                 validate_row(pid, row)
+            # v0.8.0 treats an unknown kind as a damaged record and offers to
+            # delete it during repair. Its newer-schema guard is read-only.
+            state["schema"] = 2 if any(metadata(r)["kind"] == "seekbar"
+                                       for r in state["installed"].values()) else 1
             if len(json.dumps(state, ensure_ascii=False, indent=1).encode()) >= s.MAX_STATE:
                 raise BridgeError("LIMIT", "插件配置过大")
             write_json(str(self.path), state)

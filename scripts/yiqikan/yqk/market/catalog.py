@@ -11,13 +11,13 @@ from ..queue_store import file_lock
 from . import schema as s
 
 
-INDEX_URL = "https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.json"
+INDEX_URL = "https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v2.json"
 
 
 def bundled_index():
     here = Path(__file__).resolve()
-    packaged = here.with_name("index.json")
-    return packaged if packaged.is_file() else here.parents[4] / "market" / "index.json"
+    packaged = here.with_name("index.v2.json")
+    return packaged if packaged.is_file() else here.parents[4] / "market" / packaged.name
 
 
 def download():
@@ -100,26 +100,30 @@ class Catalog:
     def __init__(self, root, bundled=None):
         self.root = Path(root)
         self.bundled = Path(bundled) if bundled else bundled_index()
-        self.cache = self.root / "index.json"
+        self.cache = self.root / "index.v2.json"
         self.snapshot = None
 
     def _snapshot(self):
         # Compare the complete bounded input, including the absence of a file.
         # A replacement can preserve both timestamps and length.
-        inputs = _read(self.bundled), _read(self.cache)
+        cached_raw = _read(self.cache)
+        # Preserve v0.8.0's last good catalog until the first successful refresh.
+        if cached_raw is None:
+            cached_raw = _read(self.root / "index.json")
+        inputs = _read(self.bundled), cached_raw
         previous = self.snapshot
         if previous is not None and previous[0] == inputs:
             return previous
         warnings = []
         cached = {}
         try:
-            base = s.parse_index(inputs[0])
+            base = s.parse_index(inputs[0], skip_unknown=True)
         except BridgeError:
             base = {}
             warnings.append("内置索引不可用，可导入离线包")
         if inputs[1] is not None:
             try:
-                extra = s.parse_index(inputs[1])
+                extra = s.parse_index(inputs[1], skip_unknown=True)
                 base = merge(base, extra)
                 cached = extra
             except BridgeError:
@@ -134,7 +138,7 @@ class Catalog:
 
     def refresh(self):
         raw = download()
-        fresh = s.parse_index(raw)
+        fresh = s.parse_index(raw, skip_unknown=True)
         with file_lock(str(self.root / "catalog.lock"), timeout=.4):
             _, prior, _, cached = self._snapshot()
             merged = merge(prior, fresh)

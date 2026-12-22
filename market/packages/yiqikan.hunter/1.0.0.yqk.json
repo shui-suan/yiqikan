@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "yiqikan.hunter",
+  "version": "1.0.0",
+  "name": "猎人血条",
+  "author": "一起看",
+  "description": "主进度用绿色，个人回看用金色。悬停时展开斜切进度条，跳转后保留短暂残影。",
+  "changes": "首版提供双色进度条和 0.7 秒跳转残影。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "seekbar",
+  "permissions": [
+    "ui.seekbar"
+  ],
+  "defaults": {
+    "hue": 128,
+    "mine": 45,
+    "tint": 1,
+    "height": 9,
+    "slant": 30,
+    "trail": 0.7
+  }
+}

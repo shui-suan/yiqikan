@@ -244,10 +244,10 @@ class App:
         os.makedirs(os.path.join(home, "script-opts"))
         shutil.copytree(os.path.join(SRC, "scripts", "yiqikan"), os.path.join(home, "scripts", "yiqikan"),
                         ignore=shutil.ignore_patterns("__pycache__", "*.log*"))
-        index = os.path.join(SRC, "market", "index.json")
+        index = os.path.join(SRC, "market", "index.v2.json")
         market = os.path.join(home, "scripts", "yiqikan", "yqk", "market")
         if os.path.isdir(market) and os.path.isfile(index):
-            shutil.copyfile(index, os.path.join(market, "index.json"))
+            shutil.copyfile(index, os.path.join(market, "index.v2.json"))
         with open(os.path.join(home, "mpv.conf"), "w", encoding="utf-8") as f:
             f.write("ao=null\n")
         with open(os.path.join(home, "script-opts", "yiqikan.conf"), "w", encoding="utf-8") as f:

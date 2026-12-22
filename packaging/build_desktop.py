@@ -158,7 +158,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
             raise ValueError(f"无效源码路径 {name}")
         copy(scripts / rel, dest / rel)
     subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
-    copy(ROOT / "market/index.json", dest / "yqk/market/index.json")
+    copy(ROOT / "market/index.v2.json", dest / "yqk/market/index.v2.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
          "if IS_WINDOWS then return { utils.join_path(mp.get_script_directory(), '../../../python/pythonw.exe') } end")
     edit(dest / "yiqikan_companion.py", "    cfg = Config.load(args.conf)",
@@ -177,7 +177,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "    importlib.import_module(mod.name)\n"
                     "from yqk.market import catalog, schema\n"
                     "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
-                    "for pid in ('yiqikan.break', 'yiqikan.danmaku'):\n"
+                    "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)
