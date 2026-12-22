@@ -1,7 +1,7 @@
 /* 主题配色。只换色相和浓淡，明度写死，浅色和深色各一套。
  * 预览卡片 .mk-tint 用同一组规则，所以派生颜色都要在这里重写一遍。
  */
-:is(:root[data-theme], .mk-tint).yqk-tinted {
+:is(:root[data-theme], .mk-tint, .mk-presets i).yqk-tinted {
   --tint-chroma: calc(0.02 + 0.13 * var(--tint-vivid));
   --tint-paper: oklch(0.95 0.035 var(--tint-base));
   --yqk-accent: oklch(0.52 var(--tint-chroma) var(--tint-hue));
@@ -20,7 +20,7 @@
   --yqk-surface-card-hover: color-mix(in oklab, var(--yqk-bg) 92%, #1c1e22);
 }
 :root.yqk-tinted:is([data-theme="dark"], [data-theme="auto"].yqk-dim),
-:root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) .mk-tint.yqk-tinted {
+:root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) :is(.mk-tint, .mk-presets i).yqk-tinted {
   --tint-paper: oklch(0.225 0.035 var(--tint-base));
   --yqk-accent: oklch(0.76 calc(var(--tint-chroma) * 0.85) var(--tint-hue));
   --yqk-accent-hover: oklch(0.82 calc(var(--tint-chroma) * 0.8) var(--tint-hue));

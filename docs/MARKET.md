@@ -67,6 +67,12 @@
 
 四项都可填 0，不能省略。界面以百分比显示的数值在清单中用比例表示。例如将 `defaults` 设为 `{"hue": 240, "vivid": 0.8, "base": 0, "wash": 0}`，即可改变主色并保留默认底色。播放器根据当前深浅模式计算明度。主题和进度条各自授权，可同时生效，即使两者都有 `hue` 也要分别保存。
 
+在插件市场的「发现」页，「内置主题」把夜航、抹茶、樱粉和墨白放在同一张卡片中。点色块选中要操作的主题，打勾的色块表示当前生效的主题。选中后再安装或切换。每款主题的设置、授权、更新和卸载相互独立。第三方主题各自列出。
+
+### 调整已安装的插件
+
+在「发现」或「已安装」中点插件旁的「设置」，可以直接调整参数。点插件名仍会从详情顶部打开，方便查看版本和更新记录。休息提醒提供 25、45、60、90 分钟四个常用间隔，也能用滑条选择 1–180 分钟。点「保存设置」后生效，修改间隔会重新计时。列表在开始播放前显示间隔，开始后显示本轮剩余时间。暂停和缓冲期间不扣时间。
+
 ### 通用限制
 
 单包最大 8192 字节。只接受 UTF-8 JSON。重复字段、非有限浮点、超过 12 层嵌套、错误类型或未声明的字段均被拒绝。模板数据不包含 HTML 或 URL 入口，所有显示文字都按文本转义。包中的 `author` 是作者自述。哈希用于一致性检查，不能证明发布者身份。
@@ -163,7 +169,7 @@ python -B acceptance/test_player.py
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `query`、`category`、`filter`、`offset`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。各词须在标识、作者、名称、简介中找到。分类为 all、break、danmaku、seekbar 或 theme，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.list` | 可选 `query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar 或 theme，筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
 | `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
 | `market.inspect` | `package` 为离线 JSON 文本，返回预览，未确认不会安装。 |
 | `market.install` | `id`、`version`、`sha256`、`grants`，离线时另附 `package`。明确同意全部所需权限后生效。 |
@@ -177,6 +183,8 @@ python -B acceptance/test_player.py
 | `market.rollback`、`market.uninstall` | `id`。仅回退会保留当前权限和启用状态。 |
 | `market.refresh` | 无参数。只按用户操作发起请求。 |
 | `market.repair` | `confirm: true`。保留备份并尽可能恢复有效记录。 |
+
+默认情况下，`market.list` 仍逐个返回插件。传入 `"group_themes": true` 后，内置配色也能通过「内置主题」「配色」检索。查询先筛选，再合并内置主题，最后分页。`total` 按列表行计数，`installed` 和 `updates` 仍按插件计数。合并行默认代表已启用的匹配项，`presets` 数组中每项均含独立的插件摘要和当前 `settings`。操作选中的配色时应使用该项的标识、版本和摘要。
 
 桌面收到 `plugin.event` 且 `plugin_id=market`、`name=changed` 时，可按 `data.reason` 区分更新。值为 `catalog` 只刷新列表，不丢弃已打开的详情或离线预览。值为 `state` 时比较 `revision` 和 `issue`。如果其他窗口在编辑期间保存了设置或撤销了权限，先保留草稿并要求重新读取。安装与保存仍以服务端的包摘要和存档版本校验为准。
 

@@ -26,6 +26,7 @@
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
     back: '<path d="m10 5-7 7 7 7M3 12h17"/>',
     check: '<path d="m4 12 5 5L20 6"/>',
+    adjust: '<path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
     right: '<path d="m9 5 7 7-7 7"/>',
     shield: '<path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5Zm-4 9 3 3 5-5"/>'
   };
@@ -67,7 +68,7 @@
   function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
     let tab = "all", category = "all", filter = "installed", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
-    let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft;
+    let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, selectedTheme;
     let nativeKey, hasDanmaku = enabled("danmaku");
     let pendingLeave = null, returnFocus = null, confirmFocus = null;
     let refreshing = false, pendingCatalog = false, pendingState = null;
@@ -147,6 +148,11 @@
       dirty = false;
       await next();
     }
+    function settingsFirst() {
+      return detail && !preview && detail.compatible && !detail.damaged &&
+        detail.installed === detail.manifest.version &&
+        lastFocus?.action === "settings" && lastFocus.id === detail.manifest.id;
+    }
     function chrome(subpage) {
       $(".mk-nav").hidden = subpage;
       $(".mk-filters").hidden = subpage || tab === "builtin";
@@ -154,7 +160,8 @@
       $('[data-mk="back"]').hidden = !subpage;
       $('[data-mk="refresh"]').hidden = subpage || tab === "builtin";
       $('[data-mk="import"]').hidden = subpage || tab === "builtin";
-      $("h3").textContent = subpage ? (preview ? "确认离线包" : "插件详情") : "插件市场";
+      $("h3").textContent = !subpage ? "插件市场" : preview ? "确认离线包" :
+        settingsFirst() ? detail.manifest.name : "插件详情";
       motion.swap($(".mk-nav"), () => root.querySelectorAll("[data-tab]").forEach(el =>
         el.setAttribute("aria-pressed", el.dataset.tab === tab)), subpage);
     }
@@ -166,19 +173,25 @@
     }
     function clockSlot(id, clock, editable = false) {
       if (id !== clock?.id) return "";
-      return `<div class="mk-clock" data-clock="${esc(id)}">
+      return `<span class="mk-clock" data-clock="${esc(id)}">
         <span></span><time></time>${editable ? btn("reset-clock", "重新计时", "quiet") : ""}
-        <progress aria-label="本轮实际观看时间"></progress></div>`;
+        <progress aria-label="本轮实际观看时间"></progress></span>`;
     }
     function renderClock(value, fresh = false) {
       if (fresh) clockBox = $(".mk-clock");
       if (!clockBox || clockBox.dataset.clock !== value?.id || !value?.period) return;
-      clockBox.querySelector("span").textContent = value.counting ? "观看计时中" : value.elapsed ? "计时已暂停" : "等待播放";
-      clockBox.querySelector("time").textContent = minutes(value.elapsed) + " / " + minutes(value.period);
+      const reset = clockBox.querySelector("button");
+      const idle = !value.elapsed && !value.counting;
+      const label = clockBox.querySelector("span"), time = clockBox.querySelector("time");
+      label.textContent = value.counting ? "计时中" : idle ? "等待播放" : "已暂停";
+      time.textContent = idle ? `每 ${value.period / 60} 分钟` : "剩余 " + minutes(value.period - value.elapsed);
+      const elapsed = `已观看 ${minutes(value.elapsed)} / ${minutes(value.period)}`;
+      clockBox.title = elapsed;
       const bar = clockBox.querySelector("progress");
+      bar.hidden = idle;
       bar.max = value.period;
       bar.value = value.elapsed;
-      const reset = clockBox.querySelector("button");
+      bar.setAttribute("aria-valuetext", elapsed);
       if (reset) reset.disabled = !value.elapsed || stale;
     }
     // Piggyback on visible playback reports. There is no background timer or
@@ -192,38 +205,81 @@
       try {
         const value = await request("clock");
         if (dead || busy || stale || box !== clockBox || !value?.id) return;
+        const previous = (detail || page).clock;
+        if (!box.dataset.offline && previous?.id === value.id && previous.elapsed === value.elapsed &&
+            previous.period === value.period && previous.counting === value.counting) return;
+        delete box.dataset.offline;
         (detail || page).clock = value;
         renderClock(value);
       } catch (_) {
         // Ordinary operations report connection errors. Do not interrupt a
         // settings draft with a secondary error while the player reconnects.
-        if (box.isConnected) box.querySelector("span").textContent = "等待连接";
+        if (box.isConnected && box === clockBox) {
+          box.dataset.offline = "true";
+          box.querySelector("span").textContent = "等待连接";
+        }
       } finally { clockPending = false; }
+    }
+    // A colour choice is local to the drawer. Only the explicit action beside it
+    // can install, enable or edit that particular package.
+    function selected(item) {
+      return item?.presets?.find(p => p.id === selectedTheme) || item;
+    }
+    function presetStrip(presets, row, i) {
+      if (!presets) return "";
+      return `<div class="mk-presets" role="group" aria-label="选择内置主题">${presets.map(p => {
+        const state = p.enabled ? "使用中" : p.installed ? "已停用" : "未安装";
+        const label = esc(p.name) + " · " + state + (p.update ? " · 有更新" : "");
+        return btn("preset", `<i>${p.enabled ? glyph("check", 12) : ""}</i>${esc(p.name)}`, "quiet",
+          `data-i="${i}" data-preset="${esc(p.id)}" aria-pressed="${p.id === row.id}" title="${label}" aria-label="${label}"`);
+      }).join("")}</div>`;
+    }
+    function listRow(item, i) {
+      const row = selected(item), presets = item.presets;
+      const needsDanmaku = row.enabled && row.kind === "danmaku" && !enabled("danmaku");
+      const status = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" : row.enabled ? "已启用" : "已停用";
+      const name = esc(row.name), title = presets ? "内置主题" : name;
+      const editable = row.installed && row.compatible && !page.damaged;
+      const clock = clockSlot(row.id, page.clock);
+      const source = presets ? name : esc(row.author) + " · v" + row.version;
+      const info = row.installed ? source + " · " + status : (presets ? name + " · " : "") + describe(row);
+      const action = (key, label, style, extra = "") =>
+        btn(key, label, style, `data-i="${i}" aria-label="${label} ${name}" ${extra}`);
+      let actions = "";
+      if (editable) {
+        actions = btn("settings", glyph("adjust", 14) + "设置", "mk-settings",
+          `data-i="${i}" aria-label="${name}设置" title="设置${name}"`);
+        const switchPreset = !row.enabled && presets?.some(p => p.enabled);
+        if (row.needs_grant && !row.enabled) {
+          actions += action("detail", "授权", "plain");
+        } else if (!row.enabled && page.active[row.kind] && !switchPreset) {
+          actions += action("detail", "切换", "plain");
+        } else {
+          actions += action("quick-toggle", row.enabled ? "停用" : switchPreset ? "切换" : "启用",
+            row.enabled ? "plain" : "mk-update", `aria-pressed="${row.enabled}"`);
+        }
+      } else if (!row.installed && row.compatible && !page.damaged) {
+        const install = !page.active[row.kind];
+        if (install && ["theme", "seekbar"].includes(row.kind)) actions += action("detail", "预览", "quiet");
+        actions += action(install ? "quick" : "detail", install ? "安装" : "安装…", install ? "mk-install" : "plain");
+      } else {
+        actions = action("detail", row.compatible ? "查看详情" : "不兼容", "plain");
+      }
+      return `<article class="mk-row" data-market-id="${esc(row.id)}">
+        <button type="button" data-mk="detail" data-i="${i}" class="mk-view" title="查看${name}详情">
+          ${symbol(row.kind)}
+          <span><strong>${title}${row.update ? '<em>有更新</em>' : ""}</strong>${clock || `<small>${info}</small>`}</span>
+        </button>
+        <div class="mk-actions">${actions}</div>
+        ${presetStrip(presets, row, i)}
+        ${!row.installed && !presets ? `<p>${esc(row.description)}</p>` : ""}
+      </article>`;
     }
     function renderList(keepPosition) {
       const top = content.scrollTop;
       const focused = keepPosition && content.contains(document.activeElement) ? document.activeElement : null;
       const focusId = focused?.closest("[data-market-id]")?.dataset.marketId;
-      const rows = page.items.map((row, i) => {
-        const needsDanmaku = row.enabled && row.kind === "danmaku" && !enabled("danmaku");
-        const action = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" : row.update ? "有更新" :
-          row.installed ? row.enabled ? "已启用" : "已停用" : "安装";
-        const install = !row.installed && row.compatible && !page.damaged && !page.active[row.kind];
-        const quickToggle = tab === "installed" && row.compatible && !page.damaged && !row.needs_grant &&
-          (row.enabled || !page.active[row.kind]);
-        const hint = quickToggle && (needsDanmaku || row.update) ? ` · ${action}` : "";
-        const info = row.installed ? `${esc(row.author)} · v${row.version}${hint}` : describe(row);
-        return `<article class="mk-row" data-market-id="${esc(row.id)}">
-          <button type="button" data-mk="detail" data-i="${i}" class="mk-view" title="查看详情">
-            ${symbol(row.kind)}
-            <span><strong>${esc(row.name)}</strong><small>${info}</small></span>
-          </button>
-          ${quickToggle ? btn("quick-toggle", row.enabled ? "停用" : "启用", row.enabled ? "plain" : "mk-update",
-            `data-i="${i}" aria-pressed="${row.enabled}" aria-label="启用 ${esc(row.name)}"`) :
-          btn(install ? "quick" : "detail", action, install ? "mk-install" : (row.update || needsDanmaku) ? "mk-update" : "quiet",
-            `data-i="${i}" aria-label="${action} ${esc(row.name)}"`)}
-          <p>${esc(row.description)}</p>${clockSlot(row.id, page.clock)}</article>`;
-      }).join("");
+      const rows = page.items.map(listRow).join("");
       const footer = `<p class="mk-note">${glyph("shield", 14)}<span>插件只使用列出的权限。仅手动刷新时连接 GitHub。</span></p>`;
       const issue = page.blocked ? esc(page.blocked) : `插件存档损坏，已隔离异常记录。${btn("repair", "备份并修复")}`;
       content.innerHTML = (page.damaged ? `<div class="mk-warning">${issue}</div>` : "") +
@@ -234,12 +290,16 @@
         (offset || page.total > page.items.length ? `<div class="mk-pages">
           ${btn("prev", "上一页", "quiet", offset ? "" : "disabled")}<span>${offset + 1}–${offset + page.items.length} / ${page.total}</span>
           ${btn("next", "下一页", "quiet", offset + page.items.length < page.total ? "" : "disabled")}</div>` : "") + footer;
+      for (const chip of content.querySelectorAll("[data-preset]")) {
+        const preset = page.items[chip.dataset.i].presets.find(p => p.id === chip.dataset.preset);
+        global.YqkAppearance?.theme(chip.querySelector("i"), preset.settings);
+      }
       content.scrollTop = keepPosition ? top : 0;
       if (focusId) {
-        const i = page.items.findIndex(item => item.id === focusId);
+        const i = page.items.findIndex(item => item.id === focusId || item.presets?.some(p => p.id === focusId));
         const row = content.querySelectorAll(".mk-row")[i];
         const control = Array.from(row?.querySelectorAll("[data-mk]") || [])
-          .find(el => el.dataset.mk === focused.dataset.mk && !el.disabled);
+          .find(el => el.dataset.mk === focused.dataset.mk && el.dataset.preset === focused.dataset.preset && !el.disabled);
         (control || row?.querySelector(".mk-view") || $(".mk-search input")).focus({ preventScroll: true });
       }
       renderClock(page.clock, true);
@@ -254,7 +314,7 @@
       if (tab === "builtin") return showBuiltin();
       if (!keepPosition) content.innerHTML = '<p class="mk-meta">正在读取本机索引…</p>';
       try {
-        const data = await request("list", { query, category, offset, filter: tab === "all" ? "all" : filter });
+        const data = await request("list", { query, category, offset, group_themes: true, filter: tab === "all" ? "all" : filter });
         if (dead || seq !== serial) return;
         if (!Array.isArray(data?.items)) throw new Error("请在桌面版中使用插件市场");
         if (!data.items.length && offset) { offset = 0; return list(); }
@@ -309,8 +369,12 @@
     }
     function editForm(d) {
       const m = d.manifest;
+      const intervals = m.kind === "break" ? `<div class="mk-intervals" role="group" aria-label="常用提醒间隔">
+        ${[25, 45, 60, 90].map(n => btn("interval", n + " 分钟", "quiet",
+          `data-minutes="${n}" aria-pressed="${n === d.settings.minutes}"`)).join("")}</div>` : "";
       const perms = m.permissions.map(key => `<label><input type="checkbox" value="${key}" ${d.grants.includes(key) ? "checked" : ""}>${permissions[key]}</label>`);
       return `<div class="mk-section"><div class="mk-section-head"><h4>插件设置</h4>${btn("defaults", "恢复默认", "quiet")}</div>
+        ${intervals}
         <div class="mk-values">${Object.keys(fields).filter(key => Object.hasOwn(d.settings, key)).map(key => slider(key, d.settings)).join("")}</div>
         <div class="mk-buttons">${btn("save", "保存设置", "plain", "disabled")}</div>
       </div>
@@ -322,6 +386,9 @@
     // moves. A grant-only edit must not round a third party preset to UI steps.
     function editState() {
       if (!draft) return;
+      for (const el of content.querySelectorAll("[data-minutes]")) {
+        el.setAttribute("aria-pressed", Number(el.dataset.minutes) === draft.minutes);
+      }
       const grants = Array.from(root.querySelectorAll(".mk-grants input:checked"), el => el.value);
       const permissionsChanged = grants.length !== detail.grants.length || grants.some(k => !detail.grants.includes(k));
       const settingsChanged = Object.keys(draft).some(k => draft[k] !== detail.settings[k]);
@@ -363,7 +430,7 @@
       } else if (current) {
         if (d.update && !preview) action += btn("latest", "查看更新 " + d.update, "mk-install");
         if (!d.needs_grant || d.enabled) action += btn("toggle", d.enabled ? "停用" : "启用", "plain");
-        else action += '<small>允许下方权限后可启用</small>';
+        else action += '<small>授予本机权限后可启用</small>';
       } else if (update) {
         action = btn("update", "更新到 " + obj.version, "mk-install");
       } else if (preview) {
@@ -376,23 +443,27 @@
       const compareSettings = d.installed && (update || obj.version === d.previous);
       const configLabel = compareSettings ? (update ? "更新后" : "回退后") : "默认设置";
       const canRollback = d.previous && versions.some(r => r.version === d.previous && r.compatible);
+      const direct = settingsFirst();
+      const sample = previewSlot(obj.kind);
+      const editor = current && !preview && !d.damaged ?
+        clockSlot(obj.id, d.clock, true) + (d.compatible ? editForm(d) : "") : "";
       content.innerHTML = `<div class="mk-detail">
-        <div class="mk-intro">${symbol(obj.kind)}<div><strong>${esc(obj.name)}</strong>
+        ${direct ? sample + editor : ""}
+        <div class="mk-intro${direct ? " mk-section" : ""}">${symbol(obj.kind)}<div><strong>${esc(obj.name)}</strong>
           <small>${esc(obj.author)} · ${titles[obj.kind]} · ${d.source === "local" || preview ? "离线包" : "市场"}</small></div></div>
         <p>${esc(obj.description)}</p>
         <div class="mk-version">${!preview && versions.length > 1 ?
           `<select class="mk-release" aria-label="查看版本">${versionList}</select>` : `<span>v${obj.version}</span>`}
           <small>${label}</small></div>
         <p class="mk-changes">${esc(obj.changes)}</p>
-        ${previewSlot(obj.kind)}
+        ${direct ? "" : sample}
         ${!current ? compare(configLabel, compareSettings ? d.installed_settings : null, d.settings) : ""}
         ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
         ${d.active_other && !d.enabled ? `<p class="mk-warning">启用后会停用「${esc(d.active_other)}」</p>` : ""}
         ${obj.kind === "danmaku" && !enabled("danmaku") ?
           `<div class="mk-warning mk-dependency">开启后，播放 B 站视频时会向该站请求弹幕。${btn("enable-danmaku", "开启内置弹幕", "plain")}</div>` : ""}
         <div class="mk-buttons">${action}${d.installed && !current && !preview ? btn("current", "已装版本", "quiet") : ""}</div>
-        ${current && !preview && !d.damaged ? clockSlot(obj.id, d.clock, true) : ""}
-        ${current && d.compatible && !d.damaged && !preview ? editForm(d) : ""}
+        ${direct ? "" : editor}
         ${d.installed && !d.damaged && !preview ? `<div class="mk-section mk-buttons">
           ${canRollback ? btn("rollback", "回退到 " + d.previous) : ""}
           ${btn("uninstall", "卸载", "quiet mk-remove")}</div>` : ""}
@@ -517,6 +588,7 @@
       const order = Array.from(root.querySelectorAll(".mk-nav [data-tab]"), el => el.dataset.tab);
       const side = Math.sign(order.indexOf(next) - order.indexOf(tab));
       tab = next;
+      selectedTheme = null;
       query = $('input[type="search"]').value = "";
       category = $(".mk-category").value = "all";
       filter = $(".mk-filter").value = "installed";
@@ -531,7 +603,8 @@
       await loading;
       if (lastFocus && !dead) {
         content.inert = false;
-        $(`[data-market-id="${lastFocus}"] .mk-view`)?.focus();
+        const row = $(`[data-market-id="${lastFocus.id}"]`);
+        (row?.querySelector(`[data-mk="${lastFocus.action}"]`) || row?.querySelector(".mk-view"))?.focus();
       }
     }
     function requestBack() {
@@ -541,7 +614,7 @@
     }
     async function click(target) {
       const action = target.dataset.mk, obj = detail?.manifest;
-      const row = page?.items[target.dataset.i];
+      const row = selected(page?.items[target.dataset.i]);
       switch (action) {
         case "tab": return selectTab(target.dataset.tab);
         case "reset": return selectTab("all");
@@ -570,9 +643,31 @@
           }
           return;
         case "import": return $('input[type="file"]').click();
-        case "detail":
-          lastFocus = row.id;
-          return show(row.id);
+        case "preset":
+          selectedTheme = target.dataset.preset;
+          renderList(true);
+          $(`[data-preset="${selectedTheme}"]`)?.focus({ preventScroll: true });
+          return;
+        case "settings":
+        case "detail": {
+          lastFocus = { id: row.id, action };
+          await show(row.id);
+          const input = $(".mk-values input");
+          if (action === "settings" && input) {
+            const form = input.closest(".mk-section");
+            if (form.getBoundingClientRect().bottom > content.getBoundingClientRect().bottom) {
+              form.scrollIntoView({ block: "start" });
+            }
+            input.focus({ preventScroll: true });
+          }
+          return;
+        }
+        case "interval": {
+          const input = $('.mk-values [name="minutes"]');
+          input.value = target.dataset.minutes;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          return;
+        }
         case "latest": return show(obj.id, detail.update);
         case "current": return show(obj.id);
         case "quick": return modify("install", { id: row.id, version: row.version,
