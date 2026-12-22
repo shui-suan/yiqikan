@@ -10,6 +10,9 @@ from test_desktop_upgrade import call
 
 
 async def inspect(page, name):
+    # The drawer clips the 10px entry slide. Measure the settled layout,
+    # including when optional screenshots are disabled. A stuck slide fails.
+    await page.until("q('.mk-content')?.getAnimations().every(a => !a.pending && a.playState !== 'running')", 2)
     await snap(page, "small-" + name)
     bad = await page.js("""Array.from(document.querySelectorAll(
         '.yqk-market,.mk-intro,.mk-nav,.mk-filters,.mk-content,.mk-detail,.mk-version,.mk-buttons,.mk-confirm,.mk-grants,label.mk-slider'
