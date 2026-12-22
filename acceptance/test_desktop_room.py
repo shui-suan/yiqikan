@@ -14,12 +14,19 @@ from test_desktop import ROOT, click, fit, rig
 
 # --server 使用同次构建的服务端。--guest04、--test05 需要另备旧版桌面包。
 RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
-LATEST = "Test15" if (RELEASES / "Yiqikan-Win64-UI-Test15.zip").is_file() else "Test14"
+
+
+def archive_version(folder):
+    return next((v for v in ("Test16", "Test15", "Test14")
+                 if (folder / f"Yiqikan-Win64-UI-{v}.zip").is_file()), "Test16")
+
+
+LATEST = archive_version(RELEASES)
 
 
 def released(tmp, archive_dir=None):
     archive_dir = archive_dir or RELEASES
-    latest = "Test15" if (archive_dir / "Yiqikan-Win64-UI-Test15.zip").is_file() else "Test14"
+    latest = archive_version(archive_dir)
     apps = []
     for name in ["甲", "乙"]:
         version = "Test04" if "--guest04" in sys.argv and name == "乙" else ("Test05" if "--test05" in sys.argv else latest)

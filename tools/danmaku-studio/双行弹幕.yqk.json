@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "local-lab.duo",
+  "version": "1.0.0",
+  "name": "双行弹幕",
+  "author": "一起看 · 本地试验",
+  "description": "适合追剧。弹幕集中在顶部两行，给人物和字幕留出空间。拥挤时会跳过排不下的弹幕。使用前请开启内置 B 站弹幕。",
+  "changes": "默认 50 号字，顶部 12% 区域，滚动 9 秒，不透明度 80%。",
+  "api": { "min": 1, "max": 1 },
+  "kind": "danmaku",
+  "permissions": ["danmaku.style"],
+  "defaults": { "size": 50, "duration": 9, "area": 0.12, "opacity": 0.8 }
+}

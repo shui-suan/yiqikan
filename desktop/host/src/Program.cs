@@ -62,7 +62,12 @@ namespace Yiqikan
             s.Dual = Json.Str(d, "windows") == "dual";
             if (s.Debug) s.BrowserArguments = Json.Str(d, "browser_arguments") ?? "";
             if (s.Ui == null || !File.Exists(Path.Combine(s.Ui, s.Page))) throw new Exception("找不到界面文件，请重新完整解压。");
-            if (s.Mpv == null || !File.Exists(s.Mpv)) throw new Exception("找不到播放器 mpv.exe，请重新完整解压。");
+            if (s.Mpv == null || !File.Exists(s.Mpv))
+            {
+                if (File.Exists(Path.Combine(dir, "Setup.cmd")) && File.Exists(Path.Combine(dir, "setup_media.py")))
+                    throw new Exception("首次使用联网便携版，请先双击同目录的 Setup.cmd 下载并校验播放组件。准备完成后再打开 Yiqikan.exe。");
+                throw new Exception("找不到播放器 mpv.exe，请重新完整解压。");
+            }
             Directory.CreateDirectory(s.Data);
             return s;
         }

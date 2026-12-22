@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>一起看 · 弹幕工坊</title>
+<style>
+:root { color-scheme:light dark; --paper:#f6f5f0; --surface:#fffefa; --ink:#222529; --sub:#626160; --line:#dfded8; --orange:#be5121; --soft:#ffefe3; --accent:#ce5d27 }
+@media(prefers-color-scheme:dark) {
+  :root { --paper:#191a1d; --surface:#24262a; --ink:#f7f3ec; --sub:#c3c0ba; --line:#414246; --orange:#ffac77; --soft:#432e24; --accent:#ee8651 }
+}
+* { box-sizing:border-box }
+body { margin:0 auto; max-width:1170px; padding:0 4%; font:15px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif; color:var(--ink); background:var(--paper) }
+header,.row,button { display:flex; align-items:center; gap:9px }
+header { height:83px; border-bottom:1px solid var(--line); font-weight:700; font-size:18px; gap:12px }
+header small { font-size:13px; font-weight:400; color:var(--sub); margin-left:auto }
+header span { height:18px; width:1px; margin:0 3px; background:var(--line) }
+header b { font-weight:500; font-size:16px }
+main { display:grid; grid-template-columns:minmax(0,1fr) 335px; gap:36px; padding:34px 0 16px }
+section { min-width:0 }
+h1,h2,p { margin:0 }
+h1,h2 { font-size:19px; font-weight:650 }
+button,input { font:inherit; color:inherit; min-width:0 }
+button { cursor:pointer; background:none; padding:6px 10px; font-weight:500; border:1px solid var(--line); border-radius:9px; justify-content:center }
+button:hover { border-color:var(--orange); color:var(--orange) }
+:focus-visible { outline:3px solid var(--orange); outline-offset:3px }
+#toggle { margin-left:auto; background:var(--surface); font-size:13px }
+#toggle svg { fill:currentColor }
+#toggle[aria-pressed=true] .play,#toggle[aria-pressed=false] .pause { display:none }
+#stage { display:block; width:100%; margin:14px 0; border-radius:15px; overflow:hidden; background:#3b5169 }
+#stage text { font-weight:700; paint-order:stroke; stroke:#101824; stroke-width:3.2; stroke-linejoin:round }
+.caption { justify-content:space-between; color:var(--sub); font-size:13px; flex-wrap:wrap; gap:4px }
+#count { color:var(--ink); font-weight:600 }
+#presets { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:22px 0 12px }
+#presets button { background:var(--surface); padding:14px 4px; flex-direction:column; gap:1px }
+#presets small { font-size:12px; font-weight:400; color:var(--sub) }
+#presets button[aria-pressed=true] { color:var(--orange); border-color:var(--accent); background:var(--soft) }
+p,footer { color:var(--sub); font-size:13px }
+aside { border:1px solid var(--line); border-radius:18px; padding:22px 24px; background:var(--surface); box-shadow:0 7px 28px #29140005; align-self:start }
+#reset { margin-left:auto; font-size:13px; border:0; color:var(--orange); padding:3px 4px }
+#settings { padding:3px 0 18px; border-bottom:1px solid var(--line); margin-bottom:16px }
+label { display:block; font-size:14px }
+#settings label { margin-top:15px }
+output { float:right; color:var(--orange); font-variant-numeric:tabular-nums; font-weight:600 }
+input[type=range] { display:block; width:100%; margin:6px 0 0; height:18px; accent-color:var(--accent); cursor:pointer }
+#name { width:100%; margin:8px 0 14px; background:var(--paper); border:1px solid var(--line); border-radius:9px; padding:8px 11px }
+#export { width:100%; background:#bf5223; color:white; border:none; padding:10px; font-weight:600 }
+#export:hover { background:#aa471d }
+#message { margin:10px 0 0; text-align:center; font-size:12px; overflow-wrap:anywhere }
+#message.error { color:var(--orange) }
+footer { border-top:1px solid var(--line); padding:17px 0 32px; line-height:2 }
+footer strong { color:var(--ink); margin-right:10px }
+@media(max-width:910px) {
+  main { grid-template-columns:minmax(0,1fr) 285px; gap:20px }
+  aside { padding:18px }
+}
+@media(max-width:760px) {
+  header { height:65px; gap:8px }
+  header small { font-size:12px }
+  main { grid-template-columns:1fr; padding-top:22px }
+  #presets { gap:6px; margin-top:15px }
+  #presets button { padding:10px 2px; font-size:14px }
+  #presets small { font-size:11px }
+}
+@media(max-width:390px) { header small { display:none } }
+</style>
+<header>
+  <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#d96b38"/><path fill="white" d="M10 8q0-1.6 1.6-.7l13 7.8q1.5 1 0 1.8l-13 7.8q-1.6.9-1.6-.7z"/></svg>
+  一起看<span></span><b>弹幕工坊</b><small>离线制作 · 插件 API 1</small>
+</header>
+<main>
+  <section>
+    <div class="row">
+      <h1>排版预览</h1>
+      <button id="toggle" aria-pressed="false">
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path class="play" d="M3 1 13 7 3 13Z"/><path class="pause" d="M2 1h4v12H2zm6 0h4v12H8z"/></svg>
+        <span>试看滚动</span>
+      </button>
+    </div>
+    <svg id="stage" viewBox="0 0 1920 1080" role="img" aria-label="海边灯塔的插画，上方显示弹幕位置，下方显示字幕示例">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#39516d"/><stop offset=".4" stop-color="#ae8291"/><stop offset=".76" stop-color="#fbab7d"/><stop offset="1" stop-color="#ffdf98"/>
+        </linearGradient>
+        <linearGradient id="sea" x2="0" y2="1">
+          <stop stop-color="#c58c81"/><stop offset=".22" stop-color="#92788a"/><stop offset="1" stop-color="#273d57"/>
+        </linearGradient>
+        <radialGradient id="glow"><stop stop-color="#ffdc8b"/><stop offset="1" stop-color="#ffbf65" stop-opacity="0"/></radialGradient>
+        <path id="pine" d="M0 0 -9 -10 -45 -8 -28 -37 -44 -36 -18 -70 -32 -63 -16 -106 -20 -100 0 -176 19 -100 14 -104 32 -63 17 -70 43 -36 28 -37 45 -8 8 -10 6 0Z"/>
+      </defs>
+      <path fill="url(#sky)" d="M0 0H1920V690H0Z"/>
+      <circle cx="702" cy="522" r="490" fill="url(#glow)"/>
+      <circle cx="702" cy="522" r="115" fill="#fff1b5"/>
+      <path fill="#ffe7b1" opacity=".45" d="M0 290l420 18 15 9 143 8-305 4L0 317zM1100 196l820-49v25l-402 23-75 15zM854 450l217-5 91-14 317-6-286 23zM375 533h518l-105 7H399z"/>
+      <path fill="#a5747a" d="M0 432l155 39 49-4 219 94 37-7 138 47 111 14 86 20 163-67 60-4 156-71 93 16 134-55 120-15 399-91v370H0Z"/>
+      <path fill="#745974" d="M0 499l126 20 94 50 75 16 54 24 123 24 38 40 332-8 223-54 102-51 77-7 207-65 469-83v320H0Z"/>
+      <path fill="#4a455f" d="M0 555l95 44 77 14 62 27 90 10 44 28-368 10zM961 674l123-30 134-66 120-6 208-59 374-16v211z"/>
+      <path fill="url(#sea)" d="M0 673h1920v407H0Z"/>
+      <g fill="#ffda8e">
+        <path d="M480 676h449l-122 7H541zm82 24 282-2-75 7H572zm-89 33 394-7-117 10H512zM595 762h151l104 6-287 2zm-110 42h238l50 9H584z"/>
+        <path opacity=".55" d="M345 839h322l-56 8H389zm335 1h193l-147 7zM298 887l333-6-75 9-87 3zm441 20 299 5-148 6-178-5zM440 943l232-7 51 5-197 7z"/>
+      </g>
+      <g stroke="#ffd6a8" stroke-linecap="round" opacity=".46" stroke-width="4"><path d="M60 705h168m814 10h234m-945 68h124m547 8h102M79 821h253m-89 92h100m480-192h87m122 141h219M37 877h110"/></g>
+      <g fill="#323247">
+        <path d="M0 753l120 17 51-17 113 13 62 39H0zM1024 844l65-83 30 2 56-53 16-72 57-42 77 4 148-46 55 5 144-47 248 8v544l-634-133-112-82z"/>
+        <use href="#pine" transform="translate(1603 560) scale(.65)"/><use href="#pine" transform="translate(1680 538) scale(.9)"/><use href="#pine" transform="translate(1777 548) scale(1.25)"/><use href="#pine" transform="translate(1884 534) scale(1.4)"/>
+      </g>
+      <g transform="translate(1376 243)">
+        <path fill="#ffe0a3" d="M-30 72h61l24 277h-110z"/>
+        <path fill="#dc6341" d="M-33 101h66l6 61h-76zm-10 118h86l5 60h-96z"/>
+        <path fill="#572d45" opacity=".5" d="M-6 72h37l24 277H-5L8 118Z"/>
+        <path fill="#293046" d="M-47 66h94v16h-94zM-36 2h72v67h-72zM-53 5 0-31 55 5zM-3-49h6v30H-3zM-13 302h18v40h-18zM-8 182h11v20H-8z"/>
+        <path fill="#ffe889" d="M-30 11h22v42h-22zm28 0h16v42H-2z"/>
+        <path fill="#fff2c9" opacity=".2" d="M-30 11l-428-6v104l428-56z"/>
+        <path fill="#ffd9a6" d="M32 280h104v60H32z"/>
+        <path fill="#ad4e3f" d="M18 285 52 250h66l38 35z"/>
+        <path fill="#3a3245" d="M94 292h20v31H94zm-41 0h14v19H53z"/>
+      </g>
+      <path fill="#192835" d="M0 901l111 49 92 28 171 30 133 72H0zm1920-328-122 97-60 63-87 11-71 67-69 10-50 92-187 26-123 67-296 38-80 36h1145z"/>
+      <path d="M895 329q19-9 40 12 12-23 39-26m38 71q13-11 28 3 18-20 34-18M789 249q11-6 24 3 9-15 24-16" stroke="#4c374b" stroke-width="6" fill="none"/>
+      <text x="960" y="997" font-size="48" fill="#fff" text-anchor="middle">等灯塔亮起来，我们就回家。</text>
+      <g id="comments" fill="white"></g>
+    </svg>
+    <div class="row caption"><span id="count"></span><span>字幕与弹幕仅作示意</span></div>
+    <div id="presets" aria-label="预设方案">
+      <button data-key="duo">双行弹幕<small>追剧留白</small></button>
+      <button data-key="sofa">客厅大字<small>远距离观看</small></button>
+      <button data-key="base">舒适预设<small>市场默认参数</small></button>
+    </div>
+    <p>同一行可以先后出现多条弹幕。行数越少，密集时跳过的弹幕越多。</p>
+  </section>
+  <aside>
+    <div class="row"><h2>样式设置</h2><button id="reset">还原参数</button></div>
+    <div id="settings">
+      <label>字号 <output for="size"></output><input id="size" type="range" min="20" max="80"></label>
+      <label>顶部区域 <output for="area"></output><input id="area" type="range" min="10" max="100"></label>
+      <label>滚动时长 <output for="duration"></output><input id="duration" type="range" min="4" max="20" step="0.5"></label>
+      <label>不透明度 <output for="opacity"></output><input id="opacity" type="range" min="10" max="100"></label>
+    </div>
+    <label>插件名称<input id="name" maxlength="40" value="我的双行弹幕" autocomplete="off"></label>
+    <button id="export">
+      <svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>
+      导出插件
+    </button>
+    <p id="message" role="status">只申请弹幕样式权限，文件保存在本机</p>
+  </aside>
+</main>
+<footer><strong>怎么用</strong>打开一起看 → 插件市场 → 离线导入 → 选择导出的 .yqk.json → 允许并安装。<br>适用于一起看 v0.8.0 起支持弹幕预设的版本。需开启内置 B 站弹幕。每次只能启用一个弹幕预设，停用后恢复内置设置。</footer>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const controls = [...document.querySelectorAll("#settings input")];
+const presets = {
+  duo: [50,12,9,80], sofa: [72,25,12,95], base: [38,40,10,65]
+};
+const buttons = [...document.querySelectorAll("#presets button")];
+const samples = ["这个镜头好美","刚好赶上日落","好想去海边","等一个亮灯","听见海浪了","前方高能","这里的配乐好听","云的颜色好温柔","又看了一遍","这段我喜欢","一起去看海吧","海风吹过来了"];
+let selected, playing = false;
+const formName = $("name");
+const values = () => controls.map(input => input.valueAsNumber);
+const note = $("message").textContent;
+function status(message=note, error=false) {
+  $("message").textContent = message;
+  $("message").classList.toggle("error",error);
+}
+function draw() {
+  const [size,area,duration,opacity] = values();
+  controls.forEach((input, i) => {
+    input.previousElementSibling.value = input.value + [" 号","%"," 秒","%"][i];
+  });
+  buttons.forEach(b => b.setAttribute("aria-pressed",
+    presets[b.dataset.key].every((v,i) => v === controls[i].valueAsNumber)));
+  // 与 to_ass 一致，按 1080 高的虚拟画布、1.2 倍行距计算，模拟 Python 的浮点整除。
+  const pitch = size * 1.2, limit = 1080 * (area / 100);
+  const rows = Math.max(1, Math.round((limit - limit % pitch) / pitch));
+  $("count").textContent = "顶部 " + area + "% · " + rows + " 行 · " + duration + " 秒滚过";
+  const group = $("comments");
+  group.replaceChildren();
+  group.setAttribute("font-size", size);
+  const offsets = [.84,.37,.59,.22,.71,.44,.14,.78,.59,.29,.65,.36];
+  for(let i=0; i<rows; i++) {
+    const text = document.createElementNS(group.namespaceURI,"text");
+    text.textContent = samples[i % samples.length];
+    text.setAttribute("opacity",opacity/100);
+    text.setAttribute("y",Math.floor(i*pitch) + size);
+    const width = text.textContent.length * size;
+    // 静态预览中整句留在画面内，开始滚动时沿用同一位置。
+    const left = 36 + (1920 - width - 72) * (1 - offsets[i%offsets.length]);
+    const at = (1920 - left) / (1920 + width);
+    if (playing) {
+      text.animate([{transform:"translateX(1920px)"},{transform:"translateX(-" + width + "px)"}],
+        {duration:duration*1000, delay:-at*duration*1000, iterations:Infinity});
+    } else {
+      text.setAttribute("x",left);
+    }
+    group.append(text);
+  }
+  status();
+}
+function choose(button) {
+  if (!selected || formName.value === "我的" + selected.firstChild.textContent) {
+    formName.value = "我的" + button.firstChild.textContent;
+  }
+  selected = button;
+  controls.forEach((input, i) => { input.value = presets[button.dataset.key][i]; });
+  draw();
+}
+buttons.forEach(button => button.onclick = () => choose(button));
+$("settings").oninput = draw;
+formName.oninput = () => status();
+$("reset").onclick = () => choose(selected);
+$("toggle").onclick = () => {
+  playing = !playing;
+  $("toggle").setAttribute("aria-pressed",playing);
+  $("toggle").querySelector("span").textContent = playing ? "停止滚动" : "试看滚动";
+  draw();
+};
+choose(buttons[0]);
+$("export").onclick = async () => {
+  const name = formName.value.trim();
+  if (!name || name.length > 40 || /[\p{C}<>\u2028\u2029]/u.test(name)) {
+    status("请填写 1 到 40 个字，去掉尖括号和隐藏字符",true);
+    formName.focus();
+    return;
+  }
+  const [size,area,duration,opacity] = values();
+  const defaults = {size, duration, area:area/100, opacity:opacity/100};
+  const btn = $("export");
+  btn.disabled = true;
+  try {
+    // 相同参数和名称导出同一包，调整后生成新的本地标识。
+    const body = new TextEncoder().encode(JSON.stringify([name,defaults]));
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256",body));
+    const id = "local-mix.d" + Array.from(hash.slice(0,10),b=>b.toString(16).padStart(2,"0")).join("");
+    const plugin = {
+      schema:1, id, version:"1.0.0", name, author:"本地制作",
+      description:"弹幕工坊导出的本机样式。请先开启内置 B 站弹幕。密集时会跳过排不下的弹幕。",
+      changes:size+" 号字，顶部 "+area+"% 区域，滚动 "+duration+" 秒，不透明度 "+opacity+"%。",
+      api:{min:1,max:1}, kind:"danmaku", permissions:["danmaku.style"], defaults
+    };
+    const file = new Blob([JSON.stringify(plugin,null,2)+"\n"],{type:"application/json"});
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = "弹幕-" + name.replace(/[\\/:*?"|]/g,"_") + "-" + id.slice(-6) + ".yqk.json";
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),15000);
+    status("已请求下载，请在插件市场离线导入。");
+  } catch {
+    status("生成失败，请用新版 Edge 或 Chrome 打开此文件。",true);
+  } finally {
+    btn.disabled = false;
+  }
+};
+</script>
+</html>

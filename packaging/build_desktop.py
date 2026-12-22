@@ -1,4 +1,4 @@
-"""Build Test15 from a merged checkout or source archive. Never contacts GitHub."""
+"""Build Test16 from a merged checkout or source archive. Never contacts GitHub."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +18,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DESKTOP = ROOT / "desktop"
-VERSION = "Test15"
+VERSION = "Test16"
 APP = "Yiqikan-Win64-UI-" + VERSION
 SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",

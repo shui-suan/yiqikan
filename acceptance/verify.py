@@ -1,4 +1,4 @@
-"""Run selected Test15 checks from a clean tree. See acceptance/README.md.
+"""Run selected Test16 checks from a clean tree. See acceptance/README.md.
 
 Runs each program in a fresh process. Never registers an extension or sends
 real mouse input. Only 'online' opts into live video sites.
@@ -91,10 +91,10 @@ def check_zip(path):
 def stage(folder, mode, work, hashes, tools=False):
     if not folder:
         raise ValueError("缺少 --" + mode + " 指向的本地 ZIP 目录")
-    path = folder / "Yiqikan-Win64-UI-Test15.zip"
+    path = folder / "Yiqikan-Win64-UI-Test16.zip"
     hashes[mode] = check_zip(path)
     if mode == "single":
-        hashes["server"] = check_zip(folder / "Yiqikan-Server-Test15.zip")
+        hashes["server"] = check_zip(folder / "Yiqikan-Server-Test16.zip")
     with ZipFile(path) as z:
         config = json.loads(z.read(path.stem + "/desktop.json"))
         if (config.get("windows") == "dual") != (mode == "dual"):
@@ -141,7 +141,10 @@ def run(args, temp, report):
     if "upgrade" in groups:
         if not args.previous:
             raise ValueError("升级测试需要 --previous 指向旧包目录")
-        hashes["previous"] = check_zip(args.previous / "Yiqikan-Win64-UI-Test14.zip")
+        prior = args.previous / "Yiqikan-Win64-UI-Test15.zip"
+        if (args.previous / "Yiqikan-Win64-UI-Test16.zip").exists():
+            raise ValueError("旧包目录不应包含当前版 Test16")
+        hashes["previous"] = check_zip(prior if prior.is_file() else args.previous / "Yiqikan-Win64-UI-Test14.zip")
         env["YQK_PREVIOUS"] = str(args.previous)
     for group in dict.fromkeys(args.groups):
         scope = env.copy()

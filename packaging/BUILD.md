@@ -1,4 +1,4 @@
-# 构建 Test15
+# 构建 Test16
 
 使用合并后的源码目录，或从同一版本导出的源码压缩包。脚本直接读取源码，构建期间不访问 Git 历史或网络。便携包需要预先准备二进制输入。
 
@@ -11,7 +11,7 @@
 
 ## 单独构建插件开发包
 
-在仓库根目录运行 `python -B packaging/build_market_kit.py --out dist`。只需 Python 3.10 及以上版本。产物为 `Yiqikan-Plugin-Kit-API1.zip` 和校验文件。解压后参阅 `docs/MARKET.md` 与 `market/README.md`。构建时在临时目录单独验证三种模板生成、单包检查、重建和历史对照，测试文件不会装入开发包。
+在仓库根目录运行 `python -B packaging/build_market_kit.py --out dist`。只需 Python 3.10 及以上版本。产物为 `Yiqikan-Plugin-Kit-API1.zip` 和校验文件。解压后参阅 `docs/MARKET.md` 与 `market/README.md`。构建时在临时目录单独验证四种模板生成、单包检查、重建和历史对照，测试文件不会装入开发包。
 
 ## 只构建房间服务端
 
@@ -49,18 +49,19 @@ python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --out dist/du
 
 `--dual` 启用独立面板和放映窗。构建器会在便携包的 `desktop.json` 中设置 `"windows": "dual"`。两个版本的文件名相同，使用不同输出目录可同时保留单窗口版和双窗口版。
 
-Test15 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-flatten-editions)暴露多个清晰度，并配置 [libcurl](https://mpv.io/manual/master/#options-curl-enabled) 的连接超时、传输重试和按范围读取。这些配置只写入新便携包。早期 mpv 可能不支持这些选项，请避免只替换 exe 或直接覆盖旧配置。保留原版，解压到独立目录，退出旧客户端后复制所需的本机数据。测试时使用全新的临时目录。
+Test16 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-flatten-editions)暴露多个清晰度，并配置 [libcurl](https://mpv.io/manual/master/#options-curl-enabled) 的连接超时、传输重试和按范围读取。这些配置只写入新便携包。早期 mpv 可能不支持这些选项，请避免只替换 exe 或直接覆盖旧配置。保留原版，解压到独立目录，退出旧客户端后复制所需的本机数据。测试时使用全新的临时目录。
 
 生成的两份 ZIP 和各自的 `.sha256` 默认在 `dist/`，可用 `--out` 指定单独目录。重复运行会替换同名产物。构建会重新编译 C#、生成无声测试片、写入不含个人信息的默认配置。ZIP 时间戳、编译产物和测试片允许变化。请使用本轮生成的校验文件。
 
 ## 联网便携版
 
-准备和上面相同的输入。运行以下命令生成 GitHub 预览版的三份附件和对应的 SHA-256 文件。请使用新的输出目录，以免混入本地完整包。
+准备和上面相同的输入。运行以下命令生成 GitHub 预览版的四份附件和对应的 SHA-256 文件。请使用新的输出目录，以免混入本地完整包。
 
 ~~~powershell
 python -B tools/build_market.py --check
-python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.8.0 --out dist/public
+python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.9.0 --out dist/public
 python -B packaging/build_market_kit.py --out dist/public
+python -B packaging/build_danmaku_studio.py --out dist/public
 ~~~
 
 `--online` 只更改桌面压缩包的打包方式，构建时仍然离线。编译时使用本机校验过的 mpv 生成测试片，归档时排除 `mpv.exe` 和 `yt-dlp.exe`。安装脚本、脚本所用的哈希及离线准备方法见 [online](online/)。两个固定版本必须与 `runtime.sha256` 一致。

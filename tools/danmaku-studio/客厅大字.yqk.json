@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "local-lab.sofa",
+  "version": "1.0.0",
+  "name": "客厅大字",
+  "author": "一起看 · 本地试验",
+  "description": "适合坐在沙发上看大屏。加大字号，让弹幕慢一点划过顶部三行。拥挤时会跳过排不下的弹幕。使用前请开启内置 B 站弹幕。",
+  "changes": "默认 72 号字，顶部 25% 区域，滚动 12 秒，不透明度 95%。",
+  "api": { "min": 1, "max": 1 },
+  "kind": "danmaku",
+  "permissions": ["danmaku.style"],
+  "defaults": { "size": 72, "duration": 12, "area": 0.25, "opacity": 0.95 }
+}

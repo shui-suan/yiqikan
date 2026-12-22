@@ -1,6 +1,6 @@
 # 一起看验收
 
-## 从源码包复测 Test15
+## 从源码包复测 Test16
 
 从源码根目录执行，使用 Python 3.13+。第一次参与可先看[贡献指南](../CONTRIBUTING.md)。`core`、`market`、`room` 和 `web` 组无需预先构建桌面包。各组依赖见下表，按需单独运行即可。
 
@@ -26,9 +26,9 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 | `web` | 浏览器扩展桥和桌面页面。使用 Node.js 24、Edge 和本地 `playwright-core` |
 | `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含多轨切换和一分钟提醒 |
 | `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控与文件框 |
-| `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、进度条外观切换、列表容量、分享和子进程异常退出 |
+| `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、主题与进度条外观切换、列表容量、分享和子进程异常退出 |
 | `single` | 单窗口成品的拖放、同看、回收站、独立服务、端口映射及本机 HTTP 播放、失败重试 |
-| `upgrade` | 加 `--dual dist/dual --previous 旧包目录`，读取 Dock4 原始 ZIP 和校验文件，只使用临时生成的旧数据 |
+| `upgrade` | 加 `--dual dist/dual --previous 旧包目录`，读取 Test15 或 Test14 Dock4 原始 ZIP 和校验文件，只使用临时生成的旧数据 |
 | `online` | 加 `--single dist/single`，访问真实公开视频页、切换画质和预设，加载 B 站与 AcFun 评论 |
 
 `player`、`host` 可指定 `--dual` 或 `--single`。验收入口会从包中提取需要的播放器、宿主和测试片到临时目录。单独运行测试脚本时可以设置 `YQK_MPV`、`YQK_TEST_BIN`、`YQK_CHECK_VIDEO`。临时证书不放入系统证书库。该入口不注册浏览器扩展，不移动真实鼠标，不操作个人数据。
