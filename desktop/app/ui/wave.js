@@ -51,7 +51,7 @@
         const x = from + length * i / count, d = x - from;
         const ends = (tip ? smooth(d / 70) : mix(0.12, 1, smooth(d / 46))) * mix(0.12, 1, smooth((to - x) / 46));
         const hit = lane.kick * Math.exp(-(((x - front) / 90) ** 2)) * 0.9;
-        const swell = 0.62 + 0.38 * Math.sin(x / 210 - phase * 0.37 + seed);
+        const swell = 0.72 + 0.28 * Math.sin(x / 88 - phase * 0.37 + seed);      // 一条上总有几处高、几处低
         const h = amp * ends * Math.min(1.25, swell + hit);
         const p = x / 27 - phase + seed;
         const twist = 1.15 * Math.sin(x / 95 + phase * 0.31 + seed * 2);
