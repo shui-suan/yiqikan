@@ -22,6 +22,7 @@ from yqk.plugin import PluginContext
 
 REST = "yiqikan.break"
 STYLE = "yiqikan.danmaku"
+THEMES = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink")
 INDEX = (ROOT / "market/index.v2.json").read_bytes()
 CATALOG = s.parse_index(INDEX)
 
@@ -445,6 +446,83 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.cmd("list")["items"][0]["permissions"])
         self.install()
         self.assertEqual(self.enabled()["break"]["minutes"], 45)
+
+    def test_theme_card_search_is_opt_in_and_does_not_mutate_summaries(self):
+        plain = self.cmd("list", category="theme")
+        self.assertEqual(plain["total"], 4)
+        for query in ("主题", "配色", "内置主题", "主题配色"):
+            grouped = self.cmd("list", category="theme", group_themes=True, query=query)
+            self.assertEqual(grouped["total"], 1)
+            card, = grouped["items"]
+            self.assertEqual(card["id"], THEMES[0])
+            self.assertEqual(tuple(p["id"] for p in card["presets"]), THEMES)
+            for item in card["presets"]:
+                self.assertEqual(item["settings"], self.cmd("detail", id=item["id"])["settings"])
+                item["settings"].clear()
+        match, = self.cmd("list", group_themes=True, query="主题　抹茶")["items"]
+        self.assertEqual(match["id"], THEMES[1])
+        self.assertEqual([row["name"] for row in match["presets"]], ["抹茶"])
+        self.assertEqual(self.cmd("list", query="内置主题")["total"], 0)
+        self.assertEqual(self.cmd("list", category="theme", group_themes=False), plain)
+        self.assertEqual(self.cmd("list", category="seekbar", group_themes=True),
+                         self.cmd("list", category="seekbar"))
+        with self.assertRaises(BridgeError):
+            self.cmd("list", group_themes=1)
+
+    def test_theme_card_preserves_per_package_state_and_filters(self):
+        _, matcha, pink, _ = THEMES
+        self.install(matcha, "1.0.0")
+        colors = dict(self.cmd("detail", id=matcha)["settings"], hue=20, wash=0)
+        self.cmd("settings", id=matcha, settings=colors)
+        self.install(pink, "1.0.0")
+        self.market.catalog.cache.write_bytes(s.build_index([
+            dict(CATALOG[matcha]["1.0.0"], version="1.1.0")]))
+
+        def show(only):
+            page = self.cmd("list", group_themes=True, filter=only)
+            self.assertEqual((page["total"], page["installed"], page["updates"]), (1, 2, 1))
+            return page["items"][0]
+
+        card = show("installed")
+        self.assertEqual(card["id"], pink)
+        self.assertEqual([r["id"] for r in card["presets"]], [matcha, pink])
+        self.assertEqual(card["presets"][0]["settings"], colors)
+        self.assertEqual([r["id"] for r in show("enabled")["presets"]], [pink])
+        self.assertEqual([r["id"] for r in show("disabled")["presets"]], [matcha])
+        self.assertEqual(show("updates")["id"], matcha)
+        self.cmd("permissions", id=pink, grants=[])
+        card, = self.cmd("list", group_themes=True, category="theme")["items"]
+        self.assertEqual(card["id"], matcha)
+        self.assertTrue(card["presets"][2]["needs_grant"])
+        self.assertEqual(self.cmd("list", group_themes=True, filter="enabled")["total"], 0)
+
+    def test_theme_card_does_not_claim_offline_lookalikes(self):
+        night = THEMES[0]
+        template = CATALOG[night]["1.0.0"]
+        self.market = Market(self.root, bundled=ROOT / "market/index.json")
+        for pid in (night, "studio.night"):
+            obj = dict(template, id=pid, changes="offline copy")
+            self.install(pid, "1.0.0", package=as_file(obj))
+        self.market = Market(self.root)
+        rows = self.cmd("list", category="theme", group_themes=True)["items"]
+        self.assertEqual({r["id"] for r in rows if "presets" not in r}, {night, "studio.night"})
+        card, = [r for r in rows if "presets" in r]
+        self.assertEqual(tuple(r["id"] for r in card["presets"]), THEMES[1:])
+
+    def test_theme_card_does_not_split_across_pages(self):
+        # Put one preset in the last slot and the other three on the next page.
+        count = self.cmd("list")["page_size"] - 4
+        extra = [custom(pid="series.entry%d" % i) for i in range(count)]
+        self.market.catalog.cache.parent.mkdir()
+        self.market.catalog.cache.write_bytes(s.build_index(extra))
+        first = self.cmd("list", group_themes=True)
+        self.assertEqual(first["total"], count + len(CATALOG) - 3)
+        self.assertEqual(len(first["items"][-1]["presets"]), 4)
+        self.assertLess(len(frame(first)), MAX_LINE - 500)
+        self.install(THEMES[2], "1.0.0")
+        self.assertEqual(self.cmd("list", group_themes=True)["items"][-1]["id"], THEMES[2])
+        second = self.cmd("list", group_themes=True, offset=first["page_size"])
+        self.assertEqual([row["id"] for row in second["items"]], ["yiqikan.slant"])
 
     def test_pagination_does_not_exhaust_ipc_frame(self):
         big = [custom(pid="series.entry%d" % i, name="片" * 40, author="云" * 48, description="💡" * 240)

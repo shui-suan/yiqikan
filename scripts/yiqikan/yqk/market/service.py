@@ -10,6 +10,7 @@ from .catalog import Catalog
 from .state import BLOCKED, LocalState, enable, make_release, metadata, options
 
 PAGE = 12
+THEME_PRESETS = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink")
 ACTIONS = ("install", "update", "toggle", "permissions", "settings", "configure",
            "rollback", "uninstall", "repair")
 
@@ -78,16 +79,48 @@ def _fold(value):
     return unicodedata.normalize("NFKC", value).casefold()
 
 
+def _preset_settings(info, catalog, installed):
+    """An offline lookalike must not acquire the built-in label by ID alone."""
+    pid = info["id"]
+    if pid not in THEME_PRESETS or info["kind"] != "theme" or info["author"] != "一起看":
+        return None
+    item = catalog.get(pid, {}).get(info["version"])
+    if not item or (pid in installed and s.digest(item) != info["sha256"]):
+        return None
+    return options(installed[pid]) if pid in installed else item["defaults"]
+
+
+def _theme_card(items, settings):
+    # Use the earliest result's position even when an update belongs to a
+    # different preset. Switching the active color should not move the card.
+    members = {row["id"]: row for row in items if row["id"] in settings}
+    ordered = [members[pid] for pid in THEME_PRESETS if pid in members]
+    primary = max(ordered, key=lambda row: (row["enabled"], bool(row["update"]),
+                                            row["installed"], row["compatible"]))
+    presets = [dict(row, settings=settings[row["id"]]) for row in ordered]
+    first = next(iter(members))
+    result = []
+    for row in items:
+        if row["id"] == first:
+            result.append(dict(primary, presets=presets))
+        elif row["id"] not in members:
+            result.append(row)
+    return result
+
+
 def _list(payload, state, catalog, summaries):
     query, category = payload.get("query", ""), payload.get("category", "all")
     only, offset = payload.get("filter", "all"), payload.get("offset", 0)
+    group_themes = payload.get("group_themes", False)
     if (not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0
+            or type(group_themes) is not bool
             or category not in ("all", *s.PERMISSIONS)
             or only not in ("all", "installed", "enabled", "disabled", "updates")):
         bad()
     terms = _fold(query).split() if query else ()
     installed = state["installed"]
     items = []
+    presets = {}
     updates = 0
     for pid in sorted(catalog.keys() | installed.keys()):
         searchable = None
@@ -104,6 +137,7 @@ def _list(payload, state, catalog, summaries):
                 or (only == "disabled" and (not info["installed"] or info["enabled"]))
                 or (category != "all" and category != info["kind"])):
             continue
+        colors = _preset_settings(info, catalog, installed) if group_themes else None
         if terms:
             # Normalize display text for searching only. Do not change IDs,
             # manifests, or the spelling that the author published.
@@ -111,10 +145,16 @@ def _list(payload, state, catalog, summaries):
                 searchable = _fold(" ".join(info[k] for k in ("id", "author", "name", "description")))
                 if pid not in installed:
                     summaries[pid] = (info, searchable)
+            if colors is not None:
+                searchable += " 内置主题配色"
             if any(term not in searchable for term in terms):
                 continue
+        if colors is not None:
+            presets[pid] = colors
         items.append(info)
     items.sort(key=lambda row: (not row["update"], not row["compatible"], row["id"]))
+    if presets:
+        items = _theme_card(items, presets)
     active = {metadata(r)["kind"]: metadata(r)["name"] for r in installed.values() if r["enabled"]}
     return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
                 installed=len(installed), updates=updates)

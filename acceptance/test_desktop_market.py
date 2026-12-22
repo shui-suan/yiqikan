@@ -10,6 +10,7 @@ import tempfile
 from test_desktop_dual import pages
 from test_desktop_room import released, action, click, rig
 from test_desktop_browse import drag
+from test_desktop_upgrade import call
 
 ROOT = Path(__file__).resolve().parents[1]
 BREAK = '[data-market-id="yiqikan.break"]'
@@ -247,6 +248,22 @@ async def first(panel):
     await tap(panel, BREAK + " .mk-view")
     await button(panel, "toggle")
     await panel.until("q('.mk-clock progress')?.value>=1", 6)
+    await button(panel, "back")
+    await panel.until("q('.mk-row .mk-clock span')?.innerText==='计时中'", 6)
+    await snap(panel, "countdown")
+    await call(player, "control.pause")
+    await panel.until("last.paused && q('.mk-row .mk-clock span')?.innerText==='已暂停'", 6)
+    read_clock = "[q('.mk-clock progress').value, q('.mk-clock time').innerText]"
+    elapsed, remaining = await panel.js(read_clock)
+    mins, secs = divmod(53 * 60 - elapsed, 60)
+    assert remaining == f"剩余 {mins}:{secs:02d}"
+    await snap(panel, "paused")
+    await asyncio.sleep(1.2)
+    assert await panel.js(read_clock) == [elapsed, remaining]
+    await call(player, "control.play")
+    await panel.until("q('.mk-clock progress').value>%d && q('.mk-clock span').innerText==='计时中'" % elapsed, 6)
+    await tap(panel, BREAK + " [data-mk=settings]")
+    print("通过  列表显示实际剩余时间，暂停时停止倒计时，继续播放后恢复")
     await change(panel, "[name=minutes]", 24, "input")
     await panel.until("q('.mk-clock progress')?.value>=3", 5)
     assert await panel.js("q('[name=minutes]').value==='24' && q('.mk-clock progress').max===53*60")
