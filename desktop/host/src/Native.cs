@@ -61,6 +61,14 @@ namespace Yiqikan
         [DllImport("user32.dll")] public static extern bool ReleaseCapture();
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+        [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint what, uint param, out bool value, uint flags);
+
+        /// <summary>系统设置里的“动画效果”开着没有。</summary>
+        public static bool Animations()
+        {
+            bool on;
+            return !SystemParametersInfo(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out on, 0) || on;
+        }
 
         // ------------------------------------------------------------ 作业对象
         // 窗口程序不管怎么结束（包括崩溃），Windows 都会顺手结束它启动的 mpv 和伴随程序。

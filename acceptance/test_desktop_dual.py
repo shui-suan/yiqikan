@@ -54,6 +54,15 @@ async def pages(app):
     return player
 
 
+async def tucked(player):
+    """放映窗滑回面板后面约 0.2 秒，之后必须真正隐藏，不能只是隐身。"""
+    for _ in range(50):
+        if not rig.u.IsWindowVisible(player.hwnd):
+            return
+        await asyncio.sleep(.05)
+    raise AssertionError("放映窗没有收起")
+
+
 async def docked(panel, player, side):
     for _ in range(65):
         p, v = seen_rect(panel.hwnd), seen_rect(player.hwnd)
@@ -63,6 +72,57 @@ async def docked(panel, player, side):
             return
         await asyncio.sleep(.1)
     raise AssertionError((side, p, v))
+
+
+def slide_state(player):
+    """过渡中的样子：(真窗口隐身了没有, 替身窗口有几个)。替身是唯一不带底图的窗体。"""
+    value = ctypes.c_int()
+    assert ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        wintypes.HWND(player.hwnd), 14, ctypes.byref(value), 4) == 0            # DWMWA_CLOAKED
+    pid = rig.pid_of(player.hwnd)
+    covers = [h for h in rig.windows() if rig.pid_of(h) == pid and rig.class_of(h).startswith("WindowsForms")
+              and rig.u.GetWindowLongW(wintypes.HWND(h), -20) & 0x200000]       # WS_EX_NOREDIRECTIONBITMAP
+    return bool(value.value), len(covers)
+
+
+async def still(player):
+    """等过渡放完：真窗口不再隐身，替身已经收走。"""
+    for _ in range(50):
+        if slide_state(player) == (False, 0):
+            return
+        await asyncio.sleep(.02)
+    raise AssertionError(("过渡没有收尾", slide_state(player)))
+
+
+async def slide(panel, player):
+    """展开、收起有过渡，影片照常播放；中途反悔或连点都要停在最后一次的结果上。"""
+    toggle = "q('#yqk-dock-ear').click()"
+    await still(player)
+    size = seen_rect(player.hwnd)
+    animated = wintypes.BOOL()
+    rig.u.SystemParametersInfoW(0x1042, 0, ctypes.byref(animated), 0)
+    pos = await panel.js("last.pos")
+    for clicks, wait in ((2, 9), (6, 5)):               # 收到一半又展开；连点六下
+        moving = set()
+        for i in range(clicks):
+            await panel.js(toggle)
+            for _ in range(wait):
+                moving.add(slide_state(player))
+                await asyncio.sleep(.01)
+        assert not animated.value or (True, 1) in moving, moving
+        await docked(panel, player, "right")
+        await player.until("hostState.player_visible", 3)
+        await still(player)
+        assert seen_rect(player.hwnd) == size
+    await panel.js(toggle)
+    await tucked(player)
+    await still(player)
+    await panel.js(toggle)
+    await docked(panel, player, "right")
+    await still(player)
+    assert seen_rect(player.hwnd) == size
+    await panel.until("!last.paused && last.pos>%.3f" % (pos + .8), 3)
+    print("通过  放映窗滑出、滑回时影片照常播放，中途反悔和连点后位置大小不变，没有残留窗口")
 
 
 async def toggle_panel(panel, player, visible):
@@ -90,11 +150,8 @@ async def empty_player(panel, player):
         else:
             await click(panel, "#yqk-dock-ear")
         await panel.until("q('#yqk-dock-ear').getAttribute('aria-expanded')==='false'", 5)
-        for _ in range(50):
-            if not rig.u.IsWindowVisible(player.hwnd):
-                break
-            await asyncio.sleep(.05)
-        assert rig.u.IsWindowVisible(panel.hwnd) and not rig.u.IsWindowVisible(player.hwnd)
+        await tucked(player)
+        assert rig.u.IsWindowVisible(panel.hwnd)
     print("通过  空闲时可反复用侧边箭头展开、收起，关闭空放映窗后仍可重开")
 
 
@@ -309,7 +366,7 @@ async def together(host, player, guest, settings):
         for page in (player, viewer):
             await page.until("last.paused && room.playback.paused && Math.abs(last.pos-room.playback.pos)<0.31", 8)
         assert abs(await viewer.js("last.pos") - await player.js("last.pos")) < .31
-        assert not rig.u.IsWindowVisible(viewer.hwnd)
+        await tucked(viewer)
         print("通过  收起后仍同步朋友的暂停，两边误差小于 0.31 秒，放映窗保持隐藏")
         await action(player, "ctrl-toggle")
         await viewer.until("last.ready && !last.paused", 5)
@@ -372,6 +429,7 @@ async def check(panel, guest, tmp):
         await player.until("hostState.player_visible && Number(q('#yqk-seek').value)===Math.floor(last.pos)", 4)
         assert await fit(player) == before
         print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
+        await slide(panel, player)
         await action(player, "ctrl-toggle")
         await panel.until("last.paused")
         for side in ("none", "left", "right"):

@@ -235,7 +235,9 @@
       const resize = () => {
         pendingLayout = "";
         layoutKey = key;
-        return send("window.compact", { on, height }).catch(e => {
+        // The host paints this under the page, so a growing panel never flashes dark.
+        const background = getComputedStyle(document.body).backgroundColor;
+        return send("window.compact", { on, height, background }).catch(e => {
           if (layoutKey === key) layoutKey = "";
           toast(e.message, "error");
         });

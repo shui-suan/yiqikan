@@ -139,7 +139,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
     # Only these sources and the verified SDK enter the staged compiler directory.
     host = tmp / "host"
     for name in ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs",
-                 "src/Player.cs", "src/Program.cs", "src/Dual.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs"):
+                 "src/Player.cs", "src/Program.cs", "src/Dual.cs", "src/Drawer.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs"):
         copy(DESKTOP / "host" / name, host / name)
     for name, path in inputs.items():
         if name.endswith(".dll"):

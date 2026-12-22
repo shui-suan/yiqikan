@@ -4,8 +4,11 @@
 // 面板最小化时放映窗跟着隐藏，放映窗永远在面板上面，不单独占任务栏和 Alt+Tab。
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -35,6 +38,16 @@ namespace Yiqikan
             Web.Dock = DockStyle.Fill;
             Web.DefaultBackgroundColor = MainWindow.Dark;
             Controls.Add(Web);
+        }
+
+        /// <summary>垫在网页下面的底色，窗口变大、网页还没画到时露出来的就是它。只认 rgb(r, g, b)。</summary>
+        public void Backdrop(string css)
+        {
+            var m = Regex.Match(css ?? "", @"^rgb\((\d{1,3}), (\d{1,3}), (\d{1,3})\)$");
+            if (!m.Success) return;
+            Func<int, int> part = i => Math.Min(255, int.Parse(m.Groups[i].Value));
+            var color = Color.FromArgb(part(1), part(2), part(3));
+            if (BackColor != color) BackColor = Web.DefaultBackgroundColor = color;
         }
 
         public double Scale96 { get { return Native.GetDpiForWindow(Handle) / 96.0; } }
@@ -286,6 +299,7 @@ namespace Yiqikan
                     // 只听面板页的：on=true 收起（隐藏放映窗），false 露出放映窗。放映窗页发的忽略。
                     if (fromPanel)
                     {
+                        panel.Backdrop(Json.Str(p, "background"));
                         if (!panelHeightByUser) panelHeight = (int)Math.Max(360, Math.Min(700, Json.Num(p, "height", panelHeight)));
                         SetPlayerShown(!Json.Bool(p, "on"));
                     }
@@ -354,6 +368,49 @@ namespace Yiqikan
             return false;
         }
 
+        Drawer drawer;                  // 过渡期间替放映窗露面的替身，平时没有
+        int sliding;                    // 每次开始新的过渡加一，旧的自动作废
+
+        /// <summary>隐身：窗口照常存在、排版、播放，只是不画到屏幕上。</summary>
+        void Cloak(bool on)
+        {
+            int value = on ? 1 : 0;
+            Native.DwmSetWindowAttribute(Handle, 13 /* DWMWA_CLOAK */, ref value, sizeof(int));
+        }
+
+        /// <summary>滑出或滑回放映窗，放完调用 done。系统关了动画或给不了画面时马上完成。</summary>
+        async void SlidePlayer(bool open, Action done)
+        {
+            int mine = ++sliding;
+            if (drawer == null && Native.Animations())
+            {
+                string side = WindowState == FormWindowState.Normal && !fullscreen ? dockSide : "none";
+                drawer = Drawer.Cover(this, panel, VisibleBounds(), side, open ? 0 : 1);
+                Native.DwmFlush();      // 替身先上屏，真窗口再隐身，中间不闪
+            }
+            if (drawer != null)
+            {
+                Cloak(true);
+                double from = drawer.Seen, to = open ? 1 : 0;
+                double ms = (open ? 280 : 200) * Math.Abs(to - from);
+                var clock = Stopwatch.StartNew();
+                while (clock.Elapsed.TotalMilliseconds < ms)
+                {
+                    double left = 1 - clock.Elapsed.TotalMilliseconds / ms;
+                    drawer.Slide(to + (from - to) * left * left * left);
+                    await Task.Run(delegate { Native.DwmFlush(); });
+                    if (mine != sliding || closing) return;
+                }
+                drawer.Slide(to);
+            }
+            if (done != null) done();
+            Cloak(false);
+            if (drawer == null) return;
+            Native.DwmFlush();
+            drawer.Dispose();
+            drawer = null;
+        }
+
         /// <summary>露出或隐藏放映窗。挂载时贴着面板出现，面板不动；放不下时两个一起往屏幕里挪。</summary>
         void SetPlayerShown(bool show, bool force = false)
         {
@@ -366,8 +423,16 @@ namespace Yiqikan
                 SendState();
                 return;
             }
+            if (show && drawer != null)
+            {
+                SlidePlayer(true, null);        // 正在收起时又点了展开，窗口还在原处
+                SendState();
+                return;
+            }
             if (show)
             {
+                bool fresh = !Visible;
+                if (fresh) Cloak(true);         // 摆好位置再露面
                 var area = Screen.FromHandle(panel.Handle).WorkingArea;
                 dualPlacing = ignoreDpi = true;
                 why = "露出放映窗";
@@ -386,21 +451,30 @@ namespace Yiqikan
                 if (dockSide != "none" && WindowState == FormWindowState.Normal) SnapPlayerToPanel();
                 DockPanel();
                 TrackPointer();
+                if (fresh) SlidePlayer(true, null);
             }
             else
             {
                 if (panelHidden) SetPanelHidden(false);         // 放映窗要藏了，面板先回来
-                if (pip) SetPip(false);
-                if (fullscreen) SetFullscreen(false);
-                playerMaximized = WindowState == FormWindowState.Maximized;
-                if (Visible && dockSide == "none") detachedAt = playerMaximized ? RestoreBounds.Location : Location;
-                changingMode = true;
-                if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
-                changingMode = false;
-                Hide();
-                FitPanel();
+                if (Visible && !pip) SlidePlayer(false, PutAway);
+                else PutAway();
             }
             Log.Write("player window " + (show ? "shown" : "hidden") + ", dock " + dockSide);
+            SendState();
+        }
+
+        /// <summary>真正藏起放映窗。先还原成普通窗口，下次从普通大小露出来。</summary>
+        void PutAway()
+        {
+            if (pip) SetPip(false);
+            if (fullscreen) SetFullscreen(false);
+            playerMaximized = WindowState == FormWindowState.Maximized;
+            if (Visible && dockSide == "none") detachedAt = playerMaximized ? RestoreBounds.Location : Location;
+            changingMode = true;
+            if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+            changingMode = false;
+            Hide();
+            FitPanel();
             SendState();
         }
 
