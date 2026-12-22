@@ -195,6 +195,9 @@
   white-space: nowrap;
   flex: none;
 }
+.yqk-chase-gap, .yqk-chase-eta { white-space: pre; font-weight: 400; }
+@container (max-width: 645px) { .yqk-chase-eta { display: none; } }
+@container (max-width: 500px) { .yqk-chase-gap { display: none; } }
 .yqk-scope-pill.is-room { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
 .yqk-scope-pill.is-personal { background: var(--yqk-private-soft); color: var(--yqk-private); }
 .yqk-scope-pill.is-locked { background: var(--yqk-surface-pill); color: var(--yqk-text-secondary); }

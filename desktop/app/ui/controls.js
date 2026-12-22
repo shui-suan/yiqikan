@@ -15,6 +15,7 @@
     let holding = null, arrow = null, hintAt = 0, rateScope = "personal";
     let focusButton, qualityRequest = 0, hadPlayback = false;
     let subtitleEntry;
+    let switching = null, switchTimer;      // 正在切换的清晰度，等 mpv 真正换过去
     const canControlRoom = () => !st.room.active || st.room.canControl !== false;
     const roomRateOf = () => {
       const r = st.room.clock && typeof st.room.clock.rate === "number" && st.room.clock.rate > 0 ? st.room.clock.rate : 1;
@@ -188,7 +189,14 @@
       volume.setAttribute("aria-pressed", String(muted));
       volume.title = (pb.muted ? "已静音 · 点击取消静音（M）" : "音量 " + Math.round(pb.volume ?? 100) + "% · 点击静音（M）") + " · 悬停调音量 / 右半边滚轮";
       brightness.title = "画面亮度 " + (pb.brightness ?? 0) + " · 画面左半边滚轮";
-      quality.textContent = pb.height ? pb.height + "P" : "清晰度";
+      if (switching && pb.entry !== switching.entry) stopSwitching();
+      else if (switching && (pb.vid != null ? pb.vid === switching.id : pb.height === switching.height)) {
+        const { label } = switching;
+        stopSwitching();
+        notice("已切换到 " + label);
+      }
+      quality.textContent = switching ? switching.label + "…" : pb.height ? pb.height + "P" : "清晰度";
+      quality.setAttribute("aria-busy", String(!!switching));
       for (const el of [quality, volume, brightness]) el.disabled = !pb.loaded;
       pip.disabled = !pb.loaded && !st.pip;
       if (menu === "volume" || menu === "brightness") refreshSlider();
@@ -286,6 +294,19 @@
       input.previousElementSibling.value = v + input.dataset.unit;
       input.style.setProperty("--v", (v - input.min) * 100 / (input.max - input.min) + "%");
     }
+    function stopSwitching() {
+      clearTimeout(switchTimer);
+      switching = null;
+    }
+    function switchQuality(entry, track, label) {
+      stopSwitching();
+      const job = switching = { entry: st.playback.entry, id: track.id, height: track.height, label };
+      const drop = () => { if (switching === job) { stopSwitching(); update(); } };
+      switchTimer = setTimeout(drop, 20000);
+      notice("正在切换到 " + label, 2500);
+      update();
+      controls("quality", { entry, id: track.id }).catch(err => { drop(); fail(err); });
+    }
     async function qualities() {
       const seq = ++qualityRequest;
       try {
@@ -334,7 +355,7 @@
               choice.append(label, info);
               choice.onclick = () => {
                 close();
-                if (!t.selected) controls("quality", { entry: data.entry, id: t.id }).catch(fail);
+                if (!t.selected) switchQuality(data.entry, t, label.textContent);
               };
               rows.append(choice);
             }
@@ -731,7 +752,8 @@
     }
     on(volume, "pointerenter", () => {
       clearTimeout(volHoverTimer);
-      if (st.playback.loaded && !st.locked && st.view === "player" && menu !== "volume") show("volume", true);
+      // 已经打开别的菜单时，路过不抢，点击才切换。
+      if (st.playback.loaded && !st.locked && st.view === "player" && !menu) show("volume", true);
     });
     on(volume, "pointerleave", scheduleVolumeClose);
     on(panel, "pointerenter", () => clearTimeout(volHoverTimer));
@@ -884,6 +906,7 @@
       clearTimeout(idleTimer);
       clearTimeout(meterTimer);
       clearTimeout(volHoverTimer);
+      stopSwitching();
       ++qualityRequest;
     } };
   }

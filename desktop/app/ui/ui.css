@@ -1395,6 +1395,7 @@ h1, h2, h3, p { margin: 0; }
 .yqk-msg-body { flex: 1; min-width: 0; }
 .yqk-msg-sender { display: flex; align-items: baseline; gap: 6px; margin-bottom: 1px; }
 .yqk-msg-sender strong { font-size: var(--yqk-fs-xs); font-weight: 500; color: var(--yqk-text); }
+.yqk-msg.is-mine .yqk-msg-sender strong { color: var(--yqk-accent); }
 .yqk-msg-sender span { font-size: 10.5px; color: var(--yqk-text-quiet); }
 .yqk-msg-text { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); overflow-wrap: anywhere; user-select: text; }
 

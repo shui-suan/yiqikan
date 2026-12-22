@@ -66,6 +66,9 @@
       <button class="preview-btn" data-theme-pick="auto" type="button">外观：自动</button>
       <button class="preview-btn" data-theme-pick="light" type="button">浅色</button>
       <button class="preview-btn" data-theme-pick="dark" type="button">深色</button>
+      <button class="preview-btn active" data-bar-pick="" type="button">进度条：默认</button>
+      <button class="preview-btn" data-bar-pick="hunter" type="button">猎人血条</button>
+      <button class="preview-btn" data-bar-pick="slash" type="button">斜切主题色</button>
       <button class="preview-btn" id="btn-hide-ribbon" type="button">收起预览条</button>
     </div>
   </div>
@@ -73,6 +76,8 @@
 
   <script src="icons.js"></script>
   <script src="motion.js"></script>
+  <link rel="stylesheet" href="seekbar.css" />
+  <script src="seekbar.js"></script>
   <link rel="stylesheet" href="market.css" />
   <script src="market.js"></script>
   <link rel="stylesheet" href="library.css" />
@@ -111,6 +116,17 @@
         btn.addEventListener("click", function () {
           app.setTheme(btn.dataset.themePick);
           markTheme(btn.dataset.themePick);
+        });
+      });
+
+      const bars = {
+        hunter: { hue: 128, mine: 45, tint: 1, height: 9, slant: 30, trail: 0.7 },
+        slash: { hue: 20, mine: 210, tint: 0, height: 7, slant: 24, trail: 0.5 }
+      };
+      document.querySelectorAll("[data-bar-pick]").forEach(function (btn, _, all) {
+        btn.addEventListener("click", function () {
+          mock.hostEvent("appearance.updated", { seekbar: bars[btn.dataset.barPick] || null });
+          all.forEach(function (b) { b.classList.toggle("active", b === btn); });
         });
       });
 

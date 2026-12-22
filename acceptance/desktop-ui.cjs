@@ -1413,6 +1413,91 @@ check("视频所在的节点从不位移，切换标签时选中底色滑到新�
   assert.match(glide || "", /translateX\(-\d/);
 });
 
+const HUNTER = { hue: 128, mine: 45, tint: 1, height: 9, slant: 30, trail: 0.7 };
+
+check("进度条外观可换可还原，展开和双轨都不改变播控栏高度，数据不合法时保持默认", async (p, act, choose) => {
+  await choose("private");
+  const apply = seekbar => p.evaluate(value => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: value }), seekbar);
+  const deck = () => p.locator("#yqk-deck").evaluate(el => el.offsetHeight);
+  const on = () => p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin"));
+  const height = await deck();
+  await apply(HUNTER);
+  assert.equal(await on(), true);
+  assert.equal(await deck(), height);
+  await p.hover("#yqk-seek");
+  await p.waitForTimeout(220);
+  assert.equal(await deck(), height);
+  for (const bad of [null, { ...HUNTER, hue: "red" }, { ...HUNTER, height: NaN }, { hue: 1 }, "url(x)"]) {
+    await apply(HUNTER);
+    await apply(bad);
+    assert.equal(await on(), false, JSON.stringify(bad));
+    assert.equal(await p.locator("#yqk-shell").evaluate(el => el.style.getPropertyValue("--bar-hue")), "");
+  }
+  await apply({ ...HUNTER, height: 900 });
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.style.getPropertyValue("--bar-h")), "10px");
+});
+
+check("跳转才留残影，正常走时、换片和减少动态效果时没有", async (p, act, choose) => {
+  await choose("solo");
+  const trail = patch => p.evaluate(patch => {
+    const { mock, app } = YqkPreview, bar = document.querySelector("#yqk-seek");
+    bar.getAnimations().forEach(a => a.cancel());
+    mock.hostEvent("playback.updated", { ...app.getState().playback, loaded: true, ready: true, paused: true, dur: 200, ...patch });
+    const a = bar.getAnimations().find(a => a.id === "trail");
+    return a ? [a.effect.getKeyframes()[0]["--yqk-trail"], bar.classList.contains("is-gain")] : null;
+  }, patch);
+  assert.equal(await trail({ pos: 50 }), null);
+  assert.equal(await trail({ pos: 120 }), null, "没有外观时不播放");
+  await p.evaluate(value => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: value }), HUNTER);
+  await p.waitForTimeout(300);
+  assert.deepEqual(await trail({ pos: 40 }), ["60%", false]);
+  await p.waitForTimeout(300);
+  assert.equal(await trail({ pos: 41 }), null);
+  assert.deepEqual(await trail({ pos: 141 }), ["20.5%", true]);
+  await p.waitForTimeout(300);
+  assert.equal(await trail({ pos: 10, entry: 77, item_id: "another" }), null);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await trail({ pos: 150 }), null);
+});
+
+check("悬停进度条显示目标时间和影响范围，提示不超出播控栏", async (p, act, choose) => {
+  const tip = p.locator(".yqk-seek-tip");
+  const at = async part => {
+    const box = await p.locator("#yqk-seek").boundingBox();
+    await p.mouse.move(box.x + box.width * part, box.y + box.height / 2);
+    return tip.innerText();
+  };
+  await choose("solo");
+  assert.match(await at(0.5), /^\d+:\d\d(:\d\d)?$/);
+  for (const part of [0.001, 0.999]) {
+    await at(part);
+    const [a, b] = [await tip.boundingBox(), await p.locator("#yqk-deck").boundingBox()];
+    assert(a.x >= b.x && a.x + a.width <= b.x + b.width + 0.5 && a.y >= b.y, JSON.stringify([a, b]));
+  }
+  await p.mouse.move(5, 300);
+  assert.equal(await tip.isVisible(), false);
+  await choose("room");
+  assert.match(await at(0.5), /全房间$/);
+  await p.keyboard.down("Shift");
+  assert.match(await at(0.4), /仅自己$/);
+  await p.keyboard.up("Shift");
+});
+
+check("另一个窗口换外观立即跟上，路过音量按钮不顶掉已打开的菜单", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "yqk-theme", newValue: "light" })));
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "light");
+  await p.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "yqk-theme", newValue: "bad" })));
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "light");
+  await p.click("#yqk-btn-rate");
+  await p.hover("#yqk-btn-volume");
+  assert(await p.isVisible("#yqk-tools .tool-rates"));
+  await p.keyboard.press("Escape");
+  await p.mouse.move(5, 300);
+  await p.hover("#yqk-btn-volume");
+  await p.waitForSelector("#adjust-volume");
+});
+
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {
   await choose("solo");
   const result = await p.evaluate(() => {

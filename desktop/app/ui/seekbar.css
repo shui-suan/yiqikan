@@ -1,0 +1,72 @@
+/* 进度条的悬停时间，以及可替换的外观。没有外观时只有悬停时间生效。 */
+.yqk-seek-stack { position: relative; }
+.yqk-seek-tip {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 1px);
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--yqk-line-strong);
+  background: var(--yqk-surface-card);
+  color: var(--yqk-text);
+  font-size: var(--yqk-fs-xs);
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* 画中画没有标题行，提示会伸出播控栏，被视频盖住一半。 */
+.cinema.mini .yqk-seek-tip { display: none; }
+
+/* 登记成百分比才能播放渐变位置的动画。 */
+@property --yqk-trail { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
+@property --yqk-wave { syntax: "<percentage>"; inherits: true; initial-value: -20%; }
+
+.bar-skin {
+  --bar-main: color-mix(in oklab, hsl(var(--bar-hue) 58% 45%) var(--bar-tint), var(--yqk-accent));
+  --bar-self: color-mix(in oklab, hsl(var(--bar-mine) 82% 48%) var(--bar-tint), var(--yqk-private));
+  --bar-lost: color-mix(in oklab, #c63a30 var(--bar-tint), color-mix(in oklab, var(--yqk-text) 42%, transparent));
+  --bar-frame: color-mix(in srgb, var(--yqk-text) 24%, transparent);
+}
+.bar-skin .yqk-range {
+  --yqk-trail: var(--v, 0%);
+  --bar-fill: var(--bar-main);
+  --bar-gap: var(--bar-lost);
+  --bar-now: 5px;
+  --bar-paint:
+    linear-gradient(to bottom, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0) 46%, rgb(0 0 0 / 0.14)),
+    linear-gradient(to right, rgb(214 48 38 / 0) calc(var(--yqk-wave) - 18%), rgb(214 48 38 / 0.95) var(--yqk-wave), rgb(214 48 38 / 0) calc(var(--yqk-wave) + 3%)),
+    linear-gradient(to right, rgb(255 255 255 / 0) calc(var(--v, 0%) - 2px), rgb(255 255 255 / 0.85) calc(var(--v, 0%) - 2px) var(--v, 0%), rgb(255 255 255 / 0) var(--v, 0%)),
+    linear-gradient(to right,
+      var(--bar-fill) min(var(--v, 0%), var(--yqk-trail)),
+      var(--bar-gap) min(var(--v, 0%), var(--yqk-trail)) max(var(--v, 0%), var(--yqk-trail)),
+      var(--yqk-rail-bg) max(var(--v, 0%), var(--yqk-trail)));
+}
+/* 往前跳时，新增的一段用更亮的同色，往回跳才是“掉血”的颜色。 */
+.bar-skin .yqk-range.is-gain { --bar-gap: color-mix(in oklab, var(--bar-fill) 45%, white); }
+.bar-skin .yqk-deck.is-personal-scope #yqk-seek { --bar-fill: var(--bar-self); }
+.bar-skin .yqk-seek-public-row.readonly #yqk-seek-public { --bar-fill: color-mix(in oklab, var(--bar-main) 55%, var(--yqk-text-muted)); }
+
+.bar-skin .yqk-range::-webkit-slider-runnable-track,
+.bar-skin .yqk-deck .yqk-seek-stack :is(#yqk-seek, #yqk-seek-public)::-webkit-slider-runnable-track {
+  height: var(--bar-now);
+  border-radius: 1px;
+  transform: skewX(var(--bar-slant));
+  background: var(--bar-paint);
+  box-shadow: 0 0 0 1px var(--bar-frame);
+  transition: height 0.16s var(--yqk-curve-out);
+}
+/* 填充的亮边就是当前位置，原来的圆点只保留拖动用的尺寸。 */
+.bar-skin .yqk-range::-webkit-slider-thumb { opacity: 0; }
+
+/* 平时细，靠近、拖动或用键盘选中时展开。总高度始终是原来的 27px。 */
+.bar-skin #yqk-seek { --bar-now: 3px; }
+.bar-skin #yqk-seek-public { --bar-now: 5px; }
+.bar-skin .yqk-seek-stack:is(:hover, :has(.yqk-range:is(:active, :focus-visible))) #yqk-seek { --bar-now: var(--bar-h); }
+.bar-skin .yqk-seek-stack:is(:hover, :has(.yqk-range:is(:active, :focus-visible))) #yqk-seek-public { --bar-now: min(var(--bar-h), 8px); }
+/* 两条同时出现时，上面粗的是房间，下面细的是自己。 */
+.bar-skin .yqk-seek-stack:is(:hover, :has(.yqk-range:is(:active, :focus-visible))) .yqk-seek-public-row:not([hidden]) ~ .yqk-seek-wrap #yqk-seek {
+  --bar-now: clamp(3px, calc(var(--bar-h) * 0.55), 5px);
+}
+.bar-skin #yqk-seek-room { background: var(--bar-main); transform: translateY(-50%) skewX(var(--bar-slant)); }
+.bar-skin .yqk-progress-rail > i { background: var(--bar-main); }

@@ -426,12 +426,23 @@
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
+    let lastStalled = false;
     let lastDockEarKey = "";
     let lastSideEarKey = "";
 
     const tools = global.YqkControls
       ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard })
       : { update: function () {}, updateSideButton: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
+
+    // 悬停时说清楚松手会跳到哪、影响谁。
+    const bar = global.YqkSeekbar ? global.YqkSeekbar.mount({
+      shell: elShell, stack: elDeck.querySelector(".yqk-seek-stack"), tracks: [elSeek, elSeekPublic],
+      time(el, sec, e) {
+        if (!st.room.active) return fmtTime(sec);
+        const mine = el === elSeek && (isPrivateInRoom() || !canControlRoom() || (st.draggingSeek ? seekGesture?.personal : e.shiftKey));
+        return fmtTime(sec) + (mine ? " · 仅自己" : " · 全房间");
+      }
+    }) : { follow() {}, hold() {}, drag() {}, release() {}, wave() {}, hide() {}, apply() {}, destroy() {} };
 
     function notifyLayout() {
       elShell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
@@ -787,6 +798,7 @@
       seekGesture = { valid: controlGuard(), personal: Boolean(e?.shiftKey) };
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
+      bar.hold(elSeek);
     }
     function endSeekDrag(e) {
       const current = seekGesture;
@@ -797,7 +809,11 @@
       // Chromium can dispatch change after pointerup. Expire the gesture
       // on the next turn even if the slider never moved.
       setTimeout(() => {
-        if (!destroyed && seekGesture === current) { seekGesture = null; renderTimes(); }
+        if (!destroyed && seekGesture === current) {
+          seekGesture = null;
+          bar.release(current.publicTrack ? elSeekPublic : elSeek);
+          renderTimes();
+        }
       }, 0);
     }
     function finishSeekDrag(publicTrack) {
@@ -806,6 +822,7 @@
       st.draggingSeek = st.draggingPublicSeek = false;
       if (st.locked || !st.playback.loaded || (publicTrack && (elSeekPublicRow.hidden || !canControlRoom())) ||
           (g && (g.cancelled || Boolean(g.publicTrack) !== publicTrack || !g.valid()))) {
+        bar.release(publicTrack ? elSeekPublic : elSeek);
         renderDeck();
         return null;
       }
@@ -821,12 +838,14 @@
       const dur = Number(st.playback.dur) || 0;
       const p = dur > 0 ? Math.max(0, Math.min(100, (st.dragPos / dur) * 100)) : 0;
       elSeek.style.setProperty("--v", p.toFixed(2) + "%");
+      bar.drag(elSeek, p);
       elTimeCur.textContent = fmtTime(st.dragPos);
     });
     elSeek.addEventListener("change", async function () {
       const gesture = finishSeekDrag(false);
       if (!gesture) return;
       const target = Number(elSeek.value) || 0;
+      bar.release(elSeek, { pos: target, pct: target / (Number(st.playback.dur) || 1) * 100 });
       const personalOnly = st.room.active && (isPrivateInRoom() || gesture.personal || !canControlRoom());
       try {
         const payload = { pos: target, mode: "absolute" };
@@ -844,6 +863,7 @@
       seekGesture = { valid: controlGuard(), publicTrack: true };
       st.draggingPublicSeek = true;
       st.dragPublicPos = Number(elSeekPublic.value) || 0;
+      bar.hold(elSeekPublic);
     }
     elSeekPublic.addEventListener("pointerdown", beginPublicSeekDrag);
     elSeekPublic.addEventListener("mousedown", beginPublicSeekDrag);
@@ -855,12 +875,14 @@
       const dur = Number(st.playback.dur) || 0;
       const p = dur > 0 ? Math.max(0, Math.min(100, (st.dragPublicPos / dur) * 100)) : 0;
       elSeekPublic.style.setProperty("--v", p.toFixed(2) + "%");
+      bar.drag(elSeekPublic, p);
       elTimeRoom.hidden = false;
       elTimeRoom.textContent = " · 房间 " + fmtTime(st.dragPublicPos);
     });
     elSeekPublic.addEventListener("change", async function () {
       if (!finishSeekDrag(true)) return;
       const target = Number(elSeekPublic.value) || 0;
+      bar.release(elSeekPublic, { pos: target, pct: target / (Number(st.playback.dur) || 1) * 100 });
       try {
         await client.request("control.seek", { pos: target, mode: "absolute", scope: "room" });
       } catch (err) {
@@ -913,6 +935,16 @@
       renderHeader();
       if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
     }
+
+    // 两个窗口各有一份页面，任一边换了外观，另一边立即跟上。
+    function syncTheme(e) {
+      if (e.key !== "yqk-theme" || !e.newValue || e.newValue === st.theme || THEME_MODES.indexOf(e.newValue) < 0) return;
+      st.theme = e.newValue;
+      applyTheme();
+      renderHeader();
+      if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
+    }
+    window.addEventListener("storage", syncTheme);
 
     function cycleTheme() {
       const next = THEME_MODES[(THEME_MODES.indexOf(st.theme) + 1) % THEME_MODES.length];
@@ -1311,6 +1343,7 @@
       if (snap.room && typeof snap.room === "object") {
         applySyncState(snap.room);
       }
+      if (snap.appearance && typeof snap.appearance === "object") bar.apply(snap.appearance.seekbar);
     }
 
     async function fetchHistoryQuietly(limit) {
@@ -1435,6 +1468,8 @@
         if (!showPlayerStage()) {
           updateLandingPlaybackText();
         }
+      } else if (type === "appearance.updated") {
+        bar.apply(payload && payload.seekbar);
       } else if (type === "queue.updated") {
         st.queue = normalizeQueuePage(payload);
         libraryView?.changed();
@@ -2517,6 +2552,7 @@
         const position = String(Math.floor(shownPos));
         if (elSeek.value !== position) elSeek.value = position;
         elSeek.style.setProperty("--v", pct.toFixed(2) + "%");
+        if (hasDur) bar.follow(elSeek, { pos: shownPos, pct, key: pb.entry ?? pb.item_id, rate: pb.paused ? 0 : pb.rate || 1 });
       }
       const cur = pb.loaded ? fmtTime(shownPos) : "--:--";
       const dur = hasDur ? fmtTime(pb.dur) : "--:--";
@@ -2548,6 +2584,7 @@
           const position = String(Math.floor(pubShown));
           if (elSeekPublic.value !== position) elSeekPublic.value = position;
           elSeekPublic.style.setProperty("--v", pubPct.toFixed(2) + "%");
+          bar.follow(elSeekPublic, { pos: pubShown, pct: pubPct, key: pb.entry ?? pb.item_id, rate: clock.paused ? 0 : roomRate });
           const time = " · 房间 " + fmtTime(pubShown) + formatRoomRate(roomRate);
           if (elTimeRoom.textContent !== time) elTimeRoom.textContent = time;
         }
@@ -2563,6 +2600,9 @@
       const danmakuEnabled = isPluginEnabled("danmaku");
 
       elDeckTitle.textContent = pb.loaded ? (pb.title || "") : (st.loadingLabel || "");
+      const stalled = Boolean(pb.loaded && pb.buffering);
+      if (stalled && !lastStalled && visible) bar.wave();
+      lastStalled = stalled;
       elDeckBuf.hidden = !(pb.loaded && (pb.buffering || (pb.has_video && pb.ready === false && readyTimedOut)));
 
       // 播控栏右侧：区分同看 / 仅房主可控 / 自己看（直接放「回到房间」主按钮，不再用底部浮层遮视频）
@@ -2597,7 +2637,8 @@
           : chaseKind === "cancel-chase" ? '<button type="button" class="yqk-btn plain sm yqk-deck-back" data-act="cancel-catchup">取消追赶</button>'
           : '<button type="button" class="yqk-btn plain sm yqk-deck-back" data-act="room-catchup">追赶</button>';
         rightHtml =
-          '<span class="yqk-scope-pill is-personal yqk-num" title="当前拖动仅影响个人进度">' + icon("lock", 12) + '自己看</span>' +
+          '<span class="yqk-scope-pill is-personal yqk-num" title="当前拖动仅影响个人进度">' + icon("lock", 12) + '自己看' +
+            (inlineChase ? '<span class="yqk-chase-gap"></span><span class="yqk-chase-eta"></span>' : "") + '</span>' +
           chaseBtn +
           (hasRoomTarget
             ? '<button type="button" class="yqk-btn primary sm yqk-deck-back" data-act="room-back">回到房间</button>'
@@ -2606,6 +2647,16 @@
       if (rightKey !== lastDeckRightKey) {
         lastDeckRightKey = rightKey;
         elDeckRight.innerHTML = rightHtml;
+      }
+      const elGap = elDeckRight.querySelector(".yqk-chase-gap");
+      if (elGap && chase) {
+        // 侧栏收起后，横幅里的差距和预计时间在这里看。
+        const gap = " · " + (chase.direction === "ahead" ? "领先 " : "落后 ") + Math.round(chase.gap || 0) + " 秒";
+        const eta = chase.direction !== "ahead" && chase.active && !chase.suspended && !st.room.boost
+          ? (chase.limited ? " · 片尾前可能追不上" : " · 约 " + chase.eta + " 秒追上") : "";
+        const elEta = elGap.nextElementSibling;
+        if (elGap.textContent !== gap) elGap.textContent = gap;
+        if (elEta.textContent !== eta) elEta.textContent = eta;
       }
 
       // 两条进度和房间位置标记共用播控栏的固定高度。
@@ -3192,7 +3243,7 @@
         const date = new Date(m.ts * 1000);
         if (Number.isFinite(date.valueOf())) time = date.toTimeString().slice(0, 5);
       }
-      return '<div class="yqk-msg">' + avatar(m.from || "?", 26) +
+      return '<div class="yqk-msg' + (m.from && m.from === st.room.me ? " is-mine" : "") + '">' + avatar(m.from || "?", 26) +
         '<div class="yqk-msg-body">' +
           '<div class="yqk-msg-sender"><strong>' + esc(m.from || "成员") + '</strong><span class="yqk-num">' + esc(time) + '</span></div>' +
           '<div class="yqk-msg-text">' + esc(m.text || "") + '</div>' +
@@ -4638,6 +4689,8 @@
         cancelTransition();
         clearDragBackdrop();
         tools.destroy();
+        bar.destroy();
+        window.removeEventListener("storage", syncTheme);
         if (marketView) marketView.destroy();
         if (libraryView) libraryView.destroy();
         clearTimeout(endTimer);
