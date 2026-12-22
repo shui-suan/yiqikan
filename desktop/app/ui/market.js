@@ -44,7 +44,9 @@
   const describe = obj => obj.permissions.map(k => permissions[k]).join(" · ");
   const scale = key => fields[key][4] === "%" ? 100 : 1;
   const formatted = (k, value) => Math.round(value * scale(k) * 100) / 100 + fields[k][4];
-  const params = settings => Object.keys(fields).filter(k => Object.hasOwn(settings, k))
+  // 配色强度为 0 时颜色跟随主题，不列出用不到的色相。
+  const params = settings => Object.keys(fields)
+    .filter(k => Object.hasOwn(settings, k) && !(settings.tint === 0 && (k === "hue" || k === "mine")))
     .map(k => fields[k][0] + " " + formatted(k, settings[k])).join(" · ");
   function compare(label, current, next) {
     if (!next) return "";

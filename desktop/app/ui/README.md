@@ -33,6 +33,7 @@
 ## Test11 桌面窗口
 
 - 未播放时使用宽 360 逻辑像素的无标题栏面板。空片单高 416，按内容调整到 360～700。底部 `#yqk-quick` 提供打开文件、链接、存片单、外观和插件入口。
+- 小面板与播放器共用 `theme.css` 里的一套颜色，不再单独配色。
 - `client.setWindowMode(on, height, delay)` 通过 `window.compact` 调整同一原生窗口。用当前窗口右上角定位，在 Windows 工作区内展开。最小化期间延后到还原时再改尺寸。拖动标题区使用 `window.panel_move`，图钉使用 `window.panel_pin`，置顶仅对面板生效。
 - 通过 `playback.updated.ended` 区分片尾和暂停。片尾延迟 1.2 秒收回面板并保留末帧。切片、回拖和重新播放取消倒计时。手动点「选片」只改变视图和窗口尺寸。
 

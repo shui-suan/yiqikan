@@ -259,9 +259,7 @@
   background: var(--yqk-text);
   box-shadow: 0 0 0 1px var(--yqk-line-strong);
 }
-/* 小面板有自己的配色，预览始终按播放器里的颜色画。 */
 .mk-bars {
-  --yqk-accent: var(--yqk-player-accent);
   margin-top: 12px;
   padding: 10px 16px 6px;
   border: 1px solid var(--yqk-line);

@@ -1504,32 +1504,11 @@ h1, h2, h3, p { margin: 0; }
   --yqk-fs-md: 13px;
   --yqk-fs-sm: 12px;
   --yqk-fs-xs: 11px;
-  background: linear-gradient(160deg, var(--panel-top), var(--panel-mid) 53%, var(--panel-base));
+  /* 与播放器共用一套颜色，只在顶部带一点强调色。 */
+  background: linear-gradient(160deg, color-mix(in srgb, var(--yqk-accent) 9%, var(--yqk-bg)), var(--yqk-bg) 53%);
 }
-:root:not([data-theme=dark]) .yqk-shell.compact {
-  --panel-top: #eef0fc;
-  --panel-mid: #ececf5;
-  --panel-base: #fafafb;
-  --yqk-text: #1c202c;
-  --yqk-text-secondary: #454b5d;
-  --yqk-text-muted: #656b7c;
-  --yqk-accent: #343b52;
-  --yqk-accent-hover: #202842;
-  --yqk-accent-soft: #303e6410;
-  --yqk-accent-border: #303e6436;
-  --yqk-surface-card: #ffffff68;
-  --yqk-surface-card-hover: #ffffff90;
-  --yqk-surface-side: #f4f5fa;
-}
-:root[data-theme=dark] .yqk-shell.compact {
-  --panel-top: #252a39;
-  --panel-mid: #202532;
-  --panel-base: #181b22;
-  --yqk-accent: #bbcafa;
-  --yqk-accent-ink: #191f30;
-  --yqk-accent-hover: #d3ddff;
-  --yqk-accent-soft: #bbccff14;
-}
+/* 小面板字号更小，次要文字需要更深一些才看得清。 */
+:root:not([data-theme=dark]) .yqk-shell.compact { --yqk-text-muted: #696d75; }
 .compact :is(.yqk-stage,.yqk-header,.yqk-landing,.yqk-side,.yqk-drawer) { background: transparent; }
 .compact .yqk-header { height: 48px; gap: 8px; padding: 4px 9px 0 15px; border: 0; cursor: move; }
 .panel-grip,.panel-room,.panel-caption,#yqk-quick { display: flex; align-items: center; }
@@ -1543,7 +1522,7 @@ h1, h2, h3, p { margin: 0; }
 .panel-room [data-act="drawer-leave"] {
   color: var(--yqk-text);
   background: var(--yqk-surface-pill-active);
-  box-shadow: 0 1px 2px #18214312;
+  box-shadow: 0 1px 2px #1c1e2212;
 }
 .panel-room .yqk-connecting { padding-inline: 6px; }
 .panel-room .yqk-btn:hover { background: var(--yqk-surface-pill-active); }
@@ -1563,7 +1542,7 @@ h1, h2, h3, p { margin: 0; }
 .compact .yqk-empty-hero { padding: 0; gap: 28px; }
 .panel-pick { background: transparent; border: 0; display: grid; justify-items: center; gap: 6px; cursor: pointer; font-size: 13px; color: var(--yqk-text-secondary); }
 .panel-pick h1 { font-size: 25px; font-weight: 600; letter-spacing: .03em; }
-.panel-mark { height: 54px; width: 54px; display: grid; place-items: center; border-radius: 18px; background: var(--yqk-surface-card); box-shadow: 0 4px 18px #32355b0d; transition: transform .18s; }
+.panel-mark { height: 54px; width: 54px; display: grid; place-items: center; border-radius: 18px; background: var(--yqk-surface-card); box-shadow: 0 4px 18px #1c1e220d; transition: transform .18s; }
 .panel-pick:hover .panel-mark { transform: translateY(-3px); }
 .compact kbd { border: 1px solid var(--yqk-line-strong); border-radius: 4px; padding: 1px 4px; }
 .compact .yqk-resume-card { background: transparent; padding: 10px 0 18px; border-radius: 0; border-bottom: 1px solid var(--yqk-line); gap: 8px; }

@@ -37,8 +37,7 @@
   --yqk-line-subtle: rgba(28, 30, 34, 0.048);
 
   /* ---------- 4. 克制强调与语义色 ---------- */
-  --yqk-player-accent: #d96b38;   /* 播放器进度条的颜色，小面板换配色时不变 */
-  --yqk-accent: var(--yqk-player-accent);
+  --yqk-accent: #d96b38;
   --yqk-accent-hover: #c75c2a;
   --yqk-accent-ink: #fffdfa;
   --yqk-accent-soft: rgba(217, 107, 56, 0.11);
@@ -141,8 +140,7 @@
   --yqk-line-strong: rgba(255, 255, 255, 0.15);
   --yqk-line-subtle: rgba(255, 255, 255, 0.042);
 
-  --yqk-player-accent: #e88954;
-  --yqk-accent: var(--yqk-player-accent);
+  --yqk-accent: #e88954;
   --yqk-accent-hover: #f19a69;
   --yqk-accent-ink: #1e1109;
   --yqk-accent-soft: rgba(232, 137, 84, 0.14);

@@ -2339,7 +2339,7 @@
           elLanding.innerHTML = html;
           const list = top && elLanding.querySelector(".yqk-mini-list");
           if (list) list.scrollTop = top;
-        }, !!internalDrag);
+        }, !!internalDrag || dropState.active);
         noticeTrash(elLanding, scope, trashCount);
       }
       // 复用真实节点并跟随布局，侧栏、横幅、滚动和 DPI 变化无需猜测坐标。
@@ -3512,7 +3512,7 @@
           motion.swap(elSideBody, () => {
             elSideBody.innerHTML = html;
             elSideBody.firstElementChild.scrollTop = top;
-          }, !current || !!internalDrag);
+          }, !current || !!internalDrag || dropState.active);
           noticeTrash(elSideBody, showRoom ? "room" : "personal", trashCount);
         }
         return;

@@ -728,6 +728,10 @@ check("画面手势、方向键长按变速，长按时离开房间进度并标�
   assert.equal(await p.evaluate(() => localStorage.getItem("yqk-locked")), "0");
 });
 
+// 列表换位动画约 0.2 秒，量位置前先等它停下。
+const settled = p => p.waitForFunction(() => document.getAnimations().every(a =>
+  a.playState !== "running" || a.effect.getTiming().iterations === Infinity));
+
 function pushRoomState(p, data) {
   return p.evaluate(data => YqkPreview.mock.hostEvent("plugin.event",
     { plugin_id: "sync", name: "room.state", data }), data);
@@ -952,6 +956,7 @@ check("房间已播组上方的空区仍可拖入房间，混排条目原位松�
   });
   assert.deepEqual(target, {mode:"room",list:true,index:0});
   await pushRoomState(p, {current_id:null, playlist:items});
+  await settled(p);
   const moves = await p.evaluate(() => {
     const moves = [];
     const mock = YqkPreview.mock, request = mock.request.bind(mock);
@@ -1338,8 +1343,9 @@ check("移出条目时平滑收起，提交失败会放回原处，减少动态�
     const row = document.querySelector("#yqk-landing .yqk-row[data-drag-scope=personal]"), heights = [];
     row.querySelector("[data-act=rm-personal-item]").click();
     const tick = () => {
+      if (window.calls || heights.length > 90) return done(heights);
       heights.push(row.getBoundingClientRect().height);
-      if (heights.length < 90 && !window.calls) requestAnimationFrame(tick); else done(heights);
+      requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   }));
@@ -1540,6 +1546,7 @@ check("安装前就能预览进度条外观，外观分类可以筛选，说明�
   await p.click('[data-mk="back"]');
   await p.locator(".mk-view").nth(1).click();
   await p.waitForFunction(() => /颜色跟随主题/.test(document.querySelector(".mk-bars small")?.textContent));
+  await settled(p);
   assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
 });
 
