@@ -65,6 +65,7 @@
     let clockBox, clockPending, nextTick = 0;
     const request = (action, data = {}) => client.request("market." + action, data);
     const $ = selector => root.querySelector(selector);
+    const motion = global.YqkMotion || { enter() {}, swap(box, change) { change(); } };
     root.innerHTML = `<div class="mk-bar">
       <button type="button" class="yqk-btn icon sm quiet" data-mk="back" aria-label="返回插件列表" hidden>${glyph("back")}</button>
       <h3>插件市场</h3>
@@ -145,7 +146,8 @@
       $('[data-mk="refresh"]').hidden = subpage || tab === "builtin";
       $('[data-mk="import"]').hidden = subpage || tab === "builtin";
       $("h3").textContent = subpage ? (preview ? "确认离线包" : "插件详情") : "插件市场";
-      root.querySelectorAll("[data-tab]").forEach(el => el.setAttribute("aria-pressed", el.dataset.tab === tab));
+      motion.swap($(".mk-nav"), () => root.querySelectorAll("[data-tab]").forEach(el =>
+        el.setAttribute("aria-pressed", el.dataset.tab === tab)), subpage);
     }
     function showBuiltin() {
       const html = builtin();
@@ -370,7 +372,10 @@
       chrome(true);
       renderDetail();
       content.scrollTop = keepPosition ? top : 0;
-      if (!keepPosition) $('[data-mk="back"]').focus({ preventScroll: true });
+      if (!keepPosition) {
+        motion.enter(content, { x: 10 });
+        $('[data-mk="back"]').focus({ preventScroll: true });
+      }
     }
     async function modify(action, args, message, leave = false) {
       const id = args.id || detail?.manifest.id;
@@ -466,15 +471,21 @@
       if (!dead) await show(null, null, false, data);
     }
     function selectTab(next) {
+      const order = Array.from(root.querySelectorAll(".mk-nav [data-tab]"), el => el.dataset.tab);
+      const side = Math.sign(order.indexOf(next) - order.indexOf(tab));
       tab = next;
       query = $('input[type="search"]').value = "";
       category = $(".mk-category").value = "all";
       filter = $(".mk-filter").value = "installed";
       offset = 0;
-      return list();
+      const loading = list();
+      if (side) motion.enter(content, { x: side * 10 });
+      return loading;
     }
     async function back() {
-      await list();
+      const loading = list();
+      motion.enter(content, { x: -10 });
+      await loading;
       if (lastFocus && !dead) {
         content.inert = false;
         $(`[data-market-id="${lastFocus}"] .mk-view`)?.focus();

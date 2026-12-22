@@ -77,6 +77,11 @@
       if (activeMode && !st.locked && shell.classList.contains("idle")) {
         shell.classList.remove("idle");
         layout();
+        // 顶栏和播控栏的方框立即到位，宿主按它挖洞，只让里面的内容滑入。
+        const motion = window.YqkMotion;
+        if (motion) for (const [bar, y] of [[$("#yqk-header"), -6], [deck, 6]]) {
+          for (const el of bar.children) motion.enter(el, { y });
+        }
       }
       idleTimer = setTimeout(hide, 2500);
     }

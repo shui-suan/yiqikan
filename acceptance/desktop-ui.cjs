@@ -1,4 +1,5 @@
 // 独立预览的浏览器回归测试。不启动桌面宿主，不加载网络资源。
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const assert = require("node:assert/strict");
@@ -1293,6 +1294,123 @@ check("评论重开合并请求、回复按原文显示、刷新失败保留、�
   await p.evaluate(() => requests[4].resolve({items:[{author:"新", text:"这部"}]}));
   assert.equal(await rows.count(), 1);
   assert.equal(await rows.locator("p").innerText(), "这部");
+});
+
+test("动画不把自带时长的变量再叠一个时长，浮在画面上的方框只淡入", () => {
+  const dir = path.resolve(__dirname, "../desktop/app/ui");
+  const css = fs.readdirSync(dir).filter(name => name.endsWith(".css"))
+    .map(name => fs.readFileSync(path.join(dir, name), "utf8")).join("\n");
+  // 写成 “0.16s var(--yqk-ease-out)” 时第二个时长是延迟，弹层会先闪一下再消失。
+  assert.deepEqual(css.match(/[\d.]+m?s\s+var\(--yqk-ease[^)]*\)/g), null);
+});
+
+check("提示和抽屉立即进场，画面上的提示不移动", async (p, act, choose) => {
+  const motionOf = sel => p.locator(sel).evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.animationName, css.animationDelay];
+  });
+  await choose("home-resume");
+  await act("cycle-theme");
+  await p.waitForSelector("#yqk-toast:visible");
+  assert.deepEqual(await motionOf("#yqk-toast"), ["yqkFadeIn", "0s"]);
+  await act("drawer-settings");
+  assert.deepEqual(await motionOf("#yqk-drawer"), ["yqkSlideDown", "0s"]);
+  assert.deepEqual(await motionOf("#yqk-toast"), ["yqkSlideDown", "0s"]);
+});
+
+check("移出条目时平滑收起，提交失败会放回原处，减少动态效果时直接提交", async (p, act, choose) => {
+  await choose("home-resume");
+  const rows = p.locator("#yqk-landing .yqk-row[data-drag-scope=personal]");
+  const count = await rows.count();
+  assert(count > 1);
+  const full = (await rows.first().boundingBox()).height;
+  await p.evaluate(() => {
+    const { mock } = YqkPreview, request = mock.request.bind(mock);
+    window.calls = 0;
+    mock.request = (name, args) => {
+      if (name !== "queue.remove") return request(name, args);
+      ++window.calls;
+      return window.reject ? Promise.reject(new Error("片单写入失败")) : request(name, args);
+    };
+    window.reject = true;
+  });
+  const frames = () => p.evaluate(() => new Promise(done => {
+    const row = document.querySelector("#yqk-landing .yqk-row[data-drag-scope=personal]"), heights = [];
+    row.querySelector("[data-act=rm-personal-item]").click();
+    const tick = () => {
+      heights.push(row.getBoundingClientRect().height);
+      if (heights.length < 90 && !window.calls) requestAnimationFrame(tick); else done(heights);
+    };
+    requestAnimationFrame(tick);
+  }));
+  const heights = await frames();
+  assert(heights.some(h => h > 1 && h < full - 1), JSON.stringify(heights));
+  assert(heights.every((h, i) => !i || h <= heights[i - 1] + 0.5), JSON.stringify(heights));
+  await p.waitForFunction(() => !document.querySelector(".is-removing"));
+  assert.equal(await rows.count(), count);
+  assert.equal((await rows.first().boundingBox()).height, full);
+  assert.match(await p.innerText("#yqk-toast"), /片单写入失败/);
+
+  await p.evaluate(() => { window.reject = false; window.calls = 0; });
+  await frames();
+  await p.waitForFunction(n => document.querySelectorAll("#yqk-landing .yqk-row[data-drag-scope=personal]").length === n, count - 1);
+
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await p.evaluate(() => {
+    window.calls = 0;
+    document.querySelector("#yqk-landing [data-act=rm-personal-item]").click();
+    return window.calls;
+  }), 1);
+});
+
+check("片单重排从旧位置滑到新位置，结束后不留偏移，长列表和减少动态效果时直接换", async (p, act, choose) => {
+  await choose("home-resume");
+  const reorder = size => p.evaluate(size => {
+    const { mock, app } = YqkPreview, box = document.querySelector("#yqk-landing");
+    const base = app.getState().queue.items;
+    const items = size ? Array.from({ length: size }, (_, i) => ({ id: "long" + i, title: "长列表 " + i, kind: "file" }))
+      : base.slice().reverse();
+    if (size) mock.hostEvent("queue.updated", { items: items.slice().reverse(), total: size, rev: 900 });
+    box.getAnimations({ subtree: true }).forEach(a => a.cancel());
+    const first = () => box.querySelector(".yqk-row[data-drag-scope=personal]");
+    const top = first().getBoundingClientRect().top;
+    mock.hostEvent("queue.updated", { items, total: items.length, rev: 901 });
+    const moving = box.getAnimations({ subtree: true }).filter(a => a.effect.target.matches(".yqk-row") && !a.transitionProperty);
+    const start = first().getBoundingClientRect().top;
+    moving.forEach(a => a.finish());
+    return { moving: moving.length, top, start, end: first().getBoundingClientRect().top };
+  }, size);
+  const moved = await reorder();
+  assert(moved.moving >= 2 && moved.start > moved.top + 10, JSON.stringify(moved));
+  assert.equal(moved.end, moved.top);
+  assert.equal((await reorder(450)).moving, 0);
+  await choose("home-resume");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal((await reorder()).moving, 0);
+});
+
+check("视频所在的节点从不位移，切换标签时选中底色滑到新位置", async (p, act, choose) => {
+  await choose("room");
+  const shifted = () => p.evaluate(() => {
+    const bad = [];
+    for (let el = document.querySelector("#video-slot"); el; el = el.parentElement) {
+      for (const a of el.getAnimations()) {
+        if (a.effect.getKeyframes().some(k => k.transform && k.transform !== "none")) bad.push(el.id || el.className);
+      }
+    }
+    return bad;
+  });
+  await p.evaluate(() => YqkPreview.app.openBrowse());
+  assert.deepEqual(await shifted(), []);
+  await p.evaluate(() => YqkPreview.app.openPlayer());
+  assert.deepEqual(await shifted(), []);
+  const glide = await p.evaluate(() => {
+    const at = sel => document.querySelector(sel);
+    at("#yqk-nav [data-tab=list]").click();
+    const move = document.getAnimations().find(a => a.effect.pseudoElement === "::after" && a.effect.target.matches("#yqk-nav .selected"));
+    return move?.effect.getKeyframes()[0].transform;
+  });
+  assert.match(glide || "", /translateX\(-\d/);
 });
 
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {

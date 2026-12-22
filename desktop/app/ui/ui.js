@@ -273,6 +273,10 @@
     const logo = icons.logo;
     const avatar = icons.avatar;
 
+    const motion = global.YqkMotion || {
+      off: () => true, enter() {}, pop() {}, collapse() { return null; }, swap(box, change) { change(); }
+    };
+
     const st = createEmptyState(client);
     let destroyed = false;
     let toastTimer = null;
@@ -280,6 +284,10 @@
     let retryOpen = null;
     let loadAttempt = 0;
     let drawerKey = "";
+    let drawerKind = "";
+    let sideTabShown = "";
+    let navHtml = "";
+    const trashSeen = {};
     let marketView = null;
     let libraryView = null;
     const findButton = global.YqkLibrary ?
@@ -983,8 +991,10 @@
     function showToast(level, text, action) {
       if (!text) return;
       if (action?.act !== "retry-open") retryOpen = null;
+      const replaced = !elToast.hidden;
       st.toast = { level: level || "info", text: String(text), action: action || null };
       renderToast();
+      if (replaced) motion.enter(elToast.querySelector(".yqk-toast-msg"));
       clearTimeout(toastTimer);
       toastTimer = setTimeout(function () {
         st.toast = null;
@@ -1986,6 +1996,7 @@
       if (!items.length) {
         return (
           '<div class="yqk-list-empty" data-list-scope="' + (showRoom ? "room" : "personal") + '">' +
+            icon("list", 22) +
             '<span>' + (showRoom ? "房间片单还是空的，从「我的片单」拖入或分享一部" : "片单还是空的") + '</span>' +
           '</div>'
         );
@@ -2072,6 +2083,17 @@
       return st.playback.ended ? "已播完" : st.room.active && st.room.following ? "房间正在放映" : "正在播放";
     }
 
+    function playedPercent() {
+      const { pos, dur } = st.playback;
+      return (dur > 0 ? Math.max(0, Math.min(100, pos / dur * 100)) : 0).toFixed(1) + "%";
+    }
+
+    // 只在数量真的增加时提示一次，重绘不算。
+    function noticeTrash(box, scope, count) {
+      if (count > trashSeen[scope]) motion.pop(box.querySelector(".yqk-trash-btn .yqk-mini-badge"));
+      trashSeen[scope] = count;
+    }
+
     function updateLandingTime() {
       const sub = elLanding.querySelector(".yqk-hero-sub");
       if (sub && st.playback.loaded) {
@@ -2079,6 +2101,8 @@
           ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur)
           : "正在播放";
         if (sub.textContent !== time) sub.textContent = time;
+        const rail = elLanding.querySelector(".is-panel-only > .yqk-progress-rail > i");
+        if (rail) rail.style.width = playedPercent();
       }
     }
 
@@ -2091,8 +2115,11 @@
         titleEl.textContent = st.playback.title;
       }
       const miniToggle = elLanding.querySelector("#yqk-mini-toggle");
-      if (miniToggle) {
-        miniToggle.innerHTML = icon(st.playback.paused ? "play" : "pause", 14);
+      const glyph = st.playback.paused ? "play" : "pause";
+      if (miniToggle && miniToggle.dataset.glyph !== glyph) {
+        miniToggle.dataset.glyph = glyph;
+        miniToggle.innerHTML = icon(glyph, 14);
+        motion.pop(miniToggle.firstElementChild);
       }
     }
 
@@ -2113,6 +2140,9 @@
       const scope = inRoom ? st.listScope : "personal";
       const items = scope === "room" ? st.room.playlist : st.queue.items;
       const blocks = [];
+      const trashCount = scope === "room"
+        ? Math.max(st.room.trashCount || 0, st.trash.room.total || 0)
+        : (st.trash.personal.total || 0);
 
       const resumable = st.historyEnabled ? st.history.find(function (h) { return !h.done && h.pos > 0; }) : null;
       const hasHistory = !inRoom && st.historyEnabled && st.history.length > 0;
@@ -2120,6 +2150,7 @@
       if (st.playback.loaded) {
         const isPanelOnly = st.role === "panel";
         const playerOpen = wantPlayerStage();
+        const glyph = st.playback.paused ? "play" : "pause";
         blocks.push(
           '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
             '<div class="yqk-mini-meta">' +
@@ -2134,18 +2165,18 @@
                       ? '<button type="button" class="yqk-btn plain sm" data-act="go-home">收起放映窗</button>'
                       : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
                     '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
-                    '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                    '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
                     '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>'
                   : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
             '</div>' +
             (isPanelOnly
-              ? ""
+              ? (st.playback.dur > 0 ? '<div class="yqk-progress-rail" aria-hidden="true"><i style="width:' + playedPercent() + '"></i></div>' : "")
               : '<div class="yqk-mini-slot-shell">' +
                   '<div class="yqk-mini-spacer"></div>' +
                   '<div class="yqk-mini-dock-ctrl">' +
                     '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
-                    '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(st.playback.paused ? "play" : "pause", 14) + '</button>' +
+                    '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
                     '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
                   '</div>' +
                 '</div>') +
@@ -2227,9 +2258,6 @@
           '</section>'
         );
       } else {
-        const trashCount = scope === "room"
-          ? Math.max(st.room.trashCount || 0, st.trash.room.total || 0)
-          : (st.trash.personal.total || 0);
         const tabsHtml = inRoom
           ? '<div class="yqk-scope-tabs">' +
               '<button type="button" class="yqk-scope-tab ' + (scope === "room" ? "on" : "") + '" data-act="list-room">房间片单<span class="yqk-scope-count yqk-num">' + st.room.playlistTotal + '</span></button>' +
@@ -2264,13 +2292,19 @@
       }
 
       const miniBar = showMiniVideo() ? blocks.shift() : "";
-      const rest = (st.loadingLabel ? '<div class="panel-loading" role="status">正在打开 ' + esc(st.loadingLabel) + '</div>' : '') + blocks.join("");
+      const rest = (st.loadingLabel ? '<div class="panel-loading" role="status"><i class="yqk-spinner sm" aria-hidden="true"></i><span>正在打开 ' + esc(st.loadingLabel) + '</span></div>' : '') + blocks.join("");
       const html = '<div class="yqk-landing-wrap">' + (miniBar
-        ? miniBar + '<div class="yqk-mini-list">' + rest + '</div>'
+        ? miniBar + '<div class="yqk-mini-list" data-scope="' + scope + '">' + rest + '</div>'
         : rest) + '</div>';
       if (html !== landingHtml) {
         landingHtml = html;
-        elLanding.innerHTML = html;
+        const top = elLanding.querySelector('.yqk-mini-list[data-scope="' + scope + '"]')?.scrollTop;
+        motion.swap(elLanding, () => {
+          elLanding.innerHTML = html;
+          const list = top && elLanding.querySelector(".yqk-mini-list");
+          if (list) list.scrollTop = top;
+        }, !!internalDrag);
+        noticeTrash(elLanding, scope, trashCount);
       }
       // 复用真实节点并跟随布局，侧栏、横幅、滚动和 DPI 变化无需猜测坐标。
       const dock = miniBar && elLanding.querySelector(".yqk-mini-spacer");
@@ -2425,10 +2459,13 @@
         return;
       }
       if (st.loadingLabel || st.playback.replacing || (st.playback.loaded && st.playback.has_video && st.playback.ready === false && !readyTimedOut)) {
+        const label = st.loadingLabel || st.playback.title || "影片";
+        const now = elVideoSlot.querySelector(".yqk-slot-empty.is-loading");
+        if (now && now.dataset.label === label && now.classList.contains("is-mini") === miniVisible) return;
         elVideoSlot.innerHTML =
-          '<div class="yqk-slot-empty">' +
-            icon("film", miniVisible ? 20 : 30) +
-            '<strong>正在加载：' + esc(st.loadingLabel || st.playback.title || "影片") + '</strong>' +
+          '<div class="yqk-slot-empty is-loading' + (miniVisible ? " is-mini" : "") + '" data-label="' + esc(label) + '">' +
+            '<i class="yqk-spinner" aria-hidden="true"></i>' +
+            '<strong>正在加载：' + esc(label) + '</strong>' +
             (!miniVisible ? '<span>等待播放器首帧就绪…</span>' : "") +
           '</div>';
         return;
@@ -2582,8 +2619,9 @@
 
       elBtnToggle.disabled = !pb.loaded;
       if (lastTogglePaused !== pb.paused) {
-        lastTogglePaused = pb.paused;
         elBtnToggle.innerHTML = icon(pb.paused ? "play" : "pause", 20);
+        if (lastTogglePaused !== null && visible) motion.pop(elBtnToggle.firstElementChild);
+        lastTogglePaused = pb.paused;
       }
       elBtnBack10.disabled = !hasDur;
       elBtnFwd10.disabled = !hasDur;
@@ -2607,6 +2645,7 @@
       // 选片页左边已有片单，插件只保留顶栏入口。
       const inPlayer = showPlayerStage();
       elSideBody.hidden = !inPlayer && !st.room.active;
+      const wasShown = !elNav.hidden;
       elNav.hidden = !inPlayer || !st.room.active;
       if (!st.room.active) st.sideTab = "list";
       if (elNav.hidden) return;
@@ -2614,13 +2653,16 @@
       if (!tabs.some(function (t) { return t[0] === st.sideTab; })) {
         st.sideTab = tabs[0][0];
       }
-      elNav.innerHTML = tabs.map(function (t) {
+      const html = tabs.map(function (t) {
         return (
           '<button type="button" data-act="side-tab" data-tab="' + t[0] + '" class="' + (st.sideTab === t[0] ? "selected" : "") + '">' +
             icon(t[1], 15) + t[2] +
           '</button>'
         );
       }).join("");
+      if (html === navHtml) return;
+      navHtml = html;
+      motion.swap(elNav, () => { elNav.innerHTML = html; }, !wasShown);
     }
 
     // -------------------------------------------------------- 统一右侧表单抽屉
@@ -2876,8 +2918,8 @@
           : "";
 
         const bodyHtml = !items.length
-          ? '<div class="yqk-list-empty yqk-trash-empty"><span>' + (scope === "room" ? "房间回收站是空的" : "回收站是空的") + '</span></div>'
-          : '<div class="yqk-trash-list">' + items.map(function (it) {
+          ? '<div class="yqk-list-empty yqk-trash-empty" data-scope="' + scope + '">' + icon("trash", 22) + '<span>' + (scope === "room" ? "房间回收站是空的" : "回收站是空的") + '</span></div>'
+          : '<div class="yqk-trash-list" data-scope="' + scope + '">' + items.map(function (it) {
               const meta = [];
               const src = sourceLabel(it);
               if (src) meta.push(src);
@@ -2951,6 +2993,7 @@
         elDrawer.hidden = true;
         elDrawer.innerHTML = "";
         drawerKey = "";
+        drawerKind = "";
         return;
       }
       if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
@@ -2962,9 +3005,20 @@
       ]);
       if (!force && nextKey === drawerKey && !elDrawer.hidden) return;
       drawerKey = nextKey;
+      // 首次打开由样式播放。同一抽屉刷新时只移动变化的条目，换成另一种抽屉才重新进场。
+      const kind = st.drawer.type === "create" ? "join" : st.drawer.type;
+      const same = drawerKind === kind;
+      const turned = drawerKind && !same;
+      drawerKind = kind;
       elDrawer.hidden = false;
       elDrawer.className = "yqk-drawer" + (st.drawer.type === "trust" ? " warn" : "");
-      elDrawer.innerHTML = buildDrawerHtml(st.drawer);
+      const listTop = same && elDrawer.querySelector('.yqk-trash-list[data-scope="' + st.trash.scope + '"]')?.scrollTop;
+      motion.swap(elDrawer, () => {
+        elDrawer.innerHTML = buildDrawerHtml(st.drawer);
+        const list = listTop && elDrawer.querySelector(".yqk-trash-list");
+        if (list) list.scrollTop = listTop;
+      }, !same || !!internalDrag);
+      if (turned) motion.enter(elDrawer, { y: -6 });
       if (st.drawer.type === "library" && global.YqkLibrary) {
         elDrawer.classList.add("library-drawer");
         libraryView = global.YqkLibrary.mount(elDrawer.querySelector(".yqk-library"), {
@@ -3033,11 +3087,14 @@
             global.YqkNetwork.bind(createForm, client);
             createForm.dataset.bound = "1";
           }
-          container.querySelectorAll(".yqk-room-tabs button").forEach(function (button) {
-            const on = button.dataset.act === "drawer-" + st.drawer.type;
-            button.classList.toggle("on", on);
-            button.setAttribute("aria-pressed", String(on));
+          motion.swap(container.querySelector(".yqk-room-tabs"), () => {
+            container.querySelectorAll(".yqk-room-tabs button").forEach(function (button) {
+              const on = button.dataset.act === "drawer-" + st.drawer.type;
+              button.classList.toggle("on", on);
+              button.setAttribute("aria-pressed", String(on));
+            });
           });
+          motion.enter(create ? createForm : join);
           container.scrollTop = 0;
           (create ? nick : container.querySelector("#yqk-join-invite")).focus();
           syncWindow();
@@ -3160,6 +3217,7 @@
       const box = elSideBody.querySelector("#yqk-messages");
       if (!box) return;
       const follow = nearChatEnd(box);
+      let added = null;
       if (entry && displayedChat === list && list.length > 1) {
         // Keep old nodes in place so a selection and the reading position
         // survive a new message, even after reaching the in-memory limit.
@@ -3170,6 +3228,7 @@
           if (!follow) box.scrollTop -= delta;
         }
         box.insertAdjacentHTML("beforeend", chatMessageHtml(entry));
+        added = box.lastElementChild;
         if (!follow) showUnread(unread + 1);
       } else {
         displayedChat = list;
@@ -3178,6 +3237,8 @@
         showUnread(0);
       }
       if (follow) box.scrollTop = box.scrollHeight;
+      // 先滚到底再播放，位移不会算进滚动高度。正在往上翻时不打扰。
+      if (follow && added) motion.enter(added, { y: 6 });
     }
 
     function memberStateHtml(m) {
@@ -3280,10 +3341,13 @@
       // 大厅态有房时固定展示成员与聊天；放映态按 sideTab 展示
       if (!showPlayerStage() && !st.room.active) {
         chatMounted = false;
+        sideTabShown = "";
         elSideBody.replaceChildren();
         return;
       }
       const activeTab = (!showPlayerStage() && st.room.active) ? "room" : st.sideTab;
+      if (sideTabShown && sideTabShown !== activeTab) motion.enter(elSideBody);
+      sideTabShown = activeTab;
 
       // 保持聊天框稳定不销毁（跨大厅 ↔ 放映切换不断输入焦点与草稿）
       if (activeTab === "room" && st.room.active && chatMounted && elSideBody.querySelector("#yqk-messages")) {
@@ -3390,8 +3454,11 @@
         if (!current || html !== sideListHtml) {
           const top = current?.dataset.scope === st.listScope ? current.scrollTop : 0;
           sideListHtml = html;
-          elSideBody.innerHTML = html;
-          elSideBody.firstElementChild.scrollTop = top;
+          motion.swap(elSideBody, () => {
+            elSideBody.innerHTML = html;
+            elSideBody.firstElementChild.scrollTop = top;
+          }, !current || !!internalDrag);
+          noticeTrash(elSideBody, showRoom ? "room" : "personal", trashCount);
         }
         return;
       }
@@ -3480,12 +3547,22 @@
     function animateRowRemove(triggerEl, commitFn) {
       const row = triggerEl && triggerEl.closest ? triggerEl.closest(".yqk-row") : null;
       // 当前项和载入中的选择要立即提交，避免在收行动画期间提前播完或开始出声。
-      if (row && !row.classList.contains("chosen") && !st.loadingLabel && !st.playback.loading && !st.room.loading) {
-        row.classList.add("is-removing");
-        setTimeout(commitFn, 180);
-      } else {
+      const closing = row && !row.classList.contains("chosen") && !st.loadingLabel && !st.playback.loading && !st.room.loading
+        ? motion.collapse(row) : null;
+      if (!closing) {
         commitFn();
+        return;
       }
+      row.classList.add("is-removing");
+      // 移出成功后列表会重建。失败，或迟迟没有新列表时，把这一行放回来。
+      const restore = function () {
+        closing.cancel();
+        row.classList.remove("is-removing");
+      };
+      setTimeout(async function () {
+        if (await commitFn() === false) restore();
+        else setTimeout(restore, 1500);
+      }, 180);
     }
 
     async function removePlaylistItemWithUndo(scope, itemId, session = st.room.session) {
@@ -3503,9 +3580,11 @@
           scope: targetScope,
           label: "撤销",
         });
+        return true;
       } catch (err) {
         showToast("error", (err && err.message) || "移出失败");
         renderAll();
+        return false;
       }
     }
 
@@ -3855,7 +3934,7 @@
           return;
         case "rm-personal-item":
           animateRowRemove(target, function () {
-            removePlaylistItemWithUndo("personal", id);
+            return removePlaylistItemWithUndo("personal", id);
           });
           return;
         case "queue-clear":
@@ -3893,6 +3972,7 @@
             } catch (err) {
               showToast("error", (err && err.message) || "移除记录失败");
               renderLanding();
+              return false;
             }
           });
           return;
@@ -4162,7 +4242,7 @@
         case "rm-room-item": {
           const session = st.room.session;
           animateRowRemove(target, function () {
-            if (session === st.room.session) removePlaylistItemWithUndo("room", id, session);
+            return session === st.room.session ? removePlaylistItemWithUndo("room", id, session) : false;
           });
           return;
         }

@@ -71,12 +71,19 @@
   background: var(--yqk-surface-input);
   border-radius: 10px;
   gap: 2px;
+  isolation: isolate;
 }
-.mk-nav .yqk-btn { flex: 1; font-weight: 500; color: var(--mk-muted); border-radius: 7px; }
-.mk-nav .yqk-btn[aria-pressed=true] {
+.mk-nav .yqk-btn { position: relative; flex: 1; font-weight: 500; color: var(--mk-muted); border-radius: 7px; }
+.mk-nav .yqk-btn[aria-pressed=true] { background: transparent; color: var(--yqk-text); }
+.mk-nav .yqk-btn[aria-pressed=true]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
   background: var(--yqk-surface-pill-active);
-  color: var(--yqk-text);
   box-shadow: 0 1px 3px var(--yqk-line);
+  transform-origin: 0 50%;
 }
 .mk-filters { padding: 12px var(--mk-gutter) 7px; }
 .mk-search, .yqk-market select {

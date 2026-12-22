@@ -8,6 +8,7 @@
 - `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观及细滚动条变量，兼容 `controls.css` 与 `network.css`。
 - `ui.css`：单一空间骨架样式，同时支持一体化窗口（`role="combined"`）与独立播放器/控制面板双窗口（`role="player"` / `role="panel"`），包含精准插入线、底部隐身回收站投放条、偏好设置与独立回收站抽屉。
 - `controls.js` & `controls.css`：播控栏浮动工具（一级点击静音 + 悬停音量滑条、个人/房间双倍速分段切换、双向追赶/领先等待、按需双进度条与冷蓝个人态、画质/亮度/弹幕、`Shift+←/→` 个人微调）。
+- `motion.js`：一次性的界面动效（`enter` 淡入、`swap` 包住重绘后让条目和标签底色从旧位置滑到新位置、`collapse` 收行、`pop` 图标轻弹），跟随系统的“减少动态效果”。浮在视频上的方框和 `#video-slot` 的祖先节点只能淡入，不能位移，否则宿主会按移动中的位置挖洞。样式里写 `animation` 用 `--yqk-curve` / `--yqk-curve-out`，`--yqk-ease*` 自带时长，只能用于 `transition`。
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
