@@ -59,6 +59,10 @@ def input_files(deps):
     return files
 
 
+HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/Program.cs",
+        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
+
+
 def guide(path, desktop=False):
     text = path.read_text(encoding="utf-8-sig")
     if VERSION not in text.partition("\n")[0].split():
@@ -138,8 +142,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
     dest = conf / "scripts/yiqikan"
     # Only these sources and the verified SDK enter the staged compiler directory.
     host = tmp / "host"
-    for name in ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs",
-                 "src/Player.cs", "src/Program.cs", "src/Dual.cs", "src/Drawer.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs"):
+    for name in HOST:
         copy(DESKTOP / "host" / name, host / name)
     for name, path in inputs.items():
         if name.endswith(".dll"):

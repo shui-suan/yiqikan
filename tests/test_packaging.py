@@ -101,6 +101,11 @@ class BuildInputs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "market.css"):
             build.check_pages(self.work)
 
+    def test_host_sources_are_all_listed(self):
+        folder = build.DESKTOP / "host/src"
+        self.assertEqual({p.name for p in folder.glob("*.cs")},
+                         {Path(n).name for n in build.HOST if n.endswith(".cs")})
+
     def test_backend_sources(self):
         folder = ROOT / "scripts/yiqikan"
         names = (build.HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines()
