@@ -6,37 +6,51 @@
 
 [**下载 Windows x64 便携版 · v0.9.0**](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip.sha256) · [更新与迁移](docs/TEST16_RELEASE.md) · [使用指南](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [English](README_EN.md)
 
-> **公开预览版（Test16）**　默认使用双窗口。支持 Windows 10 / 11 x64，需安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。客户端已包含 Python。本机建房和加入房间都无需另装服务端。
+> [!IMPORTANT]
+> **首次使用请先运行 `Setup.cmd`，再打开 `Yiqikan.exe`。** v0.9.0 公开预览版提供联网便携包。若提示找不到 `mpv.exe`，请在解压后的目录运行 `Setup.cmd`，等它显示「准备完成」。[离线准备与下载失败处理](packaging/online/first-run.txt)
+
+[第一次打开](#第一次打开) · [和朋友同看](#和朋友试一次同步) · [插件设置](#插件市场) · [常见问题](docs/GUIDE.md#常见问题) · [升级与备份](docs/TEST16_RELEASE.md#从旧版迁移)
 
 ## 第一次打开
 
-1. 下载文件名以 `Win64-Online.zip` 结尾的便携包，完整解压到一个有写入权限的新文件夹，保留旧版目录。GitHub 的 `Source code` 压缩包供开发者使用。
-2. 双击 `Setup.cmd`，等它下载并校验 mpv 和 yt-dlp。完成后运行 `Yiqikan.exe`。下次直接打开程序即可。[离线准备与下载失败处理](packaging/online/first-run.txt)
-3. 在小面板打开 `media/SyncCheck.mkv`。看到彩条和变化的数字就可以试着建房了。这段测试片没有声音。
+适用于 Windows 10 / 11 x64，需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。客户端自带 Python，普通建房和加入房间都无需另装服务端。
+
+1. **下载客户端。** 在[发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.9.0)选择 `Yiqikan-v0.9.0-Win64-Online.zip`，完整解压到可写的新文件夹。保留旧目录以便回退。GitHub 的 `Source code` 压缩包供开发者使用。
+2. **准备播放组件。** 双击 `Setup.cmd` 下载并校验 mpv 和 yt-dlp。完成后双击 `Yiqikan.exe`。以后可直接打开程序。
+3. **试播。** 启动后先看到片单小面板。点「打开文件」选择随包的 `media/SyncCheck.mkv`，放映窗会自动展开。看到彩条和变化的数字就说明画面正常，测试片本身无声。独自看片无需建房。
 
 <details>
-<summary>用 PowerShell 下载并校验客户端</summary>
+<summary>用 PowerShell 下载、校验并解压 v0.9.0</summary>
 
-在空文件夹里打开 PowerShell。下面两条下载命令将 ZIP 和校验文件保存在当前目录。
+在空文件夹里打开 PowerShell，整段复制运行。脚本核对发布包的 SHA-256，校验通过才会解压。
 
 ```powershell
-curl.exe -fL --retry 3 -O https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip
-curl.exe -fL --retry 3 -O https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip.sha256
-$zip = 'Yiqikan-v0.9.0-Win64-Online.zip'
-$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
-(Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash -eq $expected
+& {
+    $zip = 'Yiqikan-v0.9.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/$zip"
+    $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
+    if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
+        throw 'Use an empty folder.'
+    }
+    curl.exe -fL --retry 3 -o $zip $url
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($hash -ne '8f45b8b9d2b438f64221e3db8168ebdb1c30abfd4f303e0e378490b8a3173297') {
+        throw 'SHA-256 mismatch.'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
+}
 ```
 
-两次下载均成功且最后一行返回 `True` 时，再解压到新目录。请勿覆盖已有安装。首次运行先双击 `Setup.cmd`，完成后再打开 `Yiqikan.exe`。
+打开新生成的 `Yiqikan-v0.9.0-Win64-Online` 文件夹，按上面的第 2、3 步操作。
 
 </details>
 
-<details>
-<summary>查看测试片画面（早期单窗口截图，当前版默认使用双窗口）</summary>
+<p align="center">
+  <a href="docs/images/test16-seekbar.png"><img src="docs/images/test16-seekbar.png" width="720" alt="v0.9.0 进度条预览，上方是房间进度，下方是个人回看进度。下图展示深浅色小面板和插件参数。"></a>
+</p>
 
-![无声测试片中的彩条和数字，右侧显示个人片单](docs/images/desktop.png)
-
-</details>
+*v0.9.0 界面示例。点击图片可放大查看个人回看、缓冲区间和进度条设置。*
 
 ## 和朋友试一次同步
 
@@ -57,15 +71,19 @@ $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -sp
 
 - **个人片单**　拖入文件或粘贴网址，按 `Ctrl+F` 查找影片和回收站记录。自己的待播列表不会自动加入房间。移除条目会保留原视频文件。
 - **自己回看**　同看时可以切到「自己看」。回看同一部影片时，上方进度条显示房间进度，下方显示自己的进度。悬停可看目标时间和操作范围。落后时点「追赶」逐步跟上，领先时可以「等房间」。
-- **双窗口**　把片单和聊天面板挂在放映窗左边、右边，或拖到另一块屏幕。按 `J` 选择字幕，按 `P` 切换画中画。[快捷键与常见问题](docs/GUIDE.md)
+- **双窗口**　小面板管片单和聊天，放映窗管画面。点接缝处的三角按钮可收放另一扇窗。收起放映窗会继续播放，点放映窗的 × 会暂停自己，点小面板的 × 会退出程序。
+- **看片快捷键**　按 `L` 锁定或解锁控制栏，`J` 选择字幕，`P` 切换画中画。按住 `→` 临时加速，松开恢复。[更多快捷键与鼠标手势](docs/GUIDE.md#播放操作)
 - **已有 mpv 配置**　可以单独[安装 mpv 脚本](docs/mpv-plugin.md)，再配合 [Chrome / Edge 扩展](extension/README.md)把网页视频交给 mpv 播放或加入片单。
 
 ## 插件市场
 
 点小面板底部的拼图按钮，在「发现」里查看权限并安装。随包的 **8 款插件**可以离线安装。
 
+**设置在哪？** 打开「已安装」，点**插件名称**进入详情，找到「插件设置」。修改后点「保存设置」或按 `Ctrl+S`。列表右侧的「启用 / 停用」只切换开关。[安装、授权和版本回退](market/README.md#安装和使用)
+
 - **主题和进度条**　夜航、抹茶、樱粉、墨白四款主题可搭配猎人血条或斜切进度条。安装前可先看配色、试跳转。更换主题时小面板和放映窗一起换色。
-- **提醒和弹幕**　观影休息提醒只统计实际播放时间。弹幕舒适预设默认把 B 站弹幕放在画面上方 40%，给字幕留出空间。
+- **观影休息提醒**　默认累计观看 45 分钟后在本机提醒，不会暂停房间播放。暂停和缓冲期间不计时。可在详情页调整间隔或点「重新计时」。
+- **弹幕舒适预设**　默认把 B 站弹幕放在画面上方 40%，给字幕留出空间。看不到弹幕时，在插件详情里点「开启内置弹幕」。
 
 四款主题可配合深浅模式使用。下方为界面预览，片名与房间内容仅作示例。
 
