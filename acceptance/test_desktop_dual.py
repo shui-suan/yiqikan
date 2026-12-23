@@ -256,6 +256,17 @@ async def chrome(panel, player):
             await asyncio.sleep(.05)
         raise AssertionError(("上下栏没有" + ("露出" if shown else "收起"), rig.region(view)))
 
+    async def level(ear):
+        """接缝两侧的拉耳同高同大，面板不跟着放映窗换成影院排版。"""
+        k = await panel.js("devicePixelRatio")
+        x, y, wide, tall = await panel.js("(()=>{const r=q('#yqk-dock-ear').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()")
+        top = rig.client(panel.hwnd)[1] + y * k
+        assert abs((top + tall * k / 2) - (ear[2] + ear[4] / 2)) <= 1 and tall == 64 and wide == 16, ("两只拉耳没对齐", top, tall, ear)
+        assert await panel.js("""(() => {
+          const head = q('#yqk-header').getBoundingClientRect(), main = q('#yqk-main').getBoundingClientRect();
+          return !q('#yqk-shell').classList.contains('cinema') && head.bottom <= main.top + 1;
+        })()"""), "面板的顶栏盖住了内容"
+
     client = rig.client(player.hwnd)
     assert place[1] == 0 and place[3] == client[3], ("画面没有铺满放映窗", place, client)
     await player.js(WAKE)
@@ -263,6 +274,7 @@ async def chrome(panel, player):
     left, lock, ear = await floats(3)
     assert lock[2] + lock[4] <= ear[2] + 20 and left[2] == lock[2], ("锁和拉耳挤在一起了", left, lock, ear)
     assert abs(ear[1] + ear[3] - client[0] - client[2]) <= 1, ("拉耳没有贴边", ear, client)
+    await level(ear)
     await player.until(shell % "idle", 6)
     await bars(False)
     await floats(0)
@@ -296,6 +308,7 @@ async def chrome(panel, player):
     assert fixed[1] > 0 and fixed[3] < place[3], fixed
     layout = json.loads((Path(player.data) / "window.json").read_text("utf-8"))
     assert layout["bars"] == "fixed"
+    await level((await floats(3))[2])
     await click(player, "#yqk-btn-wide")
     await player.until("hostState.wide===true && " + shell % "cinema", 3)
     assert await fit(player) == place
@@ -304,6 +317,10 @@ async def chrome(panel, player):
     await click(player, "#yqk-deck [data-act=drawer-open]")
     await panel.until("!!q('#yqk-drawer [data-act=pick-file-play]')?.offsetWidth", 4)
     assert await player.js("!q('#yqk-side').offsetWidth && q('#yqk-drawer').hidden")
+    await panel.until("""(() => {       // 功能页占满面板，拉耳还在
+      const form = q('#yqk-drawer').getBoundingClientRect();
+      return Math.round(form.left) === 0 && Math.round(form.width) === innerWidth && q('#yqk-dock-ear').offsetWidth === 16;
+    })()""", 2)
     await action(panel, "drawer-close")
     print("通过  放映窗里打开功能页时直接开在旁边的面板，不再重复一份")
 
@@ -625,7 +642,7 @@ async def check(panel, guest, tmp):
         await panel.until("last.paused")
         for side in ("none", "left", "right"):
             await action(panel, "drawer-settings")
-            assert await panel.js("q('#yqk-dock-ear').hidden")
+            assert await panel.js("q('#yqk-dock-ear').hidden === (q('#yqk-shell').dataset.docked === 'none')")
             await click(panel, "[data-act=pref-dock][data-value=%s]" % side)
             await panel.until("q('#yqk-shell').dataset.docked==='%s'" % side, 4)
             await action(panel, "drawer-close")

@@ -35,6 +35,10 @@ async def small(panel):
     await panel.until("innerHeight<=362")
     await open_market(panel)
     await inspect(panel, "home")
+    nav = await panel.js("""(()=>{const n=q('.mk-nav').getBoundingClientRect();
+                             return [n.left,innerWidth-n.right,q('#yqk-dock-ear').offsetWidth]})()""")
+    assert nav[2] == 16 and min(nav[:2]) >= nav[2] and abs(nav[0] - nav[1]) <= 1, nav
+    print("通过  插件市场左右留白相同，收放按钮保留", nav)
     # Stress the documented maximum field lengths with an installable local
     # template. The author and name contain quotes but must stay literal.
     sample = json.loads((ROOT / "market/templates/break.yqk.json").read_bytes())

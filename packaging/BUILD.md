@@ -1,4 +1,4 @@
-# 构建 Test17
+# 构建 Test18
 
 使用合并后的源码目录，或从同一版本导出的源码压缩包。脚本直接读取源码，构建期间不访问 Git 历史或网络。便携包需要预先准备二进制输入。
 
@@ -49,7 +49,7 @@ python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --out dist/du
 
 `--dual` 启用独立面板和放映窗。构建器会在便携包的 `desktop.json` 中设置 `"windows": "dual"`。两个版本的文件名相同，使用不同输出目录可同时保留单窗口版和双窗口版。
 
-Test17 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-flatten-editions)暴露多个清晰度，并配置 [libcurl](https://mpv.io/manual/master/#options-curl-enabled) 的连接超时、传输重试和按范围读取。这些配置只写入新便携包。早期 mpv 可能不支持这些选项，请避免只替换 exe 或直接覆盖旧配置。保留原版，解压到独立目录，退出旧客户端后复制所需的本机数据。测试时使用全新的临时目录。
+Test18 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-flatten-editions)暴露多个清晰度，并配置 [libcurl](https://mpv.io/manual/master/#options-curl-enabled) 的连接超时、传输重试和按范围读取。这些配置只写入新便携包。早期 mpv 可能不支持这些选项，请避免只替换 exe 或直接覆盖旧配置。保留原版，解压到独立目录，退出旧客户端后复制所需的本机数据。测试时使用全新的临时目录。
 
 生成的两份 ZIP 和各自的 `.sha256` 默认在 `dist/`，可用 `--out` 指定单独目录。重复运行会替换同名产物。构建会重新编译 C#、生成无声测试片、写入不含个人信息的默认配置。ZIP 时间戳、编译产物和测试片允许变化。请使用本轮生成的校验文件。
 

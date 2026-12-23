@@ -18,6 +18,21 @@
 /* 画中画没有标题行，提示会伸出播控栏，被视频盖住一半。 */
 .cinema.mini .yqk-seek-tip { display: none; }
 
+/* 靠近就先展开（.is-near 由 seekbar.js 加，比进度条本身宽 12px）。 */
+.yqk-seek-stack.is-near .yqk-range:not(:disabled)::-webkit-slider-runnable-track { height: 6px; }
+.yqk-seek-stack.is-near .yqk-range:not(:disabled)::-webkit-slider-thumb { margin-top: -2.5px; transform: scale(1.1); }
+.yqk-seek-stack.is-near #yqk-seek-public:not(:disabled)::-webkit-slider-runnable-track { height: 4px; }
+.yqk-seek-stack.is-near #yqk-seek-public:not(:disabled)::-webkit-slider-thumb { margin-top: -2.5px; }
+/* 指着的位置，和从现在到那里的一段。 */
+.yqk-seek-aim, .yqk-seek-span { position: absolute; z-index: 2; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.yqk-seek-aim { width: 2px; height: 16px; margin: -8px 0 0 -1px; border-radius: 1px; background: var(--yqk-text); }
+.yqk-seek-span { height: 6px; margin-top: -3px; border-radius: 3px; background: color-mix(in srgb, var(--yqk-text) 26%, transparent); }
+.yqk-seek-span.is-back { background: color-mix(in srgb, var(--yqk-surface-bar) 52%, transparent); }
+.yqk-seek-stack.is-aimed .yqk-seek-aim { opacity: 0.85; }
+.yqk-seek-stack.is-aimed .yqk-seek-span { opacity: 1; }
+.bar-wave .yqk-seek-span { height: 3px; margin-top: -1.5px; }
+.bar-wave .yqk-seek-span.is-back { display: none; }
+
 /* 登记成百分比才能播放渐变位置的动画。 */
 @property --yqk-trail { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
 @property --yqk-wave { syntax: "<percentage>"; inherits: true; initial-value: -20%; }
@@ -94,10 +109,10 @@
 /* 平时细，靠近、拖动或用键盘选中时展开。总高度始终是原来的 27px。 */
 .bar-skin #yqk-seek { --bar-now: 3px; }
 .bar-skin #yqk-seek-public { --bar-now: 5px; }
-.bar-skin .yqk-seek-stack:is(:hover, :has(.yqk-range:is(:active, :focus-visible))) #yqk-seek { --bar-now: var(--bar-h); }
-.bar-skin .yqk-seek-stack:is(:hover, :has(.yqk-range:is(:active, :focus-visible))) #yqk-seek-public { --bar-now: min(var(--bar-h), 8px); }
+.bar-skin .yqk-seek-stack:is(.is-near, :has(.yqk-range:is(:active, :focus-visible))) #yqk-seek { --bar-now: var(--bar-h); }
+.bar-skin .yqk-seek-stack:is(.is-near, :has(.yqk-range:is(:active, :focus-visible))) #yqk-seek-public { --bar-now: min(var(--bar-h), 8px); }
 /* 两条同时出现时，上面粗的是房间，下面细的是自己。 */
-.bar-skin .yqk-seek-stack:is(:hover, :has(.yqk-range:is(:active, :focus-visible))) .yqk-seek-public-row:not([hidden]) ~ .yqk-seek-wrap #yqk-seek {
+.bar-skin .yqk-seek-stack:is(.is-near, :has(.yqk-range:is(:active, :focus-visible))) .yqk-seek-public-row:not([hidden]) ~ .yqk-seek-wrap #yqk-seek {
   --bar-now: clamp(3px, calc(var(--bar-h) * 0.55), 5px);
 }
 .bar-skin #yqk-seek-room { background: var(--bar-main); transform: translateY(-50%) skewX(var(--bar-slant)); }

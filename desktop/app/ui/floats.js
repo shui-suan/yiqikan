@@ -5,7 +5,7 @@
 (function (global) {
   "use strict";
   const PAD = 10;                                            // 四周留给影子
-  const SHAPE = { lock: { w: 38, h: 38, icon: 19 }, ear: { w: 20, h: 64, icon: 14 } };
+  const SHAPE = { lock: { w: 38, h: 38, icon: 19 }, ear: { w: 16, h: 64, icon: 14 } };
   const done = new Map();                                    // 名字 → 两张图
   const sizes = new Map();
   let ruler;
@@ -21,7 +21,7 @@
   }
 
   function outline(kind, side, x, y, w, h) {
-    const path = new Path2D(), r = kind === "ear" ? 11 : h / 2;
+    const path = new Path2D(), r = kind === "ear" ? 10 : h / 2;
     path.roundRect(x, y, w, h, kind !== "ear" ? r : side === "left" ? [0, r, r, 0] : [r, 0, 0, r]);
     return path;
   }

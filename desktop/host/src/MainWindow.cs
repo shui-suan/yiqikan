@@ -573,7 +573,7 @@ namespace Yiqikan
                 return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", !playerShown, "maximized", WindowState == FormWindowState.Maximized,
                                 "minimized", panel != null && (panelHidden ? WindowState : panel.WindowState) == FormWindowState.Minimized,
                                 "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                                "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden,
+                                "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden, "seam", Seam(),
                                 "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
@@ -1579,6 +1579,7 @@ namespace Yiqikan
                 if (compact) Padding = new Padding(0, 0, 0, Grip);
                 Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
                 why = was;
+                RefreshSeamAfterDpiChange();
                 return;
             }
             if (m.Msg == WM_ENTERSIZEMOVE) OnEnterSizeMove();

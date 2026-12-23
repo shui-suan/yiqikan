@@ -1074,6 +1074,7 @@ h1, h2, h3, p { margin: 0; }
   transition: height 0.12s;
 }
 .yqk-range:hover:not(:disabled)::-webkit-slider-runnable-track { height: 5px; }
+.yqk-range:hover:not(:disabled)::-webkit-slider-thumb { margin-top: -3px; }
 .yqk-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 11px;
@@ -1083,7 +1084,7 @@ h1, h2, h3, p { margin: 0; }
   background: var(--fill);
   border: none;
   transform: scale(0.8);
-  transition: transform var(--yqk-ease);
+  transition: transform var(--yqk-ease), margin-top 0.12s;
 }
 .yqk-range:hover:not(:disabled)::-webkit-slider-thumb { transform: scale(1.1); }
 
@@ -1844,13 +1845,15 @@ h1, h2, h3, p { margin: 0; }
 .yqk-member.is-me-action:hover {
   background: var(--yqk-surface-hover);
 }
+/* 接缝两侧各一只拉耳：同样大小、同一高度，合起来是一颗对称的胶囊。放映窗那半由 floats.js 画。 */
 .yqk-dock-ear {
   position: absolute;
-  top: 50%;
+  top: calc(50% + var(--seam, 0px));
+  top: round(down, 50% + var(--seam, 0px) + 0.05px, 1px);       /* 落在整像素上，两边才不会差半格 */
   transform: translateY(-50%);
   z-index: 26;
-  min-width: 14px;
-  height: 56px;
+  min-width: 16px;
+  height: 64px;
   padding: 0;
   border: 1px solid var(--yqk-line-strong);
   background: var(--yqk-surface-card);
@@ -1866,13 +1869,20 @@ h1, h2, h3, p { margin: 0; }
 .yqk-dock-ear[data-side="left"] {
   left: 0;
   border-left: none;
-  border-radius: 0 9px 9px 0;
+  border-radius: 0 10px 10px 0;
 }
 .yqk-dock-ear[data-side="right"] {
   right: 0;
   border-right: none;
-  border-radius: 9px 0 0 9px;
+  border-radius: 10px 0 0 10px;
 }
+/* 两侧都给按钮留位，换挂靠方向时不让内容跳动。市场、搜索自己还有内边距。 */
+.role-panel:is([data-docked="left"], [data-docked="right"]) :is(.yqk-landing, .yqk-drawer) { padding-inline: 20px; }
+.role-panel:is([data-docked="left"], [data-docked="right"]) .yqk-drawer:is(.market-drawer, .library-drawer) {
+  padding-inline: 16px;
+}
+.role-panel:is([data-docked="left"], [data-docked="right"]) .yqk-market { --mk-gutter: 4px; }
+.role-panel:is([data-docked="left"], [data-docked="right"]) .yqk-library { --lib-pad: 6px; }
 .yqk-dock-ear svg { flex: none; stroke-width: 2.4; }
 .yqk-dock-ear .yqk-ear-tip {
   max-width: 0;
@@ -1898,11 +1908,7 @@ h1, h2, h3, p { margin: 0; }
 .yqk-dock-ear.yqk-side-ear {
   z-index: 8;
   top: calc((100% - var(--deck-h)) / 2);
-  min-width: 20px;
-  height: 64px;
 }
-.yqk-side-ear[data-side="left"] { border-radius: 0 11px 11px 0; }
-.yqk-side-ear[data-side="right"] { border-radius: 11px 0 0 11px; }
 .yqk-slot-empty.is-idle {
   gap: 12px;
 }

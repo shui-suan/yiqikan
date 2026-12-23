@@ -261,7 +261,12 @@
 .cinema:not(.role-player):is(.peek, :has(#yqk-drawer:not([hidden]))) #yqk-side-ear[data-side="right"] {
   right: var(--yqk-aside-w);
 }
-.cinema #yqk-side-ear { top: 50%; }
+.cinema #yqk-side-ear { top: 50%; top: round(down, 50% + 0.05px, 1px); }
+/* 放映窗的拉耳固定在窗口正中，上下栏固定还是收起都不挪，跟面板那只对齐。 */
+.role-player:not(.cinema) #yqk-side-ear {
+  top: calc(50% - var(--yqk-topbar-h) / 2);
+  top: round(down, 50% - var(--yqk-topbar-h) / 2 + 0.05px, 1px);
+}
 .cinema.idle :is(.yqk-header,.yqk-deck,.yqk-side,.yqk-stage-banner,#yqk-seek-public-row,#yqk-side-ear) { display: none !important; }
 .cinema.idle .yqk-toast-bar { top: 0; }
 .cinema.mini :is(.yqk-header,.yqk-titleline,.yqk-stage-banner,.yqk-side,#yqk-seek-public-row,#yqk-side-ear,#yqk-btn-quality,#yqk-btn-brightness,

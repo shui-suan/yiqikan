@@ -39,7 +39,7 @@ class Driver(unittest.TestCase):
                         self.assertTrue((verify.ROOT / arg).is_file(), arg)
 
     def test_preflight(self):
-        z = self.work / "Yiqikan-Win64-UI-Test17.zip"
+        z = self.work / "Yiqikan-Win64-UI-Test18.zip"
         with ZipFile(z, "w") as f:
             f.writestr(z.stem + "/desktop.json", "{}")
         sidecar = z.with_suffix(".zip.sha256")

@@ -886,7 +886,9 @@ check("独立放映窗边缘收放侧栏，按钮响应窗口状态，保留未�
     await p.waitForSelector('#yqk-side-ear[data-side="' + side + '"]');
     const rect = await toggle.boundingBox();
     const video = await p.locator("#video-slot").boundingBox();
-    assert.ok(Math.abs(rect.y + rect.height/2 - video.y - video.height/2) <= 1);
+    const all = await p.locator("#yqk-shell").boundingBox();       // 固定在窗口正中，跟面板那只对齐
+    assert.ok(Math.abs(rect.y + rect.height/2 - all.y - all.height/2) <= 1, JSON.stringify([rect, all]));
+    assert.ok(rect.y > video.y && rect.y + rect.height < video.y + video.height);
     assert.ok(Math.abs(side === "left" ? rect.x - video.x : rect.x + rect.width - video.x - video.width) <= 1);
   }
   async function expectPanel(visible) {
@@ -950,6 +952,72 @@ check("独立面板留足当前影片、分组和迷你播控的空间", async (
   assert(row && row.y+row.height<=list.y+list.height);
   assert(await p.isVisible("#yqk-mini-toggle svg"));
   assert(await p.isVisible("#yqk-dock-ear[data-side=left]"));
+});
+
+check("面板收到放映窗铺满、全屏的状态后排版不变，开着功能页也留着拉耳", async (p, act) => {
+  await p.setViewportSize({width:384,height:644});
+  await p.addStyleTag({content:".preview-ribbon{display:none}"});
+  const state = extra => p.evaluate(extra => {
+    YqkPreview.mock.hostEvent("window.presentation", { role:"panel", docked:"right", player:true, bridge:true, player_visible:true,
+      panel_visible:true, wide:false, fullscreen:false, pip:false, seam:17.5, ...extra });
+  }, extra);
+  const look = () => p.evaluate(() => {
+    const at = s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
+    const form = document.querySelector("#yqk-drawer");
+    return { shell: document.querySelector("#yqk-shell").className, header: at("#yqk-header"), main: at("#yqk-main"),
+      ear: at("#yqk-dock-ear"), form: form.hidden ? null : at("#yqk-drawer") };
+  });
+  await state({});
+  // 跟真机一样，面板开着时片子才加载进来。
+  for (const loaded of [false, true]) {
+    await p.evaluate(loaded => YqkPreview.mock.hostEvent("playback.updated",
+      { ...YqkPreview.app.getState().playback, loaded, ready: loaded, paused: true, dur: 200, pos: 20 }), loaded);
+  }
+  await p.waitForSelector(".role-panel #yqk-mini-toggle");
+  for (const open of [false, true]) {
+    if (open) {
+      await act("drawer-plugins");
+      await p.waitForSelector("#yqk-drawer:not([hidden])");
+    }
+    await state({});
+    await p.waitForTimeout(260);
+    const plain = await look(), shell = await p.locator("#yqk-shell").boundingBox();
+    assert(plain.header[1] + plain.header[3] <= plain.main[1] + 1, "顶栏不盖住内容 " + JSON.stringify(plain));
+    assert.deepEqual(plain.ear.slice(2), [16, 64]);
+    assert.equal(plain.ear[1] + 32, Math.floor(shell.y + shell.height / 2 + 17.5 + 0.05), "拉耳按宿主给的差值对齐");
+    if (open) assert.deepEqual([plain.form[0], plain.form[2]], [Math.round(shell.x), Math.round(shell.width)], "功能页占满面板宽度");
+    for (const extra of [{ wide:true }, { fullscreen:true }, { pip:true }, { wide:true, fullscreen:true }]) {
+      await state(extra);
+      await p.waitForTimeout(60);
+      assert.deepEqual(await look(), plain, JSON.stringify(extra));
+    }
+  }
+});
+
+check("插件市场在左右挂靠下都居中，收放按钮不占用列表和滚动条", async (p, act, choose) => {
+  await choose("solo");
+  await p.addStyleTag({content:".preview-ribbon{display:none}"});
+  const dock = docked => p.evaluate(docked => YqkPreview.mock.hostEvent("window.presentation",
+    { role:"panel", docked, wide:true, player_visible:true, panel_visible:true, seam:16 }), docked);
+  await dock("right");
+  await openSkins(p, true);
+  for (const width of [300, 360, 440]) {
+    await p.setViewportSize({width, height:644});
+    for (const side of ["right", "left"]) {
+      await dock(side);
+      await p.waitForSelector('#yqk-dock-ear[data-side="' + (side === "right" ? "left" : "right") + '"]');
+      await settled(p);
+      const layout = await p.evaluate(() => {
+        const rect = s => document.querySelector(s).getBoundingClientRect();
+        const nav = rect(".mk-nav"), shell = rect("#yqk-shell"), ear = rect("#yqk-dock-ear"), list = rect(".mk-content");
+        return { left: nav.left - shell.left, right: shell.right - nav.right,
+          clear: ear.right <= list.left + 0.5 || ear.left >= list.right - 0.5,
+          clickable: document.elementFromPoint(ear.x + 8, ear.y + 32)?.closest("button")?.id };
+      });
+      assert(Math.abs(layout.left - layout.right) <= 1 && layout.left >= 16 && layout.left <= 22, JSON.stringify(layout));
+      assert(layout.clear && layout.clickable === "yqk-dock-ear", JSON.stringify(layout));
+    }
+  }
 });
 
 check("房间已播组上方的空区仍可拖入房间，混排条目原位松手不改变连播顺序", async (p, act, choose) => {
@@ -1473,6 +1541,61 @@ check("跳转才留残影，正常走时、换片和减少动态效果时没有"
   assert.equal(await trail({ pos: 150 }), null);
 });
 
+check("鼠标靠近进度条就展开，指着的地方标出会跳到哪，离开后还原", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => {
+    for (let id = setInterval(() => {}, 1e6); id > 0; id--) clearInterval(id);
+    const { mock, app } = YqkPreview;
+    mock.hostEvent("playback.updated", { ...app.getState().playback, loaded: true, ready: true, paused: true, dur: 200, pos: 80 });
+  });
+  const deck = () => p.locator("#yqk-deck").evaluate(el => el.offsetHeight);
+  // 滑轨的计算样式读不到，截下已播放段的一列像素，数有颜色的有几个。
+  const thick = async () => {
+    const bar = await p.locator("#yqk-seek").boundingBox();
+    const png = await p.screenshot({ clip: { x: Math.round(bar.x + 60), y: Math.floor(bar.y), width: 1, height: 14 } });
+    return p.evaluate(async src => {
+      const img = new Image(), c = document.createElement("canvas").getContext("2d");
+      img.src = "data:image/png;base64," + src;
+      await img.decode();
+      c.drawImage(img, 0, 0);
+      const d = c.getImageData(0, 0, 1, img.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 70) n++;
+      return n;
+    }, png.toString("base64"));
+  };
+  const marks = () => p.evaluate(() => {
+    const s = document.querySelector(".yqk-seek-stack"), box = el => { const r = el.getBoundingClientRect(); return [r.left, r.right].map(Math.round); };
+    const [aim, span] = [".yqk-seek-aim", ".yqk-seek-span"].map(c => s.querySelector(c));
+    return { near: s.classList.contains("is-near"), aimed: s.classList.contains("is-aimed"), back: span.classList.contains("is-back"), aim: box(aim), span: box(span) };
+  });
+  for (const seekbar of [null, HUNTER]) {
+    await p.evaluate(seekbar => YqkPreview.mock.hostEvent("appearance.updated", { seekbar, wavebar: null, theme: null }), seekbar);
+    const stack = await p.locator(".yqk-seek-stack").boundingBox(), bar = await p.locator("#yqk-seek").boundingBox();
+    const y = bar.y + bar.height / 2, now = bar.x + 5.5 + 0.4 * (bar.width - 11);
+    await p.mouse.move(stack.x + 300, 200);
+    await p.waitForTimeout(260);
+    const rest = [await deck(), await thick()];
+    assert.deepEqual([(await marks()).near, (await marks()).aimed], [false, false]);
+    await p.mouse.move(stack.x + 300, stack.y - 6);
+    await p.waitForTimeout(260);
+    assert.deepEqual([(await marks()).near, (await marks()).aimed], [true, false], "还没碰到就展开");
+    const wide = await thick();
+    assert(rest[1] > 0 && wide >= rest[1] + 2, rest[1] + " → " + wide);
+    assert.equal(await deck(), rest[0], "展开不改变播控栏高度");
+    await p.mouse.move(now + 200, y);
+    const ahead = await marks();
+    assert(ahead.aimed && !ahead.back && Math.abs(ahead.aim[0] + 1 - (now + 200)) <= 2, JSON.stringify(ahead));
+    assert(Math.abs(ahead.span[0] - now) <= 7 && Math.abs(ahead.span[1] - (now + 200)) <= 2, JSON.stringify(ahead));
+    await p.mouse.move(now - 150, y);
+    const behind = await marks();
+    assert(behind.back && Math.abs(behind.span[0] - (now - 150)) <= 2 && Math.abs(behind.span[1] - now) <= 7, JSON.stringify(behind));
+    await p.mouse.move(stack.x + 300, 200);
+    await p.waitForTimeout(260);
+    assert.deepEqual([(await marks()).near, (await marks()).aimed, await thick()], [false, false, rest[1]]);
+  }
+});
+
 const WILD = { hue: 146, mine: 48, tint: 1, sway: 0.95, speed: 1, tangle: 0.6, trail: 1 };
 // 波浪条画在画布上，数它画了几帧，并读某一段的颜色：偏红、偏绿还是没有线。
 const waveTools = p => p.evaluate(() => {
@@ -1557,6 +1680,12 @@ check("波浪条只在播放时动，暂停后停下，往回跳变红，卡顿�
   await p.evaluate(() => play({ pos: 120, paused: true, buffered_until: 160 }));
   await p.waitForFunction(count => window.frames > count, resting, { timeout: 2000 });
   assert.equal((await p.evaluate(() => ink(0.1, 0.55))).red, 0);
+  const seek = await p.locator("#yqk-seek").boundingBox();
+  await p.mouse.move(seek.x + seek.width * 0.8, seek.y + seek.height / 2);
+  assert(await frames(p, 500) >= 5, "暂停时靠近也会动");
+  await p.mouse.move(5, 300);
+  await p.waitForTimeout(3600);
+  assert.equal(await frames(p, 400), 0, "离开后停下");
   await p.emulateMedia({ reducedMotion: "reduce" });
   await p.evaluate(() => play({ pos: 121 }));
   assert(await frames(p, 400) <= 1, "减少动态效果时不连续画");
@@ -1623,8 +1752,13 @@ check("悬停进度条显示目标时间和影响范围，提示不超出播控�
   await choose("room");
   assert.match(await at(0.5), /全房间$/);
   await p.keyboard.down("Shift");
+  assert.match(await tip.innerText(), /仅自己$/, "不移动鼠标也要刷新作用范围");
   assert.match(await at(0.4), /仅自己$/);
   await p.keyboard.up("Shift");
+  assert.match(await tip.innerText(), /全房间$/);
+  await p.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal(await tip.isVisible(), false);
+  assert(!await p.locator("#yqk-deck .is-near").count(), "失去焦点后进度条恢复");
 });
 
 check("缓冲段只画在自己的进度条上，没有可靠数据时消失", async (p, act, choose) => {
@@ -1731,6 +1865,12 @@ check("波浪进度条安装前可预览，拖动参数和试跳转即时可见�
   await box.waitFor();
   assert.equal(await box.evaluate(el => el.className), "mk-bars bar-wave");
   assert(await frames(p, 400) >= 4, "样张会动");
+  const sample = await box.locator(".yqk-seek-stack").boundingBox();
+  await p.mouse.move(sample.x + sample.width / 2, sample.y + sample.height / 2);
+  await box.locator(".is-near").waitFor();
+  assert.equal(await p.locator("#yqk-deck .is-near").count(), 0);
+  await p.mouse.move(3, 3);
+  await box.locator(".is-near").waitFor({ state: "detached" });
   assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-wave")), false, "只预览，不影响播放器");
   assert.deepEqual(await p.locator(".mk-values input").evaluateAll(all => all.map(el => el.name).sort()), Object.keys(WILD).sort());
   await p.locator('.mk-values input[name="sway"]').evaluate(el => {

@@ -142,7 +142,8 @@
         else shell.classList.remove("show-locks");
         layout();
       }
-      const nextMode = st.view !== "player" ? "" : st.pip ? "pip" : st.fullscreen ? "full" :
+      // 面板页没有画面。它也收得到放映窗的全屏、铺满状态，但不能跟着换成影院排版。
+      const nextMode = st.role === "panel" || st.view !== "player" ? "" : st.pip ? "pip" : st.fullscreen ? "full" :
         st.wide ? "wide" : "";
       if (nextMode !== activeMode) {
         activeMode = nextMode;

@@ -1521,6 +1521,7 @@
             st.role = ws.role;
             changed = true;
           }
+          placeSeam(ws);
           if (ws.docked && ["right", "left", "none"].indexOf(ws.docked) >= 0 && ws.docked !== st.docked) {
             st.docked = ws.docked;
             changed = true;
@@ -1632,6 +1633,7 @@
           st.role = payload.role;
           changed = true;
         }
+        placeSeam(payload);
         if (payload.docked && ["right", "left", "none"].indexOf(payload.docked) >= 0 && payload.docked !== st.docked) {
           st.docked = payload.docked;
           changed = true;
@@ -2803,6 +2805,7 @@
       // 两条进度和房间位置标记共用播控栏的固定高度。
       elDeck.classList.toggle("is-personal-scope", personalScope);
       elSeek.disabled = !hasDur;
+      if (!hasDur || !visible || st.locked) bar.hide();
       elSeek.title = inRoom
         ? (personalScope ? "个人进度（仅调整自己）" : "房间公共进度（按住 Shift 拖动仅调个人进度）")
         : "拖动调整播放进度";
@@ -3665,8 +3668,15 @@
       elSideBody.innerHTML = "";
     }
 
+    // 放映窗有标题栏、面板没有，照宿主给的差值挪一下，两扇窗的拉耳才在同一高度。
+    function placeSeam(state) {
+      if (st.role !== "panel" || !Number.isFinite(state.seam)) return;
+      const offset = state.seam + "px";
+      if (elShell.style.getPropertyValue("--seam") !== offset) elShell.style.setProperty("--seam", offset);
+    }
+
     function renderDockEar() {
-      const show = Boolean(st.role === "panel" && !st.drawer && (st.docked === "right" || st.docked === "left"));
+      const show = Boolean(st.role === "panel" && (st.docked === "right" || st.docked === "left"));
       if (!show) {
         if (lastDockEarKey !== "off") {
           lastDockEarKey = "off";
@@ -3688,7 +3698,7 @@
       elDockEar.setAttribute("aria-label", label);
       elDockEar.setAttribute("aria-expanded", String(open));
       const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
-      elDockEar.innerHTML = side === "left" ? (icon(arrow, 13) + tipHtml) : (tipHtml + icon(arrow, 13));
+      elDockEar.innerHTML = side === "left" ? (icon(arrow, 14) + tipHtml) : (tipHtml + icon(arrow, 14));
     }
 
     function renderSideEar() {

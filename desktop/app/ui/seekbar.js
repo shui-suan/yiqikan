@@ -33,6 +33,31 @@
     ], { duration: seconds * 1000 });
   }
 
+  // 市场样张本身 inert，由外层接收靠近事件，预览不会拖动播放进度。
+  const REACH = 12;
+  function sense(stack, tracks, waves, signal) {
+    const zone = stack.closest(".yqk-deck, .mk-bars") || stack;
+    const leave = () => {
+      if (!stack.classList.contains("is-near")) return;
+      stack.classList.remove("is-near");
+      waves?.near(null);
+    };
+    function sensePointer(e) {
+      const box = stack.getBoundingClientRect();
+      const away = Math.max(box.top - e.clientY, e.clientY - box.bottom, box.left - e.clientX, e.clientX - box.right);
+      const dragging = (e.buttons & 1) && tracks.some(el => el.matches(":active"));
+      if ((away > REACH && !dragging) || tracks.every(el => el.disabled || !el.offsetWidth)) return leave();
+      if (!stack.classList.contains("is-near")) stack.classList.add("is-near");
+      waves?.near(e.clientX - box.left);
+    }
+    zone.addEventListener("pointermove", sensePointer, { signal });
+    zone.addEventListener("pointerup", sensePointer, { signal });
+    zone.addEventListener("pointerleave", leave, { signal });
+    zone.addEventListener("pointercancel", leave, { signal });
+    global.addEventListener("blur", leave, { signal });
+    return leave;
+  }
+
   function mount({ shell, stack, tracks, time }) {
     let skin = null, wavy = false, quiet = 0, stalled = false;
     const waves = global.YqkWave?.create(stack, tracks, el => el === tracks[0] && Boolean(el.closest(".is-personal-scope")));
@@ -42,7 +67,31 @@
     tip.className = "yqk-seek-tip yqk-num";
     tip.setAttribute("aria-hidden", "true");
     tip.hidden = true;
-    stack.append(tip);
+    // 松手会跳到哪：一根竖线，加上从现在到那里的一段。
+    const aim = document.createElement("i"), span = document.createElement("i");
+    aim.className = "yqk-seek-aim";
+    span.className = "yqk-seek-span";
+    stack.append(span, aim, tip);
+    const leave = sense(stack, tracks, waves, abort.signal);
+    let aimed = null;
+    const thumbOf = el => el.id === "yqk-seek-public" ? 9 : 11;      // 与滑块的换算一致
+    function point() {
+      if (!aimed) return;
+      const { el, at } = aimed, box = el.getBoundingClientRect(), base = stack.getBoundingClientRect(), thumb = thumbOf(el);
+      if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
+      const x = k => box.left - base.left + thumb / 2 + k * (box.width - thumb);
+      const text = time(el, Math.round(at * Number(el.max)), aimed);
+      if (tip.textContent !== text) tip.textContent = text;
+      tip.hidden = false;
+      const half = tip.offsetWidth / 2;
+      tip.style.left = clamp(x(at), half, Math.max(half, base.width - half)) + "px";
+      const now = (parseFloat(el.style.getPropertyValue("--v")) || 0) / 100;
+      const top = box.top - base.top + box.height / 2 + "px";
+      Object.assign(aim.style, { left: x(at) + "px", top });
+      const dot = skin ? 0 : thumb / 2, long = Math.max(0, Math.abs(at - now) * (box.width - thumb) - dot);     // 让开圆点
+      Object.assign(span.style, { left: (at < now ? x(at) : x(now) + dot) + "px", width: long + "px", top });
+      span.classList.toggle("is-back", at < now);
+    }
 
     const leap = (el, from, to) => wavy ? waves.jump(el, from, to) : recede(el, from, to, skin.trail);
 
@@ -51,6 +100,7 @@
       const at = performance.now(), old = seen.get(el);
       seen.set(el, { pos, pct, key, at });
       if (wavy) waves.wake();
+      if (aimed?.el === el) point();
       if (!skin || !old || old.key !== key || held.has(el) || at < quiet || at - old.at > 3000) return;
       const moved = pos - old.pos - rate * (at - old.at) / 1000;
       if (Math.abs(moved) < 2.5 + rate || Math.abs(pct - old.pct) < 0.3) return;
@@ -73,6 +123,7 @@
     function release(el, to) {
       const from = held.get(el);
       held.delete(el);
+      if (aimed?.el === el) point();
       el.style.removeProperty("--yqk-trail");
       if (wavy) waves.hold(el, null);
       if (!from || !to || !skin) return;
@@ -89,27 +140,40 @@
       run(tracks[0], "wave", [{ "--yqk-wave": "-20%" }, { "--yqk-wave": "120%" }], { duration: 900, easing: "ease-out" });
     }
 
-    const hide = () => { tip.hidden = true; };
+    function hide() {
+      if (!aimed) return;
+      tip.hidden = true;
+      aimed = null;
+      stack.classList.remove("is-aimed");
+    }
+    // Shift 可以在鼠标静止时改变跳转范围，拖动中则由按下时的手势决定。
+    function modifier(e) {
+      if (!aimed || e.key !== "Shift" || aimed.shiftKey === e.shiftKey) return;
+      aimed.shiftKey = e.shiftKey;
+      point();
+    }
+    const options = { signal: abort.signal };
+    global.addEventListener("keydown", modifier, options);
+    global.addEventListener("keyup", modifier, options);
+    global.addEventListener("blur", hide, options);
     for (const el of tracks) {
-      const options = { signal: abort.signal };
-      el.addEventListener("pointermove", e => {
-        const max = Number(el.max);
-        if (el.disabled || !(max > 0)) return hide();
-        const box = el.getBoundingClientRect(), base = stack.getBoundingClientRect();
-        const thumb = el.id === "yqk-seek-public" ? 9 : 11;     // 与滑块的换算一致
+      const target = e => {
+        const box = el.getBoundingClientRect(), thumb = thumbOf(el);
+        if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
         const at = clamp((e.clientX - box.left - thumb / 2) / (box.width - thumb), 0, 1);
-        const text = time(el, Math.round(at * max), e);
-        if (tip.textContent !== text) tip.textContent = text;
-        tip.hidden = false;
-        const half = tip.offsetWidth / 2;
-        tip.style.left = clamp(e.clientX - base.left, half, Math.max(half, base.width - half)) + "px";
-      }, options);
+        aimed = { el, at, shiftKey: e.shiftKey };
+        point();
+        stack.classList.add("is-aimed");
+      };
+      el.addEventListener("pointermove", target, options);
+      el.addEventListener("pointerdown", target, options);
       el.addEventListener("pointerleave", hide, options);
       el.addEventListener("pointercancel", hide, options);
     }
 
     return {
-      follow, hold, drag, release, state, hide,
+      follow, hold, drag, release, state,
+      hide() { hide(); leave(); },
       apply(look) {
         const wave = waves ? paintWave(shell, look.wavebar) : null;
         wavy = Boolean(wave);
@@ -122,7 +186,7 @@
           el.style.removeProperty("--yqk-trail");
         }
       },
-      destroy() { abort.abort(); tip.remove(); if (waves) waves.destroy(); }
+      destroy() { abort.abort(); leave(); for (const el of [tip, aim, span]) el.remove(); if (waves) waves.destroy(); }
     };
   }
 
@@ -130,6 +194,8 @@
   function sample(box) {
     const stack = box.querySelector(".yqk-seek-stack"), bars = Array.from(stack.querySelectorAll(".yqk-range"));
     const waves = global.YqkWave?.create(stack, bars, el => el === bars[1]);
+    const abort = new AbortController();
+    sense(stack, bars, waves, abort.signal);
     let skin = null, wavy = false;
     return {
       paint(kind, values) {
@@ -150,7 +216,7 @@
         if (wavy) waves.jump(bars[0], from, to);
         else if (skin) recede(bars[0], from, to, skin.trail);
       },
-      destroy() { if (waves) waves.destroy(); }
+      destroy() { abort.abort(); if (waves) waves.destroy(); }
     };
   }
 

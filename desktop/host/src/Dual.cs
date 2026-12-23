@@ -138,6 +138,7 @@ namespace Yiqikan
                 var r = (Native.RECT)Marshal.PtrToStructure(m.LParam, typeof(Native.RECT));
                 Padding = new Padding(0, 0, 0, Grip);
                 Bounds = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+                main.RefreshSeamAfterDpiChange();
                 return;
             }
             if (m.Msg == Native.WM_GETMINMAXINFO && IsHandleCreated)
@@ -607,6 +608,33 @@ namespace Yiqikan
             if (Visible && Native.DwmGetWindowAttribute(Handle, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out r, Marshal.SizeOf(typeof(Native.RECT))) == 0)
                 return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
             return Bounds;
+        }
+
+        double seam;
+        bool seamPending;
+
+        // 两边可先后收到换屏消息。等本轮尺寸、标题栏和面板拖边都更新后再对齐。
+        internal void RefreshSeamAfterDpiChange()
+        {
+            if (seamPending || panel == null || closing || !IsHandleCreated) return;
+            seamPending = true;
+            BeginInvoke(new Action(delegate {
+                seamPending = false;
+                if (!closing && panel != null && !panel.IsDisposed) SendState();
+            }));
+        }
+
+        /// <summary>
+        /// 放映窗顶上有标题栏，面板底下有一条拖边，两张网页的正中不在同一高度。面板按这个差（逻辑像素）
+        /// 摆拉耳，接缝两侧的三角就齐了。全屏、画中画和最小化时沿用之前的数。
+        /// </summary>
+        double Seam()
+        {
+            if (panel == null || fullscreen || pip || WindowState == FormWindowState.Minimized) return seam;
+            var c = RectangleToScreen(ClientRectangle);
+            var v = VisibleBounds();
+            double off = Visible ? (c.Top + c.Bottom - v.Top - v.Bottom) / 2.0 : (c.Top - Top) / 2.0;
+            return seam = Math.Round((off + panel.Padding.Bottom / 2.0) / panel.Scale96, 2);
         }
 
         /// <summary>挪放映窗，让它看得见的边正好贴着面板。</summary>
