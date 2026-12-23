@@ -409,6 +409,18 @@ namespace Yiqikan
                     SetPanelHidden(want is bool ? !(bool)want : !panelHidden);
                     result = State(fromPanel);
                     return true;
+                case "window.go":
+                    // 在放映窗里选了面板的界面：让面板露面，再由面板页自己切过去。
+                    string to = Json.Str(p, "to") ?? "";
+                    if (!fromPanel && System.Text.RegularExpressions.Regex.IsMatch(to, "^[a-z]{2,16}$"))
+                    {
+                        if (fullscreen) SetFullscreen(false);
+                        SetPanelHidden(false);
+                        panel.Post(Json.Obj("event", true, "type", "window.go", "payload", Json.Obj("to", to)), closing);
+                        panel.Activate();
+                    }
+                    result = State(fromPanel);
+                    return true;
                 case "window.minimize":
                     if (panelHidden) WindowState = FormWindowState.Minimized;
                     else panel.WindowState = FormWindowState.Minimized;

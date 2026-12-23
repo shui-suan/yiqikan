@@ -1843,6 +1843,126 @@ check("另一个窗口换外观立即跟上，路过音量按钮不顶掉已打�
   await p.waitForSelector("#adjust-volume");
 });
 
+// 中键拆解。点画面以外的地方，等卡片就位。
+async function explode(p, sel = "#yqk-deck-title,.panel-grip") {
+  const box = await p.locator(sel).locator("visible=true").first().boundingBox();
+  await p.mouse.click(box.x + 6, box.y + 6, { button: "middle" });
+  await p.waitForSelector(".yqk-boom .boom-card");
+  await p.evaluate(() => document.getAnimations().forEach(a => { if (a.effect.getTiming().iterations !== Infinity) a.finish(); }));
+  await p.waitForFunction(() => document.querySelector(".yqk-boom.ready"), null, { polling: 20 });
+}
+const opened = p => p.evaluate(() => {
+  const st = YqkPreview.app.getState();
+  return [st.view, st.drawer?.type || "", st.historyExpanded];
+});
+async function pick(p, id) {
+  await explode(p);
+  await p.locator(`.boom-card[data-screen=${id}]`).click({ force: true });      // 卡片一直在浮动，按坐标点
+  await landed(p);
+  assert.equal(await p.locator(".yqk-boom-still,.yqk-flip-ghost").count(), 0);
+  return opened(p);
+}
+const landed = p => p.waitForFunction(() => !document.querySelector(".yqk-boom"), null, { polling: 20 });
+const cards = p => p.locator(".boom-card").evaluateAll(list => list.map(el => el.dataset.screen));
+
+check("中键把界面拆成悬停卡片，Esc、再按中键、点空白都能原样拼回去", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => {
+    const { mock } = YqkPreview, request = mock.request;
+    window.calls = []; window.covers = [];
+    mock.request = (type, data) => { calls.push(type); return request.call(mock, type, data); };
+    mock.setVideoCover = async on => { covers.push(on); };
+  });
+  const look = () => p.evaluate(() => {
+    const st = YqkPreview.app.getState();
+    return [st.view, st.sideTab, st.drawer, document.querySelectorAll("#yqk-shell").length, document.querySelector("#yqk-shell").inert];
+  });
+  const before = await look();
+  for (const leave of ["Escape", "middle", "blank"]) {
+    await explode(p);
+    assert.deepEqual(await cards(p), ["player", "list", "room", "history", "add", "market", "trash", "settings"]);
+    assert.equal(await p.locator(".boom-card.here").getAttribute("data-screen"), "player");
+    assert(await p.locator(".boom-debris *").count() > 20, "界面没有拆开");
+    await p.waitForFunction(() => covers.at(-1) === true);
+    if (leave === "Escape") {
+      const paused = await p.evaluate(() => YqkPreview.app.getState().playback.paused);
+      await p.keyboard.press("f");
+      await p.keyboard.press("ArrowRight");
+      assert.equal(await p.evaluate(() => document.activeElement.dataset.screen), "list");
+      assert.equal(await p.evaluate(() => YqkPreview.app.getState().playback.paused), paused);
+      await p.keyboard.press("Escape");
+    } else if (leave === "middle") await p.mouse.click(200, 300, { button: "middle" });
+    else await p.mouse.click(4, 790);
+    await landed(p);
+    assert.deepEqual(await look(), before);
+    assert.deepEqual(await p.evaluate(() => [covers.at(-1), covers.filter(Boolean).length, covers.length]), [false, 1, 2]);
+    await p.evaluate(() => { covers.length = 0; });
+  }
+  assert.deepEqual(await p.evaluate(() => calls.filter(type => /^(control|window\.(?!snapshot))/.test(type))), []);
+});
+
+check("播放时点卡片切到设置、回收站和片单，收场后画面才露出来", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => { window.covers = []; YqkPreview.mock.setVideoCover = async on => { covers.push(on); }; });
+  for (const id of ["settings", "settings", "trash"]) {         // 选当前界面也只是收场，不会把它关掉
+    assert.deepEqual(await pick(p, id), ["player", id, false]);
+    assert.equal(await p.evaluate(() => covers.at(-1)), false);
+  }
+  assert.deepEqual(await pick(p, "list"), ["home", "", false]);
+  await explode(p);
+  await p.keyboard.press("1");
+  await landed(p);
+  assert.equal((await opened(p))[0], "player");
+});
+
+check("小面板上点卡片切到添加、最近看过、房间和片单", async (p, act, choose) => {
+  await choose("home-resume");
+  await p.waitForSelector("#yqk-resume");
+  assert.deepEqual(await pick(p, "add"), ["home", "open", false]);
+  assert.deepEqual(await pick(p, "history"), ["home", "", true]);
+  assert.deepEqual(await pick(p, "list"), ["home", "", false]);
+  assert.deepEqual(await pick(p, "room"), ["home", "join", false]);
+  await choose("lobby");
+  await pick(p, "room");
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().listScope), "room");
+});
+
+check("双窗口里选另一扇窗口的界面会转过去，锁定时不拆，减少动态效果时直接出卡片", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => {
+    const { mock } = YqkPreview, request = mock.request;
+    window.sent = [];
+    mock.request = (type, data) => type === "window.go" ? (sent.push(data.to), Promise.resolve({})) : request.call(mock, type, data);
+    window.role = name => mock.hostEvent("window.presentation", { role: name, docked: "right", player_visible: true, panel_visible: true });
+    role("player");
+  });
+  const middle = () => p.evaluate(() => YqkPreview.mock.hostEvent("window.gesture", { kind: "middle", x: 0.5, y: 0.5 }));
+  await middle();
+  await p.mouse.click(4, 4);
+  await p.waitForSelector(".yqk-boom.ready:not(.leaving)");         // 卡片还在飞，点空了不收
+  await p.locator(".boom-card[data-screen=market]").click({ force: true });
+  await landed(p);
+  assert.deepEqual(await p.evaluate(() => [sent, YqkPreview.app.getState().drawer]), [["market"], null]);
+  await p.keyboard.press("l");
+  await middle();
+  await p.getByText("已锁定 · 按 L 或点锁形按钮解锁").waitFor();
+  assert.equal(await p.locator(".yqk-boom").count(), 0);
+  await p.keyboard.press("l");
+  await middle();
+  await p.waitForSelector(".yqk-boom");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "player", player_visible: false }));
+  assert.deepEqual(await p.evaluate(() => [document.querySelectorAll(".yqk-boom").length, document.querySelector("#yqk-shell").inert]), [0, false]);
+  await p.evaluate(() => { role("panel"); YqkPreview.app.openBrowse(); });
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await explode(p, ".yqk-group-label");
+  assert.equal(await p.locator(".boom-debris *").count(), 0);
+  await p.locator(".boom-card[data-screen=player]").click({ force: true });
+  await landed(p);
+  assert.deepEqual(await p.evaluate(() => [YqkPreview.app.getState().view, YqkPreview.app.getState().playerExpanded, sent.length]), ["player", true, 1]);
+  await p.evaluate(() => YqkPreview.app.go("settings"));
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().drawer.type), "settings");
+});
+
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {
   await choose("solo");
   const result = await p.evaluate(() => {

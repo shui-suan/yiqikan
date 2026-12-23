@@ -498,12 +498,98 @@
       dragBackdrop = img;
     }
 
+    // -------------------------------------------------------- 中键拆解：主要界面悬成卡片，点一张切过去
+    function screenNow() {
+      const form = { plugins: "market", settings: "settings", trash: "trash", open: "add", url: "add",
+        join: "room", create: "room", invite: "room", library: "list" }[st.drawer?.type];
+      if (form) return form;
+      if (showPlayerStage()) return "player";
+      if (st.room.active) return st.listScope === "room" ? "room" : "list";
+      return st.historyExpanded && st.historyEnabled && st.history.length ? "history" : "list";
+    }
+
+    function listScreens() {
+      const pb = st.playback, room = st.room, now = screenNow();
+      const all = [], beside = st.docked === "none" ? "" : st.docked === "left" ? "left" : "right";
+      const add = (id, name, title, note, more) => all.push(Object.assign({ id, icon: name, title, note, here: id === now,
+        // 双窗口时，放映窗只有放映，其余都在面板里。side 是另一扇窗口所在的方向。
+        side: st.role === "player" && id !== "player" ? beside
+          : st.role === "panel" && id === "player" ? (beside && (beside === "left" ? "right" : "left")) : undefined }, more));
+      if (st.role !== "combined" || hasStageMedia()) {
+        add("player", "cinema", st.role === "combined" ? "大画面" : "放映窗", pb.loaded ? pb.title || "正在播放" : "还没有影片",
+          pb.loaded ? { still: true, lines: [(pb.paused ? "已暂停 · " : "") + fmtTime(pb.pos) + " / " + fmtTime(pb.dur)],
+            pct: pb.dur > 0 ? Math.min(100, pb.pos / pb.dur * 100) : 0 } : null);
+      }
+      const names = (items, tail) => items.slice(0, 3).map(it => itemLabel(it) + (tail ? tail(it) : ""));
+      const fresh = st.queue.items.filter(it => !it.played);
+      add("list", "list", "我的片单", st.queue.total ? st.queue.total + " 部" : "还是空的",
+        { lines: names(fresh.length ? fresh : st.queue.items) });
+      if (room.active) {
+        const said = room.chat.filter(m => m && m.name && m.text).slice(-1)[0];
+        add("room", "users", room.name || "放映室", room.members.length + " 人在房间",
+          { faces: room.members.map(m => m.name), lines: said ? [said.name + "：" + said.text] : [] });
+      } else if (isPluginEnabled("sync") || !st.plugins.length) add("room", "users", "房间", "加入或创建", { lines: ["和朋友同步看"] });
+      if (!room.active && st.historyEnabled && st.history.length) {
+        add("history", "history", "最近看过", "仅存本机", { lines: names(st.history, h => h.done ? "" : " · " + fmtTime(h.pos)) });
+      }
+      add("add", "plus", "添加影片", "本地文件或链接", { lines: ["也可以直接拖进窗口"] });
+      const on = st.plugins.filter(p => p.enabled);
+      add("market", "plug", "插件市场", on.length ? "已启用 " + on.length + " 个内置插件" : "", { lines: on.slice(0, 3).map(p => p.name || p.plugin_id) });
+      add("trash", "trash", "回收站", st.trash.personal.total ? st.trash.personal.total + " 项" : "是空的",
+        { lines: st.trash.personal.total ? names(st.trash.personal.items) : ["移出片单的影片会留在这里"] });
+      add("settings", "settings", "偏好设置", THEME_LABELS[st.theme], { lines: ["播完行为、窗口位置"] });
+      return all;
+    }
+
+    async function openScreen(id) {
+      if (st.role === "player") {
+        if (id === "player") return;
+        try { await client.request("window.go", { to: id }); }
+        catch (err) { showToast("error", (err && err.message) || "没有切换过去"); }
+        return;
+      }
+      if (id === "player") return handleAction("go-player");
+      const form = { market: ["plugins", "drawer-plugins"], settings: ["settings", "drawer-settings"],
+        trash: ["trash", "drawer-trash"], add: ["open", "drawer-open"] }[id];
+      if (form) {
+        if (st.drawer?.type !== form[0]) await handleAction(form[1]);
+        return windowResize;
+      }
+      if (st.drawer && screenNow() !== id) await handleAction("drawer-close");
+      if (st.drawer) return;                                // 插件设置还没保存，先让人确认
+      if (id === "room" && !st.room.active) await handleAction("drawer-room");
+      else if (id === "room" && showPlayerStage()) {
+        st.sideTab = "room";
+        st.userFolded = false;
+        renderAll();
+      } else {
+        if (showPlayerStage()) await handleAction("go-home");
+        st.listScope = id === "room" ? "room" : "personal";
+        const past = id === "history";
+        if (past !== st.historyExpanded && (past || !st.room.active)) {
+          st.historyExpanded = past;
+          if (past) fetchHistoryQuietly(50);
+        }
+        renderAll();
+      }
+      return windowResize;
+    }
+
+    const boom = global.YqkExplode ? global.YqkExplode.mount({ shell: elShell, slot: elVideoSlot, st, client, motion, icon, avatar,
+      snapshot: requestSnapshot, screens: listScreens, go: openScreen,
+    }) : { active: false, toggle() {}, abort() {}, destroy() {} };
+
+    function explodeAt(x, y) {
+      if (st.locked && showPlayerStage()) return tools.lockedHint?.();
+      if (!dropState.active && !internalDrag && !st.draggingSeek) boom.toggle(x, y);
+    }
+
     let compactByChoice = false;
     async function transitionView(nextView, manual = true) {
       if (st.view === nextView) return;
       clearTimeout(endTimer);
       const canFlip = Boolean(
-        st.playback.loaded &&
+        !boom.active && st.playback.loaded &&
         st.playback.ready && st.playback.has_video !== false &&
         !elVideoSlot.hidden &&
         !prefersReducedMotion()
@@ -1438,6 +1524,11 @@
       if (destroyed || !evt || typeof evt !== "object") return;
       const type = evt.type;
       const payload = evt.payload || {};
+      if (type === "window.gesture" && payload.kind === "middle") {
+        const r = elVideoSlot.getBoundingClientRect();
+        explodeAt(r.left + r.width * payload.x, r.top + r.height * payload.y);
+        return;
+      }
       if (type.indexOf("window.") === 0) tools.event(type, payload);
 
       if (type === "state.snapshot") {
@@ -1521,6 +1612,7 @@
           st.docked = payload.docked;
           changed = true;
         }
+        if (st.role === "player" && (payload.player_visible === false || payload.pip)) boom.abort();
         if (typeof payload.player_visible === "boolean" && payload.player_visible !== st.playerVisible) {
           st.playerVisible = payload.player_visible;
           if (!payload.player_visible && st.role === "panel" && st.playerExpanded) {
@@ -1545,6 +1637,7 @@
         if (st.toast?.action?.act === "undo-trash" && (!payload.level || payload.level === "info")) return;
         showToast(payload.level || "info", payload.text || "");
       } else if (type === "window.drag") {
+        if (payload.active) boom.abort();
         const active = Boolean(payload.active) && !st.drawer && !st.locked;
         setDropState({
           active: active,
@@ -1564,6 +1657,7 @@
           showToast("ok", "已重新连接");
           loadInitialState();
         } else if (!st.connected) {
+          boom.abort();
           loadAttempt++;
           discardRetry();
           cancelTransition();
@@ -4696,6 +4790,16 @@
 
     root.addEventListener("click", onRootClick);
     document.addEventListener("keydown", onKeyDown);
+    // 按下中键默认会进入自动滚动，拦掉。松开才算一次，拆开后整层都在 body 上，所以听 document。
+    const ours = e => e.button === 1 && (boom.active || root.contains(e.target));
+    const middleDown = e => { if (ours(e)) e.preventDefault(); };
+    const middleUp = e => {
+      if (!ours(e)) return;
+      e.preventDefault();
+      explodeAt(e.clientX, e.clientY);
+    };
+    document.addEventListener("mousedown", middleDown);
+    document.addEventListener("auxclick", middleUp);
 
     // -------------------------------------------------------- 启动：先订阅，再 hello
     unsubEvents = client.onEvent(handleEvent);
@@ -4705,6 +4809,9 @@
     return {
       unmount: function () {
         destroyed = true;
+        boom.destroy();
+        document.removeEventListener("mousedown", middleDown);
+        document.removeEventListener("auxclick", middleUp);
         cancelTransition();
         clearDragBackdrop();
         tools.destroy();
@@ -4745,6 +4852,12 @@
       resolveDropTarget: resolveDropTarget,
       openBrowse: function () { handleAction("go-home"); },
       openPlayer: function () { handleAction("go-player"); },
+      // 从放映窗选了面板里的界面：内容从放映窗那侧滑进来。
+      go: async function (id) {
+        boom.abort();
+        await openScreen(id);
+        motion.enter(elMain, { x: st.docked === "left" ? 30 : st.docked === "right" ? -30 : 0, ms: 280 });
+      },
       openJoinWithInvite: function (inviteText) { openDrawer({ type: "join", invite: inviteText || "" }); },
       dropUrl: function (url, mode) { return mode === "queue" ? requestQueueAdd(url) : requestOpen(url); },
       openUrlWithValue: function (urlText) { openDrawer({ type: "url", queueOnly: false, value: urlText || "" }); },

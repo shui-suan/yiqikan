@@ -1,0 +1,90 @@
+/* 中键拆解。整层盖在界面上，散件和卡片共用一个透视空间。 */
+.yqk-boom {
+  position: fixed;
+  z-index: 60;
+  overflow: hidden;
+  color: var(--yqk-text);
+  background: radial-gradient(75% 60% at 50% 45%, var(--yqk-accent-soft), transparent 72%), var(--yqk-bg);
+  user-select: none;
+  --px: 0;
+  --py: 0;
+}
+.yqk-boom.leaving { pointer-events: none; }
+.boom-scene { position: absolute; inset: 0; perspective: 1100px; }
+.boom-debris { position: absolute; inset: 0; pointer-events: none; transform-style: preserve-3d; animation: boomDrift 5s ease-in-out infinite alternate; }
+.leaving .boom-debris { animation-play-state: paused; }
+.boom-debris .boom-shell { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; }
+/* 副本保持原样：不重放入场动画，也不跟着状态过渡 */
+.boom-debris *, .boom-debris *::before, .boom-debris *::after { animation: none !important; transition: none !important; }
+/* 被拆空的容器只负责占位，不能裁掉飞出去的散件 */
+.boom-debris .boom-hull {
+  overflow: visible !important; contain: none !important; clip-path: none !important; mask: none !important; filter: none !important;
+  backdrop-filter: none !important; border-color: transparent !important; box-shadow: none !important; background-image: none !important;
+  transform-style: preserve-3d;
+}
+.boom-debris .boom-hull::before, .boom-debris .boom-hull::after { visibility: hidden; }
+.boom-tile { position: absolute; background-color: var(--yqk-bg-stage); }
+
+.boom-ring, .boom-flash { position: absolute; width: 0; height: 0; pointer-events: none; }
+.boom-ring::before, .boom-flash::before { content: ""; position: absolute; left: -520px; top: -520px; width: 1040px; height: 1040px; border-radius: 50%; }
+.boom-ring::before { border: 3px solid var(--yqk-accent); }
+.boom-flash::before { background: radial-gradient(closest-side, var(--yqk-accent-border), transparent); }
+.boom-ring { animation: boomRing 0.62s var(--yqk-curve-out) both; }
+.boom-ring.late { animation-delay: 0.09s; opacity: 0.4; }
+.boom-flash { animation: boomRing 0.42s var(--yqk-curve-out) both; }
+@keyframes boomRing { from { transform: scale(0.02); opacity: 0.9; } to { transform: scale(1); opacity: 0; } }
+
+.boom-grid {
+  position: absolute; inset: 0; bottom: 34px; display: grid; place-content: center; transform-style: preserve-3d;
+  transform: rotateX(calc(var(--py) * -5deg)) rotateY(calc(var(--px) * 6deg));
+  transition: transform 0.4s var(--yqk-curve-out);
+}
+.narrow .boom-grid { bottom: 28px; }
+.boom-cell { min-width: 0; min-height: 0; container-type: size; transform-style: preserve-3d; }
+.boom-card {
+  display: flex; flex-direction: column; gap: 6px; width: 100%; height: 100%; padding: 14px; overflow: hidden;
+  border: 1px solid var(--yqk-line-strong); border-radius: 14px; background: var(--yqk-surface-card); color: inherit;
+  font: inherit; text-align: left; cursor: pointer; box-shadow: var(--yqk-shadow-pop);
+  transform: translateZ(var(--tz)) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 0.26s var(--yqk-curve-out), background var(--yqk-ease), border-color var(--yqk-ease), opacity var(--yqk-ease);
+  animation: boomFloat 3.4s ease-in-out var(--lag) infinite alternate;
+}
+.boom-card.here { border-color: var(--yqk-accent-border); }
+.boom-card:hover, .boom-card:focus-visible {
+  transform: translateZ(64px); background: var(--yqk-surface-card-hover); border-color: var(--yqk-accent); outline: none;
+}
+.boom-card:active { transform: translateZ(28px); }
+.aimed .boom-grid:has(.boom-card:hover) .boom-card:not(:hover) { opacity: 0.74; }
+.leaving .boom-card { animation-play-state: paused; }
+@keyframes boomFloat { from { translate: 0 -3px; } to { translate: 0 4px; } }
+@keyframes boomDrift { from { translate: -4px 5px; } to { translate: 5px -5px; } }
+
+.boom-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.boom-icon { display: grid; color: var(--yqk-accent); }
+.boom-name { flex: 1; min-width: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.boom-num { color: var(--yqk-text-muted); font: 11px var(--yqk-font-num); }
+.here .boom-num { color: var(--yqk-accent); font-family: inherit; }
+.boom-note, .boom-line { flex: none; overflow: hidden; color: var(--yqk-text-secondary); font-size: 12.5px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.boom-body { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; gap: 1px; min-height: 0; overflow: hidden; }
+.boom-line { color: var(--yqk-text-muted); }
+.boom-body.film { border-radius: var(--yqk-radius-sm); background: var(--yqk-bg-stage) center / cover; }
+.boom-faces { display: flex; margin-bottom: 4px; }
+.boom-faces > * + * { margin-left: -6px; }
+.boom-rail { flex: none; height: 3px; overflow: hidden; border-radius: 3px; background: var(--yqk-rail-bg); }
+.boom-rail > div { height: 100%; background: var(--yqk-accent); }
+.narrow .boom-card { padding: 11px; border-radius: 12px; }
+.narrow .boom-name { font-size: 13.5px; }
+.narrow .boom-note, .narrow .boom-line { font-size: 11.5px; }
+.film .boom-line { padding: 14px 9px 5px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.6)); color: #fff; }
+@container (max-height: 136px) { .boom-line:nth-child(n + 3) { display: none; } }
+@container (max-height: 118px) { .boom-line:nth-child(n + 2) { display: none; } }
+@container (max-height: 98px) { .boom-body { display: none; } }
+@container (max-height: 64px) { .boom-note { display: none; } }
+
+.boom-hint { position: absolute; inset: auto 0 12px; display: flex; justify-content: center; gap: 16px; color: var(--yqk-text-muted); font-size: 12px; pointer-events: none; }
+.boom-hint span { padding: 2px 8px; border-radius: 8px; background: var(--yqk-bg); }
+.narrow .boom-hint { gap: 4px; }
+.narrow .boom-hint span:nth-child(2) { display: none; }
+.boom-frame { position: absolute; border: 2px solid var(--yqk-accent); pointer-events: none; }
+.yqk-boom-still { position: absolute; z-index: 2; object-fit: cover; pointer-events: none; }
+.yqk-boom.calm :is(.boom-card, .boom-grid, .boom-debris) { transform: none; animation: none; transition: none; }

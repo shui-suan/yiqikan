@@ -101,6 +101,7 @@ namespace Yiqikan
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Middle && ClientRectangle.Contains(e.Location)) { ShowCursor(); Fire("middle", e.Location, 0); return; }
             if (e.Button != MouseButtons.Left) return;
             holdTimer.Stop();
             if (swallowUp) { swallowUp = false; down = false; return; }

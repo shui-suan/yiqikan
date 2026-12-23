@@ -178,6 +178,46 @@ async def same_place(panel, player):
     print("通过  展开时面板平滑让位，收起后回到原处；用户自己挪过就留在新位置")
 
 
+async def explode(panel, player):
+    """在画面上按真实的中键。拆开时影片照常播放，拼回后画面分毫不差；选面板里的界面会把面板叫出来。"""
+    view, place = rig.u.GetParent(player.mpv_window()), await fit(player)
+    assert view and rig.pid_of(view) == panel.proc.pid
+
+    async def middle():
+        for msg, flag in ((0x207, 0x10), (0x208, 0)):       # WM_MBUTTONDOWN / UP
+            assert rig.u.PostMessageW(wintypes.HWND(view), msg, flag, 500 | (260 << 16))
+        await player.until("!!q('.yqk-boom.ready')", 5)
+
+    pos = await player.js("last.pos")
+    await middle()
+    assert await player.js("q('.boom-card.here').dataset.screen==='player' && document.querySelectorAll('.boom-tile').length>7")
+    region = wintypes.RECT()
+    assert rig.u.GetWindowRgnBox(wintypes.HWND(view), ctypes.byref(region)) == 1        # 视频窗口整块让开，露出散件
+    assert await player.js("q('#yqk-shell').inert")
+    await player.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+    await player.until("!q('.yqk-boom') && !q('#yqk-shell').inert", 3)
+    assert await fit(player) == place
+    await panel.until("!last.paused && last.pos>%.3f" % (pos + .8), 3)
+    await toggle_panel(panel, player, False)
+    await middle()
+    await player.js("q('.boom-card[data-screen=settings]').click()")
+    await panel.until("hostState.panel_visible && !!q('#yqk-drawer [data-act=pref-dock]')?.offsetWidth", 4)
+    await player.until("!q('.yqk-boom')", 3)
+    await docked(panel, player, "right")
+    assert await fit(player) == place and not await player.js("q('#yqk-drawer').offsetWidth")
+    await action(panel, "drawer-close")
+    await panel.js("q('#yqk-dock-ear').click()")
+    await tucked(player)
+    await panel.js("q('.panel-grip').dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true,cancelable:true,clientX:90,clientY:200}))")
+    await panel.until("!!q('.yqk-boom.ready')", 5)
+    await panel.js("q('.boom-card[data-screen=player]').click()")
+    await docked(panel, player, "right")
+    await panel.until("!q('.yqk-boom')", 3)
+    await still(player)
+    assert await fit(player) == place
+    print("通过  中键拆开时影片照常播放，拼回后画面不变；两扇窗口可以互相切到对方的界面")
+
+
 async def toggle_panel(panel, player, visible):
     """从放映页操作真实按钮，同时核对两个页面和系统窗口。"""
     selector = "#yqk-side-ear[data-act=toggle-fold][data-video-hole]"
@@ -489,6 +529,7 @@ async def check(panel, guest, tmp):
         print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
         await slide(panel, player)
         await same_place(panel, player)
+        await explode(panel, player)
         await action(player, "ctrl-toggle")
         await panel.until("last.paused")
         for side in ("none", "left", "right"):

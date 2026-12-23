@@ -12,10 +12,11 @@
 - `appearance.js` 和 `appearance.css`：声明式外观的共用入口，检查数字范围后写入 CSS 变量，并提供主题配色。主题由 `appearance.updated { theme }` 或快照字段 `appearance.theme` 给出，为 `null` 时用默认配色。`theme` 必须同时包含四个数字：`hue`（0–360，强调色）、`vivid`（0–1，鲜艳程度）、`base`（0–360，底色）、`wash`（0–1，底色浓度，0 为默认底色）。明度写在样式里，深浅两套自动换算，任何色相都保证文字可读。两个窗口都会换色，跟随主题的进度条也一起变。事件和快照都带齐 `seekbar`、`wavebar`、`theme` 三项。未启用的传 `null`，使另一扇窗口可以清除旧样式。
 - `seekbar.js` 和 `seekbar.css`：进度条悬停时间（房间内标明「仅自己 / 全房间」）、跳转残影、卡顿提醒和可替换的外观。外观由事件 `appearance.updated { seekbar }` 或快照字段 `appearance.seekbar` 给出，两种进度条外观都为 `null` 时用默认样式。`seekbar` 必须同时包含六个数字：`hue`、`mine`（0–360，主色和个人条色相）、`tint`（0–1，0 为主题色）、`height`（4–10 像素，展开高度）、`slant`（0–45 度）、`trail`（0–1.5 秒，0 为关闭残影）。缺项或类型不对时整体忽略，超出范围的收到边界。只作用于播控栏的两条进度条，音量、亮度滑条不变。`YqkSeekbar.paint(el, values)` 也用来画插件详情里的预览，安装前就能看到效果，拖动参数时同步变化，不影响正在播放的窗口。`playback.buffered_until` 只画在自己的进度条上，为 `null` 时不画。
 - `wave.js`：波浪进度条，两股丝线绞着起伏，是另一种进度条外观，由 `appearance.updated { wavebar }` 或快照字段 `appearance.wavebar` 给出。`wavebar` 必须同时包含七个数字：`hue`、`mine`（0–360）、`tint`（0–1）、`sway`（0–1，起伏幅度）、`speed`（0.2–2.5，流动速度）、`tangle`（0–1，缭乱程度，多出几股散丝）、`trail`（0–1.5 秒）。和 `seekbar` 同时给出时以 `wavebar` 为准。往回跳，失去的一段变红再收走；往前跳，新增的一段先发亮；卡住缓冲时整条泛红，直到恢复。它是界面里唯一持续运动的装饰：只在看得见并且正在播放（或刚跳转、正在缓冲）时画，约 40 帧，暂停稳定后不再逐帧绘制。重复的播放心跳不会重画，缓冲、尺寸或另一条轨道的位置改变时仍会更新。减少动态效果时只画静止的波形。画布铺在进度条原有的 27px 里，不接收鼠标，点击、拖动和键盘仍由滑条处理。`YqkSeekbar.sample(box)` 给插件详情画样张，两种进度条通用：`paint(kind, values)` 换参数，`jump()` 试跳转，离开详情时调用 `destroy()`。
+- `explode.js` 和 `explode.css`：中键拆解。`YqkExplode.mount({ shell, slot, st, client, motion, icon, avatar, snapshot, screens, go })` 返回 `{ active, toggle(x, y), abort(), destroy() }`。拆开时照原层级抄一份副本，按大小拆成至多约 60 块散件，从点下的位置炸开后悬在四周，中间排出 `screens()` 给的卡片。真正的界面不位移，只设 `inert`。视频先取一张静帧，副本画好一帧后才用 `client.setVideoCover(true)` 盖住原生窗口，收场后再露出来。选同一扇窗口的界面时，先切好底下的真界面，再从卡片的位置开洞放大到整窗。`side` 不为 `undefined` 表示界面在另一扇窗口，卡片朝那边飞出，当前窗口拼回原样。放映窗通过 `window.go { to }` 请宿主叫出面板，宿主把 `window.go` 事件转给面板页，由 `ui.go(id)` 切过去。画面上的中键由宿主以 `window.gesture { kind: "middle" }` 传来。锁定、画中画、拖放、断线和收起窗口时不拆或立即收场。减少动态效果时没有散件，卡片直接出现。
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
-  { unmount, refresh, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, openJoinWithInvite, openUrlWithValue }
+  { unmount, refresh, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, go, openJoinWithInvite, openUrlWithValue }
   ```
 - `mock-client.js` & `preview.html`：独立离线演示入口（正式 `desktop/app/index.html` 不引入）。
 
