@@ -552,7 +552,7 @@
     toast("请拖入视频文件或完整的 HTTP / HTTPS 链接。", "warn");
   });
   window.addEventListener("keydown", e => {
-    if (!ui || e.isComposing || ui.getState().drawer || !document.getElementById("yqk-tools").hidden ||
+    if (!ui || e.isComposing || ui.isSwitching() || ui.getState().drawer || !document.getElementById("yqk-tools").hidden ||
         (e.key === "Escape" && ui.getState().pip)) return;
     if (e.key === "F11" || (e.key === "Escape" && fullscreen)) {
       e.preventDefault();

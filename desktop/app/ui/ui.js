@@ -548,7 +548,14 @@
         catch (err) { showToast("error", (err && err.message) || "没有切换过去"); }
         return;
       }
-      if (id === "player") return handleAction("go-player");
+      // 双窗只唤起另一扇窗，面板上的编辑内容原样保留。
+      if (id === "player" && st.role === "panel") return handleAction("go-player");
+      // 确认保存或放弃后继续完整的跳转，不能只记住“关闭市场”这一步。
+      if (id !== "market" && marketView && marketView.guardLeave(() => openScreen(id))) return;
+      if (id === "player") {
+        if (st.drawer) closeDrawer();
+        return handleAction("go-player");
+      }
       const form = { market: ["plugins", "drawer-plugins"], settings: ["settings", "drawer-settings"],
         trash: ["trash", "drawer-trash"], add: ["open", "drawer-open"] }[id];
       if (form) {
@@ -1612,7 +1619,9 @@
           st.docked = payload.docked;
           changed = true;
         }
-        if (st.role === "player" && (payload.player_visible === false || payload.pip)) boom.abort();
+        if ((st.role === "player" && payload.player_visible === false) ||
+            (st.role === "panel" && payload.panel_visible === false) ||
+            (st.role !== "panel" && payload.pip)) boom.abort();
         if (typeof payload.player_visible === "boolean" && payload.player_visible !== st.playerVisible) {
           st.playerVisible = payload.player_visible;
           if (!payload.player_visible && st.role === "panel" && st.playerExpanded) {
@@ -3913,11 +3922,8 @@
             }
             return;
           }
+          if (st.drawer) return handleAction("drawer-close");
           if (tools.toggleSide()) return;
-          if (st.drawer) {
-            closeDrawer();
-            return;
-          }
           st.userFolded = !st.userFolded;
           syncSideVisibility();
           renderStageBanner();
@@ -4845,6 +4851,7 @@
         root.innerHTML = "";
       },
       refresh: loadInitialState,
+      isSwitching: () => boom.active,
       closeDrawer: closeDrawer,
       setTheme: setTheme,
       setDropState: setDropState,

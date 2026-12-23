@@ -1908,11 +1908,64 @@ check("播放时点卡片切到设置、回收站和片单，收场后画面才�
     assert.deepEqual(await pick(p, id), ["player", id, false]);
     assert.equal(await p.evaluate(() => covers.at(-1)), false);
   }
+  assert.deepEqual(await pick(p, "player"), ["player", "", false]);
   assert.deepEqual(await pick(p, "list"), ["home", "", false]);
   await explode(p);
   await p.keyboard.press("1");
   await landed(p);
   assert.equal((await opened(p))[0], "player");
+});
+
+check("插件设置未保存时收起侧栏不丢草稿，中键切页确认后抵达原定目标", async (p, act, choose) => {
+  await choose("solo");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await openSkins(p, true);
+  const edit = async () => {
+    await p.locator(".mk-view").first().click();
+    await p.locator('.mk-values input[name="hue"]').evaluate(el => {
+      el.value = "222";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await edit();
+  await act("toggle-fold");
+  await p.click('[data-mk="keep-edit"]');
+  assert.equal(await p.locator('.mk-values input[name="hue"]').inputValue(), "222");
+  await pick(p, "history");
+  await p.click('[data-mk="discard"]');
+  await p.waitForFunction(() => YqkPreview.app.getState().historyExpanded);
+  assert.deepEqual(await opened(p), ["home", "", true]);
+  assert.deepEqual(await p.evaluate(() => window.saved), []);
+  await act("drawer-plugins");
+  await edit();
+  await pick(p, "room");
+  await p.click('[data-mk="save-leave"]');
+  await p.waitForFunction(() => YqkPreview.app.getState().drawer?.type === "join");
+  assert.deepEqual(await p.evaluate(() => window.saved.map(s => s.hue)), [222]);
+});
+
+check("截帧途中再按中键、Esc 或锁定能取消拆解，旧帧不会重新盖住画面", async (p, act, choose) => {
+  await choose("solo");
+  const result = await p.evaluate(async () => {
+    const { mock, app } = YqkPreview, request = mock.request.bind(mock);
+    const middle = () => mock.hostEvent("window.gesture", { kind: "middle", x: 0.5, y: 0.5 });
+    const key = key => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    let resume;
+    mock.request = (type, data) => type === "window.snapshot"
+      ? new Promise(resolve => { resume = resolve; }) : request(type, data);
+    const states = [];
+    for (const cancel of [middle, () => key("Escape"), () => key("l")]) {
+      middle();
+      if (!app.isSwitching() || !resume) throw new Error("未进入截帧等待");
+      cancel();
+      resume(null);
+      resume = null;
+      await new Promise(r => setTimeout(r, 0));
+      states.push([app.isSwitching(), document.querySelector("#yqk-shell").inert, app.getState().locked]);
+    }
+    return states;
+  });
+  assert.deepEqual(result, [[false, false, false], [false, false, false], [false, false, true]]);
 });
 
 check("小面板上点卡片切到添加、最近看过、房间和片单", async (p, act, choose) => {
@@ -1956,6 +2009,10 @@ check("双窗口里选另一扇窗口的界面会转过去，锁定时不拆，�
   await p.emulateMedia({ reducedMotion: "reduce" });
   await explode(p, ".yqk-group-label");
   assert.equal(await p.locator(".boom-debris *").count(), 0);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", panel_visible: false }));
+  assert.deepEqual(await p.evaluate(() => [YqkPreview.app.isSwitching(), document.querySelector("#yqk-shell").inert]), [false, false]);
+  await p.evaluate(() => role("panel"));
+  await explode(p, ".yqk-group-label");
   await p.locator(".boom-card[data-screen=player]").click({ force: true });
   await landed(p);
   assert.deepEqual(await p.evaluate(() => [YqkPreview.app.getState().view, YqkPreview.app.getState().playerExpanded, sent.length]), ["player", true, 1]);

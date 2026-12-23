@@ -1,4 +1,4 @@
-"""Double-click and quick close on the real dual package, in an isolated directory."""
+"""Double-click, quick close and same-profile restart on the isolated dual package."""
 import asyncio
 import ctypes
 import json
@@ -7,8 +7,9 @@ import re
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
 
-from test_desktop_dual import docked, pages, released, rig
+from test_desktop_dual import docked, pages, released, rig, slide_state
 
 
 async def from_shell(panel):
@@ -88,9 +89,71 @@ def early_close(template, tmp, delay):
                 proc.terminate()
 
 
+def playing_panel(pid, text):
+    """Only accept the real player after its reveal animation and video layout."""
+    mpv = re.search(r"mpv started, pid (\d+)", text)
+    layouts = re.findall(r"video .*?: \d+x\d+ -> (\d+)x(\d+) at ", text)
+    if not (mpv and layouts and "bridge connected" in text and "player window shown" in text):
+        return None
+    size = tuple(map(int, layouts[-1]))
+    forms = {h for h in rig.windows() if rig.pid_of(h) == pid
+             and rig.class_of(h).startswith("WindowsForms") and rig.u.IsWindowVisible(h)}
+    for player in forms:
+        panel = rig.u.GetWindow(player, 4)  # GW_OWNER
+        if panel not in forms:
+            continue
+        for child in rig.windows(player):
+            if (rig.pid_of(child) == int(mpv[1]) and rig.class_of(child) == "mpv"
+                    and rig.u.IsWindowVisible(child) and min(size) > 1 and rig.client(child)[2:] == size
+                    and slide_state(SimpleNamespace(hwnd=player)) == (False, 0)):
+                return panel
+    return None
+
+
+def quick_reopen(template, tmp):
+    # Use the same WebView profile and command line. No changing DevTools port or --debug.
+    folder = Path(template.config).parent
+    data = Path(tmp) / "reopen"
+    log = data / "desktop.log"
+    config = folder / "startup-reopen.json"
+    config.write_text(json.dumps(dict(template.settings, data=str(data))), encoding="utf-8")
+    cmd = [folder / "Yiqikan.exe", "--config", config, folder / "media" / "SyncCheck.mkv"]
+    offset = 0
+    for delay in (None, 0, 200):
+        if delay:
+            time.sleep(delay / 1000)
+        with subprocess.Popen(cmd) as proc:
+            try:
+                deadline = time.monotonic() + 12
+                text = ""
+                while proc.poll() is None and time.monotonic() < deadline:
+                    if log.exists():
+                        text = log.read_bytes()[offset:].decode("utf-8-sig", errors="replace")
+                        panel = playing_panel(proc.pid, text)
+                        if panel:
+                            break
+                    time.sleep(.04)
+                else:
+                    raise AssertionError(("重启后双窗或视频未就绪", delay, proc.pid, proc.poll(), text))
+                assert rig.pid_of(panel) == proc.pid and rig.u.PostMessageW(panel, 0x10, 0, 0)
+                assert proc.wait(timeout=7) == 0
+                # desktop.log appends across launches. Only inspect this process's bytes.
+                records = log.read_bytes()
+                text = records[offset:].decode("utf-8-sig")
+                offset = len(records)
+                assert text.count("mpv started, pid ") == text.count("bridge connected") == 1, text
+                assert not any(s in text for s in ("webview:", "webview process:", "crash:", "error:",
+                                                   "stop: ", "mpv did not quit")), text
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+    print("通过 同一配置退出后立即及 200 ms 后重开，双窗可见，视频布局与本轮 mpv 一致")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="yiqikan-launch-", ignore_cleanup_errors=True) as tmp:
         first, other = released(tmp)
         asyncio.run(from_shell(first))
         for delay in (0, 60, 250, 550):
             early_close(other, tmp, delay)
+        quick_reopen(other, tmp)

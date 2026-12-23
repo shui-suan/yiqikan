@@ -33,6 +33,10 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 
 `player`、`host` 可指定 `--dual` 或 `--single`。验收入口会从包中提取需要的播放器、宿主和测试片到临时目录。单独运行测试脚本时可以设置 `YQK_MPV`、`YQK_TEST_BIN`、`YQK_CHECK_VIDEO`。临时证书不放入系统证书库。该入口不注册浏览器扩展，不移动真实鼠标，不操作个人数据。
 
+双窗验收覆盖同一配置退出后立即重开和延迟 200 毫秒重开。重开时不传 `--debug`，检查本轮宿主和 mpv 的窗口、日志与视频尺寸。中键验收向测试窗口发送 Windows 中键消息，在 WebView2 中派发键盘事件，检查全屏返回和跨窗口导航。
+
+v0.9.0 和波浪进度条整合版的离线包同名，请分别存放。另设 `YQK_PREVIOUS` 指向 v0.9.0 双窗包目录，`YQK_RELEASES` 指向整合版双窗包目录，执行 `python -B -X utf8 acceptance/test_desktop_market_upgrade.py`。脚本用临时副本检查配色、进度条、授权、旧版保护格式 4 存档，以及卸载波浪插件后退回旧版。两个包必须各自带校验文件。
+
 每个组可单独运行。`--verbose` 显示完整测试输出，可能包含测试路径。可选的 `--report` 须指向新文件，包含测试程序、状态、耗时以及所用压缩包的 SHA-256。中断后看 `running`，重新执行对应组时改用另一文件名。`complete` 只表示执行结束。请同时检查退出码与每行 `status`，有失败或跳过都会返回非零。程序数量与单项断言数分开统计。
 
 ## 双窗性能复测

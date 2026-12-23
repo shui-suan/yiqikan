@@ -179,7 +179,7 @@ async def same_place(panel, player):
 
 
 async def explode(panel, player):
-    """在画面上按真实的中键。拆开时影片照常播放，拼回后画面分毫不差；选面板里的界面会把面板叫出来。"""
+    """向测试窗口发送中键消息，检查持续播放、全屏返回和跨窗切换。"""
     view, place = rig.u.GetParent(player.mpv_window()), await fit(player)
     assert view and rig.pid_of(view) == panel.proc.pid
 
@@ -198,6 +198,21 @@ async def explode(panel, player):
     await player.until("!q('.yqk-boom') && !q('#yqk-shell').inert", 3)
     assert await fit(player) == place
     await panel.until("!last.paused && last.pos>%.3f" % (pos + .8), 3)
+    async def key(name):
+        await player.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:%s,bubbles:true,cancelable:true}))"
+                        % json.dumps(name))
+
+    await key("F11")
+    await player.until("hostState.fullscreen", 3)
+    await middle()
+    await key("Escape")
+    await player.until("!q('.yqk-boom') && !q('#yqk-shell').inert", 3)
+    assert await player.js("hostState.fullscreen"), "Esc 收起拆解卡片时不应同时退出全屏"
+    await key("Escape")
+    await player.until("hostState.fullscreen===false", 3)
+    await docked(panel, player, "right")
+    assert await fit(player) == place
+    print("通过  全屏拆解时第一次 Esc 收起卡片，第二次退出全屏并保持原位置")
     await toggle_panel(panel, player, False)
     await middle()
     await player.js("q('.boom-card[data-screen=settings]').click()")

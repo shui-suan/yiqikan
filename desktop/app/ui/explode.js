@@ -198,8 +198,9 @@
       const turn = ++seq, film = !slot.hidden && st.playback.loaded && st.playback.has_video !== false;
       waiting = true;
       const still = film ? await snapshot() : null;
+      if (turn !== seq) return;
       waiting = false;
-      if (turn !== seq || !shell.isConnected) return;
+      if (!shell.isConnected || !st.connected || st.pip || (st.locked && st.role !== "panel")) return;
       const calm = motion.off();
       const root = node("yqk-boom" + (calm ? " calm" : ""));
       root.setAttribute("role", "dialog");
@@ -358,6 +359,7 @@
     // 断线、收起窗口、外部拖文件进来：立刻让位，不放动画。
     function abort() {
       ++seq;
+      waiting = false;
       const mine = view;
       if (!mine) return;
       view = null;
@@ -401,6 +403,11 @@
     }
     // 拆开时键盘归卡片，别让空格、方向键落到后面的播放器上。
     function onKey(e) {
+      if (waiting && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        return abort();
+      }
       if (!view) return;
       e.stopPropagation();
       if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -416,8 +423,8 @@
     document.addEventListener("paste", block, true);
 
     return {
-      get active() { return Boolean(view); },
-      toggle(x, y) { if (view) back(); else open(x, y); },
+      get active() { return waiting || Boolean(view); },
+      toggle(x, y) { if (waiting) abort(); else if (view) back(); else open(x, y); },
       abort,
       destroy() {
         abort();
