@@ -29,6 +29,7 @@ namespace Yiqikan
         IntPtr thumb;
         Size source;
         string side;
+        Point at;                       // 放映窗到位时替身的位置
 
         /// <summary>现在露出多少，0 到 1。中途反向时从这里接着走。</summary>
         public double Seen { get; private set; }
@@ -62,16 +63,23 @@ namespace Yiqikan
                 return null;
             }
             d.source = source;
+            d.at = seen.Location;
             d.Show();
-            // 紧挨着放在放映窗上面一层，置顶和被别的窗口挡住的情况都跟它一样
-            Native.SetWindowPos(d.Handle, GetWindow(player.Handle, 3 /* GW_HWNDPREV */), seen.X, seen.Y, seen.Width, seen.Height, 0x10);
-            d.Slide(open);
+            // 紧挨着放在放映窗上面一层，置顶和被别的窗口挡住的情况都跟它一样。
+            // 刚露面的替身往往已经在那儿了，拿它自己当参照会让整次调用失败，要跳过。
+            IntPtr above = GetWindow(player.Handle, 3 /* GW_HWNDPREV */);
+            if (above == d.Handle) above = GetWindow(above, 3);
+            Native.SetWindowPos(d.Handle, IntPtr.Zero, seen.X, seen.Y, seen.Width, seen.Height, 0x14);     // NOZORDER | NOACTIVATE
+            Native.SetWindowPos(d.Handle, above, 0, 0, 0, 0, 0x13);                                        // 只改层级
+            d.Slide(open, Size.Empty);
             return d;
         }
 
-        public void Slide(double open)
+        /// <summary>露出 open 这么多。面板要挪位时，shift 是它此刻离终点还差多少，替身跟着它走。</summary>
+        public void Slide(double open, Size shift)
         {
             Seen = open;
+            if (Location != at + shift) Native.SetWindowPos(Handle, IntPtr.Zero, at.X + shift.Width, at.Y + shift.Height, 0, 0, 0x15);
             int w = ClientSize.Width, h = ClientSize.Height;
             var p = new Props { Flags = 0x1 | 0x2 | 0x4 | 0x8, Opacity = 255, Visible = open > 0 };
             if (side == "none")

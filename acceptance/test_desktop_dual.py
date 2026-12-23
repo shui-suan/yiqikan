@@ -74,15 +74,19 @@ async def docked(panel, player, side):
     raise AssertionError((side, p, v))
 
 
+def covers(player):
+    """过渡用的替身窗口。它是唯一不带底图的窗体。"""
+    pid = rig.pid_of(player.hwnd)
+    return [h for h in rig.windows() if rig.pid_of(h) == pid and rig.class_of(h).startswith("WindowsForms")
+            and rig.u.GetWindowLongW(wintypes.HWND(h), -20) & 0x200000]         # WS_EX_NOREDIRECTIONBITMAP
+
+
 def slide_state(player):
-    """过渡中的样子：(真窗口隐身了没有, 替身窗口有几个)。替身是唯一不带底图的窗体。"""
+    """过渡中的样子：(真窗口隐身了没有, 替身窗口有几个)。"""
     value = ctypes.c_int()
     assert ctypes.windll.dwmapi.DwmGetWindowAttribute(
         wintypes.HWND(player.hwnd), 14, ctypes.byref(value), 4) == 0            # DWMWA_CLOAKED
-    pid = rig.pid_of(player.hwnd)
-    covers = [h for h in rig.windows() if rig.pid_of(h) == pid and rig.class_of(h).startswith("WindowsForms")
-              and rig.u.GetWindowLongW(wintypes.HWND(h), -20) & 0x200000]       # WS_EX_NOREDIRECTIONBITMAP
-    return bool(value.value), len(covers)
+    return bool(value.value), len(covers(player))
 
 
 async def still(player):
@@ -125,6 +129,55 @@ async def slide(panel, player):
     print("通过  放映窗滑出、滑回时影片照常播放，中途反悔和连点后位置大小不变，没有残留窗口")
 
 
+async def same_place(panel, player):
+    """展开时面板给放映窗让位，收起后回到原处；展开后用户自己挪过，就留在新地方。"""
+    toggle = "q('#yqk-dock-ear').click()"
+    place = lambda page, x, y: rig.u.SetWindowPos(wintypes.HWND(page.hwnd), None, x, y, 0, 0, 0x15)
+    first, animated = seen_rect(panel.hwnd), wintypes.BOOL()
+    rig.u.SystemParametersInfoW(0x1042, 0, ctypes.byref(animated), 0)
+
+    async def flip(shown):
+        """切换一次，返回过渡中替身的尺寸和面板走过的横坐标。"""
+        await panel.js(toggle)
+        sizes, path = set(), []
+        for _ in range(25):
+            if slide_state(player)[0]:
+                for h in covers(player):
+                    r = wintypes.RECT()
+                    if rig.u.IsWindowVisible(wintypes.HWND(h)) and rig.u.GetWindowRect(wintypes.HWND(h), ctypes.byref(r)):
+                        sizes.add((r.right - r.left, r.bottom - r.top))
+            path.append(seen_rect(panel.hwnd)[0])
+            await asyncio.sleep(.01)
+        await (docked(panel, player, "right") if shown else tucked(player))
+        await still(player)
+        return sizes, path
+
+    await flip(False)
+    place(panel, 120, 400)
+    home = seen_rect(panel.hwnd)
+    for _ in range(2):                                  # 来回两次也不会越挪越远
+        sizes, path = await flip(True)
+        v, away = seen_rect(player.hwnd), seen_rect(panel.hwnd)
+        if animated.value:
+            assert (v[2] - v[0], v[3] - v[1]) in sizes and len(sizes) <= 2, ("替身没有盖住放映窗", sizes, v)
+            assert len(set(path)) > 4, ("面板是跳过去的", path)
+        assert away[0] > home[0]
+        sizes, path = await flip(False)
+        assert seen_rect(panel.hwnd) == home, (home, seen_rect(panel.hwnd))
+        assert not animated.value or len(set(path)) > 4, ("面板是跳回去的", path)
+    await flip(True)
+    r = wintypes.RECT()
+    rig.u.GetWindowRect(wintypes.HWND(player.hwnd), ctypes.byref(r))
+    place(player, r.left + 40, r.top - 60)              # 贴在一起时，拖放映窗就是挪整组
+    await docked(panel, player, "right")
+    moved = seen_rect(panel.hwnd)
+    await flip(False)
+    assert seen_rect(panel.hwnd)[:2] == moved[:2] != home[:2], (moved, seen_rect(panel.hwnd), home)
+    place(panel, *first[:2])
+    await flip(True)
+    print("通过  展开时面板平滑让位，收起后回到原处；用户自己挪过就留在新位置")
+
+
 async def toggle_panel(panel, player, visible):
     """从放映页操作真实按钮，同时核对两个页面和系统窗口。"""
     selector = "#yqk-side-ear[data-act=toggle-fold][data-video-hole]"
@@ -133,6 +186,10 @@ async def toggle_panel(panel, player, visible):
     for page in (player, panel):
         await page.until("hostState.player_visible && hostState.panel_visible===%s" % json.dumps(visible), 5)
     assert rig.u.IsWindowVisible(player.hwnd)
+    for _ in range(50):                 # 侧栏滑进、滑出约 0.2 秒
+        if bool(rig.u.IsWindowVisible(panel.hwnd)) == visible:
+            break
+        await asyncio.sleep(.02)
     assert bool(rig.u.IsWindowVisible(panel.hwnd)) == visible
     await player.until("q('%s')?.getAttribute('aria-expanded')==='%s'" % (selector, json.dumps(visible)), 4)
     assert await player.js("!!q('%s')?.offsetWidth && !q('#yqk-side').offsetWidth" % selector)
@@ -431,6 +488,7 @@ async def check(panel, guest, tmp):
         assert await fit(player) == before
         print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
         await slide(panel, player)
+        await same_place(panel, player)
         await action(player, "ctrl-toggle")
         await panel.until("last.paused")
         for side in ("none", "left", "right"):

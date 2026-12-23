@@ -214,7 +214,7 @@ namespace Yiqikan
         }
 
         /// <summary>收起或展开面板窗。只在放映窗露出来时能收起：两个窗口不能同时看不见。</summary>
-        void SetPanelHidden(bool hide)
+        void SetPanelHidden(bool hide, bool instant = false)
         {
             if (panel == null || closing) return;
             if (hide && (!playerShown || !Visible || panel.WindowState == FormWindowState.Minimized)) return;
@@ -229,13 +229,11 @@ namespace Yiqikan
             if (hide)
             {
                 if (taskbar != null) taskbar.AddTab(Handle);      // 先给放映窗按钮再藏面板，任务栏上不会空一下
-                panel.Hide();
+                TuckPanel(true, instant);
             }
             else
             {
-                DockPanel();
-                SnapPlayerToPanel();
-                panel.Show();
+                TuckPanel(false, instant);
                 if (taskbar != null) taskbar.DeleteTab(Handle);
             }
             RefitMaximized(hide ? "收起面板" : "展开面板");
@@ -243,6 +241,80 @@ namespace Yiqikan
             Log.Write("panel window " + (hide ? "hidden" : "shown"));
             SendState();
         }
+
+        int tucking;                    // 侧栏每次开始新的过渡加一，旧的自动作废
+        bool panelGliding;
+        Point? playerHome;              // 展开侧栏时放映窗让了位，收起后回到这里
+        Point playerPlaced;
+
+        /// <summary>
+        /// 收起、展开侧栏。面板本来就在放映窗下面一层，横着挪一个身位就像抽屉收进去。
+        /// 屏幕边上放不下时放映窗会让位，收起后回到原处；用户中途自己挪过就不再动它。
+        /// </summary>
+        async void TuckPanel(bool hide, bool instant)
+        {
+            int mine = ++tucking;
+            bool wasOut = panel.Visible;
+            var start = Location;
+            var panelStart = panel.Left;
+            panelGliding = false;
+            Point goal = start;
+            if (hide)
+            {
+                if (playerHome.HasValue && start == playerPlaced && WindowState == FormWindowState.Normal) goal = playerHome.Value;
+                playerHome = null;
+            }
+            else
+            {
+                var size = Size;
+                DockPanel();
+                SnapPlayerToPanel();
+                goal = Location;
+                playerHome = goal != start && Size == size ? start : (Point?)null;
+                playerPlaced = goal;
+                if (Size != size) start = goal;
+            }
+            var seen = VisibleBounds();
+            seen.Offset(goal.X - Left, goal.Y - Top);
+            int outside = dockSide == "left" ? seen.Left - panel.Width : seen.Right;
+            int under = dockSide == "left" ? seen.Left : seen.Right - panel.Width;
+            int to = hide ? under : outside;
+            int from = wasOut ? panelStart : under + start.X - goal.X;
+            bool glide = !instant && Native.Animations() && dockSide != "none" && WindowState == FormWindowState.Normal &&
+                !fullscreen && !pip && Visible && panel.WindowState == FormWindowState.Normal;
+            if (glide)
+            {
+                panelGliding = true;
+                Action<double> place = k =>
+                {
+                    dualPlacing = true;
+                    try
+                    {
+                        if (start != goal) Location = new Point(Ease(start.X, goal.X, k), Ease(start.Y, goal.Y, k));
+                        panel.Location = new Point(Ease(from, to, k), Ease(seen.Top + start.Y - goal.Y, seen.Top, k));
+                    }
+                    finally { dualPlacing = false; }
+                };
+                place(0);
+                if (!hide) panel.Show();
+                double ms = hide ? 200 : 260;
+                var clock = Stopwatch.StartNew();
+                while (clock.Elapsed.TotalMilliseconds < ms)
+                {
+                    double left = 1 - clock.Elapsed.TotalMilliseconds / ms;
+                    place(1 - left * left * left);
+                    await Task.Run(delegate { Native.DwmFlush(); });
+                    if (mine != tucking || closing) return;
+                }
+                place(1);
+                panelGliding = false;
+            }
+            else if (hide && goal != start) Location = goal;
+            if (hide) panel.Hide();
+            else { panel.Show(); DockPanel(); }
+        }
+
+        static int Ease(int from, int to, double k) { return (int)Math.Round(from + (to - from) * k); }
 
         void RefitMaximized(string reason)
         {
@@ -370,6 +442,9 @@ namespace Yiqikan
 
         Drawer drawer;                  // 过渡期间替放映窗露面的替身，平时没有
         int sliding;                    // 每次开始新的过渡加一，旧的自动作废
+        Point? panelHome;               // 展开放映窗时面板让了位，收起后回到这里
+        Point panelPlaced;
+        Size glide;                     // 面板原位离让位后的位置有多远，过渡时按比例走
 
         /// <summary>隐身：窗口照常存在、排版、播放，只是不画到屏幕上。</summary>
         void Cloak(bool on)
@@ -388,27 +463,42 @@ namespace Yiqikan
                 drawer = Drawer.Cover(this, panel, VisibleBounds(), side, open ? 0 : 1);
                 Native.DwmFlush();      // 替身先上屏，真窗口再隐身，中间不闪
             }
+            double to = open ? 1 : 0;
             if (drawer != null)
             {
                 Cloak(true);
-                double from = drawer.Seen, to = open ? 1 : 0;
+                double from = drawer.Seen;
                 double ms = (open ? 280 : 200) * Math.Abs(to - from);
                 var clock = Stopwatch.StartNew();
                 while (clock.Elapsed.TotalMilliseconds < ms)
                 {
                     double left = 1 - clock.Elapsed.TotalMilliseconds / ms;
-                    drawer.Slide(to + (from - to) * left * left * left);
+                    double seen = to + (from - to) * left * left * left;
+                    drawer.Slide(seen, GlidePanel(seen));
                     await Task.Run(delegate { Native.DwmFlush(); });
                     if (mine != sliding || closing) return;
                 }
-                drawer.Slide(to);
+                drawer.Slide(to, GlidePanel(to));
             }
+            else GlidePanel(to);
             if (done != null) done();
             Cloak(false);
             if (drawer == null) return;
             Native.DwmFlush();
             drawer.Dispose();
             drawer = null;
+        }
+
+        /// <summary>放映窗露出 seen 这么多时，面板该走到哪。返回离让位后的位置还差多少。</summary>
+        Size GlidePanel(double seen)
+        {
+            if (glide.IsEmpty) return glide;
+            var rest = new Size((int)Math.Round(glide.Width * (1 - seen)), (int)Math.Round(glide.Height * (1 - seen)));
+            if (panel.Moving) return rest;
+            dualPlacing = true;
+            try { panel.Location = panelPlaced + rest; }
+            finally { dualPlacing = false; }
+            return rest;
         }
 
         /// <summary>露出或隐藏放映窗。挂载时贴着面板出现，面板不动；放不下时两个一起往屏幕里挪。</summary>
@@ -432,6 +522,7 @@ namespace Yiqikan
             if (show)
             {
                 bool fresh = !Visible;
+                var home = panel.Location;
                 if (fresh) Cloak(true);         // 摆好位置再露面
                 var area = Screen.FromHandle(panel.Handle).WorkingArea;
                 dualPlacing = ignoreDpi = true;
@@ -451,11 +542,20 @@ namespace Yiqikan
                 if (dockSide != "none" && WindowState == FormWindowState.Normal) SnapPlayerToPanel();
                 DockPanel();
                 TrackPointer();
-                if (fresh) SlidePlayer(true, null);
+                if (fresh)
+                {
+                    panelPlaced = panel.Location;
+                    glide = dockSide == "none" ? Size.Empty : new Size(home.X - panelPlaced.X, home.Y - panelPlaced.Y);
+                    panelHome = glide.IsEmpty ? (Point?)null : home;
+                    GlidePanel(0);              // 面板先回到原位，再和放映窗一起走过去
+                    SlidePlayer(true, null);
+                }
             }
             else
             {
-                if (panelHidden) SetPanelHidden(false);         // 放映窗要藏了，面板先回来
+                if (panelHidden) SetPanelHidden(false, true);   // 放映窗要藏了，面板先回来
+                // 用户挪过这一组窗口，就留在新地方；没挪过，面板回到展开前的位置。
+                if (drawer == null && (!panelHome.HasValue || panel.Location != panelPlaced)) glide = Size.Empty;
                 if (Visible && !pip) SlidePlayer(false, PutAway);
                 else PutAway();
             }
@@ -474,6 +574,9 @@ namespace Yiqikan
             if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
             changingMode = false;
             Hide();
+            if (panelHome.HasValue && panel.Location == panelPlaced) panel.Location = panelHome.Value;     // 从全屏、最大化收起
+            panelHome = null;
+            glide = Size.Empty;
             FitPanel();
             SendState();
         }
@@ -524,7 +627,8 @@ namespace Yiqikan
         /// <summary>放映窗动了：挂载的面板跟着贴过去，高度和放映窗一样。</summary>
         void DockPanel()
         {
-            if (panel == null || dualPlacing || closing || !playerShown || dockSide == "none" || fullscreen || pip) return;
+            if (panel == null || dualPlacing || panelGliding || closing || !playerShown || dockSide == "none" || fullscreen || pip) return;
+            if (drawer != null && !glide.IsEmpty) return;       // 正和放映窗一起走，别半路拽过去
             if (!Visible || WindowState == FormWindowState.Minimized) return;
             var v = VisibleBounds();
             var r = dockSide == "left" ? new Rectangle(v.Left - panel.Width, v.Top, panel.Width, v.Height)
@@ -631,8 +735,9 @@ namespace Yiqikan
             d["dock"] = dockSide;
             if (panel != null && panel.WindowState == FormWindowState.Normal)
             {
-                d["panel_x"] = panel.Left;
-                d["panel_y"] = panel.Top;
+                bool away = playerShown && panelHome.HasValue && panel.Location == panelPlaced;      // 只是给放映窗让位
+                d["panel_x"] = away ? panelHome.Value.X : panel.Left;
+                d["panel_y"] = away ? panelHome.Value.Y : panel.Top;
             }
             else if (savedPanelAt.HasValue)
             {
