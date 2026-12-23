@@ -2,7 +2,7 @@
 import asyncio
 import tempfile
 
-from rig import App, client, u
+from rig import App, client, u, user_resize
 
 
 async def check(app):
@@ -15,7 +15,7 @@ async def check(app):
         await asyncio.sleep(.15)
         return result
 
-    u.SetWindowPos(app.hwnd, None, 0, 0, 903, 619, 0x16)
+    user_resize(app.hwnd, 903, 619)
     await asyncio.sleep(.3)
     normal = client(app.hwnd)[2:]
     await mode("wide", True)

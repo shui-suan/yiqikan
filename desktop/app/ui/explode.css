@@ -82,9 +82,29 @@
 @container (max-height: 64px) { .boom-note { display: none; } }
 
 .boom-hint { position: absolute; inset: auto 0 12px; display: flex; justify-content: center; gap: 16px; color: var(--yqk-text-muted); font-size: 12px; pointer-events: none; }
-.boom-hint span { padding: 2px 8px; border-radius: 8px; background: var(--yqk-bg); }
-.narrow .boom-hint { gap: 4px; }
-.narrow .boom-hint span:nth-child(2) { display: none; }
+.boom-hint { align-items: center; }
+.boom-hint span { padding: 2px 8px; border-radius: 8px; background: var(--yqk-bg); white-space: nowrap; }
+.boom-hint button {
+  height: 24px; padding: 0 11px; border: 1px solid var(--yqk-line-strong); border-radius: 12px; background: var(--yqk-surface-card);
+  color: var(--yqk-text-secondary); font: inherit; white-space: nowrap; cursor: pointer; pointer-events: auto;
+  transition: background var(--yqk-ease), border-color var(--yqk-ease), color var(--yqk-ease);
+}
+.boom-hint button:is(:hover, :focus-visible) { border-color: var(--yqk-accent-border); background: var(--yqk-surface-card-hover); color: var(--yqk-text); outline: none; }
+.boom-hint button.main { border-color: transparent; background: var(--yqk-accent); color: var(--yqk-accent-ink); }
+.narrow .boom-hint { inset-block-end: 8px; gap: 6px; }
+.narrow .boom-hint span { padding-inline: 4px; }
+.narrow .boom-hint span:nth-of-type(n + 2) { display: none; }
+
+/* 自定义：卡片放平，点一下选用或收起，拖动换位置 */
+.editing .boom-grid { transform: none; transition: none; }
+.editing .boom-card { transform: none; animation: none; cursor: grab; touch-action: none; }
+.editing .boom-card:is(:hover, :focus-visible) { transform: none; }
+.editing .boom-num { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--yqk-accent); color: var(--yqk-accent-ink); }
+.editing .boom-card.off { border-style: dashed; background: transparent; box-shadow: none; }
+.editing .off > * { opacity: 0.5; }
+.editing .off .boom-num { background: var(--yqk-surface-pill); color: var(--yqk-text-secondary); }
+.editing .boom-card.held { cursor: grabbing; transform: scale(1.04); border-color: var(--yqk-accent); background: var(--yqk-surface-card-hover); }
+.boom-cell:has(.held) { z-index: 2; }
 .boom-frame { position: absolute; border: 2px solid var(--yqk-accent); pointer-events: none; }
 .yqk-boom-still { position: absolute; z-index: 2; object-fit: cover; pointer-events: none; }
 .yqk-boom.calm :is(.boom-card, .boom-grid, .boom-debris) { transform: none; animation: none; transition: none; }

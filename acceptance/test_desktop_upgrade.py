@@ -1,7 +1,7 @@
 """Write fresh data using an actual prior desktop ZIP; test the upgrade in a new folder.
 
 Never opens the regular player data. Set YQK_PREVIOUS to the Test15 or Test14-Dock4
-archive directory and YQK_RELEASES to the Test16 dual directory.
+archive directory and YQK_RELEASES to the Test17 dual directory.
 """
 import asyncio
 import json

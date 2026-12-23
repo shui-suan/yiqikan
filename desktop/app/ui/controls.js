@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -36,6 +36,7 @@
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
     // Keep overlays beside the slot. A child of the slot would hide the entire native video.
+    // data-float：宿主照着样子贴在画面上，见 floats.js。
     const slot = $("#video-slot");
     const locks = ["lock", "lock-right"].map(name => {
       const el = document.createElement("button");
@@ -43,7 +44,8 @@
       el.id = "yqk-btn-" + name;
       el.className = "yqk-edge-lock";
       el.dataset.tool = "lock";
-      el.dataset.videoHole = "";
+      el.dataset.float = "lock";
+      el.dataset.side = name === "lock" ? "left" : "right";
       slot.after(el);
       return el;
     });
@@ -64,7 +66,7 @@
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
     const controls = (kind, data) => client.request("control." + kind, data);
     const insideText = () => document.activeElement?.matches("textarea,input:not([type=range]),select,[contenteditable=true]");
-    let lockWanted = false, canLock = false;
+    let lockWanted = false, canLock = false, wasVisible;
     try { lockWanted = localStorage.getItem("yqk-locked") === "1"; } catch {}
 
     // Only hide during viewing. Explicit decisions and in-progress input always win.
@@ -75,6 +77,7 @@
         layout();
       }
       if (!activeMode && !canLock) return;
+      if (!st.locked) untuck();
       if (activeMode && !st.locked && shell.classList.contains("idle")) {
         shell.classList.remove("idle");
         layout();
@@ -86,37 +89,28 @@
       }
       idleTimer = setTimeout(hide, 2500);
     }
-    let lastSideState = "";
-    function updateSideButton() {
-      const toggle = $('[data-act="toggle-fold"]');
-      if (!toggle) return;
-      const expanded = st.role === "player"
-        ? st.panelVisible !== false
-        : (activeMode ? !!st.drawer || shell.classList.contains("peek") : !st.folded);
-      const label = st.role === "player"
-        ? (expanded ? "收起侧边栏" : "展开侧边栏")
-        : (expanded ? "收起侧栏" : "展开侧栏");
-      const side = st.role === "player" && st.docked === "left" ? "left" : "right";
-      const hideByMode = Boolean(st.fullscreen || st.pip);
-      const nextHidden = hideByMode || deck.hidden || (st.role !== "player" && st.role !== "combined");
-      const stateKey = [toggle.id, st.role, side, expanded, label, nextHidden].join("|");
-      if (stateKey === lastSideState) return;
-      lastSideState = stateKey;
-      if (toggle.id === "yqk-side-ear") {
-        if (toggle.hidden !== nextHidden) {
-          toggle.hidden = nextHidden;
-          layout();
-        }
-        if (nextHidden) return;
-        toggle.dataset.side = side;
-        const arrow = side === "right" ? (expanded ? "right" : "back") : (expanded ? "back" : "right");
-        const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
-        toggle.innerHTML = side === "left" ? (icon(arrow, 13) + tipHtml) : (tipHtml + icon(arrow, 13));
-      }
-      if (toggle.title !== label) toggle.title = label;
-      toggle.setAttribute("aria-label", label);
-      toggle.classList.toggle("lit", expanded);
-      toggle.setAttribute("aria-expanded", String(expanded));
+    // 上下栏收起：宿主先让画面把栏盖过去，盖严了再真正撤掉它们，中途动鼠标就原路退回。
+    let tuckTimer = 0, tucked = null;
+    function tuck(done) {
+      clearTimeout(tuckTimer);
+      const finish = () => {
+        tucked = null;
+        shell.classList.remove("tucking");
+        done();
+        layout();
+      };
+      if (!activeMode || shell.classList.contains("idle") || !window.YqkMotion || window.YqkMotion.off()) return finish();
+      tucked = finish;
+      shell.classList.add("tucking");
+      layout();
+      tuckTimer = setTimeout(finish, 190);
+    }
+    function untuck() {
+      if (!tucked) return;
+      clearTimeout(tuckTimer);
+      tucked = null;
+      shell.classList.remove("tucking");
+      layout();
     }
     function hide() {
       if (shell.classList.contains("show-locks")) {
@@ -130,9 +124,8 @@
         return;
       }
       shell.classList.remove("peek");
-      shell.classList.add("idle");
       updateSideButton();
-      layout();
+      tuck(() => shell.classList.add("idle"));
     }
     function update() {
       const pb = st.playback;
@@ -154,17 +147,26 @@
       if (nextMode !== activeMode) {
         activeMode = nextMode;
         close();
+        untuck();
         shell.classList.remove("peek", "idle");
         shell.classList.toggle("cinema", !!activeMode);
         shell.classList.toggle("mini", !!st.pip);
         pip.title = st.pip ? "还原窗口（P）" : "画中画（P）";
         pip.setAttribute("aria-label", pip.title);
         pip.innerHTML = icon(st.pip ? "restore" : "mini", 19);
-        wide.classList.toggle("lit", !!st.wide);
-        wide.title = st.wide ? "退出宽屏（W）" : "宽屏（W）";
         wake();
         layout();
       }
+      // 放映窗平时就是铺满的，这个按钮用来把上下栏固定住。单窗口时仍是临时宽屏。
+      const own = st.role === "player";
+      const wideTitle = own ? (st.wide ? "固定上下栏（W）" : "自动收起上下栏（W）") : st.wide ? "退出宽屏（W）" : "宽屏（W）";
+      if (wide.title !== wideTitle) {
+        wide.title = wideTitle;
+        wide.setAttribute("aria-label", wideTitle);
+        wide.classList.toggle("lit", own ? !st.wide : !!st.wide);
+        wide.innerHTML = icon(own ? "pin" : "cinema", 19);
+      }
+      wide.hidden = own && !!st.fullscreen;                 // 全屏时上下栏本来就会收起
       if (pb.loaded && !hadPlayback) wake();
       if (menu === "subtitles" && subtitleEntry !== pb.entry) close();
       if (menu === "danmaku") {
@@ -176,7 +178,7 @@
       }
       hadPlayback = pb.loaded;
       if (!pb.loaded || !st.connected || st.drawer || st.room.untrusted) {
-        if (shell.classList.contains("idle")) wake();
+        if (shell.classList.contains("idle") || tucked) wake();
         if (!pb.loaded && menu && menu !== "danmaku") close();
       }
       updateSideButton();
@@ -240,6 +242,10 @@
     }
     function event(type, p) {
       if (type === "window.presentation") {
+        // 放映窗刚露面，让人先看见上下栏和按钮在哪
+        const appeared = p.player_visible && !wasVisible;
+        wasVisible = p.player_visible;
+        if (appeared) wake();
         Object.assign(st, { maximized: !!p.maximized, wide: !!p.wide, pip: !!p.pip, fullscreen: !!p.fullscreen });
         update();
       } else if (type === "window.fullscreen_changed") {
@@ -251,7 +257,7 @@
         gesture(p);
       } else if (type === "window.key") {
         if (p.key === "click") close();
-        if (p.key === "chat" && activeMode) { shell.classList.add("peek"); updateSideButton(); }
+        if (p.key === "chat" && activeMode && (st.role !== "player" || st.fullscreen)) { shell.classList.add("peek"); updateSideButton(); }
         wake();
       }
     }
@@ -589,7 +595,7 @@
       meter.hidden = false;
       const r = slot.getBoundingClientRect(), side = meter.dataset.side;
       const w = meter.offsetWidth, h = meter.offsetHeight;
-      const gap = Math.min(28, r.width / 12);
+      const gap = Math.min(72, r.width / 12);          // 给画面两侧的锁和拉耳让出位置
       meter.style.left = (side === "left" ? r.left + gap : side === "right" ? r.right - gap - w : r.left + (r.width - w) / 2) + "px";
       meter.style.top = (side === "center" ? r.top + r.height * 0.3 - h / 2 : r.top + (r.height - h) / 2) + "px";
       clearTimeout(meterTimer);
@@ -606,9 +612,15 @@
     function paintLock() {
       st.locked = canLock && lockWanted;
       deck.inert = st.locked;
-      shell.classList.toggle("locked", st.locked);
+      if (st.locked && !shell.classList.contains("locked")) tuck(() => shell.classList.toggle("locked", st.locked));
+      else if (!st.locked) {
+        untuck();
+        shell.classList.remove("locked");
+      }
       for (const lock of locks) {
-        lock.innerHTML = icon(st.locked ? "lock" : "unlock", 20);
+        lock.dataset.icon = st.locked ? "lock" : "unlock";
+        lock.dataset.label = st.locked ? "解锁 L" : "锁定画面 L";
+        lock.innerHTML = icon(lock.dataset.icon, 19);
         lock.title = st.locked ? "解锁画面操作（L）" : "锁定画面操作（L）";
         lock.setAttribute("aria-label", lock.title);
         lock.setAttribute("aria-pressed", String(st.locked));
@@ -728,8 +740,8 @@
         }
       } else if (k === "p" || ((k === "escape" || k === "f") && st.pip)) {
         if (!e.repeat && !pip.disabled) mode("pip", !st.pip);
-      } else if (!st.pip && (k === "w" || (k === "escape" && st.wide))) {
-        if (!e.repeat) mode("wide", !st.wide);
+      } else if (!st.pip && (k === "w" || (k === "escape" && st.wide && st.role !== "player"))) {
+        if (!e.repeat && !wide.hidden) mode("wide", !st.wide);
       } else if (k === "m" && st.playback.loaded) {
         if (!e.repeat) mute();
       } else if (k === "j" && st.playback.loaded) {
@@ -899,11 +911,12 @@
     });
     size.observe(deck);
     paintLock();
-    return { event, update, updateSideButton, key, toggleSide, show, lockedHint, destroy() {
+    return { event, update, key, toggleSide, show, lockedHint, destroy() {
       letGo();
       size.disconnect();
       abort.abort();
       clearTimeout(idleTimer);
+      clearTimeout(tuckTimer);
       clearTimeout(meterTimer);
       clearTimeout(volHoverTimer);
       stopSwitching();

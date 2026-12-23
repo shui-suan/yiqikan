@@ -25,6 +25,16 @@ namespace Yiqikan
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
         [DllImport("user32.dll")] public static extern int GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hwnd, IntPtr rgn, bool redraw);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+
+        /// <summary>别的程序占着前台时，Windows 可能悄悄忽略 TopMost（画中画就会被挡住），设完核对一遍再补。</summary>
+        public static void SetTop(System.Windows.Forms.Form form, bool on)
+        {
+            form.TopMost = on;
+            if (on && (GetWindowLong(form.Handle, -20) & 8) == 0)
+                SetWindowPos(form.Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13);      // 不移动、不改大小、不抢焦点
+        }
+
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
         [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);

@@ -233,9 +233,84 @@ async def explode(panel, player):
     print("通过  中键拆开时影片照常播放，拼回后画面不变；两扇窗口可以互相切到对方的界面")
 
 
+WAKE = "chrome.webview.dispatchEvent(new MessageEvent('message',{data:{event:true,type:'window.pointer',payload:{active:true}}}))"
+
+
+async def chrome(panel, player):
+    """上下栏不动鼠标就收起，画面不缩放；锁和拉耳是贴在画面上的平滑按钮；功能页开在面板里。"""
+    view, place = rig.u.GetParent(player.mpv_window()), await fit(player)
+    shell = "q('#yqk-shell').classList.contains('%s')"
+
+    async def floats(count):
+        for _ in range(60):
+            found = rig.floats(player.hwnd)
+            if len(found) == count:
+                return found
+            await asyncio.sleep(.05)
+        raise AssertionError(("悬浮按钮数量不对", count, rig.floats(player.hwnd)))
+
+    async def bars(shown):
+        for _ in range(80):
+            if (rig.region(view) != 0) == shown:
+                return
+            await asyncio.sleep(.05)
+        raise AssertionError(("上下栏没有" + ("露出" if shown else "收起"), rig.region(view)))
+
+    client = rig.client(player.hwnd)
+    assert place[1] == 0 and place[3] == client[3], ("画面没有铺满放映窗", place, client)
+    await player.js(WAKE)
+    await bars(True)
+    left, lock, ear = await floats(3)
+    assert lock[2] + lock[4] <= ear[2] + 20 and left[2] == lock[2], ("锁和拉耳挤在一起了", left, lock, ear)
+    assert abs(ear[1] + ear[3] - client[0] - client[2]) <= 1, ("拉耳没有贴边", ear, client)
+    await player.until(shell % "idle", 6)
+    await bars(False)
+    await floats(0)
+    assert await fit(player) == place
+    await player.js(WAKE)
+    await bars(True)
+    rig.press_float((await floats(3))[1])
+    await player.until(shell % "locked", 3)
+    await bars(False)
+    rig.press_float((await floats(2))[0], "left")
+    await player.until("!" + shell % "locked", 3)
+    await bars(True)
+    rig.press_float((await floats(3))[2])
+    await player.until("hostState.panel_visible===false", 4)
+    for _ in range(50):
+        if not rig.u.IsWindowVisible(panel.hwnd):
+            break
+        await asyncio.sleep(.02)
+    await player.js(WAKE)
+    rig.press_float((await floats(3))[2])
+    await player.until("hostState.panel_visible===true", 4)
+    await docked(panel, player, "right")
+    await player.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+    await asyncio.sleep(.2)
+    assert await player.js("hostState.wide") and await fit(player) == place, "Esc 不该改掉自动收起"
+    print("通过  上下栏不动鼠标就收起，画面大小不变；画面上的锁和拉耳直接可点，互不重叠")
+
+    await click(player, "#yqk-btn-wide")
+    await player.until("hostState.wide===false && !" + shell % "cinema", 3)
+    fixed = await fit(player)
+    assert fixed[1] > 0 and fixed[3] < place[3], fixed
+    layout = json.loads((Path(player.data) / "window.json").read_text("utf-8"))
+    assert layout["bars"] == "fixed"
+    await click(player, "#yqk-btn-wide")
+    await player.until("hostState.wide===true && " + shell % "cinema", 3)
+    assert await fit(player) == place
+    print("通过  可以固定上下栏，选择记在本机，改回自动收起后画面回到原样")
+
+    await click(player, "#yqk-deck [data-act=drawer-open]")
+    await panel.until("!!q('#yqk-drawer [data-act=pick-file-play]')?.offsetWidth", 4)
+    assert await player.js("!q('#yqk-side').offsetWidth && q('#yqk-drawer').hidden")
+    await action(panel, "drawer-close")
+    print("通过  放映窗里打开功能页时直接开在旁边的面板，不再重复一份")
+
+
 async def toggle_panel(panel, player, visible):
     """从放映页操作真实按钮，同时核对两个页面和系统窗口。"""
-    selector = "#yqk-side-ear[data-act=toggle-fold][data-video-hole]"
+    selector = "#yqk-side-ear[data-act=toggle-fold][data-float]"
     assert await player.js("!q('#yqk-header [data-act=toggle-fold]') && !q('#yqk-header [data-act=drawer-plugins]')")
     await click(player, selector)
     for page in (player, panel):
@@ -463,7 +538,7 @@ async def together(host, player, guest, settings):
             const rect=s=>q(s).getBoundingClientRect();
             const pub=rect('#yqk-seek-public'), me=rect('#yqk-seek');
             const back=rect('#yqk-deck-right [data-act=room-back]');
-            return rect('#video-slot').bottom<=back.top && back.bottom<=pub.top &&
+            return rect('#yqk-deck').top<=back.top && back.bottom<=pub.top &&
                 pub.bottom<=me.top && me.bottom<=rect('#yqk-deck').bottom &&
                 !q('#yqk-stage-banner').offsetHeight;
         })()""")
@@ -471,7 +546,7 @@ async def together(host, player, guest, settings):
         await viewer.until("!room.private && !last.paused && last.ready", 8)
         await viewer.until("!q('#yqk-seek-public').offsetWidth", 5)
         assert await fit(viewer) == dual
-        print("通过  点击自己的成员行展开，双轨与回房按钮在画面外，回到单轨时 mpv 尺寸不变")
+        print("通过  点击自己的成员行展开，双轨与回房按钮都在播控栏里，回到单轨时 mpv 尺寸不变")
         print("通过  关闭放映窗仅暂停自己，面板、房间及草稿保留，朋友继续播放，可重新加入同看")
         await action(guest, "go-home")
         await guest.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
@@ -542,6 +617,7 @@ async def check(panel, guest, tmp):
         await player.until("hostState.player_visible && Number(q('#yqk-seek').value)===Math.floor(last.pos)", 4)
         assert await fit(player) == before
         print("通过  收起放映窗后继续播放，重新显示时画面位置不变")
+        await chrome(panel, player)
         await slide(panel, player)
         await same_place(panel, player)
         await explode(panel, player)

@@ -1783,6 +1783,22 @@ h1, h2, h3, p { margin: 0; }
 
 /* 独立播放器窗与独立面板窗微调 */
 .yqk-shell.role-player:not(.has-form) .yqk-side { display: none; }
+/* 放映窗里只剩本机确认，全屏时才有功能页：一张浮卡，不再带一份成员、聊天和片单。
+   右边给锁和拉耳留出一条。 */
+.role-player:not(.peek) .yqk-side {
+  position: absolute;
+  z-index: 12;
+  inset: calc(var(--yqk-topbar-h) + 14px) 64px auto auto;
+  width: 348px;
+  max-height: calc(100% - var(--yqk-topbar-h) - var(--deck-h, 120px) - 28px);
+  border: 1px solid var(--yqk-line-strong);
+  border-radius: 12px;
+  background: var(--yqk-surface-card);
+}
+.role-player:not(.peek) .yqk-side:has(.market-drawer, .library-drawer) { bottom: calc(var(--deck-h, 120px) + 14px); }
+.role-player:not(.peek) .yqk-side > :is(.yqk-nav, .yqk-side-body) { display: none; }
+.role-player:not(.peek) .yqk-drawer { flex: 0 1 auto; min-height: 0; max-height: none; border-bottom: 0; }
+.role-player:not(.peek) .yqk-drawer:is(.market-drawer, .library-drawer) { flex: 1; }
 .yqk-shell.role-player #yqk-quick { display: none; }
 .yqk-shell.role-panel .yqk-mini-bar.is-panel-only {
   position: relative;
@@ -1833,62 +1849,60 @@ h1, h2, h3, p { margin: 0; }
   top: 50%;
   transform: translateY(-50%);
   z-index: 26;
-  min-width: 15px;
-  height: 48px;
-  padding: 0 2px;
+  min-width: 14px;
+  height: 56px;
+  padding: 0;
   border: 1px solid var(--yqk-line-strong);
-  background: var(--yqk-surface-side);
-  color: var(--yqk-text-secondary);
+  background: var(--yqk-surface-card);
+  color: var(--yqk-text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
   cursor: pointer;
-  box-shadow: var(--yqk-shadow-pop);
-  opacity: 0.72;
   white-space: nowrap;
   overflow: hidden;
-  transition: padding var(--yqk-ease), gap var(--yqk-ease), opacity var(--yqk-ease), background-color var(--yqk-ease), color var(--yqk-ease);
+  transition: padding var(--yqk-ease), background-color var(--yqk-ease), color var(--yqk-ease), border-color var(--yqk-ease);
 }
 .yqk-dock-ear[data-side="left"] {
   left: 0;
   border-left: none;
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 9px 9px 0;
 }
 .yqk-dock-ear[data-side="right"] {
   right: 0;
   border-right: none;
-  border-radius: 10px 0 0 10px;
+  border-radius: 9px 0 0 9px;
 }
+.yqk-dock-ear svg { flex: none; stroke-width: 2.4; }
 .yqk-dock-ear .yqk-ear-tip {
   max-width: 0;
   opacity: 0;
   overflow: hidden;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   transition: max-width var(--yqk-ease), opacity var(--yqk-ease);
 }
 .yqk-dock-ear:is(:hover, :focus-visible) {
-  padding: 0 8px;
-  gap: 4px;
-  opacity: 1;
-  background: var(--yqk-accent);
-  border-color: var(--yqk-accent);
-  color: var(--yqk-accent-ink);
+  padding: 0 4px;
+  background: var(--yqk-surface-card-hover);
+  border-color: var(--yqk-accent-border);
+  color: var(--yqk-accent);
 }
 .yqk-dock-ear:is(:hover, :focus-visible) .yqk-ear-tip {
-  max-width: 72px;
+  max-width: 88px;
+  margin-inline: 4px;
   opacity: 1;
 }
-/* 放映窗侧边拉耳位于 #yqk-stage 画面区竖向中间，层级高于侧边锁屏并随控制栏显隐；
-   尺寸变化立即到位以让宿主同步挖洞，避免提示文字被原生视频画面短暂裁切 */
-.yqk-side-ear {
+/* 放映窗的拉耳贴在画面边上，颜色见 controls.css 的 data-float */
+.yqk-dock-ear.yqk-side-ear {
   z-index: 8;
   top: calc((100% - var(--deck-h)) / 2);
-  transition: opacity var(--yqk-ease), background-color var(--yqk-ease), color var(--yqk-ease);
+  min-width: 20px;
+  height: 64px;
 }
-.yqk-side-ear .yqk-ear-tip { transition: opacity var(--yqk-ease); }
+.yqk-side-ear[data-side="left"] { border-radius: 0 11px 11px 0; }
+.yqk-side-ear[data-side="right"] { border-radius: 11px 0 0 11px; }
 .yqk-slot-empty.is-idle {
   gap: 12px;
 }

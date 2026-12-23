@@ -1,6 +1,7 @@
 /* 中键拆解：界面从点下的位置炸开，散件悬在后面，几个主要界面变成悬着的卡片。
  * 点一张，卡片就长成那个界面。Esc、再按一次中键或点空白处，散件倒着拼回原样。
  * 动的只有网页里的副本和一张视频静帧。真正的界面不位移，视频窗口只遮盖、不逐帧挪动。
+ * 悬着的时候可以自定义：点一下选用或收起，拖动换位置。选择存在本机，两扇窗口共用。
  */
 (function (global) {
   "use strict";
@@ -22,6 +23,27 @@
     if (text != null) el.textContent = text;
     if (parent) parent.append(el);
     return el;
+  }
+
+  // 摆哪些、按什么顺序。没见过的新界面按默认来：普通的摆出来，extra 的先不摆。
+  const KEY = "yqk.boom";
+  function choice() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+    const ids = value => Array.isArray(value) ? value.filter(id => typeof id === "string") : [];
+    return { order: ids(saved && saved.order), on: ids(saved && saved.on) };
+  }
+  function arrange(all) {
+    const { order, on } = choice();
+    const spot = data => { const i = order.indexOf(data.id); return i < 0 ? order.length : i; };
+    const list = all.map(data => Object.assign(data, { on: order.includes(data.id) ? on.includes(data.id) : !data.extra }));
+    return list.sort((a, b) => spot(a) - spot(b));           // 稳定排序，新界面保持原来的先后，排在最后
+  }
+  function save(list) {
+    try {
+      if (!list) localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY, JSON.stringify({ order: list.map(d => d.id), on: list.filter(d => d.on).map(d => d.id) }));
+    } catch (e) {}
   }
 
   let names = null;
@@ -47,12 +69,23 @@
     let view = null, waiting = false, seq = 0;
     const follow = new ResizeObserver(() => place());
 
+    // 平时摆出来的。选的那些眼下都没有（比如都要进房间才有）时，退回默认的一套。
+    function shown() {
+      const all = arrange(screens()), ready = all.filter(data => !data.when);
+      let list = ready.filter(data => data.on);
+      if (!list.length) list = ready.filter(data => !data.extra);
+      // 「搜索片单」开着时，它自己有卡片就标它，没有才标「我的片单」
+      if (list.some(data => data.extra && data.here)) for (const data of list) if (!data.extra) data.here = false;
+      return list;
+    }
+
     function place() {
       if (!view) return;
       const box = shell.getBoundingClientRect(), { root, cards } = view;
       const W = box.width, H = box.height, narrow = W < 620, n = cards.length;
       for (const k of ["left", "top", "width", "height"]) root.style[k] = box[k] + "px";
-      const cols = narrow ? 2 : n > 6 ? 4 : 3, cells = n + (n % cols && cols - n % cols === 1 ? 1 : 0);
+      const cols = Math.min(narrow ? 2 : n > 6 ? 4 : 3, Math.max(n, 1));
+      const cells = n + (!view.editing && n > 1 && n % cols && cols - n % cols === 1 ? 1 : 0);
       const gap = narrow ? 10 : 18, pad = narrow ? 14 : Math.max(28, W * 0.05);
       const rows = Math.ceil(cells / cols);
       const w = Math.min(narrow ? 220 : 280, (W - pad * 2 - gap * (cols - 1)) / cols);
@@ -66,6 +99,7 @@
       let at = cells > n ? 1 : 0;                          // 少一张时第一张占两格，不留空洞
       cards.forEach((card, i) => {
         const wide = i === 0 && cells > n;
+        card.cell.style.order = i;
         const c = wide ? 0.5 : (i + at) % cols, r = Math.floor((i + (wide ? 0 : at)) / cols);
         card.cell.style.gridColumn = wide ? "span 2" : "";
         card.el.style.setProperty("--ry", ((cols - 1) / 2 - c) * (narrow ? 5 : 6) + "deg");
@@ -178,20 +212,55 @@
       const head = node("boom-head", el);
       node("boom-icon", head).innerHTML = icon(data.icon, 17);
       node("boom-name", head, data.title);
-      node("boom-num", head, data.here ? "当前" : String(i + 1));
+      const num = node("boom-num", head);
       if (data.note) node("boom-note", el, data.note);
       const body = node("boom-body", el);
       if (data.still && still) {
         body.classList.add("film");
         body.style.backgroundImage = `url("${still.url}")`;
       } else if (data.faces && data.faces.length) node("boom-faces", body).innerHTML = data.faces.slice(0, 6).map(name => avatar(name, 24)).join("");
-      for (const line of data.lines || []) node("boom-line", body, line);
+      for (const line of data.when ? [data.when] : data.lines || []) node("boom-line", body, line);
       if (data.pct != null) node("", node("boom-rail", el)).style.width = data.pct + "%";
       cell.append(el);
-      return { data, cell, el };
+      const card = { data, cell, el, num };
+      mark(card, i);
+      return card;
     }
 
-    async function open(x, y) {
+    // 角上的小字：平时是编号，自定义时是选没选上。
+    function mark(card, i) {
+      const { data, el, num } = card, editing = Boolean(view && view.editing);
+      el.classList.toggle("off", editing && !data.on);
+      if (editing) {
+        el.setAttribute("aria-pressed", String(data.on));
+        num.innerHTML = icon(data.on ? "check" : "plus", 14);
+      } else {
+        el.removeAttribute("aria-pressed");
+        num.textContent = data.here ? "当前" : String(i + 1);
+      }
+    }
+
+    function hints() {
+      const { hint, editing } = view;
+      hint.innerHTML = editing
+        ? '<span>点一下选用或收起，拖动排序</span><button type="button" data-boom="reset">恢复默认</button>' +
+          '<button type="button" class="main" data-boom="done">完成</button>'
+        : '<span>点一张切换</span><span>数字键直达</span><span>Esc 或再按中键返回</span>' +
+          '<button type="button" data-boom="edit">自定义</button>';
+    }
+
+    // 卡片从点下的地方飞到自己的格子。收场时倒着放。
+    function flight(card, i) {
+      const { cell } = card, grid = view.grid;
+      const dx = view.x - grid.offsetLeft - cell.offsetLeft - cell.offsetWidth / 2;
+      const dy = view.y - grid.offsetTop - cell.offsetTop - cell.offsetHeight / 2;
+      return cell.animate([
+        { transform: `translate3d(${dx}px, ${dy}px, -260px) rotate(${rand(-50, 50).toFixed(0)}deg) scale(0.12)`, opacity: 0, offset: 0 },
+        { opacity: 1, offset: 0.4 },
+      ], { duration: 560, delay: 230 + i * 28, easing: SPRING, fill: "both" });
+    }
+
+    async function open(x, y, edit) {
       if (view || waiting || !st.connected || st.pip) return;
       const box = shell.getBoundingClientRect();
       if (box.width < 300 || box.height < 300) return;
@@ -210,30 +279,26 @@
       debris.setAttribute("aria-hidden", "true");
       debris.inert = true;
       const hint = node("boom-hint", root);
-      hint.innerHTML = "<span>点一张切换</span><span>数字键直达</span><span>Esc 或再按中键返回</span>";
-      const cards = screens().map((data, i) => draw(data, i, still));
+      const cards = shown().map((data, i) => draw(data, i, still));
       grid.append(...cards.map(card => card.cell));
-      view = { root, grid, debris, cards, film, still, calm, list: [], focus: document.activeElement, leaving: false };
+      view = { root, grid, debris, hint, cards, film, still, calm, list: [], focus: document.activeElement, leaving: false, editing: false };
+      hints();
       place();
       document.body.append(root);
       root.addEventListener("click", onClick);
       root.addEventListener("pointermove", onMove, { passive: true });
-      x = Math.max(0, Math.min(box.width, x - box.left));
-      y = Math.max(0, Math.min(box.height, y - box.top));
+      root.addEventListener("pointerdown", onDown);
+      root.addEventListener("pointerup", onUp);
+      root.addEventListener("pointercancel", onUp);
+      x = view.x = Math.max(0, Math.min(box.width, x - box.left));
+      y = view.y = Math.max(0, Math.min(box.height, y - box.top));
       if (!calm) view.list = shatter(debris, box, x, y, still);
       follow.observe(shell);
       shell.inert = true;
       (cards.find(card => card.data.here) || cards[0]).el.focus({ preventScroll: true });
       if (calm) root.animate([{ opacity: 0, offset: 0 }], { duration: 120 });
       else {
-        cards.forEach((card, i) => {
-          const at = card.cell.getBoundingClientRect();
-          const dx = box.left + x - at.left - at.width / 2, dy = box.top + y - at.top - at.height / 2;
-          view.list.push(card.cell.animate([
-            { transform: `translate3d(${dx}px, ${dy}px, -260px) rotate(${rand(-50, 50).toFixed(0)}deg) scale(0.12)`, opacity: 0, offset: 0 },
-            { opacity: 1, offset: 0.4 },
-          ], { duration: 560, delay: 230 + i * 28, easing: SPRING, fill: "both" }));
-        });
+        cards.forEach((card, i) => view.list.push(flight(card, i)));
         view.list.push(hint.animate([{ opacity: 0, offset: 0 }], { duration: 260, delay: 620, fill: "both" }));
         view.list.forEach(a => a.pause());
       }
@@ -256,6 +321,128 @@
       if (view !== mine || mine.leaving) return;
       mine.ready = true;
       root.classList.add("ready");
+      if (edit) customize();
+    }
+
+    // ------------------------------------------------------ 自定义
+    // 重排一次：改完次序后，每张卡片从原来的格子滑到新格子。拖着的那张跟着鼠标走，不参与。
+    function relay(change) {
+      const from = new Map(view.cards.map(card => [card, [card.cell.offsetLeft, card.cell.offsetTop, card.cell.offsetWidth]]));
+      change();
+      place();
+      view.cards.forEach(mark);
+      if (view.calm) return;
+      for (const card of view.cards) {
+        if (hold && hold.card === card) continue;
+        const a = from.get(card), { cell } = card;
+        if (a && a[0] === cell.offsetLeft && a[1] === cell.offsetTop && a[2] === cell.offsetWidth) continue;
+        cell.animate([a ? { transform: `translate(${a[0] - cell.offsetLeft}px, ${a[1] - cell.offsetTop}px)`, offset: 0 }
+          : { transform: "scale(0.6)", opacity: 0, offset: 0 }], { duration: 240, easing: SOFT });
+      }
+    }
+
+    function customize() {
+      if (!view || view.leaving || view.editing) return;
+      relay(() => {
+        const old = new Map(view.cards.map(card => [card.data.id, card]));
+        view.editing = true;
+        view.root.classList.add("editing");
+        view.cards = arrange(screens()).map((data, i) => {
+          const card = old.get(data.id) || draw(data, i, view.still);
+          card.data.on = data.on;
+          return card;
+        });
+        view.grid.append(...view.cards.filter(card => !card.cell.isConnected).map(card => card.cell));
+      });
+      hints();
+      view.cards[0].el.focus({ preventScroll: true });
+    }
+
+    // 收好：没选的、现在用不上的退场，其余变回可以点的卡片。
+    function settle() {
+      if (!view || !view.editing) return;
+      const focused = view.cards.find(card => card.el === document.activeElement);
+      hold = null;
+      relay(() => {
+        view.editing = false;
+        view.root.classList.remove("editing", "dragging");
+        const keep = shown().map(data => data.id);
+        for (const card of view.cards) if (!keep.includes(card.data.id)) card.cell.remove();
+        view.cards = view.cards.filter(card => keep.includes(card.data.id));
+      });
+      hints();
+      if (!view.calm) {
+        // 格子换过了，倒放要按新位置来
+        const cells = new Set(view.list.filter(a => a.effect.target.classList.contains("boom-cell")));
+        view.list = view.list.filter(a => !cells.has(a));
+        const next = view.cards.map(flight);
+        next.forEach(a => a.finish());
+        cells.forEach(a => a.cancel());
+        view.list.push(...next);
+      }
+      (view.cards.includes(focused) ? focused : view.cards.find(card => card.data.here) || view.cards[0]).el.focus({ preventScroll: true });
+    }
+
+    const keepChoice = () => save(view.cards.map(card => card.data));
+
+    function flip(card) {
+      if (card.data.on && view.cards.filter(one => one.data.on).length < 2) {
+        view.hint.firstChild.textContent = "至少留一张";
+        return;
+      }
+      card.data.on = !card.data.on;
+      mark(card);
+      hints();
+      keepChoice();
+    }
+
+    function move(card, to) {
+      const from = view.cards.indexOf(card);
+      to = Math.max(0, Math.min(view.cards.length - 1, to));
+      if (from === to) return;
+      relay(() => view.cards.splice(to, 0, view.cards.splice(from, 1)[0]));
+      keepChoice();
+    }
+
+    let hold = null, dropped = 0;
+    function onDown(e) {
+      if (!view || !view.editing || e.button || hold) return;
+      const el = e.target.closest(".boom-card"), card = el && view.cards.find(one => one.el === el);
+      if (card) hold = { card, id: e.pointerId, x: e.clientX, y: e.clientY, left: card.cell.offsetLeft, top: card.cell.offsetTop, moved: false };
+    }
+    function dragTo(e) {
+      const { card } = hold, { cell, el } = card;
+      const dx = e.clientX - hold.x, dy = e.clientY - hold.y;
+      if (!hold.moved) {
+        if (Math.hypot(dx, dy) < 6) return;
+        hold.moved = true;
+        try { el.setPointerCapture(e.pointerId); } catch (err) {}
+        el.classList.add("held");
+        view.root.classList.add("dragging");
+      }
+      const follow = () => { el.style.translate = `${hold.left + dx - cell.offsetLeft}px ${hold.top + dy - cell.offsetTop}px`; };
+      follow();
+      const x = hold.left + dx, y = hold.top + dy;
+      let best = card, near = Infinity;
+      for (const one of view.cards) {
+        const d = Math.hypot(one.cell.offsetLeft - x, one.cell.offsetTop - y);
+        if (d < near) { near = d; best = one; }
+      }
+      if (best === card) return;
+      move(card, view.cards.indexOf(best));
+      follow();
+    }
+    function onUp(e) {
+      if (!hold || e.pointerId !== hold.id) return;
+      const { card, moved } = hold;
+      hold = null;
+      if (!moved) return;
+      dropped = performance.now();                           // 松手后跟来的那次点击不算
+      const from = card.el.style.translate;
+      card.el.style.translate = "";
+      card.el.classList.remove("held");
+      if (view) view.root.classList.remove("dragging");
+      if (from && view && !view.calm) card.el.animate([{ translate: from, offset: 0 }], { duration: 200, easing: SOFT });
     }
 
     async function close(mine) {
@@ -273,6 +460,7 @@
     async function back(chosen, side) {
       const mine = view;
       if (!mine || mine.leaving) return;
+      settle();
       mine.leaving = true;
       mine.root.classList.add("leaving");
       if (mine.calm) await ended([mine.root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: "forwards" })]);
@@ -360,6 +548,7 @@
     function abort() {
       ++seq;
       waiting = false;
+      hold = null;
       const mine = view;
       if (!mine) return;
       view = null;
@@ -371,19 +560,42 @@
     }
 
     function onClick(e) {
-      if (!view || e.button) return;
+      if (!view || view.leaving || e.button) return;
+      const act = e.target.closest("[data-boom]");
+      if (act) {
+        if (act.dataset.boom === "edit") { if (view.ready) customize(); }
+        else if (act.dataset.boom === "done") settle();
+        else {
+          save(null);
+          const all = arrange(screens()).map(data => data.id);
+          relay(() => {
+            for (const card of view.cards) card.data.on = !card.data.extra;
+            view.cards.sort((a, b) => all.indexOf(a.data.id) - all.indexOf(b.data.id));
+          });
+          hints();
+        }
+        return;
+      }
       const el = e.target.closest(".boom-card");
       const card = el && view.cards.find(item => item.el === el);
+      if (view.editing) {                                    // 自定义时点空了不收场，免得白摆
+        if (card && performance.now() - dropped > 60) flip(card);
+        return;
+      }
       if (card) pick(card);
       else if (view.ready) back();                          // 卡片还在飞时点空了不算
     }
     let frame = 0, last = null;
     function onMove(e) {
+      if (hold) {
+        if (view && e.pointerId === hold.id) dragTo(e);
+        return;
+      }
       last = e;
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        if (!view || view.leaving || view.calm) return;
+        if (!view || view.leaving || view.calm || view.editing) return;
         const box = view.root.getBoundingClientRect();
         view.root.classList.add("aimed");
         view.root.style.setProperty("--px", ((last.clientX - box.left) / box.width * 2 - 1).toFixed(3));
@@ -412,9 +624,13 @@
       e.stopPropagation();
       if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
       const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-      if (e.key === "Escape") back();
-      else if (arrow) step(...arrow);
-      else if (/^[1-9]$/.test(e.key) && view.cards[e.key - 1]) pick(view.cards[e.key - 1]);
+      const card = view.editing && view.cards.find(one => one.el === document.activeElement);
+      if (e.key === "Escape") view.editing ? settle() : back();
+      else if (arrow && card && e.shiftKey) {
+        move(card, view.cards.indexOf(card) + arrow[0] + arrow[1] * view.cols);
+        card.el.focus({ preventScroll: true });
+      } else if (arrow) step(...arrow);
+      else if (!view.editing && /^[1-9]$/.test(e.key) && view.cards[e.key - 1]) pick(view.cards[e.key - 1]);
       else return;
       e.preventDefault();
     }
@@ -424,7 +640,8 @@
 
     return {
       get active() { return waiting || Boolean(view); },
-      toggle(x, y) { if (waiting) abort(); else if (view) back(); else open(x, y); },
+      /** 拆开或拼回。edit 为真时，拆开后直接进入自定义。 */
+      toggle(x, y, edit) { if (waiting) abort(); else if (view) back(); else open(x, y, edit); },
       abort,
       destroy() {
         abort();

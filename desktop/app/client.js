@@ -264,6 +264,7 @@
   function followVideo(slot) {
     let frame = 0, last = "", transitioning = false, needsReveal = true;
     let placed = Promise.resolve();
+    const drawn = new Set();                // 宿主已经收到的按钮图
     function recalc() {
       frame = 0;
       const { x, y, width, height } = slot.getBoundingClientRect();
@@ -276,20 +277,36 @@
         cover: !!visible && (transitioning || !!slot.firstElementChild) };
       // mpv has its own HWND. Clip only the visible controls, keeping video geometry stable.
       rect.holes = [];
+      rect.floats = [];
       if (visible && !rect.cover) {
         const shell = root.querySelector("#yqk-shell");
-        const selector = shell.classList.contains("cinema")
+        const over = shell.classList.contains("cinema"), closing = shell.classList.contains("tucking");
+        const edge = { "yqk-header": "top", "yqk-deck": "bottom" };
+        const selector = over
           ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner"
-          : "#yqk-tools,#yqk-meter,#yqk-boost";
+          : (role === "player" ? "#yqk-side," : "") + "#yqk-tools,#yqk-meter,#yqk-boost";
+        // 这几个按钮由宿主贴在画面上，边缘平滑、能半透明。网页里的同款留给没有画面的时候。
+        for (const el of shell.querySelectorAll("[data-float]")) {
+          if (closing && el.dataset.float === "ear") continue;      // 和上下栏一起退场
+          const f = el.offsetWidth && window.YqkFloats?.face(el, rect.dpr);
+          if (f) rect.floats.push(f);
+        }
         for (const el of shell.querySelectorAll(selector + ",[data-video-hole]")) {
+          if (over && closing && edge[el.id]) continue;
           const b = el.getBoundingClientRect();
           if (b.width && b.height && b.left < x + width && b.top < y + height &&
               b.right > x && b.bottom > y) {
             rect.holes.push({ x: b.left, y: b.top, width: b.width, height: b.height,
-              radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0 });
+              radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, edge: over ? edge[el.id] : undefined });
           }
         }
       }
+      // 贴上去的按钮永远在最上层。网页里有东西盖到它的位置时，让它先退开。
+      const under = f => {
+        const b = document.getElementById(f.id).getBoundingClientRect();
+        return rect.holes.some(h => h.x < b.right && h.x + h.width > b.left && h.y < b.bottom && h.y + h.height > b.top);
+      };
+      rect.floats = rect.floats.filter(f => !under(f));
       const key = JSON.stringify(rect);
       if (key === last) return placed;
       const reveal = rect.visible && needsReveal;
@@ -297,7 +314,10 @@
       last = key;
       // 普通布局变化不等待重绘，首次露出和过渡收尾才需要宿主的显示回执。
       if (!rect.cover && !reveal) delete rect.cover;
+      const fresh = rect.floats.map(f => f.face).filter(face => !drawn.has(face));
+      if (fresh.length) rect.faces = Object.fromEntries(fresh.map(face => [drawn.add(face) && face, window.YqkFloats.images(face)]));
       placed = send("window.video", rect).catch(e => {
+        for (const face of fresh) drawn.delete(face);
         if (last === key) { last = ""; needsReveal = true; toast(e.message, "error"); }
       });
       return placed;
@@ -394,6 +414,11 @@
     }
     if (m.type === "window.go") {
       if (role === "panel") ui.go(p.to);
+      return;
+    }
+    if (m.type === "window.float") {
+      const el = document.getElementById(p.id);
+      if (el?.hasAttribute("data-float")) el.click();
       return;
     }
     if (m.type === "window.key") {

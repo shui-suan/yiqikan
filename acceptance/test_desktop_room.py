@@ -17,8 +17,8 @@ RELEASES = Path(os.environ.get("YQK_RELEASES") or ROOT / "dist")
 
 
 def archive_version(folder):
-    return next((v for v in ("Test16", "Test15", "Test14")
-                 if (folder / f"Yiqikan-Win64-UI-{v}.zip").is_file()), "Test16")
+    return next((v for v in ("Test17", "Test16", "Test15", "Test14")
+                 if (folder / f"Yiqikan-Win64-UI-{v}.zip").is_file()), "Test17")
 
 
 LATEST = archive_version(RELEASES)

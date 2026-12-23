@@ -305,6 +305,7 @@ namespace Yiqikan
         public MainWindow(Settings s)
         {
             settings = s;
+            wide = s.Dual;
             Text = s.Title;
             if (s.Dual) ShowInTaskbar = false;      // 双窗口时任务栏按钮归面板窗，放映窗挂在它名下
             BackColor = Dark;
@@ -331,24 +332,26 @@ namespace Yiqikan
             };
             VisibleChanged += delegate { if (!closing) TrackPointer(); };
             video.Gesture = OnGesture;
-            // 普通窗口不轮询鼠标。画面盖住网页时也要能唤出两侧的锁。
-            Point previous = Point.Empty;
-            int sentAt = Environment.TickCount - 150;
-            video.MouseMove += delegate(object sender, MouseEventArgs e)
-            {
-                if (pointer.Enabled || closing || e.Location == previous) return;
-                previous = e.Location;
-                int now = Environment.TickCount;
-                if (unchecked((uint)(now - sentAt)) < 150) return;
-                sentAt = now;
-                Send("window.pointer", Json.Obj("active", true));
-            };
+            video.MouseMove += OverVideo;
             video.DragIn = StartDrag;
             video.Dropped = OnSurfaceDrop;
             dragWatch.Tick += delegate { WatchDrag(); };
         }
 
         double Scale96 { get { return Native.GetDpiForWindow(Handle) / 96.0; } }
+
+        Point overAt;
+        int overSent = Environment.TickCount - 150;
+        /// <summary>固定上下栏的普通窗口不轮询鼠标。画面盖住网页时也要能唤出两侧的锁。</summary>
+        void OverVideo(object sender, MouseEventArgs e)
+        {
+            if (pointer.Enabled || closing || e.Location == overAt) return;
+            overAt = e.Location;
+            int now = Environment.TickCount;
+            if (unchecked((uint)(now - overSent)) < 150) return;
+            overSent = now;
+            Send("window.pointer", Json.Obj("active", true));
+        }
 
         protected override void OnHandleCreated(EventArgs e)
         {
@@ -554,7 +557,8 @@ namespace Yiqikan
         {
             var msg = Json.Obj("event", true, "type", type, "payload", payload);
             Post(msg);
-            if (panel != null && type != "window.gesture" && type != "window.pointer" && type != "window.drag" && type != "window.key")
+            if (panel != null && type != "window.gesture" && type != "window.pointer" && type != "window.drag" &&
+                type != "window.key" && type != "window.float")
                 panel.Post(msg, closing);
         }
 
@@ -694,7 +698,7 @@ namespace Yiqikan
                     why = null;
                     return State();
                 case "window.panel_pin":
-                    if (compact) TopMost = panelPinned = !panelPinned;
+                    if (compact) Native.SetTop(this, panelPinned = !panelPinned);
                     return Json.Obj("pinned", panelPinned);
                 case "window.panel_move":
                     if (compact) GrabFrame(2 /* HTCAPTION */);
@@ -719,10 +723,7 @@ namespace Yiqikan
                     return State();
                 case "window.wide":
                     if (compact) return State();
-                    if (fullscreen) SetFullscreen(false);
-                    wide = Json.Bool(p, "on");
-                    TrackPointer();
-                    SendState();
+                    SetWide(Json.Bool(p, "on"));
                     return State();
                 case "window.fullscreen":
                     if (compact) return State();
@@ -834,11 +835,14 @@ namespace Yiqikan
                 if (video.Size != r.Size || !video.Visible)
                     Log.Write(string.Format("video {0}: {1}x{2} -> {3}x{4} at {5},{6}", Json.Str(p, "reason") ?? "页面布局",
                                             video.Visible ? video.Width : 0, video.Visible ? video.Height : 0, r.Width, r.Height, r.X, r.Y));
-                if (video.Bounds != r) video.Bounds = r;
+                bool moved = video.Bounds != r;
+                if (moved) video.Bounds = r;
                 holes = Json.Get(p, "holes") as object[];
                 holesIn = r;
                 holesK = k;
+                AimBars(coverNow || reveal || moved || !video.Visible);
             }
+            PlaceFloats(show && !coverNow ? Json.Get(p, "floats") as object[] : null, Json.Dict(Json.Get(p, "faces")), k);
             if (!show && video.Visible) Log.Write("video hidden: " + (Json.Str(p, "reason") ?? "页面布局"));
             if (video.Visible != show) video.Visible = show;
             video.KeepPlayerOutOfInput();
@@ -861,6 +865,7 @@ namespace Yiqikan
 
         void ApplyRegion()
         {
+            foreach (var one in floats.Values) one.Muted = covered || dragging;
             if (covered || dragging)
             {
                 Native.SetWindowRgn(video.Handle, Native.CreateRectRgn(0, 0, 0, 0), true);
@@ -869,6 +874,103 @@ namespace Yiqikan
             }
             ReleaseHeld();
             CutHoles(holes, holesIn, holesK);
+        }
+
+        // ------------------------------------------------------------ 画面上的悬浮按钮
+        readonly Dictionary<string, FloatButton> floats = new Dictionary<string, FloatButton>();
+        readonly Dictionary<string, FloatFace> faces = new Dictionary<string, FloatFace>();
+
+        /// <summary>每项给位置和图的名字；图只在第一次用到时随 faces 送来。没提到的按钮淡出。</summary>
+        void PlaceFloats(object[] wanted, Dictionary<string, object> images, double k)
+        {
+            foreach (var pair in images)
+                if (faces.Count < 200 && !faces.ContainsKey(pair.Key))
+                {
+                    var one = FloatFace.Read(pair.Value as object[]);
+                    if (one != null) faces[pair.Key] = one;
+                }
+            var shown = new HashSet<string>();
+            for (int i = 0; wanted != null && i < Math.Min(wanted.Length, 6); i++)
+            {
+                var d = Json.Dict(wanted[i]);
+                string id = Json.Str(d, "id") ?? "";
+                FloatFace face;
+                if (id == "" || !faces.TryGetValue(Json.Str(d, "face") ?? "", out face)) continue;
+                shown.Add(id);
+                FloatButton button;
+                if (!floats.TryGetValue(id, out button))
+                {
+                    button = floats[id] = new FloatButton { Muted = covered || dragging, DragIn = delegate { if (!video.DropBlocked) StartDrag(); } };
+                    button.Clicked = delegate { web.Focus(); Send("window.float", Json.Obj("id", id)); };
+                    button.Gesture = delegate(string kind, Point at, int step)
+                    {
+                        OnGesture(kind, new Point(button.Left + at.X - video.Left, button.Top + at.Y - video.Top), step);
+                    };
+                    button.MouseMove += OverVideo;
+                    Controls.Add(button);
+                    button.BringToFront();
+                }
+                button.AccessibleName = Json.Str(d, "title");
+                button.Put(face, new Point(Limit(Json.Num(d, "x", 0) * k), Limit(Json.Num(d, "y", 0) * k)));
+            }
+            foreach (var pair in floats) if (!shown.Contains(pair.Key)) pair.Value.Put(null, Point.Empty);
+        }
+
+        // ------------------------------------------------------------ 上下栏像拉帘一样收放
+        // 网页里的栏一直摆在原位，这里让画面的边慢慢盖过去或让开，两边不会错帧。
+        readonly Rectangle[] bars = new Rectangle[2];          // 上栏、下栏完全露出时的位置
+        readonly double[] barSeen = new double[2];
+        readonly double[] barGoal = new double[2];
+        bool barsMoving;
+
+        static int BarOf(object hole)
+        {
+            string edge = Json.Str(Json.Dict(hole), "edge");
+            return edge == "top" ? 0 : edge == "bottom" ? 1 : -1;
+        }
+
+        void AimBars(bool instant)
+        {
+            barGoal[0] = barGoal[1] = 0;
+            foreach (object hole in holes ?? new object[0])
+            {
+                int i = BarOf(hole);
+                if (i < 0) continue;
+                barGoal[i] = 1;
+                bars[i] = ToPixels(Json.Dict(hole), holesK);
+            }
+            if (instant || !Native.Animations())
+            {
+                barSeen[0] = barGoal[0];
+                barSeen[1] = barGoal[1];
+            }
+            else if (!barsMoving && (barSeen[0] != barGoal[0] || barSeen[1] != barGoal[1])) MoveBars();
+        }
+
+        async void MoveBars()
+        {
+            const double Ms = 170;
+            barsMoving = true;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            double last = 0;
+            while (!closing && (barSeen[0] != barGoal[0] || barSeen[1] != barGoal[1]))
+            {
+                await Task.Run(delegate { Native.DwmFlush(); });
+                double now = clock.Elapsed.TotalMilliseconds, step = (now - last) / Ms;
+                last = now;
+                for (int i = 0; i < 2; i++)
+                    barSeen[i] = barSeen[i] < barGoal[i] ? Math.Min(barGoal[i], barSeen[i] + step) : Math.Max(barGoal[i], barSeen[i] - step);
+                if (!closing && !covered && !dragging) ApplyRegion();
+            }
+            barsMoving = false;
+        }
+
+        /// <summary>这一刻栏露出来的那一条。</summary>
+        Rectangle BarNow(int i)
+        {
+            double k = barSeen[i] * barSeen[i] * (3 - 2 * barSeen[i]);
+            int h = (int)Math.Round(bars[i].Height * k);
+            return new Rectangle(bars[i].X, i == 0 ? bars[i].Y : bars[i].Bottom - h, bars[i].Width, h);
         }
 
         /// <summary>等 mpv 的窗口跟上新尺寸，再等两次屏幕合成，新尺寸的画面就上屏了。最多等 300 毫秒。</summary>
@@ -1031,14 +1133,23 @@ namespace Yiqikan
         /// <summary>网页要盖在画面上的东西（全屏时的控制条、角标）：把画面窗口挖掉一块，露出底下的网页。</summary>
         void CutHoles(object[] holes, Rectangle r, double k)
         {
-            if (holes == null || holes.Length == 0)
+            if ((holes == null || holes.Length == 0) && barSeen[0] == 0 && barSeen[1] == 0)
             {
                 if (cut) { Native.SetWindowRgn(video.Handle, IntPtr.Zero, true); cut = false; }
                 return;
             }
             IntPtr all = Native.CreateRectRgn(0, 0, r.Width, r.Height);
-            for (int i = 0; i < Math.Min(holes.Length, 16); i++)
+            for (int i = 0; i < 2; i++)
             {
+                Rectangle bar = BarNow(i);
+                if (bar.Width < 1 || bar.Height < 1) continue;
+                IntPtr one = Native.CreateRectRgn(bar.Left - r.X, bar.Top - r.Y, bar.Right - r.X, bar.Bottom - r.Y);
+                Native.CombineRgn(all, all, one, Native.RGN_DIFF);
+                Native.DeleteObject(one);
+            }
+            for (int i = 0; holes != null && i < Math.Min(holes.Length, 16); i++)
+            {
+                if (BarOf(holes[i]) >= 0) continue;
                 var d = Json.Dict(holes[i]);
                 Rectangle h = ToPixels(d, k);
                 h.Offset(-r.X, -r.Y);
@@ -1066,14 +1177,12 @@ namespace Yiqikan
             {
                 if (pip) SetPip(false);
                 else if (fullscreen) SetFullscreen(false);
-                else if (wide) { wide = false; TrackPointer(); SendState(); }
+                else if (wide && !settings.Dual) SetWide(false);        // 双窗口时这是用户的固定设置，Esc 不动它
             }
             else if (what == "pip") SetPip(!pip);
-            else if (what == "wide" && !pip) {
-                if (fullscreen) SetFullscreen(false);
-                wide = !wide;
-                TrackPointer();
-                SendState();
+            else if (what == "wide")
+            {
+                if (!pip && !(settings.Dual && fullscreen)) SetWide(!wide);
             }
             else if (what == "close") Close();
             else
@@ -1081,6 +1190,19 @@ namespace Yiqikan
                 web.Focus();                    // 键盘一直归网页管，快捷键只有一处处理
                 Send("window.key", Json.Obj("key", what));
             }
+        }
+
+        /// <summary>
+        /// 画面铺满窗口，上下栏盖在画面上，不动鼠标就收起。单窗口时是临时的宽屏；
+        /// 双窗口时放映窗默认就这样，用户选了固定上下栏就记住。
+        /// </summary>
+        void SetWide(bool on)
+        {
+            if (fullscreen) SetFullscreen(false);
+            wide = on;
+            TrackPointer();
+            if (settings.Dual) SaveLayout();
+            SendState();
         }
 
         /// <summary>画面上的鼠标动作。位置按画面宽高折成 0~1，网页按左右半边决定调亮度还是音量。</summary>
@@ -1109,7 +1231,7 @@ namespace Yiqikan
         void PanelFrame(bool on)
         {
             FormBorderStyle = on ? FormBorderStyle.None : FormBorderStyle.Sizable;
-            TopMost = on && panelPinned;
+            Native.SetTop(this, on && panelPinned);
             int corners = on ? 2 : 0; // DWMWCP_ROUND，旧系统忽略
             Native.DwmSetWindowAttribute(Handle, 33, ref corners, sizeof(int));
             // 无边框面板底下留一条窄边，鼠标放上去可以拖高度（网页盖住的地方收不到 WM_NCHITTEST）
@@ -1327,7 +1449,7 @@ namespace Yiqikan
                 var width = Math.Min((int)(420 * Scale96), area.Width - 32);
                 ClientSize = new Size(width, width * 9 / 16);
                 Location = new Point(area.Right - Width - 16, area.Bottom - Height - 16);
-                TopMost = true;
+                Native.SetTop(this, true);
             }
             else
             {
@@ -1412,7 +1534,7 @@ namespace Yiqikan
             if (!sizing) LogSize(why ?? (WindowState == shown ? "系统" : WindowState == FormWindowState.Maximized ? "最大化"
                                          : WindowState == FormWindowState.Minimized ? "最小化" : "还原"));
             if (WindowState == shown) return;
-            if (!pip && !fullscreen && !changingMode)
+            if (!pip && !fullscreen && !changingMode && !settings.Dual)
             {
                 if (WindowState == FormWindowState.Maximized && shown == FormWindowState.Normal)
                 {

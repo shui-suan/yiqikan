@@ -1,4 +1,4 @@
-"""Exercise both Test16 builds with temporary market profiles, never the daily player."""
+"""Exercise v0.9.0 and Test17 with temporary market profiles, never the daily player."""
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -35,10 +35,10 @@ async def playing(panel, state=None):
 
 async def run(work):
     prior, current = (Path(os.environ[k]).resolve() for k in ("YQK_PREVIOUS", "YQK_RELEASES"))
-    name = "Yiqikan-Win64-UI-Test16.zip"
-    before, after = check_zip(prior / name), check_zip(current / name)
-    assert before != after, "需分别提供 v0.9.0 和整合版的离线包"
-    print("v0.9.0", before, "Test16", after)
+    name = "Yiqikan-Win64-UI-%s.zip"
+    before, after = check_zip(prior / (name % "Test16")), check_zip(current / (name % "Test17"))
+    assert before != after, "需分别提供 v0.9.0 和当前版的离线包"
+    print("v0.9.0", before, "Test17", after)
     old, protected = released(work / "old", prior)
     new, _ = released(work / "new", current)
     async with playing(old) as (player, store):

@@ -214,6 +214,29 @@ def region(h):
     return kind
 
 
+def floats(h):
+    """贴在画面上的悬浮按钮（分层子窗口），从左到右列出看得见的：(句柄, 左, 上, 宽, 高)。"""
+    out = []
+    for c in windows(h):
+        if (class_of(c).startswith("WindowsForms") and u.GetWindowLongW(w.HWND(c), -20) & 0x80000
+                and u.IsWindowVisible(w.HWND(c))):
+            r = w.RECT()
+            u.GetWindowRect(w.HWND(c), ctypes.byref(r))
+            out.append((c, r.left, r.top, r.right - r.left, r.bottom - r.top))
+    return sorted(out, key=lambda f: f[1:])
+
+
+def press_float(one, side="right"):
+    """直接给悬浮按钮发一次单击，不动系统鼠标。图标在靠窗口边的那一头，另一头是悬停才出现的文字。"""
+    h, _, _, width, height = one
+    x = 12 if height > 80 else 29           # 高的是拉耳，圆的是锁
+    if side == "right":
+        x = width - x
+    at = x | ((height // 2) << 16)
+    for msg, flag in ((0x201, 1), (0x202, 0)):
+        assert u.PostMessageW(w.HWND(h), msg, flag, at)
+
+
 def wheel(x, y, delta):
     """One notch is 120; negative scrolls toward the user."""
     u.SetCursorPos(x, y)

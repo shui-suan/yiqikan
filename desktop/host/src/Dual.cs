@@ -400,7 +400,7 @@ namespace Yiqikan
                     return true;
                 case "window.panel_pin":
                     panelPinned = !panelPinned;
-                    panel.TopMost = panelPinned;
+                    Native.SetTop(panel, panelPinned);
                     result = Json.Obj("pinned", panelPinned);
                     return true;
                 case "window.panel_visible":
@@ -439,13 +439,7 @@ namespace Yiqikan
                     result = State(fromPanel);
                     return true;
                 case "window.wide":
-                    if (playerShown)
-                    {
-                        if (fullscreen) SetFullscreen(false);
-                        wide = Json.Bool(p, "on");
-                        TrackPointer();
-                        SendState();
-                    }
+                    if (playerShown) SetWide(Json.Bool(p, "on"));
                     result = State(fromPanel);
                     return true;
             }
@@ -735,6 +729,7 @@ namespace Yiqikan
         /// <summary>双窗口的布局（挂哪边、面板位置、分离时放映窗的位置）也存进 window.json。</summary>
         void LoadDualLayout(Dictionary<string, object> d)
         {
+            wide = Json.Str(d, "bars") != "fixed";
             string side = Json.Str(d, "dock");
             if (side == "right" || side == "left" || side == "none") dockSide = side;
             if (Json.Get(d, "panel_x") != null) savedPanelAt = new Point((int)Json.Num(d, "panel_x", 0), (int)Json.Num(d, "panel_y", 0));
@@ -745,6 +740,7 @@ namespace Yiqikan
         {
             if (!settings.Dual) return;
             d["dock"] = dockSide;
+            d["bars"] = wide ? "auto" : "fixed";
             if (panel != null && panel.WindowState == FormWindowState.Normal)
             {
                 bool away = playerShown && panelHome.HasValue && panel.Location == panelPlaced;      // 只是给放映窗让位

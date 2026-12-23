@@ -329,7 +329,7 @@
           '<section class="yqk-stage" id="yqk-stage">' +
             '<section class="yqk-landing" id="yqk-landing"></section>' +
             '<div id="video-slot" aria-label="视频播放区域" hidden></div>' +
-            '<button type="button" class="yqk-dock-ear yqk-side-ear" id="yqk-side-ear" data-act="toggle-fold" data-video-hole hidden></button>' +
+            '<button type="button" class="yqk-dock-ear yqk-side-ear" id="yqk-side-ear" data-act="toggle-fold" data-float="ear" hidden></button>' +
             '<div class="yqk-drop-zone" id="yqk-drop-zone" data-video-hole hidden></div>' +
             '<div class="yqk-deck" id="yqk-deck" hidden></div>' +
           '</section>' +
@@ -431,8 +431,8 @@
     let lastSideEarKey = "";
 
     const tools = global.YqkControls
-      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard })
-      : { update: function () {}, updateSideButton: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
+      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar })
+      : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
     // 悬停时说清楚松手会跳到哪、影响谁。
     const bar = global.YqkSeekbar ? global.YqkSeekbar.mount({
@@ -499,27 +499,31 @@
     }
 
     // -------------------------------------------------------- 中键拆解：主要界面悬成卡片，点一张切过去
+    // 抽屉各属于哪个界面。双窗口时这些界面都开在面板里。
+    const PAGE_OF = { plugins: "market", settings: "settings", trash: "trash", open: "add", url: "link",
+      join: "room", create: "room", invite: "invite", library: "search" };
+    const WITHIN = { link: "add", invite: "room", search: "list" };
+
     function screenNow() {
-      const form = { plugins: "market", settings: "settings", trash: "trash", open: "add", url: "add",
-        join: "room", create: "room", invite: "room", library: "list" }[st.drawer?.type];
+      const form = PAGE_OF[st.drawer?.type];
       if (form) return form;
       if (showPlayerStage()) return "player";
       if (st.room.active) return st.listScope === "room" ? "room" : "list";
       return st.historyExpanded && st.historyEnabled && st.history.length ? "history" : "list";
     }
 
+    /** 所有能摆成卡片的界面。extra 是默认不摆的；when 说明现在为什么没有它，只在自定义时列出。 */
     function listScreens() {
       const pb = st.playback, room = st.room, now = screenNow();
       const all = [], beside = st.docked === "none" ? "" : st.docked === "left" ? "left" : "right";
-      const add = (id, name, title, note, more) => all.push(Object.assign({ id, icon: name, title, note, here: id === now,
+      const add = (id, name, title, note, more) => all.push(Object.assign({ id, icon: name, title, note, here: id === now || id === WITHIN[now],
         // 双窗口时，放映窗只有放映，其余都在面板里。side 是另一扇窗口所在的方向。
         side: st.role === "player" && id !== "player" ? beside
           : st.role === "panel" && id === "player" ? (beside && (beside === "left" ? "right" : "left")) : undefined }, more));
-      if (st.role !== "combined" || hasStageMedia()) {
-        add("player", "cinema", st.role === "combined" ? "大画面" : "放映窗", pb.loaded ? pb.title || "正在播放" : "还没有影片",
-          pb.loaded ? { still: true, lines: [(pb.paused ? "已暂停 · " : "") + fmtTime(pb.pos) + " / " + fmtTime(pb.dur)],
-            pct: pb.dur > 0 ? Math.min(100, pb.pos / pb.dur * 100) : 0 } : null);
-      }
+      add("player", "cinema", st.role === "combined" ? "大画面" : "放映窗", pb.loaded ? pb.title || "正在播放" : "还没有影片",
+        pb.loaded ? { still: true, lines: [(pb.paused ? "已暂停 · " : "") + fmtTime(pb.pos) + " / " + fmtTime(pb.dur)],
+          pct: pb.dur > 0 ? Math.min(100, pb.pos / pb.dur * 100) : 0 }
+          : st.role === "combined" && !hasStageMedia() ? { when: "有影片时出现" } : null);
       const names = (items, tail) => items.slice(0, 3).map(it => itemLabel(it) + (tail ? tail(it) : ""));
       const fresh = st.queue.items.filter(it => !it.played);
       add("list", "list", "我的片单", st.queue.total ? st.queue.total + " 部" : "还是空的",
@@ -528,16 +532,22 @@
         const said = room.chat.filter(m => m && m.name && m.text).slice(-1)[0];
         add("room", "users", room.name || "放映室", room.members.length + " 人在房间",
           { faces: room.members.map(m => m.name), lines: said ? [said.name + "：" + said.text] : [] });
-      } else if (isPluginEnabled("sync") || !st.plugins.length) add("room", "users", "房间", "加入或创建", { lines: ["和朋友同步看"] });
-      if (!room.active && st.historyEnabled && st.history.length) {
-        add("history", "history", "最近看过", "仅存本机", { lines: names(st.history, h => h.done ? "" : " · " + fmtTime(h.pos)) });
+      } else {
+        add("room", "users", "房间", "加入或创建", isPluginEnabled("sync") || !st.plugins.length
+          ? { lines: ["和朋友同步看"] } : { when: "启用同看后出现" });
       }
+      add("history", "history", "最近看过", "仅存本机", !room.active && st.historyEnabled && st.history.length
+        ? { lines: names(st.history, h => h.done ? "" : " · " + fmtTime(h.pos)) }
+        : { when: room.active ? "不在房间时出现" : "有记录后出现" });
       add("add", "plus", "添加影片", "本地文件或链接", { lines: ["也可以直接拖进窗口"] });
       const on = st.plugins.filter(p => p.enabled);
       add("market", "plug", "插件市场", on.length ? "已启用 " + on.length + " 个内置插件" : "", { lines: on.slice(0, 3).map(p => p.name || p.plugin_id) });
       add("trash", "trash", "回收站", st.trash.personal.total ? st.trash.personal.total + " 项" : "是空的",
         { lines: st.trash.personal.total ? names(st.trash.personal.items) : ["移出片单的影片会留在这里"] });
       add("settings", "settings", "偏好设置", THEME_LABELS[st.theme], { lines: ["播完行为、窗口位置"] });
+      if (global.YqkLibrary) add("search", "search", "搜索片单", "片名、来源、看没看过", { extra: true, lines: ["Ctrl+F 也能打开"] });
+      add("link", "link", "粘贴链接", "网页或直链", { extra: true, lines: ["B 站等视频网址"] });
+      add("invite", "adduser", "邀请朋友", "复制邀请给朋友", room.active ? { extra: true } : { extra: true, when: "进房间后出现" });
       return all;
     }
 
@@ -556,8 +566,10 @@
         if (st.drawer) closeDrawer();
         return handleAction("go-player");
       }
+      if (id === "invite" && !st.room.active) id = "room";
       const form = { market: ["plugins", "drawer-plugins"], settings: ["settings", "drawer-settings"],
-        trash: ["trash", "drawer-trash"], add: ["open", "drawer-open"] }[id];
+        trash: ["trash", "drawer-trash"], add: ["open", "drawer-open"], link: ["url", "drawer-url"],
+        invite: ["invite", "drawer-invite"], search: ["library", "drawer-library"] }[id];
       if (form) {
         if (st.drawer?.type !== form[0]) await handleAction(form[1]);
         return windowResize;
@@ -586,9 +598,9 @@
       snapshot: requestSnapshot, screens: listScreens, go: openScreen,
     }) : { active: false, toggle() {}, abort() {}, destroy() {} };
 
-    function explodeAt(x, y) {
+    function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
-      if (!dropState.active && !internalDrag && !st.draggingSeek) boom.toggle(x, y);
+      if (!dropState.active && !internalDrag && !st.draggingSeek) boom.toggle(x, y, edit);
     }
 
     let compactByChoice = false;
@@ -1177,7 +1189,8 @@
 
     // 提示留在片单与成员之间。侧栏关闭时改用浮层，不占用画面尺寸。
     function placeNotices() {
-      const floating = elShell.classList.contains("cinema")
+      // 放映窗的侧栏只是一张浮卡，提示不跟进去。
+      const floating = st.role === "player" || elShell.classList.contains("cinema")
         ? !elShell.classList.contains("peek") && !st.drawer : st.folded;
       if (floating && notices.parentElement !== elShell) elShell.append(notices);
       if (!floating && notices.parentElement !== elSide) elSideBody.before(notices);
@@ -1193,10 +1206,14 @@
       placeNotices();
       renderDockEar();
       renderSideEar();
-      tools.updateSideButton();
     }
 
+    // 放映窗只管放映：功能页都开在旁边的面板里，不在这边再摆一份。
+    // 全屏看不到面板，本机确认（信任、退出、分享）和粘贴进来的链接也得就地处理，这些在画面上出一张浮卡。
     function openDrawer(drawer) {
+      if (st.role === "player" && !st.fullscreen && !drawer.value && !drawer.invite && PAGE_OF[drawer.type]) {
+        return openScreen(PAGE_OF[drawer.type]);
+      }
       st.drawer = drawer;
       syncWindow();
       syncSideVisibility();
@@ -1680,6 +1697,7 @@
         }
       } else if (type === "window.fullscreen_changed") {
         st.fullscreen = Boolean(payload.enabled);
+        renderHeader();
         renderDeck();
         renderSideEar();
       } else if (type === "plugin.event" && payload.plugin_id === "sync") {
@@ -2043,10 +2061,13 @@
         '</div>';
 
       // 顶栏右：全应用唯一的房间入口 + 轻量外观与侧栏开关
+      // 面板就在旁边时，房间、邀请和退出都在它上面，放映窗不重复摆
+      const beside = st.role === "player" && st.panelVisible !== false && !st.fullscreen;
+      const leaveHtml = beside ? "" :
+        '<button type="button" class="yqk-btn sm" data-act="drawer-leave" title="退出房间">退出房间</button>';
       let rightRoomHtml = "";
       if (inRoom && st.room.connecting) {
-        rightRoomHtml = '<span class="yqk-connecting" role="status">重连中</span>' +
-          '<button type="button" class="yqk-btn sm" data-act="drawer-leave">退出房间</button>';
+        rightRoomHtml = '<span class="yqk-connecting" role="status">重连中</span>' + leaveHtml;
       } else if (inRoom) {
         const stack = st.room.members.slice(0, 3).map(function (m) { return avatar(m.name, 22); }).join("");
         rightRoomHtml =
@@ -2054,12 +2075,11 @@
             '<div class="yqk-peer-stack">' + stack + '</div>' +
             '<span class="yqk-num">' + st.room.members.length + ' 人</span>' +
           '</div>' +
-          '<button type="button" class="yqk-btn sm" data-act="drawer-invite">邀请</button>' +
+          (beside ? "" : '<button type="button" class="yqk-btn sm" data-act="drawer-invite">邀请</button>') +
           (following && st.playback.loaded
             ? '<button type="button" class="yqk-btn sm" data-act="mode-solo" title="独自浏览或回看，不影响朋友">自己看</button>'
-            : "") +
-          '<button type="button" class="yqk-btn sm" data-act="drawer-leave" title="退出房间">退出房间</button>';
-      } else {
+            : "") + leaveHtml;
+      } else if (!beside) {
         rightRoomHtml =
           '<button type="button" class="yqk-btn sm" data-act="drawer-room" aria-controls="yqk-drawer" title="加入或创建房间"' +
           (!syncEnabled ? " disabled" : "") + '>' + icon("users", 15) + '房间</button>';
@@ -2115,7 +2135,6 @@
       if (content !== headerContent) {
         headerContent = content;
         elHeader.innerHTML = content;
-        tools.updateSideButton();
       }
     }
 
@@ -3065,6 +3084,13 @@
               '<div class="yqk-pref-title">界面外观</div>' +
               seg("pref-theme", st.theme, themeOpts) +
             '</div>' +
+            (global.YqkExplode
+              ? '<div class="yqk-pref-group">' +
+                  '<div class="yqk-pref-title">中键切换界面</div>' +
+                  '<button type="button" class="yqk-btn plain wide" data-act="boom-edit">' + icon("grip", 14) + '选择常用界面和顺序</button>' +
+                  '<small class="yqk-pref-hint">在画面或空白处按鼠标中键，这些界面会悬成卡片供你切换。</small>' +
+                '</div>'
+              : "") +
           '</div>' +
           '<div class="yqk-drawer-foot">' +
             '<button type="button" class="yqk-btn quiet sm" data-act="reset-layout" title="恢复默认窗口尺寸">恢复默认尺寸</button>' +
@@ -3666,38 +3692,30 @@
     }
 
     function renderSideEar() {
+      // 放映窗空着时也要留着它，不然面板收起后就叫不回来了。
       const show = Boolean(showPlayerStage() && !st.fullscreen && !st.pip &&
-        (st.role === "player" || st.role === "combined"));
-      if (!show) {
-        if (lastSideEarKey !== "off") {
-          lastSideEarKey = "off";
-          elSideEar.hidden = true;
-          notifyLayout();
-        }
-        return;
-      }
+        (st.role === "player" || (st.role === "combined" && !elDeck.hidden)));
       const side = st.role === "player" && st.docked === "left" ? "left" : "right";
       const expanded = st.role === "player"
         ? st.panelVisible !== false
         : (elShell.classList.contains("cinema") ? (!!st.drawer || elShell.classList.contains("peek")) : !st.folded);
-      // 展开时箭头指向侧边栏一侧（向右/左推回），收起时反向拉出；与接缝对面拉耳相向防误认
-      const arrow = side === "right" ? (expanded ? "right" : "back") : (expanded ? "back" : "right");
-      const label = st.role === "player"
-        ? (expanded ? "收起侧边栏" : "展开侧边栏")
-        : (expanded ? "收起侧栏" : "展开侧栏");
-      const key = side + "|" + expanded + "|" + st.role;
+      const key = show && side + "|" + expanded + "|" + st.role;
       if (key === lastSideEarKey) return;
-      const wasHidden = elSideEar.hidden;
       lastSideEarKey = key;
-      elSideEar.hidden = false;
-      elSideEar.dataset.side = side;
-      elSideEar.classList.toggle("lit", expanded);
-      elSideEar.title = label;
-      elSideEar.setAttribute("aria-label", label);
-      elSideEar.setAttribute("aria-expanded", String(expanded));
-      const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
-      elSideEar.innerHTML = side === "left" ? (icon(arrow, 13) + tipHtml) : (tipHtml + icon(arrow, 13));
-      if (wasHidden) notifyLayout();
+      elSideEar.hidden = !show;
+      if (show) {
+        // 展开时箭头指向侧边栏一侧（向右/左推回），收起时反向拉出；与接缝对面拉耳相向防误认
+        const arrow = side === "right" ? (expanded ? "right" : "back") : (expanded ? "back" : "right");
+        const label = (expanded ? "收起" : "展开") + (st.role === "player" ? "侧边栏" : "侧栏");
+        Object.assign(elSideEar.dataset, { side, icon: arrow, label });
+        elSideEar.classList.toggle("lit", expanded);
+        elSideEar.title = label;
+        elSideEar.setAttribute("aria-label", label);
+        elSideEar.setAttribute("aria-expanded", String(expanded));
+        const tipHtml = '<span class="yqk-ear-tip" aria-hidden="true">' + label + '</span>';
+        elSideEar.innerHTML = side === "left" ? (icon(arrow, 14) + tipHtml) : (tipHtml + icon(arrow, 14));
+      }
+      notifyLayout();
     }
 
     function renderAll() {
@@ -3916,7 +3934,7 @@
               const res = await client.request("window.panel_visible", { on });
               st.panelVisible = typeof res?.panel_visible === "boolean" ? res.panel_visible : on;
               renderSideEar();
-              tools.updateSideButton();
+              renderHeader();
             } catch (err) {
               showToast("error", (err && err.message) || "切换侧边栏失败");
             }
@@ -4080,6 +4098,11 @@
             else showToast("info", "当前环境未启用自定义窗口记忆");
           }
           return;
+        case "boom-edit": {
+          const r = elShell.getBoundingClientRect();
+          explodeAt(r.left + r.width / 2, r.top + r.height / 2, true);
+          return;
+        }
         case "edit-external":
           openDrawer({ type: "invite", edit: true });
           return;
@@ -4786,14 +4809,6 @@
       }
     }
 
-    function syncSideEarHole() {
-      notifyLayout();
-    }
-    elSideEar.addEventListener("pointerenter", syncSideEarHole);
-    elSideEar.addEventListener("pointerleave", syncSideEarHole);
-    elSideEar.addEventListener("focus", syncSideEarHole);
-    elSideEar.addEventListener("blur", syncSideEarHole);
-
     root.addEventListener("click", onRootClick);
     document.addEventListener("keydown", onKeyDown);
     // 按下中键默认会进入自动滚动，拦掉。松开才算一次，拆开后整层都在 body 上，所以听 document。
@@ -4832,10 +4847,6 @@
         clearTimeout(snapTimer);
         clearTimeout(tabHoverTimer);
         elShell.removeEventListener("yqk-layout", placeNotices);
-        elSideEar.removeEventListener("pointerenter", syncSideEarHole);
-        elSideEar.removeEventListener("pointerleave", syncSideEarHole);
-        elSideEar.removeEventListener("focus", syncSideEarHole);
-        elSideEar.removeEventListener("blur", syncSideEarHole);
         root.removeEventListener("click", onRootClick);
         elHeader.removeEventListener("mousedown", movePanel);
         root.removeEventListener("dragstart", onRowDragStart);

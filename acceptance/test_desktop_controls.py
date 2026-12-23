@@ -89,12 +89,16 @@ async def check(app):
     await tool("sub")
     print("PASS danmaku settings restored after disable/enable")
     await app.until("find('#yqk-toast').hidden", 6)
-    ear = "#yqk-side-ear[data-act=toggle-fold][data-video-hole]"
+    ear = "#yqk-side-ear[data-act=toggle-fold][data-float]"
     for name in ["wide", "fs", "pip"]:
         await tool(name)
         await app.until("find('#yqk-shell').classList.contains('cinema')")
         if name == "pip":
             await app.until("innerWidth<500")
+            for _ in range(20):             # 页面可能比窗口先知道自己变小了
+                if rig.u.GetWindowLongW(app.hwnd, -20) & 8:
+                    break
+                await asyncio.sleep(.05)
             assert rig.u.GetWindowLongW(app.hwnd, -20) & 8  # WS_EX_TOPMOST
         if name == "wide":
             await click(app, ear)

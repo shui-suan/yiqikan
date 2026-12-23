@@ -50,6 +50,7 @@
     clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
     dockLeft: "M4.8 4h14.4Q22 4 22 6.8v10.4q0 2.8-2.8 2.8H4.8Q2 20 2 17.2V6.8Q2 4 4.8 4ZM9 4.4v15.2",
     detach: "M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M12 8v8",
+    pin: "M13 3l8 8-3 1-4 4-1 4-9-9 4-1 4-4zM9 15l-6 6",
     unlock: "M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2M7 10V7a5 5 0 0 1 9.5-2.1M12 14v3",
   };
 
@@ -138,5 +139,5 @@
     );
   }
 
-  global.YqkIcons = { icon: icon, logo: logo, avatar: avatar };
+  global.YqkIcons = { icon: icon, logo: logo, avatar: avatar, path: name => GLYPHS[name] || "" };
 })(window);

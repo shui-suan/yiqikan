@@ -538,23 +538,25 @@ check("打开影片位于播控区，倍速可直接选择，按 Esc 只关闭�
   assert.equal(await p.locator(".yqk-shell.cinema").count(), 1);
 });
 
-check("两侧锁在画面中线，锁住后普通窗口与宽屏移动鼠标只唤醒锁，解锁恢复原布局", async p => {
+check("两侧锁同高、和拉耳错开，锁住后普通窗口与宽屏移动鼠标只唤醒锁，解锁恢复原布局", async p => {
   const slot = p.locator("#video-slot");
-  const locks = p.locator("[data-tool=lock][data-video-hole]");
+  const locks = p.locator("[data-tool=lock][data-float=lock]");
   const chrome = p.locator("#yqk-header:visible,#yqk-deck:visible");
   const move = () => p.evaluate(() => window.YqkPreview.mock.hostEvent("window.pointer", {active: true}));
   const centered = async () => {
-    const frame = await slot.boundingBox();
+    const frame = await slot.boundingBox(), rows = [];
     assert.equal(await locks.count(), 2);
     for (const edge of ["#yqk-btn-lock", "#yqk-btn-lock-right"]) {
       const b = await p.locator(edge).boundingBox();
-      assert.ok(b && Math.abs(b.y + b.height / 2 - frame.y - frame.height / 2) < 1);
+      assert.ok(b && Math.abs(b.y + b.height / 2 - frame.y - frame.height / 2) < 70);
+      rows.push(b.y);
       const gap = edge.endsWith("right") ? frame.x + frame.width - b.x - b.width : b.x - frame.x;
       const ear = p.locator('#yqk-side-ear[data-side="' + (edge.endsWith("right") ? "right" : "left") + '"]:visible');
       const handle = await ear.count() ? await ear.boundingBox() : null;
-      assert.ok(gap > 0 && gap <= (handle ? 48 : 24));
-      if (handle) assert.ok(gap > handle.width, "锁与侧栏按钮须各有独立点击区域");
+      assert.ok(gap > 0 && gap <= 24);
+      if (handle) assert.ok(b.y + b.height + 12 <= handle.y, "锁与侧栏按钮须各有独立点击区域");
     }
+    assert.equal(rows[0], rows[1]);
   };
   for (const wide of [false, true]) {
     if (wide) await p.click("#yqk-btn-wide");
@@ -562,6 +564,7 @@ check("两侧锁在画面中线，锁住后普通窗口与宽屏移动鼠标只�
     await centered();
     const before = await slot.boundingBox();
     await p.click("#yqk-btn-lock-right");
+    await p.waitForSelector("#yqk-shell.locked");          // 宽屏时先放完收起动作
     assert.equal(await chrome.count(), 0);
     assert.equal(await p.isVisible("#yqk-side-ear"), false);
     assert.equal(await p.locator("[data-tool=lock][aria-pressed=true]").count(), 2);
@@ -873,7 +876,7 @@ check("独立放映窗边缘收放侧栏，按钮响应窗口状态，保留未�
   await p.setViewportSize({width:765,height:540});
   await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation",
     {role:"player", docked:"right", player_visible:true, panel_visible:true}));
-  const toggle = p.locator(".role-player #yqk-side-ear[data-act=toggle-fold][data-video-hole]");
+  const toggle = p.locator(".role-player #yqk-side-ear[data-act=toggle-fold][data-float=ear]");
   await toggle.waitFor();
   for (const action of ["toggle-fold", "cycle-theme", "drawer-settings", "drawer-plugins"])
     assert.equal(await p.locator('#yqk-header [data-act="' + action + '"]').count(), 0);
@@ -895,8 +898,12 @@ check("独立放映窗边缘收放侧栏，按钮响应窗口状态，保留未�
     assert.equal(await p.isVisible("#yqk-side"), false);
   }
   await expectPanel(true);
+  // 面板就在旁边时，顶栏不重复摆邀请和退出；收起面板才补上
+  const room = p.locator("#yqk-header :is([data-act=drawer-invite],[data-act=drawer-leave])");
+  assert.equal(await room.count(), 0);
   await toggle.click();
   await expectPanel(false);
+  assert.equal(await room.count(), 2);
   await toggle.click();
   await expectPanel(true);
   await p.evaluate(() => YqkPreview.mock.hostEvent("window.state", {panel_visible:false}));
@@ -2018,6 +2025,169 @@ check("双窗口里选另一扇窗口的界面会转过去，锁定时不拆，�
   assert.deepEqual(await p.evaluate(() => [YqkPreview.app.getState().view, YqkPreview.app.getState().playerExpanded, sent.length]), ["player", true, 1]);
   await p.evaluate(() => YqkPreview.app.go("settings"));
   assert.equal(await p.evaluate(() => YqkPreview.app.getState().drawer.type), "settings");
+});
+
+check("放映窗里的功能页都开到面板，本机确认只出一张小卡片，全屏时才就地打开", async (p, act, choose) => {
+  await choose("room");
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview, request = mock.request;
+    window.sent = [];
+    mock.request = (type, data) => type === "window.go" ? (sent.push(data.to), Promise.resolve({})) : request.call(mock, type, data);
+    window.full = on => mock.hostEvent("window.fullscreen_changed", { enabled: on });
+    window.shown = () => ["#yqk-side", "#yqk-drawer", "#yqk-nav", "#yqk-side-body"].map(s => document.querySelector(s).offsetWidth > 0);
+    mock.hostEvent("window.presentation", { role: "player", docked: "right", player_visible: true, panel_visible: true, wide: true });
+  });
+  const slot = await p.locator("#video-slot").boundingBox();
+  await act("drawer-open");
+  await p.keyboard.press("Control+f");
+  assert.deepEqual(await p.evaluate(() => [sent, YqkPreview.app.getState().drawer, shown()]),
+    [["add", "search"], null, [false, false, false, false]]);
+  // 收起面板后顶栏补上房间按钮。邀请会叫出面板，退出要确认，就地问
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.state", { panel_visible: false }));
+  await act("drawer-invite");
+  assert.equal(await p.evaluate(() => sent.at(-1)), "invite");
+  await act("drawer-leave");
+  assert.deepEqual(await p.evaluate(() => shown()), [true, true, false, false]);
+  const card = await p.locator("#yqk-side").boundingBox(), lock = await p.locator("#yqk-btn-lock-right").boundingBox();
+  assert.ok(card.width < 360 && card.height < 320 && card.x + card.width < lock.x, JSON.stringify([card, lock]));
+  assert.deepEqual(await p.locator("#video-slot").boundingBox(), slot);
+  await p.keyboard.press("Escape");
+  assert.deepEqual(await p.evaluate(() => shown()), [false, false, false, false]);
+  await p.evaluate(() => full(true));
+  for (const id of ["drawer-invite", "drawer-open"]) {
+    const count = await p.evaluate(() => sent.length);
+    await act(id);
+    assert.deepEqual(await p.evaluate(() => [shown(), sent.length]), [[true, true, false, false], count]);
+    await p.keyboard.press("Escape");
+  }
+  assert.equal(await p.locator("#yqk-side-ear").isVisible(), false);
+});
+
+check("上下栏先拉帘再撤掉，中途动鼠标会退回去；双窗口时 Esc 不关自动收起", async (p, act, choose) => {
+  await choose("solo");
+  await p.click("#btn-hide-ribbon");
+  await p.evaluate(() => {
+    const { mock } = YqkPreview, request = mock.request;
+    window.modes = [];
+    mock.request = (type, data) => { if (type === "window.wide") modes.push(data.enabled); return request.call(mock, type, data); };
+    window.steps = [];
+    const shell = document.querySelector("#yqk-shell");
+    new MutationObserver(() => steps.push(["tucking", "idle"].filter(c => shell.classList.contains(c)).join())).observe(shell, { attributeFilter: ["class"] });
+    mock.hostEvent("window.presentation", { role: "player", docked: "right", player_visible: true, panel_visible: true, wide: true });
+  });
+  const bars = p.locator("#yqk-header:visible,#yqk-deck:visible");
+  const wake = () => p.evaluate(() => YqkPreview.mock.hostEvent("window.pointer", { active: true }));
+  await p.waitForFunction(() => document.querySelector("#yqk-shell.cinema.tucking"), null, { timeout: 4000, polling: 20 });
+  assert.equal(await bars.count(), 2, "帘子没拉完就撤了栏");
+  await wake();
+  await p.waitForTimeout(260);
+  assert.equal(await p.locator("#yqk-shell:is(.tucking,.idle)").count(), 0);
+  await p.waitForSelector("#yqk-shell.cinema.idle", { timeout: 4000 });
+  assert.equal(await bars.count(), 0);
+  assert.ok(await p.evaluate(() => steps.indexOf("tucking") >= 0 && steps.lastIndexOf("tucking") < steps.lastIndexOf("idle")));
+  await wake();
+  assert.equal(await bars.count(), 2);
+  await p.keyboard.press("Escape");
+  assert.deepEqual(await p.evaluate(() => modes), []);
+  assert.equal(await p.getAttribute("#yqk-btn-wide", "aria-label"), "固定上下栏（W）");
+  await p.keyboard.press("w");
+  assert.deepEqual(await p.evaluate(() => modes), [false]);
+});
+
+check("画面上的锁和拉耳画成平滑半透明的图，位置跟着网页里的按钮，图只画一次", async (p, act, choose) => {
+  await choose("solo");
+  const result = await p.evaluate(async () => {
+    YqkPreview.mock.hostEvent("window.presentation", { role: "player", docked: "right", player_visible: true, panel_visible: true, wide: true });
+    YqkPreview.mock.hostEvent("window.pointer", { active: true });
+    const out = {};
+    for (const el of document.querySelectorAll("[data-float]")) {
+      const f = YqkFloats.face(el, 1.5), box = el.getBoundingClientRect(), images = YqkFloats.images(f.face), alpha = [];
+      for (const url of images) {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const c = document.createElement("canvas"), g = c.getContext("2d");
+        c.width = img.width; c.height = img.height;
+        g.drawImage(img, 0, 0);
+        const seen = new Set(g.getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 3));
+        alpha.push([seen.has(0), seen.size > 20, img.width === Math.round(f.width * 1.5), img.height === Math.round(f.height * 1.5)]);
+      }
+      out[el.id] = { alpha, same: YqkFloats.images(YqkFloats.face(el, 1.5).face) === images, differ: images[0] !== images[1],
+        edge: f.x <= box.left && f.x + f.width >= box.right, mid: Math.abs(f.y + f.height / 2 - box.top - box.height / 2) };
+    }
+    return out;
+  });
+  assert.deepEqual(Object.keys(result).sort(), ["yqk-btn-lock", "yqk-btn-lock-right", "yqk-side-ear"]);
+  for (const [id, r] of Object.entries(result)) {
+    assert.deepEqual(r.alpha, [[true, true, true, true], [true, true, true, true]], id);      // 有透明处，也有过渡的边
+    assert.ok(r.same && r.differ && r.edge && r.mid < 1, id + JSON.stringify(r));
+  }
+});
+
+check("中键卡片可以自选和拖动排序，存在本机，恢复默认，至少留一张", async (p, act, choose) => {
+  await choose("solo");
+  const list = () => p.locator(".boom-cell").evaluateAll(all => all.sort((a, b) => a.style.order - b.style.order)
+    .map(c => c.firstElementChild).map(el => el.dataset.screen + (el.classList.contains("off") ? "-" : "")));
+  const tap = id => p.click(`.boom-card[data-screen=${id}]`, { force: true });
+  await explode(p);
+  await p.click("[data-boom=edit]", { force: true });
+  const all = ["player", "list", "room", "history", "add", "market", "trash", "settings", "search-", "link-", "invite-"];
+  assert.deepEqual(await list(), all);
+  await p.mouse.click(4, 400);                                                   // 点空了不会收场
+  await tap("search");
+  await tap("trash");
+  await tap("history");
+  await p.waitForTimeout(300);
+  const from = await p.locator(".boom-card[data-screen=search]").boundingBox(), to = await p.locator(".boom-card[data-screen=player]").boundingBox();
+  await p.mouse.move(from.x + 40, from.y + 30);
+  await p.mouse.down();
+  await p.mouse.move(from.x + 60, from.y + 20, { steps: 3 });
+  await p.mouse.move(to.x + 40, to.y + 30, { steps: 6 });
+  await p.mouse.up();
+  const mine = ["search", "player", "list", "room", "history-", "add", "market", "trash-", "settings", "link-", "invite-"];
+  assert.deepEqual(await list(), mine, "拖动后的次序不对，或松手被当成了点击");
+  await p.focus(".boom-card[data-screen=market]");
+  await p.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.screen), "market");
+  await p.keyboard.press("Escape");                                              // 第一次只是收好
+  const picked = ["search", "player", "list", "room", "market", "add", "settings"];
+  assert.deepEqual(await list(), picked);
+  assert.deepEqual(await cards(p).then(ids => ids.length), picked.length);
+  await p.keyboard.press("Escape");
+  await landed(p);
+  await explode(p);
+  assert.deepEqual(await list(), picked);
+  await p.keyboard.press("1");
+  await landed(p);
+  assert.deepEqual(await opened(p), ["player", "library", false]);
+  await explode(p);
+  assert.equal(await p.locator(".boom-card.here").getAttribute("data-screen"), "search");
+  await p.keyboard.press("Escape");
+  await landed(p);
+  await act("drawer-close").catch(() => p.keyboard.press("Escape"));
+  // 偏好设置里也能进
+  await p.evaluate(() => YqkPreview.app.go("settings"));
+  await act("boom-edit");
+  await p.waitForSelector(".yqk-boom.editing");
+  for (const id of ["search", "player", "list", "room", "market", "add"]) await tap(id);
+  await tap("settings");
+  await p.getByText("至少留一张").waitFor();
+  assert.deepEqual((await list()).filter(id => !id.endsWith("-")), ["settings"]);
+  await p.click("[data-boom=reset]");
+  assert.deepEqual(await list(), all);
+  assert.equal(await p.evaluate(() => localStorage.getItem("yqk.boom")), null);
+  await p.click("[data-boom=done]");
+  assert.deepEqual(await list(), all.filter(id => !id.endsWith("-")));
+  await p.evaluate(() => localStorage.setItem("yqk.boom", '{"order":["invite","list"],"on":["invite"]}'));
+  await p.mouse.click(300, 300, { button: "middle" });
+  await landed(p);
+  await explode(p);                                                              // 没见过的界面照常摆出来，暂时没有的不摆
+  assert.deepEqual(await list(), ["player", "room", "history", "add", "market", "trash", "settings"]);
+  await p.keyboard.press("Escape");
+  await landed(p);
+  await p.evaluate(() => localStorage.setItem("yqk.boom", "坏的"));
+  await explode(p);
+  assert.equal((await list()).length, 8);
 });
 
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {

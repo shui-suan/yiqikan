@@ -1,6 +1,6 @@
 # 一起看验收
 
-## 从源码包复测 Test16
+## 从源码包复测 Test17
 
 从源码根目录执行，使用 Python 3.13+。第一次参与可先看[贡献指南](../CONTRIBUTING.md)。`core`、`market`、`room` 和 `web` 组无需预先构建桌面包。各组依赖见下表，按需单独运行即可。
 
@@ -35,7 +35,7 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 
 双窗验收覆盖同一配置退出后立即重开和延迟 200 毫秒重开。重开时不传 `--debug`，检查本轮宿主和 mpv 的窗口、日志与视频尺寸。中键验收向测试窗口发送 Windows 中键消息，在 WebView2 中派发键盘事件，检查全屏返回和跨窗口导航。
 
-v0.9.0 和波浪进度条整合版的离线包同名，请分别存放。另设 `YQK_PREVIOUS` 指向 v0.9.0 双窗包目录，`YQK_RELEASES` 指向整合版双窗包目录，执行 `python -B -X utf8 acceptance/test_desktop_market_upgrade.py`。脚本用临时副本检查配色、进度条、授权、旧版保护格式 4 存档，以及卸载波浪插件后退回旧版。两个包必须各自带校验文件。
+设 `YQK_PREVIOUS` 指向 v0.9.0（Test16）双窗包目录，`YQK_RELEASES` 指向 Test17 双窗包目录，执行 `python -B -X utf8 acceptance/test_desktop_market_upgrade.py`。脚本用临时副本检查配色、进度条、授权、旧版保护格式 4 存档，以及卸载波浪插件后退回旧版。两个包必须各自带校验文件。
 
 每个组可单独运行。`--verbose` 显示完整测试输出，可能包含测试路径。可选的 `--report` 须指向新文件，包含测试程序、状态、耗时以及所用压缩包的 SHA-256。中断后看 `running`，重新执行对应组时改用另一文件名。`complete` 只表示执行结束。请同时检查退出码与每行 `status`，有失败或跳过都会返回非零。程序数量与单项断言数分开统计。
 

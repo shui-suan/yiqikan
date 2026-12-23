@@ -16,7 +16,11 @@ import rig  # noqa: E402
 
 
 async def click(app, selector):
+    """点页面上的按钮。上下栏自动收起时先动一下鼠标，跟真人操作一样。"""
     ok = await app.js("""(() => {
+        if (document.querySelector('#yqk-shell.cinema:is(.idle,.tucking)'))
+            chrome.webview.dispatchEvent(new MessageEvent('message',
+                {data: {event: true, type: 'window.pointer', payload: {active: true}}}));
         const e = [...document.querySelectorAll('%s')].find(n => n.offsetWidth && !n.disabled);
         if (!e) return false;
         e.click();
@@ -54,6 +58,7 @@ async def pick(app, selector, file=None):
 
 async def fit(app):
     """比较宿主客户区内的真实 mpv 窗口和网页占位区域，按设备像素计算。"""
+    real = rect = None
     for _ in range(40):
         await asyncio.sleep(.08)
         if await app.js("document.querySelector('#yqk-side').getAnimations().some(a => a.playState==='running')"):
@@ -69,7 +74,7 @@ async def fit(app):
             real = [x - ox, y - oy, x - ox + w, y - oy + h]
             if w > 1 and h > 1 and max(abs(a - b) for a, b in zip(real, rect)) <= 1:
                 return real
-    raise AssertionError("播放器位置和视频区域不一致")
+    raise AssertionError("播放器位置和视频区域不一致：播放器 %s，网页 %s" % (real, rect))
 
 
 async def run(app, scale):
