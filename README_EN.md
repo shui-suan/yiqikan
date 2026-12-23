@@ -8,30 +8,49 @@ Each computer plays its own copy or opens the source URL independently. The room
 
 **v0.9.0 (Test16) is a preview release.** The video and the side panel open in separate windows by default. The interface is in Chinese. The steps below include the button labels you’ll see on screen.
 
+> [!IMPORTANT]
+> **Run `Setup.cmd` before opening `Yiqikan.exe` for the first time.** If you see a missing `mpv.exe` message, run setup in the extracted folder and wait for **准备完成** (Setup complete).
+
+[First run](#first-run) · [Watch with friends](#try-a-watch-party-on-your-lan) · [Playback controls](#using-the-player) · [Plugin settings](#plugin-settings) · [Upgrading](#upgrading)
+
 ## First run
 
 1. Use Windows 10 or 11 x64 with the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Extract the entire `Win64-Online.zip` download to a new, writable folder. The desktop app includes Python.
 2. Run **`Setup.cmd`** once to download and verify mpv and yt-dlp. Then open **`Yiqikan.exe`**. You can launch the executable directly on subsequent runs.
-3. Open `media/SyncCheck.mkv` from the panel. Look for color bars and a moving counter. The clip is silent.
+3. The small panel appears first. Click **打开文件** (Open file) and choose `media/SyncCheck.mkv`. The player window opens with color bars and a moving counter. The clip is silent. You can watch on your own without joining a room.
 
 For an offline computer, run setup on a connected PC using the same ZIP. Copy only the verified `app/mpv.exe` and `app/yt-dlp.exe` into the offline copy’s `app/` folder. Run `Setup.cmd` there to check both files. Keep the original folder when upgrading and never share a used `data/` directory.
 
 <details>
-<summary>Download and verify the desktop app with PowerShell</summary>
+<summary>Download, verify and extract v0.9.0 with PowerShell</summary>
 
-Open PowerShell in an empty folder. Both downloads go into the current directory.
+Open PowerShell in an empty folder and run the whole block. It checks the SHA-256 digest before extracting the ZIP.
 
 ```powershell
-curl.exe -fL --retry 3 -O https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip
-curl.exe -fL --retry 3 -O https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip.sha256
-$zip = 'Yiqikan-v0.9.0-Win64-Online.zip'
-$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw -ErrorAction Stop) -split '\s+')[0]
-(Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash -eq $expected
+& {
+    $zip = 'Yiqikan-v0.9.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/$zip"
+    $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
+    if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
+        throw 'Use an empty folder.'
+    }
+    curl.exe -fL --retry 3 -o $zip $url
+    if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($hash -ne '8f45b8b9d2b438f64221e3db8168ebdb1c30abfd4f303e0e378490b8a3173297') {
+        throw 'SHA-256 mismatch.'
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
+}
 ```
 
-Proceed only if both downloads succeed and the last line returns `True`. Extract the ZIP into a new folder. Keep any existing installation intact. Run `Setup.cmd` once before opening `Yiqikan.exe`.
+Open the resulting `Yiqikan-v0.9.0-Win64-Online` folder and follow steps 2 and 3 above.
 
 </details>
+
+<p align="center">
+  <a href="docs/images/test16-seekbar.png"><img src="docs/images/test16-seekbar.png" width="720" alt="v0.9.0 timeline states, separate room and personal progress, and plugin settings in both light and dark mode"></a>
+</p>
 
 ## Try a watch party on your LAN
 
@@ -54,13 +73,26 @@ The [network guide](docs/GUIDE.md#联机方式) also covers virtual networks, TC
 
 - **Watch independently.** Click **自己看** to play on your own. When replaying the same film, the upper timeline tracks the room and the lower one tracks your position. Hover to see the target time and who a seek will affect. Choose **追赶** to catch up gradually or **回到房间** to jump back into sync.
 - **Control playback.** Click to pause, double-click for fullscreen, press `J` for subtitles, `P` for picture-in-picture or `L` to lock the controls. Use `Ctrl+F` to search your personal queue or trash.
-- **Add a plugin.** Click the puzzle icon to browse the eight offline plugins bundled with v0.9.0. Pair any of four color themes with either timeline style. The catalog also includes a break reminder and a Bilibili on-screen comment preset. Builds from the current source add a ninth plugin, 荒野血条, with an animated waveform. Preview a seek before installing, then open the plugin's settings to adjust the waves. Plugins use a restricted JSON format and cannot run third-party scripts.
+- **Show or hide a window.** The triangle on each window toggles the other window. Hiding the player keeps playback going. Closing the player pauses your own playback. Closing the panel exits the app.
+
+## Plugin settings
+
+Click the puzzle icon at the bottom of the panel. **发现** (Discover) offers eight plugins you can install offline. Pair one of four themes with either timeline style. Preview the colors and try a seek before installing. Plugins use a restricted JSON format and cannot run third-party scripts.
+
+To change a setting in v0.9.0, open **已安装** (Installed) and **click the plugin name**. Scroll to **插件设置** (Plugin settings), edit the values, then click **保存设置** (Save settings) or press `Ctrl+S`. The button on the right enables or disables the plugin.
+
+- **观影休息提醒** (Break reminder) counts 45 minutes of actual viewing by default. Pausing or buffering stops the timer. The reminder appears locally and leaves room playback running. Click **重新计时** to restart the timer.
+- **弹幕舒适预设** (On-screen comment preset) keeps Bilibili comments in the top 40% of the picture. Click **开启内置弹幕** in the plugin details to enable the built-in Bilibili comment feature if needed.
 
 All four themes adapt to light and dark mode. This preview uses example titles and chat messages.
 
 <p align="center">
   <a href="docs/TEST16_RELEASE.md"><img src="docs/images/test16-themes.png" width="720" alt="Night, green, pink and monochrome themes in light and dark mode"></a>
 </p>
+
+## Upgrading
+
+Close both versions and keep the old folder as a backup. Before the first launch, copy any existing `queue.json`, `history.json`, `plugins.json`, `window.json`, `plugins/` and `market/installed.json` from the old `data/` into the new empty `data/`, preserving the folder structure. Leave the old `app/` and `runtime.json` behind. Share only the original ZIP or download link with friends.
 
 ## Help test or contribute
 
