@@ -2386,3 +2386,84 @@ check("个人暂停时房间轨继续走，拖动时保留预览进度", async (
   });
   assert.deepEqual(marks,[120,8,95,136]);
 });
+
+check("更新只在收到新版通知后出现，小面板不溢出且按钮始终可点击", async (p, act, choose) => {
+  await choose("empty");
+  await p.addStyleTag({ content: ".preview-ribbon{display:none} #app-root:has(.compact){padding:0} #app-root .yqk-shell.compact{max-width:none}" });
+  const update = p.locator('#yqk-quick [data-act="open-update"]');
+  const state = (available, enabled = true, role = "panel") => p.evaluate(data =>
+    YqkPreview.mock.hostEvent("window.presentation", data),
+    { role, updates:{current:"v0.9.0", enabled, available} });
+  await state(null);
+  assert.equal(await update.count(), 0);
+  await p.evaluate(() => {
+    const client = YqkPreview.mock, request = client.request;
+    window.updateCalls = [];
+    client.request = (type, payload) => {
+      if (type === "window.open_update") {
+        updateCalls.push(payload);
+        return Promise.resolve();
+      }
+      return request.call(client, type, payload);
+    };
+    document.querySelector('#yqk-quick [data-act=drawer-settings]').focus();
+  });
+  await state("v0.10.0");
+  await update.waitFor();
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.act), "drawer-settings");
+  assert.match(await update.getAttribute("aria-label"), /v0\.10\.0.*GitHub/);
+  for (const width of [300, 320, 340, 360, 386, 440]) {
+    await p.setViewportSize({width,height:620});
+    const ok = await p.locator("#yqk-quick").evaluate(el => {
+      const all = [...el.querySelectorAll("button")], box = el.getBoundingClientRect();
+      return all.length === 7 && el.lastElementChild.dataset.act === "open-update" &&
+        el.clientWidth >= el.scrollWidth && all.every(b => {
+          const r = b.getBoundingClientRect();
+          return r.left >= box.left - 1 && r.right <= box.right + 1 && r.width >= 24 &&
+            b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        });
+    });
+    assert(ok, "可点击 " + width);
+  }
+  await update.click();
+  assert.deepEqual(await p.evaluate(() => updateCalls), [{version:"v0.10.0"}]);
+  await act("cycle-theme");
+  await act("cycle-theme");
+  assert.equal(await update.count(), 1);
+  await state(null);
+  assert.equal(await update.count(), 0);
+  await state("v0.10.0", false);
+  assert.equal(await update.count(), 0);
+  await state("v0.10.0", true, "player");
+  assert.equal(await update.count(), 0);
+});
+
+check("偏好设置可停用自动检查，单窗口选片页跟随宿主通知", async (p, act, choose) => {
+  await choose("empty");
+  const btn = p.locator("#yqk-quick [data-act=open-update]");
+  await p.evaluate(() => {
+    const client = YqkPreview.mock, request = client.request;
+    const updates = {current:"v0.9.0",enabled:true,available:"v0.10.0"};
+    const notify = () => client.hostEvent("window.presentation",{updates:{...updates},role:"combined"});
+    notify();
+    client.request = (type, data) => {
+      if (type !== "window.update_auto") return request.call(client,type,data);
+      updates.enabled = data.enabled;
+      updates.available = null;
+      notify();
+      return Promise.resolve();
+    };
+  });
+  await btn.waitFor();
+  await act("drawer-settings");
+  const off = p.locator('[data-act=pref-updates][data-value=off]');
+  await off.click();
+  await p.waitForSelector('[data-act=pref-updates][data-value=off].on');
+  assert.equal(await btn.count(), 0);
+  await act("drawer-close");
+  await act("drawer-settings");
+  assert(await off.evaluate(b => b.classList.contains("on")));
+  await p.locator('[data-act=pref-updates][data-value=on]').click();
+  await p.waitForSelector('[data-act=pref-updates][data-value=on].on');
+  assert.equal(await btn.count(), 0);
+});

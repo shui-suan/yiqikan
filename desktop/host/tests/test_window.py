@@ -4,6 +4,7 @@
     python tests/test_window.py            全部自动项目
     python tests/test_window.py --dual     只测双窗口（不控制鼠标键盘）
     python tests/test_window.py --placement  只测多显示器布局计算
+    python tests/test_window.py --updates    只测更新提醒，可加 --live 实测 GitHub
     python tests/test_window.py --layout-data  只测窗口存档保护
     python tests/test_window.py --input    只测真实鼠标键盘和拖文件到画面上（等电脑空闲 20 秒才开始，大约占用 12 秒）
 """
@@ -18,7 +19,7 @@ import tempfile
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rig import (CHECK_VIDEO, HOST, App, class_of, click, client, glide, idle_seconds, json, key, mouse, pid_of,  # noqa: E402
+from rig import (CHECK_VIDEO, HOST, App, host_bin, class_of, click, client, glide, idle_seconds, json, key, mouse, pid_of,  # noqa: E402
                  press, region, release, u, user_resize, w, wheel, windows)
 
 sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -913,6 +914,19 @@ async def drag_onto_picture(app, tmp):
         src.kill()
 
 
+def updates(tmp):
+    compiler = os.path.join(os.environ["WINDIR"], r"Microsoft.NET\Framework64\v4.0.30319\csc.exe")
+    exe = os.path.join(tmp, "updates.exe")
+    refs = ["System.Drawing", "System.Windows.Forms", "System.Net.Http", "System.Web.Extensions"]
+    webviews = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"]
+    subprocess.run([compiler, "/nologo", "/target:exe", "/platform:x64", "/codepage:65001",
+                    "/main:UpdateChecks", "/out:" + exe, *["/r:" + ref + ".dll" for ref in refs],
+                    *["/r:" + os.path.join(host_bin(), name) for name in webviews],
+                    *sorted(Path(HOST, "src").glob("*.cs")), Path(HOST, "tests", "update_notice.cs")], check=True)
+    subprocess.run([exe] + (["--live"] if "--live" in sys.argv else []), check=True, timeout=32)
+    check("更新版本排序、草稿、附件和打开发布页的限制", True)
+
+
 def placement(tmp):
     compiler = os.path.join(os.environ["WINDIR"], r"Microsoft.NET\Framework64\v4.0.30319\csc.exe")
     exe = os.path.join(tmp, "placement.exe")
@@ -930,12 +944,15 @@ async def main():
             await real_input(tmp)
         elif "--dual" in sys.argv:
             await dual(tmp)
+        elif "--updates" in sys.argv:
+            updates(tmp)
         elif "--placement" in sys.argv:
             placement(tmp)
         elif "--layout-data" in sys.argv:
             await layout_data(tmp)
         else:
             placement(tmp)
+            updates(tmp)
             await layout(tmp)
             await sizes(tmp)
             await layout_data(tmp)

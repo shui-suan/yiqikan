@@ -60,7 +60,7 @@ def input_files(deps):
 
 
 HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/Program.cs",
-        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
+        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/UpdateNotice.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
 
 
 def guide(path, desktop=False):
@@ -103,6 +103,16 @@ def make_server(tmp, scripts):
         z.write(HERE / "secure-server-guide.txt", "部署说明.txt")
         if (ROOT / "LICENSE").is_file():
             z.write(ROOT / "LICENSE", "LICENSE")
+
+
+def app_version(scripts):
+    tree = ast.parse((scripts / "yqk/common.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "APP_VERSION":
+            version = ast.literal_eval(node.value)
+            if isinstance(version, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,6})(?:\.(?:0|[1-9][0-9]{0,6})){2}", version):
+                return version
+    raise ValueError("缺少有效的 APP_VERSION")
 
 
 def online_name(tag):
@@ -197,7 +207,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
-                "data": "data", "title": "一起看 · " + VERSION}
+                "data": "data", "title": "一起看 · " + VERSION, "app_version": app_version(scripts)}
     if dual:
         settings["windows"] = "dual"
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")

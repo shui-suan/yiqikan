@@ -19,7 +19,7 @@ def build(out):
     lib = os.path.join(HERE, "lib")
     cmd = [CSC, "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/warn:4", "/codepage:65001", "/utf8output",
            "/out:" + os.path.join(out, "Yiqikan.exe"), "/win32manifest:" + os.path.join(HERE, "src", "app.manifest"),
-           "/r:System.Web.Extensions.dll", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll"]
+           "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll"]
     cmd += ["/r:" + os.path.join(lib, d) for d in DLLS[:2]]
     cmd += sorted(glob.glob(os.path.join(HERE, "src", "*.cs")))
     r = subprocess.run(cmd, capture_output=True)

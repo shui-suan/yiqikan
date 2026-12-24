@@ -171,6 +171,7 @@
       playerExpanded: false,
       playedOpen: { room: false, personal: false },
       prefs: readStoredPrefs(client),
+      updates: null,
       view: role === "player" ? "player" : "home", // "home"（选片/房间大厅） | "player"（大画面放映）
       theme: readStoredTheme(),
       sideTab: "room",       // "room" | "list"
@@ -1633,6 +1634,14 @@
           st.role = payload.role;
           changed = true;
         }
+        if ("updates" in payload) {
+          const old = st.updates;
+          st.updates = payload.updates;
+          if (old?.available !== st.updates?.available || old?.enabled !== st.updates?.enabled) {
+            renderHeader();
+            if (st.drawer?.type === "settings" && old?.enabled !== st.updates?.enabled) renderDrawer(true);
+          }
+        }
         placeSeam(payload);
         if (payload.docked && ["right", "left", "none"].indexOf(payload.docked) >= 0 && payload.docked !== st.docked) {
           st.docked = payload.docked;
@@ -2100,15 +2109,27 @@
           headerContent = top;
           elHeader.innerHTML = top;
         }
+        const update = st.updates?.enabled && st.role !== "player" ? st.updates.available : null;
         if (quick.dataset.theme !== st.theme) {
           quick.dataset.theme = st.theme;
           quick.innerHTML =
             '<button type="button" class="yqk-btn sm" data-act="pick-file-play" title="打开本地影片">' + icon("folder", 15) + '打开文件</button>' +
             '<button type="button" class="yqk-btn sm" data-act="drawer-url" title="粘贴视频链接（Ctrl+V）">' + icon("link", 14) + '链接</button>' +
-            '<button type="button" class="yqk-btn sm" data-act="pick-file-queue" title="添加本地文件到我的片单">' + icon("plus", 14) + '存片单</button>' +
+            '<button type="button" class="yqk-btn sm" data-act="pick-file-queue" aria-label="存片单" title="添加本地文件到我的片单">' + icon("plus", 14) + '<span>存片单</span></button>' +
             '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' + icon(themeIconName(), 15) + '</button>' +
             '<button type="button" class="yqk-btn icon sm" data-act="drawer-settings" title="偏好设置">' + icon("settings", 15) + '</button>' +
             '<button type="button" class="yqk-btn icon sm" data-act="drawer-plugins" title="插件设置">' + icon("plug", 15) + '</button>';
+        }
+        // A late release check must not replace the button under the user's keyboard focus.
+        const previous = quick.querySelector("[data-act=open-update]");
+        if ((previous?.dataset.value || null) !== update) {
+          previous?.remove();
+          if (update) {
+            const label = esc("更新到 " + update + " · 在 GitHub 查看版本说明和下载");
+            quick.insertAdjacentHTML("beforeend",
+              '<button type="button" class="yqk-btn sm primary" data-act="open-update" data-value="' + esc(update) +
+              '" title="' + label + '" aria-label="' + label + '">' + icon("download", 15) + '<span>更新</span></button>');
+          }
         }
         return;
       }
@@ -3087,6 +3108,13 @@
               '<div class="yqk-pref-title">界面外观</div>' +
               seg("pref-theme", st.theme, themeOpts) +
             '</div>' +
+            (st.updates
+              ? '<div class="yqk-pref-group">' +
+                  '<div class="yqk-pref-title">自动检查更新 · ' + esc(st.updates.current) + '</div>' +
+                  seg("pref-updates", st.updates.enabled ? "on" : "off", [["on", "开启"], ["off", "关闭"]]) +
+                  '<small class="yqk-pref-hint">从 GitHub 检查公开版本，含预览版。有新版时在面板右下角提示，不会自动下载。</small>' +
+                '</div>'
+              : "") +
             (global.YqkExplode
               ? '<div class="yqk-pref-group">' +
                   '<div class="yqk-pref-title">中键切换界面</div>' +
@@ -4083,6 +4111,19 @@
           return;
         case "pref-follow":
           await savePreferences({ follow: valAttr });
+          return;
+        case "pref-updates":
+        case "open-update":
+          if (!st.updates || target.disabled) return;
+          target.disabled = true;
+          try {
+            if (act === "open-update") await client.request("window.open_update", { version: valAttr });
+            else await client.request("window.update_auto", { enabled: valAttr === "on" });
+          } catch (err) {
+            showToast("error", err.message || "更新操作失败，请稍后再试。");
+          } finally {
+            target.disabled = false;
+          }
           return;
         case "pref-theme":
           setTheme(valAttr);

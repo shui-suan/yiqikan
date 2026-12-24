@@ -13,6 +13,7 @@
     cinema: "M2 5.5h20v13H2z M6 9v6m12-6v6",
     mini: "M21 8V4H3v15h6 M12 11h10v8H12z",
     restore: "M10 4H4v6M4 4l7 7 M14 5h6v14H4v-5m8-2h8v7h-8z",
+    download: "M12 3v12m-5-5 5 5 5-5 M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
     down: "M6 9l6 6 6-6",
     right: "M9 6l6 6-6 6",
     back: "M15 6l-6 6 6 6",

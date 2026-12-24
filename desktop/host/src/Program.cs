@@ -34,7 +34,7 @@ namespace Yiqikan
     /// <summary>程序旁边的 desktop.json。相对路径从这个文件所在的文件夹算起。</summary>
     class Settings
     {
-        public string Ui, Page, Mpv, MpvConfig, Data, Title;
+        public string Ui, Page, Mpv, MpvConfig, Data, Title, AppVersion;
         public string BrowserArguments = "";         // 测试用，只有 --debug 时才读
         public bool Debug;
         public bool Dual;                            // "windows": "dual"：放映窗和面板窗分开（Test14 双窗口，默认关）
@@ -59,6 +59,7 @@ namespace Yiqikan
             s.MpvConfig = Full(dir, Json.Str(d, "mpv_config"));
             s.Data = Full(dir, Json.Str(d, "data") ?? "%LOCALAPPDATA%\\yiqikan");
             s.Title = Json.Str(d, "title") ?? "一起看";
+            s.AppVersion = Json.Str(d, "app_version");
             s.Dual = Json.Str(d, "windows") == "dual";
             if (s.Debug) s.BrowserArguments = Json.Str(d, "browser_arguments") ?? "";
             if (s.Ui == null || !File.Exists(Path.Combine(s.Ui, s.Page))) throw new Exception("找不到界面文件，请重新完整解压。");

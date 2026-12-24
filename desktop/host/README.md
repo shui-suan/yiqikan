@@ -36,6 +36,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | 请求 | 参数 | 作用 |
 |---|---|---|
 | `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线；`role`（现在是 `combined`）、`docked`、`panel_height`、`panel_height_fixed` |
+| `window.update_auto` | `{enabled: boolean}` | 将自动检查偏好保存到 `window.json`，关闭时取消进行中的检查并移除提示。 |
+| `window.open_update` | `{version}` | 只接受当前通知中已核实的标签。宿主拼接本项目固定的 GitHub 发布页地址，交由系统浏览器打开。 |
 | `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?, reason?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回。画面尺寸变化写进 `desktop.log`，原因取 `reason` |
 | `window.snapshot` | `{max_width?: 960}` | 截播放器窗口当前的样子，返回 `{url: "data:image/jpeg;base64,…", width, height}`，只在内存里。整块挖空期间给挖空那一刻的画面；没画面或整张一个颜色时返回 `NO_VIDEO` |
 | `window.wide` | `{on}` | 切换宽屏，最大化时默认进入宽屏 |
@@ -69,6 +71,10 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或被强制结束时它们一起结束。mpv 意外退出会自动重开，两分钟内最多三次。
 
 ## 测试
+
+构建时从 `yqk/common.py` 提取 `APP_VERSION` 写入 `desktop.json` 的 `app_version`。`window.state` 携带 `updates: { current, enabled, available }`，无版本信息时为 `null`。正常启动约 12 秒后检查 GitHub 最近的 10 条发布记录，含公开预览版。两个窗口共用一次请求，运行期间每 6 小时检查一次，网络失败时隐藏通知，30 分钟后再试。只比较带有可下载 Windows x64 包的三段式数字标签。无更新时 `available` 为 `null`。调试启动默认不自动联网。
+
+在宿主目录运行 `python tests/test_window.py --updates` 可离线检查版本及附件筛选。加 `--live` 会用 v0.9.0 作为对照查询 GitHub 并验证通知链接，不打开浏览器。
 
 `python tests/test_window.py` 用真 mpv 和真窗口跑自动检查（画面对齐、缩放、全屏、最小化、拒绝越权请求、进程清理等），会短暂弹出测试窗口。加 `--input` 再用真实鼠标键盘操作一遍（包括从另一个小窗口拖文件到画面上），它会等电脑空闲 20 秒才开始。
 

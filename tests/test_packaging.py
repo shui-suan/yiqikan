@@ -25,6 +25,17 @@ class BuildInputs(unittest.TestCase):
         build.guide(build.HERE / "secure-server-guide.txt")
         build.guide(build.HERE / "desktop-network-guide.txt", desktop=True)
 
+    def test_app_version(self):
+        folder = self.work / "yqk"
+        folder.mkdir()
+        common = folder / "common.py"
+        common.write_text('APP_VERSION = "0.10.0"\nraise RuntimeError()', encoding="utf-8")
+        self.assertEqual(build.app_version(self.work), "0.10.0")
+        for invalid in ("Test18", "01.2.3", "1.0", "1.2.3-beta"):
+            common.write_text("APP_VERSION = " + repr(invalid), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                build.app_version(self.work)
+
     def test_online_name(self):
         self.assertEqual(build.online_name("v0.8.0"), "Yiqikan-v0.8.0-Win64-Online")
         for tag in ("", "../v1.0.0", "v0.8.0/test", "v0.8.0.zip", "v0x8x0"):

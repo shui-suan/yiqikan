@@ -1536,6 +1536,19 @@ h1, h2, h3, p { margin: 0; }
 #yqk-quick .yqk-btn:first-child { background: var(--yqk-surface-card); border-color: var(--yqk-line-strong); color: var(--yqk-text); }
 #yqk-quick .yqk-btn:first-child:hover { background: var(--yqk-surface-hover); }
 #yqk-quick [data-act=cycle-theme] { margin-left: auto; }
+#yqk-quick:has([data-act=open-update]) { container: quick / inline-size; }
+#yqk-quick [data-act=open-update] { flex-shrink: 0; margin-left: 2px; }
+@container quick (max-width: 362px) {
+  #yqk-quick .yqk-btn.sm:not(.icon) { padding-inline: 3px; gap: 3px; }
+}
+@container quick (max-width: 333px) {
+  #yqk-quick [data-act=open-update] span { display: none; }
+  #yqk-quick [data-act=open-update] { width: 28px; }
+}
+@container quick (max-width: 309px) {
+  #yqk-quick [data-act=pick-file-queue] span { display: none; }
+  #yqk-quick [data-act=pick-file-queue] { width: 26px; }
+}
 .compact .yqk-main { flex-direction: column; position: relative; }
 .compact .yqk-landing { padding: 10px 15px 12px; }
 .compact .yqk-landing-wrap { gap: 14px; }

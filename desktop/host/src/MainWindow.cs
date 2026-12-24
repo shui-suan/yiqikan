@@ -270,6 +270,7 @@ namespace Yiqikan
         internal static readonly Color Dark = Color.FromArgb(18, 19, 23);
 
         readonly Settings settings;
+        readonly UpdateNotice updates;
         readonly WebView2 web = new WebView2();
         readonly VideoSurface video = new VideoSurface();
         readonly Timer pointer = new Timer { Interval = 100 };
@@ -305,6 +306,7 @@ namespace Yiqikan
         public MainWindow(Settings s)
         {
             settings = s;
+            updates = new UpdateNotice(s.AppVersion, SendState);
             wide = s.Dual;
             Text = s.Title;
             if (s.Dual) ShowInTaskbar = false;      // 双窗口时任务栏按钮归面板窗，放映窗挂在它名下
@@ -574,11 +576,12 @@ namespace Yiqikan
                                 "minimized", panel != null && (panelHidden ? WindowState : panel.WindowState) == FormWindowState.Minimized,
                                 "player", playerRunning, "bridge", bridge != null && bridge.Ready,
                                 "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden, "seam", Seam(),
+                                "updates", updates.State(),
                                 "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true,
+                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(),
                             "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
@@ -714,6 +717,28 @@ namespace Yiqikan
                 case "window.minimize": WindowState = FormWindowState.Minimized; return null;
                 case "window.close":
                     BeginInvoke(fromPanel ? new Action(QuitApplication) : new Action(Close));
+                    return null;
+                case "window.update_auto":
+                    if (!(Json.Get(p, "enabled") is bool) || updates.State() == null)
+                        throw new AppError("BAD_REQUEST", "此版本不支持自动检查");
+                    bool enabled = Json.Bool(p, "enabled");
+                    if (enabled != updates.Enabled)
+                    {
+                        try { WindowLayout.Save(LayoutFile, Json.Obj(), Json.Obj("check_updates", enabled), false); }
+                        catch (Exception) { throw new AppError("STORAGE_ERROR", "无法保存更新偏好，请检查目录写入权限。"); }
+                        updates.Start(enabled, false);
+                        SendState();
+                    }
+                    return null;
+                case "window.open_update":
+                    string url = updates.Page(Json.Str(p, "version"));
+                    if (url == null) throw new AppError("NOT_FOUND", "更新信息已变化，请稍后再试。");
+                    try
+                    {
+                        using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)
+                            { UseShellExecute = true })) { }
+                    }
+                    catch (Exception) { throw new AppError("OPEN_FAILED", "无法打开浏览器，请前往 GitHub 的一起看发布页。"); }
                     return null;
                 case "window.networks": return NetworkChoices();
                 case "window.video": await PlaceVideo(p); return null;
@@ -1310,6 +1335,9 @@ namespace Yiqikan
                     panelHeightByUser = true;
                 }
                 if (settings.Dual) LoadDualLayout(d);
+                // Keep automated and damaged-profile launches offline.
+                updates.Start(!settings.Debug && !damaged &&
+                    (!d.ContainsKey("check_updates") || Json.Bool(d, "check_updates")), true);
             }
             catch (Exception x) { Log.Write("window.json load: " + x.GetType().Name); }
             lastLayout = LocalLayout();
@@ -1644,6 +1672,7 @@ namespace Yiqikan
                 return;
             }
             closing = true;
+            updates.Dispose();
             Hide();
             if (panel != null) panel.Hide();
             pointer.Dispose();
