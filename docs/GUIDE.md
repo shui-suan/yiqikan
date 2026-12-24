@@ -1,8 +1,8 @@
 # 一起看桌面版使用指南
 
-[下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [插件市场](../market/README.md) · [常见问题](#常见问题) · [升级与备份](TEST18_RELEASE.md)
+[下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [插件市场](../market/README.md) · [常见问题](#常见问题) · [升级与备份](TEST18_UPDATE.md)
 
-本指南对应 Windows 预览版 v0.10.0（Test18），默认使用双窗口。首次使用请将[联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-v0.10.0-Win64-Online.zip)解压到新的可写目录，先运行 `Setup.cmd` 下载并校验播放组件，再打开 `Yiqikan.exe`。已经安装自己的 mpv 并想沿用现有配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
+本指南对应 Windows 预览版 v0.10.1（Test18），默认使用双窗口。首次使用请将[联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-v0.10.1-Win64-Online.zip)解压到新的可写目录，先运行 `Setup.cmd` 下载并校验播放组件，再打开 `Yiqikan.exe`。已经安装自己的 mpv 并想沿用现有配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
 
 ## 准备影片
 
@@ -56,6 +56,7 @@
 
 | 现象 | 先检查什么 |
 | --- | --- |
+| 右下角没有「更新」按钮 | v0.10.0 及更早的公开版需要手动下载新版。v0.10.1 起，仅发现可下载的新版时才显示按钮，窄面板只显示下载图标。可在「偏好设置 → 自动检查更新」查看本机版本和开关。[检查时间和网络说明](TEST18_UPDATE.md#什么时候能看到更新按钮) |
 | 打开时提示找不到 `mpv.exe` | 首次使用联网版需运行解压目录里的 `Setup.cmd`。等两个组件下载并校验完成后，再打开 `Yiqikan.exe`。 |
 | 只有小面板，放映窗不见了 | 首次启动先显示片单。点「打开文件」试播 `media/SyncCheck.mkv`。播放中收起了放映窗，可以用小面板边缘的三角按钮重新展开。 |
 | 在哪里调整插件参数 | 在小面板点拼图图标，打开「已安装」，点插件旁的「设置」。在「插件设置」调整参数后点「保存设置」或按 `Ctrl+S`。[管理权限和版本](../market/README.md#安装和使用) |
@@ -73,6 +74,7 @@
 
 | Windows x64 预览版 | 对应构建 | 这一版可以做什么 |
 | --- | --- | --- |
+| [v0.10.1](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.1) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.10.1) | 在小面板查看新版提醒，可在偏好设置关闭检查 |
 | [v0.10.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.10.0) | 自定义中键卡片、体验波浪进度条、固定或自动收起放映窗上下栏 |
 | [v0.9.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.9.0) | [Test16](https://github.com/shui-suan/yiqikan/tree/v0.9.0) | 自由搭配 4 款主题和 2 款进度条，查看跳转时间、操作范围和缓冲进度 |
 | [v0.8.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.8.0) | [Test15](https://github.com/shui-suan/yiqikan/tree/v0.8.0) | 安装离线插件、搜索片单和回收站、用侧边三角收放窗口、锁定画面隐藏上下栏 |
