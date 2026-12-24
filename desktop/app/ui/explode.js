@@ -1,6 +1,8 @@
-/* 中键拆解：界面从点下的位置炸开，散件悬在后面，几个主要界面变成悬着的卡片。
+/* 中键拆解：界面从点下的位置拆开，散件悬在后面，几个主要界面变成悬着的卡片。
+ * 怎么拆由 explode-fx.js 的特效决定，这里负责抄界面、播放和倒放。
  * 点一张，卡片就长成那个界面。Esc、再按一次中键或点空白处，散件倒着拼回原样。
  * 动的只有网页里的副本和一张视频静帧。真正的界面不位移，视频窗口只遮盖、不逐帧挪动。
+ * 卡片停稳后就不再带任何变形：字只有平放在整像素上才清楚，立体感交给卡片背后的底板。
  * 悬着的时候可以自定义：点一下选用或收起，拖动换位置。选择存在本机，两扇窗口共用。
  */
 (function (global) {
@@ -9,8 +11,7 @@
   const WHOLE = "button,input,form,h3,.yqk-row,.yqk-seek-stack,.yqk-play-group,.yqk-movie-meta,.yqk-mini-bar," +
     ".yqk-resume-card,.yqk-msg,.yqk-chat-head,.yqk-group-label,.yqk-nav,.yqk-toast-bar,.yqk-stage-banner";
   const LIMIT = 56;
-  const FAST = "cubic-bezier(0.12, 0.8, 0.3, 1)", SOFT = "cubic-bezier(0.3, 0, 0.15, 1)";
-  const SPRING = "cubic-bezier(0.18, 1.3, 0.4, 1)";
+  const SOFT = "cubic-bezier(0.3, 0, 0.15, 1)", fx = global.YqkExplodeFx;
   const rand = (a, b) => a + Math.random() * (b - a);
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   // 等一帧真正画出来。窗口被挡住时不出帧，最多等一会儿。
@@ -65,7 +66,7 @@
     el.style.colorScheme = css.colorScheme;
   }
 
-  function mount({ shell, slot, st, client, motion, icon, avatar, snapshot, screens, go }) {
+  function mount({ shell, slot, st, client, motion, icon, avatar, snapshot, screens, go, changed }) {
     let view = null, waiting = false, seq = 0;
     const follow = new ResizeObserver(() => place());
 
@@ -88,47 +89,53 @@
       const cells = n + (!view.editing && n > 1 && n % cols && cols - n % cols === 1 ? 1 : 0);
       const gap = narrow ? 10 : 18, pad = narrow ? 14 : Math.max(28, W * 0.05);
       const rows = Math.ceil(cells / cols);
-      const w = Math.min(narrow ? 220 : 280, (W - pad * 2 - gap * (cols - 1)) / cols);
-      const h = Math.min(w * (narrow ? 0.9 : 0.64), (H - (narrow ? 62 : 120) - gap * (rows - 1)) / rows);
+      // 格子的大小和位置都落在屏幕的整像素上，字才不会糊
+      const dpr = global.devicePixelRatio || 1, snap = v => Math.floor(v * dpr) / dpr;
+      const big = Math.min(1.4, Math.max(1, Math.min(W / 1500, H / 860)));      // 窗口很大时卡片和字号一起放大
+      root.style.setProperty("--big", big.toFixed(2));
+      const w = snap(Math.min(narrow ? 220 : 280 * big, (W - pad * 2 - gap * (cols - 1)) / cols));
+      const h = snap(Math.min(w * (narrow ? 0.9 : 0.64), (H - (narrow ? 62 : 120) - gap * (rows - 1)) / rows));
       root.classList.toggle("narrow", narrow);
       view.cols = cols;
       const css = view.grid.style;
       css.gridTemplateColumns = `repeat(${cols}, ${w}px)`;
       css.gridAutoRows = h + "px";
       css.gap = gap + "px";
-      let at = cells > n ? 1 : 0;                          // 少一张时第一张占两格，不留空洞
+      const start = (from, room) => Math.max(0, snap(from + Math.max(0, room) / 2) - from) + "px";
+      css.paddingLeft = start(box.left, W - w * cols - gap * (cols - 1));
+      css.paddingTop = start(box.top, H - (narrow ? 28 : 34) - h * rows - gap * (rows - 1));
       cards.forEach((card, i) => {
-        const wide = i === 0 && cells > n;
+        const wide = i === 0 && cells > n;                 // 少一张时第一张占两格，不留空洞
         card.cell.style.order = i;
-        const c = wide ? 0.5 : (i + at) % cols, r = Math.floor((i + (wide ? 0 : at)) / cols);
         card.cell.style.gridColumn = wide ? "span 2" : "";
-        card.el.style.setProperty("--ry", ((cols - 1) / 2 - c) * (narrow ? 5 : 6) + "deg");
-        card.el.style.setProperty("--rx", (r - (rows - 1) / 2) * 5 + "deg");
-        card.el.style.setProperty("--tz", -Math.abs(c - (cols - 1) / 2) * 8 + "px");
       });
     }
 
     // 照着原界面的层级抄一份。看不见的行只留占位，几百条片单也不会全抄。
-    function copy(src, box, clip, parts, hulls, still, depth) {
+    // out 收集拆出来的散件 parts 和拆空的容器 hulls。out.whole 时只抄 clip 里那一块，不拆。
+    function copy(src, box, clip, into, still, depth) {
+      const { parts, hulls, whole } = into;
       const r = src.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return src.cloneNode(false);
       if (r.right <= clip.left || r.left >= clip.right || r.bottom <= clip.top || r.top >= clip.bottom) {
-        const gone = src.cloneNode(false);
-        Object.assign(gone.style, { width: r.width + "px", height: r.height + "px", flex: "none", visibility: "hidden" });
+        // 切块时同一行里露不出来的小控件要留着内容，不然行高变了，左右两块对不上
+        const near = whole && r.height < 64 && r.bottom > clip.top && r.top < clip.bottom, gone = src.cloneNode(near);
+        Object.assign(gone.style, near ? { visibility: "hidden" }
+          : { boxSizing: "border-box", width: r.width + "px", height: r.height + "px", flex: "none", visibility: "hidden" });
         return gone;
       }
       if (src === slot && (still || !slot.firstElementChild)) {
         const out = src.cloneNode(false);
-        const cols = Math.max(2, Math.min(6, Math.round(r.width / 190))), rows = Math.max(2, Math.min(4, Math.round(r.height / 150)));
+        const cols = whole ? 1 : Math.max(2, Math.min(6, Math.round(r.width / 190))), rows = whole ? 1 : Math.max(2, Math.min(4, Math.round(r.height / 150)));
         for (let i = 0; i < cols * rows; i++) {
           const c = i % cols, w = Math.floor(i / cols), tile = node("boom-tile", out);
           Object.assign(tile.style, { left: c / cols * 100 + "%", top: w / rows * 100 + "%", width: 100 / cols + "%", height: 100 / rows + "%" });
           if (still) {
             tile.style.backgroundImage = `url("${still.url}")`;
             tile.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
-            tile.style.backgroundPosition = `${c / (cols - 1) * 100}% ${w / (rows - 1) * 100}%`;
+            tile.style.backgroundPosition = `${c / (cols - 1 || 1) * 100}% ${w / (rows - 1 || 1) * 100}%`;
           }
-          parts.push({ el: tile, src: null, rect: { left: r.left + c * r.width / cols, top: r.top + w * r.height / rows, width: r.width / cols, height: r.height / rows } });
+          parts.push({ el: tile, rect: { left: r.left + c * r.width / cols, top: r.top + w * r.height / rows, width: r.width / cols, height: r.height / rows } });
         }
         hulls.push(out);
         return out;
@@ -136,7 +143,7 @@
       const area = r.width * r.height / (box.width * box.height);
       const kids = Array.from(src.children).filter(el => el.offsetWidth > 1 || el.getBoundingClientRect().width > 1);
       const words = Array.from(src.childNodes).some(n => n.nodeType === 3 && n.data.trim());
-      if (depth && (!kids.length || words || parts.length >= LIMIT || area < 0.03 || (area < 0.3 && src.matches(WHOLE)))) {
+      if (depth && (!kids.length || words || (!whole && (parts.length >= LIMIT || area < 0.03 || (area < 0.3 && src.matches(WHOLE)))))) {
         const out = src.cloneNode(true);
         // 副本不带画布内容和正在输入的文字
         const live = src.querySelectorAll("canvas,input,textarea");
@@ -144,7 +151,7 @@
           if (el.tagName !== "CANVAS") el.value = live[i].value;
           else if (live[i].width && live[i].height) el.getContext("2d").drawImage(live[i], 0, 0);
         });
-        parts.push({ el: out, src, rect: r });
+        parts.push({ el: out, rect: r });
         return out;
       }
       const out = src.cloneNode(false), css = getComputedStyle(src);
@@ -152,16 +159,18 @@
         left: Math.max(clip.left, r.left), top: Math.max(clip.top, r.top),
         right: Math.min(clip.right, r.right), bottom: Math.min(clip.bottom, r.bottom) };
       for (const child of src.childNodes) {
-        if (child.nodeType === 1) out.append(copy(child, box, inner, parts, hulls, still, depth + 1));
+        if (child.nodeType === 1) out.append(copy(child, box, inner, into, still, depth + 1));
         else if (child.nodeType === 3) out.append(child.data);
       }
+      if (src.scrollTop || src.scrollLeft) into.scrolled.push([out, src.scrollTop, src.scrollLeft]);
       hulls.push(out);
       return out;
     }
 
-    function shatter(debris, box, x, y, still) {
-      const parts = [], hulls = [];
-      const clone = copy(shell, box, box, parts, hulls, still, 0);
+    // 按控件拆：每个散件还在副本原来的层级里，各飞各的。
+    function pull(debris, box, still, list, hull) {
+      const into = { parts: [], hulls: [], scrolled: [] }, { parts, hulls } = into;
+      const clone = copy(shell, box, box, into, still, 0);
       clone.classList.add("boom-shell");
       debris.append(clone);
       const tints = hulls.map(el => getComputedStyle(el).backgroundColor);
@@ -173,41 +182,114 @@
         p.opacity = Number(css.opacity);
         p.inline = css.display === "inline";
       }
-      hulls.forEach(el => el.classList.add("boom-hull"));
-      const reach = Math.hypot(box.width, box.height), size = Math.min(1, reach / 1100);
-      const list = [];
-      for (const p of parts) {
-        if (p.inline) p.el.style.display = "inline-block";
-        const vx = p.rect.left + p.rect.width / 2 - box.left - x, vy = p.rect.top + p.rect.height / 2 - box.top - y;
-        const d = Math.hypot(vx, vy), a = d > 6 ? Math.atan2(vy, vx) + rand(-0.35, 0.35) : rand(0, 6.28);
-        const far = (rand(120, 260) + 160 * (1 - Math.min(1, d / reach))) * size;
-        // 炸开后停在窗口四周悬着，不飞出去：卡片在中间，散件围一圈。
-        const stay = (v, max) => Math.max(max * -0.02, Math.min(max * 1.02, v));
-        const tx = p.dx + stay(x + vx * 1.35 + Math.cos(a) * far, box.width) - x - vx;
-        const ty = p.dy + stay(y + vy * 1.35 + Math.sin(a) * far, box.height) - y - vy;
-        const spin = `rotate3d(${rand(-1, 1).toFixed(2)}, ${rand(-1, 1).toFixed(2)}, ${rand(-0.5, 0.5).toFixed(2)}, `;
-        const turn = rand(24, 68) * (Math.random() < 0.5 ? -1 : 1);
-        const pose = (k, z, deg) => `translate3d(${(p.dx + (tx - p.dx) * k).toFixed(1)}px, ${(p.dy + (ty - p.dy) * k).toFixed(1)}px, ${z.toFixed(0)}px) ${spin}${deg.toFixed(1)}deg)${p.own}`;
-        list.push(p.el.animate([
-          { transform: pose(0, 0, 0), opacity: p.opacity, easing: FAST },
-          { transform: pose(0.9, rand(30, 170) * size, turn * 0.7), opacity: p.opacity, offset: 0.5, easing: SOFT },
-          { transform: pose(1, -rand(60, 380) * size, turn), opacity: p.opacity * (box.width < 620 ? rand(0.15, 0.34) : rand(0.3, 0.6)) },
-        ], { duration: 900, delay: Math.min(110, d / 9), fill: "both" }));
-      }
       hulls.forEach((el, i) => {
+        el.classList.add("boom-hull");
         if (!/, 0\)$|^transparent$/.test(tints[i])) {
-          list.push(el.animate([{ backgroundColor: tints[i] }, { backgroundColor: "transparent" }], { duration: 260, fill: "both" }));
+          list.push(el.animate([{ backgroundColor: tints[i] }, { backgroundColor: "transparent" }], { duration: 260, ...hull, fill: "both" }));
         }
       });
-      return list;
+      for (const p of parts) if (p.inline) p.el.style.display = "inline-block";
+      return parts;
+    }
+
+    // 按多边形切：每一块是一个小窗，里面只抄露得出来的那部分界面。
+    function slice(debris, box, still, shapes) {
+      const all = [], scrolled = [];
+      for (const shape of shapes) {
+        const { poly } = shape;
+        if (poly.length < 3) continue;
+        const xs = poly.map(v => v[0]), ys = poly.map(v => v[1]);
+        const left = Math.floor(Math.min(...xs)), top = Math.floor(Math.min(...ys));
+        const width = Math.ceil(Math.max(...xs)) - left, height = Math.ceil(Math.max(...ys)) - top;
+        if (width < 3 || height < 3) continue;
+        const el = document.createElement("div"), sheet = node("", el), mx = left + width / 2, my = top + height / 2;
+        el.className = "boom-piece";
+        Object.assign(el.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+        // 每块往外多留半个像素，拼在一起时看不出缝
+        if (!shape.square) el.style.clipPath = `polygon(${poly.map(([x, y]) => `${(x - left + Math.sign(x - mx) * 0.6).toFixed(1)}px ${(y - top + Math.sign(y - my) * 0.6).toFixed(1)}px`).join()})`;
+        Object.assign(sheet.style, { position: "absolute", left: -left + "px", top: -top + "px", width: box.width + "px", height: box.height + "px" });
+        const clone = copy(shell, box, { left: box.left + left, top: box.top + top, right: box.left + left + width, bottom: box.top + top + height },
+          { parts: [], hulls: [], scrolled, whole: true }, still, 0);
+        clone.classList.add("boom-shell");
+        sheet.append(clone);
+        all.push({ ...shape, el, dx: 0, dy: 0, own: "", opacity: 1, rect: { left: box.left + left, top: box.top + top, width, height } });
+      }
+      debris.append(...all.map(p => p.el));
+      for (const [el, top, left] of scrolled) { el.scrollTop = top; el.scrollLeft = left; }
+      return all;
+    }
+
+    // 按这次的特效把界面拆开，光效和卡片也一起排好。全部停在第一帧，等 play。
+    function stage(mine) {
+      const { root, debris, still, cards, x, y } = mine, box = shell.getBoundingClientRect(), list = mine.list = [];
+      const run = (el, [frames, timing]) => { const a = el.animate(frames, { ...timing, fill: "both" }); a.pause(); list.push(a); return a; };
+      const fx = mine.fx = global.YqkExplodeFx.take(), W = box.width, H = box.height, reach = Math.hypot(W, H);
+      const c = mine.c = { W, H, x, y, reach, size: Math.min(1, reach / 1100), narrow: W < 620 };
+      root.className = root.className.replace(/ fx-\w+/, "") + " fx-" + fx.id;
+      const parts = fx.cut ? slice(debris, box, still, fx.cut(c)) : pull(debris, box, still, list, fx.hull);
+      list.forEach(a => a.pause());
+      for (const p of parts) {
+        Object.assign(p, { w: p.rect.width, h: p.rect.height, cx: p.rect.left - box.left + p.rect.width / 2, cy: p.rect.top - box.top + p.rect.height / 2 });
+        run(p.el, fx.part(p, c));
+        if (!fx.twin) continue;
+        const [cls, ...move] = fx.twin(p, c), el = node(cls, debris);
+        Object.assign(el.style, { left: p.rect.left - box.left + "px", top: p.rect.top - box.top + "px", width: p.w + "px", height: p.h + "px" });
+        run(el, move);
+      }
+      for (const [cls, style, frames, timing, html] of fx.marks(c)) {
+        const el = node(cls + " boom-mark", root);
+        Object.assign(el.style, style);
+        if (html) el.innerHTML = html;
+        run(el, [frames, timing]);
+      }
+      mine.flights = cards.map((card, i) => run(card.cell, flight(card, i)));
+      mine.flights.push(run(mine.hint, [[{ opacity: 0, offset: 0 }], { duration: 260, delay: 620 }]));
+    }
+
+    // 从头放一遍。第一次拆开要多准备一会儿：先停在原样，画好再起爆，不让准备时间吃掉开头。
+    async function play(mine) {
+      const turn = mine.turn = (mine.turn || 0) + 1, gone = () => view !== mine || mine.leaving || turn !== mine.turn;
+      await painted();
+      if (gone()) return false;
+      // 这时网页里摆着同一帧画面，盖住视频窗口也看不出接缝
+      if (mine.film && !mine.covered && client.setVideoCover) client.setVideoCover(true);
+      mine.covered = true;
+      if (!mine.calm) {
+        mine.list.forEach(a => a.play());
+        await ended(mine.flights);
+        if (gone()) return false;
+        land(mine);
+      }
+      mine.ready = true;
+      mine.root.classList.add("ready");
+      return true;
+    }
+
+    // 卡片落定：放开入场动画，字回到普通排版里。动画还留在 list 里，收场时从终点倒放。
+    const land = mine => mine.flights.forEach(a => a.cancel());
+
+    // 换一种特效，当场重放给人看。
+    async function swap() {
+      const mine = view;
+      if (!mine || !mine.ready || mine.leaving || mine.calm || mine.editing) return;
+      fx.next();
+      if (changed) changed();                                // 偏好设置正开着的话，选中的那格也跟着换
+      mine.ready = false;
+      mine.root.classList.remove("ready");
+      mine.list.forEach(a => a.cancel());
+      mine.debris.replaceChildren();
+      mine.root.querySelectorAll(".boom-mark").forEach(el => el.remove());
+      stage(mine);
+      hints();
+      await play(mine);
     }
 
     function draw(data, i, still) {
       const cell = node("boom-cell"), el = document.createElement("button");
+      cell.style.setProperty("--lag", -i * 0.9 + "s");
       el.type = "button";
       el.className = "boom-card" + (data.here ? " here" : "");
       el.dataset.screen = data.id;
-      el.style.setProperty("--lag", -i * 0.9 + "s");
       if (data.here) el.setAttribute("aria-current", "true");
       const head = node("boom-head", el);
       node("boom-icon", head).innerHTML = icon(data.icon, 17);
@@ -241,23 +323,19 @@
     }
 
     function hints() {
-      const { hint, editing } = view;
+      const { hint, editing, calm } = view, pick = fx.names.find(one => one[0] === fx.choice);
       hint.innerHTML = editing
         ? '<span>点一下选用或收起，拖动排序</span><button type="button" data-boom="reset">恢复默认</button>' +
           '<button type="button" class="main" data-boom="done">完成</button>'
         : '<span>点一张切换</span><span>数字键直达</span><span>Esc 或再按中键返回</span>' +
+          (calm ? "" : '<button type="button" data-boom="fx" title="换一种拆解特效">特效 · ' + pick[1] + '</button>') +
           '<button type="button" data-boom="edit">自定义</button>';
     }
 
-    // 卡片从点下的地方飞到自己的格子。收场时倒着放。
+    // 卡片怎么飞到自己的格子。收场时倒着放。
     function flight(card, i) {
-      const { cell } = card, grid = view.grid;
-      const dx = view.x - grid.offsetLeft - cell.offsetLeft - cell.offsetWidth / 2;
-      const dy = view.y - grid.offsetTop - cell.offsetTop - cell.offsetHeight / 2;
-      return cell.animate([
-        { transform: `translate3d(${dx}px, ${dy}px, -260px) rotate(${rand(-50, 50).toFixed(0)}deg) scale(0.12)`, opacity: 0, offset: 0 },
-        { opacity: 1, offset: 0.4 },
-      ], { duration: 560, delay: 230 + i * 28, easing: SPRING, fill: "both" });
+      const { cell } = card;
+      return view.fx.card({ i, cx: cell.offsetLeft + cell.offsetWidth / 2, cy: cell.offsetTop + cell.offsetHeight / 2 }, view.c);
     }
 
     async function open(x, y, edit) {
@@ -281,7 +359,7 @@
       const hint = node("boom-hint", root);
       const cards = shown().map((data, i) => draw(data, i, still));
       grid.append(...cards.map(card => card.cell));
-      view = { root, grid, debris, hint, cards, film, still, calm, list: [], focus: document.activeElement, leaving: false, editing: false };
+      const mine = view = { root, grid, debris, hint, cards, film, still, calm, list: [], flights: [], focus: document.activeElement, leaving: false, editing: false };
       hints();
       place();
       document.body.append(root);
@@ -290,38 +368,14 @@
       root.addEventListener("pointerdown", onDown);
       root.addEventListener("pointerup", onUp);
       root.addEventListener("pointercancel", onUp);
-      x = view.x = Math.max(0, Math.min(box.width, x - box.left));
-      y = view.y = Math.max(0, Math.min(box.height, y - box.top));
-      if (!calm) view.list = shatter(debris, box, x, y, still);
+      view.x = Math.max(0, Math.min(box.width, x - box.left));
+      view.y = Math.max(0, Math.min(box.height, y - box.top));
+      if (!calm) stage(view);
       follow.observe(shell);
       shell.inert = true;
       (cards.find(card => card.data.here) || cards[0]).el.focus({ preventScroll: true });
       if (calm) root.animate([{ opacity: 0, offset: 0 }], { duration: 120 });
-      else {
-        cards.forEach((card, i) => view.list.push(flight(card, i)));
-        view.list.push(hint.animate([{ opacity: 0, offset: 0 }], { duration: 260, delay: 620, fill: "both" }));
-        view.list.forEach(a => a.pause());
-      }
-      // 第一次拆开要多准备一会儿。先停在原样，画好再起爆，不让准备时间吃掉开头。
-      // 这时网页里摆着同一帧画面，盖住视频窗口也看不出接缝。
-      const mine = view;
-      await painted();
-      if (view !== mine || mine.leaving) return;
-      if (film && client.setVideoCover) client.setVideoCover(true);
-      if (!calm) {
-        for (const cls of ["boom-ring", "boom-ring late", "boom-flash"]) {
-          const el = node(cls, root);
-          el.style.left = x + "px";
-          el.style.top = y + "px";
-          el.addEventListener("animationend", () => el.remove());
-        }
-        mine.list.forEach(a => a.play());
-        await ended(mine.list.slice(-cards.length - 1));
-      }
-      if (view !== mine || mine.leaving) return;
-      mine.ready = true;
-      root.classList.add("ready");
-      if (edit) customize();
+      if (await play(mine) && edit) customize();
     }
 
     // ------------------------------------------------------ 自定义
@@ -373,12 +427,14 @@
       hints();
       if (!view.calm) {
         // 格子换过了，倒放要按新位置来
-        const cells = new Set(view.list.filter(a => a.effect.target.classList.contains("boom-cell")));
-        view.list = view.list.filter(a => !cells.has(a));
-        const next = view.cards.map(flight);
-        next.forEach(a => a.finish());
-        cells.forEach(a => a.cancel());
-        view.list.push(...next);
+        const old = new Set(view.flights);
+        const next = view.cards.map((card, i) => {
+          const [frames, timing] = flight(card, i), a = card.cell.animate(frames, { ...timing, fill: "both" });
+          a.cancel();
+          return a;
+        });
+        view.list = view.list.filter(a => !old.has(a) || a.effect.target === view.hint).concat(next);
+        view.flights = next;
       }
       (view.cards.includes(focused) ? focused : view.cards.find(card => card.data.here) || view.cards[0]).el.focus({ preventScroll: true });
     }
@@ -468,10 +524,15 @@
         const gone = [];
         if (chosen) {
           const W = mine.root.offsetWidth, to = side === "left" ? -W : side === "right" ? W : 0;
-          gone.push(chosen.el.animate([{ opacity: 1, offset: 0.55 },
+          gone.push(chosen.cell.animate([{ opacity: 1, offset: 0.55 },
             { transform: `translate3d(${to * 0.8}px, ${to ? 0 : -mine.root.offsetHeight}px, 120px) rotateY(${to > 0 ? 38 : to ? -38 : 0}deg)`, opacity: 0 }],
           { duration: 340, easing: "cubic-bezier(0.5, 0, 0.8, 0.5)", fill: "forwards" }));
         }
+        // 悬着时的漂移和视差先收回原位，不然拼上的一刻会跳一下
+        const { translate, rotate, transform } = getComputedStyle(mine.debris), deg = parseFloat(rotate) || 0;
+        mine.debris.style.animation = "none";
+        gone.push(mine.debris.animate([{ translate, rotate: deg + "deg", transform },
+          { translate: "0px 0px", rotate: (deg > 180 ? 360 : 0) + "deg", transform: "none" }], { duration: 300, easing: SOFT, fill: "forwards" }));
         for (const a of mine.list) {
           if (chosen && a.effect.target === chosen.cell) continue;
           a.playbackRate = -2.6;
@@ -564,6 +625,7 @@
       const act = e.target.closest("[data-boom]");
       if (act) {
         if (act.dataset.boom === "edit") { if (view.ready) customize(); }
+        else if (act.dataset.boom === "fx") swap();
         else if (act.dataset.boom === "done") settle();
         else {
           save(null);
@@ -600,6 +662,11 @@
         view.root.classList.add("aimed");
         view.root.style.setProperty("--px", ((last.clientX - box.left) / box.width * 2 - 1).toFixed(3));
         view.root.style.setProperty("--py", ((last.clientY - box.top) / box.height * 2 - 1).toFixed(3));
+        const el = last.target.closest && last.target.closest(".boom-card");
+        if (!el) return;
+        const at = el.getBoundingClientRect();               // 卡片上跟着鼠标走的一点反光
+        el.style.setProperty("--mx", (last.clientX - at.left).toFixed(0) + "px");
+        el.style.setProperty("--my", (last.clientY - at.top).toFixed(0) + "px");
       });
     }
     function step(dx, dy) {

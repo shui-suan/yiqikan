@@ -1,4 +1,5 @@
-/* 中键拆解。整层盖在界面上，散件和卡片共用一个透视空间。 */
+/* 中键拆解。整层盖在界面上，散件和卡片各有一个透视空间。
+ * 卡片停稳后不能带变形、缩放或循环动画，字会糊。漂浮和视差只给散件和卡片背后的底板。 */
 .yqk-boom {
   position: fixed;
   z-index: 60;
@@ -8,11 +9,17 @@
   user-select: none;
   --px: 0;
   --py: 0;
+  --big: 1;
 }
 .yqk-boom.leaving { pointer-events: none; }
 .boom-scene { position: absolute; inset: 0; perspective: 1100px; }
-.boom-debris { position: absolute; inset: 0; pointer-events: none; transform-style: preserve-3d; animation: boomDrift 5s ease-in-out infinite alternate; }
-.leaving .boom-debris { animation-play-state: paused; }
+.boom-debris { position: absolute; inset: 0; pointer-events: none; transform-style: preserve-3d; }
+.ready .boom-debris {
+  transform: rotateX(calc(var(--py) * -3deg)) rotateY(calc(var(--px) * 4deg));
+  transition: transform 0.4s var(--yqk-curve-out);
+  animation: boomDrift 5s ease-in-out infinite alternate;
+}
+.ready.fx-hole .boom-debris { animation: boomSpin 120s linear infinite; }
 .boom-debris .boom-shell { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; }
 /* 副本保持原样：不重放入场动画，也不跟着状态过渡 */
 .boom-debris *, .boom-debris *::before, .boom-debris *::after { animation: none !important; transition: none !important; }
@@ -24,49 +31,67 @@
 }
 .boom-debris .boom-hull::before, .boom-debris .boom-hull::after { visibility: hidden; }
 .boom-tile { position: absolute; background-color: var(--yqk-bg-stage); }
+.boom-piece { position: absolute; overflow: hidden; background: var(--yqk-bg); backface-visibility: hidden; }
+.boom-wire { position: absolute; border: 1px solid var(--yqk-accent); border-radius: 5px; background: var(--yqk-accent-soft); }
+.boom-back { position: absolute; border: 1px solid var(--yqk-line); background: linear-gradient(135deg, var(--yqk-accent-soft), transparent 60%), var(--yqk-surface); backface-visibility: hidden; }
 
-.boom-ring, .boom-flash { position: absolute; width: 0; height: 0; pointer-events: none; }
+/* 点击处的光效。动作在 explode-fx.js，收场时跟着倒放 */
+.boom-mark { position: absolute; pointer-events: none; }
+.boom-ring, .boom-flash, .boom-hole { width: 0; height: 0; }
 .boom-ring::before, .boom-flash::before { content: ""; position: absolute; left: -520px; top: -520px; width: 1040px; height: 1040px; border-radius: 50%; }
 .boom-ring::before { border: 3px solid var(--yqk-accent); }
 .boom-flash::before { background: radial-gradient(closest-side, var(--yqk-accent-border), transparent); }
-.boom-ring { animation: boomRing 0.62s var(--yqk-curve-out) both; }
-.boom-ring.late { animation-delay: 0.09s; opacity: 0.4; }
-.boom-flash { animation: boomRing 0.42s var(--yqk-curve-out) both; }
-@keyframes boomRing { from { transform: scale(0.02); opacity: 0.9; } to { transform: scale(1); opacity: 0; } }
+.boom-hole::before {
+  content: ""; position: absolute; left: -110px; top: -110px; width: 220px; height: 220px; border-radius: 50%;
+  background: radial-gradient(closest-side, #000 44%, transparent 47%), conic-gradient(var(--yqk-accent), transparent 34%, var(--yqk-accent) 50%, transparent 84%, var(--yqk-accent));
+  mask: radial-gradient(closest-side, #000 52%, transparent);
+}
+.boom-slash { height: 5px; margin-top: -2.5px; background: linear-gradient(90deg, transparent, var(--yqk-accent) 22%, #fff 50%, var(--yqk-accent) 78%, transparent); box-shadow: 0 0 22px 1px var(--yqk-accent); }
+.boom-crack { inset: 0; }
+.boom-crack polygon { fill: none; stroke: var(--yqk-accent); stroke-width: 1.5; }
+.boom-beam { top: 0; bottom: 0; width: 90px; margin-left: -90px; border-right: 2px solid var(--yqk-accent); background: linear-gradient(270deg, var(--yqk-accent-border), transparent); }
+.boom-beam.left { margin-left: 0; border-width: 0 0 0 2px; border-left: 2px solid var(--yqk-accent); background: linear-gradient(90deg, var(--yqk-accent-border), transparent); }
 
 .boom-grid {
-  position: absolute; inset: 0; bottom: 34px; display: grid; place-content: center; transform-style: preserve-3d;
-  transform: rotateX(calc(var(--py) * -5deg)) rotateY(calc(var(--px) * 6deg));
-  transition: transform 0.4s var(--yqk-curve-out);
+  position: absolute; inset: 0; display: grid; place-content: start; perspective: 1100px;
 }
-.narrow .boom-grid { bottom: 28px; }
-.boom-cell { min-width: 0; min-height: 0; container-type: size; transform-style: preserve-3d; }
+.boom-cell { position: relative; min-width: 0; min-height: 0; container-type: size; }
+/* 底板：在卡片背后浮动，跟着鼠标错开一点，厚度和悬浮感都来自它 */
+.boom-cell::before {
+  content: ""; position: absolute; z-index: -1; inset: 0; border: 1px solid var(--yqk-accent-border); border-radius: 14px;
+  background: var(--yqk-accent-soft); opacity: 0;
+  transform: translate(calc(var(--px) * -7px + 5px), calc(var(--py) * -6px + 7px));
+  transition: transform 0.4s var(--yqk-curve-out), opacity 0.2s;
+  animation: boomFloat 3.4s ease-in-out var(--lag) infinite alternate;
+}
+.ready .boom-cell::before { opacity: 0.85; }
+.ready .boom-cell:has(.boom-card:is(:hover, :focus-visible))::before { transform: translate(calc(var(--px) * -7px + 9px), calc(var(--py) * -6px + 13px)); opacity: 1; }
+.yqk-boom:is(.leaving, .editing) .boom-cell::before { opacity: 0; transition-duration: 0.12s; }
 .boom-card {
-  display: flex; flex-direction: column; gap: 6px; width: 100%; height: 100%; padding: 14px; overflow: hidden;
+  display: flex; flex-direction: column; gap: calc(6px * var(--big)); width: 100%; height: 100%; padding: calc(14px * var(--big)); overflow: hidden;
   border: 1px solid var(--yqk-line-strong); border-radius: 14px; background: var(--yqk-surface-card); color: inherit;
   font: inherit; text-align: left; cursor: pointer; box-shadow: var(--yqk-shadow-pop);
-  transform: translateZ(var(--tz)) rotateX(var(--rx)) rotateY(var(--ry));
-  transition: transform 0.26s var(--yqk-curve-out), background var(--yqk-ease), border-color var(--yqk-ease), opacity var(--yqk-ease);
-  animation: boomFloat 3.4s ease-in-out var(--lag) infinite alternate;
+  transition: transform 0.2s var(--yqk-curve-out), background-color var(--yqk-ease), border-color var(--yqk-ease), opacity var(--yqk-ease);
 }
 .boom-card.here { border-color: var(--yqk-accent-border); }
 .boom-card:hover, .boom-card:focus-visible {
-  transform: translateZ(64px); background: var(--yqk-surface-card-hover); border-color: var(--yqk-accent); outline: none;
+  transform: translateY(-6px); background-color: var(--yqk-surface-card-hover); border-color: var(--yqk-accent); outline: none;
 }
-.boom-card:active { transform: translateZ(28px); }
-.aimed .boom-grid:has(.boom-card:hover) .boom-card:not(:hover) { opacity: 0.74; }
-.leaving .boom-card { animation-play-state: paused; }
+.boom-card:hover { background-image: radial-gradient(150px circle at var(--mx, 50%) var(--my, 0), color-mix(in oklab, var(--yqk-accent) 9%, transparent), transparent); }
+.boom-card:active { transform: translateY(-2px); }
+.aimed .boom-grid:has(.boom-card:hover) .boom-card:not(:hover) { opacity: 0.8; }
 @keyframes boomFloat { from { translate: 0 -3px; } to { translate: 0 4px; } }
-@keyframes boomDrift { from { translate: -4px 5px; } to { translate: 5px -5px; } }
+@keyframes boomDrift { from { translate: 0 0; } to { translate: 8px -8px; } }
+@keyframes boomSpin { from { rotate: 0deg; } to { rotate: 360deg; } }
 
 .boom-head { display: flex; align-items: center; gap: 8px; flex: none; }
 .boom-icon { display: grid; color: var(--yqk-accent); }
-.boom-name { flex: 1; min-width: 0; overflow: hidden; font-size: 15px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.boom-num { color: var(--yqk-text-muted); font: 11px var(--yqk-font-num); }
+.boom-icon svg { width: calc(17px * var(--big)); height: calc(17px * var(--big)); }
+.boom-name { flex: 1; min-width: 0; overflow: hidden; font-size: calc(15px * var(--big)); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.boom-num { color: var(--yqk-text-muted); font: calc(11px * var(--big)) var(--yqk-font-num); }
 .here .boom-num { color: var(--yqk-accent); font-family: inherit; }
-.boom-note, .boom-line { flex: none; overflow: hidden; color: var(--yqk-text-secondary); font-size: 12.5px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.boom-note, .boom-line { flex: none; overflow: hidden; color: var(--yqk-text-secondary); font-size: calc(12.5px * var(--big)); line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
 .boom-body { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; gap: 1px; min-height: 0; overflow: hidden; }
-.boom-line { color: var(--yqk-text-muted); }
 .boom-body.film { border-radius: var(--yqk-radius-sm); background: var(--yqk-bg-stage) center / cover; }
 .boom-faces { display: flex; margin-bottom: 4px; }
 .boom-faces > * + * { margin-left: -6px; }
@@ -96,8 +121,7 @@
 .narrow .boom-hint span:nth-of-type(n + 2) { display: none; }
 
 /* 自定义：卡片放平，点一下选用或收起，拖动换位置 */
-.editing .boom-grid { transform: none; transition: none; }
-.editing .boom-card { transform: none; animation: none; cursor: grab; touch-action: none; }
+.editing .boom-card { transform: none; cursor: grab; touch-action: none; }
 .editing .boom-card:is(:hover, :focus-visible) { transform: none; }
 .editing .boom-num { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--yqk-accent); color: var(--yqk-accent-ink); }
 .editing .boom-card.off { border-style: dashed; background: transparent; box-shadow: none; }
@@ -107,4 +131,5 @@
 .boom-cell:has(.held) { z-index: 2; }
 .boom-frame { position: absolute; border: 2px solid var(--yqk-accent); pointer-events: none; }
 .yqk-boom-still { position: absolute; z-index: 2; object-fit: cover; pointer-events: none; }
-.yqk-boom.calm :is(.boom-card, .boom-grid, .boom-debris) { transform: none; animation: none; transition: none; }
+.yqk-boom.calm .boom-card { transform: none; animation: none; transition: none; }
+.yqk-boom.calm .boom-cell::before { display: none; }

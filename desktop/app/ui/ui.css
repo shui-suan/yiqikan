@@ -1692,6 +1692,7 @@ h1, h2, h3, p { margin: 0; }
   white-space: nowrap;
   transition: background-color var(--yqk-ease), color var(--yqk-ease);
 }
+.yqk-seg:has(> :nth-child(5)) { display: grid; grid-template-columns: repeat(4, 1fr); }
 .yqk-seg button:hover { color: var(--yqk-text); }
 .yqk-room-tabs { flex: 1; margin-right: 8px; }
 .yqk-seg button.on {

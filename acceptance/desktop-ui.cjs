@@ -2424,6 +2424,121 @@ check("中键卡片可以自选和拖动排序，存在本机，恢复默认，�
   assert.equal((await list()).length, 8);
 });
 
+const EFFECTS = ["burst", "slash", "glass", "hole", "scan", "flip"];
+check("拆开后卡片文字平放在整像素上，悬停只整像素上移，六种特效都不糊", async (p, act, choose) => {
+  for (const [preset, width] of [["solo", 1280], ["solo", 1213], ["home-resume", 900]]) {
+    await p.setViewportSize({ width, height: 801 });
+    await choose(preset);
+    for (const id of EFFECTS) {
+      await p.evaluate(id => localStorage.setItem("yqk.boom.fx", id), id);
+      await explode(p, preset === "solo" ? undefined : ".yqk-group-label");
+      await p.mouse.move(3, 3);
+      const bad = await p.evaluate(() => [...document.querySelectorAll(".boom-card")].flatMap(card => {
+        const out = [], r = card.getBoundingClientRect(), whole = v => Math.abs(v - Math.round(v)) < 0.01;
+        for (let el = card; el && !el.matches(".yqk-boom"); el = el.parentElement) {
+          const css = getComputedStyle(el);
+          for (const k of ["transform", "translate", "rotate", "scale", "filter"]) if (css[k] !== "none" && el !== card) out.push(`${el.className} ${k} ${css[k]}`);
+          for (const a of el.getAnimations()) if (!(a instanceof CSSTransition)) out.push(el.className + " 还有动画");
+          if (css.transformStyle !== "flat") out.push(el.className + " 是立体的");
+        }
+        if (![r.left, r.top, r.width, r.height].every(whole)) out.push(`不在整像素上 ${r.left} ${r.top} ${r.width} ${r.height}`);
+        return out;
+      }));
+      assert.deepEqual(bad, [], id);
+      const card = p.locator(".boom-card").nth(1), at = await card.boundingBox();
+      await p.mouse.move(at.x + 40, at.y + 30);
+      await p.waitForFunction(() => { const el = document.querySelector(".boom-card:hover"); return el && !el.getAnimations().length; }, null, { polling: 20 });
+      assert.deepEqual(await card.evaluate(el => [getComputedStyle(el).transform, getComputedStyle(el.parentElement).transform]), ["matrix(1, 0, 0, 1, 0, -6)", "none"]);
+      await p.keyboard.press("Escape");
+      await landed(p);
+    }
+  }
+});
+
+check("每种特效的第一帧和原界面对得上，收场都拼回原样并还回画面", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => {
+    window.covers = [];
+    YqkPreview.mock.setVideoCover = async on => { covers.push(on); };
+    const list = document.querySelector("#yqk-shell .yqk-list,#yqk-shell .yqk-movies") || document.querySelector("#yqk-shell .yqk-row").parentElement;
+    for (let i = 0; i < 30; i++) list.append(list.querySelector(".yqk-row").cloneNode(true));       // 长到能滚
+    for (let el = list; el; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 40) { el.scrollTop = 57; break; }
+    window.held = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...a) {
+      const one = animate.apply(this, a);
+      if (window.hold && this.closest(".yqk-boom")) { const play = one.play; one.play = () => {}; held.push(() => play.call(one)); }
+      return one;
+    };
+  });
+  const box = await p.locator("#yqk-deck-title").boundingBox();
+  for (const id of EFFECTS) {
+    await p.evaluate(id => { localStorage.setItem("yqk.boom.fx", id); covers.length = held.length = 0; window.hold = true; }, id);
+    await p.mouse.click(box.x + 6, box.y + 6, { button: "middle" });
+    await p.waitForSelector(".yqk-boom .boom-card");
+    // 副本里露出来的每一行、每个按钮，都要压在原来的位置上
+    const off = await p.evaluate(() => {
+      const pick = "#yqk-shell :is(.yqk-row,.yqk-btn,.yqk-pill,.yqk-group-label)", spot = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(v => Math.round(v)); };
+      const shows = (r, c) => Math.min(r.right, c.right) - Math.max(r.left, c.left) > 3 && Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top) > 3;   // 跨切缝的也算
+      const real = new Set([...document.querySelectorAll(pick)].filter(el => !el.closest(".yqk-boom")).map(el => spot(el).join()));
+      let seen = 0;
+      const bad = [];
+      for (const el of document.querySelectorAll(".boom-debris :is(.yqk-row,.yqk-btn,.yqk-pill,.yqk-group-label)")) {
+        const r = el.getBoundingClientRect(), piece = el.closest(".boom-piece");
+        if (r.width < 2 || getComputedStyle(el).visibility === "hidden" || !shows(r, (piece || document.documentElement).getBoundingClientRect())) continue;
+        seen++;
+        const [x, y, w, h] = spot(el);
+        if (![-1, 0, 1].some(i => [-1, 0, 1].some(j => real.has([x + i, y + j, w, h].join())))) bad.push([el.className, x, y, w, h].join(" "));
+      }
+      return { seen, bad };
+    });
+    assert(off.seen > 8, id + " 没抄到东西");
+    assert.deepEqual(off.bad, [], id);
+    await p.evaluate(() => { window.hold = false; held.forEach(play => play()); });
+    await p.waitForSelector(".yqk-boom.ready");
+    assert.equal(await p.locator(`.yqk-boom.fx-${id}`).count(), 1);
+    await p.keyboard.press("Escape");
+    await landed(p);
+    assert.deepEqual(await p.evaluate(() => [covers.join(), document.querySelector("#yqk-shell").inert]), ["true,false", false]);
+  }
+});
+
+check("特效能当场换、能在偏好设置里选，随机不连着重样，减少动态效果时不出现", async (p, act, choose) => {
+  await choose("solo");
+  const now = () => p.evaluate(() => [document.querySelector(".yqk-boom").className.match(/fx-(\w+)/)[1], localStorage.getItem("yqk.boom.fx"), document.querySelector("[data-boom=fx]").textContent]);
+  const ready = () => p.waitForSelector(".yqk-boom.ready");
+  await p.evaluate(() => { localStorage.setItem("yqk.boom.fx", "坏的"); window.covers = []; YqkPreview.mock.setVideoCover = async on => { covers.push(on); }; });
+  await explode(p);
+  assert.deepEqual(await now(), ["burst", "坏的", "特效 · 爆炸"]);
+  for (const [id, name] of [["slash", "斩击"], ["glass", "碎屏"]]) {
+    await p.click("[data-boom=fx]");
+    await ready();
+    assert.deepEqual(await now(), [id, id, "特效 · " + name]);
+  }
+  assert.deepEqual(await p.evaluate(() => [covers.join(), document.querySelectorAll(".boom-debris").length, document.querySelectorAll(".boom-shell").length === document.querySelectorAll(".boom-piece").length]), ["true", 1, true]);
+  await p.click("[data-boom=fx]");
+  await p.waitForSelector(".yqk-boom:not(.ready)");
+  await p.keyboard.press("Escape");                                              // 重放到一半也能直接收场
+  await landed(p);
+  assert.equal(await p.evaluate(() => covers.join()), "true,false");
+  await p.evaluate(() => YqkPreview.app.go("settings"));
+  await p.click("[data-act=pref-boom][data-value=random]");
+  assert.equal(await p.locator("[data-act=pref-boom].on").textContent(), "随机");
+  assert.equal(await p.evaluate(() => localStorage.getItem("yqk.boom.fx")), "random");
+  const took = await p.evaluate(() => Array.from({ length: 40 }, () => YqkExplodeFx.take().id));
+  assert(took.every((id, i) => id !== took[i - 1]) && new Set(took).size === 6, took.join());
+  await explode(p);
+  assert.equal((await now())[2], "特效 · 随机");
+  await p.click("[data-boom=fx]");                                               // 转一圈回到第一种，设置里跟着变
+  await ready();
+  assert.equal(await p.locator("#yqk-shell [data-act=pref-boom].on").first().textContent(), "爆炸");
+  await p.keyboard.press("Escape");
+  await landed(p);
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await explode(p);
+  assert.equal(await p.locator("[data-boom=fx],.boom-mark,.boom-debris *").count(), 0);
+});
+
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {
   await choose("solo");
   const result = await p.evaluate(() => {

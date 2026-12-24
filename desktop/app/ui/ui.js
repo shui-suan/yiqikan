@@ -597,6 +597,7 @@
 
     const boom = global.YqkExplode ? global.YqkExplode.mount({ shell: elShell, slot: elVideoSlot, st, client, motion, icon, avatar,
       snapshot: requestSnapshot, screens: listScreens, go: openScreen,
+      changed: () => { if (st.drawer?.type === "settings") renderDrawer(true); },
     }) : { active: false, toggle() {}, abort() {}, destroy() {} };
 
     function explodeAt(x, y, edit) {
@@ -3134,8 +3135,9 @@
             (global.YqkExplode
               ? '<div class="yqk-pref-group">' +
                   '<div class="yqk-pref-title">中键切换界面</div>' +
+                  seg("pref-boom", global.YqkExplodeFx.choice, global.YqkExplodeFx.names) +
                   '<button type="button" class="yqk-btn plain wide" data-act="boom-edit">' + icon("grip", 14) + '选择常用界面和顺序</button>' +
-                  '<small class="yqk-pref-hint">在画面或空白处按鼠标中键，这些界面会悬成卡片供你切换。</small>' +
+                  '<small class="yqk-pref-hint">在画面或空白处按鼠标中键，这些界面会悬成卡片供你切换。上面选拆开时的特效。</small>' +
                 '</div>'
               : "") +
           '</div>' +
@@ -4174,6 +4176,10 @@
             if (err?.code === "STORAGE_ERROR") showToast("warn", err.message);
             else showToast("info", "当前环境未启用自定义窗口记忆");
           }
+          return;
+        case "pref-boom":
+          global.YqkExplodeFx.choice = valAttr;
+          renderDrawer(true);
           return;
         case "boom-edit": {
           const r = elShell.getBoundingClientRect();
