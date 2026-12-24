@@ -213,6 +213,7 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 | `control.mute` | 桌面 | `{ "muted": true }` | 只接收布尔值。 |
 | `control.brightness` | 桌面 | `{ "value": 0 }` | 画面亮度 −100 至 100，0 为原值。 |
 | `control.qualities` | 桌面 | `{}` | 返回 `entry`、`bilibili` 和按分辨率短边、帧率、码率降序排列的 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
+| `playback.preview` | Windows 桌面 | `{ "entry": 1, "pos": 7 }` | 只传当前 `playback.entry` 和整秒位置。异步返回 `{ "entry": 1, "pos": 7, "image": null }`，成功时 `image` 为 JPEG 数据网址，原图最多 42000 字节。只回复请求方，不作为事件广播。 |
 | `comments.list` | 桌面 | `{ "entry": 1, "after": 0, "refresh": false }` | 仅用户点开当前 B 站或 AcFun 影片的评论时联网。使用 `playback.updated.comments.entry`，返回 `items`（最多 12 条，各有作者、正文和可选的 3 条以内公开回复）和原站 `url`。若有 `next`，以它作为下次的 `after` 读取更多，最多 120 条。首批结果在本片内复用 60 秒，可手动刷新。失败返回 `unavailable`，不清空已读内容。换片后旧回复作废。 |
 | `control.quality` | 桌面 | `{ "entry": 1, "id": 2 }` | 切换当前片源的视频轨。换片后原选择失效。 |
 | `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
@@ -254,6 +255,8 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
 | `plugin.event` | `{ "plugin_id": "sync", "name": "members_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
 | `ui.toast` | `{ "level": "info\|warn\|error", "text": "中文提示", "action?": { ... } }` | 统一替代原 `self.sys` 面板气泡提示（如解析失败提示切回网页、管理员模式提示、陌生域名确认提示）。 |
+
+悬停预览不接受文件路径、网址或额外解码参数。后端核对当前视频和轨道，从已确认的本机文件、可跳转的 HTTP(S) 直链或已解析的部分视频轨单独读取，不调用主播放器的跳转命令。拒绝不支持的媒体时仅显示时间。桌面端须在换片、换轨、离开和锁定后丢弃迟到的回复。预览不写入历史、片单或房间消息。
 
 播放事件中的 `buffered_until` 与快照的 `playback.buffered_until` 均表示本机 mpv 报告的覆盖当前位置的连续缓存区间终点，单位为秒。仅在该值大于当前位置时绘制本机缓冲条。缺少可靠的区间、无时长、换片、跳转或切换画质时为 `null`，旧版可缺省。此值不保证无卡顿，不随房间状态同步。
 

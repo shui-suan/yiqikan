@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
-history hold library loading netclient packaging panel_events personal_trash preferences
+history hold library loading netclient packaging panel_events personal_trash preferences preview
 quality recovery room_actions room_clock room_files room_reports seek_burst sync_buffer server_perf shortlinks slow_media start_alignment verify"""
 
 
@@ -57,6 +57,7 @@ def programs(group, env):
                       "--script=tests/run_lua_in_mpv.lua"], {}
         yield test("native_host")
         yield accept("room_stall")
+        yield accept("preview")
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
     if group == "host":
         yield "window", [*PY, "desktop/host/tests/test_window.py"], {}
@@ -64,7 +65,7 @@ def programs(group, env):
         yield desktop("controls")
         yield accept("desktop")
     if group == "dual":
-        for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "library", "capacity", "share"):
+        for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "preview", "library", "capacity", "share"):
             yield desktop(name)
         yield desktop("recovery", "--limit")
     if group == "single":

@@ -1,4 +1,4 @@
-/* 进度条的悬停时间，以及可替换的外观。没有外观时只有悬停时间生效。 */
+/* 悬停预览独立于进度条皮肤，沿用同一条时间和跳转范围提示。 */
 .yqk-seek-stack { position: relative; }
 .yqk-seek-tip {
   position: absolute;
@@ -14,6 +14,21 @@
   line-height: 1.45;
   white-space: nowrap;
   pointer-events: none;
+}
+.yqk-seek-tip[data-video-hole] {
+  width: min(200px, 100%, 38vh);
+  padding: 3px 3px 4px;
+  text-align: center;
+  border-radius: 9px;
+}
+.yqk-seek-tip img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #101114;
+  margin-bottom: 3px;
+  border-radius: 6px;
 }
 /* 画中画没有标题行，提示会伸出播控栏，被视频盖住一半。 */
 .cinema.mini .yqk-seek-tip { display: none; }

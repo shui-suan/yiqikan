@@ -438,6 +438,18 @@
     // 悬停时说清楚松手会跳到哪、影响谁。
     const bar = global.YqkSeekbar ? global.YqkSeekbar.mount({
       shell: elShell, stack: elDeck.querySelector(".yqk-seek-stack"), tracks: [elSeek, elSeekPublic],
+      notifyLayout,
+      preview: {
+        entry() {
+          const pb = st.playback;
+          if (!st.connected || !showPlayerStage() || st.playerVisible === false || st.locked || st.pip ||
+              st.drawer || document.hidden || !pb.loaded || !pb.ready || !pb.has_video || pb.buffering ||
+              pb.loading || pb.replacing || !Number.isFinite(pb.dur) || pb.dur <= 0) return null;
+          return Number.isSafeInteger(pb.entry) ? pb.entry : null;
+        },
+        duration: () => st.playback.dur,
+        request: (entry, pos) => client.request("playback.preview", { entry, pos })
+      },
       time(el, sec, e) {
         if (!st.room.active) return fmtTime(sec);
         const mine = el === elSeek && (isPrivateInRoom() || !canControlRoom() || (st.draggingSeek ? seekGesture?.personal : e.shiftKey));
@@ -1444,6 +1456,8 @@
         danmaku_track: pb.danmaku_track !== undefined ? Boolean(pb.danmaku_track) : prev.danmaku_track,
         item_id: pb.item_id !== undefined ? pb.item_id : prev.item_id,
       };
+      if (prev.entry !== st.playback.entry || prev.vid !== st.playback.vid || prev.item_id !== st.playback.item_id ||
+          !nextLoaded || nextLoading) bar.hide();
       if (st.playback.loaded) {
         st.lastLoadError = "";
       }
@@ -2756,7 +2770,7 @@
         const pubShown = st.draggingPublicSeek ? st.dragPublicPos : roomPos;
         const pubPct = Math.max(0, Math.min(100, (pubShown / pb.dur) * 100));
         const label = "房间进度 " + fmtTime(pubShown) + (canRoom ? "（拖动修改全房进度）" : "（仅房主可调）");
-        if (elSeekPublic.title !== label) elSeekPublic.title = label;
+        if (elSeekPublic.getAttribute("aria-label") !== label) elSeekPublic.setAttribute("aria-label", label);
         if (!st.draggingPublicSeek) {
           const position = String(Math.floor(pubShown));
           if (elSeekPublic.value !== position) elSeekPublic.value = position;
@@ -2839,9 +2853,9 @@
       elDeck.classList.toggle("is-personal-scope", personalScope);
       elSeek.disabled = !hasDur;
       if (!hasDur || !visible || st.locked) bar.hide();
-      elSeek.title = inRoom
+      elSeek.setAttribute("aria-label", inRoom
         ? (personalScope ? "个人进度（仅调整自己）" : "房间公共进度（按住 Shift 拖动仅调个人进度）")
-        : "拖动调整播放进度";
+        : "拖动调整播放进度");
       elSeek.max = String(hasDur ? Math.floor(pb.dur) : 100);
       renderTimes();
 

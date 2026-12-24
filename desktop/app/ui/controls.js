@@ -119,7 +119,9 @@
       }
       if (st.locked) return;
       if (!activeMode || !st.playback.loaded || !st.connected) return;
-      if (st.drawer || st.room.untrusted || dragging || menu || st.draggingSeek || insideText()) {
+      // 鼠标还指着进度条时等预览回来。失焦会清掉 is-aimed，指针离开也不再等。
+      const aiming = !st.pip && deck.querySelector(".yqk-seek-stack.is-aimed:hover");
+      if (st.drawer || st.room.untrusted || dragging || menu || st.draggingSeek || st.draggingPublicSeek || aiming || insideText()) {
         idleTimer = setTimeout(hide, 600);
         return;
       }

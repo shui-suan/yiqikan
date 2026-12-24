@@ -49,6 +49,7 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 node --test --test-reporter=spec acceptance/bridge.test.mjs
 python -B acceptance/test_player.py
 python -B acceptance/test_room_stall.py
+python -B acceptance/test_preview.py
 python -B acceptance/test_privacy.py
 ~~~
 
@@ -152,5 +153,7 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 
 指定 `YQK_MPV` 为完整包中的 `app/mpv.exe`。脚本使用本机回环地址、临时目录、无声合成画面和无窗口 mpv。无需进入真实房间。
 
+- `python -B tests/test_preview.py` 检查预览的参数限制、过期请求、来源筛选、缓存上限、缓冲时中止和失败降级。Windows 下 `python -B acceptance/test_preview.py` 使用随包的 mpv 与 SyncCheck.mkv，比较本地与回环 HTTP 取帧、检查两人房间走时和读取进程退出。纳入 `core` 和 `player` 组。
+- `python -B acceptance/test_desktop_preview.py` 指定 `YQK_RELEASES` 为双窗口包目录，在临时解压的播放器中验证悬停、全屏、暂停、换片，以及原生画面对预览框的让位与恢复。纳入 `dual` 组。
 - `python -B acceptance/test_room_stall.py` 让两个真实播放器进入临时房间，只阻塞成员的旧 HTTP 区间。可选 `--mode natural`、`--mode pause` 或 `--mode seek`。检查恢复后的实际推进、暂停、在途状态、公共操作次数和两端偏差。已纳入 `player` 测试组。对比其他版本可以指定 `YQK_SOURCE` 为对应源码根目录或包内 `app/portable_config`，通过 `YQK_STALL_CACHE` 选用 `32MiB` 或 `64MiB`。
 - `python -B acceptance/measure_cache.py` 逐次使用 32 和 64 MiB 的预读上限，测量 66.36 Mbps 测试流停止送出数据 6.5 秒时的缓冲停顿。按需生成视频数据，内存和 CPU 负载会高于普通单元测试，单独运行。结果见 [Test18 缓冲与同步记录](../docs/TEST18_SYNC.md)。

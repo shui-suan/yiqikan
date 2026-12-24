@@ -139,6 +139,7 @@ class Bridge:
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
         self._market_stamp = None
         self._comment_task = None
+        self._previews = None
         self._comment_feed = None
         self._library_reads = set()
         self._short_reads = set()
@@ -192,6 +193,8 @@ class Bridge:
         ticker.cancel()
         consumer.cancel()
         self._clear_buffer()
+        if self._previews:
+            await self._previews.close()
         if self.control:
             await self.control.stop()
         for pid in reversed(list(self.plugins)):
@@ -497,10 +500,17 @@ class Bridge:
                 return
             elif name == "property-change" and e.get("name") in IDLE_MEDIA:
                 return
+        if self._previews and name in ("start-file", "end-file"):
+            self._previews.clear()
         if name == "property-change":
             prop, value = e.get("name"), e.get("data")
             old = self.m.get(prop)
             self.m[prop] = value
+            if self._previews and old != value:
+                if prop in ("path", "vid"):
+                    self._previews.clear()
+                elif prop == "paused-for-cache" and value:
+                    self._previews.suspend()
             if prop in ("path", "vid", "duration", "eof-reached") and old != value:
                 self._clear_buffer()
             if prop in ("path", "media-title"):
@@ -828,6 +838,8 @@ class Bridge:
         await self.emit("mpv.event", {"event": "end-file", "reason": "stop",
                                       "playlist_entry_id": self.entry})
         self.item_id = self.entry = self.pos = None
+        if self._previews:
+            self._previews.clear()
         self._seek_started = None
         self._played_id = self._played_retry = self._share_source = self._comment_feed = None
         self._needs_title = self.frame_ready = False
@@ -1269,6 +1281,14 @@ class Bridge:
             if origin != "entry:desktop" or kind.startswith("market._"):
                 raise BridgeError("BAD_REQUEST", "请在桌面端插件市场中操作")
             return self._market().request(kind[7:], payload)
+        if kind == "playback.preview":
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("BAD_REQUEST", "请在桌面播放器中预览画面")
+            if self._previews is None:
+                from .preview import Previews
+                executable = os.path.abspath(os.path.join(self.script_dir, "..", "..", "..", "mpv.exe"))
+                self._previews = Previews(executable)
+            return self._previews.request(self, payload)
         if kind == "comments.list":
             return self._comments(payload.get("entry"), origin, payload.get("after", 0), payload.get("refresh", False))
         if kind in ("control.subtitles", "control.subtitle", "control.subtitle_file"):

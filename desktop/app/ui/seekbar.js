@@ -58,7 +58,62 @@
     return leave;
   }
 
-  function mount({ shell, stack, tracks, time }) {
+  // 悬停或拖动时只取最后停留的一帧。请求与图片解码期间都可能松手、换片或离开后又指到同一秒。
+  function thumbnails(tip, preview, redraw, notifyLayout) {
+    let wanted = null, busy = false, timer, frame = null;
+    function clear() {
+      clearTimeout(timer);
+      wanted = null;
+      if (!frame) return;
+      frame.remove();
+      frame = null;
+      tip.removeAttribute("data-video-hole");
+      notifyLayout();
+    }
+    function schedule() {
+      if (wanted && !busy) timer = setTimeout(load, Math.max(0, wanted.due - performance.now()));
+    }
+    async function load() {
+      const job = wanted;
+      if (!job || job.entry !== preview.entry()) return clear();
+      busy = true;
+      try {
+        const { entry, pos } = job;
+        const reply = await preview.request(entry, pos);
+        if (wanted !== job || reply?.entry !== entry || reply.pos !== pos ||
+            typeof reply.image !== "string" || !reply.image.startsWith("data:image/jpeg;base64,")) return;
+        const img = new Image();
+        img.alt = "";
+        img.src = reply.image;
+        await img.decode();
+        if (wanted !== job || entry !== preview.entry()) return;
+        frame = img;
+        tip.prepend(img);
+        tip.setAttribute("data-video-hole", "");
+        redraw();
+        notifyLayout();
+      } catch {
+        // 没有可用画面时保留时间提示，不打断播放，也不在每个播放心跳重试。
+      } finally {
+        busy = false;
+        if (wanted !== job) schedule();
+      }
+    }
+    return {
+      clear,
+      aim(second) {
+        const entry = preview.entry();
+        if (entry == null) return clear();
+        const pos = Math.min(second, Math.ceil(preview.duration()) - 1);
+        if (wanted?.entry === entry && wanted.pos === pos) return;
+        clear();
+        wanted = { entry, pos, due: performance.now() + 100 };
+        schedule();
+      }
+    };
+  }
+
+  function mount({ shell, stack, tracks, time, preview, notifyLayout }) {
     let skin = null, wavy = false, quiet = 0, stalled = false;
     const waves = global.YqkWave?.create(stack, tracks, el => el === tracks[0] && Boolean(el.closest(".is-personal-scope")));
     const seen = new Map(), held = new Map();
@@ -67,6 +122,9 @@
     tip.className = "yqk-seek-tip yqk-num";
     tip.setAttribute("aria-hidden", "true");
     tip.hidden = true;
+    const stamp = document.createElement("span");
+    tip.append(stamp);
+    const frames = thumbnails(tip, preview, point, notifyLayout);
     // 松手会跳到哪：一根竖线，加上从现在到那里的一段。
     const aim = document.createElement("i"), span = document.createElement("i");
     aim.className = "yqk-seek-aim";
@@ -80,11 +138,16 @@
       const { el, at } = aimed, box = el.getBoundingClientRect(), base = stack.getBoundingClientRect(), thumb = thumbOf(el);
       if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
       const x = k => box.left - base.left + thumb / 2 + k * (box.width - thumb);
-      const text = time(el, Math.round(at * Number(el.max)), aimed);
-      if (tip.textContent !== text) tip.textContent = text;
+      const second = Math.round(at * Number(el.max)), text = time(el, second, aimed);
+      if (stamp.textContent !== text) stamp.textContent = text;
+      frames.aim(second);
       tip.hidden = false;
       const half = tip.offsetWidth / 2;
-      tip.style.left = clamp(x(at), half, Math.max(half, base.width - half)) + "px";
+      const left = clamp(x(at), half, Math.max(half, base.width - half)) + "px";
+      if (tip.style.left !== left) {
+        tip.style.left = left;
+        if (tip.hasAttribute("data-video-hole")) notifyLayout();
+      }
       const now = (parseFloat(el.style.getPropertyValue("--v")) || 0) / 100;
       const top = box.top - base.top + box.height / 2 + "px";
       Object.assign(aim.style, { left: x(at) + "px", top });
@@ -135,6 +198,7 @@
     function state(next) {
       const began = next.stalled && !stalled;
       stalled = next.stalled;
+      if (aimed && preview.entry() == null) frames.clear();
       if (waves) waves.state(next);
       if (!began || !skin || wavy || performance.now() < quiet + 1500) return;
       run(tracks[0], "wave", [{ "--yqk-wave": "-20%" }, { "--yqk-wave": "120%" }], { duration: 900, easing: "ease-out" });
@@ -144,6 +208,7 @@
       if (!aimed) return;
       tip.hidden = true;
       aimed = null;
+      frames.clear();
       stack.classList.remove("is-aimed");
     }
     // Shift 可以在鼠标静止时改变跳转范围，拖动中则由按下时的手势决定。
@@ -156,6 +221,8 @@
     global.addEventListener("keydown", modifier, options);
     global.addEventListener("keyup", modifier, options);
     global.addEventListener("blur", hide, options);
+    global.addEventListener("resize", point, options);
+    document.addEventListener("visibilitychange", hide, options);
     for (const el of tracks) {
       const target = e => {
         const box = el.getBoundingClientRect(), thumb = thumbOf(el);
@@ -186,7 +253,7 @@
           el.style.removeProperty("--yqk-trail");
         }
       },
-      destroy() { abort.abort(); leave(); for (const el of [tip, aim, span]) el.remove(); if (waves) waves.destroy(); }
+      destroy() { hide(); abort.abort(); leave(); for (const el of [tip, aim, span]) el.remove(); if (waves) waves.destroy(); }
     };
   }
 

@@ -1827,6 +1827,163 @@ check("波浪条上仍可拖动，换到看不见的页面就不再画，样张�
   assert.deepEqual(kinds, [[[true, "bar-wave", 1], [true, "bar-skin", 0], [false, "", 0]], true]);
 });
 
+async function prepareFrames(p) {
+  await p.evaluate(() => {
+    for (let id = setInterval(() => {}, 1e6); id > 0; id--) clearInterval(id);
+    const { mock, app } = YqkPreview, request = mock.request.bind(mock);
+    const canvas = document.createElement("canvas");
+    canvas.width = 192; canvas.height = 108;
+    const jpeg = canvas.toDataURL("image/jpeg");
+    const f = window.frameTest = {
+      calls: [], seeks: [], layouts: 0,
+      send: changes => mock.hostEvent("playback.updated", { ...app.getState().playback, ...changes })
+    };
+    document.addEventListener("yqk-layout", () => f.layouts++);
+    mock.request = (type, data) => {
+      if (type === "control.seek") { f.seeks.push(data); return Promise.resolve({}); }
+      if (type !== "playback.preview") return request(type, data);
+      f.calls.push(data);
+      return new Promise((resolve, reject) => {
+        f.answer = patch => resolve({ ...data, image: jpeg, ...patch });
+        f.reject = reject;
+      });
+    };
+    f.send({ entry: 901, loaded: true, has_video: true, ready: true, paused: true, pos: 24, dur: 200 });
+  });
+  const seek = p.locator("#yqk-seek"), tip = p.locator(".yqk-seek-tip");
+  return {
+    tip, image: tip.locator("img"),
+    async at(pos, steps = 1) {
+      const b = await seek.boundingBox();
+      await p.mouse.move(b.x + 5.5 + (b.width - 11) * pos / 200, b.y + b.height / 2, { steps });
+    },
+    async call(n) { await p.waitForFunction(i => frameTest.calls.length === i, n); }
+  };
+}
+
+check("悬停预览帧与时间和房间范围共存，更新视频挖洞且不触发跳转", async (p, act, choose) => {
+  await choose("room");
+  const { tip, image, at, call } = await prepareFrames(p);
+  const deck = p.locator("#yqk-deck"), before = await deck.boundingBox();
+  await at(100);
+  assert.match(await tip.innerText(), /1:40 · 全房间$/);
+  await call(1);
+  assert.deepEqual(await p.evaluate(() => frameTest.calls), [{ entry: 901, pos: 100 }]);
+  await p.evaluate(() => { frameTest.layouts = 0; frameTest.answer(); });
+  await image.waitFor();
+  assert(await tip.evaluate(t => t.hasAttribute("data-video-hole") && frameTest.layouts > 0));
+  assert.equal(await image.evaluate(i => i.naturalWidth), 192);
+  assert.deepEqual(await deck.boundingBox(), before);
+  await p.keyboard.down("Shift");
+  assert.match(await tip.innerText(), /1:40 · 仅自己$/);
+  await p.keyboard.up("Shift");
+  await p.evaluate(() => frameTest.send({ pos: 25 }));
+  await p.waitForTimeout(160);
+  assert.deepEqual(await p.evaluate(() => [frameTest.calls.length, frameTest.seeks.length]), [1, 0]);
+  await p.evaluate(() => { frameTest.layouts = 0; });
+  await p.mouse.move(5, 300);
+  assert(await tip.evaluate(t => t.hidden && !t.hasAttribute("data-video-hole") && frameTest.layouts > 0));
+  assert.equal(await image.count(), 0);
+});
+
+check("窄窗三种进度条的预览帧都贴边收住，拖动只在松手时跳转", async (p, act, choose) => {
+  await choose("solo");
+  await p.setViewportSize({ width: 600, height: 480 });
+  const { tip, image, at, call } = await prepareFrames(p);
+  let n = 0;
+  for (const [seekbar, wavebar, pos] of [[null, null, 0], [HUNTER, null, 200], [null, WILD, 80]]) {
+    await p.evaluate(look => YqkPreview.mock.hostEvent("appearance.updated", look), { seekbar, wavebar, theme: null });
+    if (wavebar) await p.mouse.down();
+    await at(pos);
+    await call(++n);
+    assert.equal(await p.evaluate(() => frameTest.calls.at(-1).pos), Math.min(pos, 199));
+    await p.evaluate(() => frameTest.answer());
+    await image.waitFor();
+    const a = await tip.boundingBox(), b = await p.locator("#yqk-deck").boundingBox();
+    assert(a.x >= b.x && a.x + a.width <= b.x + b.width + 0.5 && a.y > 0, JSON.stringify([a, b]));
+  }
+  assert.equal(await p.evaluate(() => frameTest.seeks.length), 0);
+  await p.mouse.up();
+  await p.waitForFunction(() => frameTest.seeks.length === 1);
+});
+
+check("全屏等待预览帧时暂缓收栏，房间双轨范围分明，失焦后正常收起", async (p, act, choose) => {
+  await choose("private");
+  const { tip, image, at, call } = await prepareFrames(p);
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview;
+    mock.hostEvent("window.presentation", { role: "player", player_visible: true, panel_visible: true, wide: true });
+    mock.hostEvent("window.fullscreen_changed", { enabled: true });
+    const room = app.getState().room;
+    room.clock = { pos: 120, rate: 1, paused: false, ts: Date.now() / 1000 };
+    room.replay = room.canControl = true;
+    frameTest.send({ pos: 30 });
+  });
+  await at(100);
+  await call(1);
+  await p.evaluate(() => frameTest.answer());
+  await image.waitFor();
+  assert.match(await tip.innerText(), /1:40 · 仅自己$/);
+  await p.hover("#yqk-seek-public");
+  await call(2);
+  await p.waitForTimeout(2750);
+  assert(await tip.isVisible());
+  await p.evaluate(() => frameTest.answer());
+  await image.waitFor();
+  assert.match(await tip.innerText(), /1:40 · 全房间$/);
+  await p.evaluate(() => window.dispatchEvent(new Event("blur")));
+  assert.equal(await image.count(), 0);
+  await p.locator("#yqk-deck").waitFor({ state: "hidden", timeout: 5000 });
+});
+
+check("预览帧合并快移，换片、缓冲和离开后拒绝迟到的旧图", async (p, act, choose) => {
+  await choose("solo");
+  const { image, at, call } = await prepareFrames(p);
+  await at(20);
+  await call(1);
+  await at(110, 12);
+  await p.waitForTimeout(150);
+  assert.equal(await p.evaluate(() => frameTest.calls.length), 1);
+  await p.evaluate(() => frameTest.answer());
+  await call(2);
+  assert.equal(await p.evaluate(() => frameTest.calls[1].pos), 110);
+  assert.equal(await image.count(), 0);
+  await p.evaluate(() => { frameTest.send({ entry: 902 }); frameTest.answer(); });
+  await at(115);
+  await call(3);
+  assert.equal(await image.count(), 0);
+  await p.evaluate(() => { frameTest.send({ buffering: true }); frameTest.answer(); });
+  await at(130);
+  await p.waitForTimeout(180);
+  assert.equal(await p.evaluate(() => frameTest.calls.length), 3);
+  assert.equal(await image.count(), 0);
+  await p.evaluate(() => frameTest.send({ buffering: false }));
+  await call(4);
+  await p.mouse.move(5, 300);
+  await p.evaluate(() => frameTest.answer());
+  await p.waitForTimeout(100);
+  assert.equal(await image.count(), 0);
+});
+
+check("预览帧失败或数据异常只显示时间，不加载外部图片，音频不再取帧", async (p, act, choose) => {
+  await choose("solo");
+  const { tip, image, at, call } = await prepareFrames(p);
+  let n = 0;
+  for (const answer of [null, { image: null }, { image: "https://example.invalid/a.jpg" },
+    { image: "data:image/jpeg;base64,WA==" }, { entry: 123 }, { pos: 100 }]) {
+    await at(++n * 10);
+    await call(n);
+    await p.evaluate(a => a ? frameTest.answer(a) : frameTest.reject(new Error("预览不可用")), answer);
+    await p.waitForTimeout(60);
+    assert.equal(await image.count(), 0);
+    assert(await tip.isVisible());
+  }
+  await p.evaluate(() => frameTest.send({ has_video: false }));
+  await at(120);
+  await p.waitForTimeout(160);
+  assert.equal(await p.evaluate(() => frameTest.calls.length), n);
+});
+
 check("悬停进度条显示目标时间和影响范围，提示不超出播控栏", async (p, act, choose) => {
   const tip = p.locator(".yqk-seek-tip");
   const at = async part => {

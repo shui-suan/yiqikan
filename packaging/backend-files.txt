@@ -36,6 +36,8 @@ yqk/plugins/room_api.py
 yqk/plugins/room_lookup.py
 yqk/plugins/sync.py
 yqk/preferences.py
+yqk/preview.py
+yqk/preview_worker.py
 yqk/quality.py
 yqk/queue_store.py
 yqk/room_transport.py
