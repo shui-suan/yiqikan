@@ -59,7 +59,7 @@ Test18 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-fl
 
 ~~~powershell
 python -B tools/build_market.py --check
-python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.9.0 --out dist/public
+python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.10.0 --out dist/public
 python -B packaging/build_market_kit.py --out dist/public
 python -B packaging/build_danmaku_studio.py --out dist/public
 ~~~

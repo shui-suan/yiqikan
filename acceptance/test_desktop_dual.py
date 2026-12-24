@@ -23,6 +23,11 @@ def seen_rect(hwnd):
     return rect.left, rect.top, rect.right, rect.bottom
 
 
+def is_cover(hwnd):
+    # Drawer.Cover() also creates an owned form, but destroys it after the slide.
+    return bool(rig.u.GetWindowLongW(wintypes.HWND(hwnd), -20) & 0x200000)  # WS_EX_NOREDIRECTIONBITMAP
+
+
 async def pages(app):
     for _ in range(70):
         with urllib.request.urlopen("http://127.0.0.1:%d/json" % app.port, timeout=2) as f:
@@ -37,7 +42,7 @@ async def pages(app):
     forms = [h for h in rig.windows() if rig.pid_of(h) == app.proc.pid
              and rig.class_of(h).startswith("WindowsForms")]
     player = copy.copy(app)
-    player.hwnd = next(h for h in forms if rig.u.GetWindow(h, 4) in forms)
+    player.hwnd = next(h for h in forms if rig.u.GetWindow(h, 4) in forms and not is_cover(h))
     app.hwnd = rig.u.GetWindow(player.hwnd, 4)
     for page, role in ((app, "panel"), (player, "player")):
         session = await app.cdp.send("Target.attachToTarget", {"targetId": tabs[role]["id"], "flatten": True})
@@ -78,7 +83,7 @@ def covers(player):
     """过渡用的替身窗口。它是唯一不带底图的窗体。"""
     pid = rig.pid_of(player.hwnd)
     return [h for h in rig.windows() if rig.pid_of(h) == pid and rig.class_of(h).startswith("WindowsForms")
-            and rig.u.GetWindowLongW(wintypes.HWND(h), -20) & 0x200000]         # WS_EX_NOREDIRECTIONBITMAP
+            and is_cover(h)]
 
 
 def slide_state(player):

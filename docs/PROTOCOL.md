@@ -8,8 +8,8 @@ TCP 连接，每行一个 UTF-8 JSON 对象（最长 64 KB），每个对象都�
 使用桌面版 `YQK4-` 邀请时，客户端先建立 TLS 1.3 连接，再交换 v1 消息。下例中的密码认证字段只适用于旧版握手，新邀请无需发送这些字段。连接方式和兼容范围见[桌面窗口增量](#桌面窗口增量兼容-v1)。旧版明文服务仅适合可信内网。部署桌面版配套服务请看[独立服务器指南](../packaging/secure-server-guide.txt)。
 
 ```
-S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.1.0","nonce":"<hex>","auth":true,"motd":""}
-C→S  {"t":"hello","v":1,"client":"yiqikan/0.1.0","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
+S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.10.0","nonce":"<hex>","auth":true,"motd":""}
+C→S  {"t":"hello","v":1,"client":"yiqikan/0.10.0","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
 S→C  {"t":"joined","name":"A","room":"r1"}        名字重复时服务器会改名（A_2）
 S→C  {"t":"room", ...快照，见下...}
 失败  {"t":"error","code":"bad_password"|"version"|"room_full"|"too_many_rooms","text":"..."} 然后断开

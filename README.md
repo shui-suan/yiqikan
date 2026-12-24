@@ -4,30 +4,30 @@
 
 一起看是基于 mpv 的 Windows 桌面播放器。每个人在自己的电脑上播放同一部影片，大家可以同步暂停和跳转、共享片单、边看边聊。按住 `Shift` 拖动进度条只影响自己，点「回到房间」就能跟上朋友。
 
-[**下载 Windows x64 便携版 · v0.9.0**](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip.sha256) · [更新与迁移](docs/TEST16_RELEASE.md) · [使用指南](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [English](README_EN.md)
+[**下载 Windows x64 便携版 · v0.10.0**](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-v0.10.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-v0.10.0-Win64-Online.zip.sha256) · [更新与迁移](docs/TEST18_RELEASE.md) · [使用指南](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [English](README_EN.md)
 
 > [!IMPORTANT]
-> **首次使用请先运行 `Setup.cmd`，再打开 `Yiqikan.exe`。** v0.9.0 公开预览版提供联网便携包。若提示找不到 `mpv.exe`，请在解压后的目录运行 `Setup.cmd`，等它显示「准备完成」。[离线准备与下载失败处理](packaging/online/first-run.txt)
+> **首次使用请先运行 `Setup.cmd`，再打开 `Yiqikan.exe`。** v0.10.0 公开预览版提供联网便携包。若提示找不到 `mpv.exe`，请在解压后的目录运行 `Setup.cmd`，等它显示「准备完成」。[离线准备与下载失败处理](packaging/online/first-run.txt)
 
-[第一次打开](#第一次打开) · [和朋友同看](#和朋友试一次同步) · [插件设置](#插件市场) · [常见问题](docs/GUIDE.md#常见问题) · [升级与备份](docs/TEST16_RELEASE.md#从旧版迁移)
+[第一次打开](#第一次打开) · [和朋友同看](#和朋友试一次同步) · [插件设置](#插件市场) · [常见问题](docs/GUIDE.md#常见问题) · [升级与备份](docs/TEST18_RELEASE.md#从旧版迁移)
 
 ## 第一次打开
 
 适用于 Windows 10 / 11 x64，需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。客户端自带 Python，普通建房和加入房间都无需另装服务端。
 
-1. **下载客户端。** 在[发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.9.0)选择 `Yiqikan-v0.9.0-Win64-Online.zip`，完整解压到可写的新文件夹。保留旧目录以便回退。GitHub 的 `Source code` 压缩包供开发者使用。
+1. **下载客户端。** 在[发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.0)选择 `Yiqikan-v0.10.0-Win64-Online.zip`，完整解压到可写的新文件夹。保留旧目录以便回退。GitHub 的 `Source code` 压缩包供开发者使用。
 2. **准备播放组件。** 双击 `Setup.cmd` 下载并校验 mpv 和 yt-dlp。完成后双击 `Yiqikan.exe`。以后可直接打开程序。
 3. **试播。** 启动后先看到片单小面板。点「打开文件」选择随包的 `media/SyncCheck.mkv`，放映窗会自动展开。看到彩条和变化的数字就说明画面正常，测试片本身无声。独自看片无需建房。
 
 <details>
-<summary>用 PowerShell 下载、校验并解压 v0.9.0</summary>
+<summary>用 PowerShell 下载、校验并解压 v0.10.0</summary>
 
 在空文件夹里打开 PowerShell，整段复制运行。脚本核对发布包的 SHA-256，校验通过才会解压。
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.9.0-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/$zip"
+    $zip = 'Yiqikan-v0.10.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -35,22 +35,26 @@
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne '8f45b8b9d2b438f64221e3db8168ebdb1c30abfd4f303e0e378490b8a3173297') {
+    if ($hash -ne 'b9941a39260db32e68bce70ca6d92e70f235c7d91f9255b8d5a963dd2642ea13') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
 }
 ```
 
-打开新生成的 `Yiqikan-v0.9.0-Win64-Online` 文件夹，按上面的第 2、3 步操作。
+打开新生成的 `Yiqikan-v0.10.0-Win64-Online` 文件夹，按上面的第 2、3 步操作。
 
 </details>
 
+## v0.10.0 有什么新变化
+
+**按鼠标中键，直接切到常用界面。** 点卡片或按对应数字键切到片单、房间、插件市场等页面，影片继续播放。按 `Esc` 返回。点「自定义」选择常用卡片，拖动调整顺序。
+
 <p align="center">
-  <a href="docs/images/test16-seekbar.png"><img src="docs/images/test16-seekbar.png" width="720" alt="v0.9.0 进度条预览，上方是房间进度，下方是个人回看进度。下图展示深浅色小面板和插件参数。"></a>
+  <a href="docs/images/test18-cards.png"><img src="docs/images/test18-cards.png" width="760" alt="中键切换界面，八张卡片下方有自定义入口。片名和播放进度为预览示例。"></a>
 </p>
 
-*v0.9.0 界面示例。点击图片可放大查看个人回看、缓冲区间和进度条设置。*
+**想让画面少一点遮挡？** 双窗口放映时，静置约 2.5 秒会自动隐藏上下栏。按 `W` 或点图钉可以固定，再按一次恢复自动收起。两扇窗接缝处的箭头已对齐，打开插件市场仍能收起放映窗。
 
 ## 和朋友试一次同步
 
@@ -77,18 +81,20 @@
 
 ## 插件市场
 
-点小面板底部的拼图按钮，在「发现」里查看权限并安装。已发布的 v0.9.0 随包提供 **8 款插件**。从当前源码构建的客户端增加了第 9 款「荒野血条」，可在「进度条」分类中试跳转，安装后点「设置」调整起伏、流速和缭乱程度。
+点小面板底部的拼图按钮，在「发现」里查看权限并安装。随包提供 **9 款离线可装的插件**。进入「进度条 → 荒野血条」，点「试跳转」预览波浪和残影。安装后，鼠标靠近会引起局部波动，悬停可看目标时间。
 
-**设置在哪？** 打开「已安装」，点**插件名称**进入详情，找到「插件设置」。修改后点「保存设置」或按 `Ctrl+S`。列表右侧的「启用 / 停用」只切换开关。[安装、授权和版本回退](market/README.md#安装和使用)
+![荒野血条，当前播放到 21 秒，鼠标指向 35 秒](docs/images/test18-wave.png)
 
-- **主题和进度条**　夜航、抹茶、樱粉、墨白四款主题可搭配猎人血条或斜切进度条。安装前可先看配色、试跳转。更换主题时小面板和放映窗一起换色。
+**设置在哪？** 打开「已安装」，点插件旁的**「设置」**。修改后点「保存设置」或按 `Ctrl+S`。[安装、授权和版本回退](market/README.md#安装和使用)
+
+- **主题和进度条**　夜航、抹茶、樱粉、墨白合到一张「内置主题」卡片。任选一款搭配荒野血条、猎人血条或斜切进度条。更换主题时小面板和放映窗一起换色。
 - **观影休息提醒**　默认累计观看 45 分钟后在本机提醒，不会暂停房间播放。暂停和缓冲期间不计时。可在详情页调整间隔或点「重新计时」。
 - **弹幕舒适预设**　默认把 B 站弹幕放在画面上方 40%，给字幕留出空间。看不到弹幕时，在插件详情里点「开启内置弹幕」。
 
-四款主题可配合深浅模式使用。下方为界面预览，片名与房间内容仅作示例。
+四款主题可配合深浅模式使用。下方为 v0.9.0 配色预览，片名与房间内容仅作示例。
 
 <p align="center">
-  <a href="docs/TEST16_RELEASE.md"><img src="docs/images/test16-themes.png" width="720" alt="夜航、抹茶、樱粉、墨白和外观插件预览"></a>
+  <a href="docs/TEST18_RELEASE.md"><img src="docs/images/test16-themes.png" width="720" alt="夜航、抹茶、樱粉、墨白和外观插件预览"></a>
 </p>
 
 市场插件使用限定格式的 `.yqk.json`，不执行第三方脚本。[管理权限与回退版本](market/README.md) · [用模板制作插件](docs/MARKET.md)
@@ -97,12 +103,12 @@
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
-| 更新客户端或查找旧版 | [v0.9.0 发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.9.0) · [历史版本](https://github.com/shui-suan/yiqikan/releases) · [升级与备份](docs/TEST16_RELEASE.md) |
-| 自建房间服务器 | [Test16 服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-Server-Test16.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-Server-Test16.zip.sha256) · [部署指南](packaging/secure-server-guide.txt) · [房间协议](docs/PROTOCOL.md) |
-| 调整弹幕样式 | [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-Danmaku-Studio.zip.sha256) · 另附「双行弹幕」「客厅大字」两款离线预设，v0.8.0 也能用 |
-| 制作市场插件 | [API 1 开发包](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-Plugin-Kit-API1.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-Plugin-Kit-API1.zip.sha256) · [示例](market/packages/) · [模板](market/templates/) |
+| 更新客户端或查找旧版 | [v0.10.0 发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.0) · [历史版本](https://github.com/shui-suan/yiqikan/releases) · [升级与备份](docs/TEST18_RELEASE.md) |
+| 自建房间服务器 | [Test18 服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-Server-Test18.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-Server-Test18.zip.sha256) · [部署指南](packaging/secure-server-guide.txt) · [房间协议](docs/PROTOCOL.md) |
+| 调整弹幕样式 | [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-Danmaku-Studio.zip.sha256) · 另附「双行弹幕」「客厅大字」两款离线预设，v0.8.0 也能用 |
+| 制作市场插件 | [API 1 开发包](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-Plugin-Kit-API1.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-Plugin-Kit-API1.zip.sha256) · [示例](market/packages/) · [模板](market/templates/) |
 | 了解代码和构建方式 | [代码导览](CONTRIBUTING.md#代码从哪里看) · [桌面界面](desktop/app/ui/README.md) · [窗口宿主](desktop/host/README.md) · [本机桥协议](docs/BRIDGE_PROTOCOL.md) · [从源码构建](packaging/BUILD.md) |
-| 验证一次改动 | [贡献指南](CONTRIBUTING.md) · [单项测试](tests/README.md) · [分组验收](acceptance/README.md) · [本版说明](docs/TEST16_RELEASE.md) |
+| 验证一次改动 | [贡献指南](CONTRIBUTING.md) · [单项测试](tests/README.md) · [分组验收](acceptance/README.md) · [本版说明](docs/TEST18_RELEASE.md) |
 
 ## 反馈与参与
 
