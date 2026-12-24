@@ -18,10 +18,12 @@ import hmac
 import logging
 import secrets
 from bisect import bisect_left
+from collections import defaultdict
+from itertools import chain
 
 from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, as_int, as_number, as_pos,
-                     auth_digest, clean_text, decode, encode, item_label, now,
+                     auth_digest, clean_text, decode, encode, item_key, item_label, now,
                      report_label, room_title, same_item, validate_item)
 
 MAX_ROOMS = 200
@@ -161,6 +163,7 @@ class Room:
         self.name = name
         self.members = {}
         self.items = []
+        self._last_index = 0
         self.current = None
         self.owner = None
         self.control_mode = "free"
@@ -233,8 +236,14 @@ class Room:
                 "state": self.state_msg(t, "snapshot")}
 
     def find(self, item_id):
+        # Reports from all viewers usually name the same film. A move, undo
+        # or removal can invalidate the hint, so always verify the ID.
+        i = self._last_index
+        if i < len(self.items) and self.items[i]["id"] == item_id:
+            return i
         for i, it in enumerate(self.items):
             if it["id"] == item_id:
+                self._last_index = i
                 return i
         return -1
 
@@ -640,11 +649,23 @@ class Server:
         if not isinstance(raw_items, list):
             return
         ids, staged = [], room.items.copy()
+        batch = len(raw_items) > 1
+        if batch:
+            # A legacy client may omit file size, so the first matching row
+            # in playlist order wins. New rows go between these two groups.
+            left, right = defaultdict(list), defaultdict(list)
+            for i, row in enumerate(staged):
+                group = left if i < to else right
+                group[item_key(row)].append(row)
         for raw in raw_items[:200]:
             it = validate_item(raw)
             if it is None:
                 continue
-            existing = next((x for x in staged if same_item(x, it)), None)
+            candidates = staged
+            if batch:
+                key = item_key(it)
+                candidates = chain(left[key], right.get(key, ()))
+            existing = next((x for x in candidates if same_item(x, it)), None)
             if existing is not None:
                 ids.append(existing["id"])
                 continue
@@ -653,6 +674,8 @@ class Server:
             it["id"] = room.next_id + len(staged) - len(room.items)
             it["by"] = m.name
             staged.insert(to, it)
+            if batch:
+                left[key].append(it)
             to += 1
             ids.append(it["id"])
         if not ids:

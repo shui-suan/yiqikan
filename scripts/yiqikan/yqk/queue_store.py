@@ -465,7 +465,17 @@ class QueueStore:
         def fold(value):
             return unicodedata.normalize("NFKC", value).casefold()
 
+        def label(item):
+            public = public_item(item, self.privacy)
+            site = host_of(public["uri"]) if item["kind"] == "url" else ""
+            title = clean_text(public.get("title"), MAX_TITLE)
+            if not title or is_url(title):
+                title = (site or "在线视频") if item["kind"] == "url" else (
+                    item_label({"kind": "file", "name": public.get("name") or ""}) or "本地影片")
+            return title, site
+
         terms = fold(query).split()
+        need_label = bool(terms) or order == "title"
         data = self._snapshot()
         items = data["trash" if trash else "items"]
         rows = []
@@ -479,12 +489,9 @@ class QueueStore:
                 continue
             if source not in ("url", "file") or not isinstance(item.get("id"), str):
                 continue
-            public = public_item(item, self.privacy)
-            site = host_of(public["uri"]) if source == "url" else ""
-            title = clean_text(public.get("title"), MAX_TITLE)
-            if not title or is_url(title):
-                title = (site or "在线视频") if source == "url" else (
-                    item_label({"kind": "file", "name": public.get("name") or ""}) or "本地影片")
+            # Browsing, status filters and date sorts do not need the text
+            # of off-page items. Keep the same privacy filter for every path.
+            title, site = label(item) if need_label else (None, None)
             if terms:
                 text = fold(title + " " + site)
                 if not all(word in text for word in terms):
@@ -501,6 +508,9 @@ class QueueStore:
         limit = min(max(1, as_int(payload.get("limit")) or PAGE_ITEMS), PAGE_ITEMS)
         page, size = [], 0
         for row in rows[offset:offset + limit]:
+            if not need_label:
+                record = items[row["index"]]
+                row["title"], row["host"] = label(record["item"] if trash else record)
             size += len(json.dumps(row, ensure_ascii=False).encode("utf-8")) + 2
             if size > PAGE_BYTES:
                 break

@@ -60,10 +60,21 @@ namespace Yiqikan
             if (Closed != null) Closed();
         }
 
-        public async Task<bool> Write(object msg)
+        // 长度检查和管道写入使用同一份 UTF-8 数据。桥的帧上限包含换行并预留一字节。
+        internal static byte[] Encode(object msg, int maxFrame = int.MaxValue)
+        {
+            string text = Json.Text(msg);
+            int size = Encoding.UTF8.GetByteCount(text);
+            if (size > maxFrame - 2) throw new AppError("MESSAGE_TOO_LARGE", "内容太长了");
+            var data = new byte[size + 1];
+            Encoding.UTF8.GetBytes(text, 0, text.Length, data, 0);
+            data[size] = (byte)'\n';
+            return data;
+        }
+
+        public async Task<bool> Write(byte[] data)
         {
             if (pipe == null) return false;
-            byte[] data = Encoding.UTF8.GetBytes(Json.Text(msg) + "\n");
             await writing.WaitAsync();
             try
             {
@@ -149,7 +160,7 @@ namespace Yiqikan
 
         public async Task Command(params object[] words)
         {
-            if (ipc != null) await ipc.Write(Json.Obj("command", words));
+            if (ipc != null) await ipc.Write(LinePipe.Encode(Json.Obj("command", words)));
         }
 
         void OnLine(string line)
@@ -309,9 +320,9 @@ namespace Yiqikan
             }
             string id = "d" + (++seq);
             var msg = Json.Obj("v", 1, "kind", "req", "id", id, "type", type, "origin", "entry:desktop", "payload", payload);
-            if (Encoding.UTF8.GetByteCount(Json.Text(msg)) > MaxFrame - 2) throw new AppError("MESSAGE_TOO_LARGE", "内容太长了");
+            byte[] frame = LinePipe.Encode(msg, MaxFrame);
             var done = waiting[id] = new TaskCompletionSource<object>();
-            if (!await p.Write(msg))
+            if (!await p.Write(frame))
             {
                 waiting.Remove(id);
                 throw new AppError("PLAYER_UNAVAILABLE", "播放器断开了");

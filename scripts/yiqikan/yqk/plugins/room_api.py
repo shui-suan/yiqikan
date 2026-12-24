@@ -607,9 +607,11 @@ class RoomApi:
         """Tell the entries, but only when there is news."""
         st = self.get_ui_state()
         play = st["playback"]
-        key = json.dumps(dict(st, rev=self.rs["rev"], playback=play and play["paused"],
-                              members=[dict(m, lag=None if m["lag"] is None else round(m["lag"] * 2)) for m in st["members"]]),
-                         sort_keys=True)
+        # Compare values directly. Clock progress and small lag fluctuations
+        # must not cause a broadcast, nor should rounding affect the event.
+        key = dict(st, rev=self.rs["rev"], playback=play and play["paused"],
+                   members=[dict(m, lag=None if m["lag"] is None else round(m["lag"] * 2))
+                            for m in st["members"]])
         if key != self._sent_state:
             self._sent_state = key
             self.ctx.emit_plugin_event("room_updated", st)

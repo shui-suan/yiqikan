@@ -160,8 +160,9 @@ class Bridge:
         self.queue = asyncio.Queue()
         self.mpv.on_event = lambda e: self.post(self._on_mpv, e)
         await self.mpv.connect()
-        for prop in OBSERVED:
-            await self.mpv.observe(prop)
+        # Each observer has its own request ID. Queue the registrations together,
+        # then wait for all replies before starting the event consumer.
+        await asyncio.gather(*(self.mpv.observe(prop) for prop in OBSERVED))
         self.lua("state", {"hello": True, "connected": False})
         consumer = asyncio.ensure_future(self._consume())
         await self._setup()

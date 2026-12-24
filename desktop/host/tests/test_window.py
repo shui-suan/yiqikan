@@ -5,6 +5,7 @@
     python tests/test_window.py --dual     只测双窗口（不控制鼠标键盘）
     python tests/test_window.py --placement  只测多显示器布局计算
     python tests/test_window.py --updates    只测更新提醒，可加 --live 实测 GitHub
+    python tests/test_window.py --dispatch   只测双窗口消息分发和管道编码
     python tests/test_window.py --layout-data  只测窗口存档保护
     python tests/test_window.py --input    只测真实鼠标键盘和拖文件到画面上（等电脑空闲 20 秒才开始，大约占用 12 秒）
 """
@@ -914,16 +915,25 @@ async def drag_onto_picture(app, tmp):
         src.kill()
 
 
-def updates(tmp):
+def host_check(tmp, name, main, *args):
     compiler = os.path.join(os.environ["WINDIR"], r"Microsoft.NET\Framework64\v4.0.30319\csc.exe")
-    exe = os.path.join(tmp, "updates.exe")
+    exe = os.path.join(tmp, name + ".exe")
     refs = ["System.Drawing", "System.Windows.Forms", "System.Net.Http", "System.Web.Extensions"]
     webviews = ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll"]
     subprocess.run([compiler, "/nologo", "/target:exe", "/platform:x64", "/codepage:65001",
-                    "/main:UpdateChecks", "/out:" + exe, *["/r:" + ref + ".dll" for ref in refs],
+                    "/main:" + main, "/out:" + exe, *["/r:" + ref + ".dll" for ref in refs],
                     *["/r:" + os.path.join(host_bin(), name) for name in webviews],
-                    *sorted(Path(HOST, "src").glob("*.cs")), Path(HOST, "tests", "update_notice.cs")], check=True)
-    subprocess.run([exe] + (["--live"] if "--live" in sys.argv else []), check=True, timeout=32)
+                    *sorted(Path(HOST, "src").glob("*.cs")), Path(HOST, "tests", name + ".cs")], check=True)
+    subprocess.run([exe, *args], check=True, timeout=32)
+
+
+def dispatch(tmp):
+    host_check(tmp, "dispatch", "DispatchChecks")
+    check("放映窗与面板的事件分发、管道帧编码和大小限制", True)
+
+
+def updates(tmp):
+    host_check(tmp, "update_notice", "UpdateChecks", *(["--live"] if "--live" in sys.argv else []))
     check("更新版本排序、草稿、附件和打开发布页的限制", True)
 
 
@@ -946,12 +956,15 @@ async def main():
             await dual(tmp)
         elif "--updates" in sys.argv:
             updates(tmp)
+        elif "--dispatch" in sys.argv:
+            dispatch(tmp)
         elif "--placement" in sys.argv:
             placement(tmp)
         elif "--layout-data" in sys.argv:
             await layout_data(tmp)
         else:
             placement(tmp)
+            dispatch(tmp)
             updates(tmp)
             await layout(tmp)
             await sizes(tmp)

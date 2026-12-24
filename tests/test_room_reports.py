@@ -124,6 +124,48 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         s.synced = True
         s.items = [dict(kind="url", id=7, uri=s.m["path"])]
 
+    async def test_lookup_tracks_replacement_move_removal_and_reused_id(self):
+        s = self.sync
+        first = s._current_item()
+        other = dict(first, id=3)
+        replacement = dict(first, title="new metadata")
+        s.items = [other, replacement]
+        self.assertIs(s._current_item(), replacement)
+        s.items.reverse()
+        self.assertIs(s._current_item(), replacement)
+        s.items = [other]
+        self.assertIsNone(s._current_item())
+        s.items = [first]
+        self.assertIs(s._current_item(), first)
+        s.current = None
+        self.assertIsNone(s._current_item())
+
+    async def test_room_updates_ignore_clock_and_lag_jitter_but_keep_actual_values(self):
+        s = self.sync
+        del s._changed  # exercise the real event filter
+        s.joined = True
+        s._room_session = "first"
+        s.members = {"guest": {"item": 7}}
+        s.lags = {"guest": 3.1}
+        s._changed()
+        send = s.ctx.emit_plugin_event
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[1]["members"][0]["lag"], 3.1)
+        s.lags["guest"] = 3.2
+        s.rs["pos"] += 1
+        s._changed()
+        send.assert_called_once()
+        s.lags["guest"] = 3.4
+        s._changed()
+        self.assertEqual(send.call_args.args[1]["members"][0]["lag"], 3.4)
+        s.rs["rev"] += 1
+        s._changed()
+        s._room_session = "rejoined"
+        s._changed()
+        s.members["guest"]["ready"] = True
+        s._changed()
+        self.assertEqual(send.call_count, 5)
+
     async def test_desktop_share_needs_a_valid_selection_in_the_same_room(self):
         s = self.sync
         s.joined = True

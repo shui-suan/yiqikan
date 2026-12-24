@@ -15,7 +15,6 @@
 .boom-scene { position: absolute; inset: 0; perspective: 1100px; }
 .boom-debris { position: absolute; inset: 0; pointer-events: none; transform-style: preserve-3d; }
 .ready .boom-debris {
-  transform: rotateX(calc(var(--py) * -3deg)) rotateY(calc(var(--px) * 4deg));
   transition: transform 0.4s var(--yqk-curve-out);
   animation: boomDrift 5s ease-in-out infinite alternate;
 }

@@ -554,19 +554,34 @@ namespace Yiqikan
             if (names.Count == 0) a.Handled = true;
         }
 
-        /// <summary>推送给页面。双窗口时两边都收到，画面上的鼠标和按键只给放映窗。</summary>
-        void Send(string type, object payload)
+        internal enum Pages { Player, Panel, Both }
+
+        internal static Pages EventPages(string type)
         {
-            var msg = Json.Obj("event", true, "type", type, "payload", payload);
-            Post(msg);
-            if (panel != null && type != "window.gesture" && type != "window.pointer" && type != "window.drag" &&
-                type != "window.key" && type != "window.float")
-                panel.Post(msg, closing);
+            switch (type)
+            {
+                case "window.gesture": case "window.pointer": case "window.drag":
+                case "window.key": case "window.float": return Pages.Player;
+                case "window.go": return Pages.Panel;
+                default: return Pages.Both;
+            }
         }
 
-        void Post(object msg)
+        void Send(string type, object payload)
         {
-            if (!closing && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(Json.Text(msg));
+            Post(Json.Obj("event", true, "type", type, "payload", payload), EventPages(type));
+        }
+
+        // 同一次广播只编码一次。状态和请求回复仍按各自窗口单独发送。
+        void Post(object msg, Pages pages)
+        {
+            if (closing) return;
+            var main = pages == Pages.Panel ? null : web.CoreWebView2;
+            var side = pages == Pages.Player || panel == null ? null : panel.Web.CoreWebView2;
+            if (main == null && side == null) return;
+            string text = Json.Text(msg);
+            if (main != null) main.PostWebMessageAsJson(text);
+            if (!closing && side != null) side.PostWebMessageAsJson(text);
         }
 
         Dictionary<string, object> State(bool forPanel = false)
@@ -587,8 +602,8 @@ namespace Yiqikan
 
         void SendState()
         {
-            Post(Json.Obj("event", true, "type", "window.state", "payload", State()));
-            if (panel != null) panel.Post(Json.Obj("event", true, "type", "window.state", "payload", State(true)), closing);
+            Post(Json.Obj("event", true, "type", "window.state", "payload", State()), Pages.Player);
+            if (panel != null) Post(Json.Obj("event", true, "type", "window.state", "payload", State(true)), Pages.Panel);
         }
 
         async void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -640,8 +655,7 @@ namespace Yiqikan
             }
             if (id == null) return;
             var reply = Json.Obj("id", id, "ok", error == null, "data", data, "error", error);
-            if (fromPanel) panel.Post(reply, closing);
-            else Post(reply);
+            Post(reply, fromPanel ? Pages.Panel : Pages.Player);
         }
 
         // Only the local desktop UI receives interface names. The backend validates

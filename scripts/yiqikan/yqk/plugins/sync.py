@@ -94,6 +94,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     # ========================================================== plugin interface
     def __init__(self):
         self.lookup = RoomLookup(self)
+        self._last_index = 0
 
     async def on_enable(self, ctx):
         self.ctx = ctx
@@ -252,11 +253,20 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 and self.loaded_item == self.current and self.loading is None)
 
     def _current_item(self):
-        return next((it for it in self.items if it.get("id") == self.current), None)
+        i = self._index_of(self.current)
+        return self.items[i] if i >= 0 else None
 
     def _index_of(self, item_id):
+        if item_id is None:
+            return -1
+        # Re-check against the live list: a move, restore or reconnect can
+        # replace both the row and its metadata without changing the ID.
+        i = self._last_index
+        if i < len(self.items) and self.items[i].get("id") == item_id:
+            return i
         for i, it in enumerate(self.items):
             if it.get("id") == item_id:
+                self._last_index = i
                 return i
         return -1
 

@@ -49,6 +49,7 @@ def main():
         report["move"] = timed(args.count, lambda i: store.move(ids[0], (i % 2) * (len(ids) - 1)))
         assert store.page()["rev"] == rev + args.count + 1
         if hasattr(store, "search"):
+            report["browse"] = timed(args.count, lambda i: store.search({"offset": i % len(ids), "limit": 30}))
             report["query"] = timed(args.count, lambda i: store.search({"query": "公开课 %02d" % (i % 10)}))
         del store
         gc.collect()

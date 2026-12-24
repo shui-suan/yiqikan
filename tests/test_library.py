@@ -45,6 +45,21 @@ class TestLibrary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.search(kind="file", status="played")["total"], 0)
         self.assertEqual(self.search(kind="url", offset=999)["items"], [])
 
+    def test_browsing_formats_only_the_page_and_matches_the_search_view(self):
+        self.store.privacy = "hash"
+        for trash in (False, True):
+            if trash:
+                self.store.clear()
+            for order in ("manual", "newest", "oldest"):
+                args = dict(kind="url", trash=trash, sort=order, offset=32, limit=8)
+                with patch.object(Q, "public_item", wraps=Q.public_item) as format_item:
+                    page = self.search(**args)
+                    self.assertEqual(format_item.call_count, 8)
+                self.assertEqual(page, self.search(query="video.example.org", **args))
+            hidden = self.search(kind="file", trash=trash)["items"]
+            self.assertEqual(hidden[0]["title"], "（隐藏的文件名）")
+            self.assertNotIn(self.folder.name, str(hidden))
+
     def test_only_public_strings_are_searchable(self):
         for term in ("signature", "HIDDEN", "internal", self.folder.name, "1600000001"):
             self.assertEqual(self.search(query=term)["total"], 0)

@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library loading netclient packaging panel_events personal_trash preferences
-quality recovery room_actions room_files room_reports seek_burst shortlinks slow_media start_alignment verify"""
+quality recovery room_actions room_files room_reports seek_burst server_perf shortlinks slow_media start_alignment verify"""
 
 
 def programs(group, env):

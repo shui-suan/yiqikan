@@ -141,9 +141,11 @@
         return out;
       }
       const area = r.width * r.height / (box.width * box.height);
-      const kids = Array.from(src.children).filter(el => el.offsetWidth > 1 || el.getBoundingClientRect().width > 1);
+      // 切线擦过片单行时保留整行的文字基线。空占位会撑高按钮，拼回时错开两像素。
+      const keepRow = whole && src.classList.contains("yqk-row");
+      const hasKids = !keepRow && Array.from(src.children).some(el => el.offsetWidth > 1 || el.getBoundingClientRect().width > 1);
       const words = Array.from(src.childNodes).some(n => n.nodeType === 3 && n.data.trim());
-      if (depth && (!kids.length || words || (!whole && (parts.length >= LIMIT || area < 0.03 || (area < 0.3 && src.matches(WHOLE)))))) {
+      if (depth && (!hasKids || words || (!whole && (parts.length >= LIMIT || area < 0.03 || (area < 0.3 && src.matches(WHOLE)))))) {
         const out = src.cloneNode(true);
         // 副本不带画布内容和正在输入的文字
         const live = src.querySelectorAll("canvas,input,textarea");
@@ -262,6 +264,7 @@
       }
       mine.ready = true;
       mine.root.classList.add("ready");
+      if (mine.tilt) mine.debris.style.transform = mine.tilt;
       return true;
     }
 
@@ -276,6 +279,7 @@
       if (changed) changed();                                // 偏好设置正开着的话，选中的那格也跟着换
       mine.ready = false;
       mine.root.classList.remove("ready");
+      mine.debris.style.transform = "";
       mine.list.forEach(a => a.cancel());
       mine.debris.replaceChildren();
       mine.root.querySelectorAll(".boom-mark").forEach(el => el.remove());
@@ -501,11 +505,18 @@
       if (from && view && !view.calm) card.el.animate([{ translate: from, offset: 0 }], { duration: 200, easing: SOFT });
     }
 
+    function removeLayer(mine) {
+      if (mine.pointerFrame) cancelAnimationFrame(mine.pointerFrame);
+      mine.pointer = null;
+      mine.debris.style.transform = "";
+      mine.root.remove();
+      if (mine.img) mine.img.remove();
+    }
+
     async function close(mine) {
-      const { root, film, img } = mine;
+      const { film } = mine;
       if (film && client.setVideoCover) await Promise.race([client.setVideoCover(false), wait(350)]);
-      root.remove();
-      if (img) img.remove();
+      removeLayer(mine);
       if (view !== mine) return;
       view = null;
       follow.disconnect();
@@ -615,8 +626,7 @@
       view = null;
       follow.disconnect();
       shell.inert = false;
-      mine.root.remove();
-      if (mine.img) mine.img.remove();
+      removeLayer(mine);
       if (mine.film && client.setVideoCover) client.setVideoCover(false);
     }
 
@@ -647,26 +657,35 @@
       if (card) pick(card);
       else if (view.ready) back();                          // 卡片还在飞时点空了不算
     }
-    let frame = 0, last = null;
     function onMove(e) {
       if (hold) {
         if (view && e.pointerId === hold.id) dragTo(e);
         return;
       }
-      last = e;
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (!view || view.leaving || view.calm || view.editing) return;
-        const box = view.root.getBoundingClientRect();
-        view.root.classList.add("aimed");
-        view.root.style.setProperty("--px", ((last.clientX - box.left) / box.width * 2 - 1).toFixed(3));
-        view.root.style.setProperty("--py", ((last.clientY - box.top) / box.height * 2 - 1).toFixed(3));
-        const el = last.target.closest && last.target.closest(".boom-card");
+      const mine = view;
+      if (!mine || mine.leaving || mine.calm || mine.editing) return;
+      // 指针事件的 target 会连着整棵拆解层，只在本次视图、本帧内暂存。
+      mine.pointer = e;
+      if (mine.pointerFrame) return;
+      mine.pointerFrame = requestAnimationFrame(() => {
+        mine.pointerFrame = 0;
+        const { clientX, clientY, target } = mine.pointer;
+        mine.pointer = null;
+        if (view !== mine || mine.leaving || mine.editing) return;
+        const box = mine.root.getBoundingClientRect();
+        const el = target.closest && target.closest(".boom-card");
+        const at = el && el.getBoundingClientRect();
+        const px = ((clientX - box.left) / box.width * 2 - 1).toFixed(3);
+        const py = ((clientY - box.top) / box.height * 2 - 1).toFixed(3);
+        mine.root.classList.add("aimed");
+        // 只有卡片底板需要继承变量。散件整层旋转，避免每帧重算数千个副本的样式。
+        mine.grid.style.setProperty("--px", px);
+        mine.grid.style.setProperty("--py", py);
+        mine.tilt = `rotateX(${py * -3}deg) rotateY(${px * 4}deg)`;
+        if (mine.ready) mine.debris.style.transform = mine.tilt;
         if (!el) return;
-        const at = el.getBoundingClientRect();               // 卡片上跟着鼠标走的一点反光
-        el.style.setProperty("--mx", (last.clientX - at.left).toFixed(0) + "px");
-        el.style.setProperty("--my", (last.clientY - at.top).toFixed(0) + "px");
+        el.style.setProperty("--mx", (clientX - at.left).toFixed(0) + "px");
+        el.style.setProperty("--my", (clientY - at.top).toFixed(0) + "px");
       });
     }
     function step(dx, dy) {

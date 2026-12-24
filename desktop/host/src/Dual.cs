@@ -62,11 +62,6 @@ namespace Yiqikan
             Padding = new Padding(0, 0, 0, Grip);
         }
 
-        public void Post(object msg, bool closing)
-        {
-            if (!closing && Web.CoreWebView2 != null) Web.CoreWebView2.PostWebMessageAsJson(Json.Text(msg));
-        }
-
         /// <summary>页面上按住的地方交给系统：2 移动窗口，12/15 拖上/下边框。</summary>
         public void Grab(int hit)
         {
@@ -417,7 +412,7 @@ namespace Yiqikan
                     {
                         if (fullscreen) SetFullscreen(false);
                         SetPanelHidden(false);
-                        panel.Post(Json.Obj("event", true, "type", "window.go", "payload", Json.Obj("to", to)), closing);
+                        Send("window.go", Json.Obj("to", to));
                         panel.Activate();
                     }
                     result = State(fromPanel);
