@@ -938,6 +938,19 @@
           emit("plugin.event", { plugin_id: "sync", name: "room.chat", data: msg });
           return { ok: true };
         }
+        if (act === "room.add") {
+          if (!sim.room.active || a.room_session !== makeRoomPayload().room_session) {
+            throw new Error("房间已变更，请重新确认");
+          }
+          if (!/^https?:\/\/\S+$/i.test(a.input) || !URL.canParse(a.input) || a.input.length > 2000) {
+            throw new Error("请输入有效的视频网址");
+          }
+          const title = hostOf(a.input);
+          sim.room.playlist.push({ id: "rm_" + (++seq), by: sim.room.me, kind: "url",
+            uri: a.input, title, played: false });
+          pushRoom();
+          return { label: title };
+        }
         if (act === "room.share") {
           if (a.room_session !== makeRoomPayload().room_session ||
               ("entry" in a && a.entry !== sim.playback.entry)) throw new Error("请确认影片和房间后重新分享");

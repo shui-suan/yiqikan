@@ -740,6 +740,100 @@ function pushRoomState(p, data) {
     { plugin_id: "sync", name: "room.state", data }), data);
 }
 
+check("链接加入房间片单仅发一次，保留原网址，不开播也不收藏", async (p, act, choose) => {
+  await choose("lobby");
+  await p.waitForSelector("#yqk-landing [data-act=list-personal]");
+  await act("list-personal");
+  await act("drawer-url");
+  const url = "https://example.org/watch?b=2&a=%2F&b=3#clip";
+  await p.fill("#yqk-url-input", url);
+  const before = await p.evaluate(() => {
+    const { mock, app } = YqkPreview, st = app.getState(), request = mock.request;
+    window.adds = [];
+    mock.request = (type, payload) => {
+      if (type === "plugin.call" && payload.action === "room.add") adds.push(payload.args);
+      return request.call(mock, type, payload);
+    };
+    return { personal: st.queue.total, room: st.room.playlist.length, session: st.room.session,
+      playing: st.room.currentItemId };
+  });
+  await p.locator("[data-act=url-room]").evaluate(b => { b.click(); b.click(); });
+  await p.waitForSelector("#yqk-form-url", {state:"detached"});
+  assert.deepEqual(await p.evaluate(() => adds), [{input:url, play:false, room_session:before.session}]);
+  assert.deepEqual(await p.evaluate(() => {
+    const st = YqkPreview.app.getState();
+    return [st.queue.total, st.room.playlist.length, st.room.playlist.at(-1).uri,
+      st.room.currentItemId, st.listScope];
+  }), [before.personal, before.room+1, url, before.playing, "room"]);
+});
+
+check("链接粘贴不自动分享，失败保留草稿，换房后禁用原分享入口", async (p, act, choose) => {
+  await choose("room");
+  await p.waitForFunction(() => YqkPreview.app.getState().room.session);
+  await p.evaluate(() => {
+    const {mock, app} = YqkPreview, request = mock.request;
+    window.attempts = 0;
+    mock.request = (type, payload) => {
+      if (type === "plugin.call" && payload.action === "room.add") {
+        attempts++;
+        return Promise.reject(new Error("链接解析超时"));
+      }
+      return request.call(mock, type, payload);
+    };
+    app.openUrlWithValue("file:///private.mkv");
+  });
+  await act("url-room");
+  assert.equal(await p.evaluate(() => attempts), 0);
+  const url = "https://b23.tv/example";
+  await p.fill("#yqk-url-input", url);
+  await act("url-room");
+  await p.getByText("链接解析超时").first().waitFor();
+  assert(await p.isEnabled("[data-act=url-room]"));
+  await pushRoomState(p, {room_session:"other-room",invite:"changed"});
+  assert(await p.isDisabled("[data-act=url-room]"));
+  assert.equal(await p.inputValue("#yqk-url-input"), url);
+  await act("url-queue");
+  await p.waitForSelector("#yqk-form-url", {state:"detached"});
+  assert.deepEqual(await p.evaluate(() => {
+    const st = YqkPreview.app.getState();
+    return [attempts, st.queue.items.at(-1).uri, st.listScope];
+  }), [1, url, "personal"]);
+});
+
+check("链接框单人时没有分享，窄面板按回车仍只在本机打开", async (p, act, choose) => {
+  await choose("empty");
+  await act("drawer-url");
+  assert.equal(await p.locator("[data-act=url-room]").count(),0);
+  await act("drawer-close");
+  await choose("lobby");
+  await p.waitForFunction(() => YqkPreview.app.getState().room.session);
+  await p.addStyleTag({content:".preview-ribbon{display:none} #app-root:has(.compact){padding:0}"});
+  await p.setViewportSize({width:300,height:416});
+  await p.evaluate(() => {
+    const {app,mock}=YqkPreview, request=mock.request;
+    mock.hostEvent("window.presentation",{role:"panel"});
+    window.linkCalls=[];
+    mock.request = (type,payload) => {
+      if (type === "open" || type === "queue.add" || payload?.action === "room.add") {
+        linkCalls.push(type);
+        return Promise.resolve({status:"loaded"});
+      }
+      return request.call(mock,type,payload);
+    };
+    app.openUrlWithValue("https://example.org/watch");
+  });
+  await settled(p);
+  assert(await p.locator("#yqk-form-url").evaluate(form => {
+    const drawer=form.closest("#yqk-drawer").getBoundingClientRect();
+    return [...form.querySelectorAll("button")].every(b => {
+      const r=b.getBoundingClientRect();
+      return r.width>0 && r.left>=drawer.left && r.right<=drawer.right && r.bottom<=drawer.bottom+1;
+    });
+  }));
+  await p.press("#yqk-url-input","Enter");
+  assert.deepEqual(await p.evaluate(()=>linkCalls),["open"]);
+});
+
 check("房间片单翻页按实际行数取数，调序或退房丢弃在途响应", async (p, act, choose) => {
   await choose("lobby");
   await p.waitForSelector("#yqk-landing [data-act=list-room]");

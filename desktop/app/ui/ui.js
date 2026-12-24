@@ -1215,6 +1215,8 @@
       if (st.role === "player" && !st.fullscreen && !drawer.value && !drawer.invite && PAGE_OF[drawer.type]) {
         return openScreen(PAGE_OF[drawer.type]);
       }
+      // 只允许把链接发到打开输入框时所在的房间。
+      if (drawer.type === "url") drawer.session = st.room.active ? st.room.session : null;
       st.drawer = drawer;
       syncWindow();
       syncSideVisibility();
@@ -1945,7 +1947,16 @@
       }
     }
 
+    function finishUrlAdd(scope) {
+      st.listScope = scope;
+      st.sideTab = "list";
+      closeDrawer();
+      renderAll();
+      showToast("ok", scope === "room" ? "已加入房间片单" : "已加入我的片单");
+    }
+
     async function requestQueueAdd(input, title) {
+      const drawer = st.drawer;
       const clean = String(input || "").trim();
       if (!clean) {
         showToast("warn", "请输入视频网址或选择本地文件");
@@ -1956,7 +1967,7 @@
           items: [{ input: clean, title: title || "", start_pos: 0, driver: "mpv" }],
           select: false,
         });
-        closeDrawer();
+        if (!destroyed && drawer?.type === "url" && drawer === st.drawer) finishUrlAdd("personal");
         return true;
       } catch (err) {
         showToast("error", (err && err.message) || "加入片单失败");
@@ -2912,9 +2923,14 @@
               '<label for="yqk-url-input">视频网址（http / https）</label>' +
               '<input id="yqk-url-input" class="yqk-input" type="url" placeholder="https://www.bilibili.com/video/..." spellcheck="false" autocomplete="off" value="' + esc(d.value || "") + '" required>' +
             '</div>' +
+            (d.session ?
+              '<button type="button" class="yqk-btn lit wide" data-act="url-room" aria-describedby="yqk-url-note">' +
+                icon("users", 16) + '加入房间片单</button>' +
+              '<div id="yqk-url-note" class="yqk-drawer-note">房间成员会收到完整网址，不会自动播放。</div>' : "") +
             '<div class="yqk-drawer-foot">' +
-              '<button type="button" class="yqk-btn plain sm" data-act="url-queue">加入片单</button>' +
-              '<button type="submit" class="yqk-btn primary sm">' + (d.queueOnly ? "加入片单" : "立即播放") + '</button>' +
+              (d.queueOnly ? "" : '<button type="button" class="yqk-btn plain sm wide" data-act="url-queue">加入我的片单</button>') +
+              '<button type="submit" class="yqk-btn primary sm wide">' +
+                (d.queueOnly ? "加入我的片单" : d.session ? "仅自己播放" : "立即播放") + '</button>' +
             '</div>' +
           '</form>'
         );
@@ -3226,6 +3242,15 @@
         drawerKind = "";
         return;
       }
+      // 房间状态或主题变化时保留输入、焦点和进行中的提交。
+      if (!force && drawerKind === "url" && st.drawer.type === "url") {
+        const share = elDrawer.querySelector("[data-act=url-room]");
+        if (share && !share.disabled && st.drawer.session !== st.room.session) {
+          share.disabled = true;
+          elDrawer.querySelector("#yqk-url-note").textContent = "房间已变更，请重新打开链接窗口再分享。";
+        }
+        return;
+      }
       if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
       const nextKey = JSON.stringify([
         st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
@@ -3275,6 +3300,7 @@
       if (urlForm) {
         urlForm.addEventListener("submit", async function (e) {
           e.preventDefault();
+          if (urlForm.ariaBusy === "true") return;
           const val = (container.querySelector("#yqk-url-input") || {}).value || "";
           if (st.drawer && st.drawer.queueOnly) {
             await requestQueueAdd(val);
@@ -4168,6 +4194,42 @@
         case "pick-file-queue":
           await pickLocalFile(false);
           return;
+        case "url-room": {
+          const d = st.drawer;
+          const input = elDrawer.querySelector("#yqk-url-input");
+          if (d?.type !== "url" || !input || target.disabled) return;
+          const url = input.value.trim();
+          if (!/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url)) {
+            input.focus();
+            showToast("warn", "请粘贴完整的 HTTP 或 HTTPS 视频网址");
+            return;
+          }
+          if (!d.session || d.session !== st.room.session || !st.room.active || st.room.connecting) {
+            showToast("warn", "请确认当前房间后重新打开链接窗口");
+            return;
+          }
+          const form = input.form;
+          const note = form.querySelector("#yqk-url-note");
+          const hint = note.textContent;
+          note.textContent = "正在加入房间片单…";
+          form.ariaBusy = "true";
+          input.readOnly = true;
+          for (const button of form.querySelectorAll("button")) button.disabled = true;
+          try {
+            await syncCall("room.add", { input: url, play: false, room_session: d.session });
+            if (destroyed || st.drawer !== d || d.session !== st.room.session) return;
+            finishUrlAdd("room");
+          } catch (err) {
+            if (!destroyed && st.drawer === d) showToast("error", err.message || "加入房间片单失败");
+          } finally {
+            note.textContent = hint;
+            form.ariaBusy = "false";
+            input.readOnly = false;
+            for (const button of form.querySelectorAll("button")) button.disabled = false;
+            if (!destroyed && st.drawer === d) renderDrawer(false);
+          }
+          return;
+        }
         case "url-queue": {
           const input = root.querySelector("#yqk-url-input");
           await requestQueueAdd(input ? input.value : "");
