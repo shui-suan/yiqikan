@@ -34,6 +34,14 @@ async def open_pipe(path, limit):
     return reader, asyncio.StreamWriter(transport, protocol, reader, loop)
 
 
+async def sample_position(mpv):
+    """Best-effort sample, never tie the serial event queue to a 10s IPC timeout."""
+    try:
+        return await asyncio.wait_for(mpv.get("time-pos"), .25)
+    except asyncio.TimeoutError:
+        return None
+
+
 class MpvIpc:
     def __init__(self, path):
         self.path = path

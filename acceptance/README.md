@@ -24,7 +24,7 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 | `market` | 双版本静态索引、插件生命周期、外观事件、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
 | `room` | 本机房间传输、正常及双向各 120ms 延迟的集成测试、严格多端场景。播放器为模拟实例 |
 | `web` | 浏览器扩展桥和桌面页面。使用 Node.js 24、Edge 和本地 `playwright-core` |
-| `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含多轨切换和一分钟提醒 |
+| `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含双端 HTTP 断流恢复、多轨切换和一分钟提醒 |
 | `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控与文件框 |
 | `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、主题与进度条外观切换、列表容量、分享和子进程异常退出 |
 | `single` | 单窗口成品的拖放、同看、回收站、独立服务、端口映射及本机 HTTP 播放、失败重试 |
@@ -48,6 +48,7 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 ~~~powershell
 node --test --test-reporter=spec acceptance/bridge.test.mjs
 python -B acceptance/test_player.py
+python -B acceptance/test_room_stall.py
 python -B acceptance/test_privacy.py
 ~~~
 
@@ -146,3 +147,10 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 - 正常用例只连接本机临时 HTTP 视频服务，普通 MKV、无扩展名 URL 和带重复参数及特殊编码的测试网址都要通过。服务端按原始请求目标比对签名样例。加 `--formats` 时用包中 mpv 生成临时 MP4、TS 和 m3u8，检查实际分片读取及画面。
 - `--room` 检查先加入后分享，`--late` 改为先分享后加入。拒绝后回房、授权前不请求、确认后取流、换同域新片再次确认均需通过。`--retry` 还会模拟 403 后恢复。
 - `--bili` 使用项目中已有的公开 B 站测试网址。该命令依赖网站网络条件，叠加 `--room` 时确认两端均完成独立解析。可以加 `--test05` 复现上一版故障。
+
+## Test18 缓冲和同步复测
+
+指定 `YQK_MPV` 为完整包中的 `app/mpv.exe`。脚本使用本机回环地址、临时目录、无声合成画面和无窗口 mpv。无需进入真实房间。
+
+- `python -B acceptance/test_room_stall.py` 让两个真实播放器进入临时房间，只阻塞成员的旧 HTTP 区间。可选 `--mode natural`、`--mode pause` 或 `--mode seek`。检查恢复后的实际推进、暂停、在途状态、公共操作次数和两端偏差。已纳入 `player` 测试组。对比其他版本可以指定 `YQK_SOURCE` 为对应源码根目录或包内 `app/portable_config`，通过 `YQK_STALL_CACHE` 选用 `32MiB` 或 `64MiB`。
+- `python -B acceptance/measure_cache.py` 逐次使用 32 和 64 MiB 的预读上限，测量 66.36 Mbps 测试流停止送出数据 6.5 秒时的缓冲停顿。按需生成视频数据，内存和 CPU 负载会高于普通单元测试，单独运行。结果见 [Test18 缓冲与同步记录](../docs/TEST18_SYNC.md)。

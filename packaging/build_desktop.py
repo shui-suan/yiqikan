@@ -201,7 +201,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
     (conf / "mpv.conf").write_text("keep-open=yes\nsave-position-on-quit=no\nytdl=yes\n"
         "flatten-editions=yes\nnetwork-timeout=10\ncurl-buffer-size=1MiB\n"
         "curl-max-request-size=4MiB\ncurl-connect-timeout=5\ncurl-max-retries=2\n"
-        "cache-secs=15\ndemuxer-max-bytes=32MiB\ndemuxer-max-back-bytes=8MiB\n"
+        "cache-secs=15\ndemuxer-max-bytes=64MiB\ndemuxer-max-back-bytes=8MiB\n"
         "script-opts=ytdl_hook-ytdl_path=./yt-dlp.exe,yiqikan-bili-tune=yes\n", encoding="utf-8")
     (conf / "script-opts/yiqikan.conf").write_text(
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"

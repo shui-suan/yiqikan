@@ -17,13 +17,14 @@ import logging
 import os
 import secrets
 import socket
+from typing import NamedTuple
 
 from ..common import (DEFAULT_PORT, BridgeError, as_pos, fmt_time, item_key, item_label, now,
                       report_label, room_title)
 from ..config import parse_hostport
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
-from ..mpvipc import MpvError
+from ..mpvipc import MpvError, sample_position
 from ..netclient import NetClient
 from ..plugin import BridgePlugin
 from ..queue_store import public_item
@@ -37,6 +38,12 @@ SLOWDOWN_RATE = 0.95          # same as Syncplay
 SLOWDOWN_RESET = 0.1
 FASTFORWARD_EXTRA = 0.25
 ALONE = "这个只有你自己在看，没有分享到房间。/share 分享给大家，/back 回到房间的视频"
+
+
+class PendingSeek(NamedTuple):
+    target: float
+    until: float
+    recheck: bool
 
 
 def local_addresses():
@@ -310,8 +317,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if bool(self.m.get("pause")) == value:
             return
         self.expect_pause = (value, now() + 3.0)
-        self.m["pause"] = value
-        await self.mpv.set("pause", value)
+        if await self.mpv.set("pause", value):
+            self.m["pause"] = value
+        else:
+            self.expect_pause = None  # let the next room heartbeat retry
 
     async def _set_slow(self, on):
         if not on and getattr(self, "_trim_rate", None) is not None:
@@ -325,9 +334,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.expect_speed = target
         await self.mpv.set("speed", target)
 
-    async def _seek(self, target):
+    async def _seek(self, target, *, recheck=False):
         target = max(0.0, target)
-        self.own_seek = (target, now() + 6.0)
+        self.own_seek = PendingSeek(target, now() + 6.0, recheck)
         try:
             await self.mpv.command("seek", round(target, 3), "absolute")
         except MpvError:
@@ -392,7 +401,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self._changed()
             # a seek we did not ask for has started: hold drift correction until
             # it finishes, otherwise a sync message could undo the user's seek
-            if self.own_seek is None or now() > self.own_seek[1]:
+            if self.own_seek is None or now() > self.own_seek.until:
                 self.user_seeking = now()
                 self.seek_revision = self.rs["rev"]
         elif name == "playback-restart":
@@ -410,6 +419,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 return
             if not getattr(self, "_desktop", False):
                 await self._user_pause(bool(value))
+        elif name == "paused-for-cache":
+            if value:
+                self.synced = False
+            elif old and value is False and self._desktop and self._can_recover():
+                await self._apply_desktop("recovered")
         elif name == "speed":
             exp, self.expect_speed = self.expect_speed, None
             if not isinstance(value, (int, float)):
@@ -506,7 +520,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _on_restart(self):
         seeking, self.user_seeking = self.user_seeking, None
-        pos = await self.mpv.get("time-pos")
+        pos = await sample_position(self.mpv)
         if self.private and not self._chase:
             self._review_sample(pos)
             self._changed()
@@ -515,7 +529,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._apply("load")
             return
         own, self.own_seek = self.own_seek, None
-        if own and now() < own[1]:
+        if own and self._desktop:
+            # time-pos can move to the requested PTS seconds before the first
+            # frame arrives. Recheck an explicit seek once, never recursively.
+            if own.recheck and pos is not None and self._can_recover():
+                await self._apply_desktop("landed", pos)
+            return
+        if own and now() < own.until:
             return
         # playback-restart is also sent after buffering and changing tracks.
         # Only an actual user seek on this revision can move everyone else.
@@ -819,11 +839,70 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             log.error("loadfile: %s", e.reason)
             await self._room_load_failed(e.reason)
 
+    def _can_recover(self):
+        # A local cache event must not replay a stale clock, override a pending
+        # control, or pull a private viewer into the room.
+        t = now()
+        return (self._on_current() and not self._between_files and not self.after_load
+                and self._room_clock_at is not None and t - self._room_clock_at <= 5
+                and not (self.pending_ctl and t < self.pending_ctl[1]))
+
+    async def _apply_desktop(self, cause, pos=None):
+        # Pause is an explicit mpv property, independent of paused-for-cache.
+        # A decoder waiting for bytes may have no time-pos yet.
+        paused = self.rs["paused"]
+        if paused or not self.m.get("eof-reached"):
+            await self._set_pause(paused)
+        buffering = self.m.get("paused-for-cache") or self.bridge.seek_stalled is True
+        pending = self.own_seek and now() < self.own_seek.until
+        if buffering:
+            self.synced = False
+        if cause == "seek" and (buffering or pending):
+            # The requested range may already be cached. The old range must
+            # never hold the latest explicit seek hostage.
+            self.synced = False
+            await self._seek(self._desktop_target(), recheck=True)
+            return
+        if buffering or pending:
+            return
+        if cause in ("sync", "recovered") and (self.after_load or self.bridge._quality.active is not None):
+            return  # don't flush the decoder while it switches tracks
+        if pos is None:
+            pos = await sample_position(self.mpv)
+        if pos is None:
+            if cause == "seek":
+                self.synced = False
+                await self._seek(self._desktop_target(), recheck=True)
+            return
+        exp = self._desktop_target()
+        rate = self.rs.get("rate", 1.0)
+        diff = exp - pos
+        align = cause in ("seek", "snapshot", "load", "resume", "play", "pause") or paused
+        threshold = 0.15 if align else 1.0 if cause == "landed" else 3.0
+        jump = abs(diff) > threshold
+        # Drift correction is local. Never write this temporary speed into
+        # the personal rate or report it to peers.
+        target = rate if jump or paused or abs(diff) <= 0.20 else rate + max(-0.12, min(0.25, diff / 3))
+        target = round(max(0.25, target), 3)
+        self.user_speed = rate
+        self._trim_rate = target if target != rate else None
+        if abs((self.m.get("speed") or 1) - target) > 0.001:
+            self.expect_speed = target
+            await self.mpv.set("speed", target)
+        if jump:
+            self.synced = False
+            await self._seek(exp, recheck=cause == "seek")
+
+    def _desktop_target(self):
+        exp = self._expected()
+        duration = as_pos(self.m.get("duration"))
+        return min(duration, exp) if duration else exp
+
     async def _apply(self, cause):
         if not self._on_current():
             return
-        if getattr(self, "_desktop", False) and self.m.get("paused-for-cache"):
-            self.synced = False
+        if getattr(self, "_desktop", False):
+            await self._apply_desktop(cause)
             return
         if self.user_seeking is not None and now() - self.user_seeking < 5.0:
             return
@@ -831,30 +910,6 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if pos is None:
             return
         exp = self._expected()
-        if getattr(self, "_desktop", False):
-            # Only the local follower compensates for drift. Never write this
-            # temporary speed into the personal rate, or report it to peers.
-            rate = self.rs.get("rate", 1.0)
-            paused = self.rs["paused"]
-            duration = as_pos(self.m.get("duration"))
-            if duration:
-                exp = min(duration, exp)
-            diff = exp - pos
-            align = cause in ("seek", "snapshot", "load", "resume", "play", "pause") or paused
-            jump = abs(diff) > (0.15 if align else 3.0)
-            target = rate if jump or paused or abs(diff) <= 0.20 else rate + max(-0.12, min(0.25, diff / 3))
-            target = round(max(0.25, target), 3)
-            self.user_speed = rate
-            self._trim_rate = target if target != rate else None
-            if abs((self.m.get("speed") or 1) - target) > 0.001:
-                self.expect_speed = target
-                await self.mpv.set("speed", target)
-            if jump:
-                self.synced = False
-                await self._seek(exp)
-            if paused or not self.m.get("eof-reached"):
-                await self._set_pause(paused)
-            return
         if cause in ("snapshot", "load", "resume", "rate") and self._trim_rate is not None:
             await self._set_slow(False)
         if cause == "seek":
@@ -1186,7 +1241,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         if self.loading is not None and now() > self.loading["deadline"]:
             await self._room_load_failed("加载超时")
-        pos = await self.mpv.get("time-pos")
+        # tick.1s always follows the bridge sample on the same serial queue.
+        # Use its timestamp, not the time after history and quality checks.
+        sampled_at = self.bridge.tick_sample_at
+        pos = self.bridge.pos
         if isinstance(pos, (int, float)):
             pos = max(0.0, float(pos))
         else:
@@ -1194,14 +1252,17 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if self.private and not self._chase:
             self._review_sample(pos)
             self._changed()
-        self._report(pos)
+        self._report(pos, sampled_at)
 
-    def _report(self, pos):
+    def _report(self, pos, sampled_at=None):
         item = self._current_item()
         on_cur = bool(item and self._on_current() and not self._between_files and not self.waiting
                       and not self._missing_now() and self.pending_untrusted is None)
-        if on_cur and not self.synced and pos is not None and not self.after_load:
-            if abs(pos - self._expected()) < 1.0 and not self.m.get("paused-for-cache"):
+        buffering = on_cur and (bool(self.m.get("paused-for-cache")) or self.bridge.seek_stalled is True)
+        if buffering:
+            self.synced = False
+        elif on_cur and not self.synced and pos is not None and not self.after_load:
+            if abs(pos - self._expected()) < 1.0:
                 self.synced = True
         f = None
         # During a slow room.back mpv still exposes the previous *private*
@@ -1214,6 +1275,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 f["size"] = self.m["file-size"]
             if isinstance(self.m.get("duration"), (int, float)):
                 f["dur"] = self.m["duration"]
+        at = self.net.server_now()
+        if pos is not None and at is not None and sampled_at is not None:
+            at -= max(0, now() - sampled_at)
         self.net.send({
             "t": "report", "rev": self.rs["rev"], "pos": pos,
             "ended": bool(self._desktop and on_cur and self.m.get("eof-reached")),
@@ -1221,14 +1285,15 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             "repeat": "single" if self.cfg.bool("loop_single") else "all" if self.cfg.bool("loop_playlist") else None,
             "view": "waiting" if self.waiting else "catching_up" if self._chase else "away" if self.private else None,
             "paused": not on_cur or bool(self.m.get("pause")) or bool(self.m.get("eof-reached")),
-            "buffering": on_cur and bool(self.m.get("paused-for-cache")),
-            "synced": bool(self.synced and on_cur and self.user_seeking is None
-                           and not (self.own_seek and now() < self.own_seek[1])
+            "buffering": buffering,
+            "synced": bool(self.synced and on_cur and pos is not None
+                           and self.user_seeking is None
+                           and not (self.own_seek and now() < self.own_seek.until)
                            and not (self.pending_ctl and now() < self.pending_ctl[1])),
             "item": self.current if on_cur else None,
             "loading": self.current if self.lookup.play is not None else self.loading["id"] if self.loading else None,
             "missing": self.current if self._missing_now() else None,
-            "file": f, "noslow": self.cfg.bool("dont_slow_down_with_me"), "at": self.net.server_now(),
+            "file": f, "noslow": self.cfg.bool("dont_slow_down_with_me"), "at": at,
         })
 
     # ======================================================= connect / leave

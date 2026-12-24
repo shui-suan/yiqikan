@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library loading netclient packaging panel_events personal_trash preferences
-quality recovery room_actions room_files room_reports seek_burst server_perf shortlinks slow_media start_alignment verify"""
+quality recovery room_actions room_clock room_files room_reports seek_burst sync_buffer server_perf shortlinks slow_media start_alignment verify"""
 
 
 def programs(group, env):
@@ -56,6 +56,7 @@ def programs(group, env):
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",
                       "--script=tests/run_lua_in_mpv.lua"], {}
         yield test("native_host")
+        yield accept("room_stall")
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
     if group == "host":
         yield "window", [*PY, "desktop/host/tests/test_window.py"], {}

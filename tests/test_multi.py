@@ -432,7 +432,9 @@ async def wait_button():
         await A.call("room.pause_wait")
         expect(await until(lambda: r.state.paused and A.paused() and r["B"].paused(), 3), "点「等一下」后没暂停")
         expect(r.state.by == "A", "暂停记在了 %s 名下" % r.state.by)
+        expect(await until(C.paused, 1), "仍在缓冲的 C 没有接收房间暂停")
         await task
+        expect(C.paused(), "缓存恢复后不应覆盖房间暂停")
 
 
 @scenario("切换清晰度：mpv 的刷新跳转和缓冲不算操作，别人不受影响", new=True)

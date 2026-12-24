@@ -121,6 +121,15 @@ class Member:
         self.noslow = False
         self.report = None
 
+    def clear_playback(self):
+        # Retire just the old movie's telemetry. Keep the member's preferences
+        # and independent lobby/away state across switches and silent periods.
+        r = self.report
+        if r and (r["item"] or r["loading"] or r["missing"]):
+            r.update(item=None, loading=None, missing=None, pos=None, file=None,
+                     buffering=False, synced=False, paused=True)
+            self.room.members_dirty = True
+
     def public(self):
         r = self.report or {}
         return {
@@ -438,6 +447,13 @@ class Server:
     def _on_report(self, m, msg):
         t = now()
         room = m.room
+        # Reports queued during a network stall already aged in transit.
+        # Before the clock offset is known, receipt time is our only sample.
+        at = as_number(msg.get("at"))
+        at = t if at is None else min(t, at)
+        rev = as_int(msg.get("rev"))
+        if t - at > REPORT_FRESH or (rev is not None and rev < room.selection_rev):
+            return
         item = as_int(msg.get("item"))
         loading, missing = as_int(msg.get("loading")), as_int(msg.get("missing"))
         if loading is not None and not 0 < loading < 2**53:
@@ -460,23 +476,21 @@ class Server:
             dur = as_pos(f.get("dur"))
             if dur is not None:
                 file_info["dur"] = round(dur, 3)
-        at = as_number(msg.get("at"))
-        at = t if at is None else min(t, max(t - 5.0, at))
+        buffering = active and bool(msg.get("buffering"))
         r = {
             "pos": as_pos(msg.get("pos")) if active else None,
             "auto_next": msg.get("auto_next") is True,
             "repeat": msg.get("repeat") if msg.get("repeat") in ("single", "all") else None,
             "paused": not active or bool(msg.get("paused", True)),
-            "buffering": active and bool(msg.get("buffering", False)),
-            "synced": active and bool(msg.get("synced", False)),
-            "rev": as_int(msg.get("rev")),
+            "buffering": buffering,
+            "synced": active and not buffering and bool(msg.get("synced")),
+            "rev": rev,
             "item": item if active else None,
-            "loading": loading,
-            "missing": missing,
+            "loading": loading if loading == room.current else None,
+            "missing": missing if missing == room.current else None,
             "view": view,
             "file": file_info,
             "at": at,
-            "recv": t,
         }
         old = m.public()
         m.report = r
@@ -496,7 +510,7 @@ class Server:
         owner = room.owner.report or {}
         # While the owner watches, their length/EOF wins. If they are in the
         # lobby or watching privately, a follower can confirm the natural end.
-        if m is not room.owner and owner.get("item") == room.current and t - owner["recv"] <= REPORT_FRESH:
+        if m is not room.owner and owner.get("item") == room.current and t - owner["at"] <= REPORT_FRESH:
             return
         length = (r["file"] or {}).get("dur") or r["pos"]
         if (not length or room.pos_now(t) < length - 0.35
@@ -629,6 +643,7 @@ class Server:
         room.ref = None
         for mm in room.members.values():
             mm.ready = False
+            mm.clear_playback()
         room.members_dirty = True
 
     def _publish_playlist(self, room, by, cause, current_changed):
@@ -830,21 +845,21 @@ class Server:
             except Exception:
                 log.exception("ticker failed")
 
-    def _eligible(self, room, m, t):
-        r = m.report
-        return (r is not None and r["item"] == room.current and r["rev"] == room.rev
-                and r["pos"] is not None and not r["paused"] and not r["buffering"]
-                and t - r["recv"] <= REPORT_FRESH)
-
     def _sync_room(self, room, t):
         lags = {}
-        if room.current is not None and not room.paused:
-            ref_pos = room.pos_now(t)
-            for m in room.members.values():
-                if self._eligible(room, m, t):
-                    r = m.report
-                    ext = r["pos"] + max(0.0, t - r["at"]) * room.rate
-                    lags[m.name] = round(ext - ref_pos, 2)
+        ref_pos = room.pos_now(t)
+        for m in room.members.values():
+            r = m.report
+            if r is None:
+                continue
+            if t - r["at"] > REPORT_FRESH:
+                m.clear_playback()
+                continue
+            if (not room.paused and r["item"] is not None and r["item"] == room.current
+                    and r["rev"] == room.rev and r["pos"] is not None
+                    and not r["paused"] and not r["buffering"]):
+                ext = r["pos"] + max(0.0, t - r["at"]) * room.rate
+                lags[m.name] = round(ext - ref_pos, 2)
         msg = room.state_msg(t, "sync")
         msg["t"] = "sync"
         msg["lags"] = lags

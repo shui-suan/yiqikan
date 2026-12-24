@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import AsyncMock, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 from yqk.bridge import Bridge, _buffer_end
@@ -19,6 +19,27 @@ def cache(*spans):
 
 
 class Ranges(unittest.TestCase):
+    def test_forward_read_ahead_does_not_require_a_complete_keyframe_range(self):
+        # mpv 0.42, bundled SyncCheck.mkv over HTTP. The first complete
+        # seekable range appears after the first 15 seconds of read-ahead.
+        start = {"seekable-ranges": [], "cache-end": 16.533, "reader-pts": 1.467,
+                 "cache-duration": 15.066, "fw-bytes": 322368}
+        self.assertEqual(_buffer_end(start, .333, 59.933), 16.533)
+        for key, value in [("reader-pts", 51), ("cache-duration", 0), ("fw-bytes", 0),
+                           ("reader-pts", True), ("cache-end", float("inf")), ("cache-duration", 10**500)]:
+            self.assertIsNone(_buffer_end(dict(start, **{key: value}), .333, 59.933), key)
+
+    def test_forward_read_ahead_after_seeking_ignores_old_end_of_file(self):
+        state = cache((16.667, 33.267), (0, 16.6), (50, 59.933))
+        state.update({"reader-pts": 31.467, "cache-duration": 15, "cache-end": 46.467,
+                      "fw-bytes": 332768})
+        self.assertEqual(_buffer_end(state, 30.333, 59.933), 46.467)
+        # A reading from the far side of a gap, even if internally consistent.
+        self.assertEqual(_buffer_end(state, 6, 59.933), 16.6)
+        self.assertIsNone(_buffer_end(state, 48, 59.933))
+        state.update({"cache-end": 59.933, "cache-duration": 28.466})
+        self.assertEqual(_buffer_end(state, 30.333, 59.933), 33.267)
+
     def test_only_the_contiguous_part_covering_playback_counts(self):
         state = cache((60, 90), (22, 30), (17, 22), (0, 5), (9, 20))
         self.assertEqual(_buffer_end(state, 10, 100), 30)
@@ -78,6 +99,55 @@ class LocalBuffer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["pos"], 10)
         self.assertNotIn("buffered_until", report)
         self.assertNotIn("token=private", str(report))
+
+    async def test_stalled_seek_is_reported_until_first_frame(self):
+        b = self.b
+        room = SyncPlugin()
+        await room.on_enable(Mock(bridge=b))
+        room.net = Mock(connected=True)
+        room.joined = room.synced = True
+        room.current = room.loaded_item = 7
+        room.items = [dict(kind="url", id=7, uri=b.m["path"])]
+        with patch("yqk.bridge.now", return_value=10) as clock:
+            await b._on_mpv({"event": "seek"})
+            clock.return_value = 10.1
+            self.assertFalse(b.playback_state()["buffering"])
+            clock.return_value = 10.6
+            self.assertTrue(b.playback_state()["buffering"])
+            room._report(b.pos)
+            report = room.net.send.call_args.args[0]
+            self.assertTrue(report["buffering"])
+            self.assertFalse(report["synced"])
+            await b._on_mpv({"event": "playback-restart"})
+            self.assertFalse(b.playback_state()["buffering"])
+            await b._on_mpv({"event": "seek"})
+            await b._on_mpv({"event": "start-file", "playlist_entry_id": 2})
+            clock.return_value = 13
+            self.assertFalse(b.playback_state()["buffering"])
+
+    async def test_silent_periodic_read_cannot_hold_room_or_report_previous_position(self):
+        b = self.b
+        b.control.listening.side_effect = lambda topic: False
+        room = SyncPlugin()
+        await room.on_enable(Mock(bridge=b))
+        room.net = Mock(connected=True)
+        room.net.server_now.return_value = 150.0
+        room.joined = room.synced = True
+        room.current = room.loaded_item = 7
+        room.items = [dict(kind="url", id=7, uri=b.m["path"])]
+        b.emit = room.on_event
+        await b._on_tick()
+        self.assertEqual(room.net.send.call_args.args[0]["pos"], 10)
+        self.assertEqual(b.mpv.get.await_count, 1)
+        ipc = MpvIpc("")
+        ipc.writer, ipc.closed = Mock(), asyncio.Event()
+        b.mpv = room.mpv = ipc
+        await asyncio.wait_for(b._on_tick(), 1)
+        self.assertFalse(ipc._pending)
+        ipc.writer.write.assert_called_once()
+        report = room.net.send.call_args.args[0]
+        self.assertIsNone(report["pos"])
+        self.assertFalse(report["synced"])
 
     async def test_no_extra_queries_for_idle_unready_live_or_no_subscriber(self):
         b = self.b

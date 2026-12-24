@@ -585,7 +585,7 @@ class RoomApi:
                 "transport": self._transport,
                 "hosting": self.local_server is not None and self._in_room(), "ended": self._ended,
                 "osd_chat": self._osd_chat, "room": self.room_name, "me": self.my_name, "named": self._named, "ready": self.ready,
-                "catchup": self._review if self.private and self._in_room() else None,
+                "catchup": dict(self._review) if self._review and self.private and self._in_room() else None,
                 "replay": bool(self.private and self._in_room() and self._same_video()),
                 "boost": self._hold is not None,
                 "private": self.private and self._in_room(), "members": members,

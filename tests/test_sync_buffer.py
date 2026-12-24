@@ -1,0 +1,172 @@
+"""Desktop room clock while mpv waits for bytes. No external video or wall clock."""
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
+from yqk.plugins.sync import SyncPlugin
+
+
+class CacheSync(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.t = 100.0
+        clock = patch("yqk.plugins.sync.now", side_effect=lambda: self.t)
+        clock.start()
+        self.addCleanup(clock.stop)
+        ctx = Mock()
+        ctx.bridge.cfg.str.return_value = "room"
+        ctx.bridge.cfg.bool.return_value = False
+        ctx.bridge.cfg.list.return_value = []
+        ctx.bridge.m = {"pause": False, "speed": 1.0, "duration": 240.0}
+        ctx.bridge.mpv.path = ""
+        ctx.bridge.mpv.get = AsyncMock(return_value=10.0)
+        ctx.bridge.mpv.set = AsyncMock(return_value=True)
+        ctx.bridge.mpv.command = AsyncMock()
+        ctx.bridge._quality.active = None
+        s = self.s = SyncPlugin()
+        await s.on_enable(ctx)
+        s._desktop = s.joined = s.synced = True
+        s.net = Mock(connected=True)
+        s.net.to_local.side_effect = lambda t: t
+        s.items = [dict(kind="url", id=8, uri="https://example.org/movie")]
+        s.current = s.loaded_item = 8
+        s._take_state(dict(pos=10, paused=False, rev=5, at=self.t))
+        self.get, self.set, self.command = s.mpv.get, s.mpv.set, s.mpv.command
+
+    async def cache(self, flag):
+        s = self.s
+        old = s.m.get("paused-for-cache", False)
+        s.m["paused-for-cache"] = flag
+        await s._on_prop("paused-for-cache", flag, old)
+
+    async def state(self, cause, pos, paused=False):
+        s = self.s
+        await s._on_server(dict(t="sync" if cause == "sync" else "state", cause=cause,
+                                pos=pos, paused=paused, rev=s.rs["rev"] + (cause != "sync"), at=self.t))
+
+    async def test_wait_button_reaches_buffering_follower_and_stays_local(self):
+        await self.cache(True)
+        self.s._report(10)
+        msg = self.s.net.send.call_args.args[0]
+        self.assertTrue(msg["buffering"])
+        self.assertFalse(msg["synced"])
+        self.s.net.send.reset_mock()
+        await self.state("pause", 12, True)
+        self.set.assert_awaited_once_with("pause", True)
+        await self.state("sync", 12, True)
+        self.command.assert_not_called()
+        await self.cache(False)
+        self.command.assert_awaited_once_with("seek", 12, "absolute")
+        self.s.net.send.assert_not_called()
+
+    async def test_explicit_seek_supersedes_blocked_range_without_waiting_for_time_pos(self):
+        await self.cache(True)
+        self.get.return_value = None
+        await self.state("seek", 50)
+        self.command.assert_awaited_once_with("seek", 50, "absolute")
+        await self.state("sync", 51)
+        await self.state("seek", 30)
+        self.assertEqual(self.command.await_count, 2)
+        self.command.assert_awaited_with("seek", 30, "absolute")
+        await self.state("pause", 30, True)
+        await self.state("play", 30)
+        self.set.assert_awaited_with("pause", False)
+        self.s.net.send.assert_not_called()
+
+    async def test_long_stall_corrected_on_recovery_even_between_heartbeats(self):
+        await self.cache(True)
+        self.t += 6
+        await self.state("sync", 16)
+        self.command.assert_not_called()
+        await self.cache(False)
+        self.command.assert_awaited_once_with("seek", 16, "absolute")
+        for i in range(1, 5):
+            self.t += 1
+            await self.state("sync", 16 + i)
+        self.command.assert_awaited_once()
+        self.s.net.send.assert_not_called()
+
+    async def test_slow_explicit_seek_corrects_once_at_real_restart(self):
+        await self.state("seek", 30)
+        await self.cache(True)
+        self.t += 2
+        self.get.return_value = 30.0
+        await self.cache(False)
+        self.command.assert_awaited_once()
+        await self.s._on_restart()
+        self.command.assert_awaited_with("seek", 32, "absolute")
+        self.t += 2
+        self.get.return_value = 32.0
+        await self.s._on_restart()
+        self.assertEqual(self.command.await_count, 2)
+        self.s.net.send.assert_not_called()
+
+    async def test_heartbeat_does_not_interrupt_decoder_or_seek(self):
+        self.s.bridge._quality.active = 2
+        await self.state("sync", 19)
+        self.command.assert_not_called()
+        await self.state("seek", 48)
+        self.s.bridge._quality.active = None
+        await self.state("sync", 49)
+        self.command.assert_awaited_once_with("seek", 48, "absolute")
+        self.t += 8
+        await self.state("sync", 56)
+        self.command.assert_awaited_with("seek", 56, "absolute")
+
+    async def test_short_stall_trims_then_restores_room_speed(self):
+        await self.cache(True)
+        self.t += 1
+        await self.cache(False)
+        self.set.assert_awaited_once_with("speed", 1.25)
+        self.s.m["speed"] = 1.25
+        self.get.return_value = 11.0
+        await self.state("sync", 11)
+        self.set.assert_awaited_with("speed", 1.0)
+        self.command.assert_not_called()
+
+    async def test_failed_pause_retried_by_heartbeat(self):
+        await self.cache(True)
+        self.set.side_effect = [False, True]
+        await self.state("pause", 11, True)
+        self.assertFalse(self.s.m["pause"])
+        await self.state("sync", 11, True)
+        self.assertTrue(self.s.m["pause"])
+        self.assertEqual(self.set.await_count, 2)
+        self.command.assert_not_called()
+
+    async def test_sample_time_precedes_slow_work_and_private_clock_is_not_exposed(self):
+        s = self.s
+        s.net.server_now.return_value = 500
+        s._report(10, self.t - 1.25)
+        self.assertEqual(s.net.send.call_args.args[0]["at"], 498.75)
+        s.private = True
+        s._report(10, self.t - 1.25)
+        self.assertEqual(s.net.send.call_args.args[0]["at"], 500)
+        self.assertIsNone(s.net.send.call_args.args[0]["pos"])
+
+    async def test_private_stale_and_pending_controls_do_not_realign(self):
+        s = self.s
+        for private, pending, age in ((True, None, 0), (False, (5, 102, 15), 0), (False, None, 7)):
+            s.private, s.pending_ctl = private, pending
+            s._room_clock_at = self.t - age
+            self.get.return_value = 1.0
+            await self.cache(True)
+            await self.cache(False)
+        self.set.assert_not_called()
+        self.command.assert_not_called()
+
+    async def test_catchup_buffering_is_visible_without_other_state_changing(self):
+        s = self.s
+        s.private = True
+        s._review = {"active": True, "suspended": False, "gap": 5}
+        s._changed()
+        first = s.ctx.emit_plugin_event.call_args.args[1]
+        s._review.update(suspended=True)
+        s._changed()
+        self.assertEqual(s.ctx.emit_plugin_event.call_count, 2)
+        self.assertFalse(first["catchup"]["suspended"])
+
+
+if __name__ == "__main__":
+    unittest.main()
