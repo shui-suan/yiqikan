@@ -3,6 +3,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -117,6 +118,14 @@ class BuildInputs(unittest.TestCase):
     @unittest.skipIf(sys.version_info < (3, 13), "Standalone server requires Python 3.13")
     def test_server_archive(self):
         build.make_server(self.work, ROOT / "scripts/yiqikan")
+        executable = self.work / "yiqikan-room.pyz"
+        version = subprocess.check_output(
+            [sys.executable, "-I", "-B", "-c",
+             "import sys; sys.path.insert(0, sys.argv[1]); from yqk.common import APP_VERSION; print(APP_VERSION)",
+             str(executable)], text=True).strip()
+        help_text = subprocess.check_output(
+            [sys.executable, "-I", "-B", "-X", "utf8", str(executable), "--help"], encoding="utf-8")
+        self.assertIn("一起看 v" + version + " 加密房间服务", help_text)
         with ZipFile(self.work / (build.SERVER + ".zip")) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(sorted(archive.namelist()), ["LICENSE", "yiqikan-room.pyz", "部署说明.txt"])
