@@ -34,22 +34,39 @@
 .boom-wire { position: absolute; border: 1px solid var(--yqk-accent); border-radius: 5px; background: var(--yqk-accent-soft); }
 .boom-back { position: absolute; border: 1px solid var(--yqk-line); background: linear-gradient(135deg, var(--yqk-accent-soft), transparent 60%), var(--yqk-surface); backface-visibility: hidden; }
 
+/* 预热用的角落，几个像素、几乎透明 */
+.boom-warm { position: fixed; z-index: 1; left: 0; bottom: 0; width: 6px; height: 6px; overflow: hidden; opacity: 0.01; perspective: 1100px; pointer-events: none; }
+.boom-warm > * { position: absolute; left: 0; top: 0; }
+
 /* 点击处的光效。动作在 explode-fx.js，收场时跟着倒放 */
 .boom-mark { position: absolute; pointer-events: none; }
-.boom-ring, .boom-flash, .boom-hole { width: 0; height: 0; }
-.boom-ring::before, .boom-flash::before { content: ""; position: absolute; left: -520px; top: -520px; width: 1040px; height: 1040px; border-radius: 50%; }
-.boom-ring::before { border: 3px solid var(--yqk-accent); }
-.boom-flash::before { background: radial-gradient(closest-side, var(--yqk-accent-border), transparent); }
+.boom-ring, .boom-blink, .boom-charge, .boom-hole { width: 0; height: 0; }
+/* 柔光按原尺寸画好再放大。不提示的话，浏览器会按放大后的尺寸重画，2K 下一层就有六千像素见方 */
+.boom-ring, .boom-blink, .boom-charge { will-change: transform, opacity; }
+.boom-sparks { inset: 0; }
+.boom-sparks { width: 100%; height: 100%; }
+.boom-dim { inset: -60px; background: #000; }
+.boom-ring::before, .boom-blink::before, .boom-charge::before { content: ""; position: absolute; left: -520px; top: -520px; width: 1040px; height: 1040px; border-radius: 50%; }
+.boom-ring::before { background: radial-gradient(closest-side, transparent 66%, var(--yqk-accent-soft) 74%, var(--yqk-accent) 91%, #fff 95%, transparent); }
+.boom-blink::before { background: radial-gradient(closest-side, #fff 8%, color-mix(in oklab, var(--yqk-accent) 50%, #fff) 17%, color-mix(in oklab, var(--yqk-accent) 60%, transparent) 32%, color-mix(in oklab, var(--yqk-accent) 18%, transparent) 60%, transparent); }
+.boom-charge::before { left: -260px; top: -260px; width: 520px; height: 520px; background: radial-gradient(closest-side, #fff, var(--yqk-accent) 18%, var(--yqk-accent-border) 42%, transparent); }
 .boom-hole::before {
   content: ""; position: absolute; left: -110px; top: -110px; width: 220px; height: 220px; border-radius: 50%;
   background: radial-gradient(closest-side, #000 44%, transparent 47%), conic-gradient(var(--yqk-accent), transparent 34%, var(--yqk-accent) 50%, transparent 84%, var(--yqk-accent));
   mask: radial-gradient(closest-side, #000 52%, transparent);
 }
-.boom-slash { height: 5px; margin-top: -2.5px; background: linear-gradient(90deg, transparent, var(--yqk-accent) 22%, #fff 50%, var(--yqk-accent) 78%, transparent); box-shadow: 0 0 22px 1px var(--yqk-accent); }
+/* 刀光两头尖、中间厚：外面一层光晕，里面一道白刃 */
+.boom-blade { height: 90px; margin-top: -45px; background: radial-gradient(closest-side, var(--yqk-accent-border), transparent); }
+.boom-blade::before, .boom-blade::after { content: ""; position: absolute; inset: 39px 0; background: var(--yqk-accent); clip-path: polygon(0 50%, 50% 0, 100% 50%, 50% 100%); }
+.boom-blade::after { inset: 42px 6%; background: #fff; }
+.boom-blade.heavy { height: 200px; margin-top: -100px; }
+.boom-blade.heavy::before { inset: 84px 0; }
+.boom-blade.heavy::after { inset: 91px 4%; }
 .boom-crack { inset: 0; }
-.boom-crack polygon { fill: none; stroke: var(--yqk-accent); stroke-width: 1.5; }
-.boom-beam { top: 0; bottom: 0; width: 90px; margin-left: -90px; border-right: 2px solid var(--yqk-accent); background: linear-gradient(270deg, var(--yqk-accent-border), transparent); }
-.boom-beam.left { margin-left: 0; border-width: 0 0 0 2px; border-left: 2px solid var(--yqk-accent); background: linear-gradient(90deg, var(--yqk-accent-border), transparent); }
+.boom-crack polygon { fill: none; stroke: var(--yqk-accent); stroke-width: 2.5; }
+.boom-core { top: -10%; bottom: -10%; width: 26px; margin-left: -13px; background: linear-gradient(90deg, transparent, var(--yqk-accent) 30%, #fff 45% 55%, var(--yqk-accent) 70%, transparent); }
+.boom-beam { top: 0; bottom: 0; width: 220px; margin-left: -220px; border-right: 5px solid #fff; background: linear-gradient(270deg, var(--yqk-accent), var(--yqk-accent-border) 22%, transparent); }
+.boom-beam.left { margin-left: 0; border-width: 0 0 0 5px; border-left: 5px solid #fff; background: linear-gradient(90deg, var(--yqk-accent), var(--yqk-accent-border) 22%, transparent); }
 
 .boom-grid {
   position: absolute; inset: 0; display: grid; place-content: start; perspective: 1100px;

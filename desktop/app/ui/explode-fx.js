@@ -5,19 +5,30 @@
  *   part(p, c)   一块散件的动作 [关键帧, 时间]。最后一帧就是悬停时的样子
  *   twin(p, c)   可选。每块散件多配一个同样大小的空框 [类名, 关键帧, 时间]
  *   card(k, c)   一张卡片的入场。终点永远是平放在自己的格子里，不用写
- *   marks(c)     点击处的光效 [类名, 内联样式, 关键帧, 时间, 内容]
+ *   marks(c)     光效 [类名, 内联样式, 关键帧, 时间, 内容]。类名带 under 的垫在卡片下面，带 once 的收场时不重放
+ *   hits(c)      命中的时刻 [毫秒, 力度, 方向角]，整个画面跟着震。rumble 是 [开始, 结束, 力度]，越来越抖
+ *   bits(c)      火花和碎屑，画在一张画布上
  * 收场时全部倒放，所以第一帧必须是原样。全程要在 1.2 秒内走完。
+ *
+ * 力量感来自节奏，不是距离：先收一下，命中时停一拍，再一下子冲出去；卡片落地要砸，不要滑。
  */
 (function (global) {
   "use strict";
-  const FAST = "cubic-bezier(0.12, 0.8, 0.3, 1)", SOFT = "cubic-bezier(0.3, 0, 0.15, 1)";
-  const SPRING = "cubic-bezier(0.18, 1.3, 0.4, 1)", FALL = "cubic-bezier(0.5, 0.05, 0.9, 0.55)";
+  const SOFT = "cubic-bezier(0.3, 0, 0.15, 1)", GATHER = "cubic-bezier(0.5, 0, 1, 0.8)";
+  const HIT = "cubic-bezier(0.04, 0.82, 0.16, 1)";        // 一下子冲出去，再慢慢停
+  const SLAM = "cubic-bezier(0.7, 0, 1, 0.55)";           // 越落越快，砸到底
   const rand = (a, b) => a + Math.random() * (b - a);
   const sign = () => Math.random() < 0.5 ? -1 : 1;
+  const many = (n, make) => Array.from({ length: Math.round(n) }, (_, i) => make(i));
   const px = v => v.toFixed(1) + "px";
   const at = (x, y, z) => `translate3d(${px(x)}, ${px(y)}, ${px(z || 0)}) `;
   // 散件的姿势：挪开 x、y、z，再接自己的转动。副本和原位的偏差（p.dx）一并补上。
   const pose = (p, x, y, z, more) => at(p.dx + x, p.dy + y, z) + (more || "") + p.own;
+  // 用毫秒写关键帧，几层动作才对得上同一次命中。
+  const track = (total, frames, delay) => [frames.map(([ms, frame, easing]) => ({ ...frame, offset: ms / total, ...(easing ? { easing } : {}) })), { duration: total, delay: delay || 0 }];
+  const tilt = () => `rotate3d(${rand(-1, 1).toFixed(2)}, ${rand(-1, 1).toFixed(2)}, ${rand(-0.5, 0.5).toFixed(2)}, `;
+  // 离 (x, y) 多远、朝哪边
+  const from = (p, x, y) => { const vx = p.cx - x, vy = p.cy - y, d = Math.hypot(vx, vy) || 1; return { vx, vy, d, ux: vx / d, uy: vy / d }; };
 
   // 多边形留下 nx·x + ny·y <= d 的那一半
   function half(poly, nx, ny, d) {
@@ -30,42 +41,66 @@
     return out;
   }
   const inside = (poly, c) => half(half(half(half(poly, -1, 0, 0), 1, 0, c.W), 0, -1, 0), 0, 1, c.H);
-  const ring = (c, delay, peak) => ["boom-ring", { left: px(c.x), top: px(c.y) },
-    [{ transform: "scale(0.02)", opacity: 0 }, { opacity: peak, offset: 0.04 }, { transform: "scale(1)", opacity: 0 }], { duration: 620, delay, easing: FAST }];
-  const flash = c => ["boom-flash", { left: px(c.x), top: px(c.y) },
-    [{ transform: "scale(0.02)", opacity: 0 }, { opacity: 0.9, offset: 0.05 }, { transform: "scale(1)", opacity: 0 }], { duration: 420, easing: FAST }];
 
+  // ------------------------------------------------------ 共用的光效
+  const spot = (x, y) => ({ left: px(x), top: px(y) });
+  const ring = (c, ms, big, peak) => ["boom-ring", spot(c.x, c.y), [{ transform: "scale(0.03)", opacity: 0 }, { opacity: peak || 1, offset: 0.03 },
+    { transform: `scale(${(big * c.reach / 900).toFixed(2)})`, opacity: 0 }], { duration: 440, delay: ms, easing: HIT }];
+  // 命中那一下从命中处迸出来的强光。只闪一次，收场时不重放，暗处看片不刺眼。
+  const blink = (c, ms, big, x = c.x, y = c.y) => { const k = big * c.reach / 900; return ["boom-blink once", spot(x, y), [{ transform: `scale(${(k * 0.5).toFixed(2)})`, opacity: 0 },
+    { transform: `scale(${k.toFixed(2)})`, opacity: 1, offset: 0.1 }, { opacity: 0.45, offset: 0.4 }, { transform: `scale(${(k * 1.25).toFixed(2)})`, opacity: 0 }], { duration: 130, delay: ms }]; };
+  // 出手前把界面压暗，衬出后面那一下
+  const dim = (ms, until, peak) => ["boom-dim under", {}, ...track(until + 110, [[0, { opacity: 0 }, SOFT], [ms, { opacity: peak }], [until, { opacity: peak }], [until + 110, { opacity: 0 }]])];
+  // 火花：从一点朝四周迸
+  const spray = (c, ms, n, fast, more) => many(n * (c.narrow ? 0.5 : 1), () => {
+    const a = rand(0, 6.283), v = fast * (0.25 + Math.pow(Math.random(), 1.6) * 0.75) * c.size;
+    return { ms: ms + rand(0, 24), x: c.x, y: c.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, g: 900, drag: 4.2, life: rand(260, 620), size: rand(1.2, 3.4), ...more };
+  });
+
+  // 先往里一收，再炸开。大块的迎面飞过来
   const burst = {
     name: "爆炸",
-    // 停在窗口四周悬着，不飞出去：卡片在中间，散件围一圈
     part(p, c) {
-      const vx = p.cx - c.x, vy = p.cy - c.y, d = Math.hypot(vx, vy);
+      const { vx, vy, d, ux, uy } = from(p, c.x, c.y);
       const a = d > 6 ? Math.atan2(vy, vx) + rand(-0.35, 0.35) : rand(0, 6.28);
       const far = (rand(120, 260) + 160 * (1 - Math.min(1, d / c.reach))) * c.size;
+      // 停在窗口四周悬着，不飞出去：卡片在中间，散件围一圈
       const stay = (v, max) => Math.max(max * -0.02, Math.min(max * 1.02, v));
       const tx = stay(c.x + vx * 1.35 + Math.cos(a) * far, c.W) - p.cx, ty = stay(c.y + vy * 1.35 + Math.sin(a) * far, c.H) - p.cy;
-      const axis = `rotate3d(${rand(-1, 1).toFixed(2)}, ${rand(-1, 1).toFixed(2)}, ${rand(-0.5, 0.5).toFixed(2)}, `, turn = rand(24, 68) * sign();
-      return [[
-        { transform: pose(p, 0, 0, 0, axis + "0deg)"), opacity: p.opacity, easing: FAST },
-        { transform: pose(p, tx * 0.9, ty * 0.9, rand(30, 170) * c.size, `${axis}${(turn * 0.7).toFixed(1)}deg)`), opacity: p.opacity, offset: 0.5, easing: SOFT },
-        { transform: pose(p, tx, ty, -rand(60, 380) * c.size, `${axis}${turn.toFixed(1)}deg)`), opacity: p.opacity * (c.narrow ? rand(0.15, 0.34) : rand(0.3, 0.6)) },
-      ], { duration: 900, delay: Math.min(110, d / 9) }];
+      const axis = tilt(), turn = rand(30, 84) * sign(), pull = Math.min(30, d * 0.09), go = 104 + Math.min(60, d / 16);
+      const lift = (Math.random() < 0.35 ? rand(260, 540) : rand(40, 200)) * c.size, o = p.opacity;
+      return track(1000, [
+        [0, { transform: pose(p, 0, 0, 0, axis + "0deg)"), opacity: o }, GATHER],
+        [92, { transform: pose(p, -ux * pull, -uy * pull, 0, axis + "0deg)"), opacity: o }],
+        [go, { transform: pose(p, -ux * pull, -uy * pull, 0, axis + "0deg)"), opacity: o }, HIT],
+        [go + 330, { transform: pose(p, tx * 1.06, ty * 1.06, lift, `${axis}${(turn * 0.8).toFixed(1)}deg)`), opacity: o }, SOFT],
+        [1000, { transform: pose(p, tx, ty, -rand(60, 380) * c.size, `${axis}${turn.toFixed(1)}deg)`), opacity: o * (c.narrow ? rand(0.15, 0.34) : rand(0.3, 0.6)) }],
+      ]);
     },
-    card: (k, c) => [[
-      { transform: at(c.x - k.cx, c.y - k.cy, -260) + `rotate(${rand(-50, 50).toFixed(0)}deg) scale(0.12)`, opacity: 0 },
-      { opacity: 1, offset: 0.4 },
-    ], { duration: 560, delay: 230 + k.i * 28, easing: SPRING }],
-    marks: c => [ring(c, 0, 0.9), ring(c, 90, 0.4), flash(c)],
+    card(k, c) {
+      const ox = c.x - k.cx, oy = c.y - k.cy;
+      return track(500, [
+        [0, { transform: at(ox, oy, -200) + `rotate(${rand(-70, 70).toFixed(0)}deg) scale(0.05)`, opacity: 0 }, HIT],
+        [50, { opacity: 1 }],
+        [250, { transform: at(-ox * 0.08, -oy * 0.08, 90) + `rotate(${rand(-5, 5).toFixed(1)}deg) scale(1.1)` }, GATHER],
+        [350, { transform: at(0, 0, 0) + "rotate(0deg) scale(0.965)" }, SOFT],
+      ], 170 + k.i * 16);
+    },
+    marks: c => [["boom-charge", spot(c.x, c.y), [{ transform: "scale(1.5)", opacity: 0 }, { opacity: 0.9, offset: 0.7 }, { transform: "scale(0.05)", opacity: 1, offset: 0.98 }, { transform: "scale(0.05)", opacity: 0 }], { duration: 106, easing: GATHER }],
+      blink(c, 98, 1.5), ring(c, 104, 1.25), ring(c, 170, 0.8, 0.6)],
+    hits: () => [[104, 20], [560, 5]],
+    bits: c => [...spray(c, 104, 90, 3600), ...spray(c, 104, 26, 1500, { size: 6, g: 2200, drag: 2.4, life: 800, chip: true })],
   };
 
-  // 三刀划过，界面沿刀口错开，停一拍再散
+  // 两记快刀、一记重刀。每一刀界面都错开一截，重刀之后停一拍才崩开
+  const CUTS = [60, 145, 265], SPLIT = 375;
   const slash = {
     name: "斩击",
     cut(c) {
       const keep = (v, max) => Math.max(max * 0.28, Math.min(max * 0.72, v)), m = sign();
       c.qx = keep(c.x, c.W);
       c.qy = keep(c.y, c.H);
-      c.lines = [[-0.42, 0], [0.62, -0.1], [-1.12, 0.12]].map(([a, off]) => {
+      c.lines = [[0.62, -0.1], [-1.12, 0.12], [-0.42, 0]].map(([a, off]) => {
         const dx = Math.cos(a) * m, dy = Math.sin(a), x = c.qx + off * c.W * m, y = c.qy;
         return { dx, dy, nx: -dy, ny: dx, x, y, d: -dy * x + dx * y };
       });
@@ -75,38 +110,47 @@
       return pieces;
     },
     part(p, c) {
-      let sx = 0, sy = 0;
+      const { ux, uy } = from(p, c.qx, c.qy), far = 0.25 * c.reach + 40, turn = rand(6, 15) * sign(), frames = [[0, { transform: pose(p, 0, 0, 0, "rotate(0deg)"), opacity: 1 }]];
+      let x = 0, y = 0;
       c.lines.forEach((l, i) => {
-        const slip = [20, 13, 9][i] * p.sides[i];
-        sx += l.dx * slip;
-        sy += l.dy * slip;
+        frames.push([CUTS[i] + 14, { transform: pose(p, x, y, 0, "rotate(0deg)"), opacity: 1 }, HIT]);
+        const slip = [15, 15, 40][i] * p.sides[i] * c.size;
+        x += l.dx * slip + l.nx * p.sides[i] * (i === 2 ? 9 : 2);
+        y += l.dy * slip + l.ny * p.sides[i] * (i === 2 ? 9 : 2);
+        frames.push([CUTS[i] + 58, { transform: pose(p, x, y, 0, "rotate(0deg)"), opacity: 1 }]);
       });
-      const vx = p.cx - c.qx, vy = p.cy - c.qy, d = Math.hypot(vx, vy) || 1, far = 0.2 * c.reach + 40, turn = rand(4, 11) * sign();
-      return [[
-        { transform: pose(p, 0, 0, 0, "rotate(0deg)"), opacity: 1 },
-        { transform: pose(p, 0, 0, 0, "rotate(0deg)"), opacity: 1, offset: 0.16, easing: FAST },
-        { transform: pose(p, sx, sy, 0, "rotate(0deg)"), opacity: 1, offset: 0.34 },
-        { transform: pose(p, sx * 1.2, sy * 1.2, 0, "rotate(0deg)"), opacity: 1, offset: 0.44, easing: FAST },
-        { transform: pose(p, vx / d * far, vy / d * far, -140, `rotate(${turn.toFixed(1)}deg)`), opacity: c.narrow ? 0.22 : 0.42 },
-      ], { duration: 980 }];
+      return track(1080, [...frames,
+        [SPLIT, { transform: pose(p, x * 1.06, y * 1.06, 0, "rotate(0deg)"), opacity: 1 }, HIT],
+        [SPLIT + 340, { transform: pose(p, x + ux * far * 1.08, y + uy * far * 1.08, 110, `rotate(${(turn * 0.9).toFixed(1)}deg)`), opacity: 0.9 }, SOFT],
+        [1080, { transform: pose(p, x + ux * far, y + uy * far, -140, `rotate(${turn.toFixed(1)}deg)`), opacity: c.narrow ? 0.22 : 0.42 }]]);
     },
-    // 从主刀口里弹出来：先是刀口上的一条线，再撑开成卡片
+    // 从重刀的刀口里弹出来：先是刀口上的一条线，再猛地撑开
     card(k, c) {
-      const l = c.lines[0], off = l.nx * k.cx + l.ny * k.cy - l.d;
-      return [[
-        { transform: at(-l.nx * off, -l.ny * off) + `rotate(${(Math.atan(l.dy / l.dx) * 57.3).toFixed(1)}deg) scale(1.1, 0.01)`, opacity: 0 },
-        { opacity: 1, offset: 0.12 },
-      ], { duration: 520, delay: 400 + k.i * 22, easing: SPRING }];
+      const l = c.lines[2], off = l.nx * k.cx + l.ny * k.cy - l.d, lean = `rotate(${(Math.atan(l.dy / l.dx) * 57.3).toFixed(1)}deg)`;
+      return track(470, [
+        [0, { transform: at(-l.nx * off, -l.ny * off) + lean + " scale(1.5, 0.01)", opacity: 0 }, HIT],
+        [30, { opacity: 1 }],
+        [230, { transform: at(l.nx * off * 0.09, l.ny * off * 0.09) + "rotate(0deg) scale(1.03, 1.16)" }, GATHER],
+        [330, { transform: at(0, 0) + "rotate(0deg) scale(1.01, 0.95)" }, SOFT]], SPLIT + 8 + k.i * 14);
     },
-    marks: c => c.lines.map((l, i) => ["boom-slash", { left: px(l.x), top: px(l.y), width: px(c.reach * 2), marginLeft: px(-c.reach), rotate: Math.atan2(l.dy, l.dx).toFixed(3) + "rad" }, [
-      { transform: "translateX(-60%) scale(0.1, 1)", opacity: 0 },
-      { opacity: 1, offset: 0.05, easing: FAST },
-      { transform: "translateX(0) scale(1, 1)", opacity: 1, offset: 0.45 },
-      { transform: "translateX(0) scale(1, 0.05)", opacity: 0 },
-    ], { duration: 330, delay: i * 65 }]),
+    marks: c => [dim(50, SPLIT, 0.45), ...c.lines.map((l, i) => ["boom-blade" + (i === 2 ? " heavy" : ""),
+      { left: px(l.x), top: px(l.y), width: px(c.reach * 2.2), marginLeft: px(-c.reach * 1.1), rotate: Math.atan2(l.dy, l.dx).toFixed(3) + "rad" },
+      ...track(i === 2 ? 300 : 210, [
+        [0, { transform: "translateX(-62%) scale(0.2, 1)", opacity: 0 }],
+        [6, { opacity: 1 }],
+        [44, { transform: "translateX(0) scale(1, 1)", opacity: 1 }],
+        [i === 2 ? 110 : 70, { transform: "translateX(0) scale(1, 0.9)", opacity: 1 }, SOFT],
+        [i === 2 ? 300 : 210, { transform: "translateX(6%) scale(1, 0.02)", opacity: 0.2 }]], CUTS[i])]), blink(c, CUTS[2] + 16, 1.3, c.qx, c.qy)],
+    hits: c => [...c.lines.map((l, i) => [CUTS[i] + 22, i === 2 ? 22 : 8, Math.atan2(l.dy, l.dx)]), [SPLIT + 210, 6]],
+    // 火星顺着刀走的方向甩出去
+    bits: c => c.lines.flatMap((l, i) => many((i === 2 ? 70 : 26) * (c.narrow ? 0.5 : 1), () => {
+      const s = rand(-0.42, 0.42), v = rand(500, i === 2 ? 3200 : 2200) * c.size, a = rand(-0.3, 0.3);
+      return { ms: CUTS[i] + (s + 0.5) * 40, x: l.x + l.dx * s * c.reach, y: l.y + l.dy * s * c.reach, vx: (l.dx + l.nx * a) * v, vy: (l.dy + l.ny * a) * v, g: 1100, drag: 3.6, life: rand(180, 520), size: rand(1.2, 3.2) };
+    })),
   };
 
-  // 从点下的地方裂开。中间的碎片往下掉，靠边的留在框上
+  // 第一拳砸出裂纹，绷住一拍；第二下玻璃迎面崩过来，再往下掉
+  const CRACK = 24, BREAK = 205;
   const glass = {
     name: "碎屏",
     cut(c) {
@@ -122,81 +166,123 @@
       return c.shards = out.map(s => Object.assign(s, { poly: inside(s.poly, c) }));
     },
     part(p, c) {
-      const vx = p.cx - c.x, vy = p.cy - c.y, d = Math.hypot(vx, vy) || 1, ux = vx / d, uy = vy / d;
-      const axis = `rotate3d(${rand(-1, 1).toFixed(2)}, ${rand(-1, 1).toFixed(2)}, ${rand(-0.4, 0.4).toFixed(2)}, `, still = { transform: pose(p, 0, 0, 0, axis + "0deg)"), opacity: 1 };
-      const jolt = { transform: pose(p, ux * 5, uy * 5, 0, axis + "3deg)"), opacity: 1, offset: 0.14 }, delay = Math.min(130, d / 6);
-      if (p.ring === 2) return [[still, { ...jolt, easing: SOFT },
-        { transform: pose(p, ux * 0.035 * c.reach, uy * 0.035 * c.reach, -50, `rotate(${(rand(1, 4) * sign()).toFixed(1)}deg)`), opacity: c.narrow ? 0.3 : 0.5 }], { duration: 800, delay }];
-      const fall = c.H - p.cy + p.h, turn = rand(60, 170) * sign();
-      return [[still, { ...jolt, easing: FALL },
-        { opacity: 1, offset: 0.8 },
-        { transform: pose(p, ux * rand(40, 130), fall, rand(0, 260), `${axis}${turn.toFixed(0)}deg)`), opacity: 0 }], { duration: 900, delay: delay + rand(0, 70) }];
+      const { d, ux, uy } = from(p, c.x, c.y), near = Math.exp(-d / (0.26 * c.reach)), axis = tilt(), still = { transform: pose(p, 0, 0, 0, axis + "0deg)"), opacity: 1 };
+      const dent = { transform: pose(p, ux * 5, uy * 5, -130 * near, `${axis}${(3 + 9 * near).toFixed(1)}deg)`), opacity: 1 };
+      const go = BREAK + Math.min(46, d / 18);
+      const start = [[0, still], [CRACK, still, HIT], [CRACK + 60, dent], [go, dent, HIT]];
+      if (p.ring === 2) return track(900, [...start,
+        [go + 260, { transform: pose(p, ux * 0.075 * c.reach, uy * 0.075 * c.reach, 60, `rotate(${(rand(2, 6) * sign()).toFixed(1)}deg)`), opacity: 0.95 }, SOFT],
+        [900, { transform: pose(p, ux * 0.045 * c.reach, uy * 0.045 * c.reach, -50, `rotate(${(rand(1, 5) * sign()).toFixed(1)}deg)`), opacity: c.narrow ? 0.3 : 0.5 }]]);
+      const wide = rand(110, 330) * c.size, z = rand(220, 600) * c.size, turn = rand(90, 240) * sign();
+      return track(1020, [...start,
+        [go + 210, { transform: pose(p, ux * wide, uy * wide - 50, z, `${axis}${(turn * 0.35).toFixed(0)}deg)`), opacity: 1 }, SLAM],
+        [900, { opacity: 1 }],
+        [1020, { transform: pose(p, ux * wide * 1.4, c.H - p.cy + p.h, z, `${axis}${turn.toFixed(0)}deg)`), opacity: 0 }]]);
     },
-    card: k => [[
-      { transform: at(0, 40, -900), opacity: 0 },
-      { opacity: 1, offset: 0.5 },
-    ], { duration: 560, delay: 300 + k.i * 24, easing: "cubic-bezier(0.16, 0.9, 0.3, 1)" }],
-    marks: c => [["boom-crack", {}, [{ opacity: 0 }, { opacity: 1, offset: 0.04 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: 460 },
-      `<svg width="${c.W}" height="${c.H}">` + c.shards.map(s => `<polygon points="${s.poly.map(v => v.map(n => n.toFixed(1)).join()).join(" ")}"/>`).join("") + "</svg>"], flash(c)],
+    // 玻璃一碎，后面的卡片直冲到面前再顿住
+    card: k => track(480, [
+      [0, { transform: at(0, 30, -1500), opacity: 0 }, HIT],
+      [70, { opacity: 1 }],
+      [240, { transform: at(0, -6, 120) }, GATHER],
+      [350, { transform: at(0, 2, -26) }, SOFT]], BREAK + 85 + k.i * 16),
+    marks: c => {
+      const lines = c.shards.map(s => `<polygon points="${s.poly.map(v => v.map(n => n.toFixed(1)).join()).join(" ")}"/>`).join("");
+      const open = r => `circle(${px(r)} at ${px(c.x)} ${px(c.y)})`;
+      return [["boom-crack", {}, ...track(420, [
+        [0, { clipPath: open(0), opacity: 1 }], [CRACK, { clipPath: open(8), opacity: 1 }, HIT], [CRACK + 90, { clipPath: open(c.reach), opacity: 1 }], [BREAK, { clipPath: open(c.reach), opacity: 1 }], [420, { clipPath: open(c.reach), opacity: 0 }]]),
+      `<svg width="${c.W}" height="${c.H}">${lines}</svg>`], blink(c, CRACK, 0.7), blink(c, BREAK, 1.1), ring(c, BREAK, 1.2, 0.8)];
+    },
+    hits: () => [[CRACK, 14], [BREAK, 21], [840, 5]],
+    bits: c => [...spray(c, CRACK, 34, 2400), ...spray(c, BREAK, 80, 2600, { size: 7, g: 2600, drag: 2, life: 900, chip: true })],
   };
 
-  // 全部卷进点下的地方，再甩出来：散件绕成一圈，卡片落到中间
-  const swirl = (r, a, turn, steps, end) => Array.from({ length: steps + 1 }, (_, i) => {
-    const t = i / steps, far = r * Math.pow(1 - t, 1.25), b = a + turn * t * t;
-    return { x: Math.cos(b) * far, y: Math.sin(b) * far, k: 1 - t * (1 - end), deg: turn * t * t * 57.3, t };
-  });
+  // 越吸越快、越抖越凶，坍成一个点，安静一瞬，再轰出来
+  const GONE = 470, BOOM = 545;
   const hole = {
     name: "黑洞",
     part(p, c) {
-      const vx = p.cx - c.x, vy = p.cy - c.y, d = Math.hypot(vx, vy), a = Math.atan2(vy, vx), rest = rand(0, 6.283);
+      const { vx, vy, d } = from(p, c.x, c.y), a = Math.atan2(vy, vx), rest = rand(0, 6.283), begin = Math.min(90, d / c.reach * 130), o = p.opacity;
       const ox = c.W / 2 + Math.cos(rest) * c.W * rand(0.4, 0.5) - p.cx, oy = c.H / 2 + Math.sin(rest) * c.H * rand(0.4, 0.5) - p.cy;
-      const small = Math.min(0.5, rand(46, 92) * c.size / Math.max(p.w, p.h));
-      return [[
-        ...swirl(d, a, 2.6, 7, 0.03).map(s => ({ transform: pose(p, s.x - vx, s.y - vy, 0, `rotate(${s.deg.toFixed(1)}deg) scale(${s.k.toFixed(3)})`), opacity: p.opacity, offset: s.t * 0.56 })),
-        { transform: pose(p, c.x - p.cx, c.y - p.cy, 0, "rotate(149deg) scale(0.03)"), opacity: 0, offset: 0.6, easing: FAST },
-        { transform: pose(p, ox, oy, -60, `rotate(${rand(180, 420).toFixed(0)}deg) scale(${small.toFixed(3)})`), opacity: p.opacity * (c.narrow ? 0.35 : 0.55) },
-      ], { duration: 1000, delay: Math.min(120, d / c.reach * 150) }];
+      const small = Math.min(0.5, rand(46, 92) * c.size / Math.max(p.w, p.h)), last = c.x - p.cx, down = c.y - p.cy;
+      return track(1080, [[0, { transform: pose(p, 0, 0, 0, "rotate(0deg) scale(1, 1) rotate(0deg)"), opacity: o }],
+        ...many(10, i => {
+          // 朝着洞口的方向被扯长
+          const t = i / 9, q = Math.pow(t, 2.3), r = d * (1 - q), b = a + 2.5 * q, k = 1 - 0.96 * q, long = 4 * q * (1 - q), at = b * 57.3;
+          return [begin + (GONE - begin) * t, { transform: pose(p, Math.cos(b) * r - vx, Math.sin(b) * r - vy, 0,
+            `rotate(${at.toFixed(1)}deg) scale(${(k * (1 + 0.9 * long)).toFixed(3)}, ${(k * (1 - 0.5 * long)).toFixed(3)}) rotate(${(-at + 143 * q).toFixed(1)}deg)`), opacity: o }];
+        }),
+        [GONE + 12, { opacity: 0 }],
+        [BOOM, { transform: pose(p, last, down, 0, "rotate(0deg) scale(0.03, 0.03) rotate(143deg)"), opacity: 0 }, HIT],
+        [BOOM + 30, { opacity: o }],
+        [BOOM + 300, { transform: pose(p, ox * 1.05, oy * 1.05, 120, `rotate(0deg) scale(${(small * 1.5).toFixed(3)}, ${(small * 1.5).toFixed(3)}) rotate(300deg)`), opacity: o }, SOFT],
+        [1080, { transform: pose(p, ox, oy, -60, `rotate(0deg) scale(${small.toFixed(3)}, ${small.toFixed(3)}) rotate(${rand(320, 420).toFixed(0)}deg)`), opacity: o * (c.narrow ? 0.35 : 0.55) }]]);
     },
     card(k, c) {
-      const vx = k.cx - c.x, vy = k.cy - c.y;
-      return [swirl(Math.hypot(vx, vy), Math.atan2(vy, vx), -2.2, 8, 0.03).reverse().map(s => (
-        { transform: at(s.x - vx, s.y - vy) + `rotate(${s.deg.toFixed(1)}deg) scale(${s.k.toFixed(3)})`, opacity: s.t === 1 ? 0 : 1, offset: 1 - s.t })),
-      { duration: 520, delay: 500 + k.i * 20, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" }];
+      const ox = c.x - k.cx, oy = c.y - k.cy;
+      return track(470, [
+        [0, { transform: at(ox, oy, 0) + "rotate(-220deg) scale(0.03)", opacity: 0 }, HIT],
+        [30, { opacity: 1 }],
+        [230, { transform: at(-ox * 0.1, -oy * 0.1, 110) + "rotate(6deg) scale(1.12)" }, GATHER],
+        [340, { transform: at(0, 0, 0) + "rotate(0deg) scale(0.96)" }, SOFT]], BOOM + 6 + k.i * 12);
     },
-    marks: c => [["boom-hole", { left: px(c.x), top: px(c.y) }, [
-      { transform: "rotate(0deg) scale(0)", opacity: 0, easing: FAST },
-      { opacity: 1, offset: 0.05 },
-      { transform: `rotate(260deg) scale(${c.size})`, opacity: 1, offset: 0.4 },
-      { transform: `rotate(520deg) scale(${c.size * 1.12})`, opacity: 1, offset: 0.66, easing: SOFT },
-      { transform: "rotate(700deg) scale(0)", opacity: 0 }], { duration: 980 }]],
+    marks: c => [dim(420, BOOM, 0.72), ["boom-hole", spot(c.x, c.y), ...track(GONE + 40, [
+      [0, { transform: "rotate(0deg) scale(0)", opacity: 0 }, HIT],
+      [20, { opacity: 1 }],
+      [130, { transform: `rotate(120deg) scale(${(1.1 * c.size).toFixed(2)})`, opacity: 1 }, GATHER],
+      [GONE - 40, { transform: `rotate(900deg) scale(${(1.55 * c.size).toFixed(2)})`, opacity: 1 }, SLAM],
+      [GONE + 40, { transform: "rotate(1200deg) scale(0)", opacity: 1 }]])], blink(c, BOOM - 4, 1.3), ring(c, BOOM, 1.4), ring(c, BOOM + 60, 0.9, 0.7)],
+    rumble: [40, GONE + 20, 9],
+    hits: () => [[BOOM, 24]],
+    bits: c => [...many(c.narrow ? 36 : 80, () => ({ ms: rand(0, 330), x: c.x, y: c.y, r: rand(0.25, 0.7) * c.reach, a: rand(0, 6.283), life: rand(130, 240), size: rand(1, 2.6), sink: true })), ...spray(c, BOOM, 110, 4200)],
   };
 
-  // 两道光从点下的地方向左右扫，扫过的控件压成一条线，留下线框
-  const SWEEP = 460, late = (x, c) => Math.abs(x - c.x) / Math.max(c.x, c.W - c.x) * SWEEP;
+  // 光在点下的地方劈开，越扫越快。扫过的控件被撞飞压扁，留下线框，撞到边框时整个一震
+  const PARTED = 112, SWEEP = 390, POW = 1.6;
+  const late = (x, c) => PARTED + SWEEP * Math.pow(Math.min(1, Math.abs(x - c.x) / Math.max(c.x, c.W - c.x)), 1 / POW);
+  const side = (x, c) => x < c.x ? -1 : 1;
   const scan = {
     name: "扫描",
-    hull: { duration: 300, delay: 160 },
-    part: (p, c) => [[
-      { transform: pose(p, 0, 0, 0, "scale(1, 1)"), opacity: p.opacity, easing: SOFT },
-      { transform: pose(p, 0, 0, 0, "scale(1.02, 0.03)"), opacity: p.opacity, offset: 0.6 },
-      { transform: pose(p, 0, 0, 0, "scale(0.2, 0.01)"), opacity: 0 }], { duration: 300, delay: late(p.cx, c) }],
-    twin: (p, c) => ["boom-wire", [
-      { transform: at(0, 0, 0), opacity: 0 },
-      { opacity: 1, offset: 0.25 },
-      { transform: at(0, 0, -rand(20, 200)), opacity: c.narrow ? 0.28 : rand(0.3, 0.6) }], { duration: 520, delay: late(p.cx, c) + 40, easing: SOFT }],
-    card: (k, c) => [[
-      { clipPath: "inset(-30px 50% -30px 50%)", transform: at(0, 0), opacity: 0 },
-      { opacity: 1, offset: 0.1 },
-      { clipPath: "inset(-30px -30px -30px -30px)" }], { duration: 420, delay: 190 + late(k.cx, c), easing: SOFT }],
-    marks: c => [-1, 1].map(s => ["boom-beam" + (s < 0 ? " left" : ""), { left: px(c.x) }, [
-      { transform: "translateX(0)", opacity: 0 },
-      { opacity: 1, offset: 0.03 },
-      { opacity: 1, offset: 0.85 },
-      { transform: `translateX(${px(s * Math.max(c.x, c.W - c.x))})`, opacity: 0 }], { duration: SWEEP }]),
+    hull: { duration: 300, delay: 200 },
+    part(p, c) {
+      const s = side(p.cx, c), hit = late(p.cx, c), total = hit + 210, o = p.opacity;
+      return track(total, [
+        [0, { transform: pose(p, 0, 0, 0, "scale(1, 1)"), opacity: o }],
+        [hit - 14, { transform: pose(p, 0, 0, 0, "scale(1, 1)"), opacity: o }, HIT],
+        [hit + 70, { transform: pose(p, s * 54 * c.size, 0, 0, "scale(1.25, 0.34)"), opacity: o }, GATHER],
+        [hit + 150, { transform: pose(p, s * 130 * c.size, 0, 0, "scale(1.7, 0.02)"), opacity: o }],
+        [total, { transform: pose(p, s * 210 * c.size, 0, 0, "scale(0.2, 0.01)"), opacity: 0 }]]);
+    },
+    twin(p, c) {
+      const s = side(p.cx, c);
+      return ["boom-wire", ...track(480, [
+        [0, { transform: at(-s * 20, 0, 0), opacity: 0 }],
+        [20, { transform: at(0, 0, 0), opacity: 1 }, HIT],
+        [150, { transform: at(s * 34 * c.size, 0, 130), opacity: 1 }, SOFT],
+        [480, { transform: at(0, 0, -rand(20, 200)), opacity: c.narrow ? 0.28 : rand(0.3, 0.6) }]], late(p.cx, c))];
+    },
+    card(k, c) {
+      const s = side(k.cx, c);
+      return track(430, [
+        [0, { clipPath: "inset(-30px 60% -30px 40%)", transform: at(-s * 190 * c.size, 0) + `skewX(${-s * 24}deg) scale(1.2, 0.7)`, opacity: 0 }, HIT],
+        [30, { opacity: 1 }],
+        [190, { clipPath: "inset(-60px -60px -60px -60px)", transform: at(s * 20, 0) + `skewX(${s * 5}deg) scale(1.02, 1.05)` }, GATHER],
+        [290, { transform: at(-s * 5, 0) + "skewX(0deg) scale(1, 0.985)" }, SOFT],
+        [430, { clipPath: "inset(-60px -60px -60px -60px)" }]], late(k.cx, c) + 60);
+    },
+    marks: c => [["boom-core", { left: px(c.x) }, ...track(260, [
+      [0, { transform: "scale(0.4, 0)", opacity: 1 }, HIT], [80, { transform: "scale(0.6, 1)", opacity: 1 }], [PARTED, { transform: "scale(0.4, 1)", opacity: 1 }, HIT], [PARTED + 30, { transform: "scale(3, 1)", opacity: 1 }, SOFT], [260, { transform: "scale(0, 1)", opacity: 0 }]])],
+    blink(c, PARTED, 1.1), ...[-1, 1].map(s => ["boom-beam" + (s < 0 ? " left" : ""), { left: px(c.x) }, [
+      ...many(9, i => ({ transform: `translateX(${px(s * Math.max(c.x, c.W - c.x) * Math.pow(i / 8, POW))})`, opacity: i ? 1 : 0, offset: i / 8 * 0.86 })),
+      { transform: `translateX(${px(s * Math.max(c.x, c.W - c.x))})`, opacity: 0 }], { duration: SWEEP / 0.86, delay: PARTED }])],
+    hits: () => [[PARTED, 12, 0], [PARTED + SWEEP, 17, 0]],
+    bits: c => many(c.narrow ? 50 : 110, () => {
+      const s = sign(), way = rand(0.02, 0.98), v = rand(400, 2400) * c.size;
+      return { ms: PARTED + SWEEP * Math.pow(way, 1 / POW), x: c.x + s * Math.max(c.x, c.W - c.x) * way, y: rand(0, c.H), vx: s * v, vy: rand(-160, 160), g: 0, drag: 5, life: rand(140, 420), size: rand(1, 2.8) };
+    }),
   };
 
-  // 界面分成方块，从点下的地方一圈圈翻过去，露出背面
-  const spread = (x, y, c) => Math.hypot(x - c.x, y - c.y) / c.reach * 430;
+  // 一巴掌拍在桌上：中间先凹下去，方块一圈圈震得跳起来，在半空翻面，再砸回去
+  const SLAP = 64, spread = (x, y, c) => SLAP + Math.hypot(x - c.x, y - c.y) / c.reach * 330;
   const flip = {
     name: "翻牌",
     cut(c) {
@@ -208,28 +294,101 @@
       }
       return out;
     },
-    turn(p, c, from) {
-      const vx = p.cx - c.x, vy = p.cy - c.y, d = Math.hypot(vx, vy) || 1, axis = `rotate3d(${(-vy / d).toFixed(3)}, ${(vx / d).toFixed(3)}, 0, `;
-      const go = (z, deg) => at(0, 0, z) + axis + (from + deg) + "deg)";
-      return [[
-        { transform: go(0, 0), easing: "cubic-bezier(0.4, 0, 0.7, 0.6)" },
-        { transform: go(90, 100), offset: 0.45, easing: "cubic-bezier(0.2, 0.6, 0.3, 1)" },
-        { transform: go(-30, 194), offset: 0.8, easing: "ease-out" },
-        { transform: go(-40, 180) }], { duration: 560, delay: spread(p.cx, p.cy, c) }];
+    turn(p, c, base) {
+      const { d, ux, uy } = from(p, c.x, c.y), near = Math.exp(-d / (0.3 * c.reach)), up = spread(p.cx, p.cy, c), axis = `rotate3d(${(-uy).toFixed(3)}, ${ux.toFixed(3)}, 0, `;
+      // 正反两面用同一组数，跳得多高只能由位置决定，不能随机
+      const high = (110 + 190 * near) * c.size, go = (z, deg) => ({ transform: at(0, 0, z) + axis + (base + deg) + "deg)" });
+      return track(up + 440, [
+        [0, go(0, 0), SOFT],
+        [SLAP, go(-150 * near, 0)],
+        [up, go(-150 * near, 0), HIT],
+        [up + 150, go(high, 104)],
+        [up + 235, go(high * 0.92, 172), SLAM],
+        [up + 335, go(-70, 180), "ease-out"],
+        [up + 385, go(-28, 180), "ease-in"],
+        [up + 440, go(-40, 180)]]);
     },
     part: (p, c) => flip.turn(p, c, 0),
     twin: (p, c) => ["boom-back", ...flip.turn(p, c, -180)],
-    card: (k, c) => [[
-      { transform: at(0, 0, 60) + "rotateY(-105deg)", opacity: 0 },
-      { opacity: 1, offset: 0.15 },
-      { transform: at(0, 0, 30) + "rotateY(12deg)", opacity: 1, offset: 0.7 }], { duration: 520, delay: 230 + spread(k.cx, k.cy, c), easing: "ease-out" }],
-    marks: () => [],
+    // 卡片跟着跳起来，翻一圈砸进格子
+    card: (k, c) => track(480, [
+      [0, { transform: at(0, 0, -160) + "rotateY(-190deg) scale(0.9)", opacity: 0 }, HIT],
+      [70, { opacity: 1 }],
+      [220, { transform: at(0, -16, 300) + "rotateY(-14deg) scale(1)", opacity: 1 }, SLAM],
+      [325, { transform: at(0, 3, -34) + "rotateY(0deg) scale(1)" }, "ease-out"],
+      [390, { transform: at(0, -1, 14) + "rotateY(0deg) scale(1)" }, "ease-in"]], spread(k.cx, k.cy, c) + 110),
+    marks: c => [blink(c, SLAP - 4, 0.8), ring(c, SLAP, 1.3), ring(c, SLAP + 70, 0.9, 0.5)],
+    hits: () => [[SLAP, 19, 1.571], [500, 7, 1.571], [660, 9, 1.571]],
+    bits: c => spray(c, SLAP, 60, 2600),
   };
+
+  // ------------------------------------------------------ 震动和火花
+  /** 把几次命中合成一段镜头抖动：一上来最猛，很快收住。头尾都在原位。 */
+  function quake(fx, c) {
+    const list = fx.hits(c), END = Math.min(1160, Math.max(...list.map(h => h[0])) + 400), hits = list.map(([ms, power, way]) => ({ ms, power: power * c.size, way: way == null ? rand(0, 6.283) : way, spin: sign() }));
+    const [r0, r1, rp] = fx.rumble || [0, 1, 0], frames = [];
+    for (let ms = 0; ms <= END; ms += 14) {
+      let x = 0, y = 0, deg = 0, zoom = 0;
+      for (const h of hits) {
+        const t = ms - h.ms;
+        if (t < 0) continue;
+        const left = h.power * Math.exp(-t / 85), main = left * Math.cos(t * 0.105), cross = left * 0.4 * Math.sin(t * 0.16);
+        x += Math.cos(h.way) * main - Math.sin(h.way) * cross;
+        y += Math.sin(h.way) * main + Math.cos(h.way) * cross;
+        deg += h.spin * main * 0.022;
+        zoom += h.power * 0.0021 * Math.exp(-t / 120);
+      }
+      if (ms > r0 && ms < r1) {
+        const grow = rp * c.size * Math.pow((ms - r0) / (r1 - r0), 2);
+        x += rand(-grow, grow);
+        y += rand(-grow, grow);
+      }
+      const calm = Math.min(1, (END - ms) / 120);
+      frames.push({ transform: `translate(${px(x * calm)}, ${px(y * calm)}) rotate(${(deg * calm).toFixed(3)}deg) scale(${(1 + zoom * calm).toFixed(4)})` });
+    }
+    frames[0].transform = frames[frames.length - 1].transform = "translate(0px, 0px) rotate(0deg) scale(1)";
+    return [frames, { duration: END }];
+  }
+
+  /** 画出 ms 时刻的火花和碎屑。位置只由时间算出，倒放就是把时间倒着给。 */
+  function paint(g, bits, ms, k, tone) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, g.canvas.width, g.canvas.height);
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.lineCap = "round";
+    bits.forEach((b, i) => {
+      const t = ms - b.ms;
+      if (t <= 0 || t >= b.life) return;
+      const left = 1 - t / b.life, spot = t => {
+        if (b.sink) { const q = Math.pow(t / b.life, 2), a = b.a + 1.1 * q; return [b.x + Math.cos(a) * b.r * (1 - q), b.y + Math.sin(a) * b.r * (1 - q)]; }
+        const s = t / 1000, slow = (1 - Math.exp(-b.drag * s)) / b.drag;
+        return [b.x + b.vx * slow, b.y + b.vy * slow + b.g * s * s / 2];
+      };
+      const [x, y] = spot(t);
+      g.globalAlpha = b.sink ? Math.min(1, t / 40) : Math.min(1, left * 2.2);
+      g.fillStyle = g.strokeStyle = tone[i % tone.length];
+      if (b.chip) {                                          // 碎片：边转边掉的小三角
+        const r = b.size * (0.5 + (i % 5) * 0.3), a = i + t * 0.013 * (i % 2 ? 1 : -1), flat = Math.cos(t * 0.011 + i);
+        g.beginPath();
+        for (let n = 0; n < 3; n++) g.lineTo(x + Math.cos(a + n * 2.2) * r, y + Math.sin(a + n * 2.2) * r * flat);
+        g.fill();
+        return;
+      }
+      const [x0, y0] = spot(Math.max(0, t - 26));            // 火花：拖一截尾巴
+      g.lineWidth = b.size * (b.sink ? 1 : 0.35 + left * 0.65);
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x, y);
+      g.stroke();
+    });
+    g.globalAlpha = 1;
+  }
 
   const EFFECTS = { burst, slash, glass, hole, scan, flip }, RANDOM = "random", KEY = "yqk.boom.fx";
   const names = [...Object.entries(EFFECTS).map(([id, fx]) => [id, fx.name]), [RANDOM, "随机"]];
   let last = "";
   const api = global.YqkExplodeFx = {
+    quake, paint,
     /** 能选的特效 [[id, 名字]]，最后一个是「随机」。 */
     names,
     get choice() {
@@ -240,6 +399,17 @@
     set choice(id) { if (names.some(one => one[0] === id)) try { localStorage.setItem(KEY, id); } catch (e) {} },
     /** 换成下一种，存下来。 */
     next() { api.choice = names[(names.findIndex(one => one[0] === api.choice) + 1) % names.length][0]; },
+    /** 每种光效和背板各一个，预热时先画一遍用。 */
+    samples(c) {
+      const seen = new Map();
+      for (const fx of Object.values(EFFECTS)) {
+        if (fx.cut) fx.cut(c);
+        const p = { cx: 9, cy: 9, w: 9, h: 9, dx: 0, dy: 0, own: "", opacity: 1 };
+        for (const [cls, style, , , html] of fx.marks(c)) seen.set(cls, [cls, style, html]);
+        if (fx.twin) seen.set(fx.twin(p, c)[0], [fx.twin(p, c)[0], { width: "90px", height: "60px" }]);
+      }
+      return [...seen.values()];
+    },
     /** 这一次用哪种。随机时不和上一次重样。 */
     take() {
       const all = Object.keys(EFFECTS), rest = all.filter(id => id !== last), id = api.choice;

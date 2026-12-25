@@ -223,7 +223,7 @@
 
     // 按这次的特效把界面拆开，光效和卡片也一起排好。全部停在第一帧，等 play。
     function stage(mine) {
-      const { root, debris, still, cards, x, y } = mine, box = shell.getBoundingClientRect(), list = mine.list = [];
+      const { root, scene, debris, grid, still, cards, x, y } = mine, box = shell.getBoundingClientRect(), list = mine.list = [];
       const run = (el, [frames, timing]) => { const a = el.animate(frames, { ...timing, fill: "both" }); a.pause(); list.push(a); return a; };
       const fx = mine.fx = global.YqkExplodeFx.take(), W = box.width, H = box.height, reach = Math.hypot(W, H);
       const c = mine.c = { W, H, x, y, reach, size: Math.min(1, reach / 1100), narrow: W < 620 };
@@ -239,13 +239,41 @@
         run(el, move);
       }
       for (const [cls, style, frames, timing, html] of fx.marks(c)) {
-        const el = node(cls + " boom-mark", root);
+        const el = node(cls + " boom-mark", scene);
+        if (el.classList.contains("under")) grid.before(el);
         Object.assign(el.style, style);
         if (html) el.innerHTML = html;
         run(el, [frames, timing]);
       }
+      mine.sparks = sparks(mine, fx.bits(c), run);
       mine.flights = cards.map((card, i) => run(card.cell, flight(card, i)));
       mine.flights.push(run(mine.hint, [[{ opacity: 0, offset: 0 }], { duration: 260, delay: 620 }]));
+      // 震的是整个场景，散件、卡片和裂纹一起动。落定后跟着卡片的入场一起放开。
+      scene.style.transformOrigin = `${x}px ${y}px`;
+      mine.flights.push(run(scene, global.YqkExplodeFx.quake(fx, c)));
+    }
+
+    // 火花画在一张画布上，画哪一帧只看动画走到几毫秒，所以倒放时会自己飞回去。
+    function sparks(mine, bits, run) {
+      const { W, H } = mine.c, k = Math.min(global.devicePixelRatio || 1, 1600 / W), css = getComputedStyle(mine.root);
+      const canvas = document.createElement("canvas"), g = canvas.getContext("2d"), accent = css.getPropertyValue("--yqk-accent").trim();
+      canvas.className = "boom-sparks boom-mark";
+      canvas.width = Math.round(W * k);
+      canvas.height = Math.round(H * k);
+      mine.scene.append(canvas);
+      const tone = [accent, css.colorScheme === "light" ? css.color : "#fff2dc", accent];
+      const clock = run(canvas, [[{ opacity: 1 }, { opacity: 1 }], { duration: Math.max(...bits.map(b => b.ms + b.life)) }]);
+      let queued = 0, at = -1;
+      return function draw() {
+        if (queued) return;
+        queued = requestAnimationFrame(() => {
+          queued = 0;
+          if (view !== mine || !canvas.isConnected) return;
+          const now = clock.currentTime;
+          if (now !== at) global.YqkExplodeFx.paint(g, bits, at = now == null ? -1 : now, k, tone);
+          if (clock.playState === "running" || clock.playState === "paused") draw();
+        });
+      };
     }
 
     // 从头放一遍。第一次拆开要多准备一会儿：先停在原样，画好再起爆，不让准备时间吃掉开头。
@@ -258,6 +286,7 @@
       mine.covered = true;
       if (!mine.calm) {
         mine.list.forEach(a => a.play());
+        mine.sparks();
         await ended(mine.flights);
         if (gone()) return false;
         land(mine);
@@ -270,6 +299,40 @@
 
     // 卡片落定：放开入场动画，字回到普通排版里。动画还留在 list 里，收场时从终点倒放。
     const land = mine => mine.flights.forEach(a => a.cancel());
+
+    // 显卡第一次画某种光效时要现编绘制程序，凑在一起会让头一次拆开卡半秒。
+    // 启动后趁空闲，在角落几个像素里几乎透明地逐个画一遍。中途真按了中键就作罢。
+    let corner = null;
+    async function warm() {
+      const quit = () => !corner || waiting || view || !shell.isConnected || motion.off();
+      corner = node("boom-warm", document.body);
+      corner.setAttribute("aria-hidden", "true");
+      corner.inert = true;
+      const c = { W: 400, H: 300, x: 2, y: 2, reach: 500, size: 1, narrow: false };
+      for (const [cls, style, html] of quit() ? [] : fx.samples(c)) {
+        const el = node(cls + " boom-mark", corner);
+        Object.assign(el.style, style);
+        if (html) el.innerHTML = html;
+        // 斜着放大才和真正播放时走同一条绘制路径
+        el.animate([{ transform: "scale(0.9) rotate(2deg)", opacity: 0.9 }, { transform: "scale(1.1) rotate(4deg)", opacity: 1 }], 400);
+        await wait(70);
+        if (quit()) break;
+      }
+      if (!quit()) {
+        const stand = node("boom-cell", corner), card = node("boom-card", stand, "一起看"), piece = node("boom-piece", corner, "一起看"), sheet = document.createElement("canvas");
+        Object.assign(stand.style, { width: "120px", height: "80px" });
+        Object.assign(piece.style, { width: "90px", height: "60px", clipPath: "polygon(0 0, 100% 8%, 80% 100%)" });
+        card.style.opacity = "0.8";
+        sheet.className = "boom-sparks boom-mark";
+        corner.append(sheet);
+        fx.paint(sheet.getContext("2d"), [0, 1].map(i => ({ ms: 0, x: 1, y: 1, vx: 20, vy: 9, g: 9, drag: 2, life: 99, size: 5, chip: i })), 30, 1, ["#fff"]);
+        for (const el of [stand, piece, sheet]) el.animate([{ transform: "translate3d(0, 0, 40px) rotate3d(1, 1, 0, 9deg)", opacity: 0.8 }, { transform: "translate3d(1px, 0, 60px) rotate3d(1, 1, 0, 19deg)", opacity: 1 }], 400);
+        await wait(300);
+      }
+      if (corner) corner.remove();
+      corner = null;
+    }
+    const idle = setTimeout(warm, 2500);
 
     // 换一种特效，当场重放给人看。
     async function swap() {
@@ -363,7 +426,7 @@
       const hint = node("boom-hint", root);
       const cards = shown().map((data, i) => draw(data, i, still));
       grid.append(...cards.map(card => card.cell));
-      const mine = view = { root, grid, debris, hint, cards, film, still, calm, list: [], flights: [], focus: document.activeElement, leaving: false, editing: false };
+      const mine = view = { root, scene, grid, debris, hint, cards, film, still, calm, list: [], flights: [], focus: document.activeElement, leaving: false, editing: false };
       hints();
       place();
       document.body.append(root);
@@ -437,7 +500,7 @@
           a.cancel();
           return a;
         });
-        view.list = view.list.filter(a => !old.has(a) || a.effect.target === view.hint).concat(next);
+        view.list = view.list.filter(a => !old.has(a) || !a.effect.target.classList.contains("boom-cell")).concat(next);
         view.flights = next;
       }
       (view.cards.includes(focused) ? focused : view.cards.find(card => card.data.here) || view.cards[0]).el.focus({ preventScroll: true });
@@ -546,10 +609,12 @@
           { translate: "0px 0px", rotate: (deg > 180 ? 360 : 0) + "deg", transform: "none" }], { duration: 300, easing: SOFT, fill: "forwards" }));
         for (const a of mine.list) {
           if (chosen && a.effect.target === chosen.cell) continue;
+          if (a.effect.target.classList.contains("once")) { a.cancel(); continue; }
           a.playbackRate = -2.6;
           a.play();
           gone.push(a);
         }
+        mine.sparks();
         await ended(gone);
       }
       if (view !== mine) return;
@@ -603,8 +668,8 @@
         if (other === card) continue;
         const o = other.el.getBoundingClientRect();
         const dx = o.left + o.width / 2 - at.left - at.width / 2, dy = o.top + o.height / 2 - at.top - at.height / 2, d = Math.hypot(dx, dy) || 1;
-        list.push(other.cell.animate([{ transform: `translate3d(${dx / d * W * 0.5}px, ${dy / d * W * 0.5}px, 220px) rotate(${rand(-26, 26).toFixed(0)}deg)`, opacity: 0 }],
-          { duration: 320, easing: "cubic-bezier(0.4, 0, 0.7, 0.4)", fill: "forwards" }));
+        list.push(other.cell.animate([{ transform: `translate3d(${dx / d * W * 0.6}px, ${dy / d * W * 0.6}px, 420px) rotate(${rand(-40, 40).toFixed(0)}deg)`, opacity: 0 }],
+          { duration: 320, easing: "cubic-bezier(0.1, 0.7, 0.3, 1)", fill: "forwards" }));
       }
       const frame = node("boom-frame", mine.root), px = v => v + "px";
       list.push(frame.animate([
@@ -730,6 +795,9 @@
       toggle(x, y, edit) { if (waiting) abort(); else if (view) back(); else open(x, y, edit); },
       abort,
       destroy() {
+        clearTimeout(idle);
+        if (corner) corner.remove();
+        corner = null;
         abort();
         document.removeEventListener("keydown", onKey, true);
         document.removeEventListener("paste", block, true);

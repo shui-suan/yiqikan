@@ -2590,6 +2590,7 @@ check("拆开后卡片文字平放在整像素上，悬停只整像素上移，�
       await p.evaluate(id => localStorage.setItem("yqk.boom.fx", id), id);
       await explode(p, preset === "solo" ? undefined : ".yqk-group-label");
       await p.mouse.move(3, 3);
+      await p.waitForFunction(() => [...document.querySelectorAll(".boom-card")].every(el => !el.getAnimations().length), null, { polling: 20 });   // 等刚才悬停的那张落回来
       const bad = await p.evaluate(() => [...document.querySelectorAll(".boom-card")].flatMap(card => {
         const out = [], r = card.getBoundingClientRect(), whole = v => Math.abs(v - Math.round(v)) < 0.01;
         for (let el = card; el && !el.matches(".yqk-boom"); el = el.parentElement) {
@@ -2660,6 +2661,51 @@ check("每种特效的第一帧和原界面对得上，收场都拼回原样并�
   }
 });
 
+check("每种特效命中时都有震屏和火花，头尾回到原位，1.2 秒内走完，收场不再闪光", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => {
+    const animate = Element.prototype.animate;
+    window.kept = [];
+    Element.prototype.animate = function (...a) {
+      const one = animate.apply(this, a);
+      if (this.closest(".yqk-boom")) { kept.push(one); if (window.hold) { const play = one.play; one.play = () => {}; one.go = () => play.call(one); } }
+      return one;
+    };
+  });
+  const box = await p.locator("#yqk-deck-title").boundingBox();
+  for (const id of EFFECTS) {
+    await p.evaluate(id => { localStorage.setItem("yqk.boom.fx", id); kept.length = 0; window.hold = true; }, id);
+    await p.mouse.click(box.x + 400, box.y + 6, { button: "middle" });
+    await p.waitForSelector(".yqk-boom .boom-sparks", { state: "attached" });
+    const r = await p.evaluate(async () => {
+      const sheet = document.querySelector(".boom-sparks"), scene = document.querySelector(".boom-scene");
+      const shake = kept.find(a => a.effect.target === scene), clock = kept.find(a => a.effect.target === sheet);
+      const frames = shake.effect.getKeyframes().map(f => new DOMMatrix(f.transform));
+      const drawn = async ms => {
+        clock.currentTime = ms;
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))));
+        return sheet.getContext("2d").getImageData(0, 0, sheet.width, sheet.height).data.filter((v, i) => i % 4 === 3 && v).length;
+      };
+      await new Promise(done => setTimeout(done, 60));
+      kept.forEach(a => a.go && a.effect.target === sheet && (a.go(), a.pause()));
+      const most = [];
+      for (const ms of [0, 130, 250, 420, 600]) most.push(await drawn(ms));
+      return { far: Math.max(...frames.map(m => Math.hypot(m.e, m.f))), rest: [frames[0], frames.at(-1)].every(m => m.isIdentity), most,
+        end: Math.max(...kept.map(a => a.effect.getComputedTiming().endTime)) };
+    });
+    assert(r.far > 8 && r.far < 45 && r.rest, id + " 震动不对 " + JSON.stringify(r));
+    assert(r.most[0] === 0 && Math.max(...r.most) > 300, id + " 没有火花 " + r.most);
+    assert(r.end <= 1200, id + " 太长 " + r.end);
+    await p.evaluate(() => { window.hold = false; kept.forEach(a => a.go && a.go()); });
+    await p.waitForSelector(".yqk-boom.ready");
+    assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector(".boom-scene")).transform), "none");
+    await p.keyboard.press("Escape");
+    await p.waitForSelector(".yqk-boom.leaving");
+    assert.deepEqual(await p.evaluate(() => kept.filter(a => a.effect.target.matches(".once")).map(a => a.playState).filter(s => s !== "idle")), []);
+    await landed(p);
+  }
+});
+
 check("特效能当场换、能在偏好设置里选，随机不连着重样，减少动态效果时不出现", async (p, act, choose) => {
   await choose("solo");
   const now = () => p.evaluate(() => [document.querySelector(".yqk-boom").className.match(/fx-(\w+)/)[1], localStorage.getItem("yqk.boom.fx"), document.querySelector("[data-boom=fx]").textContent]);
@@ -2693,7 +2739,7 @@ check("特效能当场换、能在偏好设置里选，随机不连着重样，�
   await landed(p);
   await p.emulateMedia({ reducedMotion: "reduce" });
   await explode(p);
-  assert.equal(await p.locator("[data-boom=fx],.boom-mark,.boom-debris *").count(), 0);
+  assert.equal(await p.locator("[data-boom=fx],.yqk-boom .boom-mark,.boom-debris *").count(), 0);
 });
 
 check("双窗静止心跳不写入界面，走时只更新进度，静音与换片仍即时显示", async (p, act, choose) => {
