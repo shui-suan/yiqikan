@@ -2,13 +2,15 @@
 
 [下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [插件市场](../market/README.md) · [常见问题](#常见问题) · [升级与备份](TEST18_UPDATE.md)
 
-本指南对应 Windows 预览版 v0.10.1（Test18），默认使用双窗口。首次使用请将[联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-v0.10.1-Win64-Online.zip)解压到新的可写目录，先运行 `Setup.cmd` 下载并校验播放组件，再打开 `Yiqikan.exe`。已经安装自己的 mpv 并想沿用现有配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
+本指南对应 Windows 预览版 v0.11.0（Test18），默认使用双窗口。首次使用请将[联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-v0.11.0-Win64-Online.zip)解压到新的可写目录，先运行 `Setup.cmd` 下载并校验播放组件，再打开 `Yiqikan.exe`。已经安装自己的 mpv 并想沿用现有配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
 
 ## 准备影片
 
 **本地文件**　先在两台电脑上各放一份相同的影片，放进各自解压目录的 `media/`。桌面版默认隐藏真实文件名，按文件名生成的别名和字节数匹配。即使同名，大小不同的版本也会提示缺片。匹配成功并不保证内容相同，剪辑版本不同仍可能对不上画面。
 
 **在线链接**　在面板底部点「链接」，或按 `Ctrl+V` 粘贴视频页面、MP4、MKV 或 HLS 直链。也可以拖动浏览器里的视频标题。
+
+**B 站分 P**　把分集标题拖到目标片单。分 P 链接带有 `?p=2` 等编号，列表会区分 P2 和 P3。如果拖入的内容只有临时预览视频或封面，请切到目标分 P，复制浏览器地址栏中的网址。在「链接」中粘贴 BV 或 av 视频页后，可以手动填写「B 站分 P」。播放器不查询分集总数，请按原站编号填写。只有主页、没有分 P 信息时，默认打开第 1 P。
 
 **分享链接到房间**　入房后点「加入房间片单」，链接会出现在大家的片单里，当前播放不受影响。每个人分别访问片源，成员能看到完整网址，请勿分享含私密凭证的链接。点「加入我的片单」仅在本机收藏，在输入框按回车仅自己播放。
 
@@ -29,7 +31,7 @@
 
 ## 播放操作
 
-**进度条预览（本地测试版）**　鼠标指向进度条，稍停一下就能看到那一秒的画面。拖动时也能预览，松手才跳转。在房间里，提示会标明「仅自己」或「全房间」。缩略图只在本机显示，移开鼠标就会消失。
+**进度条预览**　鼠标指向进度条，稍停一下就能看到那一秒的画面。拖动时也能预览，松手才跳转。在房间里，提示会标明「仅自己」或「全房间」。缩略图只在本机显示，移开鼠标就会消失。
 
 本地视频和部分支持跳转的在线视频可以预览。在线预览会向片源额外读取视频数据。直播、纯音频、视频正在缓冲或取帧失败时，若有可用的时间轴，则只显示时间。画中画及锁屏时不显示预览。
 
@@ -81,6 +83,7 @@
 
 | Windows x64 预览版 | 对应构建 | 这一版可以做什么 |
 | --- | --- | --- |
+| [v0.11.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.11.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.11.0) | 拖入 B 站分 P、悬停预览画面、链接加入房间与六种中键特效 |
 | [v0.10.1](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.1) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.10.1) | 在小面板查看新版提醒，可在偏好设置关闭检查 |
 | [v0.10.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.10.0) | 自定义中键卡片、体验波浪进度条、固定或自动收起放映窗上下栏 |
 | [v0.9.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.9.0) | [Test16](https://github.com/shui-suan/yiqikan/tree/v0.9.0) | 自由搭配 4 款主题和 2 款进度条，查看跳转时间、操作范围和缓冲进度 |

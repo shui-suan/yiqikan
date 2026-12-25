@@ -12,7 +12,7 @@ import urllib.request
 from collections import deque
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
-from .common import as_int, bare_filename
+from .common import MAX_TITLE, as_int, bare_filename, item_label
 
 log = logging.getLogger("yiqikan.media")
 
@@ -24,6 +24,62 @@ _URL_SAFE = "/?:;@&=+$,-_.!~*'()[]%"
 
 def is_url(text) -> bool:
     return isinstance(text, str) and bool(_URL.match(text.strip()))
+
+
+_BILI_WATCH = re.compile(r"/video/(BV[0-9A-Za-z]{10}|av\d+)(?:/(?:index_(\d+)\.html|p(\d+)))?/?",
+                         re.I | re.ASCII)
+
+
+def _bili_video(parts):
+    """Read the part before removing tracking parameters, as in desktop/app/ui/links.js."""
+    host = parts.hostname or ""
+    if host != "bilibili.com" and not host.endswith(".bilibili.com"):
+        return None
+    watch = _BILI_WATCH.fullmatch(parts.path)
+    embed = host == "player.bilibili.com" and parts.path == "/player.html"
+    if not watch and not embed and not parts.path.startswith("/list/"):
+        return None
+    # Some browser drag payloads use HTML entities even in text/uri-list.
+    # Decode only for Bilibili watch pages. Signed direct links stay byte-exact.
+    query = parse_qs(re.sub(r"&amp;", "&", parts.query, flags=re.I), keep_blank_values=True)
+    if watch:
+        vid = watch[1]
+    else:
+        vid = (query.get("bvid") or [""])[0]
+        if not re.fullmatch(r"BV[0-9A-Za-z]{10}", vid, re.I | re.ASCII):
+            aid = (query.get("aid") or [""])[0]
+            if not re.fullmatch(r"[0-9]+", aid):
+                return None
+            vid = "av" + aid
+    vid = "BV" + vid[2:] if vid[:2].lower() == "bv" else vid.lower()
+    suffix = (watch[2] or watch[3]) if watch else ""
+    value = (query.get("p") or query.get("page") or [suffix])[0] or ""
+    digits = value.lstrip("0")
+    part = int(digits) if re.fullmatch(r"[0-9]{1,16}", digits) else 1
+    return vid, part if part < 2**53 else 1
+
+
+def desktop_label(item, label=None):
+    """Show the chosen part without changing stored titles or exposing a URL."""
+    if label is None:
+        label = item_label(item)
+    uri = item.get("uri") if item and item.get("kind") == "url" else None
+    if not uri or "bilibili.com" not in uri.lower():
+        return label
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return label
+    video = _bili_video(parts)
+    if not video or video[1] == 1:
+        return label
+    part = video[1]
+    # yt-dlp already supplies a p02-style part label for many resolved titles.
+    if re.search(r"(?<![a-z0-9])p0*%d(?![0-9])" % part, label, re.I):
+        return label
+    if label == parts.hostname:
+        label = "B站视频"
+    return ("P%d · %s" % (part, label))[:MAX_TITLE]
 
 
 def normalize_url(url: str) -> str:
@@ -38,18 +94,12 @@ def normalize_url(url: str) -> str:
     except ValueError:
         return url
     host = (parts.hostname or "").lower()
-    query = parse_qs(parts.query, keep_blank_values=True)
 
     if host == "bilibili.com" or host.endswith(".bilibili.com"):
-        m = re.match(r"^/video/(BV[0-9A-Za-z]{10}|av\d+)", parts.path, re.IGNORECASE)
-        if m:
-            vid = m.group(1)
-            vid = "BV" + vid[2:] if vid[:2].lower() == "bv" else vid.lower()
-            out = "https://www.bilibili.com/video/%s/" % vid
-            p = (query.get("p") or [""])[0]
-            if p.isdigit() and int(p) > 1:
-                out += "?p=%d" % int(p)
-            return out
+        video = _bili_video(parts)
+        if video:
+            vid, part = video
+            return "https://www.bilibili.com/video/%s/" % vid + ("?p=%d" % part if part > 1 else "")
         m = re.match(r"^/bangumi/play/((?:ep|ss)\d+)", parts.path, re.IGNORECASE)
         if m:
             return "https://www.bilibili.com/bangumi/play/%s" % m.group(1).lower()
@@ -61,6 +111,7 @@ def normalize_url(url: str) -> str:
     if host == "youtube.com" or host.endswith(".youtube.com"):
         vid = None
         if parts.path == "/watch":
+            query = parse_qs(parts.query, keep_blank_values=True)
             vid = (query.get("v") or [None])[0]
         else:
             m = re.match(r"^/(?:shorts|live|embed)/([\w-]{6,})", parts.path)

@@ -16,6 +16,7 @@ import time
 
 from . import runtime
 from .common import MAX_LINE, BridgeError, clean_text, now, web_label
+from .media import desktop_label
 
 log = logging.getLogger("yiqikan.control")
 
@@ -75,7 +76,7 @@ def _display_page(page):
         if row.get("kind") == "url":
             uri = item.get("uri") or ""
             row["host"] = web_label(uri)[:253]
-            row["title"] = web_label(uri, row.get("title"))[:200]
+            row["title"] = desktop_label(item)[:200]
         result.append(row)
     return dict(page, items=result)
 

@@ -1191,6 +1191,8 @@ h1, h2, h3, p { margin: 0; }
 .yqk-drawer-head h3 { font-size: var(--yqk-fs-base); font-weight: 500; }
 .yqk-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
 .yqk-field label, .yqk-field > span { font-size: var(--yqk-fs-xs); color: var(--yqk-text-secondary); }
+.yqk-field.yqk-bili-part { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+.yqk-bili-part .yqk-input { width: 76px; }
 .yqk-check {
   display: flex;
   align-items: center;

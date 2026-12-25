@@ -740,6 +740,69 @@ function pushRoomState(p, data) {
     { plugin_id: "sync", name: "room.state", data }), data);
 }
 
+check("分 P 拖放从同一视频补全，预览流不入队，普通签名链接不改写", async p => {
+  const values = await p.evaluate(() => {
+    const base = "https://www.bilibili.com/video/BV17Ky6zqETA/";
+    const signed = "https://video.example.org/x?z=%2F&r=1&r=2#keep";
+    const clip = "https://cache.bilivideo.cn/upgcxcode/demo-preview.mp4?sign=test";
+    const html = '<a href="/video/BV17Ky6zqETA/?spm=x&amp;p=3"><img src="//example.org/ignored.png"></a>';
+    function drop(uri, plain, fragment, moz) {
+      const entries = {"text/uri-list":uri, "text/plain":plain, "text/html":fragment, "text/x-moz-url":moz};
+      const result = YqkLinks.readDropLink({ getData: k => entries[k] || "" });
+      return result.url || (result.preview ? "preview" : "");
+    }
+    return [
+      drop(clip, base, html), drop(clip), drop(base, "", html),
+      drop(base + "?p=2", "", html), drop(base + "?p=1", "", html),
+      drop(base, "", '<a href="/video/av123/?p=4">推荐</a>'),
+      drop(base, "【分享】 " + base + "?p=6"), drop(signed, base, html),
+      drop(clip, "", "", base + "?page=12\n标题"),
+      drop(base, "", '<a href="?p=4">下一节</a>'),
+      drop(clip, "", '<a href="javascript:alert(1)">无效</a>'),
+      drop("https://cdn.bilivideo.com.example.org/video.mp4", "", html),
+      drop("https://player.bilibili.com/player.html?aid=123&page=7"),
+      drop(base + "index_8.html"), drop(base + "p9"),
+      drop("https://www.bilibili.com/list/ml0123?bvid=BV17Ky6zqETA&p=6"),
+      drop(clip, "https://space.bilibili.com/1234", html),
+      drop(base + "?spm=abc&amp;p=3"),
+      drop("https://bilibili.com.example.org/video/av123/?p=3", "", html)
+    ];
+  });
+  const b = "https://www.bilibili.com/video/BV17Ky6zqETA/";
+  assert.deepEqual(values, [
+    b+"?p=3","preview",b+"?p=3",b+"?p=2",b,b,b+"?p=6",
+    "https://video.example.org/x?z=%2F&r=1&r=2#keep",b+"?p=12",b+"?p=4","preview",
+    "https://cdn.bilivideo.com.example.org/video.mp4","https://www.bilibili.com/video/av123/?p=7",
+    b+"?p=8",b+"?p=9",b+"?p=6",b+"?p=3",b+"?p=3","https://bilibili.com.example.org/video/av123/?p=3"
+  ]);
+});
+
+check("分 P 编号随链接刷新，手选后分别加入个人和房间，不影响其他网址", async (p, act, choose) => {
+  const b = "https://www.bilibili.com/video/BV17Ky6zqETA/";
+  await choose("lobby");
+  await p.waitForFunction(() => YqkPreview.app.getState().room.session);
+  await p.evaluate(url => YqkPreview.app.openUrlWithValue(url), b + "?p=3");
+  const field = p.locator("#yqk-url-part");
+  assert.equal(await field.inputValue(), "3");
+  await p.fill("#yqk-url-input", "https://example.org/?p=4");
+  assert(!await field.isVisible());
+  await p.fill("#yqk-url-input", b);
+  assert.equal(await field.inputValue(), "1");
+  await field.fill("0");
+  await act("url-room");
+  assert(await field.isVisible());
+  await field.fill("4");
+  assert.equal(await p.inputValue("#yqk-url-input"), b+"?p=4");
+  await act("url-room");
+  await p.waitForSelector("#yqk-form-url", {state:"detached"});
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().room.playlist.at(-1).uri), b+"?p=4");
+  await p.evaluate(url => YqkPreview.app.openUrlWithValue(url), b+"?p=2");
+  await field.fill("5");
+  await act("url-queue");
+  await p.waitForSelector("#yqk-form-url", {state:"detached"});
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().queue.items.at(-1).uri), b+"?p=5");
+});
+
 check("链接加入房间片单仅发一次，保留原网址，不开播也不收藏", async (p, act, choose) => {
   await choose("lobby");
   await p.waitForSelector("#yqk-landing [data-act=list-personal]");

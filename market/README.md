@@ -2,7 +2,7 @@
 
 点小面板底部的拼图按钮，或打开「设置 → 插件管理」。市场插件是单个 JSON 文件。播放器自带功能仍在「内置」里开关。
 
-v0.10.1（Test18）随包提供 **9 款插件**，包括 4 款主题、3 款进度条、观影休息提醒和弹幕舒适预设。v0.9.0 有 8 款，刷新时会跳过「荒野血条」，体验波浪效果请升级到 v0.10.1。v0.8.0 仅支持休息提醒和弹幕预设。
+v0.11.0（Test18）随包提供 **9 款插件**，包括 4 款主题、3 款进度条、观影休息提醒和弹幕舒适预设。v0.9.0 有 8 款，刷新时会跳过「荒野血条」，体验波浪效果请升级到 v0.11.0。v0.8.0 仅支持休息提醒和弹幕预设。
 
 ## 安装和使用
 
@@ -33,7 +33,7 @@ v0.10.1（Test18）随包提供 **9 款插件**，包括 4 款主题、3 款进�
 
 ## 弹幕工坊
 
-[下载独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Danmaku-Studio.zip.sha256)
+[下载独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Danmaku-Studio.zip.sha256)
 
 工坊还提供「双行弹幕」和「客厅大字」两款离线预设。解压后可直接用「离线导入」选择其中一个 `.yqk.json` 文件。确认「调整本机弹幕样式」权限并安装，在「内置」中开启 B 站弹幕后播放有弹幕的视频。
 

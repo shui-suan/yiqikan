@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
-CORE = """bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
+CORE = """bili_parts bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library loading netclient packaging panel_events personal_trash preferences preview
 quality recovery room_actions room_clock room_files room_reports seek_burst sync_buffer server_perf shortlinks slow_media start_alignment verify"""
 
@@ -67,6 +67,7 @@ def programs(group, env):
     if group == "dual":
         for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "preview", "library", "capacity", "share"):
             yield desktop(name)
+        yield desktop("drop", "--parts")
         yield desktop("recovery", "--limit")
     if group == "single":
         yield desktop("browse", "--zip")

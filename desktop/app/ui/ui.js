@@ -2938,6 +2938,11 @@
               '<label for="yqk-url-input">视频网址（http / https）</label>' +
               '<input id="yqk-url-input" class="yqk-input" type="url" placeholder="https://www.bilibili.com/video/..." spellcheck="false" autocomplete="off" value="' + esc(d.value || "") + '" required>' +
             '</div>' +
+            '<div class="yqk-field yqk-bili-part" hidden>' +
+              '<label for="yqk-url-part">B 站分 P</label>' +
+              '<input id="yqk-url-part" class="yqk-input yqk-num" type="number" min="1" max="9007199254740991" step="1" required disabled>' +
+              '<span>按视频页的分集编号填写</span>' +
+            '</div>' +
             (d.session ?
               '<button type="button" class="yqk-btn lit wide" data-act="url-room" aria-describedby="yqk-url-note">' +
                 icon("users", 16) + '加入房间片单</button>' +
@@ -3314,6 +3319,20 @@
     function bindDrawerForms(container) {
       const urlForm = container.querySelector("#yqk-form-url");
       if (urlForm) {
+        const input = urlForm.querySelector("#yqk-url-input"), part = urlForm.querySelector("#yqk-url-part");
+        const updatePart = () => {
+          const item = global.YqkLinks.biliVideo(input.value.trim());
+          part.parentElement.hidden = part.disabled = !item;
+          part.value = item ? String(item.part || 1) : "";
+        };
+        input.addEventListener("input", updatePart);
+        part.addEventListener("input", () => {
+          const item = global.YqkLinks.biliVideo(input.value.trim());
+          if (!item || !part.validity.valid || input.readOnly) return;
+          const n = part.valueAsNumber;
+          input.value = item.base + (n > 1 ? "?p=" + n : "");
+        });
+        updatePart();
         urlForm.addEventListener("submit", async function (e) {
           e.preventDefault();
           if (urlForm.ariaBusy === "true") return;
@@ -4218,6 +4237,8 @@
           const d = st.drawer;
           const input = elDrawer.querySelector("#yqk-url-input");
           if (d?.type !== "url" || !input || target.disabled) return;
+          const part = input.form.querySelector("#yqk-url-part");
+          if (!part.reportValidity()) return;
           const url = input.value.trim();
           if (!/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url)) {
             input.focus();
@@ -4233,7 +4254,7 @@
           const hint = note.textContent;
           note.textContent = "正在加入房间片单…";
           form.ariaBusy = "true";
-          input.readOnly = true;
+          input.readOnly = part.readOnly = true;
           for (const button of form.querySelectorAll("button")) button.disabled = true;
           try {
             await syncCall("room.add", { input: url, play: false, room_session: d.session });
@@ -4244,7 +4265,7 @@
           } finally {
             note.textContent = hint;
             form.ariaBusy = "false";
-            input.readOnly = false;
+            input.readOnly = part.readOnly = false;
             for (const button of form.querySelectorAll("button")) button.disabled = false;
             if (!destroyed && st.drawer === d) renderDrawer(false);
           }
@@ -4252,6 +4273,7 @@
         }
         case "url-queue": {
           const input = root.querySelector("#yqk-url-input");
+          if (!input.form.querySelector("#yqk-url-part").reportValidity()) return;
           await requestQueueAdd(input ? input.value : "");
           return;
         }

@@ -1,12 +1,12 @@
 # Yiqikan · 一起看
 
-[简体中文](README.md) · [Download for Windows x64](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-v0.10.1-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-v0.10.1-Win64-Online.zip.sha256) · [Release notes and upgrade guide](docs/TEST18_UPDATE.md) · [All release files](https://github.com/shui-suan/yiqikan/releases/tag/v0.10.1)
+[简体中文](README.md) · [Download for Windows x64](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-v0.11.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-v0.11.0-Win64-Online.zip.sha256) · [Release notes and upgrade guide](docs/TEST18_PARTS.md) · [All release files](https://github.com/shui-suan/yiqikan/releases/tag/v0.11.0)
 
 Yiqikan is a Windows video player built on mpv. Watch a film with friends, chat and share a queue. Missed a line? Hold `Shift` and drag the timeline to replay it on your own, then click **回到房间** to catch up with the room.
 
 Each computer plays its own copy or opens the source URL independently. The room synchronizes playback without relaying video. Your personal queue stays on your device.
 
-**v0.10.1 (Test18) is a preview release.** The video and the side panel open in separate windows by default. The interface is in Chinese. The steps below include the button labels you’ll see on screen.
+**v0.11.0 (Test18) is a preview release.** The video and the side panel open in separate windows by default. The interface is in Chinese. The steps below include the button labels you’ll see on screen.
 
 > [!IMPORTANT]
 > **Run `Setup.cmd` before opening `Yiqikan.exe` for the first time.** If you see a missing `mpv.exe` message, run setup in the extracted folder and wait for **准备完成** (Setup complete).
@@ -22,14 +22,14 @@ Each computer plays its own copy or opens the source URL independently. The room
 For an offline computer, run setup on a connected PC using the same ZIP. Copy only the verified `app/mpv.exe` and `app/yt-dlp.exe` into the offline copy’s `app/` folder. Run `Setup.cmd` there to check both files. Keep the original folder when upgrading and never share a used `data/` directory.
 
 <details>
-<summary>Download, verify and extract v0.10.1 with PowerShell</summary>
+<summary>Download, verify and extract v0.11.0 with PowerShell</summary>
 
 Open PowerShell in an empty folder and run the whole block. It checks the SHA-256 digest before extracting the ZIP.
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.10.1-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/$zip"
+    $zip = 'Yiqikan-v0.11.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -37,18 +37,25 @@ Open PowerShell in an empty folder and run the whole block. It checks the SHA-25
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne 'dc400779ece9cc58192003039f55804fc160d646c73089651bae9c0b0316ce3a') {
+    if ($hash -ne '820810b3df7fb64038cdb7e75ed37cd2077ba917e6566e60b7add814f1a2baa7') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
 }
 ```
 
-Open the resulting `Yiqikan-v0.10.1-Win64-Online` folder and follow steps 2 and 3 above.
+Open the resulting `Yiqikan-v0.11.0-Win64-Online` folder and follow steps 2 and 3 above.
 
 </details>
 
-## Update notifications in v0.10.1
+## New in v0.11.0
+
+- Drag a Bilibili episode title to a queue to keep the selected part. If the browser only supplies the main video page, paste it into **链接** (Link) and enter the part number in **B 站分 P**.
+- Hover over the timeline to preview a frame without seeking. Online previews may fetch additional video data. Unsupported sources show the time alone.
+- **加入房间片单** adds a link to the current room without starting playback. Pressing Enter in the link dialog still plays it privately.
+- Middle-click and choose **特效** to try six transition effects. This build also improves recovery after buffering in shared rooms.
+
+## Update notifications
 
 If you use a public build of v0.10.0 or earlier, download this version manually. From v0.10.1 onward, [更新 (Update)](docs/images/test18-update.png) appears in the lower-right corner of the side panel when a newer Windows build is available. Click it to view that release on GitHub. You choose when to download and install it.
 
@@ -79,7 +86,7 @@ For a **local film**, put identical copies in each participant’s `media/` fold
 
 For an **online video**, everyone needs access to the source. Room members receive the **full URL**, including query parameters. Use a public page and keep private tokens out of shared links. Approve an unfamiliar domain only if you trust it.
 
-The [network guide](docs/GUIDE.md#联机方式) also covers virtual networks, TCP forwarding and self-hosting. The [Test18 standalone server](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Server-Test18.zip) ([SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Server-Test18.zip.sha256)) needs Python 3.13+ with TLS 1.3 and TLS-PSK support. The server can read chat and room state. An invitation for a standalone server grants access across that instance. Use a separate instance for each trusted group. [Security and reporting](SECURITY.md#reporting-a-security-issue)
+The [network guide](docs/GUIDE.md#联机方式) also covers virtual networks, TCP forwarding and self-hosting. The [Test18 standalone server](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Server-Test18.zip) ([SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Server-Test18.zip.sha256)) needs Python 3.13+ with TLS 1.3 and TLS-PSK support. The server can read chat and room state. An invitation for a standalone server grants access across that instance. Use a separate instance for each trusted group. [Security and reporting](SECURITY.md#reporting-a-security-issue)
 
 ## Using the player
 
@@ -103,7 +110,7 @@ Open **已安装** (Installed) and click **设置** (Settings) next to a plugin 
 All four themes adapt to light and dark mode. This v0.9.0 preview uses example titles and chat messages.
 
 <p align="center">
-  <a href="docs/TEST18_UPDATE.md"><img src="docs/images/test16-themes.png" width="720" alt="Night, green, pink and monochrome themes in light and dark mode"></a>
+  <a href="docs/TEST18_PARTS.md"><img src="docs/images/test16-themes.png" width="720" alt="Night, green, pink and monochrome themes in light and dark mode"></a>
 </p>
 
 ## Upgrading
@@ -125,9 +132,9 @@ python -B -X utf8 tools/build_market.py --check
 
 Most detailed guides are in Chinese.
 
-- [Contributing](CONTRIBUTING.md) · [Build instructions](packaging/BUILD.md) · [Tests](tests/README.md) · [Release notes](docs/TEST18_UPDATE.md)
+- [Contributing](CONTRIBUTING.md) · [Build instructions](packaging/BUILD.md) · [Tests](tests/README.md) · [Release notes](docs/TEST18_PARTS.md)
 - [mpv script](docs/mpv-plugin.md) · [Chrome and Edge extension](extension/README.md) · [Local bridge](docs/BRIDGE_PROTOCOL.md) · [Room protocol](docs/PROTOCOL.md)
-- [Plugin kit](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Plugin-Kit-API1.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Plugin-Kit-API1.zip.sha256) · [Plugin API](docs/MARKET.md) · [Examples](market/packages/)
-- [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Danmaku-Studio.zip) ([SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.1/Yiqikan-Danmaku-Studio.zip.sha256)) is a separate offline editor for on-screen comments. It includes two presets for two-row and large-text layouts. Both also work with v0.8.0.
+- [Plugin kit](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Plugin-Kit-API1.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Plugin-Kit-API1.zip.sha256) · [Plugin API](docs/MARKET.md) · [Examples](market/packages/)
+- [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Danmaku-Studio.zip) ([SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Danmaku-Studio.zip.sha256)) is a separate offline editor for on-screen comments. It includes two presets for two-row and large-text layouts. Both also work with v0.8.0.
 
 Yiqikan’s own code is licensed under the [GNU GPL v3.0](LICENSE). See [third-party notices](packaging/THIRD_PARTY.md) for the bundled and downloaded components.

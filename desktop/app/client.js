@@ -451,7 +451,7 @@
 
   // 只处理用户主动粘贴的内容。输入框、聊天和正在确认的请求保持原状。
   const editing = e => e.target?.isContentEditable || e.target?.closest?.("input,textarea,select");
-  const mediaUrl = text => /^https?:\/\/[^\s]+$/i.test(text) && URL.canParse(text);
+  const { mediaUrl, imageName, readDropLink } = window.YqkLinks;
   window.addEventListener("paste", e => {
     if (!online || !ui || e.defaultPrevented || editing(e) || ui.getState().drawer) return;
     const text = e.clipboardData?.getData("text/plain").trim() || "";
@@ -463,51 +463,6 @@
 
   // 内部拖放由片单处理。外部投放只有命中房间区域才会分享。
   const dropTypes = ["Files", "text/uri-list", "text/plain", "text/html", "text/x-moz-url"];
-  const imageName = /\.(?:jpe?g|png|gif|webp|avif|bmp|svg)(?:@.*)?$/i;
-  function readDropLink(data) {
-    // 浏览器拖动带链接的封面时会同时交付视频网址和一份图片文件。
-    // 只校验地址，保留签名参数的顺序和原始转义。
-    let cover = false;
-    function candidate(raw) {
-      let url = raw.trim();
-      if (url.startsWith("//")) url = "https:" + url;
-      if (!mediaUrl(url)) return "";
-      const { hostname, pathname } = new URL(url);
-      if (imageName.test(pathname) || (/(^|\.)hdslb\.com$/i.test(hostname) && pathname.startsWith("/bfs/"))) {
-        cover = true;
-        return "";
-      }
-      return url;
-    }
-    for (const type of ["text/uri-list", "text/x-moz-url", "text/plain"]) {
-      const text = data.getData(type);
-      if (!text || text.length > 256 * 1024) continue;
-      const lines = text.split(/\r\n?|\n/);
-      for (const line of lines) {
-        const url = candidate(line);
-        if (url) return { url };
-      }
-      // B 站分享文字有时把标题和链接放在同一行。
-      if (type === "text/plain") {
-        const match = text.match(/\s(https?:\/\/(?:(?:www\.|m\.)?bilibili\.com\/(?:video|bangumi\/play)|b23\.tv)\/\S+)$/i);
-        if (match && candidate(match[1])) return { url: match[1] };
-      }
-    }
-    // 部分浏览器仅在 HTML 片段里保留链接。模板永不插入文档，不加载图片或执行脚本。
-    const html = data.getData("text/html");
-    if (html && html.length <= 256 * 1024) {
-      const template = document.createElement("template");
-      template.innerHTML = html;
-      for (const anchor of template.content.querySelectorAll("a[href]")) {
-        let href = anchor.getAttribute("href").trim();
-        if (/^\/video\/(?:BV[\da-z]{10}|av\d+)(?:[/?#]|$)/i.test(href)) href = "https://www.bilibili.com" + href;
-        const url = candidate(href);
-        if (url) return { url };
-      }
-      cover ||= !!template.content.querySelector("img");
-    }
-    return { cover };
-  }
   let dragging = false;
   function endDrop() {
     if (dragging) ui.setDropState({ active: false });
@@ -551,7 +506,7 @@
     if (mode === "none") return;
     if (files.some(f => /\.(srt|ssa|ass|vtt|lrc)$/i.test(f.name))) return dropFiles(files, "subtitle");
     if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
-    const { url, cover } = readDropLink(e.dataTransfer);
+    const { url, cover, preview } = readDropLink(e.dataTransfer);
     if (url) {
       if (mode === "room") {
         try {
@@ -571,6 +526,7 @@
       if (ok && mode === "queue") toast("已加入我的片单");
       return;
     }
+    if (preview) return toast("只收到 B 站预览地址，请拖动分 P 标题或复制该分 P 的网页链接。", "warn");
     if (cover || (files.length && files.every(f => f.type.startsWith("image/") || imageName.test(f.name)))) {
       return toast("只收到封面图片，请拖动视频标题或复制视频链接。", "warn");
     }

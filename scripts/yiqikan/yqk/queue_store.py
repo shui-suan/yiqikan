@@ -22,7 +22,7 @@ import time
 
 from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
                      web_label, without_paths)
-from .media import host_of, is_url, normalize_url, privacy_name
+from .media import desktop_label, host_of, is_url, normalize_url, privacy_name
 
 log = logging.getLogger("yiqikan.queue")
 
@@ -472,6 +472,8 @@ class QueueStore:
             if not title or is_url(title):
                 title = (site or "在线视频") if item["kind"] == "url" else (
                     item_label({"kind": "file", "name": public.get("name") or ""}) or "本地影片")
+            if item["kind"] == "url":
+                title = desktop_label(public, title)
             return title, site
 
         terms = fold(query).split()

@@ -22,9 +22,9 @@ import sys
 import time
 
 from urllib.parse import quote, unquote
-from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, item_label, now, room_title
+from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, now, room_title
 from .. import room_transport as transport
-from ..media import host_of
+from ..media import desktop_label, host_of
 from .. import preferences
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
@@ -443,7 +443,7 @@ class RoomApi:
         limit = min(max(1, as_int(limit) or PAGE_ITEMS), PAGE_ITEMS)
         out, size = [], 0
         for it in self.items[offset:offset + limit]:
-            x = {"id": it.get("id"), "kind": it.get("kind"), "label": item_label(it), "by": it.get("by"),
+            x = {"id": it.get("id"), "kind": it.get("kind"), "label": desktop_label(it), "by": it.get("by"),
                  "mine": it.get("by") == self.my_name, "played": bool(it.get("played"))}
             for k in ("uri", "dur", "size"):
                 if it.get(k) is not None:
@@ -567,6 +567,7 @@ class RoomApi:
 
     def get_ui_state(self):
         it = self._current_item()
+        title = desktop_label(it) if it else ""
         pending = self.pending_untrusted
         if pending is not None and pending.get("id") != self.current:
             pending = None
@@ -591,15 +592,15 @@ class RoomApi:
                 "private": self.private and self._in_room(), "members": members,
                 "waiting": bool(self.waiting and it and self._in_room()),
                 "loading": self.loading is not None or self.lookup.play is not None,
-                "title": item_label(it) if it else "", "count": len(self.items),
-                "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": item_label(it),
+                "title": title, "count": len(self.items),
+                "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": title,
                                                     "uri": it.get("uri")},
                 "playback": None if it is None else {"paused": self.rs["paused"], "pos": round(self._expected(), 3),
                                                      "rate": self.rs.get("rate", 1.0),
                                                      "ts": round(time.time(), 3)},
-                "missing": {"id": it["id"], "label": item_label(it)} if it and self._missing_now() else None,
+                "missing": {"id": it["id"], "label": title} if it and self._missing_now() else None,
                 "untrusted": None if pending is None else {"id": pending["id"], "host": host_of(pending["uri"]),
-                                                           "label": item_label(pending),
+                                                           "label": desktop_label(pending),
                                                            "confirmation": pending.get("confirmation")},
                 "failed": failed}
 
