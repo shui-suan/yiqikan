@@ -87,6 +87,53 @@ class CacheSync(unittest.IsolatedAsyncioTestCase):
         self.command.assert_awaited_once()
         self.s.net.send.assert_not_called()
 
+    async def test_report_recovery_when_frame_lands_without_waiting_for_next_tick(self):
+        s = self.s
+        await self.cache(True)
+        s._report(10)
+        self.assertTrue(s.net.send.call_args.args[0]["buffering"])
+        s.net.send.reset_mock()
+        self.t += 10
+        await self.state("sync", 20)
+        await self.cache(False)
+        self.command.assert_awaited_once_with("seek", 20, "absolute")
+        s.net.send.assert_not_called()  # seek is still in flight
+        self.get.return_value = 20.0
+        await s._on_restart()
+        await s._on_restart()
+        s.net.send.assert_called_once()
+        report = s.net.send.call_args.args[0]
+        self.assertEqual((report["t"], report["item"], report["pos"]), ("report", 8, 20))
+        self.assertFalse(report["buffering"])
+        self.assertTrue(report["synced"])
+
+    async def test_recovery_report_cannot_cross_a_room_or_private_boundary(self):
+        s = self.s
+        for change in ("session", "entry", "private"):
+            await self.cache(True)
+            s._report(10)
+            s.net.send.reset_mock()
+            if change == "session":
+                s._room_session = "new"
+            elif change == "entry":
+                s.bridge.entry = 17
+            else:
+                s.private = True
+            await self.cache(False)
+            await s._on_restart()
+            s.net.send.assert_not_called()
+
+    async def test_short_recovery_reports_once_only_if_peers_saw_buffering(self):
+        s = self.s
+        for reported in (False, True):
+            await self.cache(True)
+            if reported:
+                s._report(10)
+            s.net.send.reset_mock()
+            await self.cache(False)
+            await s._on_restart()
+            self.assertEqual(s.net.send.call_count, int(reported))
+
     async def test_slow_explicit_seek_corrects_once_at_real_restart(self):
         await self.state("seek", 30)
         await self.cache(True)

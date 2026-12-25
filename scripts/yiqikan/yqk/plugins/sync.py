@@ -118,6 +118,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.room_name = cfg.str("room") or "default"
         self.joined = False
         self.entered = False            # got into this room at least once
+        self._reported_stall = None      # last buffering report, scoped to one room and mpv entry
         self._room_session = None       # local boundary for open share dialogs in either window
         self._play_link = None
         self.private = False            # watching something of his own
@@ -534,12 +535,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             # frame arrives. Recheck an explicit seek once, never recursively.
             if own.recheck and pos is not None and self._can_recover():
                 await self._apply_desktop("landed", pos)
+            self._report_recovery(pos)
             return
         if own and now() < own.until:
             return
         # playback-restart is also sent after buffering and changing tracks.
         # Only an actual user seek on this revision can move everyone else.
         if seeking is None:
+            self._report_recovery(pos)
             return
         if self.seek_revision != self.rs["rev"]:
             await self._apply("seek")
@@ -892,6 +895,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if jump:
             self.synced = False
             await self._seek(exp, recheck=cause == "seek")
+        elif cause == "recovered":
+            self._report_recovery(pos)
 
     def _desktop_target(self):
         exp = self._expected()
@@ -1254,11 +1259,22 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
         self._report(pos, sampled_at)
 
+    def _report_recovery(self, pos):
+        # A full tick plus the server's member broadcast can lag the actual
+        # recovery by >1s. Only send a transition after a reported stall.
+        if (self._reported_stall is None or pos is None or self.own_seek is not None
+                or self.m.get("paused-for-cache") or self.bridge.seek_stalled is True
+                or self.m.get("eof-reached") or not self._can_recover()):
+            return
+        if self._reported_stall == (self._room_session, self.current, self.bridge.entry):
+            self._report(pos)
+
     def _report(self, pos, sampled_at=None):
         item = self._current_item()
         on_cur = bool(item and self._on_current() and not self._between_files and not self.waiting
                       and not self._missing_now() and self.pending_untrusted is None)
         buffering = on_cur and (bool(self.m.get("paused-for-cache")) or self.bridge.seek_stalled is True)
+        self._reported_stall = (self._room_session, self.current, self.bridge.entry) if buffering and self._desktop else None
         if buffering:
             self.synced = False
         elif on_cur and not self.synced and pos is not None and not self.after_load:
