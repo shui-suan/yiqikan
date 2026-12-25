@@ -2661,7 +2661,7 @@ check("每种特效的第一帧和原界面对得上，收场都拼回原样并�
   }
 });
 
-check("每种特效命中时都有震屏和火花，头尾回到原位，1.2 秒内走完，收场不再闪光", async (p, act, choose) => {
+check("每种特效命中时都有震屏和火花，头尾回到原位，1.2 秒内走完，没有整片的闪光", async (p, act, choose) => {
   await choose("solo");
   await p.evaluate(() => {
     const animate = Element.prototype.animate;
@@ -2690,18 +2690,22 @@ check("每种特效命中时都有震屏和火花，头尾回到原位，1.2 秒
       kept.forEach(a => a.go && a.effect.target === sheet && (a.go(), a.pause()));
       const most = [];
       for (const ms of [0, 130, 250, 420, 600]) most.push(await drawn(ms));
-      return { far: Math.max(...frames.map(m => Math.hypot(m.e, m.f))), rest: [frames[0], frames.at(-1)].every(m => m.isIdentity), most,
+      // 光效的正中间都得是透的：只许有细环、细线和火花，压暗和洞口除外
+      const glow = [...document.querySelectorAll(".boom-mark:not(.boom-dim,.boom-hole,.boom-sparks)")].filter(el => {
+        const css = getComputedStyle(el, "::before");
+        return css.content !== "none" && parseFloat(css.width) > 300 && parseFloat(css.height) > 300 && !/^radial-gradient\(closest-side, (rgba\(0, 0, 0, 0\)|transparent) [6-9]\d%/.test(css.backgroundImage);
+      }).map(el => el.className);
+      return { glow, far: Math.max(...frames.map(m => Math.hypot(m.e, m.f))), rest: [frames[0], frames.at(-1)].every(m => m.isIdentity), most,
         end: Math.max(...kept.map(a => a.effect.getComputedTiming().endTime)) };
     });
     assert(r.far > 8 && r.far < 45 && r.rest, id + " 震动不对 " + JSON.stringify(r));
     assert(r.most[0] === 0 && Math.max(...r.most) > 300, id + " 没有火花 " + r.most);
+    assert.deepEqual(r.glow, [], id + " 有大片亮光");
     assert(r.end <= 1200, id + " 太长 " + r.end);
     await p.evaluate(() => { window.hold = false; kept.forEach(a => a.go && a.go()); });
     await p.waitForSelector(".yqk-boom.ready");
     assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector(".boom-scene")).transform), "none");
     await p.keyboard.press("Escape");
-    await p.waitForSelector(".yqk-boom.leaving");
-    assert.deepEqual(await p.evaluate(() => kept.filter(a => a.effect.target.matches(".once")).map(a => a.playState).filter(s => s !== "idle")), []);
     await landed(p);
   }
 });

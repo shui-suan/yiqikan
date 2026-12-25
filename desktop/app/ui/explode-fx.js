@@ -5,7 +5,8 @@
  *   part(p, c)   一块散件的动作 [关键帧, 时间]。最后一帧就是悬停时的样子
  *   twin(p, c)   可选。每块散件多配一个同样大小的空框 [类名, 关键帧, 时间]
  *   card(k, c)   一张卡片的入场。终点永远是平放在自己的格子里，不用写
- *   marks(c)     光效 [类名, 内联样式, 关键帧, 时间, 内容]。类名带 under 的垫在卡片下面，带 once 的收场时不重放
+ *   marks(c)     光效 [类名, 内联样式, 关键帧, 时间, 内容]。类名带 under 的垫在卡片下面。
+ *                不要整片的闪光：大块亮光忽然一亮很突兀，命中只靠震动、停顿、细环和火花
  *   hits(c)      命中的时刻 [毫秒, 力度, 方向角]，整个画面跟着震。rumble 是 [开始, 结束, 力度]，越来越抖
  *   bits(c)      火花和碎屑，画在一张画布上
  * 收场时全部倒放，所以第一帧必须是原样。全程要在 1.2 秒内走完。
@@ -46,9 +47,6 @@
   const spot = (x, y) => ({ left: px(x), top: px(y) });
   const ring = (c, ms, big, peak) => ["boom-ring", spot(c.x, c.y), [{ transform: "scale(0.03)", opacity: 0 }, { opacity: peak || 1, offset: 0.03 },
     { transform: `scale(${(big * c.reach / 900).toFixed(2)})`, opacity: 0 }], { duration: 440, delay: ms, easing: HIT }];
-  // 命中那一下从命中处迸出来的强光。只闪一次，收场时不重放，暗处看片不刺眼。
-  const blink = (c, ms, big, x = c.x, y = c.y) => { const k = big * c.reach / 900; return ["boom-blink once", spot(x, y), [{ transform: `scale(${(k * 0.5).toFixed(2)})`, opacity: 0 },
-    { transform: `scale(${k.toFixed(2)})`, opacity: 1, offset: 0.1 }, { opacity: 0.45, offset: 0.4 }, { transform: `scale(${(k * 1.25).toFixed(2)})`, opacity: 0 }], { duration: 130, delay: ms }]; };
   // 出手前把界面压暗，衬出后面那一下
   const dim = (ms, until, peak) => ["boom-dim under", {}, ...track(until + 110, [[0, { opacity: 0 }, SOFT], [ms, { opacity: peak }], [until, { opacity: peak }], [until + 110, { opacity: 0 }]])];
   // 火花：从一点朝四周迸
@@ -56,6 +54,10 @@
     const a = rand(0, 6.283), v = fast * (0.25 + Math.pow(Math.random(), 1.6) * 0.75) * c.size;
     return { ms: ms + rand(0, 24), x: c.x, y: c.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, g: 900, drag: 4.2, life: rand(260, 620), size: rand(1.2, 3.4), ...more };
   });
+
+  // 往命中处吸进去的火星，蓄力用
+  const sink = (c, n, ms, until, near, far, life) => many(n * (c.narrow ? 0.5 : 1), () => (
+    { ms: rand(ms, until), x: c.x, y: c.y, r: rand(near, far) * c.reach, a: rand(0, 6.283), life: life * rand(0.7, 1), size: rand(1, 2.6), sink: true }));
 
   // 先往里一收，再炸开。大块的迎面飞过来
   const burst = {
@@ -86,10 +88,9 @@
         [350, { transform: at(0, 0, 0) + "rotate(0deg) scale(0.965)" }, SOFT],
       ], 170 + k.i * 16);
     },
-    marks: c => [["boom-charge", spot(c.x, c.y), [{ transform: "scale(1.5)", opacity: 0 }, { opacity: 0.9, offset: 0.7 }, { transform: "scale(0.05)", opacity: 1, offset: 0.98 }, { transform: "scale(0.05)", opacity: 0 }], { duration: 106, easing: GATHER }],
-      blink(c, 98, 1.5), ring(c, 104, 1.25), ring(c, 170, 0.8, 0.6)],
+    marks: c => [ring(c, 104, 1.25), ring(c, 170, 0.8, 0.6)],
     hits: () => [[104, 20], [560, 5]],
-    bits: c => [...spray(c, 104, 90, 3600), ...spray(c, 104, 26, 1500, { size: 6, g: 2200, drag: 2.4, life: 800, chip: true })],
+    bits: c => [...sink(c, 34, 0, 30, 0.06, 0.26, 74), ...spray(c, 104, 90, 3600), ...spray(c, 104, 26, 1500, { size: 6, g: 2200, drag: 2.4, life: 800, chip: true })],
   };
 
   // 两记快刀、一记重刀。每一刀界面都错开一截，重刀之后停一拍才崩开
@@ -140,7 +141,7 @@
         [6, { opacity: 1 }],
         [44, { transform: "translateX(0) scale(1, 1)", opacity: 1 }],
         [i === 2 ? 110 : 70, { transform: "translateX(0) scale(1, 0.9)", opacity: 1 }, SOFT],
-        [i === 2 ? 300 : 210, { transform: "translateX(6%) scale(1, 0.02)", opacity: 0.2 }]], CUTS[i])]), blink(c, CUTS[2] + 16, 1.3, c.qx, c.qy)],
+        [i === 2 ? 300 : 210, { transform: "translateX(6%) scale(1, 0.02)", opacity: 0.2 }]], CUTS[i])])],
     hits: c => [...c.lines.map((l, i) => [CUTS[i] + 22, i === 2 ? 22 : 8, Math.atan2(l.dy, l.dx)]), [SPLIT + 210, 6]],
     // 火星顺着刀走的方向甩出去
     bits: c => c.lines.flatMap((l, i) => many((i === 2 ? 70 : 26) * (c.narrow ? 0.5 : 1), () => {
@@ -190,7 +191,7 @@
       const open = r => `circle(${px(r)} at ${px(c.x)} ${px(c.y)})`;
       return [["boom-crack", {}, ...track(420, [
         [0, { clipPath: open(0), opacity: 1 }], [CRACK, { clipPath: open(8), opacity: 1 }, HIT], [CRACK + 90, { clipPath: open(c.reach), opacity: 1 }], [BREAK, { clipPath: open(c.reach), opacity: 1 }], [420, { clipPath: open(c.reach), opacity: 0 }]]),
-      `<svg width="${c.W}" height="${c.H}">${lines}</svg>`], blink(c, CRACK, 0.7), blink(c, BREAK, 1.1), ring(c, BREAK, 1.2, 0.8)];
+      `<svg width="${c.W}" height="${c.H}">${lines}</svg>`], ring(c, BREAK, 1.2, 0.8)];
     },
     hits: () => [[CRACK, 14], [BREAK, 21], [840, 5]],
     bits: c => [...spray(c, CRACK, 34, 2400), ...spray(c, BREAK, 80, 2600, { size: 7, g: 2600, drag: 2, life: 900, chip: true })],
@@ -230,10 +231,10 @@
       [20, { opacity: 1 }],
       [130, { transform: `rotate(120deg) scale(${(1.1 * c.size).toFixed(2)})`, opacity: 1 }, GATHER],
       [GONE - 40, { transform: `rotate(900deg) scale(${(1.55 * c.size).toFixed(2)})`, opacity: 1 }, SLAM],
-      [GONE + 40, { transform: "rotate(1200deg) scale(0)", opacity: 1 }]])], blink(c, BOOM - 4, 1.3), ring(c, BOOM, 1.4), ring(c, BOOM + 60, 0.9, 0.7)],
+      [GONE + 40, { transform: "rotate(1200deg) scale(0)", opacity: 1 }]])], ring(c, BOOM, 1.4), ring(c, BOOM + 60, 0.9, 0.7)],
     rumble: [40, GONE + 20, 9],
     hits: () => [[BOOM, 24]],
-    bits: c => [...many(c.narrow ? 36 : 80, () => ({ ms: rand(0, 330), x: c.x, y: c.y, r: rand(0.25, 0.7) * c.reach, a: rand(0, 6.283), life: rand(130, 240), size: rand(1, 2.6), sink: true })), ...spray(c, BOOM, 110, 4200)],
+    bits: c => [...sink(c, 80, 0, 330, 0.25, 0.7, 185), ...spray(c, BOOM, 110, 4200)],
   };
 
   // 光在点下的地方劈开，越扫越快。扫过的控件被撞飞压扁，留下线框，撞到边框时整个一震
@@ -270,8 +271,8 @@
         [430, { clipPath: "inset(-60px -60px -60px -60px)" }]], late(k.cx, c) + 60);
     },
     marks: c => [["boom-core", { left: px(c.x) }, ...track(260, [
-      [0, { transform: "scale(0.4, 0)", opacity: 1 }, HIT], [80, { transform: "scale(0.6, 1)", opacity: 1 }], [PARTED, { transform: "scale(0.4, 1)", opacity: 1 }, HIT], [PARTED + 30, { transform: "scale(3, 1)", opacity: 1 }, SOFT], [260, { transform: "scale(0, 1)", opacity: 0 }]])],
-    blink(c, PARTED, 1.1), ...[-1, 1].map(s => ["boom-beam" + (s < 0 ? " left" : ""), { left: px(c.x) }, [
+      [0, { transform: "scale(0.4, 0)", opacity: 1 }, HIT], [80, { transform: "scale(0.6, 1)", opacity: 1 }], [PARTED, { transform: "scale(0.4, 1)", opacity: 1 }, HIT], [PARTED + 30, { transform: "scale(1.5, 1)", opacity: 1 }, SOFT], [260, { transform: "scale(0, 1)", opacity: 0 }]])],
+    ...[-1, 1].map(s => ["boom-beam" + (s < 0 ? " left" : ""), { left: px(c.x) }, [
       ...many(9, i => ({ transform: `translateX(${px(s * Math.max(c.x, c.W - c.x) * Math.pow(i / 8, POW))})`, opacity: i ? 1 : 0, offset: i / 8 * 0.86 })),
       { transform: `translateX(${px(s * Math.max(c.x, c.W - c.x))})`, opacity: 0 }], { duration: SWEEP / 0.86, delay: PARTED }])],
     hits: () => [[PARTED, 12, 0], [PARTED + SWEEP, 17, 0]],
@@ -317,7 +318,7 @@
       [220, { transform: at(0, -16, 300) + "rotateY(-14deg) scale(1)", opacity: 1 }, SLAM],
       [325, { transform: at(0, 3, -34) + "rotateY(0deg) scale(1)" }, "ease-out"],
       [390, { transform: at(0, -1, 14) + "rotateY(0deg) scale(1)" }, "ease-in"]], spread(k.cx, k.cy, c) + 110),
-    marks: c => [blink(c, SLAP - 4, 0.8), ring(c, SLAP, 1.3), ring(c, SLAP + 70, 0.9, 0.5)],
+    marks: c => [ring(c, SLAP, 1.3), ring(c, SLAP + 70, 0.9, 0.5)],
     hits: () => [[SLAP, 19, 1.571], [500, 7, 1.571], [660, 9, 1.571]],
     bits: c => spray(c, SLAP, 60, 2600),
   };

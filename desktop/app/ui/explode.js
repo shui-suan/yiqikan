@@ -609,7 +609,6 @@
           { translate: "0px 0px", rotate: (deg > 180 ? 360 : 0) + "deg", transform: "none" }], { duration: 300, easing: SOFT, fill: "forwards" }));
         for (const a of mine.list) {
           if (chosen && a.effect.target === chosen.cell) continue;
-          if (a.effect.target.classList.contains("once")) { a.cancel(); continue; }
           a.playbackRate = -2.6;
           a.play();
           gone.push(a);
