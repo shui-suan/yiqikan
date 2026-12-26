@@ -3,7 +3,7 @@
  */
 :is(:root[data-theme], .mk-tint, .mk-card).yqk-tinted {
   --tint-chroma: calc(0.02 + 0.13 * var(--tint-vivid));
-  --tint-paper: oklch(0.95 0.035 var(--tint-base));
+  --tint-paper: oklch(0.962 0.034 var(--tint-base));
   --yqk-accent: oklch(0.52 var(--tint-chroma) var(--tint-hue));
   --yqk-accent-hover: oklch(0.46 var(--tint-chroma) var(--tint-hue));
   --yqk-accent-ink: #fffdfa;
@@ -14,10 +14,11 @@
   --yqk-private-soft: color-mix(in srgb, var(--yqk-private) 11%, transparent);
   --yqk-private-border: color-mix(in srgb, var(--yqk-private) 28%, transparent);
   --yqk-bg: color-mix(in oklab, var(--tint-paper) var(--tint-wash), #f6f5f0);
+  /* 浅色分三层：侧栏往主色里沉一点，底色居中，卡片提到近白。不掺黑，免得发灰。 */
   --yqk-surface-bar: var(--yqk-bg);
-  --yqk-surface-side: color-mix(in oklab, var(--yqk-bg) 97%, #1c1e22);
-  --yqk-surface-card: color-mix(in oklab, var(--yqk-bg) 96%, #1c1e22);
-  --yqk-surface-card-hover: color-mix(in oklab, var(--yqk-bg) 92%, #1c1e22);
+  --yqk-surface-side: color-mix(in oklab, var(--yqk-bg) 95%, var(--yqk-accent));
+  --yqk-surface-card: color-mix(in oklab, var(--yqk-bg) 38%, white);
+  --yqk-surface-card-hover: color-mix(in oklab, var(--yqk-bg) 72%, white);
 }
 :root.yqk-tinted:is([data-theme="dark"], [data-theme="auto"].yqk-dim),
 :root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) :is(.mk-tint, .mk-card).yqk-tinted {

@@ -229,6 +229,7 @@ h1, h2, h3, p { margin: 0; }
   min-width: 0;
 }
 .yqk-logo {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -875,11 +876,19 @@ h1, h2, h3, p { margin: 0; }
   background: var(--yqk-surface-pill);
   white-space: nowrap;
 }
-.yqk-room-progress:is([data-room-state="played"],[data-item-state="played"]) {
-  color: var(--yqk-text-muted);
-  background: transparent;
+/* 分组标题已经写了「未播放」「已播放」，条目上不再重复，地方留给片名。读屏软件仍能念到。 */
+.yqk-room-progress:is([data-room-state=new], [data-item-state=new], [data-room-state=played], [data-item-state=played]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-.yqk-room-progress:is([data-room-state="played"],[data-item-state="played"])::before { content: "✓ "; }
+/* 看到哪了 */
+.yqk-row-seen { position: absolute; left: 47px; right: 8px; bottom: 2px; height: 2px; border-radius: 2px; overflow: hidden; background: var(--yqk-line); pointer-events: none; }
+.yqk-row-seen > i { display: block; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--yqk-accent) 55%, var(--yqk-text-muted)); }
+.yqk-row.chosen > .yqk-row-seen > i { background: var(--yqk-accent); }
 .yqk-room-progress:is([data-room-state="current"],[data-item-state="current"]) {
   color: var(--yqk-accent);
   background: var(--yqk-accent-soft);
@@ -1561,16 +1570,37 @@ h1, h2, h3, p { margin: 0; }
 .panel-mark { height: 54px; width: 54px; display: grid; place-items: center; border-radius: 18px; background: var(--yqk-surface-card); box-shadow: 0 4px 18px #1c1e220d; transition: transform .18s; }
 .panel-pick:hover .panel-mark { transform: translateY(-3px); }
 .compact kbd { border: 1px solid var(--yqk-line-strong); border-radius: 4px; padding: 1px 4px; }
-.compact .yqk-resume-card { background: transparent; padding: 10px 0 18px; border-radius: 0; border-bottom: 1px solid var(--yqk-line); gap: 8px; }
-.compact .yqk-resume-info { gap: 8px; }
-.compact .yqk-resume-info .yqk-hero-title { font-size: 21px; font-weight: 600; }
-.compact .yqk-resume-actions button { font-size: 12px; padding-inline: 10px; }
+/* 续播卡：片名占满一行，长了折成两行。进度和按钮在下面一行。 */
+.compact .yqk-resume-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 16px;
+  padding: 10px 0 16px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--yqk-line);
+  background: transparent;
+}
+.compact .yqk-resume-info { display: contents; }
+.compact .yqk-resume-info > :not(.yqk-resume-progress) { grid-column: 1 / -1; }
+.compact .yqk-resume-info .yqk-hero-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.42;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.compact .yqk-resume-progress .yqk-progress-rail { max-width: none; }
+.compact .yqk-resume-actions button { font-size: 12px; padding-inline: 12px; }
 .compact .yqk-list-head { padding-bottom: 5px; gap: 6px; }
 .compact .yqk-scope-tab.on::after { display: none; }
 .compact .yqk-list-head-ops { gap: 0; }
 .compact .yqk-list-head-ops button { font-size: 12px; padding-inline: 6px; }
 .compact .yqk-row { padding: 4px 0; gap: 6px; }
 .compact .yqk-row-idx { font-size: 11px; width: 19px; }
+.compact .yqk-row-seen { left: 45px; right: 0; bottom: 1px; }
 .compact .yqk-row-title { font-size: 13px; }
 .compact .yqk-row-actions { gap: 0; }
 .compact .yqk-drop-hint { padding: 14px 0; font-size: 11px; color: var(--yqk-text-muted); }
@@ -1817,6 +1847,8 @@ h1, h2, h3, p { margin: 0; }
 .role-player:not(.peek) .yqk-drawer { flex: 0 1 auto; min-height: 0; max-height: none; border-bottom: 0; }
 .role-player:not(.peek) .yqk-drawer:is(.market-drawer, .library-drawer) { flex: 1; }
 .yqk-shell.role-player #yqk-quick { display: none; }
+/* 下半截跟片单左右对齐，也让出接缝处那只收放按钮 */
+.yqk-shell.role-panel { --yqk-pad-side: 20px; }
 .yqk-shell.role-panel .yqk-mini-bar.is-panel-only {
   position: relative;
   overflow: hidden;

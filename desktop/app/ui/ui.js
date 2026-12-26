@@ -1707,7 +1707,7 @@
         const next = st.playback;
         if (next.loaded && !st.loadingLabel &&
             Object.keys(next).every(k => k === "pos" || k === "buffered_until" || Object.is(next[k], previous[k]))) {
-          if (showPlayerStage()) renderTimes();
+          if (showPlayerStage()) { renderTimes(); moveSideSeen(); }
           else if (next.pos !== previous.pos) updateLandingTime();
           // A paused seek can arrive as a position-only update. The hall
           // must resample that frame without polling during normal pauses.
@@ -1717,6 +1717,7 @@
         renderDeck();
         renderVideoSlot();
         renderHeader();
+        moveSideSeen();
         if (previous.ended !== next.ended && (next.live || previous.live)) renderStageBanner();
         if (!showPlayerStage()) {
           if (previous.live !== next.live) renderLanding();
@@ -2360,6 +2361,8 @@
         if (showRoom && it.by) metaParts.push(it.by);
         if (typeof it.start_pos === "number" && it.start_pos > 0) metaParts.push("自 " + fmtTime(it.start_pos));
         const durText = typeof it.dur === "number" && it.dur > 0 ? fmtTime(it.dur) : "";
+        // 看到哪了：正在放的跟着走，看过一半的停在断点。没开始的不画。
+        const seen = isCur ? (sameAsPlaying(it, showRoom) ? playedPercent() : "") : it.dur > 0 && it.start_pos > 0 ? Math.min(100, it.start_pos / it.dur * 100).toFixed(1) + "%" : "";
         const rowCls = "yqk-row" + (isCur ? " chosen" : "") + (played ? " is-played" : "");
 
         return (
@@ -2368,7 +2371,7 @@
             (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(displayPos + 1).padStart(2, "0")) + '</span>' : "") +
             '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
               '<span class="yqk-row-main">' +
-                '<span class="yqk-row-title">' + (compact && isCur ? "▶ " : "") + esc(itemLabel(it)) + '</span>' +
+                '<span class="yqk-row-title" title="' + esc(itemLabel(it)) + '">' + (compact && isCur ? "▶ " : "") + esc(itemLabel(it)) + '</span>' +
                 (metaParts.length ? '<span class="yqk-row-meta">' + esc(metaParts.join(" · ")) + '</span>' : "") +
               '</span>' +
               '<span class="yqk-room-progress" ' + stateAttr + '>' + stateLabel + '</span>' +
@@ -2380,6 +2383,7 @@
                 : "") +
               '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="' + (showRoom ? "rm-room-item" : "rm-personal-item") + '" data-id="' + esc(it.id) + '" title="移入回收站">' + icon("trash", 14) + '</button>' +
             '</div>' +
+            (seen ? '<i class="yqk-row-seen" aria-hidden="true"><i style="width:' + seen + '"></i></i>' : "") +
           '</div>'
         );
       };
@@ -2422,6 +2426,15 @@
       const { pos, dur } = st.playback;
       return (dur > 0 ? Math.max(0, Math.min(100, pos / dur * 100)) : 0).toFixed(1) + "%";
     }
+    // 片单里标着「当前」的那条，是不是本机正在放的这一部。自己看别的时，房间那条的进度本机不知道。
+    const sameAsPlaying = (it, room) => st.playback.loaded && st.playback.dur > 0 &&
+      (room ? st.room.following && !st.room.waiting : String(st.playback.item_id) === String(it.id));
+    // 侧栏里的片单看得见才动它。独立放映窗平时没有侧栏。
+    const moveSideSeen = () => { if (st.sideTab === "list" && st.role !== "player" && !st.folded) moveSeen(elSideBody); };
+    function moveSeen(box) {
+      const line = box.querySelector(".yqk-row.chosen > .yqk-row-seen > i"), now = playedPercent();
+      if (line && parseFloat(line.style.width) !== parseFloat(now)) line.style.width = now;      // 没变就不写，静止时界面不重排
+    }
 
     // 只在数量真的增加时提示一次，重绘不算。
     function noticeTrash(box, scope, count) {
@@ -2436,6 +2449,7 @@
         if (sub.textContent !== time) sub.textContent = time;
         const rail = elLanding.querySelector(".is-panel-only > .yqk-progress-rail > i");
         if (rail) rail.style.width = playedPercent();
+        moveSeen(elLanding);
       }
     }
 
@@ -2490,7 +2504,7 @@
           '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
             '<div class="yqk-mini-meta">' +
               '<span class="yqk-kicker">' + miniLabel() + '</span>' +
-              '<div class="yqk-hero-title">' + esc(st.playback.title || "当前影片") + '</div>' +
+              '<div class="yqk-hero-title" title="' + esc(st.playback.title || "") + '">' + esc(st.playback.title || "当前影片") + '</div>' +
               '<div class="yqk-hero-sub yqk-num">' +
                 playedText() +
               '</div>' +
@@ -2525,7 +2539,7 @@
             '<div class="yqk-resume-card">' +
               '<div class="yqk-resume-info">' +
                 '<span class="yqk-kicker">继续观看</span>' +
-                '<div class="yqk-hero-title">' + esc(resumable.title) + '</div>' +
+                '<div class="yqk-hero-title" title="' + esc(resumable.title) + '">' + esc(resumable.title) + '</div>' +
                 '<div class="yqk-resume-progress yqk-num">' +
                   '<span>' + fmtTime(resumable.pos) + (resumable.dur > 0 ? " / " + fmtTime(resumable.dur) : "") + '</span>' +
                   (resumable.dur > 0 ? '<div class="yqk-progress-rail"><i style="width:' + pct.toFixed(1) + '%"></i></div>' : "") +

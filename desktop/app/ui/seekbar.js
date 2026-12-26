@@ -302,7 +302,8 @@
         if (waves) {
           waves.set(wave);
           waves.state({ playing: wavy, stalled: false });
-          setTimeout(waves.wake, 120);        // 详情页淡入的头一帧完全透明，波浪会当作看不见而停下
+          // 详情页淡入的头几帧完全透明，波浪会当作看不见而停下。机器忙时淡入得晚，多叫几次，画过了就不会重画
+          for (const ms of [120, 400, 1200]) setTimeout(waves.wake, ms);
         }
         return Boolean(skin);
       },

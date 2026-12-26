@@ -3083,6 +3083,64 @@ check("偏好设置可停用自动检查，单窗口选片页跟随宿主通知"
   assert.equal(await btn.count(), 0);
 });
 
+check("片单条目不重复分组名，断点和正在放的那条画出看到哪了，读屏仍能念到状态", async (p, act, choose) => {
+  await p.setViewportSize({ width: 360, height: 700 });
+  await choose("solo");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  await p.waitForSelector(".role-panel .yqk-row.chosen");
+  const rows = () => p.locator("#yqk-landing .yqk-row").evaluateAll(all => all.map(el => {
+    const tag = el.querySelector("[data-item-state]"), line = el.querySelector(".yqk-row-seen > i");
+    return [tag.dataset.itemState, tag.textContent, tag.offsetWidth > 1, line && line.style.width];
+  }));
+  assert.deepEqual(await rows(), [["new", "未播放", false, null], ["current", "播放中", true, "20.8%"], ["new", "未播放", false, null]]);
+  await p.evaluate(() => { const pb = YqkPreview.app.getState().playback; YqkPreview.mock.hostEvent("playback.updated", { ...pb, pos: 430 }); });
+  assert.equal((await rows())[1][3], "50%", "每秒只挪这一条线");
+  await choose("home-resume");
+  await p.waitForSelector("#yqk-resume");
+  assert.deepEqual((await rows()).map(r => r[3]), [null, "20.8%", null]);
+  // 续播片名折成两行，不再只露半截
+  await p.evaluate(() => { const st = YqkPreview.app.getState(); st.history[0].title = "【4K60帧】星际穿越隐藏细节逐帧拉片：黑洞、五维空间与库珀站到底怎么来的"; YqkPreview.mock.hostEvent("history.updated", { enabled: true, items: st.history }); });
+  const title = await p.locator("#yqk-resume .yqk-hero-title").evaluate(el => ({ lines: Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)), wide: el.clientWidth, tip: el.title.length }));
+  assert.deepEqual([title.lines, title.wide >= 290, title.tip > 30], [2, true, true], JSON.stringify(title));
+});
+
+check("小面板上下两截左右对齐，收放按钮不压字，窄窗里「选片」不折行", async (p, act, choose) => {
+  await p.setViewportSize({ width: 360, height: 700 });
+  await choose("room");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  await p.waitForSelector(".role-panel #yqk-chat-input");
+  const at = await p.evaluate(() => {
+    const x = document.querySelector("#yqk-shell").getBoundingClientRect().left, left = s => Math.round(document.querySelector(s).getBoundingClientRect().left - x);
+    return { ear: document.querySelector("#yqk-dock-ear").offsetWidth, list: left(".yqk-list-head"), room: left(".yqk-room-title"), people: left(".yqk-member-list"), chat: left("#yqk-chat-input") };
+  });
+  assert.deepEqual([at.room, at.people, at.chat], [at.list, at.list, at.list]);
+  assert(at.list > at.ear, JSON.stringify(at));
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "combined", docked: "none", wide: false }));
+  await p.setViewportSize({ width: 560, height: 420 });
+  await act("go-player").catch(() => {});
+  const logo = p.locator(".yqk-logo span").first();
+  assert(await logo.evaluate(el => el.getBoundingClientRect().height < 26));
+});
+
+check("浅色主题分出三层：卡片最亮，底色居中，侧栏往主色里沉，不发灰", async (p, act, choose) => {
+  await choose("room");
+  await p.evaluate(() => YqkPreview.app.setTheme("light"));
+  for (const theme of [{ hue: 145, vivid: 0.6, base: 130, wash: 0.55 }, { hue: 0, vivid: 0.7, base: 10, wash: 0.5 }, THEME]) {
+    await p.evaluate(theme => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: null, theme }), theme);
+    const [side, bg, card] = await p.evaluate(() => ["side", "bar", "card"].map(name => {
+      const probe = document.createElement("i"), c = document.createElement("canvas").getContext("2d");
+      probe.style.color = "var(--yqk-surface-" + name + ")";
+      document.querySelector("#yqk-shell").append(probe);
+      c.fillStyle = getComputedStyle(probe).color;
+      c.fillRect(0, 0, 1, 1);
+      probe.remove();
+      const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }));
+    assert(card - bg >= 3 && bg - side >= 4, JSON.stringify([theme.hue, side, bg, card]));
+  }
+});
+
 // ---------------------------------------------------------------- 直播
 // 演示数据每秒报一次进度。这几项要自己摆状态，先让它停下
 const live = async (p, choose) => {

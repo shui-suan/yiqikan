@@ -3,6 +3,10 @@
 .yqk-stage { position: relative; container-type: inline-size; }
 .yqk-open { flex: none; }
 .yqk-stamp { white-space: nowrap; }
+/* 数字和汉字的墨迹中心跟图标不在一条线上，量过以后各挪一点 */
+.yqk-transport .yqk-stamp { translate: 0 .75px; }
+.yqk-transport :is(#yqk-btn-quality, #yqk-btn-rate, #yqk-btn-live) { padding-top: 3px; }
+.yqk-transport .yqk-han { translate: 0 -1.2px; }
 .yqk-play-group { gap: 5px; }
 .yqk-play-group .yqk-btn.quiet { padding: 0 8px; }
 .yqk-play-group .yqk-btn[aria-expanded=true],
