@@ -3396,6 +3396,7 @@ test("正式页面和透明层是两张网页，用频道接上，坐标、动�
   const pats = () => p.evaluate(() => host.asked.filter(a => a[0] === "plugin.call" && a[1].action === "room.act" && a[1].args.a === "pat").length);
   let found = 0;
   for (let x = .34; x < .68 && !(found = await pats()); x += .02) await p.evaluate(async x => {
+    host.petX = x;
     host.event("window.gesture", { kind: "down", x, y: 1.06 });
     await new Promise(done => setTimeout(done, 25));
     if (!host.asked.some(a => a[1]?.args?.a === "pat")) host.event("window.gesture", { kind: "up", x, y: 1.06 });
@@ -3406,6 +3407,28 @@ test("正式页面和透明层是两张网页，用频道接上，坐标、动�
   await p.evaluate(() => { host.event("window.gesture", { kind: "up", x: .5, y: .9 }); });
   await p.waitForFunction(() => host.asked.filter(a => a[0] === "window.track").at(-1)[1].on === false);
   await p.waitForTimeout(600);
+  // 后排座位在银幕外，按下的是网页，不会收到 VideoSurface 的 up。
+  // 揉着切换窗口、丢失指针捕获时，即使收不到 pointerup，也得立即收手。
+  const head = await p.evaluate(() => {
+    const r = document.querySelector("#video-slot").getBoundingClientRect();
+    return { x: r.x + r.width * host.petX, y: r.y + r.height * 1.06 };
+  });
+  await p.mouse.move(head.x, head.y);
+  for (const cancel of ["blur", "lostpointercapture"]) {
+    await p.evaluate(() => document.addEventListener("pointerdown", e => host.petPointer = e.pointerId, { once: true }));
+    await p.mouse.down();
+    await p.waitForSelector(".hall-rub", { state: "attached" });
+    const before = await pats();
+    await p.evaluate(type => {
+      if (type === "blur") window.dispatchEvent(new Event(type));
+      else document.querySelector("#yqk-stage").releasePointerCapture(host.petPointer);
+    }, cancel);
+    await p.mouse.move(head.x + 4, head.y);
+    assert.equal(await p.locator(".hall-rub").count(), 0, "离开窗口后仍在揉头 " + cancel);
+    await p.waitForTimeout(1000);
+    assert.equal(await pats(), before, "取消后不继续向朋友发动作");
+    await p.mouse.up();
+  }
   await p.evaluate(() => { host.event("window.gesture", { kind: "right_down", x: .5, y: .4 }); });
   await layer.waitForSelector(".hall-wheel.in");
   await p.evaluate(() => { host.event("window.track", { x: .36, y: .55 }); });

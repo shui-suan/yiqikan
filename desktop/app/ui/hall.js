@@ -637,25 +637,30 @@
     // ---------------------------------------------------------------- 按住揉头
     // 按在朋友头上不松手就一直摸，手跟着鼠标左右走。房间里只是隔一会儿再报一次「摸头」，和连点一样。
     let rub = null;
-    function startRub(name) {
+    function startRub(name, pointer) {
       endRub();
-      const mine = rub = { to: name, live: false, beat: 0, timer: setTimeout(() => {       // 点一下就松开的不算，箭头也不用藏
+      const mine = rub = { to: name, pointer, live: false, beat: 0, timer: setTimeout(() => {       // 点一下就松开的不算，箭头也不用藏
         if (rub !== mine) return;
         mine.live = true;
         shell.classList.add("hall-rub");
         track(true, false).then(at => { if (rub === mine) stroke(at); });
         mine.beat = setInterval(() => { if (seated(mine.to) && applied !== "off") act("pat", mine.to); else endRub(); }, 900);
       }, 170) };
+      // 后排座位在网页上。拖到原生银幕或窗口外时仍让最先按下的页面接收松手。
+      if (pointer != null) {
+        try { stage.setPointerCapture(pointer); } catch { endRub(); }
+      }
     }
     function stroke(at) {
       if (rub && rub.live && at) tell({ t: "rub", from: myName(), x: Math.round(at.x - box.x) });
     }
     function endRub() {
       if (!rub) return;
-      const { live, timer, beat } = rub;
+      const { live, timer, beat, pointer } = rub;
       rub = null;
       clearTimeout(timer);
       clearInterval(beat);
+      if (pointer != null && stage.hasPointerCapture(pointer)) stage.releasePointerCapture(pointer);
       if (!live) return;
       shell.classList.remove("hall-rub");
       tell({ t: "rub", from: myName(), x: null });
@@ -664,7 +669,7 @@
 
     // ---------------------------------------------------------------- 手势
     let swallow = false;                                   // 这一下按在了人身上，后面的单击、双击、长按都不算画面的
-    function press(at, throwing = false) {
+    function press(at, throwing = false, pointer = null) {
       swallow = false;
       if (applied === "off" || hidden) return false;
       if (ring && stay) { aim(at); closeRing(true); return swallow = true; }
@@ -673,7 +678,7 @@
       if (!who) return false;
       if (who.name === myName()) openMenu();
       else if (throwing) act("popcorn", who.name);
-      else { act("pat", who.name); startRub(who.name); }
+      else { act("pat", who.name); startRub(who.name, pointer); }
       return swallow = true;
     }
     /** 宿主认出来的鼠标动作。返回 true 表示这里用掉了。 */
@@ -692,11 +697,13 @@
     on(stage, "pointerdown", e => {
       mouse = { x: e.clientX, y: e.clientY };
       if (!onWall(e)) return;
-      if (e.button === 0) press(mouse, e.shiftKey);
+      if (e.button === 0) press(mouse, e.shiftKey, e.pointerId);
       else if (e.button === 2) { if (ring) closeRing(true); else openRing(mouse); }
     });
-    on(global, "pointerup", e => { if (e.button === 2) releaseRing(); else if (e.button === 0) endRub(); });
-    on(global, "pointercancel", endRub);
+    const releasePointer = e => { if (rub && rub.pointer === e.pointerId) endRub(); };
+    on(global, "pointerup", e => { if (e.button === 2) releaseRing(); else if (e.button === 0) releasePointer(e); });
+    on(global, "pointercancel", releasePointer);
+    on(stage, "lostpointercapture", e => { if (e.target === stage) releasePointer(e); });
     on(stage, "click", e => {
       if (!onWall(e) || swallow) return;
       clearTimeout(tapTimer);
@@ -718,7 +725,7 @@
       const was = ring;
       endPen();
       encore = null;
-      if (client.hall !== "layer") endRub();               // 正式版松手和被打断都由宿主报
+      if (rub && rub.pointer != null) endRub();           // 原生画面按下时由宿主报告松手，网页按下时自己处理失焦
       if (held) closeRing(false);
       else if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
     });
@@ -781,7 +788,7 @@
     function event(type, p) {
       if (!available() && type !== "window.presentation") return false;
       if (type === "plugin.event" && p.plugin_id === "market" && p.name === "changed") closet.changed();
-      if (type === "window.gesture" && p.kind === "up") { endRub(); return true; }
+      if (type === "window.gesture" && p.kind === "up") { if (rub && rub.pointer == null) endRub(); return true; }
       if (type === "window.gesture") return st.role !== "panel" && !st.locked && !hidden && applied !== "off" && onGesture(p);
       if (type === "window.track") { moved(place(p)); return true; }
       if (type === "window.presentation" && p.aspect > .2 && p.aspect < 6 && Math.abs(p.aspect - aspect) > .002) { aspect = p.aspect; later(); }
