@@ -269,3 +269,25 @@ check("125% 缩放下固定控制栏，锁屏和解锁都不残留胶片或指�
   assert(back.left && back.right && back.track);
   assert.deepEqual(back.screen, screen);
 }, {width: 1250, height: 766}, 1.25);
+
+check("荒野灯带为展开提前留位，靠近不再抬人或移动银幕", async p => {
+  await p.evaluate(() => YqkPreview.mock.hostEvent("appearance.updated", {
+    theme: null, seekbar: null,
+    wavebar: { hue: 146, mine: 48, tint: 1, sway: .95, speed: 1, tangle: .6, trail: 1 },
+  }));
+  await p.waitForFunction(() => YqkPreview.app.hall.stage.state.floor >= 27);
+  const screen = await p.locator("#video-slot").boundingBox();
+  const rail = p.locator(".yqk-seek-stack");
+  const low = await rail.boundingBox();
+  assert.equal(low.height, 13);
+  const floor = () => p.evaluate(() => YqkPreview.app.hall.stage.state.floor);
+  const reserve = await floor();
+  await p.mouse.move(low.x + low.width * .3, low.y + low.height / 2);
+  await p.waitForFunction(() => document.querySelector(".yqk-seek-stack").offsetHeight === 27);
+  assert.equal(await floor(), reserve);
+  assert.deepEqual(await p.locator("#video-slot").boundingBox(), screen);
+  await p.mouse.move(300, 300);
+  await p.waitForFunction(() => document.querySelector(".yqk-seek-stack").offsetHeight === 13);
+  assert.equal(await floor(), reserve);
+  assert.deepEqual(await p.locator("#video-slot").boundingBox(), screen);
+});

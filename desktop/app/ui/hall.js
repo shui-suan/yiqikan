@@ -15,7 +15,7 @@
   // 页面里会盖在影厅上的东西。舞台在这些地方留空。坐后排时播控栏拆成了几块，各挖各的孔。
   const OVER = "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,[data-video-hole],[data-float],.hall-room [data-hall-hole]";
   // 坐后排时窗口最下面那条灯带多高：一条进度，或者自己看时的两条。收起后还留一线。和 controls.css 的 --strip 一致。
-  const STRIP = { one: 13, two: 24, idle: 3 };
+  const STRIP = { one: 13, two: 24, wave: 27, idle: 3 };
   // 聊天里说了这些，小人就跟着做。每台电脑各自认，不多发一条消息。
   const WORDS = [
     ["laugh", /哈{3,}|h{4,}|233|笑死|xswl|笑[不得]*活|😂|🤣/i], ["cry", /呜呜|哭了|泪目|55{2,}|[tq]_[tq]|qaq|qwq|😭|😢/i],
@@ -124,11 +124,13 @@
 
     /** 一格画占几个页面像素。旧画风没有格子，是 0。 */
     const cell = a => { const dpr = global.devicePixelRatio || 1, X = global.YqkPixel; return closet.pixel ? X.fit(a.w * dpr, a.h * dpr, seats().length).p / dpr : 0; };
+    // 波浪靠近时才展开。始终按展开高度留座，避免光标一动名牌就被切掉。
+    const floorBase = () => shell.classList.contains("bar-wave") ? STRIP.wave : STRIP.one;
     /** 银幕挂在哪。下面留出灯带和坐人的地方，播控栏出来、收起都不用再挪。形状跟着影片走，平时没有黑边。 */
     function screenIn(a, view) {
       const fit = (w, h) => { const q = Math.min(w, h * aspect); return { w: Math.round(q), h: Math.round(q / aspect) }; };
       if (view !== "room") { const s = fit(a.w, a.h); return { x: Math.round((a.w - s.w) / 2), y: Math.round((a.h - s.h) / 2), ...s }; }
-      const top = Math.round(a.h * .016), foot = STRIP.one + Math.round(closet.pixel ? global.YqkPixel.FOOT * cell(a) : Math.max(a.h * .17, 84));
+      const top = Math.round(a.h * .016), foot = floorBase() + Math.round(closet.pixel ? global.YqkPixel.FOOT * cell(a) : Math.max(a.h * .17, 84));
       const s = fit(Math.min(a.w * .86, a.w - 112), a.h - top - foot);     // 两边至少放得下锁
       return { x: Math.round((a.w - s.w) / 2), y: top + Math.round((a.h - top - foot - s.h) * .45), ...s };
     }
@@ -142,7 +144,10 @@
       if (u) shell.style.setProperty("--hall-u", u + "px"); else shell.style.removeProperty("--hall-u");
     }
     /** 灯带有多高。两条时座位往上让一点，名牌才不会被压住。 */
-    const strip = () => { const two = shell.querySelector("#yqk-seek-public-row"); return two && !two.hidden ? STRIP.two : STRIP.one; };
+    const strip = () => {
+      const two = shell.querySelector("#yqk-seek-public-row");
+      return two && !two.hidden ? Math.max(floorBase(), STRIP.two) : floorBase();
+    };
 
     const blinds = new WeakMap();
     let blind = 0;
