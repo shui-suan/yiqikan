@@ -71,6 +71,28 @@ class SchemaTests(unittest.TestCase):
         with self.assertRaises(BridgeError):
             s.parse_index(INDEX.replace(b"1.0.0", b"1.0.1"))
 
+    def test_future_parameter_changes_only_skip_unreadable_feed_versions(self):
+        future = custom(version="2.0.0", api=dict(min=2, max=2), defaults={"seconds": 15})
+        row = dict(manifest=future, sha256=s.digest(future))
+        known = custom(version="1.1.0", api=dict(min=2, max=2))
+        feed = [s.release(custom()), row, s.release(known)]
+        self.assertEqual(set(s.catalog(feed, skip_unknown=True)["movie.break"]), {"1.0.0", "1.1.0"})
+        with self.assertRaises(BridgeError):
+            s.catalog(feed)
+        with self.assertRaises(BridgeError):
+            s.check_release(row)
+        with self.assertRaises(BridgeError):
+            s.package(as_file(future))
+        for change in (dict(api=dict(min=1, max=2)), dict(author="conflict"),
+                       dict(version="1.0.0"), dict(permissions="bad")):
+            obj = dict(future, **change)
+            with self.subTest(change=change), self.assertRaises(BridgeError):
+                s.catalog([feed[0], dict(manifest=obj, sha256=s.digest(obj))], skip_unknown=True)
+        with self.assertRaises(BridgeError):
+            s.catalog([feed[0], dict(row, sha256="0" * 64)], skip_unknown=True)
+        with self.assertRaises(BridgeError):
+            s.catalog([row], skip_unknown=True)
+
     def test_network_is_fixed_and_bounded(self):
         from email.message import Message
         response = Mock(status=200)
@@ -124,6 +146,90 @@ class StoreTests(unittest.TestCase):
 
     def enabled(self):
         return active(self.market.local.load()[0])
+
+    def test_sections_and_slots_track_global_state_across_filters(self):
+        self.assertEqual(s.PLACEMENT.keys(), s.PERMISSIONS.keys())
+        for key in ("section", "slot", "activation"):
+            with self.assertRaises(BridgeError):
+                self.cmd("inspect", package=as_file(custom(**{key: "avatars"})))
+        for bad in ([], "avatar", 0, None):
+            with self.assertRaises(BridgeError):
+                self.cmd("list", section=bad)
+        self.install(ver="1.0.0")
+        for name in ("night", "hunter", "wilds", "conductor", "toffee"):
+            self.install("yiqikan." + name, "1.0.0")
+        full = self.cmd("list")
+        self.assertEqual(full["total"], len(CATALOG))
+        self.assertEqual(full["sections"]["features"], dict(total=1, installed=1, enabled=1, updates=1))
+        self.assertEqual(full["sections"]["avatars"], dict(total=5, installed=2, enabled=2, updates=0))
+        self.assertEqual(full["sections"]["appearance"], dict(total=8, installed=3, enabled=2, updates=0))
+        self.assertEqual(set(full["slots"]), {"theme", "break", "seekbar"})
+        self.assertEqual(full["slots"]["seekbar"]["id"], "yiqikan.wilds")
+        self.assertEqual(full["slots"]["seekbar"]["name"], full["active"]["wavebar"])
+        self.assertEqual(full["capacity"]["plugins"]["used"], 4)
+        self.assertEqual(full["capacity"]["avatars"]["used"], 2)
+        self.assertEqual(self.cmd("list", section="appearance", group_themes=True)["total"], 5)
+        bars = self.cmd("list", section="appearance", category="seekbar")
+        self.assertEqual(bars["total"], 3)
+        self.assertTrue(all((x["slot"], x["activation"]) == ("seekbar", "slot") for x in bars["items"]))
+        subset = self.cmd("list", section="avatars", query="no-match", offset=12)
+        self.assertEqual(subset["items"], [])
+        for field in ("slots", "sections", "capacity", "active", "updates"):
+            self.assertEqual(subset[field], full[field])
+        info = self.cmd("detail", id="yiqikan.toffee")
+        self.assertEqual(info["activation"], "collection")
+        self.assertIsNone(info["slot"])
+        self.assertIsNone(info["active_other"])
+        self.cmd("toggle", id="yiqikan.hunter", enabled=True)
+        self.cmd("toggle", id="yiqikan.toffee", enabled=False)
+        after = self.cmd("list", section="avatars", filter="enabled")
+        self.assertEqual(after["slots"]["seekbar"]["id"], "yiqikan.hunter")
+        self.assertEqual([r["id"] for r in after["items"]], ["yiqikan.conductor"])
+        self.assertNotIn('"png"', as_file(after))
+
+    def test_separate_capacity_old_reader_guard_and_downgrade(self):
+        def add(obj):
+            self.install(obj["id"], obj["version"], package=as_file(obj))
+
+        def check_limit(obj):
+            before = path.read_bytes()
+            with self.assertRaises(BridgeError) as exc:
+                add(obj)
+            self.assertEqual(exc.exception.code, "LIMIT")
+            self.assertEqual(path.read_bytes(), before)
+
+        path = self.market.local.path
+        coat = CATALOG["yiqikan.conductor"]["1.0.0"]
+        for n in range(s.MAX_INSTALLED):
+            add(custom("custom.timer%d" % n))
+        check_limit(custom("custom.extra"))
+        self.assertEqual(self.market.local.load()[0]["schema"], 1)
+        add(dict(coat, id="custom.coat"))
+        previous = path.read_bytes()
+        self.assertEqual(json.loads(previous)["schema"], 6)
+        with patch("yqk.market.state.LATEST_FORMAT", 5):
+            self.assertEqual(self.cmd("list")["issue"], "NEWER_FORMAT")
+            with self.assertRaises(BridgeError) as exc:
+                self.cmd("repair", confirm=True)
+            self.assertEqual(exc.exception.code, "NEWER_FORMAT")
+            self.assertEqual(path.read_bytes(), previous)
+        self.cmd("uninstall", id="custom.timer0")
+        self.assertEqual(self.market.local.load()[0]["schema"], 5)
+        add(custom("custom.timer0"))
+        for n in range(1, s.MAX_AVATARS):
+            add(dict(coat, id="custom.coat%d" % n))
+        check_limit(dict(coat, id="custom.extra"))
+        check_limit(custom("custom.extra"))
+        page = self.cmd("list", section="avatars", filter="installed", offset=12)
+        self.assertEqual(page["installed"], s.MAX_AVATARS + s.MAX_INSTALLED)
+        self.assertEqual(page["total"], s.MAX_AVATARS)
+        self.assertEqual(len(page["items"]), page["page_size"])
+        self.assertIsNone(page["issue"])
+        for pool in page["capacity"].values():
+            self.assertEqual(pool["used"], pool["limit"])
+        self.assertLess(len(frame(page)), MAX_LINE - 500)
+        self.assertLess(len(frame(self.cmd("avatars"))), MAX_LINE - 500)
+        self.assertLess(path.stat().st_size, s.MAX_STATE)
 
     def test_save_settings_and_revocation_together(self):
         self.install()

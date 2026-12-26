@@ -14,7 +14,10 @@ from . import schema as s
 SOURCES = ("catalog", "local")
 # Earliest reader that understands each installed kind, including disabled ones.
 STATE_FORMAT = {"break": 1, "danmaku": 1, "seekbar": 2, "theme": 3, "wavebar": 4, "avatar": 5}
-LATEST_FORMAT = max(STATE_FORMAT.values())
+# v0.12.0 and older treat more than 32 rows as damage unless explicitly
+# signalled to leave the entire file read-only. The size ceiling is unchanged.
+SPLIT_FORMAT = 6
+LATEST_FORMAT = max(SPLIT_FORMAT, *STATE_FORMAT.values())
 BLOCKED = {
     "STORAGE_ERROR": "暂时读不到插件存档，已暂停插件并会自动重试。请检查文件占用和读取权限。",
     "NEWER_FORMAT": "该存档需要新版播放器，插件已暂停。原文件已保留。",
@@ -69,7 +72,7 @@ def active(state):
     result = {}
     for row in state["installed"].values():
         obj = metadata(row)
-        if row["enabled"] and obj["kind"] != "avatar" and s.compatible(obj):
+        if row["enabled"] and s.slot(obj["kind"]) is not None and s.compatible(obj):
             result[obj["kind"]] = options(row)
     return result
 
@@ -83,9 +86,11 @@ def enable(state, pid, on):
         if set(row["grants"]) != set(s.PERMISSIONS[kind]):
             raise BridgeError("PERMISSION_REQUIRED", "请先在插件详情中允许所需权限")
         # Never layer two handlers on the same control, even across kinds.
-        for other in rows.values():
-            if kind != "avatar" and s.slot(metadata(other)["kind"]) == s.slot(kind):
-                other["enabled"] = False
+        slot = s.slot(kind)
+        if slot is not None:
+            for other in rows.values():
+                if s.slot(metadata(other)["kind"]) == slot:
+                    other["enabled"] = False
     row["enabled"] = on
 
 
@@ -102,7 +107,10 @@ class LocalState:
             s.fields(state, ("schema", "revision", "installed"))
             if (type(state["schema"]) is not int or not 1 <= state["schema"] <= LATEST_FORMAT or
                     type(state["revision"]) is not int or not 0 <= state["revision"] < 2**52 or
-                    not isinstance(state["installed"], dict) or len(state["installed"]) > s.MAX_INSTALLED):
+                    not isinstance(state["installed"], dict)):
+                s.invalid()
+            limit = s.MAX_INSTALLED + (s.MAX_AVATARS if state["schema"] >= SPLIT_FORMAT else 0)
+            if len(state["installed"]) > limit:
                 s.invalid()
         except FileNotFoundError:
             return empty(), None
@@ -112,14 +120,19 @@ class LocalState:
             return empty(), "DAMAGED"
         issue = None
         enabled = set()
+        remaining = {"avatars": s.MAX_AVATARS, "plugins": s.MAX_INSTALLED}
         for pid, row in list(state["installed"].items()):
             try:
                 obj = validate_row(pid, row)
-                if row["enabled"] and obj["kind"] != "avatar":
-                    slot = s.slot(obj["kind"])
+                slot = s.slot(obj["kind"])
+                pool = "avatars" if slot is None else "plugins"
+                if not remaining[pool]:
+                    s.invalid()
+                if row["enabled"] and slot is not None:
                     if slot in enabled:
                         s.invalid()
                     enabled.add(slot)
+                remaining[pool] -= 1
             except BridgeError:
                 issue = "DAMAGED"
                 del state["installed"][pid]
@@ -147,12 +160,14 @@ class LocalState:
                         os.fsync(dst.fileno())
             operation(state)
             state["revision"] = (state["revision"] + 1) % 2**52 or 1
-            if len(state["installed"]) > s.MAX_INSTALLED:
-                raise BridgeError("LIMIT", "最多安装 %d 个插件" % s.MAX_INSTALLED)
-            # Old clients may discard unknown kinds during repair. Use their
-            # read-only newer-format guard until the last such plugin is removed.
-            state["schema"] = max((STATE_FORMAT[validate_row(pid, row)["kind"]]
-                                   for pid, row in state["installed"].items()), default=1)
+            kinds = [validate_row(pid, row)["kind"] for pid, row in state["installed"].items()]
+            avatars = sum(s.slot(kind) is None for kind in kinds)
+            if avatars > s.MAX_AVATARS:
+                raise BridgeError("LIMIT", "最多安装 %d 套形象，请先卸载不常用的形象" % s.MAX_AVATARS)
+            if len(kinds) - avatars > s.MAX_INSTALLED:
+                raise BridgeError("LIMIT", "最多安装 %d 个功能和外观插件，形象单独计数" % s.MAX_INSTALLED)
+            floor = SPLIT_FORMAT if len(kinds) > s.MAX_INSTALLED else 1
+            state["schema"] = max([floor] + [STATE_FORMAT[kind] for kind in kinds])
             if len(json.dumps(state, ensure_ascii=False, indent=1).encode()) >= s.MAX_STATE:
                 raise BridgeError("LIMIT", "插件配置过大")
             write_json(str(self.path), state)

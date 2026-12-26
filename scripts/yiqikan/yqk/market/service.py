@@ -65,6 +65,7 @@ def _summary(pid, catalog, row):
     update = (installed and latest and s.compatible(latest)
               and s.version(latest["version"]) > s.version(installed["version"]))
     return dict(id=pid, kind=item["kind"], name=item["name"], author=item["author"],
+                **s.placement(item["kind"]),
                 sha256=s.digest(item), permissions=item["permissions"],
                 description=item["description"], version=item["version"],
                 compatible=s.compatible(item), installed=bool(row),
@@ -111,9 +112,11 @@ def _theme_card(items, settings):
 def _list(payload, state, catalog, summaries):
     query, category = payload.get("query", ""), payload.get("category", "all")
     only, offset = payload.get("filter", "all"), payload.get("offset", 0)
+    section = payload.get("section", "all")
     group_themes = payload.get("group_themes", False)
     if (not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0
             or type(group_themes) is not bool
+            or section not in ("all", *s.SECTIONS)
             or category not in ("all", *s.PERMISSIONS)
             or only not in ("all", "installed", "enabled", "disabled", "updates")):
         bad()
@@ -122,6 +125,10 @@ def _list(payload, state, catalog, summaries):
     items = []
     presets = {}
     updates = 0
+    # Always describe the whole inventory, even on a search result or a
+    # later page. Do not expose images, filenames or settings in the overview.
+    sections = {key: dict(total=0, installed=0, enabled=0, updates=0) for key in s.SECTIONS}
+    active, slots = {}, {}
     for pid in sorted(catalog.keys() | installed.keys()):
         searchable = None
         if pid in installed:
@@ -130,12 +137,21 @@ def _list(payload, state, catalog, summaries):
             if pid not in summaries:
                 summaries[pid] = (_summary(pid, catalog, None), None)
             info, searchable = summaries[pid]
+        counts = sections[info["section"]]
+        counts["total"] += 1
+        counts["installed"] += int(info["installed"])
+        counts["enabled"] += int(info["enabled"])
+        counts["updates"] += int(bool(info["update"]))
         updates += int(bool(info["update"]))
-        if ((only == "installed" and not info["installed"])
+        if info["enabled"] and info["slot"] is not None:
+            active[info["kind"]] = info["name"]
+            slots[info["slot"]] = {k: info[k] for k in ("id", "kind", "name")}
+        if (section not in ("all", info["section"])
+                or (only == "installed" and not info["installed"])
                 or (only == "updates" and not info["update"])
                 or (only == "enabled" and not info["enabled"])
                 or (only == "disabled" and (not info["installed"] or info["enabled"]))
-                or category not in ("all", info["kind"], s.slot(info["kind"]))):
+                or category not in ("all", info["kind"], info["slot"])):
             continue
         colors = _preset_settings(info, catalog, installed) if group_themes else None
         if terms:
@@ -155,10 +171,11 @@ def _list(payload, state, catalog, summaries):
     items.sort(key=lambda row: (not row["update"], not row["compatible"], row["id"]))
     if presets:
         items = _theme_card(items, presets)
-    active = {metadata(r)["kind"]: metadata(r)["name"] for r in installed.values()
-              if r["enabled"] and metadata(r)["kind"] != "avatar"}
+    avatars = sections["avatars"]["installed"]
+    capacity = dict(plugins=dict(used=len(installed) - avatars, limit=s.MAX_INSTALLED),
+                    avatars=dict(used=avatars, limit=s.MAX_AVATARS))
     return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
-                installed=len(installed), updates=updates)
+                installed=len(installed), updates=updates, sections=sections, slots=slots, capacity=capacity)
 
 
 def _detail(pid, state, catalog, payload, local=None):
@@ -201,7 +218,7 @@ def _detail(pid, state, catalog, payload, local=None):
     info = _summary(pid, catalog, row) if row or group else None
     slot = s.slot(target["kind"])
     active = next((metadata(r)["name"] for i, r in state["installed"].items()
-                   if slot != "avatar" and i != pid and r["enabled"] and s.slot(metadata(r)["kind"]) == slot), None)
+                   if slot is not None and i != pid and r["enabled"] and s.slot(metadata(r)["kind"]) == slot), None)
     return dict(
         manifest=target, sha256=s.digest(target), compatible=s.compatible(target),
         installed=current["version"] if current else None,
@@ -211,7 +228,7 @@ def _detail(pid, state, catalog, payload, local=None):
         needs_grant=bool(row and set(row["grants"]) != set(target["permissions"])),
         source="local" if local else (stored["source"] if stored else "catalog"),
         grants=row["grants"] if row else [], settings=effective,
-        active_other=active,
+        active_other=active, **s.placement(target["kind"]),
         previous=metadata(row["previous"])["version"] if row and row["previous"] else None,
         releases=[{"version": obj["version"], "compatible": s.compatible(obj)}
                   for obj in _versions(group)])

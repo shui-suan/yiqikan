@@ -21,7 +21,8 @@ MAX_PACKAGE = 8192
 MAX_AVATAR_PACKAGE = 58 * 1024
 MAX_INDEX = 512 * 1024
 MAX_RELEASES = 256
-MAX_INSTALLED = 32
+MAX_INSTALLED = 32  # Non-collection packages, and the total limit for older clients.
+MAX_AVATARS = 32
 MAX_STATE = 1024 * 1024
 ID = re.compile(r"[a-z][a-z0-9-]{1,23}\.[a-z][a-z0-9-]{1,30}")
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,3})(?:\.(?:0|[1-9][0-9]{0,3})){2}")
@@ -47,9 +48,28 @@ FIELDS = {"schema", "id", "version", "name", "author", "description", "changes",
           "kind", "permissions", "defaults"}
 
 
+# Placement belongs to the trusted host. A package cannot claim a second
+# slot, select its own install quota or opt out of an exclusive control.
+# (browse section, activation behavior, exclusive slot or None)
+PLACEMENT = {
+    "break": ("features", "feature", "break"),
+    "danmaku": ("appearance", "slot", "danmaku"),
+    "seekbar": ("appearance", "slot", "seekbar"),
+    "wavebar": ("appearance", "slot", "seekbar"),
+    "theme": ("appearance", "slot", "theme"),
+    "avatar": ("avatars", "collection", None),
+}
+SECTIONS = tuple(dict.fromkeys(section for section, _, _ in PLACEMENT.values()))
+
+
 def slot(kind):
-    """Kinds sharing a control also share its category and activation limit."""
-    return "seekbar" if kind == "wavebar" else kind
+    """Only entries with the same non-null slot displace one another."""
+    return PLACEMENT[kind][2]
+
+
+def placement(kind):
+    section, activation, exclusive = PLACEMENT[kind]
+    return dict(section=section, activation=activation, slot=exclusive)
 
 
 def invalid(message="插件格式不正确"):
@@ -244,17 +264,35 @@ def release(obj):
     return {"sha256": digest(obj), "manifest": obj}
 
 
-def check_release(row, *, skip_unknown=False):
+def _envelope(row):
     fields(row, ("sha256", "manifest"))
     obj = row["manifest"]
     _metadata(obj)
-    if not skip_unknown or obj["kind"] in PERMISSIONS:
-        _behavior(obj)
-    elif not isinstance(obj["defaults"], dict) or not isinstance(obj["permissions"], list):
+    if not isinstance(obj["defaults"], dict) or not isinstance(obj["permissions"], list):
         invalid()
     if digest(obj) != row["sha256"]:
         invalid("插件校验失败，内容与索引不一致")
     return obj
+
+
+def check_release(row):
+    obj = _envelope(row)
+    _behavior(obj)
+    return obj
+
+
+def _readable(obj):
+    # Future APIs can change the parameters of a known kind. Only the feed
+    # reader skips unknown shapes. Keep recognizable incompatible listings.
+    if obj["kind"] not in PERMISSIONS:
+        return False
+    try:
+        _behavior(obj)
+    except BridgeError:
+        if obj["api"]["min"] > API:
+            return False
+        raise
+    return True
 
 
 def catalog(rows, *, skip_unknown=False):
@@ -262,7 +300,7 @@ def catalog(rows, *, skip_unknown=False):
         invalid("索引条目数量不合法")
     result = {}
     for row in rows:
-        obj = check_release(row, skip_unknown=skip_unknown)
+        obj = _envelope(row) if skip_unknown else check_release(row)
         key = obj["id"]
         versions = result.setdefault(key, {})
         if obj["version"] in versions:
@@ -275,8 +313,12 @@ def catalog(rows, *, skip_unknown=False):
     if skip_unknown:
         # Only the feed reader can opt in. Check the entire envelope, hashes
         # and namespace collisions before discarding unsupported entries.
-        result = {key: group for key, group in result.items()
-                  if next(iter(group.values()))["kind"] in PERMISSIONS}
+        supported = {}
+        for key, group in result.items():
+            versions = {ver: obj for ver, obj in group.items() if _readable(obj)}
+            if versions:
+                supported[key] = versions
+        result = supported
         if not result:
             invalid("索引中没有当前播放器支持的插件类型")
     return result
