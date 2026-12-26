@@ -401,11 +401,32 @@ function reset(w, h, data, meta) {
   select(1);
   changed = false;
 }
+// 和播放器同一张换格表（ui/hall-pixel.js 的 PLAY）。t 是开始后的秒数，beat 是全场的拍子，返回第几格（从 0 数）
+const swing = (t,speed) => [0,1,2,1][Math.floor(t*speed)%4], walk = t => swing(t,9);
+const POSES = [
+  t => swing(t,9),
+  t => swing(t,11),
+  (t,beat) => { const w = Math.sin(beat*Math.PI*2); return w < -.35 ? 0 : w > .35 ? 2 : 1; },
+  t => t < .14 ? 0 : t < .28 ? 1 : Math.floor((t-.28)*2.4)%2 ? 1 : 2,
+  t => [0,0,1,2,2,1][Math.floor(t*6.5)%6],
+  t => t < .32 ? 0 : 1+Math.floor(t*(t < 1.1 ? 16 : 5))%2,
+  t => t > 1.75 && t < 2.75 ? 2 : Math.floor(t*13)%2,
+  t => swing(t,5)
+];
 function play() {
-  const seq = ++playId, row = Number($("pose").value);
-  const cycle = row < 4 ? [row,2,3,1,row].map(n => n*3+1) : [1,0,1,2,1,0,1,2,1].map(n => row*3+n);
+  const seq = ++playId, row = Number($("pose").value), from = performance.now();
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return show(row*3+1);
-  cycle.forEach((v,j) => setTimeout(() => { if(seq === playId) show(v); },j*(row < 4 ? 280 : 155)));
+  // 朝向：左右步都画了就先走几步，再转一圈
+  const stroll = row < 4 && [0,2].every(j => cells[row*3+j].some(Boolean)) ? 1.1 : 0, end = row < 4 ? stroll+1.12 : 2.8;
+  let last = -1;
+  const step = () => {
+    if (seq !== playId) return;
+    const t = (performance.now()-from)/1000;
+    const n = t >= end ? row*3+1 : row > 3 ? row*3+POSES[row-4](t,t*1.05) : t < stroll ? row*3+walk(t) : [row,2,3,1][Math.floor((t-stroll)/.28)]*3+1;
+    if (n !== last) show(last = n);
+    if (t < end) requestAnimationFrame(step);
+  };
+  step();
 }
 function bucket(start, color) {
   const pixels = cells[selected], target = pixels[start];

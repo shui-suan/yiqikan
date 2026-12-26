@@ -327,7 +327,9 @@
 
   // ---------------------------------------------------------------- 小人
   /** 每个动作怎么翻那三格。b 是全场共用的拍子。 */
+  // 换格的顺序和快慢。市场预览直接用这张表，像素工坊的试播里有一份一样的。
   const PLAY = {
+    walk: t => [0, 1, 2, 1][floor(t * 9) % 4],
     laugh: t => [0, 1, 2, 1][floor(t * 9) % 4], clap: t => [0, 1, 2, 1][floor(t * 11) % 4],
     cheer: (t, b) => { const w = sin(b * PI * 2); return w < -.35 ? 0 : w > .35 ? 2 : 1; },
     heart: t => t < .14 ? 0 : t < .28 ? 1 : floor((t - .28) * 2.4) % 2 ? 1 : 2, popcorn: t => [0, 0, 1, 2, 2, 1][floor(t * 6.5) % 6],
@@ -416,8 +418,9 @@
       const full = act >= 0 && s.present[(act + 4) * 3 + 1], ready = id === "cheer" || m.face === 0;
       let row = m.face, col = 1;
       if (full && ready) { row = act + 4; col = calm ? 1 : PLAY[id](m.act.t, beat); }
-      else if (m.walk && m.walk.t >= 0) col = [0, 1, 2, 1][floor(m.walk.t * 9) % 4];
+      else if (m.walk && m.walk.t >= 0) col = PLAY.walk(m.walk.t);
       else if (!calm && act >= 0) col = floor(m.act.t * 6) % 2 ? 0 : 2;            // 只画了四个朝向：原地踏两步
+      if (!s.extra && row === 0 && (id === "petted" || m.press > 0) && s.present[13]) { row = 4; col = 1; }      // 别人画的没有眯眼那格，借大笑的
       if (s.extra && row === 0 && !m.act?.id?.match(/wave/)) {                      // 自带形象多三格：眯眼、眨眼、打盹
         if (id === "petted" || m.press > 0) { row = 12; col = 0; } else if (m.state === "doze" || m.nap > .6) { row = 12; col = 2; } else if (!calm && (t + m.phase * 3) % 3.7 < .12) { row = 12; col = 1; }
       }
@@ -437,5 +440,5 @@
     return { actor, zoom, cellOf };
   }
 
-  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, troupe, canvas, hex, BAYER };
+  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, troupe, canvas, hex, BAYER };
 })(window);

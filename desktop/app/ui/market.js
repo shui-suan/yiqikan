@@ -395,9 +395,16 @@
           const current = ++seq, row = Number(select.value);
           frame(canvas, sprite, row);
           if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-          [0, 1, 2, 1].forEach((col, i) => setTimeout(() => {
-            if (current === seq && !dead && box.isConnected) frame(canvas, sprite, row, col);
-          }, 135 * (i + 1)));
+          // The same frame table as the hall itself, so the mirror tells the truth.
+          const pose = YqkPixel.PLAY[row < 4 ? "walk" : YqkSprites.ACTS[row - 4]], from = performance.now(), last = row < 4 ? .9 : 2.8;
+          let shown = 1;
+          const step = () => {
+            if (current !== seq || dead || !box.isConnected) return;
+            const t = (performance.now() - from) / 1000, col = t < last ? pose(t, t * 1.05) : 1;
+            if (col !== shown) frame(canvas, sprite, row, shown = col);
+            if (t < last) requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
         };
         select.onchange = play;
         box.querySelector("button").onclick = play;

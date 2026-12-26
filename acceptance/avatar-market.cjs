@@ -74,6 +74,21 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   await p.waitForFunction(() => !document.querySelector(".mk-row .mk-theme"));
   await row.locator(".mk-avatar canvas").waitFor();
   await snap("gallery");
+  // 带动作的一套：比心从第 1 格抬手，之后只在 2、3 格之间换，和放映厅里一样
+  await p.locator('[data-market-id="yiqikan.petal"]').getByRole("button", { name: "预览 山樱来信" }).click();
+  await p.waitForFunction(() => document.querySelector(".mk-figure select")?.options.length === 12);
+  const poses = await p.evaluate(async () => {
+    const c = document.querySelector(".mk-figure canvas"), s = document.querySelector(".mk-figure select"), seen = [];
+    s.value = "7"; s.onchange();
+    for (const from = performance.now(); performance.now() - from < 2300;) {
+      await new Promise(requestAnimationFrame);
+      const now = c.toDataURL();
+      if (seen.at(-1) !== now) seen.push(now);
+    }
+    return seen.map(v => seen.indexOf(v));
+  });
+  assert(new Set(poses).size === 3 && new Set(poses.slice(-4)).size === 2, "三格都用到，最后四次只剩两格来回：" + poses);
+  await p.locator('[data-mk="back"]').click();
   await row.getByRole("button", { name: "预览 夜班站长" }).click();
   const sprite = p.locator(".mk-figure canvas");
   await p.waitForFunction(() => document.querySelector(".mk-figure canvas")?.width === 48);
@@ -143,6 +158,22 @@ test("像素工坊整套换色、画笔镜像与撤销、导出行走图与安�
     assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.equal(await p.locator("#frames button").count(),12);
   }
+  // 试播和播放器里的换格一模一样
+  await p.addScriptTag({ path: path.resolve(__dirname, "../desktop/app/ui/hall-pixel.js") });
+  assert.deepEqual(await p.evaluate(() => {
+    const off = [], names = ["laugh", "clap", "cheer", "heart", "popcorn", "shock", "hide", "cry"];
+    for (let t = 0; t < 5; t += 1 / 60) {
+      names.forEach((n, i) => { if (POSES[i](t, t * 1.05) !== YqkPixel.PLAY[n](t, t * 1.05)) off.push(n + t); });
+      if (walk(t) !== YqkPixel.PLAY.walk(t)) off.push("walk" + t);
+    }
+    return off;
+  }), []);
+  const label = () => p.locator("#preview-label").textContent();
+  await p.selectOption("#pose", "0");
+  await p.click("#play");
+  const turned = new Set();
+  for (const from = Date.now(); Date.now() - from < 2600;) turned.add(await label());
+  assert(turned.size >= 4 && await label() === "正面", [...turned].join());
   await p.locator("#hex").fill("#30CCAA");
   await p.locator("#hex").press("Tab");
   await p.click("#recolor");

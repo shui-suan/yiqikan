@@ -18,6 +18,8 @@
   - `hall.js` 是放映页里的脑子：`YqkHall.mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping, showToast, gesture, openMenu })` 决定谁坐哪、灯和幕布、鼠标键盘，返回 `{ event, key, update, menu, bind, act, setView, hide, view, choice, destroy }`。坐后排只是给 `#video-slot` 设外边距，影片仍由 mpv 画，不碰播放和同步。选择和形象存在 `localStorage["yqk.hall"]`，两扇窗口共用。
   - `hall-stage.js` 是舞台：`YqkStage.mount(box, { report })` 只听 `tell({ t, … })` 里的消息来画，自己不拿任何状态。正式版里它跑在 `hall.html`，由宿主贴在画面上面，和放映页用 `BroadcastChannel("yqk.hall")` 说话，谁先打开都行（`who` / `hello`），网页重开后会补发当前状态。没有透明层时画在本页最上面，两边是同一份代码。
   - `hall-cast.js` 是演员：八种形象、动作和道具都用画布现画，没有图片素材。加一个动作，在 `ACTS` 里写 `run(t, p, c)`，按时间改姿势 `p`，返回表情。要能从背后看清，手和道具得露在头外面，或者转过身来。`pose(id, look, px, near)` 画一张小图。
+  - 像素画风是默认画风，分在四个文件里。`hall-doll.js` 按配方画出整张行走图，`hall-sprites.js` 解码 PNG 并画各处的小图，`hall-pixel.js` 画墙、幕布、沙发、小人和粒子，`hall-closet.js` 是衣柜和捏人。所有东西先落在画格上，一格等于整数个屏幕像素，不旋转，也不用半透明，明暗按银幕的颜色逐点算。动作的换格顺序写在 `hall-pixel.js` 的 `PLAY` 里，市场预览直接用它。像素工坊是单个离线网页，里面有一份相同的 `POSES`，要改就两边一起改，`acceptance/avatar-market.cjs` 会逐帧比对。形象图的规格见 [AVATAR.md](../../../docs/AVATAR.md)。
+  - 按住朋友的头是 `hall.js` 里的 `rub`。手的位置只画在自己这边，朋友收到的是每 0.9 秒一次的普通 `pat`，没有新的消息。松手靠宿主的 `up` 手势。
   - `client.hall` 说明能不能盖在画面上：正式客户端是 `"layer"`，预览页打开「放映厅」时是 `"page"`，没有就不开。舞台不收鼠标，画面上的鼠标由宿主报告（`window.gesture`、`window.track`）。
   - 平静时每秒只画二十多帧，暂停 20 秒后停下。窗口被挡住或最小化时，宿主会让透明层休息。画面的颜色约 0.4 秒取一次（`window.light`）。减少动态效果时没有走动、飞行和纸屑，只换姿势。不要整片的闪光。
 - `floats.js`：画面两侧的锁和三角。原生画面盖在网页上面，挖洞只能有锯齿的硬边，所以网页把按钮画成两张透明 PNG（平时、悬停），由宿主贴成半透明子窗口。`YqkFloats.face(el, dpr)` 给出位置和样子，`images(name)` 给出图片。元素用 `data-float="lock|ear"`、`data-side`、`data-icon`、`data-label` 标明，不再写 `data-video-hole`。点击由宿主以 `window.float` 事件传回，网页再触发对应元素。画法里的尺寸和颜色要跟 `controls.css` 保持一致。面板那只三角（`#yqk-dock-ear`）与它同为 16×64，按宿主给的 `seam`（两张网页正中的高度差）对齐，开着功能页也显示。
