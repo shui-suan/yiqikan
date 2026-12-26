@@ -135,6 +135,92 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             await net.run()
         self.assertEqual(delays, [1, 2, 4, 8, 15, 15])
 
+    async def test_pongs_cannot_keep_a_missing_room_snapshot_alive(self):
+        attempts = []
+        recovered = asyncio.Event()
+
+        async def session(reader, writer):
+            attempts.append(now())
+            if len(attempts) == 1:
+                writer.write(encode({"t": "welcome", "v": PROTO_VERSION, "live": True}))
+                await writer.drain()
+                await reader.readline()
+                writer.write(encode({"t": "joined"}))
+                # Keep the socket busy, without the required first snapshot.
+                for _ in range(180):
+                    writer.write(encode({"t": "pong", "c": now(), "s": now() + 900}))
+                    await writer.drain()
+                    await asyncio.sleep(.015)
+            elif await self.join(reader, writer):
+                recovered.set()
+                await reader.read()
+
+        with patch("yqk.netclient.SILENCE_TIMEOUT", .25):
+            await self.connect(session)
+            await asyncio.wait_for(recovered.wait(), 2.3)
+            await asyncio.sleep(.03)
+            self.assertEqual([s for s, _ in self.status], ["disconnected", "connected"])
+            self.assertEqual(self.received, [("joined", None, None), ("room", None, None)])
+            self.assertFalse(self.net.live_capable)
+            self.assertEqual(len(attempts), 2)
+            self.assertGreaterEqual(attempts[1] - attempts[0], 1.20)
+            self.net.stop()
+
+    async def test_disconnect_clears_timing_and_capabilities_during_backoff(self):
+        async def session(reader, writer):
+            if await self.join(reader, writer):
+                msg = decode(await reader.readline())
+                writer.write(encode(dict(t="pong", c=msg["c"], s=now()+100)))
+                await writer.drain()
+                await asyncio.sleep(.05)
+
+        await self.connect(session)
+        for _ in range(150):
+            if any(status == "disconnected" for status, _ in self.status):
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual([k for k, _ in self.status], ["connected", "disconnected"])
+        self.assertFalse(self.net.connected)
+        self.assertIsNone(self.net.writer)
+        self.assertIsNone(self.net.server_now())
+        self.assertIsNone(self.net.rtt)
+        self.assertFalse(self.net._samples)
+        self.assertFalse(self.net.live_capable)
+        self.assertFalse(self.net.send({"t": "ping"}))
+
+    async def test_closing_room_before_snapshot_is_terminal(self):
+        async def session(reader, writer):
+            writer.write(encode({"t": "welcome", "v": PROTO_VERSION}))
+            await writer.drain()
+            await reader.readline()
+            writer.write(encode({"t": "joined"}) + encode({"t": "bye"}))
+            await writer.drain()
+        await self.connect(session)
+        await asyncio.wait_for(self.task, 1)
+        self.assertEqual(self.received, [("bye", None, None)])
+        self.assertFalse(self.status)
+        self.assertFalse(self.net.connected)
+
+    async def test_stop_while_waiting_for_initial_state_is_immediate(self):
+        waiting = asyncio.Event()
+        async def session(reader, writer):
+            writer.write(encode({"t": "welcome", "v": PROTO_VERSION, "live": True}))
+            await writer.drain()
+            await reader.readline()
+            writer.write(encode({"t": "joined"}))
+            await writer.drain()
+            waiting.set()
+            await reader.read()
+        await self.connect(session)
+        await asyncio.wait_for(waiting.wait(), 1)
+        await asyncio.sleep(.05)
+        self.assertFalse(self.net.connected)
+        self.assertFalse(self.net.live_capable)
+        self.net.stop()
+        await asyncio.wait_for(self.task, .5)
+        self.assertFalse(self.received)
+        self.assertFalse(self.status)
+
     def test_unusable_clock_sample_does_not_poison_following(self):
         net = NetClient("127.0.0.1", 1, "", "", "", "", None, None)
         net._on_pong(dict(c=now()-.05, s=now()+.25))

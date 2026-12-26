@@ -40,6 +40,37 @@ class CacheSync(unittest.IsolatedAsyncioTestCase):
         s.m["paused-for-cache"] = flag
         await s._on_prop("paused-for-cache", flag, old)
 
+    async def test_delayed_packets_belong_to_one_tcp_session(self):
+        s = self.s
+        old = s.net.writer
+        s.net.writer = object()
+        s._on_server = AsyncMock()
+        for kind in ("joined", "room", "sync", "state", "playlist", "bye"):
+            await s._from_socket(s.net, old, {"t": kind})
+        await s._from_socket(Mock(), s.net.writer, {"t": "state"})
+        s._on_server.assert_not_awaited()
+        fresh = {"t": "room", "current": 15}
+        await s._from_socket(s.net, s.net.writer, fresh)
+        s._on_server.assert_awaited_once_with(fresh)
+        s._on_server.reset_mock()
+        s.net.writer = None
+        await s._from_socket(s.net, old, {"t": "playlist"})
+        await s._from_socket(s.net, old, {"t": "bye"})
+        s._on_server.assert_awaited_once_with({"t": "bye"})
+
+    async def test_offline_clears_seek_intent_without_loading_or_sharing(self):
+        s = self.s
+        s.private = True
+        s._room_clock_at = self.t
+        s.pending_ctl, s.user_seeking, s.own_seek = (5, 105, 95), self.t, (95, self.t)
+        s.net.connected = False
+        await s._on_net_status("disconnected", "reset")
+        self.assertFalse(s.joined)
+        self.assertTrue(s.private)
+        self.assertEqual((s.pending_ctl, s.user_seeking, s.own_seek, s._room_clock_at), (None,) * 4)
+        s.net.send.assert_not_called()
+        self.command.assert_not_awaited()
+
     async def state(self, cause, pos, paused=False):
         s = self.s
         await s._on_server(dict(t="sync" if cause == "sync" else "state", cause=cause,

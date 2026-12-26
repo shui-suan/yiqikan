@@ -91,6 +91,23 @@ class NetClient:
             await self._wait(asyncio.sleep(delay))
             delay = min(delay * 2, 15.0)
 
+    async def _first_snapshot(self, reader):
+        # A transport can still send pongs while its room is unavailable.
+        # Keep one deadline across all messages until we have a baseline.
+        deadline = now() + SILENCE_TIMEOUT
+        while True:
+            remaining = deadline - now()
+            if remaining <= 0:
+                raise asyncio.TimeoutError("等待房间状态超时")
+            line = await asyncio.wait_for(reader.readline(), remaining)
+            if not line:
+                raise ConnectionError("未收到房间状态，服务器关闭了连接")
+            msg = decode(line)
+            if msg["t"] in ("room", "bye"):
+                return msg
+            if msg["t"] == "error":
+                raise ConnectionError(msg.get("text") or "房间暂不可用")
+
     async def _session(self):
         try:
             reader, writer = await asyncio.wait_for(
@@ -122,8 +139,7 @@ class NetClient:
                 raise AuthError("服务器协议版本 v%s 与插件 v%d 不兼容" % (welcome.get("v"), PROTO_VERSION))
             hello = {"t": "hello", "v": PROTO_VERSION, "client": "yiqikan/" + APP_VERSION,
                      "name": self.name, "room": self.room, "sid": self.sid}
-            self.live_capable = welcome.get("live") is True
-            if self.live_capable:
+            if welcome.get("live") is True:
                 hello["live"] = True
             if welcome.get("art") is True:
                 hello["art"] = True
@@ -145,17 +161,25 @@ class NetClient:
                 raise ConnectionError(first.get("text", "被服务器拒绝"))
             if first.get("t") != "joined":
                 raise ConnectionError("握手失败")
+            self._has_joined = True
+            snapshot = await self._first_snapshot(reader)
+            if self.stopped:
+                return
+            if snapshot["t"] == "bye":
+                self.on_message(snapshot)
+                self.stopped = True
+                return
+            # Don't let local controls act on the previous room's state
+            # while its replacement is still in flight.
+            self._received_room = True
             self.writer = writer
             self.connected = True
-            self._has_joined = True
-            self._samples = []
-            # A reconnect may reach a restarted server with a different
-            # monotonic origin. Do not apply old offsets to the first snapshot.
-            self.offset = self.rtt = None
+            self.live_capable = hello.get("live") is True
             self.name = first.get("name", self.name)
             self.room = first.get("room", self.room)
             self.on_status("connected", welcome.get("motd", ""))
             self.on_message(first)
+            self.on_message(snapshot)
             ping_task = asyncio.ensure_future(self._pinger())
             while not self.stopped:
                 line = await asyncio.wait_for(reader.readline(), SILENCE_TIMEOUT)
@@ -165,12 +189,14 @@ class NetClient:
                 if msg["t"] == "pong":
                     self._on_pong(msg)
                 else:
-                    if msg["t"] == "room":
-                        self._received_room = True
                     self.on_message(msg)
         finally:
             self.connected = False
             self.writer = None
+            # A new connection may even use a different monotonic origin.
+            self.offset = self.rtt = None
+            self._samples.clear()
+            self.live_capable = False
             if ping_task:
                 ping_task.cancel()
             try:

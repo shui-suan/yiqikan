@@ -1313,6 +1313,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.lookup.disconnect()
             await self._end_chase("连接断开，已停止追赶")
             await self._set_slow(False)
+            self.pending_ctl = self.user_seeking = self.own_seek = None
             self._room_clock_at = None
             self.joined = False
             self._reset_hall(reconnect=True)
@@ -1433,7 +1434,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 if self.bridge.queue.qsize() < 32 and incoming.allow(t):
                     post(self._receive_act, net.writer, msg, t)
             else:
-                post(self._from_net, net, self._on_server, msg)
+                post(self._from_socket, net, net.writer, msg)
 
         net = NetClient(host, port, self.my_name, self.room_name, password, self.sid,
                         on_message=receive,
@@ -1451,6 +1452,17 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if net is self.net:             # not a leftover of an earlier connection
             await fn(*args)
             self._changed()
+
+    async def _from_socket(self, net, writer, msg):
+        # A NetClient survives reconnects. A queued packet from its old TCP
+        # stream must never load a movie, seek or close the replacement room.
+        if net is not self.net:
+            return
+        if writer is not net.writer:
+            if net.writer is not None or msg["t"] not in ("bye", "chat", "error"):
+                return
+        await self._on_server(msg)
+        self._changed()
 
     async def _disconnect(self, quiet=False):
         self.lookup.disconnect()
