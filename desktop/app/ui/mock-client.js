@@ -118,6 +118,28 @@
       },
     };
 
+    // 放映厅的演示片：一张晚霞。画面、截图和银幕的光都取自它。
+    let sunset = null;
+    function film() {
+      if (sunset) return sunset;
+      const c = document.createElement("canvas"), g = c.getContext("2d");
+      c.width = 1600; c.height = 900;
+      const sky = g.createLinearGradient(0, 0, 0, 900);
+      [[0, "#2b2a5a"], [.45, "#c65a6b"], [.7, "#ffb36b"], [.72, "#3a2a4a"], [1, "#1b1630"]].forEach(function (s) { sky.addColorStop(s[0], s[1]); });
+      g.fillStyle = sky; g.fillRect(0, 0, 1600, 900);
+      g.fillStyle = "#ffe6b0"; g.beginPath(); g.arc(1050, 560, 90, 0, 7); g.fill();
+      g.fillStyle = "#150f22"; g.beginPath(); g.moveTo(0, 900);
+      for (let x = 0; x <= 1600; x += 80) g.lineTo(x, 700 + 60 * Math.sin(x / 140));
+      g.lineTo(1600, 900); g.fill();
+      const t = document.createElement("canvas"), tg = t.getContext("2d"), rgb = [];
+      t.width = 12; t.height = 5;
+      tg.imageSmoothingQuality = "high";
+      tg.drawImage(c, 0, 0, 12, 5);
+      const d = tg.getImageData(0, 0, 12, 5).data;
+      for (let i = 0; i < 60; i++) rgb.push(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+      return sunset = { url: c.toDataURL("image/jpeg", .9), rgb: rgb };
+    }
+
     function emit(type, payload) {
       listeners.forEach(function (fn) {
         try { fn({ type: type, payload: payload }); } catch (e) {}
@@ -207,6 +229,7 @@
         mapping: sim.room.mapping || null,
         ready: sim.room.ready,
         osd_chat: sim.room.osd_chat,
+        hall: !!api.hall,
         latency_ms: sim.room.latency_ms,
         sync_text: sim.room.sync_text,
         missing_file: sim.room.missing_file,
@@ -434,8 +457,11 @@
         return { copied: true };
       }
 
+      if (type === "window.hall") return { layer: false };
+      if (type === "window.light") return { rgb: film().rgb };
       if (type === "window.snapshot") {
         if (!sim.playback.loaded) throw { code: "NO_VIDEO", message: "当前没有可截取的画面" };
+        if (api.hall) return { url: film().url, width: 1600, height: 900 };
         const w = Math.min(960, Math.max(320, Number(p.max_width) || 960));
         const h = Math.round(w * 9 / 16);
         try {
@@ -932,6 +958,16 @@
           sim.room.osd_chat = Boolean(a.enabled);
           return { osd_chat: sim.room.osd_chat };
         }
+        if (act === "room.act") {
+          const back = Object.assign({ from: sim.room.me, room_session: a.room_session }, a);
+          setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
+          return { sent: true };
+        }
+        if (act === "room.look") {
+          sim.room.members.forEach(function (m) { if (m.me) m.look = a.look; });
+          pushRoom();
+          return { look: a.look };
+        }
         if (act === "room.chat") {
           const msg = { from: sim.room.me || "我", time: "刚刚", text: String(a.text || "") };
           sim.room.chat.push(msg);
@@ -1159,6 +1195,10 @@
     // 仅在预览模式下给 #video-slot 渲染一个克制的占位画面；正式宿主不注入此函数，#video-slot 保持空白给 mpv
     function renderPreviewCanvas(slotEl, uiState) {
       const pb = uiState.playback;
+      if (api.hall && uiState.view !== "home") {
+        slotEl.innerHTML = '<div style="height:100%;background:url(' + film().url + ') center/contain no-repeat #000"></div>';
+        return;
+      }
       if (uiState.view === "home") {
         slotEl.innerHTML = '<div style="height:100%;display:grid;place-content:center;text-align:center;background:linear-gradient(145deg,#1d2639,#44332e);color:#fff;font-size:13px">' +
           (pb.paused ? "已暂停" : "播放中 · " + escText(pb.rate) + "×") + '</div>';
@@ -1311,7 +1351,8 @@
       emit("state.snapshot", makeSnapshot());
     }
 
-    return {
+    const api = {
+      hall: "",               // 由预览页打开放映厅
       request: request,
       onEvent: onEvent,
       // Preview and tests only: pretend the desktop window sent an event (e.g. window.gesture).
@@ -1327,6 +1368,7 @@
       renderPreviewCanvas: renderPreviewCanvas,
       loadPreset: loadPreset,
     };
+    return api;
   }
 
   global.YqkMockClient = { create: createMockClient };

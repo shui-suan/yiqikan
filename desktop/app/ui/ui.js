@@ -244,6 +244,7 @@
         mapping: null,
         ready: false,
         osdChat: true,
+        hall: false,           // 房间服务器会不会转发动作和形象
         latencyMs: null,
         syncText: "",
         missingFile: "",
@@ -404,6 +405,7 @@
         '<div class="yqk-play-group">' +
           '<button type="button" class="yqk-btn quiet sm yqk-num" id="yqk-btn-rate" data-act="ctrl-rate" title="选择播放速度" disabled>1×</button>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-sub" data-act="ctrl-sub" title="弹幕设置" hidden><span class="yqk-han">弹</span></button>' +
+          (client.hall ? '<button type="button" class="yqk-btn icon" id="yqk-btn-hall" data-tool="hall" aria-label="放映厅" title="放映厅：和朋友坐在一起看（H 换座位）">' + icon("seat", 19) + '</button>' : "") +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-fs" data-act="ctrl-fullscreen" title="全屏（F）">' + icon("full", 18) + '</button>' +
         '</div>' +
       '</div>';
@@ -431,8 +433,9 @@
     let lastDockEarKey = "";
     let lastSideEarKey = "";
 
+    let hall = null;
     const tools = global.YqkControls
-      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar })
+      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, hall: () => hall })
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
     // 悬停时说清楚松手会跳到哪、影响谁。
@@ -610,7 +613,13 @@
     const boom = global.YqkExplode ? global.YqkExplode.mount({ shell: elShell, slot: elVideoSlot, st, client, motion, icon, avatar,
       snapshot: requestSnapshot, screens: listScreens, go: openScreen,
       changed: () => { if (st.drawer?.type === "settings") renderDrawer(true); },
+      cover: on => hall?.hide(on),
     }) : { active: false, toggle() {}, abort() {}, destroy() {} };
+
+    // 放映厅：画面上坐着的小人。client.hall 说明有没有盖在画面上的透明层，没说就不开。
+    if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
+      call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
+      gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall") });
 
     function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
@@ -697,6 +706,7 @@
         if (destroyed || seq !== flipSeq) return;
         ghost.remove();
         flipGhost = null;
+        hall?.update();
       }, 230);
     }
 
@@ -1321,6 +1331,7 @@
       if (typeof data.trash_count === "number") r.trashCount = Math.max(0, data.trash_count);
       if (typeof data.ready === "boolean") r.ready = data.ready;
       if (typeof data.osd_chat === "boolean") r.osdChat = data.osd_chat;
+      if (typeof data.hall === "boolean") r.hall = data.hall;
       if (data.latency_ms !== undefined) r.latencyMs = data.latency_ms;
       if (typeof data.sync_text === "string") r.syncText = data.sync_text;
       if (data.missing_file !== undefined) r.missingFile = data.missing_file || "";
@@ -1349,6 +1360,7 @@
       if (!r.active) {
         r.loading = false;
         r.waiting = false;
+        r.hall = false;
         r.title = "";
         chatDraft = "";
         chatSession++;
@@ -1388,6 +1400,7 @@
           readyTimedOut = true;
           renderVideoSlot();
           renderDeck();
+          hall?.update();
           notifyLayout();
         }, 10000);
       } else if (!waitingFrame && readyTimeout) {
@@ -1572,6 +1585,7 @@
         explodeAt(r.left + r.width * payload.x, r.top + r.height * payload.y);
         return;
       }
+      if (hall && hall.event(type, payload)) return;
       if (type.indexOf("window.") === 0) tools.event(type, payload);
 
       if (type === "state.snapshot") {
@@ -1619,6 +1633,7 @@
         if (!showPlayerStage()) {
           updateLandingPlaybackText();
         }
+        hall?.update();
       } else if (type === "appearance.updated") {
         applyAppearance(payload || {});
       } else if (type === "queue.updated") {
@@ -1738,6 +1753,7 @@
           if (Array.isArray(data.members)) st.room.members = data.members.slice();
           renderHeader();
           renderSideBody();
+          hall?.update();
         } else if (name === "room.playlist") {
           if (Array.isArray(data.items)) setRoomPage(data);
           renderStageBanner();
@@ -2019,7 +2035,7 @@
 
     async function syncCall(action, args) {
       // A WebView request can arrive after the other window has changed rooms.
-      if (/^room\.(?:add|chat|remove|select|move|collect|trash_(?:restore|purge|clear))$/.test(action)) {
+      if (/^room\.(?:add|chat|act|look|remove|select|move|collect|trash_(?:restore|purge|clear))$/.test(action)) {
         args = { room_session: st.room.session ?? null, ...args };
       }
       return client.request("plugin.call", {
@@ -2671,6 +2687,12 @@
       elStageBanner.hidden = true;
     }
 
+    /** 画面还没出来。等太久就放行，免得一直挡着。 */
+    function filmLoading() {
+      const p = st.playback;
+      return Boolean(st.loadingLabel || p.replacing || (p.loaded && p.has_video && p.ready === false && !readyTimedOut));
+    }
+
     function renderVideoSlot() {
       const fullVisible = showPlayerStage();
       const miniVisible = showMiniVideo();
@@ -2681,7 +2703,7 @@
         if (elVideoSlot.firstChild) elVideoSlot.innerHTML = "";
         return;
       }
-      if (st.loadingLabel || st.playback.replacing || (st.playback.loaded && st.playback.has_video && st.playback.ready === false && !readyTimedOut)) {
+      if (filmLoading()) {
         const label = st.loadingLabel || st.playback.title || "影片";
         const now = elVideoSlot.querySelector(".yqk-slot-empty.is-loading");
         if (now && now.dataset.label === label && now.classList.contains("is-mini") === miniVisible) return;
@@ -3830,6 +3852,7 @@
       renderNav();
       renderDrawer(false);
       renderSideBody();
+      hall?.update();
       notifyLayout();
     }
 
@@ -4946,6 +4969,7 @@
       }
       if (e.ctrlKey || e.altKey || e.metaKey || !showPlayerStage() || st.drawer) return;
 
+      if (hall && hall.key(e)) return;
       if (tools.key(e)) return;
       if (st.locked) return;
       if (e.key === " ") {
@@ -4986,6 +5010,7 @@
       unmount: function () {
         destroyed = true;
         boom.destroy();
+        hall?.destroy();
         document.removeEventListener("mousedown", middleDown);
         document.removeEventListener("auxclick", middleUp);
         cancelTransition();
@@ -5018,6 +5043,7 @@
       },
       refresh: loadInitialState,
       isSwitching: () => boom.active,
+      get hall() { return hall; },
       closeDrawer: closeDrawer,
       setTheme: setTheme,
       setDropState: setDropState,

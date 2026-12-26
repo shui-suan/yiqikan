@@ -66,7 +66,7 @@
     el.style.colorScheme = css.colorScheme;
   }
 
-  function mount({ shell, slot, st, client, motion, icon, avatar, snapshot, screens, go, changed }) {
+  function mount({ shell, slot, st, client, motion, icon, avatar, snapshot, screens, go, changed, cover = () => {} }) {
     let view = null, waiting = false, seq = 0;
     const follow = new ResizeObserver(() => place());
 
@@ -282,6 +282,7 @@
       await painted();
       if (gone()) return false;
       // 这时网页里摆着同一帧画面，盖住视频窗口也看不出接缝
+      if (!mine.covered) cover(true);
       if (mine.film && !mine.covered && client.setVideoCover) client.setVideoCover(true);
       mine.covered = true;
       if (!mine.calm) {
@@ -573,6 +574,7 @@
       mine.pointer = null;
       mine.debris.style.transform = "";
       mine.root.remove();
+      cover(false);
       if (mine.img) mine.img.remove();
     }
 

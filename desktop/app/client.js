@@ -58,7 +58,8 @@
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
       if (type !== "window.open_files" && type !== "window.open_subtitle") {
         entry.timer = setTimeout(() => settle(id, null,
-          failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")), type === "window.snapshot" ? 80 : 50000);
+          failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")),
+          { "window.snapshot": 80, "window.light": 2000, "window.track": 2000 }[type] || 50000);
       }
       try {
         if (files) host.postMessageWithAdditionalObjects(msg, files);
@@ -217,6 +218,7 @@
   let layoutKey = "", shrinkTimer, pendingLayout = "";
   const client = {
     get role() { return role; },
+    hall: "layer",            // 宿主能在画面上面贴一层透明网页，见 ui/hall.js
     preferences,
     request,
     panelCommand: name => send("window." + name).catch(e => toast(e.message, "error")),
@@ -279,26 +281,30 @@
       // mpv has its own HWND. Clip only the visible controls, keeping video geometry stable.
       rect.holes = [];
       rect.floats = [];
+      const over = el => {
+        const b = el.getBoundingClientRect();
+        return b.width && b.height && b.left < x + width && b.right > x && b.top < y + height && b.bottom > y ? b : null;
+      };
       if (visible && !rect.cover) {
         const shell = root.querySelector("#yqk-shell");
-        const over = shell.classList.contains("cinema"), closing = shell.classList.contains("tucking");
+        const cinema = shell.classList.contains("cinema"), closing = shell.classList.contains("tucking");
         const edge = { "yqk-header": "top", "yqk-deck": "bottom" };
-        const selector = over
+        const selector = cinema
           ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner"
           : (role === "player" ? "#yqk-side," : "") + "#yqk-tools,#yqk-meter,#yqk-boost";
-        // 这几个按钮由宿主贴在画面上，边缘平滑、能半透明。网页里的同款留给没有画面的时候。
+        // 这几个按钮由宿主贴在画面上，边缘平滑、能半透明。网页里的同款留给没有画面的地方：
+        // 坐后排时画面四周是网页，那里的按钮直接就能用。
         for (const el of shell.querySelectorAll("[data-float]")) {
           if (closing && el.dataset.float === "ear") continue;      // 和上下栏一起退场
-          const f = el.offsetWidth && window.YqkFloats?.face(el, rect.dpr);
+          const f = over(el) && window.YqkFloats?.face(el, rect.dpr);
           if (f) rect.floats.push(f);
         }
         for (const el of shell.querySelectorAll(selector + ",[data-video-hole]")) {
-          if (over && closing && edge[el.id]) continue;
-          const b = el.getBoundingClientRect();
-          if (b.width && b.height && b.left < x + width && b.top < y + height &&
-              b.right > x && b.bottom > y) {
+          if (cinema && closing && edge[el.id]) continue;
+          const b = over(el);
+          if (b) {
             rect.holes.push({ x: b.left, y: b.top, width: b.width, height: b.height,
-              radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, edge: over ? edge[el.id] : undefined });
+              radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, edge: cinema ? edge[el.id] : undefined });
           }
         }
       }

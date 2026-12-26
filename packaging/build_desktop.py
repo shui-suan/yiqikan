@@ -24,7 +24,8 @@ SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/market.js", "ui/market.css", "ui/library.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/motion.js", "ui/controls.js", "ui/controls.css",
-         "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/ui.js")
+         "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/ui.js",
+         "hall.html", "ui/hall.css", "ui/hall-cast.js", "ui/hall-stage.js", "ui/hall.js")
 NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",
            "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
 
@@ -60,7 +61,7 @@ def input_files(deps):
 
 
 HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/Program.cs",
-        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/UpdateNotice.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
+        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/Hall.cs", "src/UpdateNotice.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
 
 
 def guide(path, desktop=False):
@@ -73,21 +74,27 @@ def guide(path, desktop=False):
 
 
 def check_pages(folder):
-    class References(HTMLParser):
-        def handle_starttag(self, tag, attrs):
-            key = {"script": "src", "link": "href"}.get(tag)
-            if key:
-                urls.append(dict(attrs).get(key) or "")
+    def references(page):
+        class References(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                key = {"script": "src", "link": "href"}.get(tag)
+                if key:
+                    urls.append(dict(attrs).get(key) or "")
 
-    urls = []
-    reader = References()
-    reader.feed((folder / "index.html").read_text(encoding="utf-8-sig"))
-    reader.close()
-    if sorted(urls) != sorted(name for name in PAGES if name != "index.html"):
-        raise ValueError("正式页面资源和打包清单不一致，请检查 index.html 与 PAGES")
-    for name in urls:
+        urls = []
+        reader = References()
+        reader.feed((folder / page).read_text(encoding="utf-8-sig"))
+        reader.close()
+        return urls
+
+    for name in PAGES:
         if not (folder / name).is_file():
             raise ValueError(f"正式页面缺少 {name}")
+    main, layer = references("index.html"), references("hall.html")
+    if sorted(main) != sorted(name for name in PAGES if not name.endswith(".html")):
+        raise ValueError("正式页面资源和打包清单不一致，请检查 index.html 与 PAGES")
+    if len(set(layer)) != len(layer) or not set(layer) <= set(main):
+        raise ValueError("放映厅透明层引用了打包清单以外的文件，请检查 hall.html")
 
 
 def make_server(tmp, scripts):

@@ -104,6 +104,7 @@ namespace Yiqikan
         public Action<string> Message;              // 在画面上按了键：fullscreen、escape、chat、click、close
         public Action<int> Started;                 // mpv 的进程号
         public Action<bool> Exited;                 // true = 会自己再开一个
+        public Action<double> Shape;                // 影片显示出来的宽高比
 
         public Player(Settings s, IntPtr video) { settings = s; parent = video; }
 
@@ -142,6 +143,7 @@ namespace Yiqikan
             if (p != process) { link.Close(); return; }
             // The user may close the panel before the IPC pipe exists.
             if (stopping) { await Command("quit"); return; }
+            await Command("observe_property", 1, "video-out-params");
             // 用户自己绑定的级别，比脚本里的默认按键优先
             foreach (var b in new[] {
                 new[] { "f", "fullscreen" }, new[] { "ESC", "escape" },
@@ -166,6 +168,14 @@ namespace Yiqikan
         void OnLine(string line)
         {
             var d = Json.Dict(Json.Parse(line));
+            if (Json.Str(d, "event") == "property-change" && Json.Str(d, "name") == "video-out-params")
+            {
+                var shape = Json.Dict(Json.Get(d, "data"));
+                double w = Json.Num(shape, "dw", 0), h = Json.Num(shape, "dh", 0);
+                if (Json.Num(shape, "rotate", 0) % 180 != 0) { double t = w; w = h; h = t; }
+                if (w > 0 && h > 0 && Shape != null) Shape(w / h);
+                return;
+            }
             if (Json.Str(d, "event") != "client-message") return;
             var args = Json.Get(d, "args") as object[];
             if (args != null && args.Length == 2 && (args[0] as string) == "yqk-desktop" && Message != null)
