@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 from test_avatar import make, block, b64
 from test_bridge import entry_for
-from yqk import avatar
+from yqk import avatar, plugin
 from test_integration import Client, Server, until
 from yqk.common import MAX_LINE, PROTO_VERSION, decode, encode, hall_act, hall_look, now
 from yqk.server import Conn, Member, Room
@@ -17,6 +17,21 @@ from yqk.server import Conn, Member, Room
 
 def events(entry):
     return [p["data"] for p in entry.seen("plugin.event") if p["name"] == "room.act"]
+
+
+class Hosts(unittest.TestCase):
+    def test_desktop_choice_alone_never_enables_hall_on_bare_mpv(self):
+        cfg = Mock()
+        cfg.list.return_value = []
+        with tempfile.TemporaryDirectory() as data:
+            self.assertEqual(plugin.enabled_at_start(cfg, "", data, desktop=True), ["hall"])
+            plugin.remember(data, "hall", True)
+            self.assertEqual(plugin.enabled_at_start(cfg, "", data), [])
+            self.assertNotIn("hall", plugin.available(cfg))
+            cfg.list.return_value = ["hall"]
+            self.assertEqual(plugin.enabled_at_start(cfg, "", data), ["hall"])
+            plugin.remember(data, "hall", False)
+            self.assertEqual(plugin.enabled_at_start(cfg, "", data, desktop=True), [])
 
 
 class Wire(unittest.TestCase):

@@ -201,7 +201,7 @@ class Host:
     def plugins(self):
         on = plugin.enabled_at_start(self.cfg, HERE, self.store.dir)
         return [{"plugin_id": pid, "name": name, "enabled": pid in on}
-                for pid, (_, _, name) in plugin.BUILTIN.items()]
+                for pid, (_, _, name) in plugin.available(self.cfg).items()]
 
     def snapshot(self):
         return {"mode": "standby", "mpv_running": False, "bridge_version": APP_VERSION,
@@ -235,7 +235,7 @@ class Host:
             return {"plugins": self.plugins()}
         if kind == "plugin.toggle":
             pid = payload.get("plugin_id")
-            if pid not in plugin.BUILTIN:
+            if not isinstance(pid, str) or pid not in plugin.available(self.cfg):
                 raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
             plugin.remember(self.store.dir, pid, bool(payload.get("enabled")))
             return {"plugins": self.plugins()}

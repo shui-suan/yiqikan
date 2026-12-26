@@ -115,6 +115,8 @@ async def standby(tmp):
     check(code(await b.ask("queue.add", items=[{"input": BV + "x" * 70000}])) == "BAD_REQUEST", "oversized message refused")
     r = await b.ask("plugin.toggle", plugin_id="danmaku", enabled=False)
     check([p["enabled"] for p in r["data"]["plugins"]] == [True, False, False], "plugins can be switched in standby")
+    check(code(await b.ask("plugin.toggle", plugin_id="hall", enabled=True)) == "PLUGIN_NOT_FOUND",
+          "standby cannot enable a desktop-only renderer")
     check(runtime.instances(d) == [], "nothing of this started mpv")
 
     # many writers at once
@@ -197,7 +199,11 @@ async def live(tmp):
     for text in ("/seek nonsense", "/help", "/pl"):         # answered with a line, with a box of text
         await ipc.command("script-message-to", "yiqikan", "type", text)
     await asyncio.sleep(0.8)
-    on = [p["plugin_id"] for p in (await b.ask("plugin.list"))["data"]["plugins"] if p["enabled"]]
+    builtins = (await b.ask("plugin.list"))["data"]["plugins"]
+    check("hall" not in {p["plugin_id"] for p in builtins}
+          and code(await b.ask("plugin.toggle", plugin_id="hall", enabled=True)) == "PLUGIN_NOT_FOUND",
+          "bare mpv and browser use the same available controls")
+    on = [p["plugin_id"] for p in builtins if p["enabled"]]
     check(not await ipc.get("user-data/mpv/console/open") and on == ["sync"],
           "messages do not open the input box or the old panel (%s)" % on)
     await ipc.command("script-binding", "yiqikan/key-chat")

@@ -414,9 +414,13 @@ class Bridge:
         self.plugins.pop(pid, None)
         self._push_snapshot()
 
+    def _available_plugins(self):
+        desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
+        return plugins_.available(self.cfg, desktop=desktop)
+
     def plugin_states(self):
         out = []
-        for pid, (_, _, name) in plugins_.BUILTIN.items():
+        for pid, (_, _, name) in self._available_plugins().items():
             p = self.plugins.get(pid)
             entry = {"plugin_id": pid, "name": name, "enabled": p is not None}
             if p is not None:
@@ -1300,6 +1304,8 @@ class Bridge:
             pid = payload.get("plugin_id")
             if not isinstance(pid, str) or type(payload.get("enabled")) is not bool:
                 raise BridgeError("BAD_REQUEST", "需要插件标识和开关状态")
+            if pid not in self._available_plugins():
+                raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件：%s" % pid)
             await (self.enable_plugin if payload.get("enabled") else self.disable_plugin)(pid, remember=True)
             return {"plugins": self.plugin_states()}
         if kind == "plugin.call":

@@ -32,6 +32,17 @@ BUILTIN = {
 }
 
 
+def available(cfg, *, desktop=False):
+    """A browser side panel has no cinema renderer. Keep its original controls.
+
+    Embedded hosts may explicitly provide a renderer via plugins=sync,hall.
+    A remembered desktop preference alone must not opt in a bare mpv client.
+    """
+    if desktop or any(name.lower() == "hall" for name in cfg.list("plugins")):
+        return BUILTIN
+    return {pid: spec for pid, spec in BUILTIN.items() if pid != "hall"}
+
+
 def choices(data_dir):
     """What the user switched on or off by hand; wins over the config file."""
     data = preferences.load(os.path.join(data_dir, "plugins.json"))
@@ -46,7 +57,7 @@ def enabled_at_start(cfg, script_dir, data_dir, *, desktop=False):
     listed = [x.lower() for x in cfg.list("plugins")]
     chosen = choices(data_dir)
     out = []
-    for pid in BUILTIN:
+    for pid in available(cfg, desktop=desktop):
         if pid in chosen:
             if chosen[pid]:
                 out.append(pid)
