@@ -2583,16 +2583,21 @@ check("中键卡片可以自选和拖动排序，存在本机，恢复默认，�
   await choose("solo");
   const list = () => p.locator(".boom-cell").evaluateAll(all => all.sort((a, b) => a.style.order - b.style.order)
     .map(c => c.firstElementChild).map(el => el.dataset.screen + (el.classList.contains("off") ? "-" : "")));
-  const tap = id => p.click(`.boom-card[data-screen=${id}]`, { force: true });
+  // 进入自定义时格子会移动。等格子落稳后再真实点击，避免强制点到隔壁卡片。
+  const settled = () => p.waitForFunction(() =>
+    [...document.querySelectorAll(".yqk-boom.editing .boom-cell")].every(cell =>
+      !cell.getAnimations().some(a => a.playState === "running" || a.pending)));
+  const tap = id => p.click(`.boom-card[data-screen=${id}]`);
   await explode(p);
   await p.click("[data-boom=edit]", { force: true });
   const all = ["player", "list", "room", "history", "add", "market", "trash", "settings", "search-", "link-", "invite-"];
   assert.deepEqual(await list(), all);
+  await settled();
   await p.mouse.click(4, 400);                                                   // 点空了不会收场
   await tap("search");
   await tap("trash");
   await tap("history");
-  await p.waitForTimeout(300);
+  await settled();
   const from = await p.locator(".boom-card[data-screen=search]").boundingBox(), to = await p.locator(".boom-card[data-screen=player]").boundingBox();
   await p.mouse.move(from.x + 40, from.y + 30);
   await p.mouse.down();
@@ -2624,6 +2629,7 @@ check("中键卡片可以自选和拖动排序，存在本机，恢复默认，�
   await p.evaluate(() => YqkPreview.app.go("settings"));
   await act("boom-edit");
   await p.waitForSelector(".yqk-boom.editing");
+  await settled();
   for (const id of ["search", "player", "list", "room", "market", "add"]) await tap(id);
   await tap("settings");
   await p.getByText("至少留一张").waitFor();
