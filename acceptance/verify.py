@@ -58,6 +58,7 @@ def programs(group, env):
         yield test("native_host")
         yield accept("room_stall")
         yield accept("quality_network")
+        yield accept("watch_cache")
         yield accept("room_live")
         yield accept("market_playback")
         yield accept("hall_playback")
@@ -111,7 +112,7 @@ def stage(folder, mode, work, hashes, tools=False):
             raise ValueError(f"{mode} 目录中的单双窗口配置不匹配")
         if tools:
             files = ("Yiqikan.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
-                     "WebView2Loader.dll", "app/mpv.exe", "media/SyncCheck.mkv")
+                     "WebView2Loader.dll", "app/mpv.exe", "app/yt-dlp.exe", "media/SyncCheck.mkv")
             for rel in files:
                 dest = work / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)

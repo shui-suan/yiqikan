@@ -75,7 +75,7 @@ class Stream:
 
 
 @asynccontextmanager
-async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge):
+async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge, extra=()):
     root = root / name
     root.mkdir()
     pipe = (r"\\.\pipe\yiqikan-desktop-" + secrets.token_hex(12) if os.name == "nt"
@@ -88,7 +88,7 @@ async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge
                              "--keep-open=yes", "--network-timeout=10", "--curl-buffer-size=1MiB",
                              "--curl-max-request-size=4MiB", "--cache-secs=15", "--demuxer-max-bytes=" + CACHE,
                              "--demuxer-max-back-bytes=8MiB", "--user-agent=" + name,
-                             "--input-ipc-server=" + pipe], cwd=root, creationflags=FLAGS)
+                             "--input-ipc-server=" + pipe, *extra], cwd=root, creationflags=FLAGS)
     b = bridge(pipe, config, script_dir=str(root), data_dir=str(root), control=bool(invitation))
 
     # Count commands sent by the bridge, not mpv's internal decoder events.

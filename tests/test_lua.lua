@@ -120,4 +120,5 @@ check(c.props['file-local-options/curl-http-version'] == '1.1' and
       c.props['file-local-options/curl-max-request-size'] == '1MiB', 'Bilibili options are per file')
 os.remove(CONF_PATH)
 CONF_PATH = nil
+dofile('tests/test_watch_cache.lua')
 print('all lua tests passed')

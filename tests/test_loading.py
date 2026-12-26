@@ -38,6 +38,80 @@ class Loading(unittest.IsolatedAsyncioTestCase):
         self.props["media-title"] = value
         await self.b._on_mpv({"event": "property-change", "name": "media-title", "data": value})
 
+    async def test_identical_pending_open_shares_load_but_not_cancellation(self):
+        b = self.b
+        async def play(**kw):
+            return await b.command("open", dict(input=URL, **kw), "entry:desktop")
+
+        first, second, third = await play(), await play(), await play()
+        second.cancel()
+        self.assertFalse(first.done())
+        self.assertEqual(sum(c.args[0] == "loadfile" for c in b.mpv.command.await_args_list), 1)
+        await b._on_mpv({"event": "start-file", "playlist_entry_id": 28})
+        await b._on_mpv({"event": "file-loaded"})
+        self.assertEqual(await first, await third)
+        await play(start_pos=5)
+        await play(start_pos=10)
+        await play(start_pos=10, add_to_queue=False)
+        self.assertEqual(sum(c.args[0] == "loadfile" for c in b.mpv.command.await_args_list), 4)
+
+    async def test_repeat_next_skips_unresolved_episode_without_watching_it(self):
+        b = self.b
+        urls = [URL.replace("p=2", "p=3"), URL.replace("p=2", "p=4")]
+        ids = b.store.add([make_item({"input": u}) for u in urls])["ids"]
+        b.item_id = self.uid
+        third = await b._step(1, origin="entry:desktop")
+        fourth = await b._step(1, origin="entry:desktop")
+        self.assertTrue(third.done() and not fourth.done())
+        self.assertEqual(b.loading["item"]["id"], ids[1])
+        self.assertEqual([c.args[1] for c in b.mpv.command.await_args_list if c.args[0] == "loadfile"], urls)
+        self.assertFalse(b.store.get(ids[0]).get("played"))
+
+    async def test_cached_open_commits_only_on_confirmed_frame(self):
+        b = self.b
+        b.mpv.path = "yiqikan-desktop-local"
+        self.props.update({"user-data/yiqikan-cache-hit": 28, "video-params/w": 640})
+        pending = await self.select_pending()
+        await b._on_mpv({"event": "file-loaded"})
+        self.assertFalse(pending.done())
+        self.assertIsNone(b.item_id)
+        await b._on_mpv({"event": "playback-restart"})
+        self.assertEqual((await pending)["item_id"], self.uid)
+
+    async def test_cache_wait_times_out_once_preserving_original_deadline_and_position(self):
+        b = self.b
+        b.mpv.path = "yiqikan-desktop-local"
+        self.props.update({"user-data/yiqikan-cache-hit": 28, "playlist-pos": 0, "playlist/0/id": 28})
+        b.store.update(self.uid, start_pos=11)
+        pending = await self.select_pending()
+        deadline = b.loading["deadline"]
+        await b._on_mpv({"event": "file-loaded"})
+        b.mpv.command.return_value = {"playlist_entry_id": 29}
+        b.loading["watch"].wait_until -= 6
+        await b._on_tick()
+        self.assertFalse(pending.done())
+        self.assertEqual(b.loading["deadline"], deadline)
+        await b._on_mpv({"event": "playback-restart"})   # late from 28
+        self.assertFalse(pending.done())
+        opened = [c.args for c in b.mpv.command.await_args_list if c.args[0] == "loadfile"]
+        self.assertEqual(len(opened), 2)
+        self.assertIn("yiqikan-watch-cache", opened[0][-1])
+        self.assertEqual(opened[1], ("loadfile", URL, "replace", -1, "start=11.000"))
+        await b._on_mpv({"event": "start-file", "playlist_entry_id": 29})
+        await b._on_mpv({"event": "file-loaded"})
+        self.assertEqual((await pending)["item_id"], self.uid)
+
+    async def test_cached_open_cannot_retry_after_native_replacement(self):
+        b = self.b
+        b.queue = asyncio.Queue()
+        b.mpv.path = "yiqikan-desktop-local"
+        self.props.update({"user-data/yiqikan-cache-hit": 28, "playlist-pos": 0, "playlist/0/id": 29})
+        pending = await self.select_pending()
+        await b._on_mpv({"event": "file-loaded"})
+        await b._on_mpv({"event": "property-change", "name": "eof-reached", "data": True})
+        self.assertEqual(pending.result().code, "LOAD_FAILED")
+        self.assertEqual(sum(c.args[0] == "loadfile" for c in b.mpv.command.await_args_list), 1)
+
     async def test_title_and_selection_commit_once_even_if_peer_takes_lock(self):
         b = self.b
         initial_revision = b.store.load()["rev"]

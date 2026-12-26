@@ -33,6 +33,7 @@ from .history import History, id_of, item_for, key_of
 from .live import LiveWindow, RECOVERY_INTERVAL, probe_before_start
 from .mpvipc import MpvError, MpvIpc, sample_position
 from .quality import QualitySwitch
+from .watch_cache import WatchAttempt
 from .queue_store import QueueStore, make_item, public_label, target_of
 
 log = logging.getLogger("yiqikan.core")
@@ -146,7 +147,7 @@ class Bridge:
         self._previews = None
         self._comment_feed = None
         self._library_reads = set()
-        self._short_reads = set()
+        self._short_reads = {}       # exact URL -> worker, deadline, number of callbacks
         self._short_open = None
         self._short_item_id = None
         self.end_pref = "next"
@@ -510,6 +511,9 @@ class Bridge:
                 return
             elif name == "property-change" and e.get("name") in IDLE_MEDIA:
                 return
+        attempt = self.loading and self.loading.get("watch")
+        if attempt and await attempt.consume(self, e):
+            return
         if self._previews and name in ("start-file", "end-file"):
             self._previews.clear()
         if name == "property-change":
@@ -949,6 +953,9 @@ class Bridge:
         self._push_playback()
 
     async def _on_tick(self):
+        attempt = self.loading and self.loading.get("watch")
+        if attempt and attempt.wait_until and now() > attempt.wait_until:
+            await attempt.retry(self)
         if self.loading is not None and now() > self.loading["deadline"]:
             try:
                 await self.mpv.command("stop")       # must not start playing after we said it failed
@@ -1012,12 +1019,19 @@ class Bridge:
         finishes, even if the client has moved on. Only the live consumer may
         resume an open or change a room, just as for a non-short URL.
         """
-        if len(self._short_reads) >= LINK_WORKERS:
-            raise BridgeError("BUSY", "正在解析多个短链接，请稍后重试")
         loop = asyncio.get_running_loop()
+        # Share only the HEAD request. Each caller still has its own cancellation,
+        # room identity, permission checks and result. Never memoize a redirect.
+        pending = self._short_reads.get(url)
+        if pending is None and len(self._short_reads) < LINK_WORKERS:
+            worker = loop.run_in_executor(None, expand_short_url, url)
+            deadline, count = loop.time() + LINK_TIMEOUT, 0
+        elif pending and pending[1] > loop.time() and pending[2] < 32:
+            worker, deadline, count = pending
+        else:
+            raise BridgeError("BUSY", "正在解析多个短链接，请稍后重试")
+        self._short_reads[url] = worker, deadline, count + 1
         reply = loop.create_future()
-        worker = loop.run_in_executor(None, expand_short_url, url)
-        self._short_reads.add(worker)
 
         def finish(value):
             if not reply.done():
@@ -1054,7 +1068,9 @@ class Bridge:
                 finish(job.result())
 
         def ready(job):
-            self._short_reads.discard(job)
+            current = self._short_reads.get(url)
+            if current and current[0] is job:
+                del self._short_reads[url]
             if job.cancelled():
                 timer.cancel()
                 finish(BridgeError("LOAD_FAILED", "短链接解析已取消", interrupted=True))
@@ -1069,7 +1085,7 @@ class Bridge:
             if not reply.done():
                 self.post(resume, None)
 
-        timer = loop.call_later(LINK_TIMEOUT, expire)
+        timer = loop.call_at(deadline, expire)
         worker.add_done_callback(ready)
         return reply
 
@@ -1109,6 +1125,7 @@ class Bridge:
         return await self._play_target(item, origin, confirmed, keep, selected)
 
     async def _play_target(self, item, origin, confirmed, keep, selected, *, recover_vid=None):
+        key = None
         if item["kind"] == "url":
             host = host_of(item["uri"])
             if confirmed != host and not self.trusted(item["uri"]):
@@ -1116,6 +1133,17 @@ class Bridge:
                 raise BridgeError("UNTRUSTED_DOMAIN", "看不出短链接 %s 会跳到哪个网站，需要你确认后再播放" % host
                                   if is_short_link(item["uri"]) else
                                   "网站 %s 不在信任列表里，需要你确认后再播放" % host, host=host)
+            if recover_vid is None and not live_page(item["uri"]):
+                # Duplicate clicks should not kill and re-spawn an extractor.
+                # Include consent, bookmark, part and selected queue identity.
+                key = (origin, confirmed, keep, selected, item["id"] if selected else None,
+                       item["uri"], item.get("start_pos"), item.get("title"),
+                       item.get("target_driver"), item.get("client_item_id"))
+                ld = self.loading
+                if (ld and ld.get("open_key") == key and not self._owned()
+                        and not ld["future"].done() and ld["deadline"] > now() + 1):
+                    self.pending_trust = None
+                    return asyncio.shield(ld["future"])
         elif not os.path.isfile(item["local_path"]):
             raise BridgeError("FILE_NOT_FOUND", "找不到文件：%s" % self.public_label(item),
                               local="找不到文件：%s" % item["name"])
@@ -1131,7 +1159,7 @@ class Bridge:
         await self.hold_open("queue")
         self.item_id = None
         self.loading = {"target": target, "item": item, "origin": origin, "keep": keep, "entry": None,
-                        "selected": selected, "replaced": replaced,
+                        "selected": selected, "replaced": replaced, "open_key": key,
                         "future": asyncio.get_running_loop().create_future(), "deadline": now() + LOAD_TIMEOUT}
         ld = self.loading
         try:
@@ -1146,6 +1174,9 @@ class Bridge:
             options = ["start=%.3f" % start] if start > 0.5 else []
             if recover_vid is not None:
                 options.append("vid=%d" % recover_vid)
+            elif WatchAttempt.eligible(self, target) and self.trusted(target):
+                ld["watch"] = WatchAttempt(tuple(options))
+                options.append("script-opts-append=yiqikan-watch-cache=use")
             extra = (-1, ",".join(options)) if options else ()
             res = await self.mpv.command("loadfile", target, "replace", *extra)
             if isinstance(res, dict):
@@ -1170,6 +1201,13 @@ class Bridge:
         data = self.store.load()
         items = data["items"]
         current = self.item_id or data["current_id"]
+        if not auto:
+            # A second Next during a slow load means skip that episode. Do
+            # not commit it as watched or make its late answer authoritative.
+            if self._short_item_id:
+                current = self._short_item_id
+            elif self.loading and self.loading.get("selected") is not None:
+                current = self.loading["item"]["id"]
         i = next((n for n, it in enumerate(items) if it["id"] == current), None)
         if i is not None:
             j = i + step
