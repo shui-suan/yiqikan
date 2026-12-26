@@ -18,6 +18,7 @@ yqk/config.py
 yqk/control.py
 yqk/danmaku.py
 yqk/history.py
+yqk/live.py
 yqk/market/__init__.py
 yqk/market/catalog.py
 yqk/market/runtime.py

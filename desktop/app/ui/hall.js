@@ -946,6 +946,7 @@
       event, key, update, menu, bind, act, setView,
       get view() { return applied; },
       chooseMarket: closet.chooseMarket,
+      worn: () => closet.worn,
       get enabled() { return available(); },
       get choice() { return choice(); },
       /** 轮盘或小票开着，Esc 先收它们。 */

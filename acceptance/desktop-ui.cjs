@@ -2094,36 +2094,152 @@ check("缓冲段只画在自己的进度条上，没有可靠数据时消失", a
 const SKINS = ["hunter", "slant"].map(name =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/packages/yiqikan." + name + "/1.0.0.yqk.json"), "utf8")));
 
-// 用真实清单和假的本机桥检查市场页面，安装流程由 test_desktop_seekbar.py 验收。
+// 用真实清单和假的本机桥检查市场页面，真正的安装流程由 test_desktop_market.py 和 test_desktop_seekbar.py 验收。
+// 假桥照服务端的规矩来：一个位置同时只开一款，每次写入版本加一。
 async function openSkins(p, installed, skins = SKINS) {
   await p.evaluate(({ skins, installed }) => {
     const { mock } = YqkPreview, request = mock.request;
+    const slotOf = kind => kind === "wavebar" ? "seekbar" : kind, sectionOf = kind => ({ avatar: "avatars", break: "features" })[kind] || "appearance";
+    const have = new Set(installed ? skins.map(m => m.id) : []), on = {};
+    if (installed) for (const m of skins) on[slotOf(m.kind)] ??= m.id;
+    const market = window.market = { have, on, revision: 1, calls: [] };
     window.saved = [];
     mock.request = async (type, data) => {
       if (!type.startsWith("market.")) return request(type, data);
-      if (type === "market.configure") { window.saved.push(data.settings); return {}; }
-      const row = m => ({ id: m.id, version: m.version, name: m.name, author: m.author, description: m.description,
-        kind: m.kind, permissions: m.permissions, compatible: true, installed: installed ? m.version : null, enabled: installed, update: null });
-      if (type === "market.detail") {
-        const m = skins.find(s => s.id === data.id), settings = window.saved.at(-1) || m.defaults;
-        return { manifest: m, sha256: "0", compatible: true, installed: installed ? m.version : null, installed_settings: installed ? settings : null,
-          enabled: installed, grants: installed ? m.permissions : [], settings, releases: [{ version: m.version, compatible: true }], revision: 1, api: 1 };
+      const action = type.slice(7), m = skins.find(one => one.id === data.id), slot = m && slotOf(m.kind);
+      market.calls.push([action, data]);
+      const live = one => on[slotOf(one.kind)] === one.id;
+      if (action === "configure") { window.saved.push(data.settings); return {}; }
+      if (action === "install") { have.add(m.id); on[slot] = m.id; return { revision: ++market.revision }; }
+      if (action === "toggle") { on[slot] = data.enabled ? m.id : undefined; return { revision: ++market.revision }; }
+      const row = one => ({ id: one.id, version: one.version, name: one.name, author: one.author, description: one.description, sha256: "0" + one.id,
+        kind: one.kind, permissions: one.permissions, compatible: true, installed: have.has(one.id), enabled: live(one), update: null });
+      if (action === "detail") {
+        const settings = window.saved.at(-1) || m.defaults, ready = have.has(m.id);
+        return { manifest: m, sha256: "0" + m.id, compatible: true, installed: ready ? m.version : null, installed_settings: ready ? settings : null,
+          enabled: live(m), grants: ready ? m.permissions : [], settings, releases: [{ version: m.version, compatible: true }], revision: market.revision, api: 1 };
       }
-      const items = skins.filter(s => !data.category || ["all", s.kind].includes(data.category)).map(row);
-      return { items, total: items.length, offset: 0, page_size: 20, active: {}, warnings: [], revision: 1 };
+      const sections = {}, slots = {};
+      for (const key of ["features", "appearance", "avatars"]) sections[key] = { total: 0, installed: 0, enabled: 0, updates: 0 };
+      for (const one of skins) {
+        const part = sections[sectionOf(one.kind)];
+        part.total++; part.installed += have.has(one.id); part.enabled += live(one);
+        if (live(one)) slots[slotOf(one.kind)] = { id: one.id, kind: one.kind, name: one.name };
+      }
+      const all = skins.filter(one => ["all", undefined, sectionOf(one.kind)].includes(data.section) && ["all", undefined, one.kind, slotOf(one.kind)].includes(data.category) &&
+        (data.filter !== "installed" || have.has(one.id)) && data.filter !== "updates" && one.name.includes(data.query || ""));
+      const from = data.offset || 0;
+      return { items: all.slice(from, from + 12).map(row), total: all.length, offset: from, page_size: 12, active: {}, sections, slots, warnings: [], revision: market.revision,
+        capacity: { plugins: { used: have.size, limit: 32 }, avatars: { used: 0, limit: 32 } } };
     };
   }, { skins, installed });
   await p.locator('[data-act="drawer-plugins"]:visible').first().click();
-  await p.locator(".mk-row").first().waitFor();
+  await p.locator(".mk-card[data-market-id]").first().waitFor();
 }
+const plugin = (p, id) => p.locator('[data-market-id="' + id + '"]').first();
+const openPlugin = (p, id) => plugin(p, id).locator('[data-mk="detail"]').first().click();
 
-check("安装前就能预览进度条外观，外观分类可以筛选，说明里写明用途", async (p, act, choose) => {
+check("外观页一个位置一组：没装的先说明再装，装过的点一下就换，「默认」换回来", async (p, act, choose) => {
   await choose("solo");
   await openSkins(p, false);
-  await p.selectOption(".mk-category", "seekbar");
-  await p.locator(".mk-row").nth(1).waitFor();
-  assert.match(await p.locator(".mk-row").first().innerText(), /更换本机进度条外观/);
-  await p.locator(".mk-view").first().click();
+  const bars = p.locator('.mk-shelf[aria-label="进度条"]'), [hunter, slant] = SKINS;
+  assert.deepEqual(await p.locator(".mk-shelf h4").allTextContents(), ["主题", "进度条", "弹幕"]);
+  assert.deepEqual(await bars.locator(".mk-pick").allTextContents(), ["默认", hunter.name, slant.name]);
+  const pressed = () => bars.locator(".mk-pick").evaluateAll(all => all.map(el => el.getAttribute("aria-pressed") === "true"));
+  assert.deepEqual(await pressed(), [true, false, false]);
+  await p.waitForFunction(([id, hue]) => document.querySelector('[data-market-id="' + id + '"]').style.getPropertyValue("--bar-hue") === hue, [hunter.id, String(hunter.defaults.hue)]);
+  const wrote = () => p.evaluate(() => market.calls.filter(([name]) => ["install", "toggle"].includes(name)).map(([name, d]) => [name, d.id, d.enabled ?? d.grants]));
+  await plugin(p, hunter.id).locator(".mk-pick").click();
+  const offer = bars.locator(".mk-offer");
+  assert.match(await offer.innerText(), /更换本机进度条外观/);
+  assert.deepEqual([await wrote(), await pressed()], [[], [true, false, false]], "点一下只是看说明，还没装");
+  await offer.locator('[data-mk="quick"]').click();
+  await p.waitForFunction(() => document.querySelector(".mk-card[data-state=on][data-market-id]"));
+  assert.deepEqual([await pressed(), await offer.count(), await bars.locator("small").first().innerText()], [[false, true, false], 0, hunter.name]);
+  await plugin(p, slant.id).locator(".mk-pick").click();
+  await offer.locator('[data-mk="quick"]').click();
+  await p.waitForFunction(id => document.querySelector('[data-market-id="' + id + '"]').dataset.state === "on", slant.id);
+  // 装过的，点一下就换。重画以后还是原来那张卡片，焦点也在
+  await plugin(p, hunter.id).evaluate(el => { window.cell = el; });
+  await plugin(p, hunter.id).locator(".mk-pick").focus();
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => cell.isConnected && cell.dataset.state === "on" && document.activeElement === cell.querySelector(".mk-pick"));
+  assert.deepEqual(await pressed(), [false, true, false]);
+  await p.keyboard.press("ArrowLeft");
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.mk), "plain");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.querySelector(".mk-card.is-seekbar.is-plain").dataset.state === "on");
+  assert.deepEqual(await wrote(), [["install", hunter.id, ["ui.seekbar"]], ["install", slant.id, ["ui.seekbar"]], ["toggle", hunter.id, true], ["toggle", hunter.id, false]]);
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin")), false, "样张只画在自己那格");
+  for (const width of [300, 360, 440]) {
+    await p.setViewportSize({ width, height: 640 });
+    await settled(p);
+    assert.deepEqual(await p.evaluate(() => [".yqk-market", ".mk-content", ".mk-bar", ".mk-nav"].filter(s => { const el = document.querySelector(s); return el.scrollWidth > el.clientWidth; })), [], String(width));
+  }
+});
+
+check("波浪条正在用的时候，别的进度条样张照样看得见", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(wave => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: wave, theme: null }), WILD);
+  await openSkins(p, false);
+  // 浏览器读不出滑条轨道真正的样式，只能截图数绿色的点
+  const green = async at => p.evaluate(async png => {
+    const image = new Image(), c = document.createElement("canvas"), g = c.getContext("2d");
+    image.src = "data:image/png;base64," + png;
+    await image.decode();
+    c.width = image.width; c.height = image.height;
+    g.drawImage(image, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) n += d[i + 1] > d[i] + 40 && d[i + 1] > d[i + 2] + 40;
+    return n;
+  }, (await p.locator(at).screenshot()).toString("base64"));
+  const [hunter] = SKINS;
+  await p.waitForFunction(id => document.querySelector('[data-market-id="' + id + '"]').classList.contains("bar-skin"), hunter.id);
+  await settled(p);
+  assert(await green('[data-market-id="' + hunter.id + '"] .mk-look') > 150, "列表里的小样");
+  await openPlugin(p, hunter.id);
+  await p.waitForSelector(".mk-bars.bar-skin");
+  await settled(p);
+  assert(await green(".mk-bars .yqk-seek-stack") > 400, "详情里的样张");
+});
+
+check("一个位置有几十款时先收着，正在用的那款一定在，搜索能翻页", async (p, act, choose) => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ ...SKINS[1], id: "studio.bar-" + String(i).padStart(2, "0"), name: "进度条" + i }));
+  await choose("solo");
+  await openSkins(p, false, many);
+  await p.evaluate(() => { market.have.add("studio.bar-27"); market.on.seekbar = "studio.bar-27"; });
+  await p.click('[data-tab="features"]');
+  await p.click('[data-tab="appearance"]');
+  const cards = p.locator('.mk-shelf[aria-label="进度条"] .mk-card');
+  await p.waitForFunction(() => document.querySelector('[data-market-id="studio.bar-27"]')?.dataset.state === "on");
+  assert.equal(await cards.count(), 9, "默认、前七款和正在用的");
+  await p.click('[data-mk="expand"]');
+  assert.equal(await cards.count(), 31);
+  await p.click('[data-mk="expand"]');
+  assert.equal(await cards.count(), 9);
+  await p.keyboard.press("Control+f");
+  await p.waitForFunction(() => document.activeElement.matches(".mk-search input"));
+  assert.deepEqual([await p.locator(".mk-row").count(), await p.locator(".mk-pages span").innerText()], [12, "1–12 / 30"]);
+  await p.click('[data-mk="next"]');
+  await p.waitForFunction(() => /^13–24/.test(document.querySelector(".mk-pages span").textContent));
+  await p.click('[data-filter="installed"]');
+  await p.waitForFunction(() => document.querySelectorAll(".mk-row").length === 1);
+  await p.fill(".mk-search input", "没有这一款");
+  await p.waitForSelector(".mk-empty");
+  assert.match(await p.innerText(".mk-empty"), /没有找到「没有这一款」/);
+  await p.focus(".mk-search input");
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(() => document.querySelectorAll(".mk-row").length === 1);
+  await p.keyboard.press("Escape");
+  await p.waitForSelector(".mk-shelf");
+  assert.equal(await p.locator("#yqk-drawer").isVisible(), true, "Esc 先退出搜索，不关市场");
+});
+
+check("安装前就能预览进度条外观，不影响播放器", async (p, act, choose) => {
+  await choose("solo");
+  await openSkins(p, false);
+  await openPlugin(p, SKINS[0].id);
   const box = p.locator(".mk-bars");
   await box.waitFor();
   const read = name => box.evaluate((el, name) => el.style.getPropertyValue(name), name);
@@ -2131,7 +2247,7 @@ check("安装前就能预览进度条外观，外观分类可以筛选，说明�
   assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin")), false, "只预览，不影响播放器");
   assert.equal(await p.locator(".mk-values").count(), 0);
   await p.click('[data-mk="back"]');
-  await p.locator(".mk-view").nth(1).click();
+  await openPlugin(p, SKINS[1].id);
   await p.waitForFunction(() => /颜色跟随主题/.test(document.querySelector(".mk-bars small")?.textContent));
   await settled(p);
   assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -2140,7 +2256,7 @@ check("安装前就能预览进度条外观，外观分类可以筛选，说明�
 check("拖动外观参数时预览同步变化，保存完整的六个数字，音量滑条不受影响", async (p, act, choose) => {
   await choose("solo");
   await openSkins(p, true);
-  await p.locator(".mk-view").first().click();
+  await openPlugin(p, SKINS[0].id);
   await p.waitForSelector(".mk-bars");
   assert.equal(await p.locator(".mk-values input").count(), 6);
   const set = (name, value) => p.locator('.mk-values input[name="' + name + '"]').evaluate((el, value) => {
@@ -2175,7 +2291,16 @@ check("波浪进度条安装前可预览，拖动参数和试跳转即时可见�
   await choose("solo");
   await waveTools(p);
   await openSkins(p, true, [wilds, ...SKINS]);
-  await p.locator(".mk-view").first().click();
+  // 列表里的小样平时一张静图，指着整张卡片才动，移开又停
+  await p.waitForSelector('[data-market-id="yiqikan.wilds"] .yqk-wave');
+  await p.waitForTimeout(300);
+  assert.equal(await frames(p, 300), 0);
+  await plugin(p, "yiqikan.wilds").hover();
+  assert(await frames(p, 300) >= 4, "指着就动");
+  await p.mouse.move(3, 3);
+  await p.waitForTimeout(200);
+  assert.equal(await frames(p, 300), 0);
+  await openPlugin(p, "yiqikan.wilds");
   const box = p.locator(".mk-bars");
   await box.waitFor();
   assert.equal(await box.evaluate(el => el.className), "mk-bars bar-wave");
@@ -2203,7 +2328,7 @@ check("波浪进度条安装前可预览，拖动参数和试跳转即时可见�
   assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
   await p.evaluate(() => { window.saved = []; });
   await p.click('[data-mk="back"]');
-  await p.locator(".mk-view").nth(1).click();
+  await openPlugin(p, SKINS[0].id);
   await p.waitForSelector(".mk-bars.bar-skin");
   assert.equal(await p.locator(".yqk-wave").count(), 0);
 });
@@ -2275,8 +2400,7 @@ check("主题插件安装前可预览，拖动参数只改预览卡片，不改�
   await choose("solo");
   const theme = { ...SKINS[0], id: "yiqikan.night", name: "夜航", kind: "theme", permissions: ["ui.theme"], defaults: THEME };
   await openSkins(p, true, [theme]);
-  await p.selectOption(".mk-category", "theme");
-  await p.locator(".mk-view").first().click();
+  await p.click('[data-mk="settings"]');
   const card = p.locator(".mk-tint");
   await card.waitFor();
   assert.equal(await p.locator(".mk-values input").count(), 4);
@@ -2383,7 +2507,7 @@ check("插件设置未保存时收起侧栏不丢草稿，中键切页确认后�
   await p.emulateMedia({ reducedMotion: "reduce" });
   await openSkins(p, true);
   const edit = async () => {
-    await p.locator(".mk-view").first().click();
+    await openPlugin(p, SKINS[0].id);
     await p.locator('.mk-values input[name="hue"]').evaluate(el => {
       el.value = "222";
       el.dispatchEvent(new Event("input", { bubbles: true }));

@@ -35,8 +35,9 @@
 
   // 市场样张本身 inert，由外层接收靠近事件，预览不会拖动播放进度。
   const REACH = 12;
-  function sense(stack, tracks, waves, signal) {
-    const zone = stack.closest(".yqk-deck, .mk-bars") || stack;
+  // whole 是整块都算靠近的外框，市场里的小卡片用。
+  function sense(stack, tracks, waves, signal, whole) {
+    const zone = whole || stack.closest(".yqk-deck, .mk-bars") || stack;
     const leave = () => {
       if (!stack.classList.contains("is-near")) return;
       stack.classList.remove("is-near");
@@ -48,7 +49,7 @@
       const box = stack.getBoundingClientRect();
       const away = Math.max(box.top - e.clientY, e.clientY - box.bottom, box.left - e.clientX, e.clientX - box.right);
       const dragging = (e.buttons & 1) && tracks.some(el => el.matches(":active"));
-      if ((away > REACH && !dragging) || tracks.every(el => el.disabled || !el.offsetWidth)) return leave();
+      if ((away > REACH && !dragging && !whole) || tracks.every(el => el.disabled || !el.offsetWidth)) return leave();
       if (!stack.classList.contains("is-near")) stack.classList.add("is-near");
       waves?.near(e.clientX - box.left);
     }
@@ -285,11 +286,12 @@
   }
 
   // 插件详情里的样张：两条示例进度，不连播放器。第一条是主进度，第二条是房间里的个人进度。
-  function sample(box) {
+  // card 表示市场列表里的小卡片：只有一条，平时画一张静止的，鼠标指着整张卡片才动。
+  function sample(box, card = false) {
     const stack = box.querySelector(".yqk-seek-stack"), bars = Array.from(stack.querySelectorAll(".yqk-range"));
-    const waves = global.YqkWave?.create(stack, bars, el => el === bars[1]);
+    const waves = global.YqkWave?.create(stack, bars, el => el === bars[1], card ? () => !box.matches(":hover") : null);
     const abort = new AbortController();
-    sense(stack, bars, waves, abort.signal);
+    sense(stack, bars, waves, abort.signal, card && box);
     let skin = null, wavy = false;
     return {
       paint(kind, values) {

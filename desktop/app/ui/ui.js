@@ -652,7 +652,7 @@
     if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
       gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
-      openMarket: () => { tools.close(); openScreen("market"); } });
+      openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); } });
 
     function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
@@ -3371,7 +3371,7 @@
         elDrawer.classList.add("market-drawer");
         marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
           client, esc, builtin: buildPluginsListHtml, enabled: isPluginEnabled, togglePlugin,
-          chooseAvatar: hall?.chooseMarket,
+          chooseAvatar: hall?.chooseMarket, wearing: hall?.worn,
           closeIcon: icon("close", 15), focusId: st.drawer.focusId
         });
         return;
@@ -3680,9 +3680,11 @@
         danmaku: "自动加载 B 站视频弹幕",
         panel: "兼容旧版浏览器伴侣面板",
       };
+      const signs = { sync: "users", hall: "seat", danmaku: "chat", panel: "panel" };
       return list.map(function (p) {
         return (
           '<div class="yqk-plugin-row">' +
+            '<span class="mk-symbol" aria-hidden="true">' + icon(signs[p.plugin_id] || "plug", 19) + '</span>' +
             '<div><strong>' + esc(p.name || p.plugin_id) + '</strong><small>' + esc(descMap[p.plugin_id] || "") + '</small></div>' +
             '<button type="button" class="yqk-switch" data-act="toggle-plugin" aria-label="' + esc(p.name || p.plugin_id) + '" aria-pressed="' + !!p.enabled + '" data-id="' + esc(p.plugin_id) + '">' +
               '<span class="yqk-toggle ' + (p.enabled ? "yes" : "") + '"><i></i></span>' +

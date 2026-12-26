@@ -109,14 +109,15 @@ async def check(panel, player, expected, theme=None, *, wave=None, initial=False
 
 
 async def exercise_wavebar(panel, player, hunter, theme, height):
-    await open_market(panel)
-    await change(panel, ".mk-category", "seekbar")
-    await panel.until("document.querySelectorAll('.mk-row').length===3", 5)
-    rows = await panel.js("Array.from(document.querySelectorAll('.mk-row'), el=>el.dataset.marketId)")
+    await open_market(panel, "appearance")
+    bars = ".mk-card.is-seekbar[data-market-id]"
+    await panel.until("document.querySelectorAll('%s').length===3" % bars, 5)
+    rows = await panel.js("Array.from(document.querySelectorAll('%s'), el=>el.dataset.marketId)" % bars)
     assert set(rows) == {HUNTER, SLANT, WILDS}, rows
     row = '[data-market-id="yiqikan.wilds"]'
-    assert not await panel.js("!!q('" + row + " [data-mk=quick]')")
-    await tap(panel, row + " .mk-view")
+    assert await panel.js("q('" + row + "').dataset.state==='new'")
+    await wave_drawn(panel, row)
+    await tap(panel, row + " [data-mk=detail]")
     await wave_drawn(panel, ".mk-bars.bar-wave")
     assert await panel.js("q('.mk-warning').innerText.includes('猎人血条') && !q('.mk-values')")
     await button(panel, "try")
@@ -143,7 +144,9 @@ async def exercise_wavebar(panel, player, hunter, theme, height):
     custom = dict(WAVE, hue=164, sway=.48, speed=1.5, tangle=.8)
     await check(panel, player, None, theme, wave=custom)
     await button(panel, "back")
-    assert not await panel.js("!!q('.yqk-market .yqk-wave')")
+    await wave_drawn(panel, row)
+    assert await panel.js("!q('.mk-bars') && document.querySelectorAll('.yqk-market .yqk-wave').length===1")
+    assert await panel.js("q('" + row + "').style.getPropertyValue('--wave-hue')==='164'"), "the card shows the saved colour"
     await action(panel, "drawer-close")
     print("通过  进度条分类三款，荒野血条预览、试跳转、确认替换、七项设置与双窗保存")
 

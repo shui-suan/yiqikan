@@ -606,6 +606,7 @@
       get quickArt(){ return saved.picked?.art + (localSheet ? "!" : ""); },
       replay(){ stageInfo(true); },
       get mine(){ return mine?.art; },
+      get worn(){ return saved.picked?.id || ""; },          // 穿着市场里的哪一套
       get pixel(){return saved.pixel;},
       destroy(){dead=true; ++generation; ++seq; ++renderId; clearTimeout(timer); peers.clear(); panel=mine=focused=null;}
     };

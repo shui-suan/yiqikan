@@ -3,7 +3,12 @@
 本目录为桌面版前端正式页面模块，遵循 [BRIDGE_PROTOCOL.md](../../../docs/BRIDGE_PROTOCOL.md) 与 [TEST14_API.md](../../../docs/TEST14_API.md)。
 
 ## 文件清单
-- `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)，同时保留内置插件的独立开关。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
+- `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
+  - 按用途分三页，不按「装没装」分。外观一个位置一组（`SHELVES`），格子就是单选，点一下发一次 `market.toggle`，同组原来那款由服务端停用。没装过的先在组下面摆出说明和权限（`offer`），点了「安装并使用」才写入。形象是头像网格，用一次 `thumbnails:true` 的列表画完。功能页上面是主界面给的内置开关，下面是装上的功能插件。搜索是第四种视图，列出全部插件。
+  - `pull()` 把一个查询的各页取齐再排，正在用的那款才不会落在后面看不见。几次查询的 `revision` 不一致就整页重取。
+  - 重画走 `repaint()`：带 `data-keep` 的格子只要包没变就留着原来的节点，只抄新的状态，所以样张不闪、开关会滑过去、焦点不丢。以后加会动的东西，状态写在 `data-state`、`aria-*` 和 `title` 上，别写进格子里面。
+  - 每格都用播放器自己的绘制：主题是 `YqkAppearance.theme(格子, 参数)`，进度条是 `YqkSeekbar.sample(格子, true)`，平时只有一张静图，鼠标指着才动。
+  - 消息浮在底边，不挤动列表。做成了的 2.6 秒后收起，出错的留着。
 - `library.js` 和 `library.css` 复用侧栏抽屉。点我的片单旁的放大镜或按 Ctrl+F，按标题、站点、状态和来源检索整个个人片单或回收站。排序只影响检索视图，播放、移除和恢复均使用原条目 ID。真实跨页验收使用 `acceptance/test_desktop_library.py`。
 - `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观及细滚动条变量，兼容 `controls.css` 与 `network.css`。
 - `ui.css`：单一空间骨架样式，同时支持一体化窗口（`role="combined"`）与独立播放器/控制面板双窗口（`role="player"` / `role="panel"`），包含精准插入线、底部隐身回收站投放条、偏好设置与独立回收站抽屉。

@@ -206,16 +206,23 @@ test("捏人、换色、导入、回退与反复打开时没有重复发送",{ti
 
 test("从市场穿上要确认，四向行走图没有动作时仍能辨认轮盘",{timeout:30000},async t=>{
   const {p,item}=await setup(t);
-  await p.click("#yqk-btn-hall");
-  await p.locator('[data-act="drawer-plugins"]:visible').first().click();
-  await p.selectOption(".mk-category","avatar");
-  const row = p.locator('[data-market-id="'+item.id+'"]');
-  await row.locator('[data-mk="settings"]').click();
+  // 衣柜里点「去市场」，直接翻到形象那一页
+  await p.locator('[data-wear="market"]:visible').click();
+  await p.locator('[data-tab="avatars"][aria-pressed="true"]').waitFor();
+  await p.locator('.mk-tile[data-market-id="'+item.id+'"]').click();
   await p.locator('[data-mk="wear"]').click();
   await p.waitForSelector(".mk-confirm");
   assert.equal(await p.evaluate(()=>sent.filter(d=>d.args?.look?.art).length),0);
   await p.locator('[data-mk="confirm-wear"]').click();
   await p.waitForFunction(art=>me().art===art && sent.at(-1)?.args.look?.art===art,item.art);
+  // 回到列表，正在穿的那套有记号。另一扇窗脱下来，这里也跟着变
+  await p.locator('[data-mk="back"]').click();
+  await p.locator('.mk-tile[data-state="worn"][data-market-id="'+item.id+'"]').waitFor();
+  await p.evaluate(()=>{
+    localStorage.setItem("yqk.closet.v1",JSON.stringify({picked:null,items:[],pixel:true}));
+    dispatchEvent(new StorageEvent("storage",{key:"yqk.closet.v1",newValue:"1"}));
+  });
+  await p.locator('.mk-tile[data-state="on"][data-market-id="'+item.id+'"]').waitFor();
   const png=JSON.parse(fs.readFileSync(path.resolve(root,"market/templates/avatar.yqk.json"))).png;
   assert.deepEqual(await p.evaluate(async png=>{
     const s=await YqkSprites.decode(png),d=document.createElement("canvas").getContext("2d");
