@@ -99,6 +99,7 @@
       const n = max(1, seats.length), f = X.fit(S.w * k, S.h * k, n), dot = dots();
       const base = clamp(S.h * (S.view === "room" ? .0415 : .046), 16, 84);
       P = f.p; u = P / k; slots = f.pitch;
+      box.style.setProperty("--u", u + "px");
       R = dot ? 14 * u : min(base, S.w * .9 / (n * 2.86 + .9));
       pitch = dot ? slots * u : R * 2.86;
       seatY = S.h - (dot ? 17 * u : R * 1.2);
@@ -401,7 +402,7 @@
     // ---------------------------------------------------------------- 小人
     function create(info) {
       return { name: info.name, body: C.createBody(), look: null, paint: null, state: "watch", act: null, x: 0, back: 0, front: 0, px: 0, py: 0,
-        phase: random() * 9, fidget: 4 + random() * 9, glance: null, talk: 0, blush: 0, peek: 0, walk: null, spot: null, tag: null, npc: !!info.npc, idle: 0, nap: 0 };
+        phase: random() * 9, fidget: 4 + random() * 9, glance: null, talk: 0, blush: 0, peek: 0, walk: null, spot: null, tag: null, npc: !!info.npc, idle: 0, nap: 0, press: 0, sway: 0, mess: 0 };
     }
     const leavers = [];                                    // 走掉的人：从别人身后走出去，座位马上让出来
     function setSeats(list) {
@@ -567,6 +568,7 @@
       if (!m.pats || now - m.pats.at > 3000) m.pats = { n: 0, bit: null };
       const c = m.pats, side = m.x > S.w / 2 ? -1 : 1;
       c.n++; c.at = now;
+      if (c.n >= 15) m.mess = last + 2.6;                  // 摸太久，头发炸起来了
       if (c.n < 5) return;
       if (!c.bit || !bits.includes(c.bit)) c.bit = add({ kind: "text", text: "", x: 0, y: 0, vy: 0, life: 1.5, size: R * .5, color: [255, 190, 205] });
       if (c.bit) Object.assign(c.bit, { text: "摸摸×" + c.n, x: m.px + side * R * 2.5, y: m.py - R * 1.5, t: .08 });
@@ -594,6 +596,10 @@
       const p = { ...REST }, house = smooth.house;
       let mood = { eyes: "open", mouth: "smile", blush: m.blush > 0 ? min(1, m.blush) : 0 };
       m.blush = max(0, m.blush - dt);
+      if (m.mess && t > m.mess) {                          // 甩甩头，头发顺回去
+        m.mess = 0;
+        if (m.spot) burst(m.spot.top[0], m.spot.top[1] + R * .3, 7, m.paint.glow, R * .9);
+      }
       m.idle += dt; m.since = (m.since || 0) + dt;
       const assigned = lerp(m.back, m.front, smooth.view);
       m.x = slide && m.start != null ? lerp(assigned, m.start, ease(slide / slideTime)) : assigned;
@@ -698,7 +704,7 @@
       m.mood = mood;
       if (S.calm) { m.body.jump(p); return false; }
       const busy = m.body.step(p, dt);
-      return busy && (m.act || m.glance || m.walk || m.talk > 0 || m.since < 1.5) || slide > 0 || abs(peek - m.peek) > .01;
+      return busy && (m.act || m.glance || m.walk || m.talk > 0 || m.since < 1.5) || slide > 0 || abs(peek - m.peek) > .01 || m.mess > 0;
     }
 
     // ---------------------------------------------------------------- 沙发
@@ -754,13 +760,16 @@
       const list = [...actors.values()].sort((x, y) => (x.act && x.act.id === "pat") - (y.act && y.act.id === "pat"));
       const lift = bars.bottom.now, front = smooth.view, env = { k, P, t: now, beat: beat(), calm: S.calm, dt, house: smooth.house };
       const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
-      for (const m of list) { m.press = 0; m.hands = 0; m.mid = S.w / 2; }
+      for (const m of list) { m.press = 0; m.hands = 0; m.drag = 0; m.mid = S.w / 2; }
       for (const m of list) {                              // 先算每只手按到哪了，脑袋才能同时被压扁
         const e = m.act;
-        if (e?.id !== "pat" || !e.target || gone(e.target) || S.calm || !(useSprite(m) || useSprite(e.target))) continue;
-        e.near = C.span(e.t, .05, .3, 2.02, 2.26); e.step = X.PAT[floor(e.t / STROKE * 5) % 5]; e.stack = e.target.hands++;
-        if (e.near > .7) e.target.press = max(e.target.press, e.step[1]);
+        if (e?.id !== "pat" || !e.target || gone(e.target) || !(useSprite(m) || useSprite(e.target))) continue;
+        e.near = S.calm ? 1 : C.span(e.t, .05, .3, 2.02, 2.26); e.stack = e.target.hands++;
+        // 鼠标在动就按住了来回揉，停着就一下一下地拍
+        e.step = S.calm ? X.PAT[1] : e.rub != null && now - e.moved < .3 ? X.RUB : X.PAT[floor(e.t / STROKE * 5) % 5];
+        if (e.near > .7) { e.target.press = max(e.target.press, e.step[1]); if (e.rub != null) e.target.drag = e.rub * 3; }
       }
+      for (const m of list) m.sway += (m.drag - m.sway) * min(1, dt * 22);
       for (let i = leavers.length - 1; i >= 0; i--) {
         const q = leavers[i], far = abs(q.to - q.x), time = clamp(far / (92 * u), .8, 2.6);
         q.t += dt;
@@ -933,6 +942,11 @@
       const tag = m.tag = el("div", "hall-say", tags), cut = [...String(text)];
       tag.textContent = cut.length > 42 ? cut.slice(0, 41).join("") + "…" : text;
       tag.style.setProperty("--tint", css(m.paint.name));
+      if (dots() && tag.offsetHeight > 44) {               // 两行时按字的宽度收窄，别留一大块空
+        const words = document.createRange();
+        words.selectNodeContents(tag);
+        tag.style.width = ceil(words.getBoundingClientRect().width) + 23 + "px";
+      }
       Object.assign(m, { said: performance.now(), tagW: tag.offsetWidth, tagH: tag.offsetHeight });
       placeTags();
       void tag.offsetWidth;
@@ -964,15 +978,15 @@
       if (!reply.hidden) placeReply();
       const taken = [];                                    // 刚说的贴着头顶，早说的往上让
       for (const m of [...actors.values()].filter(m => m.tag).sort((p, q) => q.said - p.said)) {
-        const w = m.tagW, h = m.tagH, x = round(clamp(m.px - w / 2, 8, max(8, S.w - w - 8)));
-        let y = round(m.py - R * 2.4) - h;
-        for (const o of taken) if (x < o.x + o.w + 6 && o.x < x + w + 6 && y < o.y + o.h + 8 && o.y < y + h + 8) y = o.y - h - 8;
+        const w = m.tagW, h = m.tagH, x = round(clamp(m.px - w / 2, 8, max(8, S.w - w - 8)) * k) / k, gap = dots() ? 4 * u : 8;
+        let y = round((m.py - (dots() ? R * 1.65 + 4 * u : R * 2.4)) * k) / k - h;
+        for (const o of taken) if (x < o.x + o.w + 6 && o.x < x + w + 6 && y < o.y + o.h + gap && o.y < y + h + gap) y = o.y - h - gap;
         taken.push({ x, y, w, h });
         const key = x + "," + y;
         if (m.tag.dataset.at === key) continue;
         m.tag.dataset.at = key;
         m.tag.style.transform = `translate(${x}px,${y}px)`;
-        m.tag.style.setProperty("--nib", round(clamp(m.px - x - w / 2, 16 - w / 2, w / 2 - 16)) + "px");
+        m.tag.style.setProperty("--nib", round(clamp(m.px - x - w / 2, 16 - w / 2, w / 2 - 16) * k) / k + "px");
       }
     }
 
@@ -992,7 +1006,7 @@
       }
       const look = C.lookOf(msg.me, msg.look), fresh = !wheel;
       const m = RING.size / 2 + 4;
-      wheel = { x: clamp(msg.x, m, max(m, S.w - m)), y: clamp(msg.y, m, max(m, S.h - m)), hot: msg.hot, look, heat: wheel ? wheel.heat : WHEEL.map(() => 0), to: msg.to || "" };
+      wheel = { x: clamp(msg.x, m, max(m, S.w - m)), y: clamp(msg.y, m, max(m, S.h - m)), hot: msg.hot, look, heat: wheel ? wheel.heat : WHEEL.map(() => 0), to: msg.to || "", grow: wheel ? wheel.grow : S.calm ? 1 : 0, t: wheel ? wheel.t : 0 };
       if (fresh) {
         size(cWheel, RING.size, RING.size);
         wheelBox.hidden = false;
@@ -1012,6 +1026,7 @@
       if (!wheel) return false;
       const c = cWheel.getContext("2d"), n = WHEEL.length, mid = RING.size / 2;
       let moving = false;
+      if (dots()) return dotWheel(c, dt);
       c.setTransform(k, 0, 0, k, 0, 0);
       c.clearRect(0, 0, RING.size, RING.size);
       c.translate(mid, mid);
@@ -1036,12 +1051,39 @@
       return moving;
     }
 
+    /** 像素画风的轮盘：八块牌子从中间转着散开，指到的那块往外跳，里面的小人就演给你看。 */
+    function dotWheel(c, dt) {
+      const n = WHEEL.length, q = max(1, round(2 * k)), half = round(RING.size * k / 2), side = 36, sheet = pixels.sheetFor(wheel);
+      wheel.grow = min(1, wheel.grow + min(dt, .05) / .2); wheel.t += min(dt, .05);
+      const open = 1 - pow(1 - wheel.grow, 3), far = min(53 * q, half - (side / 2 + 3) * q);
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.imageSmoothingEnabled = false;
+      c.clearRect(0, 0, cWheel.width, cWheel.height);
+      const mid = X.plate(46, 28);
+      c.drawImage(mid, half - 23 * q, half - 14 * q, 46 * q, 28 * q);
+      WHEEL.forEach((id, i) => {
+        const hot = wheel.hot === i, angle = i / n * TAU - PI / 2 - (1 - open) * 1.1, r = far * open + (hot ? 3 * q : 0);
+        const x = half + round((cos(angle) * r) / q) * q, y = half + round((sin(angle) * r) / q) * q, x0 = x - side / 2 * q, y0 = y - side / 2 * q;
+        c.drawImage(X.plate(side, side, hot), x0, y0, side * q, side * q);
+        c.save();
+        c.beginPath(); c.rect(x0 + 2 * q, y0 + 2 * q, (side - 4) * q, (side - 4) * q); c.clip();
+        const step = hot && !S.calm ? [0, 1, 2, 1][floor(wheel.t * 7) % 4] : undefined;
+        if (!global.YqkSprites.reaction(c, sheet, id, x, y + ({ popcorn: -3, heart: -1 }[id] || 1) * q, 37 * q, step)) { const face = X.art[id], s = 2 * q; c.drawImage(face, x - round(face.width / 2) * s, y - round(face.height / 2) * s, face.width * s, face.height * s); }
+        c.restore();
+        c.fillStyle = hot ? "#ffcf6e" : "#8d6440"; c.fillRect(x0 + q, y0 + 2 * q, 8 * q, 7 * q); c.fillRect(x0 + 2 * q, y0 + q, 7 * q, 8 * q);
+        c.font = "700 " + round(7 * q) + "px Bahnschrift, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = hot ? "#3a1626" : "#ffeccc";
+        c.fillText(i + 1, x0 + 5 * q, y0 + 5.4 * q);
+      });
+      return wheel.grow < 1 || wheel.hot >= 0 && !S.calm;
+    }
+
     // ---------------------------------------------------------------- 幕布上的字、散场小票
     function setCard(msg) {
       if (msg.title) {
         card.innerHTML = "";
-        el("small", "", card).textContent = msg.label || "即将放映";
-        el("strong", "", card).textContent = msg.title;
+        const sign = el("div", "hall-sign", card);
+        el("small", "", sign).textContent = msg.label || "即将放映";
+        el("strong", "", sign).textContent = msg.title;
         put(card, S.pic);
       }
       showCard();
@@ -1059,6 +1101,7 @@
       if (!msg.title) return;
       el("small", "", ticket).textContent = "散场小票 · " + msg.when;
       el("strong", "", ticket).textContent = msg.title;
+      if (dots() && S.view === "room" && S.pic.h > 340) photo(el("canvas", "", ticket), S.pic.h > 460);
       const who = el("p", "", ticket);
       who.textContent = msg.people;
       const list = el("ul", "", ticket);
@@ -1071,6 +1114,35 @@
       ticket.classList.add("in");
       if (!S.calm) for (let i = 0; i < 70; i++) add({ kind: "paper", x: random() * S.w, y: -10 - random() * S.h * .4, vx: (random() - .5) * 70, vy: 80 + random() * 130, g: 50, life: 3 + random() * 1.4, spin: (random() - .5) * 6, flip: 5 + random() * 7, size: R * .24, color: hsl(random() * 360, .8, .66) });
       wake(3);
+    }
+
+    /** 散场合影：背景是最后一幕的颜色，大家穿着今天的衣服，每人摆一个姿势。人多就站两排，自己站前排。 */
+    function photo(c, big) {
+      const all = seats.map(name => actors.get(name)).filter(m => m && !gone(m)).sort((x, y) => !!y.me - !!x.me).slice(0, 8), n = all.length;
+      const q = max(1, round((big ? 2 : 1) * k)), w = floor(288 * k / q), front = n > 3 ? ceil(n / 2) : n, rows = [all.slice(front), all.slice(0, front)], up = n > 3 ? 21 : 0, h = 58 + up;
+      const half = rows[0].length === front ? .5 : 0, gap = min(46, floor((w - 44) / max(1, front - 1 + half)));          // 前后排人数一样就错开半个身位
+      const paper = X.canvas(w, h), p = paper.getContext("2d");
+      p.imageSmoothingEnabled = false;
+      for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) {
+        const o = (j * COLS + i) * 3;
+        p.fillStyle = css([0, 1, 2].map(v => glow[o + v] * .82 + 22));
+        p.fillRect(floor(i * w / COLS), floor(j * (h - 9) / ROWS), ceil(w / COLS) + 1, ceil((h - 9) / ROWS) + 1);
+      }
+      p.fillStyle = "#8a5636"; p.fillRect(0, h - 9, w, 9); p.fillStyle = "#c08a52"; p.fillRect(0, h - 9, w, 1);
+      let i = 0;
+      rows.forEach((list, back) => {
+        [...list].sort((x, y) => x.order - y.order).forEach((m, j) => {
+          const sheet = pixels.sheetFor(m), row = 4 + [3, 0, 1, 0][i++ % 4], full = sheet.present[row * 3 + 1], at = full ? row * 3 + 1 + j % 2 : global.YqkSprites.cell(sheet, 0), z = max(1, round(48 / sheet.h));
+          const x = round(w / 2 + (j - (list.length - 1) / 2 + (back ? -half : half) / 2) * gap - sheet.w * z / 2), y = h - 3 - sheet.h * z - (back ? 0 : up);
+          if (back) { p.fillStyle = "rgba(40,18,24,.4)"; p.fillRect(x + round(sheet.w * z / 2) - 10, h - 5, 20, 2); }
+          p.drawImage(sheet.img, at % 3 * sheet.w, floor(at / 3) * sheet.h, sheet.w, sheet.h, x, y, sheet.w * z, sheet.h * z);
+        });
+      });
+      c.width = w * q; c.height = h * q;
+      c.style.width = w * q / k + "px"; c.style.height = h * q / k + "px";
+      const out = c.getContext("2d");
+      out.imageSmoothingEnabled = false;
+      out.drawImage(paper, 0, 0, c.width, c.height);
     }
 
     // ---------------------------------------------------------------- 循环
@@ -1220,8 +1292,21 @@
         setSeats(m.list);
       },
       act: m => perform(m.from, m.a, m.to),
-      /** 自己按着左键揉：手跟着鼠标左右走。x 是页面坐标，空的就是松手了。 */
-      rub(m) { const e = actors.get(m.from)?.act; if (e?.id !== "pat" || !e.target) return; if (m.x == null) { e.rub = null; if (e.t < 1.7) e.t = 1.7 + e.t % STROKE; } else { e.rub = clamp((m.x - e.target.x) / (R * 1.1), -1, 1); wake(.3); } },
+      /** 自己按着左键揉：手跟着鼠标左右走，来回一趟冒一颗心。x 是舞台里的坐标，空的就是松手了。 */
+      rub(m) {
+        const e = actors.get(m.from)?.act;
+        if (e?.id !== "pat" || !e.target || S.calm) return;
+        if (m.x == null) { e.rub = null; if (e.t < 1.7) e.t = 1.7 + e.t % STROKE; return; }
+        const to = clamp((m.x - e.target.x) / (R * 1.1), -1, 1);
+        if (e.rub == null) { e.way = 1; e.edge = to; } else if (abs(to - e.rub) > .015) e.moved = last;
+        e.rub = to;
+        if ((to - e.edge) * e.way > 0) e.edge = to;
+        else if ((e.edge - to) * e.way > .4) {
+          e.way = -e.way; e.edge = to;
+          add({ kind: "heart", x: e.target.px + to * R * .9, y: e.target.py - R * 1.9, vx: to * R * 1.6, vy: -R * (1.3 + random()), life: 1, size: R * (.2 + random() * .26), color: [255, 118, 144] });
+        }
+        wake(.3);
+      },
       relay: setRelay,
       "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },
       fly: setFly,

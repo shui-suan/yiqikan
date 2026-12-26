@@ -107,12 +107,19 @@
   }
   // Return false when a four-way sheet has no matching action. The wheel
   // then uses the original action icon, never eight identical thumbnails.
-  function reaction(g,sprite,id,cx,cy,side) {
+  // step picks one of the three frames, for icons that move.
+  function reaction(g,sprite,id,cx,cy,side,step) {
     const row = poses.indexOf(id) + 4;
     if (!sprite || row < 4) return false;
-    let cellIndex = [1,2,0].map(c => row*3+c).find(n=>sprite.present[n]);
+    let cellIndex = [...(step === undefined ? [] : [step]),1,2,0].map(c => row*3+c).find(n=>sprite.present[n]);
     if (cellIndex === undefined) return false;
-    g.save(); paint(g,sprite,cellIndex,cx,cy,side); g.restore();
+    g.save();
+    if (id === "cheer") {                                  // seen from behind on stage: as an icon show the face and two glow sticks
+      const c = global.YqkPixel.sprite("cheer"), k = g.getTransform().a || 1, n = Math.max(1,Math.floor(side*k/37 + .08)) / k, at = v => Math.round(v*k)/k;
+      paint(g,sprite,cell(sprite,0),cx,cy,side);
+      g.drawImage(c, at(cx - c.width*n/2), at(cy + (step === undefined ? 5 : 4 + step)*n), c.width*n, c.height*n);
+    } else paint(g,sprite,cellIndex,cx,cy,side);
+    g.restore();
     return true;
   }
   global.YqkSprites = { ACTS: poses, preset, preview, portrait, compose, decode, stage, valid, cell, reaction };

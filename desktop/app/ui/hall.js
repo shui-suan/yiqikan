@@ -14,6 +14,13 @@
   const CAT = { name: "团子", npc: true, look: { kind: "mochi", hue: 356 }, state: "watch" };
   // 页面里会盖在影厅上的东西。舞台在这些地方留空。
   const OVER = "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,[data-video-hole],[data-float]";
+  // 聊天里说了这些，小人就跟着做。每台电脑各自认，不多发一条消息。
+  const WORDS = [
+    ["laugh", /哈{3,}|h{4,}|233|笑死|xswl|笑[不得]*活|😂|🤣/i], ["cry", /呜呜|哭了|泪目|55{2,}|[tq]_[tq]|qaq|qwq|😭|😢/i],
+    ["shock", /[?？]{3,}|[!！]{4,}|卧槽|我[去靠][!！]|吓死|啊{4,}|😱|😨/], ["hide", /不敢看|别过来|好可怕|害怕|救命/],
+    ["cheer", /打\s*call|冲[啊鸭呀!！]|加油|好耶|燃起来|🎉/i], ["heart", /❤|♥|💕|😍|🥰|爱了|awsl|贴贴|么么|磕到/i],
+    ["clap", /666|👏|👍|厉害|牛[啊哇逼批]|神回|鼓掌/], ["popcorn", /吃瓜|爆米花|🍿/], ["wave", /^(嗨|哈喽|hi|hello|来了|晚上好|大家好|拜拜|晚安|886)[~～!！。]*$/i],
+  ];
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const wait = ms => new Promise(done => setTimeout(done, ms));
   const now = () => performance.now();
@@ -116,7 +123,9 @@
     function screenIn(a, view) {
       const fit = (w, h) => { const q = Math.min(w, h * aspect); return { w: Math.round(q), h: Math.round(q / aspect) }; };
       if (view !== "room") { const s = fit(a.w, a.h); return { x: Math.round((a.w - s.w) / 2), y: Math.round((a.h - s.h) / 2), ...s }; }
-      const top = Math.round(a.h * .022), foot = Math.round(Math.max(a.h * .166, 84)), s = fit(Math.min(a.w * .86, a.w - 112), a.h - top - foot);     // 两边至少放得下锁
+      const dpr = global.devicePixelRatio || 1, X = global.YqkPixel;       // 像素画风按格子算，刚好坐得下一排人
+      const need = closet.pixel ? X.FOOT * X.fit(a.w * dpr, a.h * dpr, seats().length).p / dpr : 84;
+      const top = Math.round(a.h * .022), foot = Math.round(Math.max(a.h * .166, need)), s = fit(Math.min(a.w * .86, a.w - 112), a.h - top - foot);     // 两边至少放得下锁
       return { x: Math.round((a.w - s.w) / 2), y: top + Math.round((a.h - top - foot - s.h) * .45), ...s };
     }
     function layout(view) {
@@ -260,7 +269,7 @@
           if (applied !== "off" && !prefs.met) {
             prefs.met = prefs.told = true;
             save();
-            setTimeout(() => { if (!dead && applied !== "off") showToast("info", inRoom() ? "坐进放映厅了：右键选动作，按 H 换座位" : "坐进放映厅了：旁边的猫叫团子，按住 Q 可以用光点逗它"); }, 1500);
+            setTimeout(() => { if (!dead && applied !== "off") showToast("info", inRoom() ? "坐进放映厅了：右键选动作，按住朋友的头可以揉" : "坐进放映厅了：按住团子的头可以揉，按住 Q 用光点逗它"); }, 1500);
           }
           if (applied === "off" && line) client.request("window.hall", { on: false }).catch(() => {});
           sync();
@@ -531,6 +540,7 @@
     }
 
     // ---------------------------------------------------------------- 动作轮盘
+    let encore = null;                                     // 按着数字键不放：{ 哪个动作, 对谁, 几时再来一遍 }
     let ring = null, stay = false, held = null;                         // stay：点一下右键，轮盘留着慢慢选
     function openRing(at) {
       if (ring || dead || hidden || st.locked || applied === "off") return false;
@@ -577,6 +587,8 @@
       if (penScene && next.every((v, i) => v === penScene[i])) return;
       if (penScene) {
         endPen();
+        endRub();
+        encore = null;
         closeRing(false);
         tell({ t: "clear-points" });
       }
@@ -621,6 +633,34 @@
       if (shared && session === st.room.session && item === st.room.currentItemId) call("room.act", { a: "point", pts: [], on: false, room_item_id: item, room_revision: rev }).catch(() => {});
     }
 
+    // ---------------------------------------------------------------- 按住揉头
+    // 按在朋友头上不松手就一直摸，手跟着鼠标左右走。房间里只是隔一会儿再报一次「摸头」，和连点一样。
+    let rub = null;
+    function startRub(name) {
+      endRub();
+      const mine = rub = { to: name, live: false, beat: 0, timer: setTimeout(() => {       // 点一下就松开的不算，箭头也不用藏
+        if (rub !== mine) return;
+        mine.live = true;
+        shell.classList.add("hall-rub");
+        track(true, false).then(at => { if (rub === mine) stroke(at); });
+        mine.beat = setInterval(() => { if (seated(mine.to) && applied !== "off") act("pat", mine.to); else endRub(); }, 900);
+      }, 170) };
+    }
+    function stroke(at) {
+      if (rub && rub.live && at) tell({ t: "rub", from: myName(), x: Math.round(at.x - box.x) });
+    }
+    function endRub() {
+      if (!rub) return;
+      const { live, timer, beat } = rub;
+      rub = null;
+      clearTimeout(timer);
+      clearInterval(beat);
+      if (!live) return;
+      shell.classList.remove("hall-rub");
+      tell({ t: "rub", from: myName(), x: null });
+      if (!pen && !ring && !held) track(false);
+    }
+
     // ---------------------------------------------------------------- 手势
     let swallow = false;                                   // 这一下按在了人身上，后面的单击、双击、长按都不算画面的
     function press(at, throwing = false) {
@@ -631,7 +671,8 @@
       const who = hit(at);
       if (!who) return false;
       if (who.name === myName()) openMenu();
-      else act(throwing ? "popcorn" : "pat", who.name);
+      else if (throwing) act("popcorn", who.name);
+      else { act("pat", who.name); startRub(who.name); }
       return swallow = true;
     }
     /** 宿主认出来的鼠标动作。返回 true 表示这里用掉了。 */
@@ -653,7 +694,8 @@
       if (e.button === 0) press(mouse, e.shiftKey);
       else if (e.button === 2) { if (ring) closeRing(true); else openRing(mouse); }
     });
-    on(global, "pointerup", e => { if (e.button === 2) releaseRing(); });
+    on(global, "pointerup", e => { if (e.button === 2) releaseRing(); else if (e.button === 0) endRub(); });
+    on(global, "pointercancel", endRub);
     on(stage, "click", e => {
       if (!onWall(e) || swallow) return;
       clearTimeout(tapTimer);
@@ -662,12 +704,20 @@
     });
     on(stage, "wheel", e => { if (onWall(e) && e.target === stage && e.deltaY && !e.ctrlKey) { e.preventDefault(); pass("wheel", e); } }, { passive: false });
     on(document, "contextmenu", e => { if (applied !== "off" && onWall(e)) e.preventDefault(); });
-    const moved = at => { mouse = at; if (ring) aim(at); if (pen) draw(at); };
-    on(global, "pointermove", e => moved({ x: e.clientX, y: e.clientY }), { passive: true });
+    const moved = at => { mouse = at; if (ring) aim(at); if (pen) draw(at); if (rub) stroke(at); };
+    let hover = false;
+    on(global, "pointermove", e => {
+      moved({ x: e.clientX, y: e.clientY });
+      // 指到朋友头上，箭头变成手：这个能摸
+      const who = !rub && !e.buttons && onWall(e) && hit(mouse), can = !!who && who.name !== myName();
+      if (can !== hover) { hover = can; shell.classList.toggle("hall-pet", can); }
+    }, { passive: true });
     // 松开右键时宿主会挪一下焦点，失焦可能比松手先到。等一下再收，别把刚选好的动作丢了。
     on(global, "blur", () => {
       const was = ring;
       endPen();
+      encore = null;
+      if (client.hall !== "layer") endRub();               // 正式版松手和被打断都由宿主报
       if (held) closeRing(false);
       else if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
     });
@@ -681,14 +731,20 @@
       } else if (applied === "off") return false;
       else if (k === "escape" && (ring || held || ticketShown())) { if (ring || held) closeRing(false); else tell({ t: "ticket", title: "" }); }
       else if (/^[1-8]$/.test(k)) {
-        if (e.repeat) { e.preventDefault(); return true; }
         const id = WHEEL[k - 1], to = ring ? ring.to : null, scene = penScene;
+        if (e.repeat) {                                    // 按住不放：演完一遍接着演
+          e.preventDefault();
+          if (encore && encore.id === id && now() >= encore.at) { encore.at = now() + ACTS[id].dur * 1000 - 80; act(id, encore.to); }
+          return true;
+        }
+        const mine = encore = { id, to: to || "", at: now() + ACTS[id].dur * 1000 - 80 };
         if (ring || held) closeRing(false);
         if (to != null) act(id, to);
-        else track(!!pen, !pen).then(at => {
+        else track(!!pen || !!rub, !pen && !rub).then(at => {
           if (dead || hidden || st.locked || scene !== penScene) return;
           const who = hit(at);
-          act(id, who ? who.name : "");
+          mine.to = who ? who.name : "";
+          act(id, mine.to);
         });
       } else if (k === "q") { if (!e.repeat) startPen(); }
       else if (k === "r") {
@@ -706,14 +762,24 @@
       const k = e.key.toLowerCase();
       if (k === "q") endPen(true);
       else if (k === "r" && held) closeRing(true);
+      else if (encore && k === String(WHEEL.indexOf(encore.id) + 1)) encore = null;
     });
 
     // ---------------------------------------------------------------- 外面来的消息
     let foreign = -1e9;
+    /** 说了话，再看看要不要跟着做个动作。 */
+    function speak(from, text) {
+      tell({ t: "say", from, text });
+      const word = text.length <= 60 && WORDS.find(w => w[1].test(text));
+      if (!word) return;
+      tell({ t: "act", from, a: word[0], to: "" });
+      tally(from, word[0]);
+    }
     /** 每条宿主和房间消息先从这里过。返回 true 表示不用再往下传。 */
     function event(type, p) {
       if (!available() && type !== "window.presentation") return false;
       if (type === "plugin.event" && p.plugin_id === "market" && p.name === "changed") closet.changed();
+      if (type === "window.gesture" && p.kind === "up") { endRub(); return true; }
       if (type === "window.gesture") return st.role !== "panel" && !st.locked && !hidden && applied !== "off" && onGesture(p);
       if (type === "window.track") { moved(place(p)); return true; }
       if (type === "window.presentation" && p.aspect > .2 && p.aspect < 6 && Math.abs(p.aspect - aspect) > .002) { aspect = p.aspect; later(); }
@@ -725,7 +791,7 @@
       if (type === "plugin.event" && p.plugin_id === "sync") {
         const d = p.data || {};
         if (p.name === "room.act") { fromRoom(d); return true; }
-        if (p.name === "room.chat" && applied !== "off" && d.text && d.from && (!d.kind || d.kind === "chat" || d.kind === "me")) tell({ t: "say", from: d.from, text: d.text });
+        if (p.name === "room.chat" && applied !== "off" && d.text && d.from && (!d.kind || d.kind === "chat" || d.kind === "me")) speak(d.from, String(d.text));
       }
       return false;
     }
@@ -768,6 +834,7 @@
       if (!enabled) {
         if (ring || held) closeRing(false);
         if (pen) endPen(true);
+        endRub();
         if (pendingPass) dropPass();
         quick(); sync(); return;
       }
@@ -800,7 +867,7 @@
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
         ${closet.menu()}
         <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔</span></div>
-        <small>${withCat() ? "点一下团子可以摸摸，它还会追 Q 的光点" : "点朋友的头可以摸一摸<br>按住 Shift 点朋友或指向朋友按 <b>5</b> 传爆米花，按 <b>5</b> 回传"}</small>`;
+        <small>${withCat() ? "按住团子的头可以一直揉，它还会追 Q 的光点" : "按住朋友的头可以一直揉<br>按住 Shift 点朋友，或指着朋友按 <b>5</b>，传爆米花"}</small>`;
     }
     /** 菜单里换座位、换形象。拖颜色时边拖边变，松手再告诉房间。 */
     function bind(panel) {
@@ -853,13 +920,14 @@
       /** 轮盘或小票开着，Esc 先收它们。 */
       get open() { return !!ring || !!held || ticketShown(); },
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
-      hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); } sync(); },
+      hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); endRub(); } sync(); },
       destroy() {
         dropPass();
         dead = true;
         closet.destroy();
         closeRing(false);
         endPen();
+        endRub();
         abort.abort();
         sizes.disconnect();
         for (const t of [lightTimer, houseTimer, ticketTimer, tapTimer]) clearTimeout(t);

@@ -263,6 +263,21 @@
     return { layout, drawWall, drawDrape, get ready() { return !!A; } };
   }
 
+  // ---------------------------------------------------------------- 铭牌：轮盘的格子、中间那块都用它
+  const plates = new Map();
+  /** 深色底、铜边、缺角。hot 是选中的样子。 */
+  function plate(w, h, hot) {
+    const key = [w, h, !!hot].join();
+    if (plates.has(key)) return plates.get(key);
+    const c = canvas(w, h), g = c.getContext("2d"), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); };
+    const [ink, edge, base, top] = hot ? ["#2b1220", "#ffcf6e", "#6a2440", "#8c3650"] : ["#160c13", "#8d6440", "#261620", "#3a2430"];
+    box(2, 0, w - 4, h, ink); box(0, 2, w, h - 4, ink); box(1, 1, w - 2, h - 2, ink);
+    box(2, 1, w - 4, h - 2, edge); box(1, 2, w - 2, h - 4, edge);
+    box(3, 2, w - 6, h - 4, base); box(2, 3, w - 4, h - 6, base); box(3, 2, w - 6, 1, top);
+    plates.set(key, c);
+    return c;
+  }
+
   // ---------------------------------------------------------------- 沙发
   const SEAT = 23;                                         // 靠背露出来的高度
   const seatArt = new Map();
@@ -308,6 +323,7 @@
   }
   /** 一下一下地拍：手往下落多少格、脑袋压扁多少格。 */
   const PAT = [[0, 0], [4, 3], [6, 5], [4, 3], [1, 1]];
+  const RUB = [5, 4];                                      // 按住来回揉的时候，手一直贴着
 
   // ---------------------------------------------------------------- 小人
   /** 每个动作怎么翻那三格。b 是全场共用的拍子。 */
@@ -332,6 +348,23 @@
       p.top = 0;
       while (p.top < s.h && !d.subarray(p.top * s.w, p.top * s.w + s.w).some(v => v >>> 24)) p.top++;
       return (s.parts[index] = p);
+    }
+    /** 炸毛：头顶一撮一撮地拔尖，中间高两边低，再描一圈边。哪张形象都能炸。 */
+    const SPIKE = [0, 2, 4, 6, 3, 1, 0, 3, 5, 2, 0, 1, 3, 6, 4, 2, 0, 2, 4, 2];
+    function messy(c) {
+      if (c.messy) return c.messy;
+      const { w, h, d } = c, o = d.slice(), grown = [];
+      for (let x = 0; x < w; x++) {
+        let y = 0;
+        while (y < h && !(d[y * w + x] >>> 24)) y++;
+        const up = min(y, SPIKE[(x + 3) % SPIKE.length]);
+        if (y > c.top + 11 || !up) continue;
+        const line = d[y * w + x], fill = d[min(h - 1, y + 3) * w + x];
+        for (let i = 0; i <= up; i++) { o[(y - up + i) * w + x] = i ? fill : line; grown.push([x, y - up + i, line]); }
+      }
+      for (const [x, y, line] of grown) for (const side of [-1, 1]) if (x + side >= 0 && x + side < w && !(o[y * w + x + side] >>> 24)) o[y * w + x + side] = line;
+      const p = part(o, w, h);
+      return (c.messy = p);
     }
     /** 别的尺寸的形象也坐得下：按站着的样子量身高，再取整数倍。 */
     function zoom(s, P) {
@@ -358,6 +391,7 @@
     }
     const facing = (m, s) => {                             // 想朝哪边
       const n = m.body.now, id = m.act && m.act.id, turn = n.gb + n.gh * .82;
+      if (m.press > 0 && !PLAY[id]) return 0;
       if (id === "cheer") return 3;
       if (id && (PLAY[id] || id === "wave" || id === "petted")) return 0;
       if (id === "pat") return m.act.dir > 0 ? 2 : 1;
@@ -387,20 +421,20 @@
       if (s.extra && row === 0 && !m.act?.id?.match(/wave/)) {                      // 自带形象多三格：眯眼、眨眼、打盹
         if (id === "petted" || m.press > 0) { row = 12; col = 0; } else if (m.state === "doze" || m.nap > .6) { row = 12; col = 2; } else if (!calm && (t + m.phase * 3) % 3.7 < .12) { row = 12; col = 1; }
       }
-      const c = cellOf(s, sheets.cell(s, row, col)), idle = !m.act && !m.walk && !calm;
+      const mess = m.mess > t, flat = cellOf(s, sheets.cell(s, row, col)), c = mess ? messy(flat) : flat, idle = !m.act && !m.walk && !calm;
       const breathe = idle && sin(t * 1.9 + m.phase) > .25 ? 1 : 0, press = m.press || 0;
       const squash = round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), fat = press > 2.5 ? 2 : 0;
-      const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, lean = clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3);
+      const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, shake = mess && m.mess - t < .5 ? (floor(t * 22) % 2 ? 2 : -2) : 0, lean = clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3) + (m.sway || 0) + shake;
       const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + s.body.foot * q;
       const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power), lit = clamp(n.lit, 0, 1);
       const amb = dark.map((v, i) => lerp(lerp(v, 1, lit), [1.04, .97, .9][i], house * .9));
       const pic = relight(c, m.lit || (m.lit = {}), amb, light.rim, light.power * lerp(.95, .45, max(lit * .6, house)));
       g.imageSmoothingEnabled = false;
-      const high = blit(g, pic, cx, base, q, c.top, squash, fat), headY = base - high + (c.top - 0) * q;
+      const high = blit(g, pic, cx, base, q, flat.top, squash, fat), headY = base - high + flat.top * q;
       return { head: [cx, headY + 12 * P], top: [cx, headY], left: [cx - 11 * P, base - 11 * P], right: [cx + 11 * P, base - 11 * P], thin: act >= 0 && !full };
     }
     return { actor, zoom, cellOf };
   }
 
-  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PAT, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, seat, handOf, troupe, canvas, hex, BAYER };
+  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, troupe, canvas, hex, BAYER };
 })(window);

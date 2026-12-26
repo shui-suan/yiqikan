@@ -21,8 +21,8 @@ namespace Yiqikan
     class VideoSurface : Control
     {
         public const int HoldMs = 350;
-        /// <summary>kind 是 down、tap、double、hold_start、hold_end、right_down、right_up、middle、wheel；wheel 时 step 是 +1 或 -1。
-        /// down 一按下就报，后面照样认单击、双击和长按。</summary>
+        /// <summary>kind 是 down、up、tap、double、hold_start、hold_end、right_down、right_up、middle、wheel；wheel 时 step 是 +1 或 -1。
+        /// down 一按下就报，up 一松手就报（拖开了也报），中间照样认单击、双击和长按。</summary>
         public Action<string, Point, int> Gesture;
         /// <summary>Tracking 期间或按着右键时，鼠标动到哪里。</summary>
         public Action<Point> Moved;
@@ -37,7 +37,7 @@ namespace Yiqikan
         readonly Timer holdTimer = new Timer { Interval = HoldMs };
         const int CursorIdleMs = 2500;
         readonly Timer idleTimer = new Timer { Interval = CursorIdleMs };
-        bool down, holding, dragged, swallowUp, pendingTap, cursorHidden, rightDown, noArrow;
+        bool down, pressed, holding, dragged, swallowUp, pendingTap, cursorHidden, rightDown, noArrow;
         Point downAt, tapAt, lastMove;
         DateTime lastUp;
         int movedAt;
@@ -72,6 +72,7 @@ namespace Yiqikan
             ShowCursor();
             if (e.Button == MouseButtons.Right) { rightDown = true; Fire("right_down", e.Location, 0); return; }
             if (e.Button != MouseButtons.Left) return;
+            pressed = true;
             Fire("down", e.Location, 0);
             var near = SystemInformation.DoubleClickSize;
             if (pendingTap && (DateTime.UtcNow - lastUp).TotalMilliseconds <= tapTimer.Interval + 50 &&
@@ -117,6 +118,7 @@ namespace Yiqikan
             if (e.Button == MouseButtons.Middle && ClientRectangle.Contains(e.Location)) { ShowCursor(); Fire("middle", e.Location, 0); return; }
             if (e.Button == MouseButtons.Right && rightDown) { rightDown = false; Fire("right_up", e.Location, 0); return; }
             if (e.Button != MouseButtons.Left) return;
+            Release(e.Location);
             holdTimer.Stop();
             if (swallowUp) { swallowUp = false; down = false; return; }
             if (!down) return;
@@ -131,12 +133,20 @@ namespace Yiqikan
             tapTimer.Start();
         }
 
+        void Release(Point at)
+        {
+            if (!pressed) return;
+            pressed = false;
+            Fire("up", at, 0);
+        }
+
         /// <summary>按住时窗口失去焦点、被别的窗口挡住，也要把长按结束掉，免得一直快进。</summary>
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
             if (Capture) return;
             if (rightDown) { rightDown = false; Fire("right_up", lastMove, 0); }
+            Release(lastMove);
             swallowUp = false;
             if (!down) return;
             holdTimer.Stop();
@@ -1279,7 +1289,7 @@ namespace Yiqikan
         /// <summary>画面上的鼠标动作。位置按画面宽高折成 0~1，网页按左右半边决定调亮度还是音量。</summary>
         void OnGesture(string kind, Point at, int step)
         {
-            if (kind != "wheel" && !kind.EndsWith("down")) web.Focus();       // 键盘一直归网页管。刚按下时先不动焦点，免得丢了鼠标捕获
+            if (kind != "wheel" && kind != "up" && !kind.EndsWith("down")) web.Focus();       // 键盘一直归网页管。刚按下时先不动焦点，免得丢了鼠标捕获
             double w = Math.Max(1, video.Width), h = Math.Max(1, video.Height);
             var p = Json.Obj("kind", kind, "x", Math.Round(Math.Max(0, Math.Min(1, at.X / w)), 3),
                              "y", Math.Round(Math.Max(0, Math.Min(1, at.Y / h)), 3),
