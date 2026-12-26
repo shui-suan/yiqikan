@@ -925,7 +925,7 @@
         if (key !== spotsKey) { spotsKey = key; report({ t: "spots", list }); }
       }
       if (busy) { still = 0; raf = requestAnimationFrame(frame); }
-      else rest(dt, shine);
+      else rest(now, shine);
     }
     function step(key, d) {
       const to = S[key], v = smooth[key];
@@ -934,10 +934,14 @@
       return true;
     }
     /** 没有动作时只剩呼吸和银幕光，慢慢画。暂停时灯亮了，大家还会聊一会儿，再久就停下。 */
-    function rest(dt, shine) {
-      still += dt;
-      if (S.calm ? !shine : !S.playing && !shine && still > 20) { last = 0; return; }
-      timer = setTimeout(() => { timer = 0; raf = raf || requestAnimationFrame(frame); }, S.calm ? 90 : 38);
+    function rest(now, shine) {
+      // 暂停后只剩呼吸和摆尾时逐渐降帧。用实际经过的时间计时，别让较低的帧率拖长 20 秒。
+      if (S.playing || shine) still = 0;
+      else if (!still) still = now;
+      const idle = still ? now - still : 0;
+      if (S.calm ? !shine : idle >= 20) { last = 0; return; }
+      const wait = S.calm ? 90 : idle > 8 ? 180 : idle > 2 ? 110 : 38;
+      timer = setTimeout(() => { timer = 0; raf = raf || requestAnimationFrame(frame); }, wait);
     }
     function wake(sec = 0) {
       lively = max(lively, sec);

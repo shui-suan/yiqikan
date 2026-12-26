@@ -3034,6 +3034,29 @@ hallCheck("按住右键选动作，点一下右键就留着，Esc 收起，点�
   assert.deepEqual(await p.evaluate(() => ({ a: sent.at(-1).a, to: sent.at(-1).to })), { a: "pat", to: "阿屿" });
 });
 
+hallCheck("轻按 R 不会留下轮盘，按住选择、松开执行，切走窗口取消", async p => {
+  await p.mouse.move(400, 300);
+  await p.evaluate(() => {
+    // 连续松手时，宿主对鼠标位置的答复可能还在路上。
+    for (const type of ["keydown", "keyup"])
+      document.dispatchEvent(new KeyboardEvent(type, { key: "r", bubbles: true, cancelable: true }));
+  });
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall.open), false);
+  await p.keyboard.down("r");
+  await p.waitForSelector(".hall-wheel.in");
+  await p.mouse.move(490, 300);
+  await p.keyboard.up("r");
+  await p.waitForFunction(() => sent.some(s => s.a === "cheer"));
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall.open), false);
+  await p.keyboard.down("r");
+  await p.waitForSelector(".hall-wheel.in");
+  await p.mouse.move(490, 200);
+  await p.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await p.waitForFunction(() => !YqkPreview.app.hall.open);
+  await p.keyboard.up("r");
+  assert.deepEqual(await p.evaluate(() => sent.map(s => s.a)), ["cheer"]);
+});
+
 hallCheck("按住 Q 才有激光，成批发给房间，松手收尾；朋友断线光也会灭", async p => {
   await p.mouse.move(300, 300);
   await p.keyboard.down("q");
@@ -3101,6 +3124,35 @@ hallCheck("同名的团子是真朋友，5 回传一次，离座就清掉目标"
   });
   await p.waitForTimeout(1300);
   assert.equal(await p.locator(".hall-pass:visible").count(), 0);
+});
+
+hallCheck("灯亮后座位逐步降帧，安静二十秒停画，互动后立即醒来", async p => {
+  await p.clock.install();
+  await p.evaluate(() => {
+    const bench = window.bench = YqkStage.mount(document.body);
+    bench.tell({ t: "scene", box: { x: 0, y: 0, w: 640, h: 400 }, pic: { x: 50, y: 12, w: 540, h: 304 },
+      house: .74, open: 1, view: "room", snap: true, playing: false });
+    bench.tell({ t: "seats", list: [{ name: "座位", me: true, state: "watch" }] });
+    const ctx = bench.box.querySelector(".hall-row").getContext("2d"), clear = ctx.clearRect.bind(ctx);
+    window.draws = 0;
+    ctx.clearRect = (...args) => { ++window.draws; clear(...args); };
+  });
+  const count = async () => {
+    await p.evaluate(() => { window.draws = 0; });
+    await p.clock.runFor(500);
+    return p.evaluate(() => window.draws);
+  };
+  await p.clock.runFor(2200);
+  await p.clock.fastForward(10500);
+  const slow = await count();
+  assert(slow > 0 && slow <= 4, "静置半秒重画了 " + slow + " 次");
+  await p.clock.fastForward(11000);
+  await p.clock.runFor(300);
+  assert.equal(await count(), 0);
+  await p.evaluate(() => bench.tell({ t: "act", from: "座位", a: "laugh" }));
+  assert(await count() >= 10);
+  await p.evaluate(() => bench.destroy());
+  await p.clock.resume();
 });
 
 hallCheck("静止画面取色一次，暂停时换帧、恢复播放都能继续更新", async p => {

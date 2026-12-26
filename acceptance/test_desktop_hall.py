@@ -54,13 +54,18 @@ def point(view, message, x, y, keys=0):
     rig.u.PostMessageW(wintypes.HWND(view), message, keys, (int(y) << 16) | int(x))
 
 
-async def steady(player, was=None):
+async def steady(player, was=None, layer_page=None):
     """等画面离开原来的样子 was，再等它停稳。"""
     before = None
     for _ in range(60):
         now = picture(player)[1]
-        if now == before and now != was and await player.js("!document.querySelector('.hall-fly')"):
-            return now
+        if now == before and now != was:
+            # 换座位的过渡画在透明层。网页先缩小，原生画面可能几帧后才抵达。
+            moving = layer_page and await layer_page.js("!!document.querySelector('.hall-fly')")
+            if not moving:
+                await fit(player)
+                if picture(player)[1] == now:
+                    return now
         before = now
         await asyncio.sleep(.12)
     raise AssertionError("画面没有换到新位置 %s" % (before,))
@@ -75,14 +80,13 @@ def keep(player, name):
 async def exercise(panel):
     player = await pages(panel)
     await player.until("last.ready && !last.paused && last.pos > 0", 9)
-    await fit(player)
     full = await steady(player)
     assert not tabs(player), "自己看时不该打开透明层"
     size = await player.js("[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]")
 
     await press(player, "h")
     hall = await layer(player)
-    small = await steady(player, full)
+    small = await steady(player, full, hall)
     await asyncio.sleep(.6)
     assert small[2] < full[2] and small[3] < full[3] - 60, (full, small)
     shape = await player.js("hostState.aspect")
@@ -117,21 +121,32 @@ async def exercise(panel):
     await hall.until("!document.querySelector('.hall-wheel.in') && document.querySelector('.hall-wheel').dataset.pick === '2'", 3)
     print("通过  数字键和画面上的右键轮盘都能做动作")
 
-    await hall.until("document.querySelector('.hall-air').hidden", 9)
     await press(player, "q")
     await asyncio.sleep(.1)
     for i in range(24):
         point(view, MOVE, w * (.25 + i * .02), h * (.3 + .1 * (i % 5) / 5))
         await asyncio.sleep(.015)
-    await hall.until("""(() => { const c = document.querySelector('.hall-air');
-        return !c.hidden && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v > 200); })()""", 3)
+    # 团子可能还在打 call，不能把画布上任意一粒彩屑当成激光。查最后一个落点的笔尖。
+    tip = """(() => {
+        const c = document.querySelector('.hall-air');
+        if (c.hidden) return false;
+        const r = c.getBoundingClientRect(), px = (%d / devicePixelRatio - r.left) * c.width / r.width,
+          py = (%d / devicePixelRatio - r.top) * c.height / r.height,
+          pixels = c.getContext('2d').getImageData(Math.round(px)-3, Math.round(py)-3, 7, 7).data;
+        for (let i = 0; i < pixels.length; i += 4)
+          if (pixels[i] > 200 && pixels[i+1] > 200 && pixels[i+2] > 200 && pixels[i+3] > 180) return true;
+        return false;
+    })()""" % (x + int(w * .71), y + int(h * .36))
+    await hall.until(tip, 3)
     keep(player, "激光")
+    await asyncio.sleep(1.35)
+    assert await hall.js(tip), "按着 Q 没动，笔尖消失了"
     await press(player, "q", "keyup")
-    await hall.until("document.querySelector('.hall-air').hidden", 4)
+    await hall.until("!" + tip, 4)
     print("通过  按住 Q 出激光，松开就灭")
 
     await press(player, "h")
-    assert await steady(player, small) == full, "贴近看时画面没有铺满"
+    assert await steady(player, small, hall) == full, "贴近看时画面没有铺满"
     await player.js("document.getElementById('yqk-btn-hall').click()")
     await player.until("!!document.querySelector('[data-hall-view=off]')", 3)
     await player.js("document.querySelector('[data-hall-view=off]').click()")
@@ -139,7 +154,7 @@ async def exercise(panel):
     assert await steady(player) == full
     await press(player, "h")
     await hall.until("!document.hidden && !!document.querySelector('.hall:not(.off)')", 4)
-    assert await steady(player, full) == small, "再次打开时银幕的位置变了"
+    assert await steady(player, full, hall) == small, "再次打开时银幕的位置变了"
     rig.u.ShowWindow(wintypes.HWND(player.hwnd), 7)          # 最小化，不去激活别的窗口
     await hall.until("document.hidden", 4)
     rig.u.ShowWindow(wintypes.HWND(player.hwnd), 4)

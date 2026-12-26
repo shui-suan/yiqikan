@@ -497,9 +497,10 @@
     }
 
     // ---------------------------------------------------------------- 动作轮盘
-    let ring = null, stay = false;                         // stay：点一下右键，轮盘留着慢慢选
+    let ring = null, stay = false, held = null;                         // stay：点一下右键，轮盘留着慢慢选
     function openRing(at) {
-      if (ring || applied === "off") return false;
+      if (ring || dead || hidden || st.locked || applied === "off") return false;
+      endPen(true);
       at = at || { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       const who = hit(at), m = RING.size / 2 + 4;
       ring = { x: clamp(at.x - box.x, m, Math.max(m, box.w - m)), y: clamp(at.y - box.y, m, Math.max(m, box.h - m)), hot: -1, from: at, since: now(), moved: false,
@@ -516,10 +517,10 @@
       if (hot !== ring.hot) { ring.hot = hot; paintRing(); }
     }
     function closeRing(use) {
+      if (stay || held) { stay = false; held = null; track(false); }
       if (!ring) return;
       const { hot, to } = ring;
       ring = null;
-      if (stay) { stay = false; track(false); }
       tell({ t: "wheel", on: false, pick: use ? hot : -1 });
       if (use && hot >= 0) act(WHEEL[hot], to);
     }
@@ -548,7 +549,7 @@
       penScene = next;
     }
     function startPen() {
-      if (pen || applied === "off" || !st.playback.loaded || st.locked || hidden) return;
+      if (pen || ring || held || applied === "off" || !st.playback.loaded || st.locked || hidden) return;
       const stroke = pen = { last: null, sent: 0, wait: [], timer: setInterval(flush, 80),
         item: st.room.currentItemId, session: st.room.session, rev: st.room.clock?.rev, share: pointing() };
       track(true, false).then(at => { if (pen === stroke) draw(at); });
@@ -633,7 +634,8 @@
     on(global, "blur", () => {
       const was = ring;
       endPen();
-      if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
+      if (held) closeRing(false);
+      else if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
     });
 
     function key(e) {
@@ -643,24 +645,33 @@
         if (e.repeat || !possible()) return !e.repeat ? false : true;
         setView(choice() === "room" ? "front" : "room");
       } else if (applied === "off") return false;
-      else if (k === "escape" && (ring || ticketShown())) { if (ring) closeRing(false); else tell({ t: "ticket", title: "" }); }
+      else if (k === "escape" && (ring || held || ticketShown())) { if (ring || held) closeRing(false); else tell({ t: "ticket", title: "" }); }
       else if (/^[1-8]$/.test(k)) {
         if (e.repeat) { e.preventDefault(); return true; }
-        const id = WHEEL[k - 1], to = ring ? ring.to : null;
-        if (ring) closeRing(false);
+        const id = WHEEL[k - 1], to = ring ? ring.to : null, scene = penScene;
+        if (ring || held) closeRing(false);
         if (to != null) act(id, to);
-        else track(!!(pen || stay), !pen).then(at => { const who = hit(at); act(id, who ? who.name : ""); });
+        else track(!!pen, !pen).then(at => {
+          if (dead || hidden || st.locked || scene !== penScene) return;
+          const who = hit(at);
+          act(id, who ? who.name : "");
+        });
       } else if (k === "q") { if (!e.repeat) startPen(); }
-      else if (k === "r") { if (!e.repeat) track(true).then(at => { held = "r"; openRing(at); }); }
-      else return false;
+      else if (k === "r") {
+        if (!e.repeat && !ring && !held) {
+          endPen(true);
+          // 先记下这次按键。松手、失焦或换片后，迟到的鼠标坐标不能再唤起轮盘。
+          const press = held = {};
+          track(true).then(at => { if (held === press && !openRing(at)) closeRing(false); });
+        }
+      } else return false;
       e.preventDefault();
       return true;
     }
-    let held = "";
     on(document, "keyup", e => {
       const k = e.key.toLowerCase();
       if (k === "q") endPen(true);
-      else if (k === "r" && held) { held = ""; if (ring && !stay) closeRing(true); track(false); }
+      else if (k === "r" && held) closeRing(true);
     });
 
     // ---------------------------------------------------------------- 外面来的消息
@@ -785,12 +796,13 @@
       get view() { return applied; },
       get choice() { return choice(); },
       /** 轮盘或小票开着，Esc 先收它们。 */
-      get open() { return !!ring || ticketShown(); },
+      get open() { return !!ring || !!held || ticketShown(); },
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
       hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); } sync(); },
       destroy() {
         dropPass();
         dead = true;
+        closeRing(false);
         endPen();
         abort.abort();
         sizes.disconnect();
