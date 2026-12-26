@@ -11,7 +11,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "yiqikan"))
+from yqk import avatar
 from yqk.common import BridgeError
+from base64 import b64encode
 from yqk.market import schema
 
 
@@ -26,7 +28,7 @@ def check_path(path, directory=False):
 
 def read_package(path):
     check_path(path)
-    return schema.manifest(schema.loads(schema.read_file(path, schema.MAX_PACKAGE)))
+    return schema.package(schema.read_file(path, schema.MAX_AVATAR_PACKAGE))
 
 
 def generate(root):
@@ -55,16 +57,22 @@ def generate(root):
     return schema.build_index(manifests)
 
 
-def new_package(root, kind, pid, author, name):
+def new_package(root, kind, pid, author, name, png=None):
     """Make an installable first version from a reviewed template. Never overwrite another file."""
     schema.identifier(pid)
     item = read_package(ROOT / "market" / "templates" / (kind + ".yqk.json"))
     if item["kind"] != kind:
         raise ValueError("wrong template kind")
+    if png is not None:
+        if kind != "avatar":
+            raise ValueError("--png requires --new avatar")
+        check_path(png)
+        raw = schema.read_file(png, avatar.MAX_INPUT)
+        item["png"] = avatar.inspect(b64encode(raw).decode("ascii"), importing=True)["png"]
     item.update(id=pid, author=author, name=name)
     schema.manifest(item)
     data = (json.dumps(item, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    schema.manifest(schema.loads(data))
+    schema.package(data)
     root.mkdir(parents=True, exist_ok=True)
     folder = root / "packages" / pid
     for directory in (root, folder.parent, folder):
@@ -108,9 +116,14 @@ def sync_indexes(root, data, catalog, check):
     # v0.8.0 rejects the whole feed on an unknown kind, even with an API range.
     legacy = [item for versions in catalog.values() for item in versions.values()
               if item["kind"] in ("break", "danmaku")]
+    # v2 knows forward-compatible kinds but requires exactly the original
+    # fields and an 8 KiB maximum. A sheet would break the entire feed.
+    v2 = [item for versions in catalog.values() for item in versions.values()
+          if item["kind"] != "avatar"]
     # A private store may have no legacy releases. v0.8.0 rejects empty feeds.
     targets = (("index.json", schema.build_index(legacy) if legacy else None),
-               ("index.v2.json", data))
+               ("index.v2.json", schema.build_index(v2) if v2 else None),
+               ("index.v3.json", data))
     pending = []
     for name, expected in targets:
         path = root / name
@@ -123,7 +136,7 @@ def sync_indexes(root, data, catalog, check):
         if current == expected:
             continue
         if expected is None:
-            raise ValueError("index.json exists but no legacy packages remain. Check published history.")
+            raise ValueError(f"{name} exists but no compatible packages remain. Check published history.")
         if check:
             raise ValueError(f"{name} is missing or stale. Run tools/build_market.py")
         pending.append((path, expected))
@@ -141,17 +154,20 @@ def main():
     cli.add_argument("--id", help="author.plugin for --new")
     cli.add_argument("--name", help="display name for --new")
     cli.add_argument("--author", help="display author for --new")
+    cli.add_argument("--png", type=Path, help="sprite sheet for --new avatar, metadata is stripped")
     cli.add_argument("--against", type=Path, help="reject rewriting or omitting releases from this published index")
     args = cli.parse_args()
     if (args.validate or args.new) and args.against:
         cli.error("--against is for building or checking an index")
+    if args.png is not None and args.new != "avatar":
+        cli.error("--png requires --new avatar")
     if not args.new and any(v is not None for v in (args.id, args.author, args.name)):
         cli.error("--id, --author and --name are only for --new")
     try:
         if args.new:
             if not all((args.id, args.author, args.name)):
                 cli.error("--new needs --id, --author and --name")
-            print(new_package(args.root, args.new, args.id, args.author, args.name))
+            print(new_package(args.root, args.new, args.id, args.author, args.name, args.png))
             return 0
         if args.validate:
             item = read_package(args.validate)

@@ -5,6 +5,7 @@ builder and the local installer validate the same closed set of fields.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -12,10 +13,12 @@ import os
 import re
 import unicodedata
 
+from .. import avatar
 from ..common import BridgeError
 
 API = 1
 MAX_PACKAGE = 8192
+MAX_AVATAR_PACKAGE = 58 * 1024
 MAX_INDEX = 512 * 1024
 MAX_RELEASES = 256
 MAX_INSTALLED = 32
@@ -28,8 +31,10 @@ PERMISSIONS = {
     "seekbar": ("ui.seekbar",),
     "wavebar": ("ui.seekbar",),
     "theme": ("ui.theme",),
+    "avatar": ("hall.avatar",),
 }
 LIMITS = {
+    "avatar": {},
     "break": {"minutes": (1, 180)},
     "danmaku": {"size": (20, 80), "duration": (4, 20), "area": (.1, 1), "opacity": (.1, 1)},
     "seekbar": {"hue": (0, 360), "mine": (0, 360), "tint": (0, 1),
@@ -112,6 +117,28 @@ def loads(raw, limit=MAX_PACKAGE):
         invalid("需要有效的 UTF-8 JSON 文件")
 
 
+def package(raw):
+    obj = loads(raw, MAX_AVATAR_PACKAGE)
+    if not isinstance(obj, dict) or obj.get("kind") != "avatar":
+        if len(raw.encode("utf-8") if isinstance(raw, str) else raw) > MAX_PACKAGE:
+            invalid("普通插件包不能超过 8 KiB")
+    return manifest(obj)
+
+
+@lru_cache(maxsize=32)
+def _checked_art(png):
+    # Stored releases and withdrawn permissions are rechecked on every
+    # transaction. Reuse only a successful decode of these exact bytes.
+    return avatar.inspect(png)["art"]
+
+
+def art_id(obj):
+    png = obj.get("png")
+    if not isinstance(png, str):
+        invalid("需要 PNG 形象图")
+    return _checked_art(png)
+
+
 def encode(data):
     return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
@@ -165,7 +192,8 @@ def permissions(kind, names, required=False):
 
 
 def _metadata(obj):
-    fields(obj, FIELDS)
+    is_avatar = isinstance(obj, dict) and obj.get("kind") == "avatar"
+    fields(obj, FIELDS | {"png"} if is_avatar else FIELDS)
     if type(obj["schema"]) is not int or obj["schema"] != 1:
         invalid("无法识别的插件格式版本")
     identifier(obj["id"])
@@ -182,7 +210,7 @@ def _metadata(obj):
         length = len(encode(obj))
     except (ValueError, OverflowError):
         invalid()
-    if length > MAX_PACKAGE:
+    if length > (MAX_AVATAR_PACKAGE if is_avatar else MAX_PACKAGE):
         invalid("插件过大")
 
 
@@ -192,6 +220,8 @@ def _behavior(obj):
         invalid("当前版本不支持这种插件类型")
     permissions(kind, obj["permissions"], required=True)
     settings(kind, obj["defaults"])
+    if kind == "avatar":
+        art_id(obj)
 
 
 def manifest(obj):

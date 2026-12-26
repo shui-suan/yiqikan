@@ -23,7 +23,7 @@ from yqk.plugin import PluginContext
 REST = "yiqikan.break"
 STYLE = "yiqikan.danmaku"
 THEMES = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink")
-INDEX = (ROOT / "market/index.v2.json").read_bytes()
+INDEX = (ROOT / "market/index.v3.json").read_bytes()
 CATALOG = s.parse_index(INDEX)
 
 
@@ -38,11 +38,11 @@ def as_file(obj):
 
 class SchemaTests(unittest.TestCase):
     def test_generator_deterministic(self):
-        packages = [s.manifest(s.loads(p.read_bytes())) for p in
+        packages = [s.package(p.read_bytes()) for p in
                     sorted((ROOT / "market/packages").rglob("*.json"), reverse=True)]
         self.assertEqual(s.build_index(packages), INDEX.replace(b"\r\n", b"\n"))
         for template in (ROOT / "market/templates").glob("*.json"):
-            s.require_compatible(s.manifest(s.loads(template.read_bytes())))
+            s.require_compatible(s.package(template.read_bytes()))
 
     def test_non_demonstrated_code_or_privilege_rejected(self):
         for change in (dict(script="anything.py"), dict(id="../history"), dict(id="builtin"),
@@ -511,7 +511,8 @@ class StoreTests(unittest.TestCase):
 
     def test_theme_card_does_not_split_across_pages(self):
         # Put one preset in the last slot and the other three on the next page.
-        count = self.cmd("list")["page_size"] - 4
+        prefix = sorted(CATALOG).index(min(THEMES))
+        count = self.cmd("list")["page_size"] - prefix - 1
         extra = [custom(pid="series.entry%d" % i) for i in range(count)]
         self.market.catalog.cache.parent.mkdir()
         self.market.catalog.cache.write_bytes(s.build_index(extra))
@@ -522,7 +523,8 @@ class StoreTests(unittest.TestCase):
         self.install(THEMES[2], "1.0.0")
         self.assertEqual(self.cmd("list", group_themes=True)["items"][-1]["id"], THEMES[2])
         second = self.cmd("list", group_themes=True, offset=first["page_size"])
-        self.assertEqual([row["id"] for row in second["items"]], ["yiqikan.slant", "yiqikan.wilds"])
+        rest = [pid for pid in sorted(CATALOG) if pid > min(THEMES) and pid not in THEMES]
+        self.assertEqual([row["id"] for row in second["items"]], rest)
 
     def test_pagination_does_not_exhaust_ipc_frame(self):
         big = [custom(pid="series.entry%d" % i, name="片" * 40, author="云" * 48, description="💡" * 240)

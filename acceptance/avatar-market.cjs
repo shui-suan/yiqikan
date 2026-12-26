@@ -1,0 +1,200 @@
+// Run the actual market drawer against isolated on-disk Python market state.
+// Only the movie and surrounding room are supplied by the UI preview page.
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const readline = require("node:readline");
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { pathToFileURL } = require("node:url");
+const { chromium } = require(require.resolve("playwright-core", {
+  paths: [__dirname, path.join(process.env.TEMP || ".", "yiqikan-ui-gpt-playwright")],
+}));
+
+const run = `
+import json, sys, tempfile
+sys.path.insert(0, 'scripts/yiqikan')
+from yqk.market.service import Market
+from yqk.common import BridgeError
+with tempfile.TemporaryDirectory() as d:
+    api = Market(d)
+    for line in sys.stdin:
+        method, payload = json.loads(line)
+        if method == 'refresh':
+            raise RuntimeError('network disabled in this test')
+        try:
+            result = dict(data=api.dispatch(method, payload)[0])
+        except BridgeError as e:
+            result = dict(error=e.code)
+        print(json.dumps(result), flush=True)
+`;
+
+test("形象市场从真实索引预览、安装、撤销权限、重新授权和卸载", async t => {
+  const backend = spawn(process.env.YQK_PYTHON || "python", ["-B", "-X", "utf8", "-u", "-c", run],
+    { cwd: path.resolve(__dirname, ".."), stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const done = new Promise(r => backend.once("exit", r));
+  const pending = [];
+  readline.createInterface({ input: backend.stdout }).on("line", line => pending.shift()(JSON.parse(line)));
+  const request = async (action, data = {}) => {
+    const res = await new Promise(resolve => {
+      pending.push(resolve);
+      backend.stdin.write(JSON.stringify([action, data]) + "\n");
+    });
+    if (res.error) throw new Error(res.error);
+    return res.data;
+  };
+  t.after(async () => { backend.stdin.end(); assert.equal(await done, 0); });
+  const browser = await chromium.launch({ channel: "msedge", headless: true,
+    args: ["--disable-background-networking", "--disable-extensions", "--no-first-run"] });
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+  p.setDefaultTimeout(5000);
+  const errors = [];
+  t.after(async () => { await browser.close(); assert.deepEqual(errors, []); });
+  p.on("pageerror", e => errors.push(e.message));
+  await p.route(/^https?:/, r => { errors.push("unexpected network"); return r.abort(); });
+  await p.exposeFunction("localCatalog", request);
+  await p.goto(pathToFileURL(path.resolve(__dirname, "../desktop/app/ui/preview.html")).href);
+  await p.locator('[data-preset="solo"]').click();
+  await p.evaluate(() => {
+    const c = YqkPreview.mock, original = c.request.bind(c);
+    c.request = (method, data) => method.startsWith("market.") ?
+      window.localCatalog(method.slice(7), data) : original(method, data);
+  });
+  const id = "yiqikan.conductor", row = p.locator('[data-market-id="' + id + '"]');
+  const action = name => p.locator('[data-mk="' + name + '"]:visible').first().click();
+  const snap = async name => {
+    assert(await p.locator(".yqk-market").evaluate(m => m.scrollWidth <= m.clientWidth));
+    if (process.env.YQK_FIGURE_SHOTS) {
+      await p.locator(".yqk-market").screenshot({ animations: "disabled",
+        path: path.join(process.env.YQK_FIGURE_SHOTS, name + ".png") });
+    }
+  };
+  await p.locator('[data-act="drawer-plugins"]:visible').first().click();
+  await p.selectOption(".mk-category", "avatar");
+  await p.waitForFunction(() => !document.querySelector(".mk-row .mk-theme"));
+  await row.locator(".mk-avatar canvas").waitFor();
+  await snap("gallery");
+  await row.getByRole("button", { name: "预览 夜班站长" }).click();
+  const sprite = p.locator(".mk-figure canvas");
+  await p.waitForFunction(() => document.querySelector(".mk-figure canvas")?.width === 48);
+  assert.equal((await request("avatars")).items.length, 0);
+  const front = await sprite.evaluate(c => c.toDataURL());
+  await p.selectOption(".mk-figure select", "3");
+  await p.waitForTimeout(600);
+  assert.notEqual(await sprite.evaluate(c => c.toDataURL()), front);
+  await p.selectOption(".mk-figure select", "0");
+  await p.waitForTimeout(600);
+  await snap("fitting");
+  await action("install");
+  await p.waitForSelector(".mk-grants");
+  assert.equal(await p.locator('[data-mk="defaults"]').count(), 0);
+  assert.deepEqual((await request("avatars")).items.map(m => m.id), [id]);
+  assert.equal((await request("avatar", { id })).png,
+    JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/templates/avatar.yqk.json"))).png);
+  const grant = p.locator(".mk-grants input");
+  await grant.uncheck();
+  await p.keyboard.press("Control+s");
+  await p.waitForSelector(".mk-status:not([hidden])");
+  assert.equal((await request("avatars")).items.length, 0);
+  await grant.check();
+  await action("grants");
+  await p.waitForSelector('[data-mk="toggle"]');
+  await action("toggle");
+  await p.waitForFunction(() => document.querySelector('[data-mk="toggle"]')?.textContent === "停用");
+  assert.equal((await request("avatars")).items.length, 1);
+  await action("uninstall");
+  await p.locator('.mk-confirm button:not([data-mk="cancel"])').click();
+  await row.locator('[data-mk="quick"]').waitFor();
+  assert.equal((await request("avatars")).items.length, 0);
+});
+
+test("像素工坊整套换色、画笔镜像与撤销、导出行走图与安装包，重新打开可继续制作", async t => {
+  const { execFileSync } = require("node:child_process");
+  const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "yiqikan-atelier-"));
+  const browser = await chromium.launch({ channel:"msedge", headless:true,
+    args:["--disable-background-networking", "--no-first-run"] });
+  const p = await browser.newPage({ viewport:{width:1240,height:840},locale:"zh-CN" });
+  p.setDefaultTimeout(3500);
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  p.on("dialog", d => d.type() === "prompt" ? d.accept("32") : d.accept());
+  t.after(async () => {
+    await browser.close();
+    for (const f of fs.readdirSync(tmp)) fs.unlinkSync(path.join(tmp,f));
+    fs.rmdirSync(tmp);
+    assert.deepEqual(errors,[]);
+  });
+  await p.route(/^https?:/, r => { errors.push("unexpected network"); return r.abort(); });
+  await p.goto(pathToFileURL(path.resolve(__dirname, "../tools/avatar_studio.html")).href);
+  await p.locator("#frames canvas").first().waitFor();
+  const image = () => p.locator("#paint").evaluate(c=>c.toDataURL());
+  const front = await image();
+  const write = async (btn, filename) => {
+    const result = p.waitForEvent("download");
+    await p.click("#"+btn);
+    const file = await result;
+    const output = path.join(tmp,filename);
+    await file.saveAs(output);
+    return output;
+  };
+  for (const [width,height] of [[320,760],[790,830],[1230,860]]) {
+    await p.setViewportSize({width,height});
+    await p.waitForTimeout(110);
+    assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal(await p.locator("#frames button").count(),12);
+  }
+  await p.locator("#hex").fill("#30CCAA");
+  await p.locator("#hex").press("Tab");
+  await p.click("#recolor");
+  assert.notEqual(await image(),front);
+  await p.click("#undo");
+  assert.equal(await image(),front);
+  await p.click("#redo");
+  const dyed = await image();
+  await p.click("#mirror");
+  await p.locator("#paint").click({position:{x:3,y:3}});
+  assert(await p.locator("#paint").evaluate(c=>{
+    const ctx=c.getContext("2d");
+    return [0,c.width-1].every(x=>ctx.getImageData(x,0,1,1).data[3]===255);
+  }));
+  await p.keyboard.press("Control+z");
+  assert.equal(await image(),dyed);
+  await p.locator("#name").fill("青叶号");
+  await p.locator("#pid").fill("mine.station");
+  const png = await write("png","dyed.png");
+  const first = await write("pack","first.yqk.json");
+  const data = JSON.parse(fs.readFileSync(first,"utf-8"));
+  assert.equal(data.name, "青叶号");
+  assert.deepEqual(data.permissions, ["hall.avatar"]);
+  assert.equal(data.png,fs.readFileSync(png).toString("base64"));
+  await p.click("#new");
+  await p.waitForFunction(()=>document.querySelector("#paint").width===32);
+  await p.click("#pack");
+  assert(await p.locator("#message").isVisible());
+  await p.locator("#file").setInputFiles(first);
+  await p.waitForFunction(()=>document.querySelector("#name").value==="青叶号");
+  assert.equal(await image(),dyed);
+  await p.click("#copy");
+  await p.selectOption("#choose","1");
+  await p.click("#paste");
+  await p.click("#fillrow");
+  await p.locator("#version").fill("1.0.1");
+  const second = await write("pack","second.yqk.json");
+  execFileSync(process.env.YQK_PYTHON || "python",
+    ["-B","-X","utf8","-c",`
+import sys,tempfile,pathlib
+sys.path.insert(0, 'scripts/yiqikan')
+from yqk.avatar import inspect
+from yqk.market.service import Market
+with tempfile.TemporaryDirectory() as d:
+    api = Market(d)
+    for file,action,rows in zip(sys.argv[1:],('install','update'),(4,12)):
+        data = pathlib.Path(file).read_bytes()
+        info = api.dispatch('inspect',dict(package=data))[0]
+        obj = info['manifest']
+        api.dispatch(action,dict(id=obj['id'],version=obj['version'],grants=obj['permissions'],
+                                package=data,revision=info['revision'],sha256=info['sha256']))
+        worn = api.dispatch('avatar',dict(id='mine.station'))[0]
+        assert inspect(worn['png'])['rows']==rows
+`, first,second],{cwd:path.resolve(__dirname,".."),windowsHide:true});
+});

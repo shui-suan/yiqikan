@@ -351,11 +351,12 @@ class RoomApi:
                 and self.net.writer is self._hall_writer and self._hall_enabled())
 
     def _reset_hall(self, *, reconnect=False):
-        if self._room_art:
+        # Disconnection can arrive before the optional UI has initialized.
+        if getattr(self, "_room_art", None):
             self._room_art.close()
         self._hall_writer = self._room_art = None
         self._art_supported = self._pointing = False
-        if not reconnect or (self._my_look or {}).get("art"):
+        if not reconnect or (getattr(self, "_my_look", None) or {}).get("art"):
             self._my_look = None
 
     def hall_changed(self, enabled):

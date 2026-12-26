@@ -30,7 +30,7 @@ def _check_local(item, catalog):
 
 
 def _package(data, catalog):
-    item = s.manifest(s.loads(data))
+    item = s.package(data)
     _check_local(item, catalog)
     return item
 
@@ -155,7 +155,8 @@ def _list(payload, state, catalog, summaries):
     items.sort(key=lambda row: (not row["update"], not row["compatible"], row["id"]))
     if presets:
         items = _theme_card(items, presets)
-    active = {metadata(r)["kind"]: metadata(r)["name"] for r in installed.values() if r["enabled"]}
+    active = {metadata(r)["kind"]: metadata(r)["name"] for r in installed.values()
+              if r["enabled"] and metadata(r)["kind"] != "avatar"}
     return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
                 installed=len(installed), updates=updates)
 
@@ -200,7 +201,7 @@ def _detail(pid, state, catalog, payload, local=None):
     info = _summary(pid, catalog, row) if row or group else None
     slot = s.slot(target["kind"])
     active = next((metadata(r)["name"] for i, r in state["installed"].items()
-                   if i != pid and r["enabled"] and s.slot(metadata(r)["kind"]) == slot), None)
+                   if slot != "avatar" and i != pid and r["enabled"] and s.slot(metadata(r)["kind"]) == slot), None)
     return dict(
         manifest=target, sha256=s.digest(target), compatible=s.compatible(target),
         installed=current["version"] if current else None,
@@ -290,6 +291,26 @@ def _change(action, payload, catalog, state):
         bad()
 
 
+def _wardrobe(state, pid=None):
+    # A list stays small even with 32 costumes. Read a single selected
+    # sprite only after checking the current grants and installed version.
+    items = []
+    seen = set()
+    for name, row in sorted(state["installed"].items()):
+        obj = metadata(row)
+        if not row["enabled"] or obj["kind"] != "avatar" or not s.compatible(obj):
+            continue
+        key = s.art_id(obj)
+        if pid == name:
+            return dict(id=name, art=key, name=obj["name"], png=obj["png"])
+        if key not in seen:
+            items.append(dict(id=name, art=key, name=obj["name"], author=obj["author"]))
+            seen.add(key)
+    if pid is not None:
+        raise BridgeError("NOT_FOUND", "形象已停用或卸载")
+    return dict(items=items)
+
+
 class Market:
     """Synchronous bounded operations. Run off the serialized player queue."""
 
@@ -308,8 +329,14 @@ class Market:
             bad()
         if action == "refresh":
             return self.catalog.refresh(), None
-        if action not in (*ACTIONS, "list", "detail", "inspect"):
+        if action not in (*ACTIONS, "list", "detail", "inspect", "avatars", "avatar"):
             bad("没有这个插件市场操作")
+        if action in ("avatars", "avatar"):
+            # The hall opens on playback, independent of the online catalog.
+            state, issue = self.local.load()
+            result = _wardrobe(state, s.identifier(payload.get("id")) if action == "avatar" else None)
+            result.update(revision=state["revision"], issue=issue)
+            return result, state
         catalog, warnings = self.catalog.load()
         if action in ACTIONS:
             state = self.local.transaction(lambda data: _change(action, payload, catalog, data),

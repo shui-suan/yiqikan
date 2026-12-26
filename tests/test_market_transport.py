@@ -29,7 +29,7 @@ FIRST = SOURCE["1.0.0"]
 SECOND = SOURCE["1.1.0"]
 V1 = schema.build_index([FIRST])
 BOTH = schema.build_index([FIRST, SECOND])
-ENDPOINT = "/shui-suan/yiqikan/main/market/index.v2.json"
+ENDPOINT = "/shui-suan/yiqikan/main/market/index.v3.json"
 
 
 class Feed(BaseHTTPRequestHandler):
@@ -39,6 +39,8 @@ class Feed(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append((self.path, dict(self.headers)))
         status, data, headers = self.server.response
+        if self.path == ENDPOINT and getattr(self.server, "no_sprites", False):
+            status, data, headers = 404, b"", []
         self.send_response(status)
         for key, value in headers:
             self.send_header(key, str(value))
@@ -139,6 +141,14 @@ class TestFeed(unittest.TestCase):
         self.assertEqual(cmd("detail")["installed"], FIRST["version"])
         self.assertEqual(active(self.market.local.load()[0])["break"]["minutes"], 12)
         self.assertEqual(len(self.server.requests), 2)
+
+    def test_pre_release_uses_only_the_original_v2_feed_after_404(self):
+        self.server.no_sprites = True
+        self.addCleanup(delattr, self.server, "no_sprites")
+        self.assertEqual(self.fetch()["count"], 1)
+        self.assertEqual([req[0] for req in self.server.requests], [ENDPOINT, ENDPOINT.replace("v3", "v2")])
+        self.assertEqual(self.market.catalog.cache.name, "index.v3.json")
+        self.assertFalse(self.market.catalog.cache.with_name("index.v2.json").exists())
 
     def test_untrusted_server_and_redirect_fail_closed(self):
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)

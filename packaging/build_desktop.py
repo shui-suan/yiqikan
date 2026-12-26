@@ -102,7 +102,7 @@ def make_server(tmp, scripts):
     pyz = tmp / "yiqikan-room.pyz"
     with ZipFile(pyz, "w", ZIP_DEFLATED) as z:
         z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
-        for name in ("__init__.py", "common.py", "room_transport.py", "server.py"):
+        for name in ("__init__.py", "avatar.py", "common.py", "room_transport.py", "server.py"):
             z.write(scripts / "yqk" / name, "yqk/" + name)
     subprocess.run([sys.executable, "-I", "-B", str(pyz), "--help"], check=True, stdout=subprocess.DEVNULL)
     with ZipFile(tmp / (SERVER + ".zip"), "w", ZIP_DEFLATED) as z:
@@ -178,7 +178,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
             raise ValueError(f"无效源码路径 {name}")
         copy(scripts / rel, dest / rel)
     subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
-    copy(ROOT / "market/index.v2.json", dest / "yqk/market/index.v2.json")
+    copy(ROOT / "market/index.v3.json", dest / "yqk/market/index.v3.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
          "if IS_WINDOWS then return { utils.join_path(mp.get_script_directory(), '../../../python/pythonw.exe') } end")
     edit(dest / "yiqikan_companion.py", "    cfg = Config.load(args.conf)",
@@ -198,7 +198,8 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "from yqk.market import catalog, schema\n"
                     "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
                     "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
-                    "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink', 'yiqikan.wilds'):\n"
+                    "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink', 'yiqikan.wilds',\n"
+                    "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)

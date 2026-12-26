@@ -23,7 +23,8 @@ class CatalogToolTests(unittest.TestCase):
         self.folder = Path(tmp.name)
         self.root = self.folder / "插件库"
         self.index = self.root / "index.json"
-        self.full = self.root / "index.v2.json"
+        self.v2 = self.root / "index.v2.json"
+        self.full = self.root / "index.v3.json"
 
     def run_tool(self, *args, ok=True):
         proc = subprocess.run([sys.executable, "-B", "-I", "-X", "utf8", str(ROOT / "tools/build_market.py"),
@@ -35,7 +36,7 @@ class CatalogToolTests(unittest.TestCase):
     def test_templates_load_from_index_and_offline(self):
         offline = Market(self.folder / "offline")
         templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观",
-                     "wavebar": "波浪外观", "theme": "本地配色"}
+                     "wavebar": "波浪外观", "theme": "本地配色", "avatar": "列车猫"}
         self.assertEqual(set(templates), set(tool.schema.PERMISSIONS))
         for kind, name in templates.items():
             pid = "studio." + kind
@@ -55,6 +56,7 @@ class CatalogToolTests(unittest.TestCase):
         self.run_tool("--check", "--against", self.index)
         self.run_tool()
         self.assertEqual(before, self.index.read_bytes())
+        self.assertNotIn("studio.avatar", tool.schema.parse_index(self.v2.read_bytes()))
         via_index = Market(self.folder / "index", bundled=self.full)
         for kind in templates:
             pid = "studio." + kind
@@ -65,11 +67,11 @@ class CatalogToolTests(unittest.TestCase):
         # The wave template installed last among the two progress styles.
         for market in (offline, via_index):
             current = active(market.local.load()[0])
-            self.assertEqual(set(current), set(templates) - {"seekbar"})
+            self.assertEqual(set(current), set(templates) - {"seekbar", "avatar"})
             self.assertEqual(current["wavebar"], dict(hue=146, mine=48, tint=1, sway=.95,
                                                       speed=1, tangle=.6, trail=1))
             market.dispatch("toggle", dict(id="studio.seekbar", enabled=True))
-            self.assertEqual(set(active(market.local.load()[0])), set(templates) - {"wavebar"})
+            self.assertEqual(set(active(market.local.load()[0])), set(templates) - {"wavebar", "avatar"})
 
     def test_wavebar_rejects_mixed_fields_without_replacing_catalog(self):
         path = tool.new_package(self.root, "wavebar", "team.wave", "测试", "波浪")
@@ -105,7 +107,9 @@ class CatalogToolTests(unittest.TestCase):
         with patch.object(tool, "write_index", wraps=tool.write_index) as write:
             data = tool.generate(self.root)
             tool.sync_indexes(self.root, data, tool.schema.parse_index(data), check=False)
-            write.assert_called_once_with(self.full, data)
+            self.assertEqual(write.call_count, 2)
+            write.assert_any_call(self.v2, data)
+            write.assert_any_call(self.full, data)
         self.assertEqual(self.index.read_bytes(), old)
         self.index.write_bytes(self.full.read_bytes())
         self.assertIn("index.json", self.run_tool("--check", ok=False))

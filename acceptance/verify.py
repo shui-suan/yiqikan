@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
-CORE = """bili_parts bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
+CORE = """avatar bili_parts bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library loading netclient packaging panel_events personal_trash preferences preview
 quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks slow_media start_alignment verify"""
 
@@ -42,7 +42,7 @@ def programs(group, env):
         yield accept("privacy")
     if group == "market":
         yield "index", [*PY, "tools/build_market.py", "--check"], {}
-        for name in ("market", "market_tools", "market_transport", "market_seekbar"):
+        for name in ("market", "market_avatar", "market_tools", "market_transport", "market_seekbar"):
             yield test(name)
     if group == "room":
         yield accept("room_transport")
@@ -50,7 +50,7 @@ def programs(group, env):
         yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
         yield test("multi", "--strict")
     if group == "web":
-        for name in ("bridge.test.mjs", "desktop-ui.cjs"):
+        for name in ("bridge.test.mjs", "desktop-ui.cjs", "avatar-market.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",

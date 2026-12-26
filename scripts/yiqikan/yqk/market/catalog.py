@@ -11,16 +11,27 @@ from ..queue_store import file_lock
 from . import schema as s
 
 
-INDEX_URL = "https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v2.json"
+INDEX_URL = "https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v3.json"
 
 
 def bundled_index():
     here = Path(__file__).resolve()
-    packaged = here.with_name("index.v2.json")
+    packaged = here.with_name("index.v3.json")
     return packaged if packaged.is_file() else here.parents[4] / "market" / packaged.name
 
 
 def download():
+    # Older deployments may not yet serve image manifests. Only a 404
+    # permits the fixed v2 endpoint, never an arbitrary URL or redirect.
+    try:
+        return _download(INDEX_URL)
+    except BridgeError as exc:
+        if exc.code != "MISSING_FEED":
+            raise
+    return _download(INDEX_URL.replace("/index.v3.json", "/index.v2.json"), fallback=True)
+
+
+def _download(url, *, fallback=False):
     # No caller-specified URL, player proxy headers, cookie jar or referrer.
     # Importing urllib/SSL at desktop startup is unnecessary for offline use.
     from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -32,10 +43,10 @@ def download():
             return None
 
     try:
-        req = Request(INDEX_URL, headers={"Accept": "application/json", "User-Agent": "Yiqikan-Market/1"})
+        req = Request(url, headers={"Accept": "application/json", "User-Agent": "Yiqikan-Market/1"})
         deadline = time.monotonic() + 8
         with build_opener(FixedOrigin()).open(req, timeout=4) as response:
-            if response.status != 200 or response.geturl() != INDEX_URL:
+            if response.status != 200 or response.geturl() != url:
                 raise ValueError
             # HTTPResponse.read1() may signal EOF even when Content-Length has
             # not been satisfied. A parseable JSON prefix is not proof that the
@@ -65,7 +76,7 @@ def download():
     except HTTPError as exc:
         exc.close()
         if exc.code == 404:
-            raise BridgeError("UNAVAILABLE", "GitHub 尚未提供索引，仍可离线安装") from None
+            raise BridgeError("UNAVAILABLE" if fallback else "MISSING_FEED", "GitHub 尚未提供索引，仍可离线安装") from None
     except (OSError, ValueError, HTTPException):
         pass
     raise BridgeError("UNAVAILABLE", "暂时无法刷新 GitHub 索引，仍可使用本机市场")
@@ -100,14 +111,16 @@ class Catalog:
     def __init__(self, root, bundled=None):
         self.root = Path(root)
         self.bundled = Path(bundled) if bundled else bundled_index()
-        self.cache = self.root / "index.v2.json"
+        self.cache = self.root / "index.v3.json"
         self.snapshot = None
 
     def _snapshot(self):
         # Compare the complete bounded input, including the absence of a file.
         # A replacement can preserve both timestamps and length.
         cached_raw = _read(self.cache)
-        # Preserve v0.8.0's last good catalog until the first successful refresh.
+        # Preserve the last good catalog until the first successful refresh.
+        if cached_raw is None:
+            cached_raw = _read(self.root / "index.v2.json")
         if cached_raw is None:
             cached_raw = _read(self.root / "index.json")
         inputs = _read(self.bundled), cached_raw

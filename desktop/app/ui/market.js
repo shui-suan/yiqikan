@@ -2,10 +2,11 @@
  * All metadata is displayed as text. No external images, scripts or URLs. */
 (function (global) {
   "use strict";
-  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题" };
+  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题", avatar: "形象" };
   const permissions = {
     "playback.clock": "累计本机观看时长", "ui.notice": "显示休息提醒", "danmaku.style": "调整本机弹幕样式",
-    "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色"
+    "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色",
+    "hall.avatar": "添加到放映厅衣柜"
   };
   const fields = {
     minutes: ["提醒间隔", 1, 180, 1, "分钟"], size: ["字号", 20, 80, 1, ""],
@@ -23,6 +24,7 @@
     seekbar: '<path d="M6 5h15l-3 6H3Zm8 0-3 6M5 15.5h11L14.2 19H3.3Z"/>',
     wavebar: '<path d="M2.5 12c3.2-8 6.3-8 9.5 0s6.3 8 9.5 0"/><path d="M2.5 12c3.2 8 6.3 8 9.5 0s6.3-8 9.5 0"/>',
     theme: '<path d="M12 3a9 9 0 1 0 0 18c1.8 0 2.2-1.2 1.6-2.4-.7-1.4.2-2.9 1.9-2.9H18a3 3 0 0 0 3-3C21 7 17 3 12 3Z"/><path d="M7.5 11.5h.01M10 7.5h.01M15 7.5h.01"/>',
+    avatar: '<path d="M4 10 3 3l6 3a12 12 0 0 1 6 0l6-3-1 7c4 7-2 11-8 11S0 17 4 10Z"/><path d="M8 12v2m8-2v2m-5 2h2"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-1 5M20 5v6h-6"/>',
     import: '<path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
@@ -57,7 +59,7 @@
     .filter(k => Object.hasOwn(settings, k) && !(settings.tint === 0 && (k === "hue" || k === "mine")))
     .map(k => fields[k][0] + " " + formatted(k, settings[k])).join(" · ");
   function compare(label, current, next) {
-    if (!next) return "";
+    if (!next || !Object.keys(next).length) return "";
     if (!current) return `<p class="mk-params"><b>${label}</b> ${params(next)}</p>`;
     const keys = Object.keys(fields).filter(k => Object.hasOwn(next, k));
     const diff = keys.filter(k => current[k] !== next[k]);
@@ -74,7 +76,7 @@
     let tab = "all", category = "all", filter = "installed", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, selectedTheme, sample;
-    let nativeKey, hasDanmaku = enabled("danmaku");
+    let nativeKey, hasDanmaku = enabled("danmaku"), hasHall = enabled("hall");
     let pendingLeave = null, returnFocus = null, confirmFocus = null;
     let refreshing = false, pendingCatalog = false, pendingState = null;
     let clockBox, clockPending, nextTick = 0;
@@ -95,7 +97,7 @@
     </div>
     <div class="mk-filters">
       <label class="mk-search">${glyph("search", 15)}<input type="search" aria-label="搜索插件或作者" aria-keyshortcuts="Control+F" maxlength="128" placeholder="搜索插件或作者"></label>
-      <select aria-label="插件分类" class="mk-category"><option value="all">全部分类</option><option value="break">健康</option><option value="danmaku">弹幕</option><option value="seekbar">进度条</option><option value="theme">主题</option></select>
+      <select aria-label="插件分类" class="mk-category"><option value="all">全部分类</option><option value="break">健康</option><option value="danmaku">弹幕</option><option value="seekbar">进度条</option><option value="theme">主题</option><option value="avatar">形象</option></select>
       <select aria-label="安装状态" class="mk-filter"><option value="installed">全部</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="updates">可更新</option></select>
     </div>
     <div class="mk-status" role="status" aria-live="polite" hidden></div>
@@ -147,7 +149,7 @@
       cancelLeave();
       if (save) {
         if (stale) return externalEdit();
-        await click($('[data-mk="save"]'));
+        await click($('[data-mk="save"]') || $('[data-mk="grants"]'));
         if (dirty || dead) return;
       }
       dirty = false;
@@ -242,7 +244,8 @@
     function listRow(item, i) {
       const row = selected(item), presets = item.presets;
       const needsDanmaku = row.enabled && row.kind === "danmaku" && !enabled("danmaku");
-      const status = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" : row.enabled ? "已启用" : "已停用";
+      const status = !row.compatible ? "不兼容" : needsDanmaku ? "需开弹幕" :
+        row.enabled ? (row.kind === "avatar" ? "在衣柜" : "已启用") : "已停用";
       const name = esc(row.name), title = presets ? "内置主题" : name;
       const editable = row.installed && row.compatible && !page.damaged;
       const clock = clockSlot(row.id, page.clock);
@@ -265,7 +268,7 @@
         }
       } else if (!row.installed && row.compatible && !page.damaged) {
         const install = !occupied(page.active, row.kind);
-        if (install && ["theme", ...barKinds].includes(row.kind)) actions += action("detail", "预览", "quiet");
+        if (install && ["avatar", "theme", ...barKinds].includes(row.kind)) actions += action("detail", "预览", "quiet");
         actions += action(install ? "quick" : "detail", install ? "安装" : "安装…", install ? "mk-install" : "plain");
       } else {
         actions = action("detail", row.compatible ? "查看详情" : "不兼容", "plain");
@@ -295,6 +298,7 @@
         (offset || page.total > page.items.length ? `<div class="mk-pages">
           ${btn("prev", "上一页", "quiet", offset ? "" : "disabled")}<span>${offset + 1}–${offset + page.items.length} / ${page.total}</span>
           ${btn("next", "下一页", "quiet", offset + page.items.length < page.total ? "" : "disabled")}</div>` : "") + footer;
+      gallery();
       for (const chip of content.querySelectorAll("[data-preset]")) {
         const preset = page.items[chip.dataset.i].presets.find(p => p.id === chip.dataset.preset);
         global.YqkAppearance?.theme(chip.querySelector("i"), preset.settings);
@@ -340,8 +344,74 @@
         <input type="range" name="${key}" min="${min}" max="${max}" step="${step}" value="${val}" aria-label="${name}" aria-valuetext="${val}${unit}">
         <output>${val}${unit}</output></label>`;
     }
+    // Render only one previously verified PNG at a time. Never insert image
+    // markup from a package or put the whole gallery in a single IPC frame.
+    async function sheet(png) {
+      if (typeof png !== "string" || !png.startsWith("iVBORw0KGgo") || png.length > 54616) throw new Error();
+      const image = new Image();
+      image.src = "data:image/png;base64," + png;
+      await image.decode();
+      const rows = image.height * 2 < image.width * 5 ? 4 : 12;
+      return { image, rows, w: image.width / 3, h: image.height / rows };
+    }
+    function frame(canvas, sprite, row = 0, col = 1) {
+      const { image, w, h } = sprite;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      canvas.width = w;
+      canvas.height = h;
+      const draw = (r, c) => {
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(image, w * c, h * r, w, h, 0, 0, w, h);
+        return ctx.getImageData(0, 0, w, h).data.some((v, i) => (i % 4 === 3) && v);
+      };
+      if (!draw(row, col) && !draw(row, 1)) draw(0, 1);
+    }
+    async function gallery() {
+      for (const node of content.querySelectorAll(".mk-row .mk-avatar")) {
+        if (dead || !node.isConnected) return;
+        const row = page.items[node.closest("[data-i]").dataset.i];
+        try {
+          const d = await request("detail", { id: row.id, version: row.version });
+          if (dead || !node.isConnected || d.sha256 !== row.sha256) continue;
+          const canvas = document.createElement("canvas");
+          frame(canvas, await sheet(d.manifest.png));
+          if (!dead && node.isConnected) node.replaceChildren(canvas);
+        } catch (_) { /* Keep the inline icon if the list has changed. */ }
+      }
+    }
+    async function showFigure(box, obj) {
+      try {
+        const sprite = await sheet(obj.png);
+        if (dead || !box.isConnected) return;
+        const canvas = box.querySelector("canvas"), select = box.querySelector("select");
+        if (sprite.rows > 4) {
+          const poses = ["大笑", "鼓掌", "打 Call", "比心", "爆米花", "震惊", "不敢看", "哭"];
+          for (const [i, name] of poses.entries()) select.add(new Option(name, String(i + 4)));
+        }
+        frame(canvas, sprite);
+        box.querySelector("small").textContent = `${sprite.w} × ${sprite.h} 像素 · ${sprite.rows > 4 ? "含动作" : "四向"}`;
+        let seq = 0;
+        const play = () => {
+          const current = ++seq, row = Number(select.value);
+          frame(canvas, sprite, row);
+          if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          [0, 1, 2, 1].forEach((col, i) => setTimeout(() => {
+            if (current === seq && !dead && box.isConnected) frame(canvas, sprite, row, col);
+          }, 135 * (i + 1)));
+        };
+        select.onchange = play;
+        box.querySelector("button").onclick = play;
+      } catch (_) {
+        if (!dead && box.isConnected) box.textContent = "无法预览这张形象图";
+      }
+    }
     // 与播放器用同一套绘制，安装前就能看到效果，拖动参数时同步变化。
     function previewSlot(kind) {
+      if (kind === "avatar") return `<div class="mk-figure">
+        <button type="button" title="试动作" aria-label="试动作"><canvas aria-hidden="true"></canvas></button>
+        <div><strong>试衣镜</strong><small></small>
+        <select aria-label="形象朝向与动作"><option value="0">正面</option><option value="1">向左</option><option value="2">向右</option><option value="3">背面</option></select></div>
+      </div><p class="mk-costume-note">安装后可在放映厅的衣柜里换上。只有穿进房间，朋友才能看到这张形象图。</p>`;
       if (kind === "theme" && global.YqkAppearance) return `<div class="mk-tint" inert aria-hidden="true">
         <b>周五放映室</b><span class="yqk-tag accent">同步中</span>
         <p>正在播放 <span>片名</span></p>
@@ -379,12 +449,12 @@
         ${[25, 45, 60, 90].map(n => btn("interval", n + " 分钟", "quiet",
           `data-minutes="${n}" aria-pressed="${n === d.settings.minutes}"`)).join("")}</div>` : "";
       const perms = m.permissions.map(key => `<label><input type="checkbox" value="${key}" ${d.grants.includes(key) ? "checked" : ""}>${permissions[key]}</label>`);
-      return `<div class="mk-section"><div class="mk-section-head"><h4>插件设置</h4>${btn("defaults", "恢复默认", "quiet")}</div>
+      const controls = m.kind === "avatar" ? "" : `<div class="mk-section"><div class="mk-section-head"><h4>插件设置</h4>${btn("defaults", "恢复默认", "quiet")}</div>
         ${intervals}
         <div class="mk-values">${Object.keys(fields).filter(key => Object.hasOwn(d.settings, key)).map(key => slider(key, d.settings)).join("")}</div>
         <div class="mk-buttons">${btn("save", "保存设置", "plain", "disabled")}</div>
-      </div>
-      <div class="mk-section"><h4>本机权限</h4><div class="mk-grants">${perms.join("")}</div>
+      </div>`;
+      return `${controls}<div class="mk-section"><h4>本机权限</h4><div class="mk-grants">${perms.join("")}</div>
         <div class="mk-buttons">${btn("grants", "保存权限", "plain", "disabled")}<small>撤销权限会停用插件</small></div>
       </div>`;
     }
@@ -400,9 +470,9 @@
       const settingsChanged = Object.keys(draft).some(k => draft[k] !== detail.settings[k]);
       const save = $('[data-mk="save"]'), apply = $('[data-mk="grants"]');
       const both = settingsChanged && permissionsChanged;
-      save.textContent = both ? "保存设置和权限" : "保存设置";
+      if (save) save.textContent = both ? "保存设置和权限" : "保存设置";
       apply.textContent = both ? "保存设置和权限" : "保存权限";
-      save.disabled = stale || !settingsChanged;
+      if (save) save.disabled = stale || !settingsChanged;
       apply.disabled = stale || !permissionsChanged;
       dirty = permissionsChanged || settingsChanged;
       for (const el of content.querySelectorAll('.mk-release,[data-mk="toggle"],[data-mk="latest"],[data-mk="rollback"],[data-mk="uninstall"]')) {
@@ -466,6 +536,8 @@
         ${!current ? compare(configLabel, compareSettings ? d.installed_settings : null, d.settings) : ""}
         ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
         ${d.active_other && !d.enabled ? `<p class="mk-warning">启用后会停用「${esc(d.active_other)}」</p>` : ""}
+        ${obj.kind === "avatar" && !enabled("hall") ?
+          `<div class="mk-warning mk-dependency">已停用放映厅。${btn("enable-hall", "开启放映厅", "plain")}</div>` : ""}
         ${obj.kind === "danmaku" && !enabled("danmaku") ?
           `<div class="mk-warning mk-dependency">开启后，播放 B 站视频时会向该站请求弹幕。${btn("enable-danmaku", "开启内置弹幕", "plain")}</div>` : ""}
         <div class="mk-buttons">${action}${d.installed && !current && !preview ? btn("current", "已装版本", "quiet") : ""}</div>
@@ -475,7 +547,8 @@
           ${btn("uninstall", "卸载", "quiet mk-remove")}</div>` : ""}
         <details class="mk-more"><summary>包信息</summary><p>${esc(obj.id)} · API ${obj.api.min}–${obj.api.max}</p><small>SHA-256<br>${esc(d.sha256)}</small></details>
       </div>`;
-      draft = $(".mk-values") ? { ...d.settings } : null;
+      draft = $(".mk-grants") ? { ...d.settings } : null;
+      if (obj.kind === "avatar") showFigure($(".mk-figure"), obj);
       dirty = stale = false;
       paintPreview(d.settings);
       renderClock(d.clock, true);
@@ -584,10 +657,17 @@
     }
     async function importFile(file) {
       if (!/\.json$/i.test(file.name)) throw new Error("请选取插件 JSON 文件");
-      if (!(file.size > 0 && file.size <= 8192)) throw new Error("请选取小于等于 8 KB 的插件 JSON 文件");
+      if (!(file.size > 0 && file.size <= 58 * 1024)) throw new Error("插件包最大 8 KiB，形象包最大 58 KiB");
       let data;
       try { data = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); }
       catch (_) { throw new Error("请选取 UTF-8 编码的 JSON 文件"); }
+      if (file.size > 8192) {
+        let kind;
+        try { kind = JSON.parse(data)?.kind; } catch (_) { /* The bridge rechecks the original text. */ }
+        if (kind !== "avatar") throw new Error("普通插件包最大 8 KiB");
+        if (new TextEncoder().encode(JSON.stringify(data)).length > 62 * 1024)
+          throw new Error("形象包过大，请精简空白或重新打包");
+      }
       if (!dead) await show(null, null, false, data);
     }
     function selectTab(next) {
@@ -628,6 +708,13 @@
           detail.clock = await request("reset_clock", { id: obj.id, revision });
           renderClock(detail.clock);
           setStatus("已从本次休息后重新计时");
+          return;
+        case "enable-hall":
+          await togglePlugin("hall", true);
+          if (enabled("hall")) {
+            $(".mk-dependency")?.remove();
+            setStatus("已开启放映厅");
+          }
           return;
         case "enable-danmaku":
           await togglePlugin("danmaku", true);
@@ -677,7 +764,7 @@
         case "latest": return show(obj.id, detail.update);
         case "current": return show(obj.id);
         case "quick": return modify("install", { id: row.id, version: row.version,
-          grants: row.permissions, sha256: row.sha256 }, "已安装并启用");
+          grants: row.permissions, sha256: row.sha256 }, row.kind === "avatar" ? "已加入衣柜，在放映厅换上" : "已安装并启用");
         case "quick-toggle":
           await modify("toggle", { id: row.id, enabled: !row.enabled }, row.enabled ? "已停用" : "已启用");
           $(`[data-market-id="${row.id}"] [data-mk="quick-toggle"]`)?.focus({ preventScroll: true });
@@ -687,7 +774,8 @@
           const args = { version: obj.version, sha256: detail.sha256 };
           if (action === "install") args.grants = obj.permissions;
           if (preview) args.package = preview;
-          return modify(action, args, action === "install" ? "已安装并启用" : "版本已更新");
+          const installed = obj.kind === "avatar" ? "已加入衣柜，在放映厅换上" : "已安装并启用";
+          return modify(action, args, action === "install" ? installed : "版本已更新");
         }
         case "toggle": return modify("toggle", { enabled: !detail.enabled }, detail.enabled ? "已停用" : "已启用");
         case "defaults":
@@ -813,7 +901,7 @@
         } else if (e.key === "Escape" && $(".mk-confirm")) {
           change(() => click($('.mk-confirm [data-mk="cancel"]')));
         } else if (e.ctrlKey && e.key.toLowerCase() === "s" && detail && draft) {
-          if (dirty && !stale && !pendingLeave) change(() => click($('[data-mk="save"]')));
+          if (dirty && !stale && !pendingLeave) change(() => click($('[data-mk="save"]') || $('[data-mk="grants"]')));
         } else if (e.ctrlKey && e.key.toLowerCase() === "f" && !detail && tab !== "builtin") {
           search.focus();
           search.select();
@@ -835,6 +923,14 @@
       changed,
       builtinsChanged() {
         if (tab === "builtin" && !detail) return showBuiltin();
+        if (hasHall !== enabled("hall")) {
+          hasHall = enabled("hall");
+          if (detail?.manifest.kind === "avatar" && !dirty && !stale) {
+            const top = content.scrollTop;
+            renderDetail();
+            content.scrollTop = top;
+          }
+        }
         if (hasDanmaku !== enabled("danmaku")) {
           hasDanmaku = enabled("danmaku");
           if (!detail && page) renderList(true);
