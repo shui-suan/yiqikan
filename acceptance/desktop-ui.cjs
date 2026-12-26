@@ -3314,6 +3314,17 @@ hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上
   assert(pic.w === 2 && pic.h > 1.8 && pic.h < 2 && pic.size < 600000, JSON.stringify(pic));
   await p.waitForFunction(() => /已复制成图片/.test(document.body.innerText));
   assert.equal(await p.locator(".hall-ticket:not([hidden])").count(), 1, "复制完票还在");
+  // 片名太长：图上的字和票面一样只到第二行，末尾有省略号
+  const words = await p.evaluate(() => {
+    const pen = CanvasRenderingContext2D.prototype, old = pen.fillText, out = [], { stage } = YqkPreview.app.hall;
+    pen.fillText = function (text, ...at) { out.push(text); return old.call(this, text, ...at); };
+    stage.tell({ t: "ticket", title: "某个名字特别长的动画第二季 第十八话 会议开始之前大家先坐下来喝杯茶再慢慢说", when: "今天", people: "小明", counts: [], moment: "" });
+    out.length = 0;
+    stage.tell({ t: "print" });
+    pen.fillText = old;
+    return out.join("|");
+  });
+  assert(/第二季.*第十八话.*…/.test(words) && !/慢慢说|复制成图片/.test(words), words);
   await p.keyboard.press("Escape");
   await p.waitForSelector(".hall-ticket", { state: "hidden" });
 });

@@ -294,7 +294,9 @@
       bits.push(bit);
       return bit;
     }
-    const word = (m, text, more) => add({ kind: "text", text, x: m.px + (random() - .5) * R * 1.4, y: m.py - R * 1.9, vx: (random() - .5) * R * 1.4, vy: -R * (1.3 + random()),
+    /** 头顶飘字从哪开始。正在说话就从气泡上面冒，别被气泡挡住。 */
+    const above = m => min(m.py - R * 1.9, m.tag && m.tagY ? m.tagY - R * .45 : 1e9);
+    const word = (m, text, more) => add({ kind: "text", text, x: m.px + (random() - .5) * R * 1.4, y: above(m), vx: (random() - .5) * R * 1.4, vy: -R * (1.3 + random()),
       g: R * .6, life: 1.1 + random() * .4, rot: (random() - .5) * .5, size: R * (.52 + random() * .22), color: m.paint.name, ...more });
     function heart(c, s) {
       c.beginPath();
@@ -574,10 +576,10 @@
       if (c.n >= 15) m.mess = last + 2.6;                  // 摸太久，头发炸起来了
       if (c.n < 5) return;
       if (!c.bit || !bits.includes(c.bit)) c.bit = add({ kind: "text", text: "", x: 0, y: 0, vy: 0, life: 1.5, size: R * .5, color: [255, 190, 205] });
-      if (c.bit) Object.assign(c.bit, { text: "摸摸×" + c.n, x: m.px + side * R * 2.5, y: m.py - R * 1.5, t: .08 });
+      if (c.bit) Object.assign(c.bit, { text: "摸摸×" + c.n, x: m.px + side * R * 2.5, y: m.tag ? above(m) : m.py - R * 1.5, t: .08 });
       if (c.n % 20) return;
-      word(m, m.paint.animal ? "呼噜呼噜" : c.n > 20 ? "要秃啦" : "嘿嘿", { x: m.px, size: R * .62, life: 1.6 });
-      for (let i = 0; i < 9; i++) add({ kind: "heart", x: m.px + (random() - .5) * R * 2, y: m.py - R * 1.8, vx: (random() - .5) * R * 5, vy: -R * (2 + random() * 2.5), g: R * 3, life: 1.3, size: R * (.28 + random() * .4), color: [255, 118, 144] });
+      for (let i = 0; i < 10; i++) add({ kind: "heart", x: m.px + (i % 2 ? 1 : -1) * R * (.7 + random() * .6), y: m.py - R * (1.2 + random() * .8), vx: (i % 2 ? 1 : -1) * R * (.6 + random() * 2.4), vy: -R * (2 + random() * 2.5), g: R * 3, life: 1.3, size: R * (.28 + random() * .4), color: [255, 118, 144] });
+      word(m, m.paint.animal ? "呼噜呼噜" : c.n > 20 ? "要秃啦" : "嘿嘿", { x: m.px, vx: 0, rot: 0, size: R * .62, life: 1.6 });      // 爱心往两边散，字留在中间
     }
     function send(m, target, kind, { size, time, arc }, hit) {
       const from = target.x < m.x ? m.spot.left : m.spot.right;
@@ -986,6 +988,7 @@
         let y = round((m.py - (dots() ? R * 1.65 + 4 * u : R * 2.4)) * k) / k - h;
         for (const o of taken) if (x < o.x + o.w + 6 && o.x < x + w + 6 && y < o.y + o.h + gap && o.y < y + h + gap) y = o.y - h - gap;
         taken.push({ x, y, w, h });
+        m.tagY = y;
         const key = x + "," + y;
         if (m.tag.dataset.at === key) continue;
         m.tag.dataset.at = key;
@@ -1087,7 +1090,7 @@
         card.innerHTML = "";
         const sign = el("div", "hall-sign", card);
         el("small", "", sign).textContent = msg.label || "即将放映";
-        el("strong", "", sign).textContent = msg.title;
+        film(el("strong", "", sign), msg.title);
         put(card, S.pic);
       }
       showCard();
@@ -1099,12 +1102,16 @@
       card.hidden = !seen;
       card.style.opacity = seen;
     }
+    /** 写片名。「第 12 话」和空格隔开的短词整块换行，长句照常断。 */
+    function film(node, title) {
+      for (const part of String(title).split(/(第\s*[\d零一二三四五六七八九十百]+\s*[话話集季期回章部幕]|\s+)/)) if (part) (part.trim() && part.length < 13 ? el("span", "whole", node) : node).append(part);
+    }
     function setTicket(msg) {
       ticket.hidden = !msg.title;
       ticket.innerHTML = "";
       if (!msg.title) return;
       el("small", "", ticket).textContent = "散场小票 · " + msg.when;
-      el("strong", "", ticket).textContent = msg.title;
+      film(el("strong", "", ticket), msg.title);
       if (dots() && S.view === "room" && S.pic.h > 340) photo(el("canvas", "", ticket), S.pic.h > 460);
       const who = el("p", "", ticket);
       who.textContent = msg.people;
@@ -1137,9 +1144,10 @@
       const shot = ticket.querySelector("canvas");
       if (shot) { const [x, y, bw, bh] = at(shot); p.fillStyle = "#cbb79b"; p.fillRect(x - 4, y - 4, bw + 8, bh + 8); p.fillStyle = "#fffaf0"; p.fillRect(x - 3, y - 3, bw + 6, bh + 6); p.imageSmoothingEnabled = false; p.drawImage(shot, x, y, bw, bh); }
       const walk = document.createTreeWalker(ticket, NodeFilter.SHOW_TEXT), range = document.createRange();
+      let tail = null;                                     // 片名写到哪了，截断时在这里补省略号
       p.textBaseline = "middle";
       for (let n; (n = walk.nextNode());) {
-        const from = n.parentElement, cs = getComputedStyle(from), low = from.getBoundingClientRect().bottom + 2;
+        const from = n.parentElement, cs = getComputedStyle(from), low = (from.closest("strong") || from).getBoundingClientRect().bottom + 2;
         if (from === hint) continue;
         p.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; p.fillStyle = cs.color; p.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
         let line = null, i = 0;
@@ -1148,7 +1156,12 @@
           range.setStart(n, i); range.setEnd(n, i += ch.length);
           const b = range.getClientRects()[0];
           if (!b || !b.width) continue;
-          if (b.bottom > low) { if (line) line.text = line.text.slice(0, -1) + "…"; break; }      // 片名太长，第三行起不显示
+          if (b.bottom > low) {                            // 片名太长，第三行起不显示
+            if (line) line.text = line.text.slice(0, -1) + "…"; else if (tail) p.fillText("…", tail.x, tail.y);
+            tail = null;
+            break;
+          }
+          tail = { x: b.right - r0.left, y: b.top + b.height / 2 - r0.top };
           if (line && abs(b.top + b.height / 2 - line.y) > 4) put2();
           line = line || { text: "", x: b.left, y: b.top + b.height / 2 };
           line.text += ch;
@@ -1239,10 +1252,10 @@
         airShown = air;
         if (air) {
           drawLasers(now);
-          let score = null;
-          for (const bit of bits) {
+          let score = null;                                // 字压在爱心和纸屑上面，喊出来的那句最后画
+          for (const words of [false, true]) for (const bit of bits) {
             if (bit.shout) score = bit;
-            else drawBit(bit);
+            else if ((bit.kind === "text") === words) drawBit(bit);
           }
           if (score) drawBit(score);
           carve(a, 0);
