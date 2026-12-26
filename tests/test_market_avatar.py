@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 import base64
 import json
 import random
+import struct
+import zlib
 import sys
 import unittest
 from unittest.mock import patch
@@ -43,6 +45,82 @@ class Wardrobe(unittest.TestCase):
         self.cmd(action, id=item["id"], package=raw, version=item["version"], grants=["hall.avatar"],
                  sha256=d["sha256"], revision=d["revision"])
         return d
+
+    def test_thumbnails_are_opt_in_local_and_follow_installed_versions(self):
+        for bad in (0, 1, "true", None, {}):
+            with self.assertRaises(BridgeError):
+                self.cmd("list", thumbnails=bad)
+        self.put(CAT)
+        first = self.cmd("list", thumbnails=True, section="avatars")
+        self.assertTrue(all("thumbnail" in item and "png" not in item for item in first["items"]))
+        with patch.object(avatar, "inspect", side_effect=AssertionError("decoded twice")):
+            self.assertEqual(first, self.cmd("list", thumbnails=True, section="avatars"))
+        self.assertNotIn("thumbnail", json.dumps(self.cmd("list", section="avatars")))
+        self.assertNotIn("thumbnail", json.dumps(self.cmd("list", thumbnails=True, section="appearance")))
+        self.assertNotIn("thumbnail", json.dumps(self.cmd("avatars")))
+        obj = extra()
+        self.put(obj)
+
+        def thumb():
+            return self.cmd("list", thumbnails=True, query="test.extra")["items"][0]["thumbnail"]
+
+        before = thumb()
+        self.put(dict(obj, png=CAT["png"], version="1.0.1"), action="update")
+        self.assertNotEqual(thumb(), before)
+        self.cmd("rollback", id=obj["id"])
+        self.assertEqual(before, thumb())
+        self.cmd("uninstall", id=obj["id"])
+        self.assertEqual(self.cmd("list", thumbnails=True, query="test.extra")["items"], [])
+
+    def test_portrait_transparency_packed_palette_and_missing_first_pose(self):
+        def unpack(image):
+            png = base64.b64decode(image, validate=True)
+            self.assertTrue(png.startswith(avatar.PNG))
+            chunks = {}
+            pos = len(avatar.PNG)
+            while pos < len(png):
+                n, typ = struct.unpack_from(">I4s", png, pos)
+                chunks[typ] = png[pos + 8:pos + 8 + n]
+                self.assertEqual(block(typ, chunks[typ]), png[pos:pos + 12 + n])
+                pos += n + 12
+            self.assertEqual(set(chunks), {b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"})
+            return (struct.unpack(">II", chunks[b"IHDR"][:8]), chunks[b"PLTE"], chunks[b"tRNS"],
+                    zlib.decompress(chunks[b"IDAT"]))
+
+        # The facing middle cell is blank. The leftmost cell has one
+        # semi-transparent pixel. Test row padding at all supported depths.
+        for depth in (1, 2, 4, 8):
+            row = bytes([0, 1 << (8-depth)]) + bytes((75 * depth + 7) // 8 - 1)
+            palette = block(b"PLTE", b"abcRGB") + block(b"tRNS", b"\0\x80")
+            sheet = make(75, 100, depth, 3, palette, row * 100)
+            size, colors, alpha, pixels = unpack(avatar.inspect(b64(sheet), preview_edge=48)["thumbnail"])
+            self.assertEqual((size, colors, alpha), ((25, 25), bytes(3) + b"RGB", b"\0\x80"))
+            self.assertEqual(pixels, (b"\0\1" + bytes(24)) * 25)
+        # An oversized sheet with a lone pixel in the final cell still
+        # produces a visible preview without leaking invisible RGB bytes.
+        row = b"\0" + b"abc\0" * 288
+        sheet = make(288, 1536, pixels=row * 1535 + row[:-4] + b"xyz\xff")
+        size, colors, alpha, pixels = unpack(avatar.inspect(b64(sheet), preview_edge=48)["thumbnail"])
+        self.assertEqual((size, colors, alpha), ((36, 48), bytes(3) + b"xyz", b"\0\xff"))
+        self.assertEqual(pixels.count(1), 1)
+
+    def test_full_page_of_thumbnails_fits_one_control_response(self):
+        rng = random.Random(5)
+        # 64 distinct colors plus transparency and worst-case text lengths.
+        palette = block(b"PLTE", bytes(range(195))) + block(b"tRNS", bytes(range(65)))
+        def row():
+            return b"\0" + bytes(48) + bytes(rng.randrange(65) for _ in range(48)) + bytes(48)
+
+        sprite = make(mode=3, extra=palette, pixels=b"".join(row() for _ in range(48)) + bytes(145 * 144))
+        packages = [extra(id="test.coat%d" % i, png=b64(sprite), description="💡" * 240,
+                          author="💡" * 48, name="💡" * 40) for i in range(13)]
+        self.market.catalog.cache.parent.mkdir()
+        self.market.catalog.cache.write_bytes(s.build_index(packages))
+        page = self.cmd("list", thumbnails=True, section="avatars", query="test.coat")
+        self.assertEqual(len(page["items"]), 12)
+        self.assertTrue(all(item["thumbnail"] for item in page["items"]))
+        self.assertLess(len(s.encode(page)), MAX_LINE - 1024)
+        self.assertEqual(len(self.cmd("list", thumbnails=True, query="test.coat", offset=12)["items"]), 1)
 
     def test_catalog_migration_and_template_source(self):
         self.assertEqual(avatar_example.draw(), base64.b64decode(CAT["png"]))

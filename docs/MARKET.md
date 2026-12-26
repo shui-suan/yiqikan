@@ -211,7 +211,13 @@ python -B acceptance/test_player.py
 
 - `sections` 以分区名为键，分别给出 `total`、`installed`、`enabled`、`updates`。按独立插件 ID 计数。顶层 `total` 仍是筛选和合并后的卡片数。
 - `slots` 以互斥项为键，每项返回当前启用的 `id`、`kind`、`name`，空位省略。旧的 `active` 仍按类型返回名称。
-- `capacity.plugins` 与 `capacity.avatars` 分别返回 `used` 和 `limit`，停用仍占名额。摘要和总览不含形象图片。
+- `capacity.plugins` 与 `capacity.avatars` 分别返回 `used` 和 `limit`，停用仍占名额。默认摘要和总览不含形象图片。
+
+### 形象网格缩略图
+
+`market.list` 传 `{"section":"avatars","thumbnails":true}` 时，当前页每个形象条目额外带 `thumbnail`，值为静态 PNG 的纯 Base64 文本。可拼接 `data:image/png;base64,`，使用等比例、像素化显示。普通条目无此字段，未请求时不会生成缩略图。旧后端可能没有该字段。只在打开详情或试动作时才需要整张图。
+
+默认取第 1 行中间的正面静止格。空白时回退到有可见像素的格子。长边最多 48 像素，极长的文字占用较大时缩到最多 40 像素，每页仍为 12 项，不提高 64 KiB 的通信限制。图片由已校验的本机包或目录生成，不读取外部路径、不联网、不发送给房间。已安装条目显示当前版本，更新和回退后会随版本切换。
 
 ### 操作
 
@@ -227,7 +233,7 @@ python -B acceptance/test_player.py
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `section`、`query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.list` | 可选 `section`、`thumbnails`、`query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
 | `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
 | `market.avatars` | 不传参数。只列已授权且启用的形象。`items` 按图像摘要去重，各项含 `id`、`name`、`author`、`art`。 |
 | `market.avatar` | 通过 `id` 读取当前可用形象的 `png`、`name` 和 `art`。停用、撤权或卸载后不可再读取。两项也返回 `revision` 和 `issue`。 |

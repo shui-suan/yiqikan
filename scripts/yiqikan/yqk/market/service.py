@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 
-from ..common import BridgeError
+from .. import avatar
+from ..common import MAX_LINE, BridgeError
 from . import schema as s
 from .catalog import Catalog
 from .state import BLOCKED, LocalState, enable, make_release, metadata, options
@@ -109,13 +111,38 @@ def _theme_card(items, settings):
     return result
 
 
+@lru_cache(maxsize=32)
+def _thumbnail(png, edge):
+    return avatar.inspect(png, preview_edge=edge)["thumbnail"]
+
+
+def _portraits(result, installed, catalog):
+    # One page per bridge message. A 48x48 indexed PNG with at most 65
+    # palette entries takes < 3700 base64 bytes even with incompressible
+    # pixels. Keep room for the response envelope and worst-case UTF-8.
+    page = result["items"]
+    count = sum(info["kind"] == "avatar" for info in page)
+    if not count:
+        return
+    edge = 48 if len(s.encode(result)) + count * 3700 < MAX_LINE - 1024 else 40
+    for i, info in enumerate(page):
+        if info["kind"] != "avatar":
+            continue
+        pid = info["id"]
+        item = metadata(installed[pid]) if pid in installed else catalog[pid][info["version"]]
+        # Never mutate a cached summary. Installed offline copies may have
+        # the same ID as an unrelated entry on a newer public feed.
+        page[i] = dict(info, thumbnail=_thumbnail(item["png"], edge))
+
+
 def _list(payload, state, catalog, summaries):
     query, category = payload.get("query", ""), payload.get("category", "all")
     only, offset = payload.get("filter", "all"), payload.get("offset", 0)
     section = payload.get("section", "all")
     group_themes = payload.get("group_themes", False)
+    thumbnails = payload.get("thumbnails", False)
     if (not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0
-            or type(group_themes) is not bool
+            or type(group_themes) is not bool or type(thumbnails) is not bool
             or section not in ("all", *s.SECTIONS)
             or category not in ("all", *s.PERMISSIONS)
             or only not in ("all", "installed", "enabled", "disabled", "updates")):
@@ -174,8 +201,11 @@ def _list(payload, state, catalog, summaries):
     avatars = sections["avatars"]["installed"]
     capacity = dict(plugins=dict(used=len(installed) - avatars, limit=s.MAX_INSTALLED),
                     avatars=dict(used=avatars, limit=s.MAX_AVATARS))
-    return dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
-                installed=len(installed), updates=updates, sections=sections, slots=slots, capacity=capacity)
+    result = dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
+                  installed=len(installed), updates=updates, sections=sections, slots=slots, capacity=capacity)
+    if thumbnails:
+        _portraits(result, installed, catalog)
+    return result
 
 
 def _detail(pid, state, catalog, payload, local=None):
@@ -338,6 +368,7 @@ class Market:
         self.summaries = (None, {})
 
     def release_cache(self):
+        _thumbnail.cache_clear()
         self.catalog.snapshot = None
         self.summaries = (None, {})
 

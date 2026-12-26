@@ -64,7 +64,54 @@ def _unfilter(line, previous, n, kind):
         invalid()
 
 
-def _pixels(blocks, width, height, depth, rgba, palette, alpha):
+def _chunk(kind, data):
+    payload = kind + data
+    return struct.pack(">I", len(data)) + payload + struct.pack(">I", binascii.crc32(payload))
+
+
+def _portrait(lines, width, height, rows, depth, colors, edge, first_y):
+    """Render a single bounded, static front pose without copying source metadata."""
+    w, h = width // 3, height // rows
+    scale = min(1, edge / max(w, h))
+    out_w, out_h = round(w * scale), round(h * scale)
+
+    def pixel(x, y):
+        line = lines[y]
+        if colors is None:
+            return bytes(line[x * 4:x * 4 + 4])
+        bit = x * depth
+        return colors[(line[bit // 8] >> (8 - depth - bit % 8)) & ((1 << depth) - 1)]
+
+    # A valid sheet can have empty cells. Try the idle pose before falling
+    # back to a cell containing a verified, visible source pixel.
+    def render(left, top):
+        palette = {bytes(4): 0}
+        raw = bytearray()
+        for j in range(out_h):
+            raw.append(0)
+            py = top + (2 * j + 1) * h // (2 * out_h)
+            for i in range(out_w):
+                color = pixel(left + (2 * i + 1) * w // (2 * out_w), py)
+                raw.append(palette.setdefault(color, len(palette)) if color[3] else 0)
+        return palette, raw
+
+    palette, raw = render(w, 0)
+    if len(palette) == 1:
+        x = next(x for x in range(width) if pixel(x, first_y)[3])
+        left, top = x // w * w, first_y // h * h
+        palette, raw = render(left, top)
+        if len(palette) == 1:  # Very sparse sheet, lost to downsampling.
+            palette[pixel(x, first_y)] = 1
+            raw[(first_y - top) * out_h // h * (out_w + 1) + 1 + (x - left) * out_w // w] = 1
+
+    header = struct.pack(">IIBBBBB", out_w, out_h, 8, 3, 0, 0, 0)
+    image = (PNG + _chunk(b"IHDR", header) + _chunk(b"PLTE", b"".join(c[:3] for c in palette))
+             + _chunk(b"tRNS", bytes(c[3] for c in palette)) + _chunk(b"IDAT", zlib.compress(raw))
+             + _chunk(b"IEND", b""))
+    return base64.b64encode(image).decode("ascii")
+
+
+def _pixels(blocks, width, height, depth, rgba, palette, alpha, preview_edge=0):
     # Check the actual scanlines. A small compressed input must not turn into
     # an unbounded allocation or an expensive animation in the webview.
     stride = width * 4 if rgba else (width * depth + 7) // 8
@@ -79,6 +126,9 @@ def _pixels(blocks, width, height, depth, rgba, palette, alpha):
     previous = bytearray(stride)
     visible = set()
     clear = False
+    colors = None
+    lines = [] if preview_edge else None
+    first_y = None
     if not rgba:
         entries = len(palette) // 3
         colors = [palette[i*3:i*3+3] + bytes([alpha[i] if i < len(alpha) else 255])
@@ -87,6 +137,8 @@ def _pixels(blocks, width, height, depth, rgba, palette, alpha):
         line = bytearray(raw[offset + 1:offset + 1 + stride])
         _unfilter(line, previous, 4 if rgba else 1, raw[offset])
         previous = line
+        if lines is not None:
+            lines.append(line)
         if rgba:
             used = (line[i:i+4] for i in range(0, stride, 4))
         else:
@@ -105,12 +157,20 @@ def _pixels(blocks, width, height, depth, rgba, palette, alpha):
                     invalid("请将形象减少到 64 种可见颜色以内")
             else:
                 clear = True
+        if lines is not None and first_y is None and visible:
+            first_y = len(lines) - 1
     if not visible or not clear:
         invalid("请使用透明背景，并至少画出一个角色")
+    if lines is not None:
+        return _portrait(lines, width, height, dimensions(width, height), depth, colors, preview_edge, first_y)
 
 
 def clean(data, *, importing=False):
     """Check a PNG. Only a deliberate local import can remove metadata."""
+    return _decode(data, importing)[:4]
+
+
+def _decode(data, importing, preview_edge=0):
     if not isinstance(data, bytes) or len(data) > (MAX_INPUT if importing else MAX_BYTES):
         invalid("形象图不得超过 40 KiB")
     if not data.startswith(PNG):
@@ -160,25 +220,30 @@ def clean(data, *, importing=False):
                 invalid()
             if len(out) > MAX_BYTES:
                 invalid("形象图不得超过 40 KiB")
-            _pixels(blocks, w, h, depth, rgba, palette, alpha)
-            return bytes(out), w, h, rows
+            thumb = _pixels(blocks, w, h, depth, rgba, palette, alpha, preview_edge)
+            return bytes(out), w, h, rows, thumb
         if kind in KEEP:
             seen.add(kind)
     invalid()
 
 
-def inspect(png, *, importing=False, art=None):
+def inspect(png, *, importing=False, art=None, preview_edge=0):
     if not isinstance(png, str) or len(png) > 4 * (((MAX_INPUT if importing else MAX_BYTES) + 2) // 3):
         invalid("请提供 40 KiB 以内的 PNG 图像")
     try:
         data = base64.b64decode(png, validate=True)
     except (ValueError, binascii.Error):
         invalid()
-    clean_data, w, h, rows = clean(data, importing=importing)
+    if type(preview_edge) is not int or preview_edge not in (0, 40, 48):
+        invalid()
+    clean_data, w, h, rows, thumb = _decode(data, importing, preview_edge)
     key = identifier(clean_data)
     if art is not None and (not valid_id(art) or art != key):
         invalid("形象编号和图片不一致")
     encoded = base64.b64encode(clean_data).decode("ascii")
     if not importing and encoded != png:
         invalid()
-    return dict(art=key, png=encoded, width=w, height=h, rows=rows)
+    result = dict(art=key, png=encoded, width=w, height=h, rows=rows)
+    if preview_edge:
+        result["thumbnail"] = thumb
+    return result

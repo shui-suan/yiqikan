@@ -52,6 +52,35 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   t.after(async () => { await browser.close(); assert.deepEqual(errors, []); });
   p.on("pageerror", e => errors.push(e.message));
   await p.route(/^https?:/, r => { errors.push("unexpected network"); return r.abort(); });
+  // Compare the batch thumbnails to the actual idle poses, pixel for
+  // pixel, using an independent decoder (the webview's PNG implementation).
+  const grid = await request("list", { section: "avatars", thumbnails: true });
+  assert.ok(grid.items.length >= 5);
+  const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/index.v3.json"))).releases;
+  for (const item of grid.items) {
+    const sheet = catalog.find(r => r.manifest.id === item.id && r.manifest.version === item.version).manifest.png;
+    assert.equal(item.png, undefined);
+    assert.ok(await p.evaluate(async ([sheet, thumb]) => {
+      const read = async png => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        return image;
+      };
+      const [big, small] = await Promise.all([read(sheet), read(thumb)]);
+      const w = big.width / 3, h = big.height / (2 * big.height < 5 * big.width ? 4 : 12);
+      if (w !== small.width || h !== small.height) return false;
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(big, -w, 0);
+      const expected = ctx.getImageData(0, 0, w, h).data;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(small, 0, 0);
+      const actual = ctx.getImageData(0, 0, w, h).data;
+      return actual.some(v => v) && actual.every((v, i) => v === expected[i]);
+    }, [sheet, item.thumbnail]), item.id);
+  }
   await p.exposeFunction("localCatalog", request);
   await p.goto(pathToFileURL(path.resolve(__dirname, "../desktop/app/ui/preview.html")).href);
   await p.locator('[data-preset="solo"]').click();
