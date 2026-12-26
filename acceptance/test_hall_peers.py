@@ -4,11 +4,15 @@
 客户端自带测试片，不读取日用配置、媒体和剪贴板，不依赖具体的动画实现。
 """
 import asyncio
+import ctypes
+from ctypes import wintypes
 import json
 from pathlib import Path
 import tempfile
 
+from queue_adapter import SRC  # select this checkout's IPC client
 from test_desktop_dual import action, click, connection, pages, released, rig
+from yqk.mpvipc import MpvIpc
 
 
 async def boot(app):
@@ -28,7 +32,6 @@ async def boot(app):
             window.addEventListener('unhandledrejection',e=>problems.push(String(e.reason)));
             chrome.webview.addEventListener('message',({data:m})=>{
                 if(m.type==='plugin.event'&&m.payload.name==='room.act')hallEvents.push(m.payload.data);
-                if(m.type==='playback.updated'&&!m.payload.paused)window.clock=m.payload.pos-Date.now()/1000;
             });
             window.hallRequest=(type,payload)=>new Promise((resolve,reject)=>{
                 const id=++window.seq, w=chrome.webview;
@@ -82,20 +85,56 @@ async def join(host, player, guest, viewer, settings):
     print("PASS waiting guest joins same film")
 
 
+def player_pipe(page):
+    """Only this temporary host's mpv. Never query the user's other players."""
+    prefix = "yiqikan-desktop-%d-" % page.proc.pid
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.FindFirstFileW.restype = wintypes.HANDLE
+    file = wintypes.WIN32_FIND_DATAW()
+    search = k.FindFirstFileW(rf"\\.\pipe\{prefix}*", ctypes.byref(file))
+    if search == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    k.FindClose(wintypes.HANDLE(search))
+    assert file.cFileName.startswith(prefix)
+    return MpvIpc(rf"\\.\pipe\{file.cFileName}")
+
+
+async def positions(*clients):
+    # Playback events from independent UI clocks can be almost a second
+    # apart even on the same frame. Sample the two players concurrently.
+    pipes = [player_pipe(client) for client in clients]
+    try:
+        await asyncio.gather(*(p.connect(timeout=3) for p in pipes))
+        pids = await asyncio.gather(*(p.get("pid") for p in pipes))
+        assert pids == [rig.pid_of(page.mpv_window()) for page in clients]
+        return await asyncio.gather(*(p.get("time-pos") for p in pipes))
+    finally:
+        for p in pipes:
+            p.close()
+
+
 async def verify(host, player, guest, viewer):
     all_pages = (host, player, guest, viewer)
     await host.js("hallCall('look',{look:{kind:'cat',hue:28}})")
     await guest.js("hallCall('look',{look:{kind:'mochi',hue:356}})")
     for page in all_pages:
         await page.until("room.members.every(m=>m.look?.kind===(m.name==='小橘'?'cat':'mochi'))", 6)
-    start = await player.js("last.pos")
+    start = max(await positions(player, viewer))
     # Five consecutive passes trigger the popcorn shower. Both surfaces
     # can initiate a pass, but each must receive exactly one reflection.
     passes = ((player, "阿蓝"), (guest, "小橘"), (host, "阿蓝"),
               (viewer, "小橘"), (player, "阿蓝"))
     for i, (page, name) in enumerate(passes):
-        response = await page.js("gesture('popcorn',{to:%s})" % json.dumps(name))
-        assert response["sent"]
+        if not i:
+            assert (await page.js("gesture('popcorn',{to:%s})" % json.dumps(name)))["sent"]
+        elif page in (guest, host):
+            button = "q('#yqk-hall-quick [data-hall-act=popcorn]')"
+            await page.until(f"{button}?.classList.contains('returning') && {button}.offsetWidth>0", 4)
+            assert await page.js(button + ".getAttribute('aria-label')") == "回传给" + name
+            await page.js(button + ".click()")
+        else:
+            await page.js("""document.body.dispatchEvent(new KeyboardEvent("keydown",
+                {key:"5",code:"Digit5",bubbles:true,cancelable:true}))""")
         for p in all_pages:
             await p.until(f"hallEvents.length==={i + 1}", 4)
         await asyncio.sleep(1.26)
@@ -109,12 +148,10 @@ async def verify(host, player, guest, viewer):
     await viewer.until("hallEvents.at(-1).pts?.[1]?.[0]===.6")
     await player.js("gesture('point',{on:false})")
     await viewer.until("hallEvents.at(-1).on===false")
-    pos = [await p.js("last.pos") for p in (player, viewer)]
+    pos = await positions(player, viewer)
     elapsed = min(pos) - start
-    # 进度一秒只报一次，两边报的时刻会错开，按收到的时刻折算才是真实差距。
-    gap = abs(await player.js("clock") - await viewer.js("clock"))
-    assert elapsed > 5 and gap < .25, (start, pos, gap)
-    print(f"PASS live pointer after {elapsed:.2f}s of continuous playback, {gap * 1000:.0f} ms apart")
+    assert elapsed > 5 and abs(pos[0] - pos[1]) < .35, (start, pos)
+    print(f"PASS live pointer after {elapsed:.2f}s of continuous playback", pos)
     await viewer.js("hallCall('private',{})")
     await viewer.until("room.private")
     before = await viewer.js("hallEvents.length")

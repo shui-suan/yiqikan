@@ -65,6 +65,7 @@
 .hall-quick button:hover { background: var(--yqk-surface-input); }
 .hall-quick canvas { display: block; width: 36px; height: 36px; max-width: 100%; object-fit: contain; transition: scale .16s cubic-bezier(.2, 1.6, .4, 1); }
 .hall-quick button:hover canvas { scale: 1.08; }
+.hall-quick button.returning { background: color-mix(in srgb, #ffbf54 16%, transparent); box-shadow: inset 0 0 0 1.5px #db9232cc; }
 .hall-quick button:active canvas { scale: .84; transition-duration: .05s; }
 .hall-quick + .yqk-chat-form { padding-top: 6px; }
 #yqk-tools .hall-seat { grid-template-columns: repeat(3, 1fr); }

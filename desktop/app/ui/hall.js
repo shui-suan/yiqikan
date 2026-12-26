@@ -316,22 +316,33 @@
     let pendingPass = null;
     function canPass(view = applied) {
       const p = pendingPass, r = st.room;
-      return p && !dead && !st.locked && !hidden && st.playerVisible !== false && view !== "off" &&
+      const visible = st.role === "panel" ? prefs.room !== "off" && st.playback.loaded : view !== "off";
+      return p && !dead && !st.locked && !hidden && st.playerVisible !== false && visible &&
         r.hall && p.session === r.session && p.item === r.currentItemId && now() < p.until &&
         inRoom() && r.members.some(m => m.name === p.from && !m.me);
+    }
+    function showPass(on) {
+      const button = shell.querySelector('#yqk-hall-quick [data-hall-act="popcorn"]');
+      if (button) {
+        button.classList.toggle("returning", on);
+        const label = on ? "回传给" + pendingPass.from : ACTS.popcorn.name;
+        button.title = label + "（5）";
+        button.setAttribute("aria-label", label);
+      }
+      if (st.role !== "panel") tell({ t: "return-pass", on });
     }
     function dropPass() {
       if (!pendingPass) return;
       clearTimeout(pendingPass.show);
       clearTimeout(pendingPass.hide);
       pendingPass = null;
-      tell({ t: "return-pass", on: false });
+      showPass(false);
     }
     function catchPass(from) {
       dropPass();
       pendingPass = { from, session: st.room.session, item: st.room.currentItemId, until: now() + 5200 };
       pendingPass.show = setTimeout(() => {
-        if (canPass()) tell({ t: "return-pass", on: true });
+        if (canPass()) showPass(true);
       }, quiet.matches ? 0 : 1050);
       pendingPass.hide = setTimeout(dropPass, 5200);
     }
@@ -373,10 +384,18 @@
         bar.innerHTML = WHEEL.map((id, i) => `<button type="button" data-hall-act="${id}" title="${ACTS[id].name}（${i + 1}）" aria-label="${ACTS[id].name}"></button>`).join("");
         bar.addEventListener("click", e => {
           const b = e.target.closest("[data-hall-act]");
-          if (!b) return;
+          if (!b || bar.hidden || st.locked) return;
           b.blur();
-          if (st.role !== "panel") act(b.dataset.hallAct, "");
-          else if (allowed()) call("room.act", { a: b.dataset.hallAct }).catch(() => {});
+          const id = b.dataset.hallAct;
+          if (st.role !== "panel") act(id, "");
+          else if (allowed()) {
+            const args = { a: id };
+            if (id === "popcorn" && canPass()) {
+              args.to = pendingPass.from;
+              dropPass();
+            }
+            call("room.act", args).catch(() => {});
+          }
         });
       }
       const px = Math.round(36 * (devicePixelRatio || 1));
@@ -482,9 +501,10 @@
     }
 
     // ---------------------------------------------------------------- 动作轮盘
-    let ring = null, stay = false;                         // stay：点一下右键，轮盘留着慢慢选
+    let ring = null, stay = false, held = null;                         // stay：点一下右键，轮盘留着慢慢选
     function openRing(at) {
-      if (ring || applied === "off") return false;
+      if (ring || dead || hidden || st.locked || applied === "off") return false;
+      endPen(true);
       at = at || { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       const who = hit(at), m = RING.size / 2 + 4;
       ring = { x: clamp(at.x - box.x, m, Math.max(m, box.w - m)), y: clamp(at.y - box.y, m, Math.max(m, box.h - m)), hot: -1, from: at, since: now(), moved: false,
@@ -501,10 +521,10 @@
       if (hot !== ring.hot) { ring.hot = hot; paintRing(); }
     }
     function closeRing(use) {
+      if (stay || held) { stay = false; held = null; track(false); }
       if (!ring) return;
       const { hot, to } = ring;
       ring = null;
-      if (stay) { stay = false; track(false); }
       tell({ t: "wheel", on: false, pick: use ? hot : -1 });
       if (use && hot >= 0) act(WHEEL[hot], to);
     }
@@ -533,7 +553,7 @@
       penScene = next;
     }
     function startPen() {
-      if (pen || applied === "off" || !st.playback.loaded || st.locked || hidden) return;
+      if (pen || ring || held || applied === "off" || !st.playback.loaded || st.locked || hidden) return;
       const stroke = pen = { last: null, sent: 0, wait: [], timer: setInterval(flush, 80),
         item: st.room.currentItemId, session: st.room.session, rev: st.room.clock?.rev, share: pointing() };
       track(true, false).then(at => { if (pen === stroke) draw(at); });
@@ -618,7 +638,8 @@
     on(global, "blur", () => {
       const was = ring;
       endPen();
-      if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
+      if (held) closeRing(false);
+      else if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
     });
 
     function key(e) {
@@ -628,24 +649,33 @@
         if (e.repeat || !possible()) return !e.repeat ? false : true;
         setView(choice() === "room" ? "front" : "room");
       } else if (applied === "off") return false;
-      else if (k === "escape" && (ring || ticketShown())) { if (ring) closeRing(false); else tell({ t: "ticket", title: "" }); }
+      else if (k === "escape" && (ring || held || ticketShown())) { if (ring || held) closeRing(false); else tell({ t: "ticket", title: "" }); }
       else if (/^[1-8]$/.test(k)) {
         if (e.repeat) { e.preventDefault(); return true; }
-        const id = WHEEL[k - 1], to = ring ? ring.to : null;
-        if (ring) closeRing(false);
+        const id = WHEEL[k - 1], to = ring ? ring.to : null, scene = penScene;
+        if (ring || held) closeRing(false);
         if (to != null) act(id, to);
-        else track(!!(pen || stay), !pen).then(at => { const who = hit(at); act(id, who ? who.name : ""); });
+        else track(!!pen, !pen).then(at => {
+          if (dead || hidden || st.locked || scene !== penScene) return;
+          const who = hit(at);
+          act(id, who ? who.name : "");
+        });
       } else if (k === "q") { if (!e.repeat) startPen(); }
-      else if (k === "r") { if (!e.repeat) track(true).then(at => { held = "r"; openRing(at); }); }
-      else return false;
+      else if (k === "r") {
+        if (!e.repeat && !ring && !held) {
+          endPen(true);
+          // 先记下这次按键。松手、失焦或换片后，迟到的鼠标坐标不能再唤起轮盘。
+          const press = held = {};
+          track(true).then(at => { if (held === press && !openRing(at)) closeRing(false); });
+        }
+      } else return false;
       e.preventDefault();
       return true;
     }
-    let held = "";
     on(document, "keyup", e => {
       const k = e.key.toLowerCase();
       if (k === "q") endPen(true);
-      else if (k === "r" && held) { held = ""; if (ring && !stay) closeRing(true); track(false); }
+      else if (k === "r" && held) closeRing(true);
     });
 
     // ---------------------------------------------------------------- 外面来的消息
@@ -668,8 +698,14 @@
       return false;
     }
     function fromRoom(d) {
-      if (applied === "off" || (d.room_session && st.room.session && d.room_session !== st.room.session)) return;
+      if (!inRoom() || (d.room_session && d.room_session !== st.room.session)) return;
       const mine = d.from === myName();
+      // 两个独立窗口都能回传。自己从任一处传出，另一处也要收起提示。
+      if (d.a === "popcorn" && d.to) {
+        if (mine) dropPass();
+        else if (d.to === myName() && !st.locked && (applied !== "off" || st.role === "panel")) catchPass(d.from);
+      }
+      if (applied === "off") return;
       if (d.a === "point") {
         if (d.room_revision != null && d.room_revision !== st.room.clock?.rev) return;
         if (d.room_item_id != null && String(d.room_item_id) !== String(st.room.currentItemId)) return;
@@ -683,7 +719,6 @@
       if (i >= 0) echo.splice(i, 1);
       else { tell({ t: "act", from: d.from, a: d.a, to: d.to || "" }); tally(d.from, d.a); }
       if (d.a === "popcorn" && d.to) {
-        if (!mine && d.to === myName()) catchPass(d.from);
         if (d.relay > 1) {
           checkFilm();
           bestRelay = Math.max(bestRelay, d.relay);
@@ -765,12 +800,13 @@
       get view() { return applied; },
       get choice() { return choice(); },
       /** 轮盘或小票开着，Esc 先收它们。 */
-      get open() { return !!ring || ticketShown(); },
+      get open() { return !!ring || !!held || ticketShown(); },
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
       hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); } sync(); },
       destroy() {
         dropPass();
         dead = true;
+        closeRing(false);
         endPen();
         abort.abort();
         sizes.disconnect();
