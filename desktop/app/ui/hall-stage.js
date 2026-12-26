@@ -5,6 +5,7 @@
  *
  * 从下往上：back 墙、银幕的余光和幕布（画面那块镂空）、row 沙发和人、air 粒子和激光笔，最后是文字。
  * 页面自己的东西（上下栏、菜单、锁）由 holes 和 bars 指明，那些地方每一层都挖空。
+ * 坐后排时银幕归银幕：小人、话、按钮都在下面的观众席里。短暂的动作最多碰到画面底边一点点，别挡字幕。
  * 没人动的时候每秒只画二十来下呼吸，画面暂停一会儿就完全停下。
  */
 (function (global) {
@@ -31,8 +32,9 @@
     const g = cRow.getContext("2d"), a = cAir.getContext("2d"), b = cBack.getContext("2d");
 
     // ---------------------------------------------------------------- 状态
-    const S = { w: 0, h: 0, pic: { x: 0, y: 0, w: 0, h: 0 }, view: "room", holes: [], bars: { top: 0, bottom: 0 }, house: 0, open: 1, calm: false, live: true, playing: false };
-    const smooth = { house: 0, open: 1, view: 0 };
+    const S = { w: 0, h: 0, pic: { x: 0, y: 0, w: 0, h: 0 }, view: "room", holes: [], bars: { top: 0, bottom: 0 }, floor: 0, house: 0, open: 1, calm: false, live: true, playing: false };
+    const smooth = { house: 0, open: 1, view: 0, floor: 0 };
+    const blinds = new Map();                              // 按钮牌和地面灯带的孔：编号 → 在哪、现在卷开多高
     const bars = { top: { high: 0, seen: 0, now: 0 }, bottom: { high: 0, seen: 0, now: 0 } };     // 页面的上下栏露出了多少
     let k = 1, R = 40, pitch = 0, bandTop = 0, seatY = 0;
     let P = 3, u = 3, slots = 46;                          // 像素画风：一格几个屏幕像素、合几个页面像素，座位隔几格
@@ -44,7 +46,7 @@
     let slide = 0;
     const bits = [];                                       // 粒子
     const lasers = new Map();
-    let focus = null;                                      // 大家正看着哪
+    let focus = null, gaze = null;                         // 大家正看着哪；我指着进度条的哪儿
     let raf = 0, timer = 0, last = 0, lively = 0, dead = false, still = 0;
     const beat = () => Date.now() / 1000 * 1.05;           // 应援棒的拍子：各家时钟差不多，就挥得整齐
 
@@ -102,7 +104,7 @@
       box.style.setProperty("--u", u + "px");
       R = dot ? 14 * u : min(base, S.w * .9 / (n * 2.86 + .9));
       pitch = dot ? slots * u : R * 2.86;
-      seatY = S.h - (dot ? 17 * u : R * 1.2);
+      sit();
       const band = min(S.h, round(R * 7 + 130));
       if (bandTop !== S.h - band || cRow.width !== round(S.w * k)) {
         bandTop = S.h - band;
@@ -120,6 +122,15 @@
       wallDirty = true;
       hung = "";
     }
+
+    /** 坐后排时整排座位踩着地面灯带。 */
+    function sit() { seatY = S.h - smooth.floor - (dots() ? 15 * u : R * 1.2); }
+    const rear = () => S.view === "room";
+    /** 小东西最高飘到哪。坐后排时只能碰到画面底边的 4%。 */
+    const sill = () => rear() ? S.pic.y + S.pic.h * .96 : -1e9;
+    /** 坐后排时，座位旁边的墙还有多宽。话和喊出来的字都挂在那里。 */
+    const beside = () => max(20, 11 * u), wall = () => rear() ? S.w / 2 - seats.length * pitch / 2 - beside() - 14 : 0;
+    const outer = m => m.x < S.w / 2 - 2 ? -1 : 1;         // 哪边是靠墙的那边
 
     // ---------------------------------------------------------------- 影厅和幕布
     let hung = "", drape = null, curtain = "";             // 像素影厅现在是按什么尺寸搭的、幕布画的是哪一刻
@@ -246,13 +257,14 @@
     }
     /** 露出页面自己的东西。几块叠在一起也只算一块。 */
     function carve(c, top) {
-      if (!S.holes.length && !bars.top.now && !bars.bottom.now) return;
+      if (!S.holes.length && !blinds.size && !bars.top.now && !bars.bottom.now) return;
       c.save();
       c.globalCompositeOperation = "destination-out";
       c.globalAlpha = 1;
       c.fillStyle = "#000";
       c.beginPath();
       for (const h of S.holes) c.roundRect(h.x, h.y - top, h.w, h.h, h.r || 0);
+      for (const q of blinds.values()) if (q.now) c.rect(q.x, q.foot - q.now - top, q.w, q.now);
       if (bars.top.now) c.rect(0, -top, S.w, bars.top.now);
       if (bars.bottom.now) c.rect(0, S.h - bars.bottom.now - top, S.w, bars.bottom.now + 1);
       c.fill();
@@ -298,6 +310,21 @@
     const above = m => min(m.py - R * 1.9, m.tag && m.tagY ? m.tagY - R * .45 : 1e9);
     const word = (m, text, more) => add({ kind: "text", text, x: m.px + (random() - .5) * R * 1.4, y: above(m), vx: (random() - .5) * R * 1.4, vy: -R * (1.3 + random()),
       g: R * .6, life: 1.1 + random() * .4, rot: (random() - .5) * .5, size: R * (.52 + random() * .22), color: m.paint.name, ...more });
+    /** 坐后排时，字和爱心从两个脑袋中间的空档往上冒，靠自己这边一点，两个人一起笑也不叠字。side 是哪一边。 */
+    const nook = (m, side, more) => ({ x: m.px + side * pitch * (dots() ? .4 : .5), y: m.py - R * .3, vx: 0, vy: -R * 1.45, ...more });
+    const love = (m, side, more) => add({ kind: "heart", x: m.px + (random() - .5) * R * 1.6, y: m.py - R * 2.5, vx: (random() - .5) * R, vy: -R * (1.2 + random()), life: 1.5, size: R * (.3 + random() * .2), color: [255, 118, 144], rot: (random() - .5) * .5,
+      ...more, ...(rear() ? nook(m, side, { x: m.px + side * pitch * (.38 + random() * .2), y: m.py - R * random() * .6, vy: -R * (1 + random() * .6) }) : {}) });
+    /** 撒纸屑。坐后排时从两边墙脚往上喷，再贴着墙飘下来，不盖画面。 */
+    function confetti(n) {
+      const wide = S.pic.x, edge = rear() && wide > 24;
+      for (let i = 0; i < n; i++) {
+        const p = add({ kind: "paper", edge, x: random() * S.w, y: -10 - random() * S.h * .2, vx: (random() - .5) * 60, vy: 90 + random() * 120, g: 60, life: 2.6 + random(), spin: (random() - .5) * 6, flip: 5 + random() * 7, size: R * .24, color: hsl(random() * 360, .8, .66) });
+        if (!p || !edge) continue;
+        const from = wide * (.3 + random() * .25), to = wide * random();
+        Object.assign(p, { x: from, y: S.h - 70, vx: (to - from) / 1.6, vy: -S.h * (.75 + random() * .75), g: S.h * .95, drag: .35, life: 2 + random() });
+        if (i % 2) { p.x = S.w - from; p.vx = -p.vx; }
+      }
+    }
     function heart(c, s) {
       c.beginPath();
       c.moveTo(0, s * .34);
@@ -310,12 +337,22 @@
         add({ kind: "ray", x: x + cos(q) * reach * .35, y: y + sin(q) * reach * .35, vx: cos(q) * reach * 3.2, vy: sin(q) * reach * 3.2, life: .32, rot: q, size: reach * .34, color, drag: 7 });
       }
     }
+    /** 坐后排时，小东西飘到 4% 那条线就看不见了。half 是它半个身子有多高。 */
+    const veil = (p, y, half) => rear() && p.kind !== "text" && p.kind !== "paper" && !p.path ? clamp((y - half - sill()) / (R * .3), 0, 1) : 1;
     function drawBit(p) {
-      const u = p.t / p.life, fade = p.fade === false ? 1 : 1 - ease((u - .6) / .4), pop = min(1, p.t / .1);
+      const spent = p.t / p.life, pop = min(1, p.t / .1);
+      let x = p.x, y = p.y, fade = p.fade === false ? 1 : 1 - ease((spent - .6) / .4);
+      if (p.edge && x > S.pic.x - 3 * u && x < S.pic.x + S.pic.w + 3 * u && y < S.pic.y + S.pic.h) return;
+      if (!dots()) fade *= veil(p, y, p.size * .5);
+      if (!fade) return;
       a.save();
       a.globalAlpha = fade;
-      let x = p.x, y = p.y;
-      if (p.kind === "text") {
+      if (p.kind === "text" && p.board && rear()) {        // 挂在墙上的那句，位置每次现算，座位多一个少一个都跟着走
+        x = S.w / 2 + p.board * (seats.length * pitch / 2 + beside() + p.wide * p.size / 2);
+        y = seatY - (dots() ? 21 * u : R * 1.4);
+      } else if (p.kind === "text" && rear()) {
+        y = max(y, sill() + p.size * .7);
+      } else if (p.kind === "text") {
         // Actors move when the control bar appears. Keep reactions above the
         // current heads, including a third friend joining an existing chorus.
         const half = Math.min(S.w / 2, p.size * (.5 * p.text.length + .34));
@@ -345,8 +382,8 @@
         a.lineWidth = p.size * .16; a.strokeStyle = "rgba(20,8,14,.5)"; a.stroke();
         a.fillStyle = css(p.color); a.fill();
       } else if (p.kind === "ray") {
-        a.strokeStyle = css(p.color); a.lineCap = "round"; a.lineWidth = max(1.4, R * .07 * (1 - u));
-        a.beginPath(); a.moveTo(0, 0); a.lineTo(p.size * (1 - u), 0); a.stroke();
+        a.strokeStyle = css(p.color); a.lineCap = "round"; a.lineWidth = max(1.4, R * .07 * (1 - spent));
+        a.beginPath(); a.moveTo(0, 0); a.lineTo(p.size * (1 - spent), 0); a.stroke();
       } else if (p.kind === "corn") {
         const s = p.size;
         a.fillStyle = "#e9c878"; a.beginPath(); a.arc(s * .1, s * .14, s * .62, 0, TAU); a.fill();
@@ -376,11 +413,13 @@
       else if (p.kind === "corn") c = X.sprite(p.size > R * .17 ? "corn1" : "corn0");
       else if (p.kind === "tear") c = X.sprite("tear");
       else c = X.sprite(p.kind === "note" ? "note" : p.t < p.life * .55 ? "star" : "dot", p.color);
+      const w = c.width * q, h = c.height * q;
+      if (!(fade *= veil(p, y, h / 2 / k))) return;
       a.save();
       a.setTransform(1, 0, 0, 1, 0, 0);
       a.imageSmoothingEnabled = false;
       a.globalAlpha = ceil(clamp(fade, 0, 1) * 4) / 4;
-      const w = c.width * q, h = c.height * q, pop = p.kind === "text" && p.t < .07 ? q * 2 : 0;       // 冒出来那一下先矮两格
+      const pop = p.kind === "text" && p.t < .07 ? q * 2 : 0;       // 冒出来那一下先矮两格
       a.drawImage(c, round(x * k - w / 2), round(y * k - h / 2) + pop, w, h);
       a.restore();
     }
@@ -494,15 +533,24 @@
     // One headline at a time, above the confetti. Refresh the counter instead
     // of stacking the previous recipient's score across the new one.
     let headline = null;
-    function shout(text, x, y, size, color) {
-      if (S.calm) return null;
-      if (headline && bits.includes(headline)) {
-        Object.assign(headline, { text, x, y, size, color, t: 0, vy: -R * .5 });
-        return headline;
+    /** who 是这句话说的几个人。坐后排时挂到离他们近的那面墙上，墙太窄就在他们的名牌上亮 brief。 */
+    function shout(text, who, size, color, brief) {
+      if (S.calm) return;
+      const at = { text, x: who.reduce((s, o) => s + o.px, 0) / who.length, y: min(...who.map(o => o.py)) - R * 3.5, vy: -R * .5, size, color, t: 0, board: 0 };
+      if (rear()) {
+        const room = wall(), wide = [...text].reduce((s, c) => s + (c > "\u2000" ? 1 : .55), .3) * 1.25;       // 几个字宽
+        const near = at.x < S.w / 2 - 2 ? -1 : 1, taken = side => [...actors.values()].some(o => o.tag && o.wing === side), side = taken(near) && !taken(-near) ? -near : near;
+        at.size = min(max(size, 16), R * 1.2, room / wide);
+        if (at.size * 1.25 < 20 || taken(side)) {
+          for (const o of who) note(o, brief, 1900);
+          if (headline) headline.life = 0;                 // 墙上那句旧的收掉，别两处都喊
+          return;
+        }
+        Object.assign(at, { board: side, wide, vy: 0 });
       }
+      if (headline && bits.includes(headline)) return void Object.assign(headline, at);
       if (bits.length >= 260) bits.shift();
-      headline = add({ kind: "text", text, x, y, vy: -R * .5, life: 1.8, size, color, shout: true });
-      return headline;
+      headline = add({ kind: "text", life: 1.8, shout: true, ...at });
     }
 
     // 差不多同时做了同一个动作，就算默契
@@ -514,12 +562,12 @@
       const same = recent.filter(r => r.id === id && r.m !== m && !gone(r.m) && !r.m.npc && !m.npc);
       recent.push({ id, m, at: now });
       if (!same.length || ACTS[id].hidden) return;
-      const who = [m, ...new Set(same.map(r => r.m))], x = who.reduce((s, o) => s + o.px, 0) / who.length;
-      const y = min(...who.map(o => o.py)) - R * 3.9;
-      const words = who.length > 2 ? "全场默契 ×" + who.length : "默契", last = chorus && chorus.id === id && bits.includes(chorus.bit) ? chorus.bit : null;
-      if (last) { last.text = words; last.x = x; last.y = y; last.t = 0; last.size = min(R * (.56 + .05 * who.length), S.w / 9); }      // 又多了一个人：改刚才那句，不另喊一句
-      else { chorus = { id, bit: shout(words, x, y, R * .6, [255, 226, 160]) }; burst(x, y, 14, [255, 222, 150], R * 1.5); }
-      if (who.length > 2) for (let i = 0; i < 40; i++) add({ kind: "paper", x: random() * S.w, y: -10 - random() * S.h * .2, vx: (random() - .5) * 60, vy: 90 + random() * 120, g: 60, life: 2.6 + random(), spin: (random() - .5) * 6, flip: 5 + random() * 7, size: R * .24, color: hsl(random() * 360, .8, .66) });
+      const who = [m, ...new Set(same.map(r => r.m))], more = chorus && chorus.id === id && now - chorus.at < 1800;      // 又多了一个人：改刚才那句，不另喊一句
+      shout(who.length > 2 ? "全场默契×" + who.length : "默契", who, more ? min(R * (.56 + .05 * who.length), S.w / 9) : R * .6, [255, 226, 160], who.length > 2 ? "默契×" + who.length : "默契！");
+      if (!more && rear()) for (const o of who) burst(o.px, o.py - R * 1.5, 8, [255, 222, 150], R * 1.5);
+      else if (!more) burst(who.reduce((s, o) => s + o.px, 0) / who.length, min(...who.map(o => o.py)) - R * 3.9, 14, [255, 222, 150], R * 1.5);
+      chorus = { id, at: now };
+      if (who.length > 2) confetti(more ? 24 : 56);
     }
 
     /** 爆米花一个传一个。人数由房间服务器数，这里等丢到了再喊。 */
@@ -530,9 +578,9 @@
         if (dead || !S.live || gone(m) || S.calm) return;
         chorus = null;
         const n = msg.relay, big = min(1.5, .8 + n * .07);
-        shout("接力 ×" + n, m.px, m.py - R * 3.1, R * big, [255, 214, 120]);
-        burst(m.px, m.py - R * 3, 10 + min(14, n * 2), [255, 222, 150], R * (1 + big * .5));
-        if (n >= 5) for (let i = 0; i < 24; i++) add({ kind: "corn", x: m.px + (random() - .5) * R * 5, y: m.py - R * 4 - random() * R * 3, vx: (random() - .5) * R * 2, vy: R * random(), g: R * 9, life: 1.5 + random() * .6, size: R * .2, spin: 5 });
+        shout("接力×" + n, [m], R * big, [255, 214, 120], "接力×" + n);
+        burst(m.px, m.py - R * (rear() ? 1.5 : 3), 10 + min(14, n * 2), [255, 222, 150], R * (1 + big * .5));
+        if (n >= 5) for (let i = 0; i < 24; i++) add({ kind: "corn", x: m.px + (random() - .5) * R * 5, y: rear() ? sill() + random() * R * .8 : m.py - R * 4 - random() * R * 3, vx: (random() - .5) * R * 2, vy: R * random(), g: R * 9, life: 1.5 + random() * .6, size: R * .2, spin: 5 });
         wake(2);
       }, 1150);
     }
@@ -544,42 +592,47 @@
       const spot = m.spot;
       if (!spot) return;
       if (e.id === "laugh" && every(.24, .1, 2.1)) {       // 左一声右一声，字不叠在一起
-        const n = e.seen.ha = (e.seen.ha || 0) + 1, side = n % 2 ? 1 : -1;
-        word(m, m.paint.animal ? "喵" : "哈", { x: m.px + side * R * (.62 + random() * .2), vx: side * R * (.45 + random() * .3), vy: -R * 2.1, rot: side * (.05 + random() * .2) });
+        const n = e.seen.ha = (e.seen.ha || 0) + 1, side = m.thin && rear() ? -outer(m) : n % 2 ? 1 : -1;      // 表情泡在外侧，字就都走里侧
+        word(m, m.paint.animal ? "喵" : "哈", rear() ? nook(m, side, { vy: -R * (1.3 + random() * .4), rot: 0 }) : { x: m.px + side * R * (.62 + random() * .2), vx: side * R * (.45 + random() * .3), vy: -R * 2.1, rot: side * (.05 + random() * .2) });
       }
       if (e.id === "clap" && every(TAU / 22, .2, 2.1)) burst((spot.left[0] + spot.right[0]) / 2, (spot.left[1] + spot.right[1]) / 2 - R * .1, 6, [255, 236, 190], R * .8);
-      if (e.id === "shock" && hit("bang", .05)) { add({ kind: "text", text: "！", x: m.px + R * .2, y: m.py - R * 2.7, vy: -R * .5, life: 1.3, size: R * 1.25, color: [255, 226, 120] }); burst(m.px, m.py - R * 1.4, 12, [255, 236, 190], R * 1.5); }
+      if (e.id === "shock" && hit("bang", .05)) { add({ kind: "text", text: "！", x: m.px + R * .2, y: m.py - R * 2.7, vy: -R * .5, life: 1.3, size: R * 1.25, color: [255, 226, 120], ...(rear() ? nook(m, m.thin ? -outer(m) : outer(m), { y: m.py - R * .9, vy: -R * .4 }) : {}) }); burst(m.px, m.py - R * 1.4, 12, [255, 236, 190], R * 1.5); }
       if (e.id === "cry" && every(.13, .4, 3.1)) for (const s of [-1, 1]) add({ kind: "tear", x: spot.head[0] + s * R * .55, y: spot.head[1] + R * .1, vx: s * R * (1.6 + random()), vy: -R * (1.6 + random() * 1.4), g: R * 13, life: .75, size: R * .16 });
       if (e.id === "heart") {
         if (e.target) {
           if (hit("fly", .7)) send(m, e.target, "heart", { size: R * .62, time: .75, arc: R * 1.6 }, () => { e.target.blush = 2.4; react(e.target, m, "petted"); burst(e.target.px, e.target.py - R * 1.6, 10, [255, 150, 170]); });
-        } else if (every(.32, .55, 2.2)) add({ kind: "heart", x: m.px + (random() - .5) * R * 1.6, y: m.py - R * 2.5, vx: (random() - .5) * R, vy: -R * (1.2 + random()), life: 1.5, size: R * (.3 + random() * .2), color: [255, 118, 144], rot: (random() - .5) * .5 });
+        } else if (every(.32, .55, 2.2)) love(m, (e.seen.love = -(e.seen.love || 1)));
       }
       if (e.id === "popcorn") {
-        if (e.target) { if (hit("throw", .6)) for (let i = 0; i < 6; i++) send(m, e.target, "corn", { size: R * .19, time: .5 + i * .045, arc: R * (1.1 + random() * .8), late: i }, i ? null : () => react(e.target, m, "bonk")); }
+        if (e.target) { if (hit("throw", .6)) for (let i = 0; i < 6; i++) send(m, e.target, "corn", { size: R * .19, time: .5 + i * .045, arc: R * (rear() ? .8 + random() * .6 : 1.1 + random() * .8), late: i }, i ? null : () => react(e.target, m, "bonk")); }
         else if (every(.74, .3, 2.8)) for (let i = 0; i < 2; i++) add({ kind: "corn", x: m.px + (random() - .5) * R * .6, y: m.py - R * .7, vx: (random() - .5) * R * 5, vy: -R * (2.4 + random() * 2), g: R * 20, life: .9, size: R * .15, spin: 6 });
       }
-      if (e.id === "pat" && e.target && !gone(e.target) && dots() && t > .3 && t < 2 && floor(t / STROKE) !== floor(was / STROKE)) stroke(e.target);
+      if (e.id === "pat" && e.target && !gone(e.target) && dots() && t > .3 && t < 2 && floor(t / STROKE) !== floor(was / STROKE)) stroke(e.target, m);
       if (e.id === "pat" && e.target && !gone(e.target)) {
         if (hit("start", .25)) react(e.target, m, "petted");
-        if (every(.42, .5, 1.9)) add({ kind: "heart", x: e.target.px + (random() - .5) * R, y: e.target.py - R * 2.1, vy: -R * 1.1, vx: (random() - .5) * R * .6, life: 1.2, size: R * .24, color: [255, 128, 150] });
-        if (e.target.paint.animal && hit("purr", .8)) word(e.target, "咕噜", { size: R * .46 });
+        if (every(.42, .5, 1.9)) love(e.target, e.dir, { x: e.target.px + (random() - .5) * R, y: e.target.py - R * 2.1, vy: -R * 1.1, vx: (random() - .5) * R * .6, life: 1.2, size: R * .24, color: [255, 128, 150] });
+        if (e.target.paint.animal && hit("purr", .8)) word(e.target, "咕噜", { size: R * .46, ...(rear() ? nook(e.target, e.dir) : {}) });      // 胳膊从那边来，字走这边
       }
       if (e.id === "hide" && every(.5, .3, 1.7)) add({ kind: "tear", x: spot.head[0] + (random() < .5 ? -1 : 1) * R * 1.1, y: spot.head[1] - R * .3, vx: 0, vy: R * .6, life: .7, size: R * .17 });
     }
     /** 又摸了一下。几个人一起摸就一起数，停三秒重新数。 */
-    function stroke(m) {
+    function stroke(m, hand) {
       const now = performance.now();
       if (!m.pats || now - m.pats.at > 3000) m.pats = { n: 0, bit: null };
       const c = m.pats, side = m.x > S.w / 2 ? -1 : 1;
       c.n++; c.at = now;
       if (c.n >= 15) m.mess = last + 2.6;                  // 摸太久，头发炸起来了
       if (c.n < 5) return;
-      if (!c.bit || !bits.includes(c.bit)) c.bit = add({ kind: "text", text: "", x: 0, y: 0, vy: 0, life: 1.5, size: R * .5, color: [255, 190, 205] });
-      if (c.bit) Object.assign(c.bit, { text: "摸摸×" + c.n, x: m.px + side * R * 2.5, y: m.tag ? above(m) : m.py - R * 1.5, t: .08 });
+      const count = "摸摸×" + c.n;
+      if (rear()) note(m, count, 1600, "#ffbccd");         // 坐后排写在名牌上，靠近看时飘在头旁边
+      else {
+        if (!c.bit || !bits.includes(c.bit)) c.bit = add({ kind: "text", text: "", x: 0, y: 0, vy: 0, life: 1.5, size: R * .5, color: [255, 190, 205] });
+        if (c.bit) Object.assign(c.bit, { text: count, x: m.px + side * R * 2.5, y: m.tag ? above(m) : m.py - R * 1.5, t: .08 });
+      }
       if (c.n % 20) return;
-      for (let i = 0; i < 10; i++) add({ kind: "heart", x: m.px + (i % 2 ? 1 : -1) * R * (.7 + random() * .6), y: m.py - R * (1.2 + random() * .8), vx: (i % 2 ? 1 : -1) * R * (.6 + random() * 2.4), vy: -R * (2 + random() * 2.5), g: R * 3, life: 1.3, size: R * (.28 + random() * .4), color: [255, 118, 144] });
-      word(m, m.paint.animal ? "呼噜呼噜" : c.n > 20 ? "要秃啦" : "嘿嘿", { x: m.px, vx: 0, rot: 0, size: R * .62, life: 1.6 });      // 爱心往两边散，字留在中间
+      for (let i = 0; i < 10; i++) add({ kind: "heart", x: m.px + (i % 2 ? 1 : -1) * R * (.7 + random() * .6), y: m.py - R * (1.2 + random() * .8), vx: (i % 2 ? 1 : -1) * R * (.6 + random() * 2.4), vy: -R * (rear() ? 1 + random() * 1.4 : 2 + random() * 2.5), g: R * 3, life: 1.3, size: R * (.28 + random() * .4), color: [255, 118, 144] });
+      const away = m.x < hand.x ? -1 : 1;                  // 爱心往两边散，字走没有胳膊的那边
+      word(m, m.paint.animal ? "呼噜呼噜" : c.n > 20 ? "要秃啦" : "嘿嘿", { rot: 0, size: R * .62, life: 1.6, ...(rear() ? nook(m, away, { x: m.px + away * pitch * .56, vy: -R }) : { x: m.px, vx: 0 }) });
     }
     function send(m, target, kind, { size, time, arc }, hit) {
       const from = target.x < m.x ? m.spot.left : m.spot.right;
@@ -618,6 +671,10 @@
         p.gb = near * 2.75 * talk; p.gh = near * (.22 + .16 * sin(t * .5 + m.phase)) * talk; p.pitch = .02;
         Object.assign(p, { ls: .62, lf: .72, lu: -.34, rs: -.62, rf: .72, ru: -.34 });
       }
+      if (gaze && rear() && !m.act && t > gaze.at + m.phase % 1 * .16) {        // 有人在挑进度：一起往那儿看，各人反应快慢不一
+        const far = clamp((S.w * gaze.x - m.x) / (R * 2.2), -1, 1);
+        p.gb = 0; p.gh = far; p.pitch = .16; m.nap = 0;
+      }
       if (!S.calm) {
         p.y += .022 * sin(t * 1.75 + m.phase);
         p.squash += .009 * sin(t * 1.75 + m.phase + .6);
@@ -648,7 +705,7 @@
         p.pitch = lerp(p.pitch, .42 + .05 * sin(t * 1.1), n); p.roll += .2 * n * (m.x < S.w / 2 ? 1 : -1); p.y -= .14 * n; p.gh *= 1 - n;
         mood.eyes = "sleep";
         if (!S.calm && n > .7 && Math.floor(t / 1.3 + m.phase) !== Math.floor((t - dt) / 1.3 + m.phase))
-          add({ kind: "text", text: "z", x: m.px + R * .7, y: m.py - R * 1.8, vx: R * .4, vy: -R * .7, life: 1.9, size: R * .5, color: m.paint.name, rot: .15 });
+          add({ kind: "text", text: "z", x: m.px + R * (rear() ? 1.15 : .7), y: m.py - R * (rear() ? .8 : 1.8), vx: R * .4, vy: -R * .7, life: 1.9, size: R * .5, color: m.paint.name, rot: .15 });
       }
       if (m.talk > 0) {
         m.talk -= dt;
@@ -738,10 +795,10 @@
         g.fillStyle = shade; g.fillRect(x, y, w, R * 3);
         g.restore();
         if (!m) return;
-        const text = m.note || m.name, fs = clamp(R * .4, 11, 22);
+        const said = sign(m), text = said ? said.text : m.note || m.name, fs = clamp(R * .4, 11, 22);
         g.font = "600 " + fs.toFixed(1) + 'px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
         g.textAlign = "center"; g.textBaseline = "middle";
-        g.fillStyle = css(mix(m.paint.name, [255, 255, 255], .12), (m.me ? .92 : .72) * (.7 + .3 * house));
+        g.fillStyle = said ? said.color : css(mix(m.paint.name, [255, 255, 255], .12), (m.me ? .92 : .72) * (.7 + .3 * house));
         g.fillText(short(text, w - R * .5), x + w / 2, y + R * .66);
       });
     }
@@ -775,6 +832,7 @@
         e.step = S.calm ? X.PAT[1] : e.rub != null && now - e.moved < .3 ? X.RUB : X.PAT[floor(e.t / STROKE * 5) % 5];
         if (e.near > .7) { e.target.press = max(e.target.press, e.step[1]); if (e.rub != null) e.target.drag = e.rub * 3; }
       }
+      for (const m of list) if (m.press) m.press += m.deep = min(4, 2 * (m.hands - 1));      // 手越多，脑袋按得越扁
       for (const m of list) m.sway += (m.drag - m.sway) * min(1, dt * 22);
       for (let i = leavers.length - 1; i >= 0; i--) {
         const q = leavers[i], far = abs(q.to - q.x), time = clamp(far / (92 * u), .8, 2.6);
@@ -816,13 +874,13 @@
         const out = q => [q[0] / k, q[1] / k + bandTop];
         m.spot = { head: out(at.head), top: out(at.top), left: out(at.left), right: out(at.right) };
       }
-      if (seats.length && dots() && front < .98) pixelSofa(seatY - lift + front * 30 * u, env);
       for (const m of list) if (m.act?.near && m.act.target?.spot && !reaches(m, m.act)) drawHand(m, m.act);
+      if (seats.length && dots() && front < .98) pixelSofa(seatY - lift + front * 30 * u, env);
       for (const m of list) if (m.spot && useSprite(m) && m.act && !S.calm && (m.thin || m.act.id === "wave" || m.act.id === "remote")) {
-        const e = m.act, c = X.balloon(e.id), up = e.t < .06 ? -4 : e.t < .12 ? 1 : floor(now * 3) % 2, left = ACTS[e.id].dur - e.t;
+        const e = m.act, side = rear() ? outer(m) : 0, c = X.balloon(e.id, side), up = e.t < .06 ? -4 : e.t < .12 ? 1 : floor(now * 3) % 2, left = ACTS[e.id].dur - e.t;
         if (left < .12) continue;
         g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false;
-        g.drawImage(c, round(m.spot.top[0] * k) + 5 * P, round((m.spot.top[1] - bandTop) * k) - (15 + up) * P, c.width * P, c.height * P);
+        g.drawImage(c, round(m.spot.top[0] * k) + (side > 0 ? 12 : side ? -31 : 5) * P, round((m.spot.top[1] - bandTop) * k) - ((side ? 2 : 15) + up) * P, c.width * P, c.height * P);
         g.restore();
       }
       if (seats.length) {
@@ -833,15 +891,20 @@
     }
 
     let busyWalk = false;
-    /** 摸头的手：从摸的人那边伸过来，袖子是他衣服的颜色。几只手一起摸就摞起来。 */
+    /** 摸头的手：从摸的人那边横着伸过来，袖子是他衣服的颜色。邻座伸的是整条胳膊，从椅背后面抬起来。几只手一起摸就摞起来往下按。 */
     function drawHand(m, e) {
-      const t = e.target, c = X.handOf(m.paint.animal ? [246, 240, 230] : m.paint.sleeve, m.paint.animal ? "#fff6ea" : undefined), flip = m.x < t.x, a = e.near, [dy] = e.step;
-      const rub = e.rub != null ? e.rub * 7 : sin(e.t * 5.2) * 1.6, x = round(t.spot.top[0] * k) + round((rub + (flip ? -1 : 1) * (1 - a) * 12) * P), y = round((t.spot.top[1] - bandTop) * k) - round((t.press - dy) * P);
+      const t = e.target, tint = m.paint.animal ? [246, 240, 230] : m.paint.sleeve, c = X.handOf(tint, m.paint.animal ? "#fff6ea" : undefined), flip = m.x < t.x, side = flip ? -1 : 1, a = e.near, [dy] = e.step;
+      const rub = e.rub != null ? e.rub * 7 : sin(e.t * 5.2) * 1.6, x = round(t.spot.top[0] * k) + round((rub + side * (1 - a) * 24) * P);
+      const y = round((t.spot.top[1] - bandTop) * k) + (round(dy + (t.deep || 0) - t.press + (1 - a) * (1 - a) * 18) - 5 - min(e.stack, 3) * 4) * P;
       g.save();
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.imageSmoothingEnabled = false;
       g.globalAlpha = ceil(min(1, a * 1.6) * 4) / 4;
-      g.translate(x, y - (14 + e.stack * 9 + round((1 - a) * 9)) * P);
+      if (useSprite(m) && m.spot && abs(m.x - t.x) < 50 * u) {
+        const [sx, sy] = m.spot[flip ? "right" : "left"];
+        X.arm(g, P, x + side * 17 * P, y + 4 * P, round(sx * k) - side * P, round((sy - bandTop) * k) + 8 * P, tint);
+      }
+      g.translate(x, y);
       if (flip) g.scale(-1, 1);
       g.drawImage(c, -11 * P, 0, c.width * P, c.height * P);
       g.restore();
@@ -857,13 +920,34 @@
         const amb = [.36, .33, .46].map((v, j) => lerp(v + light.rim[j] / 255 * .26 * light.power, [1, .9, .82][j], house * .9));
         g.drawImage(X.relight(s, (m || S).chair || ((m || S).chair = {}), amb, light.rim, light.power * lerp(.9, .3, house)), x, y0, s.w * P, s.h * P);
         if (!m) return;
-        const text = m.note || m.name, fs = max(11 * k, round(P * 5.2)), p = s.plate;
+        const fs = max(11 * k, round(P * 5.2)), p = s.plate, said = sign(m), mid = y0 + (p.y + p.h / 2) * P + max(1, round(fs * .06));
         g.font = "600 " + fs + 'px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
         g.textAlign = "center"; g.textBaseline = "middle";
-        g.fillStyle = m.me ? "#ffdf9c" : "#efe4dc";
-        g.fillText(short(text, (p.w - 3) * P), x + (p.x + p.w / 2) * P, y0 + (p.y + p.h / 2) * P + max(1, round(fs * .06)));
+        if (said || m.tag && m.wing) { g.fillStyle = "#4a2a14"; g.fillRect(x + (p.x + 1) * P, y0 + (p.y + 1) * P, (p.w - 2) * P, (p.h - 2) * P); }      // 正在说话的，名牌亮着
+        if (!said) {
+          g.fillStyle = m.me || m.tag && m.wing ? "#ffdf9c" : "#efe4dc";
+          g.fillText(short(m.note || m.name, (p.w - 3) * P), x + (p.x + p.w / 2) * P, mid);
+          return;
+        }
+        const room = (p.w - 5) * P, more = max(0, g.measureText(said.text).width - room), age = (performance.now() - said.at) / 1000;
+        g.save();
+        g.beginPath(); g.rect(x + (p.x + 1) * P, y0 + p.y * P, (p.w - 2) * P, p.h * P); g.clip();
+        g.fillStyle = said.color;
+        if (more) { g.textAlign = "left"; g.fillText(said.text, round(x + (p.x + 2.5) * P - (S.calm ? min(more, floor(age / 1.5) * room) : clamp((age - .7) * WALK * fs, 0, more))), mid); }
+        else g.fillText(said.text, x + (p.x + p.w / 2) * P, mid);
+        g.restore();
       });
       g.restore();
+    }
+
+    const WALK = 5;                                        // 名牌上的字每秒走过几个
+    const sign = m => m.sign && performance.now() - m.sign.at < m.sign.for ? m.sign : (m.sign = null);
+    /** 在他自己椅背的名牌上亮一句话，长了就走字。返回要亮多久。 */
+    function note(m, text, ms, color = "#ffdf9c") {
+      const wide = [...text].reduce((s, c) => s + (c > "\u2000" ? 1 : .55), 0);
+      m.sign = { text, color, at: performance.now(), for: max(ms, S.calm ? ceil(wide / 6) * 1500 : 1700 + max(0, wide - 6) / WALK * 1000) };
+      wake(m.sign.for / 1000);
+      return m.sign.for;
     }
 
     // ---------------------------------------------------------------- 激光笔
@@ -941,59 +1025,78 @@
     }
 
     // ---------------------------------------------------------------- 气泡
+    /** 坐后排时话挂在两边墙上，跟头一样高，不进画面。墙太窄就在自己的名牌上走字。 */
     function say(name, text) {
       const m = actors.get(name);
       if (!m || gone(m)) return;
+      const cut = [...String(text)], line = cut.length > 42 ? cut.slice(0, 41).join("") + "…" : String(text), room = wall();
+      let time = clamp(1600 + cut.length * 130, 2400, 6500);
+      m.nap = 0; m.idle = 0;
+      for (const o of actors.values()) if (o !== m && !o.act && !gone(o) && !S.calm && random() < .5) o.glance = { at: m, t: -random() * .3, for: .8 };
+      m.talk = S.calm ? 0 : min(2.2, .5 + cut.length * .07);
       if (m.tag) m.tag.remove();
-      const tag = m.tag = el("div", "hall-say", tags), cut = [...String(text)];
-      tag.textContent = cut.length > 42 ? cut.slice(0, 41).join("") + "…" : text;
+      m.tag = null; m.wing = 0;
+      if (rear() && room < 150) { note(m, line, time); return; }
+      const tag = el("div", "hall-say", tags);
+      tag.textContent = line;
+      if (rear()) {
+        const on = side => [...actors.values()].find(o => o.tag && o.wing === side), side = outer(m), edge = o => seats.indexOf(o.name) === (o.wing < 0 ? 0 : seats.length - 1);
+        m.wing = on(side) && !on(-side) ? -side : side;
+        const old = on(m.wing);
+        if (old) { note(old, old.words, 1800); old.tag.remove(); old.tag = null; old.wing = 0; }      // 两面墙都满了：早说的那句搬到他自己的名牌上
+        m.words = line;
+        if (!edge(m)) tag.textContent = short(name, 8 * 14) + "：" + line;       // 中间隔着人，写上是谁说的
+        tag.classList.add(m.wing < 0 ? "to-r" : "to-l");
+        tag.style.maxWidth = `min(23em, ${round(room)}px)`;
+      }
+      m.tag = tag;
       tag.style.setProperty("--tint", css(m.paint.name));
-      if (dots() && tag.offsetHeight > 44) {               // 两行时按字的宽度收窄，别留一大块空
+      const css1 = getComputedStyle(tag);
+      if (dots() && tag.offsetHeight > parseFloat(css1.fontSize) * 3.2) {       // 两行时按字的宽度收窄，别留一大块空
         const words = document.createRange();
         words.selectNodeContents(tag);
-        tag.style.width = ceil(words.getBoundingClientRect().width) + 23 + "px";
+        tag.style.width = ceil(words.getBoundingClientRect().width + 2 * parseFloat(css1.paddingLeft)) + 1 + "px";
       }
       Object.assign(m, { said: performance.now(), tagW: tag.offsetWidth, tagH: tag.offsetHeight });
       placeTags();
       void tag.offsetWidth;
       tag.classList.add("move");
-      const time = clamp(1600 + cut.length * 130, 2400, 6500);
-      m.talk = S.calm ? 0 : min(2.2, .5 + cut.length * .07);
-      m.nap = 0; m.idle = 0;
-      for (const o of actors.values()) if (o !== m && !o.act && !gone(o) && !S.calm && random() < .5) o.glance = { at: m, t: -random() * .3, for: .8 };
-      setTimeout(() => { tag.classList.add("out"); setTimeout(() => { tag.remove(); if (m.tag === tag) m.tag = null; }, 260); }, time);
+      setTimeout(() => { tag.classList.add("out"); setTimeout(() => { tag.remove(); if (m.tag === tag) { m.tag = null; m.wing = 0; wake(.05); } }, 260); }, time);
       wake(2);
     }
-    // 提示避开字幕和座位名，靠近看时留在自己一侧的角落。
+    // 提示避开字幕和座位名，靠近看时留在自己一侧的角落。坐后排时挂在自己那边的墙上，墙太窄就写在自己的名牌上。
     const reply = el("div", "hall-pass", tags);
     reply.hidden = true;
     el("kbd", "", reply).textContent = "5";
     el("span", "", reply).textContent = "回传";
     function placeReply() {
-      const half = seats.length * pitch / 2, dy = bars.bottom.now + 10;
       const p = [...actors.values()].find(m => m.me);
       const left = p && p.x < S.w / 2, side = left ? -1 : 1;
-      const x = S.view === "room" ? S.w / 2 + side * (half + R * .7 + 48) : (left ? 52 : S.w - 52);
-      const y = dy + (S.view !== "room" || S.w * .5 - half < 112 ? 3.9 * R : 0);
+      const x = rear() ? S.w / 2 + side * (seats.length * pitch / 2 + beside() + 38) : (left ? 52 : S.w - 52);
+      const y = rear() ? max(PLATES, S.h - seatY) : bars.bottom.now + 10 + 3.9 * R;
       const pos = round(clamp(x, 48, S.w - 48)) + "," + round(S.h - y);
       if (reply.dataset.at === pos) return;
       reply.dataset.at = pos;
       reply.style.transform = "translate(" + pos.split(",").join("px,") + "px) translate(-50%,-100%)";
     }
+    const PLATES = 60;                                     // 按钮牌从窗口底边起最高到这儿，墙上的东西别压着它
     function placeTags() {
       if (!reply.hidden) placeReply();
       const taken = [];                                    // 刚说的贴着头顶，早说的往上让
+      const put2 = (m, x, y) => { const key = x + "," + y, fresh = m.tag.dataset.at !== key; if (fresh) { m.tag.dataset.at = key; m.tag.style.transform = `translate(${x}px,${y}px)`; } return fresh; };
       for (const m of [...actors.values()].filter(m => m.tag).sort((p, q) => q.said - p.said)) {
+        if (m.wing) {
+          const from = seats.length * pitch / 2 + beside(), y = min(seatY - (dots() ? 21 * u : R * 1.4) - m.tagH / 2, S.h - PLATES - m.tagH);
+          m.tagY = 0;
+          put2(m, round((m.wing < 0 ? S.w / 2 - from - m.tagW : S.w / 2 + from) * k) / k, round(y * k) / k);
+          continue;
+        }
         const w = m.tagW, h = m.tagH, x = round(clamp(m.px - w / 2, 8, max(8, S.w - w - 8)) * k) / k, gap = dots() ? 4 * u : 8;
         let y = round((m.py - (dots() ? R * 1.65 + 4 * u : R * 2.4)) * k) / k - h;
         for (const o of taken) if (x < o.x + o.w + 6 && o.x < x + w + 6 && y < o.y + o.h + gap && o.y < y + h + gap) y = o.y - h - gap;
         taken.push({ x, y, w, h });
         m.tagY = y;
-        const key = x + "," + y;
-        if (m.tag.dataset.at === key) continue;
-        m.tag.dataset.at = key;
-        m.tag.style.transform = `translate(${x}px,${y}px)`;
-        m.tag.style.setProperty("--nib", round(clamp(m.px - x - w / 2, 16 - w / 2, w / 2 - 16) * k) / k + "px");
+        if (put2(m, x, y)) m.tag.style.setProperty("--nib", round(clamp(m.px - x - w / 2, 16 - w / 2, w / 2 - 16) * k) / k + "px");
       }
     }
 
@@ -1228,6 +1331,16 @@
         q.now = now2;
         backDirty = busy = true;
       }
+      if (smooth.floor !== S.floor) {                      // 灯带多出一条，座位跟着让一点
+        const d = S.floor - smooth.floor;
+        smooth.floor = S.calm || abs(d) < .5 ? S.floor : smooth.floor + d * min(1, dt * 16);
+        sit();
+        busy = true;
+      }
+      for (const [id, q] of blinds) {
+        if (q.t < 1) { q.t = S.calm ? 1 : min(1, q.t + dt / .16); q.now = round(lerp(q.from, q.to, ease(q.t))); backDirty = busy = true; }
+        else if (!q.to) blinds.delete(id);
+      }
       let shine = false;
       for (let i = 0; i < glow.length; i++) { const d = want[i] - glow[i]; if (abs(d) > .8) { glow[i] += d * min(1, dt * 5.5); shine = true; } }
       if (S.view === "room" && (shine || house || wallDirty) && (now - lightAt > .045 || wallDirty)) {
@@ -1298,6 +1411,19 @@
       raf = requestAnimationFrame(frame);
     }
 
+    /** 按钮牌和灯带的孔有编号：像卷帘一样从下往上开、从上往下合，不会一下子跳出来。 */
+    function unroll(list, snap) {
+      S.holes = list.filter(h => !h.id);
+      const here = new Set();
+      for (const h of list) if (h.id) {
+        here.add(h.id);
+        const q = blinds.get(h.id) || { now: 0, to: 0, t: 1 };
+        blinds.set(h.id, Object.assign(q, { x: h.x, w: h.w, foot: h.y + h.h }));
+        if (q.to !== h.h) Object.assign(q, snap ? { now: h.h, to: h.h, t: 1 } : { from: q.now, to: h.h, t: 0 });
+      }
+      for (const [id, q] of blinds) if (!here.has(id) && q.to) Object.assign(q, { from: q.now, to: 0, t: 0 });
+    }
+
     // ---------------------------------------------------------------- 外面说的话
     let boxAt = "", audience;
     const hear = {
@@ -1315,14 +1441,21 @@
       scene(m) {
         if (m.calm || (m.view && m.view !== S.view)) slide = 0;
         const was = [S.view, S.pic.x, S.pic.y, S.pic.w, S.pic.h].join();
-        for (const key of ["pic", "view", "holes", "bars", "house", "open", "calm", "playing"]) if (key in m) S[key] = m[key];
-        if (m.snap) for (const key of ["house", "open"]) smooth[key] = S[key];
+        for (const key of ["pic", "view", "bars", "floor", "house", "open", "calm", "playing"]) if (key in m) S[key] = m[key];
+        if (m.holes) unroll(m.holes, m.snap);
+        if (m.snap) for (const key of ["house", "open", "floor"]) smooth[key] = S[key];
         if (m.snap) smooth.view = S.view === "front" ? 1 : 0;
         if (m.box) {
           const at = [m.box.x, m.box.y, m.box.w, m.box.h].join();
           if (at !== boxAt) { boxAt = at; put(box, m.box); fit(); }
         }
-        if (was !== [S.view, S.pic.x, S.pic.y, S.pic.w, S.pic.h].join()) { place(); if (!card.hidden) put(card, S.pic); }
+        if (S.view !== "room") gaze = null;
+        sit();
+        if (was !== [S.view, S.pic.x, S.pic.y, S.pic.w, S.pic.h].join()) {
+          if (headline?.board) headline.life = 0;          // 座位正在挪，墙上那句先收掉，免得有人从字上滑过去
+          place();
+          if (!card.hidden) put(card, S.pic);
+        }
         backDirty = true;
         box.classList.toggle("calm", S.calm);
         wake(.2);
@@ -1337,7 +1470,7 @@
           audience = m.scope;
           clearPoints();
           focus = null;
-          for (const actor of actors.values()) drop(actor);
+          for (const actor of [...actors.values()]) drop(actor);
           seats = [];
           bits.length = recent.length = 0;
           chorus = headline = null;
@@ -1368,6 +1501,7 @@
       "clear-points": clearPoints,
       say: m => say(m.from, m.text),
       light: m => setLight(m.rgb),
+      aim(m) { gaze = m.at == null || S.calm ? null : { x: m.at, at: gaze ? gaze.at : last + .12 }; wake(.3); },
       wheel: setWheel,
       card: setCard,
       ticket: setTicket,

@@ -223,7 +223,7 @@ test("从市场穿上要确认，四向行走图没有动作时仍能辨认轮�
   },png),[4,false]);
 });
 
-test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿，默契字样避开头顶",{timeout:60000},async t=>{
+test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿，默契字样不压着人、也不进画面",{timeout:60000},async t=>{
   const {p}=await setup(t);
   await p.clock.install();
   await p.evaluate(()=>{
@@ -266,8 +266,9 @@ test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿�
     YqkPixel.text=(text,...a)=>{const got=write(text,...a);if(text.includes("默契"))labels.add(got);return got;};
     air.drawImage=(...a)=>{
       if(labels.has(a[0])){
-        const y=(a[2]+a[4]/2)/1.25;
-        for(const m of stage.actors.values()) if(m.spot && y>m.spot.top[1])sample.blocked++;
+        const [l,t,r,b]=[a[1],a[2],a[1]+a[3],a[2]+a[4]].map(v=>v/1.25),{pic,view}=stage.state;
+        for(const m of stage.actors.values()) if(m.spot && r>m.spot.top[0]-26 && l<m.spot.top[0]+26 && b>m.spot.top[1])sample.blocked++;
+        if(view==="room" && t<pic.y+pic.h*.96)sample.blocked++;
         sample.labels++;
       }
       return paste(...a);
@@ -349,5 +350,5 @@ test("连传只显示最新计数，定向投递不算默契，换房同名也�
   await p.evaluate(()=>{volley("乙","甲",4);enter(2);});
   await p.clock.runFor(1500);
   const result=await p.evaluate(()=>{theater.destroy();return observed;});
-  assert.deepEqual(result,{labels:["接力 ×2","接力 ×3"],simultaneous:1});
+  assert.deepEqual(result,{labels:["接力×2","接力×3"],simultaneous:1});
 });

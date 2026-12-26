@@ -71,13 +71,21 @@
     100% calc(100% - var(--u2)), calc(100% - var(--u)) calc(100% - var(--u2)), calc(100% - var(--u)) calc(100% - var(--u)), calc(100% - var(--u2)) calc(100% - var(--u)), calc(100% - var(--u2)) 100%, var(--u2) 100%, var(--u2) calc(100% - var(--u)), var(--u) calc(100% - var(--u)), var(--u) calc(100% - var(--u2)), 0 calc(100% - var(--u2))); }
 .hall.dots :is(.hall-say, .hall-point, .hall-pass) { --edge: color-mix(in srgb, var(--tint, #ffcf6e) 62%, #7a5038); border: 0; border-radius: 0; background: var(--plate); color: #fbf1e6;
   box-shadow: var(--u) 0 var(--edge), calc(var(--u) * -1) 0 var(--edge), 0 var(--u) var(--edge), 0 calc(var(--u) * -1) var(--edge); }
-.hall.dots .hall-say { padding: 6px 11px 7px; font-weight: 600; text-wrap: balance; animation: hall-pop .2s steps(1) both; }
+.hall.dots .hall-say { padding: .43em .79em .5em; max-width: min(23em, 44vw); font-size: max(14px, calc(var(--u) * 4.2)); font-weight: 600; text-wrap: balance; animation: hall-pop .2s steps(1) both; }      /* 字跟着画格长大，全屏时不会显得太小 */
 .hall.dots .hall-say::after { left: calc(50% + var(--nib, 0px)); bottom: calc(var(--u) * -3); width: calc(var(--u) * 5); height: calc(var(--u) * 3); margin-left: calc(var(--u) * -2.5); rotate: none; border: 0;
   background: linear-gradient(var(--plate), var(--plate)) 50% 0 / calc(var(--u) * 3) var(--u) no-repeat, linear-gradient(var(--plate), var(--plate)) 50% var(--u) / var(--u) var(--u) no-repeat,
     linear-gradient(var(--edge), var(--edge)) 0 0 / 100% var(--u) no-repeat, linear-gradient(var(--edge), var(--edge)) 50% var(--u) / calc(var(--u) * 3) var(--u) no-repeat, linear-gradient(var(--edge), var(--edge)) 50% 100% / var(--u) var(--u) no-repeat; }
-.hall.dots .hall-point { padding: 1px 6px; color: var(--tint); font-weight: 600; }
-.hall.dots .hall-pass { padding: 4px 9px 4px 5px; }
-.hall.dots .hall-pass kbd { border-radius: 0; background: var(--gold); box-shadow: inset 0 calc(var(--u) * -1) #d9a04c; }
+/* 坐后排时挂在两边墙上，尖角朝着座位 */
+.hall-say:is(.to-l, .to-r)::after { bottom: auto; top: calc(50% - 4px); }
+.hall-say.to-r::after { left: calc(100% - 3px); rotate: -45deg; }
+.hall-say.to-l::after { left: 0; rotate: 135deg; }
+.hall.dots .hall-say:is(.to-l, .to-r)::after { bottom: auto; top: 50%; width: calc(var(--u) * 3); height: calc(var(--u) * 5); margin: calc(var(--u) * -2.5) 0 0; rotate: none; background: var(--edge);
+  clip-path: polygon(0 0, 33.4% 0, 33.4% 20%, 66.7% 20%, 66.7% 40%, 100% 40%, 100% 60%, 66.7% 60%, 66.7% 80%, 33.4% 80%, 33.4% 100%, 0 100%); }
+.hall.dots .hall-say.to-r::after { left: calc(100% + var(--u)); }
+.hall.dots .hall-say.to-l::after { left: calc(var(--u) * -4); scale: -1 1; }
+.hall.dots .hall-point { padding: 1px 6px; color: var(--tint); font-size: max(12px, calc(var(--u) * 3.6)); font-weight: 600; }
+.hall.dots .hall-pass { padding: 4px 9px 4px 5px; font-size: max(12px, calc(var(--u) * 3.6)); }
+.hall.dots .hall-pass kbd { min-width: 1.5em; font-size: 1em; line-height: 1.5; border-radius: 0; background: var(--gold); box-shadow: inset 0 calc(var(--u) * -1) #d9a04c; }
 .hall.dots .hall-wheel > canvas { scale: 1; transition: opacity .1s; }
 .hall.dots .hall-wheel b { color: var(--gold); }
 /* 片名灯牌：从上面吊下来，一圈小灯泡轮着亮 */

@@ -12,8 +12,10 @@
   const KEY = "yqk.hall", VIEWS = ["room", "front", "off"];
   const KEEP = ["live", "scene", "wardrobe", "seats", "light", "card", "ticket"];          // 透明层重开时要补发的
   const CAT = { name: "团子", npc: true, look: { kind: "mochi", hue: 356 }, state: "watch" };
-  // 页面里会盖在影厅上的东西。舞台在这些地方留空。
-  const OVER = "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,[data-video-hole],[data-float]";
+  // 页面里会盖在影厅上的东西。舞台在这些地方留空。坐后排时播控栏拆成了几块，各挖各的孔。
+  const OVER = "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,[data-video-hole],[data-float],.hall-room [data-hall-hole]";
+  // 坐后排时窗口最下面那条灯带多高：一条进度，或者自己看时的两条。收起后还留一线。和 controls.css 的 --strip 一致。
+  const STRIP = { one: 13, two: 24, idle: 3 };
   // 聊天里说了这些，小人就跟着做。每台电脑各自认，不多发一条消息。
   const WORDS = [
     ["laugh", /哈{3,}|h{4,}|233|笑死|xswl|笑[不得]*活|😂|🤣/i], ["cry", /呜呜|哭了|泪目|55{2,}|[tq]_[tq]|qaq|qwq|😭|😢/i],
@@ -105,9 +107,9 @@
       const l = lookOf(myName(), prefs.look || (inRoom() && st.room.members.find(m => m.me)?.look));
       return { kind: l.kind, hue: l.hue, ...(closet.mine ? { art: closet.mine } : {}) };
     };
-    /** 影厅能用的地方：画面原来占的那一块。 */
-    function area() {
-      const r = stage.getBoundingClientRect(), foot = shell.classList.contains("cinema") || deck.hidden ? 0 : deck.offsetHeight;
+    /** 影厅能用的地方：画面原来占的那一块。坐后排时播控栏贴在地上，不占高度。 */
+    function area(view) {
+      const r = stage.getBoundingClientRect(), foot = view === "room" || shell.classList.contains("cinema") || deck.hidden ? 0 : deck.offsetHeight;
       return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height - foot) };
     }
     function possible() {
@@ -116,34 +118,47 @@
     }
     function goal() {
       if (dead || !possible() || choice() === "off") return "off";
-      const a = area();
+      const a = area("room");
       return choice() === "room" && a.w >= 480 && a.h >= 300 ? "room" : "front";
     }
 
-    /** 银幕挂在哪。留出下面坐人的地方，形状跟着影片走，平时没有黑边。 */
+    /** 一格画占几个页面像素。旧画风没有格子，是 0。 */
+    const cell = a => { const dpr = global.devicePixelRatio || 1, X = global.YqkPixel; return closet.pixel ? X.fit(a.w * dpr, a.h * dpr, seats().length).p / dpr : 0; };
+    /** 银幕挂在哪。下面留出灯带和坐人的地方，播控栏出来、收起都不用再挪。形状跟着影片走，平时没有黑边。 */
     function screenIn(a, view) {
       const fit = (w, h) => { const q = Math.min(w, h * aspect); return { w: Math.round(q), h: Math.round(q / aspect) }; };
       if (view !== "room") { const s = fit(a.w, a.h); return { x: Math.round((a.w - s.w) / 2), y: Math.round((a.h - s.h) / 2), ...s }; }
-      const dpr = global.devicePixelRatio || 1, X = global.YqkPixel;       // 像素画风按格子算，刚好坐得下一排人
-      const need = closet.pixel ? X.FOOT * X.fit(a.w * dpr, a.h * dpr, seats().length).p / dpr : 84;
-      const top = Math.round(a.h * .022), foot = Math.round(Math.max(a.h * .166, need)), s = fit(Math.min(a.w * .86, a.w - 112), a.h - top - foot);     // 两边至少放得下锁
+      const top = Math.round(a.h * .016), foot = STRIP.one + Math.round(closet.pixel ? global.YqkPixel.FOOT * cell(a) : Math.max(a.h * .17, 84));
+      const s = fit(Math.min(a.w * .86, a.w - 112), a.h - top - foot);     // 两边至少放得下锁
       return { x: Math.round((a.w - s.w) / 2), y: top + Math.round((a.h - top - foot - s.h) * .45), ...s };
     }
     function layout(view) {
-      box = area();
+      const room = view === "room";
+      shell.classList.toggle("hall-room", room);           // 先加类再量：播控栏这时才贴到地上
+      box = area(view);
       pic = screenIn(box, view);
-      const margin = view !== "room" ? "" : `${pic.y}px ${box.w - pic.x - pic.w}px ${box.h - pic.y - pic.h}px ${pic.x}px`;
-      shell.classList.toggle("hall-room", view === "room");
+      const margin = room ? `${pic.y}px ${box.w - pic.x - pic.w}px ${box.h - pic.y - pic.h}px ${pic.x}px` : "", u = room && cell(box);
       if (slot.style.margin !== margin) slot.style.margin = margin;
+      if (u) shell.style.setProperty("--hall-u", u + "px"); else shell.style.removeProperty("--hall-u");
     }
+    /** 灯带有多高。两条时座位往上让一点，名牌才不会被压住。 */
+    const strip = () => { const two = shell.querySelector("#yqk-seek-public-row"); return two && !two.hidden ? STRIP.two : STRIP.one; };
 
+    const blinds = new WeakMap();
+    let blind = 0;
     function holes() {
-      const list = [], cinema = shell.classList.contains("cinema"), closing = shell.classList.contains("tucking");
+      const list = [], cinema = shell.classList.contains("cinema"), closing = shell.classList.contains("tucking"), room = shell.classList.contains("hall-room");
       const bars = { top: 0, bottom: 0 };
       for (const el of shell.querySelectorAll(OVER)) {
         if (slot.contains(el) || (closing && el.dataset.float === "ear")) continue;
         const r = el.getBoundingClientRect(), x = r.left - box.x, y = r.top - box.y;
         if (!r.width || !r.height || x >= box.w || y >= box.h || x + r.width <= 0 || y + r.height <= 0) continue;
+        if (room && deck.contains(el) && !el.classList.contains("yqk-seek-tip")) {      // 按钮牌和灯带：给个号，舞台像卷帘一样开合
+          const floor = el.classList.contains("yqk-seek-stack"), h = !closing ? Math.round(r.height) : floor ? Math.min(STRIP.idle, r.height) : 0;
+          if (!blinds.has(el)) blinds.set(el, ++blind);
+          if (h) list.push({ id: blinds.get(el), x: Math.floor(x), y: Math.round(y + r.height) - h, w: Math.ceil(r.width), h });
+          continue;
+        }
         if (cinema && (el.id === "yqk-header" || el.id === "yqk-deck")) {
           if (!closing) bars[el.id === "yqk-header" ? "top" : "bottom"] = Math.round(el.id === "yqk-header" ? r.bottom - box.y : box.h - y);
           continue;
@@ -210,9 +225,9 @@
       }
       if (applied !== "off") {
         if (!busy) layout(applied);
-        const p = st.playback, { list, bars } = holes(), closed = applied === "room" && loading();
+        const p = st.playback, { list, bars } = holes(), closed = applied === "room" && loading(), floor = applied === "room" ? strip() : 0;
         // 幕布本来就合着时（刚打开窗口），一上来就是合着的，不从开着的样子拉上
-        tell({ t: "scene", box, pic, view: applied, holes: list, bars, house: house(), open: closed ? 0 : 1, calm: quiet.matches, playing: p.loaded && !p.paused && !p.ended && !loading(), snap });
+        tell({ t: "scene", box, pic, view: applied, floor, holes: list, bars, house: house(), open: closed ? 0 : 1, calm: quiet.matches, playing: p.loaded && !p.paused && !p.ended && !loading(), snap });
         // Only a local epoch crosses the renderer channel, never the session ID.
         const session = inRoom() ? st.room.session : null;
         if (audience !== session) { audience = session; audienceID++; }
@@ -913,6 +928,8 @@
 
     on(global, "storage", e => { if (e.key === KEY) { Object.assign(prefs, load()); closet.update(); quick(); sync(); } });      // 另一扇窗改了
     on(shell, "yqk-layout", later);
+    // 指着进度条的哪儿，大家就往哪儿看。
+    on(shell, "yqk-aim", e => { if (applied === "room") tell({ t: "aim", at: e.detail == null ? null : +e.detail.toFixed(3) }); });
     on(shell, "transitionend", e => { if (e.target.hasAttribute("data-video-hole")) later(); });
     on(global, "resize", later);
     on(document, "visibilitychange", later);
@@ -944,6 +961,7 @@
         if (local) local.destroy();
         if (line) line.close();
         slot.style.margin = "";
+        shell.style.removeProperty("--hall-u");
       },
       // 测试用
       get stage() { return local; },

@@ -14,14 +14,14 @@
   const pack = c => (255 << 24 | c[2] << 16 | c[1] << 8 | c[0]) >>> 0;
   function canvas(w, h) { const c = document.createElement("canvas"); c.width = max(1, w); c.height = max(1, h); return c; }
 
-  /** 一格占几个屏幕像素、座位隔几格。人多了先缩小，再把座位挤一挤。w、h 是屏幕像素。两可的时候取小的，把地方留给画面。 */
+  /** 一格占几个屏幕像素、座位隔几格。人多了先缩小，再把座位挤一挤。w、h 是屏幕像素。窗口越大，小人占的比例越小，把地方留给画面。 */
   function fit(w, h, n) {
-    let p = clamp(round(h / 225 - .15), 1, 16);
+    let p = clamp(floor((h + 210) / 300), 1, 16);
     while (p > 1 && n * 34 * p > w * .94) p--;
     return { p, pitch: clamp(floor(w * .94 / p / max(1, n)), 26, 46) };
   }
-  /** 坐后排时银幕下面要留几格，坐得下一排人。 */
-  const FOOT = 41;
+  /** 坐后排时，银幕下沿到地面灯带之间留几格：刚好坐得下一排人，头顶不进画面。 */
+  const FOOT = 48;
 
   // ---------------------------------------------------------------- 用字符画的小图
   const INK = "#2b1f33";
@@ -65,15 +65,17 @@
   icon("wave", ["....s.s....", "..s.s.s.s..", "..s.s.s.s..", "..sssssss..", "s.sssssss..", "ssssssss...", ".sssssss...", "...sssss..."], FACE);
   icon("remote", ["..LL.......", "..LLLL.....", "..LLLLLL...", "..LLLLLLLL.", "..LLLLLLLL.", "..LLLLLL...", "..LLLL.....", "..LL......."], FACE);
   const bubble = new Map();
-  /** 头顶的表情泡，和 RPG 里的一样。 */
-  function balloon(id) {
-    if (bubble.has(id)) return bubble.get(id);
+  /** 表情泡，和 RPG 里的一样。side 为 1 放在头的右边，-1 放在左边，尖角朝着头；不给就放在头顶。 */
+  function balloon(id, side = 0) {
+    const key = id + side;
+    if (bubble.has(key)) return bubble.get(key);
     const c = canvas(19, 19), g = c.getContext("2d"), face = art[id] || art.shock, box = (x, y, w, h, f) => { g.fillStyle = f; g.fillRect(x, y, w, h); };
     box(2, 0, 15, 15, INK); box(1, 1, 17, 13, INK); box(0, 2, 19, 11, INK);
     box(2, 1, 15, 13, "#fffaf0"); box(1, 2, 17, 11, "#fffaf0"); box(2, 13, 15, 1, "#e3d5cf");
-    box(7, 14, 5, 1, "#fffaf0"); box(6, 15, 7, 1, INK); box(7, 15, 5, 1, "#fffaf0"); box(7, 16, 5, 1, INK); box(8, 16, 3, 1, "#fffaf0"); box(8, 17, 3, 1, INK); box(9, 17, 1, 1, "#fffaf0"); box(9, 18, 1, 1, INK);
+    if (!side) { box(7, 14, 5, 1, "#fffaf0"); box(6, 15, 7, 1, INK); box(7, 15, 5, 1, "#fffaf0"); box(7, 16, 5, 1, INK); box(8, 16, 3, 1, "#fffaf0"); box(8, 17, 3, 1, INK); box(9, 17, 1, 1, "#fffaf0"); box(9, 18, 1, 1, INK); }
+    else [[3, 5], [2, 4], [1, 3], [0, 2]].forEach(([x, w], i) => { const at = side > 0 ? x : 19 - x - w; box(at, 14 + i, w, 1, INK); if (i < 3) box(side > 0 ? x + 1 : at, 14 + i, w - 1 - (i > 0), 1, "#fffaf0"); });
     g.drawImage(face, 4, round(7 - face.height / 2));
-    bubble.set(id, c);
+    bubble.set(key, c);
     return c;
   }
 
@@ -296,7 +298,7 @@
     box(l + 5, 0, r - l - 9, 1, C.hi); box(l + 3, 1, r - l - 5, 1, C.light); box(l + 3, 3, r - l - 6, 1, C.deep);
     for (let x = l + 7; x < r - 4; x += 8) for (let y = 4; y < SEAT + 6; y++) box(x, y, 1, 1, y % 2 ? C.deep : C.base);
     // 名牌：深色底、铜边，字在外面用普通字体写，才清楚
-    const pw = min(w - 8, 36), px = round((w - pw) / 2), py = 6;
+    const pw = min(w - 8, 36), px = round((w - pw) / 2), py = 4;
     box(px + 1, py, pw - 2, 11, me ? "#e9b45e" : "#8d6440"); box(px, py + 1, pw, 9, me ? "#e9b45e" : "#8d6440"); box(px + 1, py + 1, pw - 2, 9, "#261620"); box(px + 1, py + 1, pw - 2, 1, "#3a2430");
     // 扶手
     for (const x of [0, w - 2]) { box(x, 5, 2, SEAT, "#4a2030"); box(x, 5, 2, 1, "#8a5534"); box(x, 6, 2, 1, "#6b3d28"); }
@@ -307,19 +309,38 @@
   }
 
   // ---------------------------------------------------------------- 摸头的手
-  // 掌心朝下，袖子是摸的人衣服的颜色，一眼看得出是谁的手
+  // 掌心朝下，从旁边横着伸过来，不往上翘，免得伸进画面。袖子是摸的人衣服的颜色，一眼看得出是谁的手
   const HAND = [
-    "......................LLLLL.", ".....................LccccCL", "....................LcccccCL", "...................LLccccCCL", ".................LLcccccCCL.", "................LcccccccCL..", "...............LccccccCCCL..", "...............LwwccccCCL...", "..............LwwwwwccCL....", "..............LssswwwwL.....",
-    ".......LLLLLLLsssssssL......", ".....LLssssssssssssssL......", "....LsshhhssssssssssSL......", "...LsshhsssssssssssSSL......", "..LssssssssssssssssSSL......", "..LsssssssssssssssSSLsL.....", "..LsssLssssLssssLsssLssL....", "..LsssLssssLssssLsssLssL....", "..LsssLssssLssssLsssLLL.....", "..LSssLSsssLSsssLSssL.......", "...LLL.LLLL.LLLL.LLL........"];
+    "........LLLLLLLLLLL..LLLLLLLLL.",
+    ".....LLLsssssssssssLLwwcccccccL",
+    "....LsshhhsssssssssssswwccccccL",
+    "...LsshhsssssssssssssswwccccCCL",
+    "..LssssssssssssssssssswwccccCCL",
+    "..LsssssssssssssssSSSSwwcccCCCL",
+    "..LsssLssssLssssLsssLSSwwCCCCL.",
+    "..LsssLssssLssssLsssLLLLLLLLL..",
+    "..LsssLssssLssssLsssL..........",
+    "..LSssLSsssLSsssLSssL..........",
+    "...LLL.LLLL.LLLL.LLL..........."];
   const hands = new Map();
   function handOf(tint, skin = "#ffe3d3") {
     const key = tint.map(v => v >> 3).join() + skin;
     if (hands.has(key)) return hands.get(key);
     if (hands.size > 40) hands.clear();
-    const c = canvas(28, HAND.length), g = c.getContext("2d"), dark = tint.map(v => v * .72), s = hex(skin), map = { L: [58, 34, 52], s, h: s.map(v => v + (255 - v) * .6), S: [s[0] * .94, s[1] * .8, s[2] * .77], c: tint, C: dark, w: [250, 246, 240] };
+    const c = canvas(HAND[0].length, HAND.length), g = c.getContext("2d"), dark = tint.map(v => v * .72), s = hex(skin), map = { L: [58, 34, 52], s, h: s.map(v => v + (255 - v) * .6), S: [s[0] * .94, s[1] * .8, s[2] * .77], c: tint, C: dark, w: [250, 246, 240] };
     HAND.forEach((row, y) => [...row].forEach((ch, x) => { const v = map[ch]; if (v) { g.fillStyle = "rgb(" + v.map(n => n | 0).join() + ")"; g.fillRect(x, y, 1, 1); } }));
     hands.set(key, c);
     return c;
+  }
+  /** 邻座伸过来的胳膊：从袖口平着出去，弯下来接到肩膀。坐标是屏幕像素，一格 P。 */
+  function arm(g, P, x0, y0, x1, y1, tint) {
+    const dx = (x1 - x0) / P, dy = (y1 - y0) / P, n = ceil(abs(dx) + abs(dy)) + 1, dark = tint.map(v => v * .72);
+    const at = i => { const q = i / n * PI / 2; return [x0 + round(dx * sin(q)) * P, y0 + round(dy * (1 - cos(q))) * P]; };
+    for (const [size, color, lift] of [[7, [58, 34, 52], 0], [5, dark, 0], [3, tint, -1]]) {
+      const r = (size - 1) / 2;
+      g.fillStyle = "rgb(" + color.map(v => v | 0).join() + ")";
+      for (let i = 0; i <= n; i++) { const [x, y] = at(i); g.fillRect(x - r * P, y + (lift - r + 1) * P, size * P, (size - 2) * P); g.fillRect(x - (r - 1) * P, y + (lift - r) * P, (size - 2) * P, size * P); }
+    }
   }
   /** 一下一下地拍：手往下落多少格、脑袋压扁多少格。 */
   const PAT = [[0, 0], [4, 3], [6, 5], [4, 3], [1, 1]];
@@ -336,7 +357,7 @@
     shock: t => t < .32 ? 0 : 1 + floor(t * (t < 1.1 ? 16 : 5)) % 2, hide: t => t > 1.75 && t < 2.75 ? 2 : floor(t * 13) % 2, cry: t => [0, 1, 2, 1][floor(t * 5) % 4],
   };
   /** 站起来多高（格），免得手上的动作被沙发挡住。 */
-  const RISE = { laugh: 9, clap: 9, cheer: 5, heart: 9, popcorn: 10, shock: 7, hide: 6, cry: 6, wave: 7, petted: 3, pat: 5, remote: 3, bonk: 2 };
+  const RISE = { laugh: 8, clap: 8, cheer: 5, heart: 8, popcorn: 8, shock: 5, hide: 6, cry: 6, wave: 7, petted: 3, pat: 5, remote: 3, bonk: 2 };
   const RING = [3, 1, 0, 2];                               // 转身的顺序：背、左、正、右
 
   function troupe(sheets) {
@@ -440,5 +461,5 @@
     return { actor, zoom, cellOf };
   }
 
-  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, troupe, canvas, hex, BAYER };
+  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, arm, troupe, canvas, hex, BAYER };
 })(window);
