@@ -933,10 +933,10 @@
       smooth[key] = v < to ? min(to, v + d) : max(to, v - d);
       return true;
     }
-    /** 没有动作时只剩呼吸和银幕光，慢慢画。暂停久了就停下。 */
+    /** 没有动作时只剩呼吸和银幕光，慢慢画。暂停时灯亮了，大家还会聊一会儿，再久就停下。 */
     function rest(dt, shine) {
       still += dt;
-      if (S.calm ? !shine : !S.playing && !shine && still > 2.5) { last = 0; return; }
+      if (S.calm ? !shine : !S.playing && !shine && still > 20) { last = 0; return; }
       timer = setTimeout(() => { timer = 0; raf = raf || requestAnimationFrame(frame); }, S.calm ? 90 : 38);
     }
     function wake(sec = 0) {

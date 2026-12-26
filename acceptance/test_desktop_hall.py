@@ -54,16 +54,16 @@ def point(view, message, x, y, keys=0):
     rig.u.PostMessageW(wintypes.HWND(view), message, keys, (int(y) << 16) | int(x))
 
 
-async def steady(player):
-    """画面不再变大变小。"""
+async def steady(player, was=None):
+    """等画面离开原来的样子 was，再等它停稳。"""
     before = None
     for _ in range(60):
         now = picture(player)[1]
-        if now == before and await player.js("!document.querySelector('.hall-fly')"):
+        if now == before and now != was and await player.js("!document.querySelector('.hall-fly')"):
             return now
         before = now
         await asyncio.sleep(.12)
-    raise AssertionError("画面一直没停下")
+    raise AssertionError("画面没有换到新位置 %s" % (before,))
 
 
 def keep(player, name):
@@ -82,7 +82,7 @@ async def exercise(panel):
 
     await press(player, "h")
     hall = await layer(player)
-    small = await steady(player)
+    small = await steady(player, full)
     await asyncio.sleep(.6)
     assert small[2] < full[2] and small[3] < full[3] - 60, (full, small)
     shape = await player.js("hostState.aspect")
@@ -111,6 +111,7 @@ async def exercise(panel):
         point(view, MOVE, middle[0] + 10 * i, middle[1], keys=2)
         await asyncio.sleep(.02)
     await hall.until("document.querySelector('.hall-wheel b').textContent === '打 call'", 3)
+    await asyncio.sleep(.1)
     keep(player, "轮盘")
     point(view, RIGHT_UP, middle[0] + 90, middle[1])
     await hall.until("!document.querySelector('.hall-wheel.in') && document.querySelector('.hall-wheel').dataset.pick === '2'", 3)
@@ -130,7 +131,7 @@ async def exercise(panel):
     print("通过  按住 Q 出激光，松开就灭")
 
     await press(player, "h")
-    assert await steady(player) == full, "贴近看时画面没有铺满"
+    assert await steady(player, small) == full, "贴近看时画面没有铺满"
     await player.js("document.getElementById('yqk-btn-hall').click()")
     await player.until("!!document.querySelector('[data-hall-view=off]')", 3)
     await player.js("document.querySelector('[data-hall-view=off]').click()")
@@ -138,10 +139,10 @@ async def exercise(panel):
     assert await steady(player) == full
     await press(player, "h")
     await hall.until("!document.hidden && !!document.querySelector('.hall:not(.off)')", 4)
-    assert await steady(player) == small, "再次打开时银幕的位置变了"
-    rig.u.ShowWindow(wintypes.HWND(player.hwnd), 6)          # 最小化
+    assert await steady(player, full) == small, "再次打开时银幕的位置变了"
+    rig.u.ShowWindow(wintypes.HWND(player.hwnd), 7)          # 最小化，不去激活别的窗口
     await hall.until("document.hidden", 4)
-    rig.u.ShowWindow(wintypes.HWND(player.hwnd), 9)
+    rig.u.ShowWindow(wintypes.HWND(player.hwnd), 4)
     await hall.until("!document.hidden", 4)
     assert "hall:" not in player.log(), "透明层报过错"
     print("通过  换座位、关掉、再打开，最小化时透明层跟着休息")

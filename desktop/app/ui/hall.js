@@ -629,7 +629,12 @@
     on(document, "contextmenu", e => { if (applied !== "off" && onWall(e)) e.preventDefault(); });
     const moved = at => { mouse = at; if (ring) aim(at); if (pen) draw(at); };
     on(global, "pointermove", e => moved({ x: e.clientX, y: e.clientY }), { passive: true });
-    on(global, "blur", () => { endPen(); closeRing(false); });
+    // 松开右键时宿主会挪一下焦点，失焦可能比松手先到。等一下再收，别把刚选好的动作丢了。
+    on(global, "blur", () => {
+      const was = ring;
+      endPen();
+      if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
+    });
 
     function key(e) {
       if (st.role === "panel" || st.locked || hidden || !playing()) return false;
@@ -779,6 +784,8 @@
       event, key, update, menu, bind, act, setView,
       get view() { return applied; },
       get choice() { return choice(); },
+      /** 轮盘或小票开着，Esc 先收它们。 */
+      get open() { return !!ring || ticketShown(); },
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
       hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); } sync(); },
       destroy() {
