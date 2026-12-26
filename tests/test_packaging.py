@@ -133,8 +133,23 @@ class BuildInputs(unittest.TestCase):
         names = (build.HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(names), len({name.casefold() for name in names}))
         self.assertTrue(all((folder / name).is_file() for name in names))
-        self.assertEqual({str(p.relative_to(folder).as_posix()) for p in (folder / "yqk/market").glob("*.py")},
-                         {p for p in names if p.startswith("yqk/market/")})
+        self.assertEqual({p.relative_to(folder).as_posix() for p in (folder / "yqk").rglob("*.py")},
+                         {p for p in names if p.startswith("yqk/") and p.endswith(".py")})
+
+    def test_staged_desktop_backend_loads_without_checkout(self):
+        # Exercising the development tree can hide a missing module in the
+        # portable package. Only the allowlisted files may satisfy imports.
+        folder = ROOT / "scripts/yiqikan"
+        build.stage_backend(folder, self.work)
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c",
+             "import importlib, pkgutil, sys\n"
+             "sys.path.insert(0, sys.argv[1])\n"
+             "import yiqikan_companion, yqk\n"
+             "for module in pkgutil.walk_packages(yqk.__path__, 'yqk.'):\n"
+             "    importlib.import_module(module.name)\n", str(self.work)],
+            cwd=self.work, capture_output=True, encoding="utf-8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipIf(sys.version_info < (3, 13), "Standalone server requires Python 3.13")
     def test_server_archive(self):
