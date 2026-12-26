@@ -400,3 +400,17 @@ class BridgePlugin:
 - 房间根据裸文件名或文件名摘要和文件大小匹配本机文件。查找期间 `room.state.loading` 为真，`report` 不携带上一部影片的信息或位置。聊天、退出房间、切到自己看仍可用。
 - 同一播放器只允许一项文件查找占用磁盘。重复 `room.rescan` 等待相同结果。`room.collect` 最多同时等待 4 项。每项 12 秒后超时。系统调用仍未返回时继续保留该工作线程的名额，直到磁盘实际响应。
 - 换片或转为个人观看会使尚未执行的播放失效。主动收藏与当前播放选择无关，放入个人片单前仍要核对同一房间、条目、名称和大小。离开或重连后，旧结果均作废。
+
+## 放映厅互动
+
+通过 `plugin.call` 调用 `sync`。从 `room_updated` 或初始化快照取得 `hall`、`room_session` 和 `members[].look`。旧服务器的 `hall` 为 false。每次调用都要传当前 `room_session`。它只供本机窗口校验，不会发给其他人。
+
+| 操作 | 参数示例（省略 room_session） | 结果 |
+| --- | --- | --- |
+| `room.look` | `{"look":{"kind":"cat","hue":28}}` 或 `{"look":null}` | 回传规范化形象，成员表随后更新 |
+| `room.act` | `{"a":"laugh"}` 或 `{"a":"popcorn","to":"乙"}` | `sent` 表示是否已经交给本机连接 |
+| `room.act` | `{"a":"point","on":true,"room_item_id":3,"pts":[[0.3,0.8]]}` | `room_item_id` 可选，用于防止旧画面的输入落在新片上。松手发 `{"a":"point","on":false}` |
+
+本机收到 `plugin.event`，名称为 `room.act`，`data` 含当前接收方的 `room_session`、`from`、`a` 及可选的 `to` 或 `on` 和 `pts`。收到旧会话的事件应直接丢弃。对已经在本机播放的动作，按 `from` 忽略自己的回声。动作不进入聊天记录，指针静止需低频刷新，若连续约一秒无数据，界面应自行收起指针。
+
+过期会话返回 `STALE_ROOM`，不支持的服务端返回 `NO_HALL`，无效动作或目标返回 `BAD_REQUEST`。触发限速或当前不能指画面时返回 `{"sent":false}`。线上的字段范围见 [房间协议](PROTOCOL.md#放映厅协议-1-可选)。

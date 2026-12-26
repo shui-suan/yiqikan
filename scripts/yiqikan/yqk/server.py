@@ -22,8 +22,8 @@ from collections import defaultdict
 from itertools import chain
 
 from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
-                     MAX_ROOM, PROTO_VERSION, as_int, as_number, as_pos,
-                     auth_digest, clean_text, decode, encode, item_key, item_label, now,
+                     MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
+                     auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
                      report_label, room_title, same_item, validate_item)
 
 MAX_ROOMS = 200
@@ -55,8 +55,8 @@ class Conn:
         self.closed = False
         self.peer = writer.get_extra_info("peername")
         self.last_seen = now()
-        self._tokens = 60.0
-        self._token_t = now()
+        self.hall = False
+        self._limit = RateLimit(30, 60)
 
     def send(self, msg):
         if self.closed:
@@ -102,13 +102,7 @@ class Conn:
 
     def allow(self) -> bool:
         """Token bucket: 30 messages per second, bursts of 60."""
-        t = now()
-        self._tokens = min(60.0, self._tokens + (t - self._token_t) * 30.0)
-        self._token_t = t
-        if self._tokens < 1.0:
-            return False
-        self._tokens -= 1.0
-        return True
+        return self._limit.allow(now())
 
 
 class Member:
@@ -116,6 +110,10 @@ class Member:
         self.conn = conn
         self.name = name
         self.sid = sid
+        self.look = None
+        self.gestures = RateLimit(2, 3)
+        self.pointers = RateLimit(16, 4)
+        self.pointing = False
         self.room = None
         self.ready = False
         self.noslow = False
@@ -133,7 +131,7 @@ class Member:
     def public(self):
         r = self.report or {}
         return {
-            "name": self.name,
+            "name": self.name, "look": self.look,
             "ready": self.ready,
             "item": r.get("item"),
             "loading": r.get("loading"),
@@ -190,6 +188,9 @@ class Room:
         self.by = None
         self.ref = None
         self.empty_since = None
+        # Bound fan-out even when many people use the laser simultaneously.
+        self.gestures = RateLimit(24, 50)
+        self.pointers = RateLimit(60, 16)
         self.members_dirty = False
 
     def pos_now(self, t):
@@ -239,7 +240,7 @@ class Room:
                 "event": event, **self.policy()}
 
     def snapshot(self, t):
-        return {"t": "room", "room": self.name, **self.policy(),
+        return {"t": "room", "room": self.name, "hall": True, **self.policy(),
                 "members": [m.public() for m in self.members.values()],
                 "items": self.items, "current": self.current, "plrev": self.plrev,
                 "state": self.state_msg(t, "snapshot")}
@@ -269,6 +270,7 @@ class Server:
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
             "policy": self._on_policy, "trash": self._on_trash,
+            "act": self._on_act, "look": self._on_look,
             "ctl": self._on_ctl, "chat": self._on_chat, "join": self._on_join,
             "pl_add": self._on_pl_add, "pl_remove": self._on_pl_remove,
             "pl_move": self._on_pl_move, "pl_select": self._on_pl_select,
@@ -317,7 +319,7 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            conn.send({"t": "welcome", "v": PROTO_VERSION, "server": "yiqikan-server/" + APP_VERSION,
+            conn.send({"t": "welcome", "v": PROTO_VERSION, "hall": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
             if not line:
@@ -369,6 +371,7 @@ class Server:
         name = clean_text(msg.get("name"), MAX_NAME) or "游客"
         room = clean_text(msg.get("room"), MAX_ROOM) or "default"
         sid = clean_text(msg.get("sid"), 64)
+        conn.hall = msg.get("hall") is True
         return self._join(conn, name, room, sid)
 
     def _join(self, conn, name, room_name, sid):
@@ -613,6 +616,48 @@ class Server:
         room.by = m.name
         room.ref = None
         self._broadcast(room, room.state_msg(t, op))
+
+    def _on_look(self, m, msg):
+        if not m.conn.hall or "look" not in msg:
+            return
+        look = hall_look(msg["look"])
+        if look is None and msg["look"] is not None:
+            return
+        if m.look != look:
+            m.look = look
+            m.room.members_dirty = True  # fold slider changes into the next member update
+
+    def _on_act(self, m, msg):
+        if not m.conn.hall:
+            return
+        room, t = m.room, now()
+        act = hall_act(msg, room.members)
+        if act is None:
+            return
+        point = act["a"] == "point"
+        at = as_number(msg.get("at"))
+        if at is not None and t - at > (1.2 if point else 2.5):
+            return
+        if point:
+            # Across a film switch or seek, never put a mark on a different frame.
+            if (room.current is None or as_int(msg.get("item")) != room.current
+                    or as_int(msg.get("rev")) != room.rev):
+                return
+            if act["on"]:
+                if not m.pointers.allow(t) or not room.pointers.allow(t):
+                    return
+            elif not m.pointing:
+                return
+            m.pointing = act["on"]  # allow one release even at the rate limit
+            act.update(item=room.current, rev=room.rev)
+        elif not m.gestures.allow(t) or not room.gestures.allow(t):
+            return
+        data = encode({"t": "act", "from": m.name, "at": t, **act})
+        for peer in room.members.values():
+            conn = peer.conn
+            # Transient traffic must never fill a slow viewer's playback queue.
+            if conn.hall and conn.queued_bytes < MAX_LINE and conn.queue.qsize() < 32:
+                conn.send(data)
 
     def _on_chat(self, m, msg):
         text = clean_text(msg.get("text"), MAX_CHAT)

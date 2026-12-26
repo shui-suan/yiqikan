@@ -157,3 +157,15 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 - `python -B acceptance/test_desktop_preview.py` 指定 `YQK_RELEASES` 为双窗口包目录，在临时解压的播放器中验证悬停、全屏、暂停、换片，以及原生画面对预览框的让位与恢复。纳入 `dual` 组。
 - `python -B acceptance/test_room_stall.py` 让两个真实播放器进入临时房间，只阻塞成员的旧 HTTP 区间。可选 `--mode natural`、`--mode pause` 或 `--mode seek`。检查恢复后的实际推进、暂停、在途状态、公共操作次数和两端偏差。已纳入 `player` 测试组。对比其他版本可以指定 `YQK_SOURCE` 为对应源码根目录或包内 `app/portable_config`，通过 `YQK_STALL_CACHE` 选用 `32MiB` 或 `64MiB`。
 - `python -B acceptance/measure_cache.py` 逐次使用 32 和 64 MiB 的预读上限，测量 66.36 Mbps 测试流停止送出数据 6.5 秒时的缓冲停顿。按需生成视频数据，内存和 CPU 负载会高于普通单元测试，单独运行。结果见 [Test18 缓冲与同步记录](../docs/TEST18_SYNC.md)。
+
+## 放映厅联机验收
+
+`core` 包含 `tests/test_room_hall.py`，覆盖限速、隐私、混合版本、同名房间重连和定向动作。`player` 包含 `acceptance/test_hall_playback.py`，用两个隐藏的 mpv、实际本机桥、加密房间和实时生成的测试片验证坐标收发、暂停画面、独看和回房。可单独增加网络延迟，单位是毫秒，双向各加入给定值及 0～25% 随机抖动。输出时间从发起本机调用算到对端本机桥收到事件，不包含动画绘制。
+
+~~~powershell
+$env:YQK_MPV = (Resolve-Path packaging/deps/mpv.exe).Path
+python -B acceptance/test_hall_playback.py --delay-ms 120
+python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candidate dist/dual
+~~~
+
+最后一项针对本地自行构建的两套 Test18 完整包，目录内均须有客户端、独立服务器及相应 .sha256。脚本在临时目录依次启动旧、新加密服务端，分别接入一个旧版和两个新版包中的网络客户端，核对片单、跳转、聊天和动作能否按能力协商工作。

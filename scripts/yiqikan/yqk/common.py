@@ -108,6 +108,61 @@ def as_int(value):
     return value
 
 
+# The hall is an optional protocol-1 extension. Rebuild both messages from
+# bounded fields on BOTH sides. Never forward e.g. supplied names or URLs.
+def hall_look(value):
+    if not isinstance(value, dict):
+        return None
+    kind, hue = value.get("kind"), as_number(value.get("hue"))
+    if (not isinstance(kind, str) or not re.fullmatch("[a-z]{1,16}", kind)
+            or hue is None or not 0 <= hue <= 360):
+        return None
+    return {"kind": kind, "hue": round(hue, 2)}
+
+
+def hall_act(msg, members):
+    action, target = msg.get("a"), msg.get("to")
+    if not isinstance(action, str) or not re.fullmatch("[a-z]{1,16}", action):
+        return None
+    if action != "point":
+        if target is None:
+            return {"a": action}
+        if isinstance(target, str) and target in members:
+            return {"a": action, "to": target}
+        return None
+    if msg.get("on") is False:
+        return {"a": "point", "on": False, "pts": []}
+    pts = msg.get("pts")
+    if msg.get("on") is not True or not isinstance(pts, list) or not 1 <= len(pts) <= 12:
+        return None
+    result = []
+    for pair in pts:
+        if not isinstance(pair, list) or len(pair) != 2:
+            return None
+        x, y = map(as_number, pair)
+        if x is None or y is None or not (0 <= x <= 1 and 0 <= y <= 1):
+            return None
+        result.append([round(x, 4), round(y, 4)])
+    return {"a": "point", "on": True, "pts": result}
+
+
+class RateLimit:
+    """A small token bucket with no timers or background work while idle."""
+
+    def __init__(self, rate, burst):
+        self.rate = rate
+        self.tokens = self.burst = burst
+        self.at = now()
+
+    def allow(self, t):
+        self.tokens = min(self.burst, self.tokens + max(0, t - self.at) * self.rate)
+        self.at = t
+        if self.tokens < 1:
+            return False
+        self.tokens -= 1
+        return True
+
+
 def fmt_time(sec) -> str:
     if sec is None:
         return "--:--"

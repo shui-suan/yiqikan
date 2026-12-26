@@ -75,12 +75,13 @@ class Stream:
 
 
 @asynccontextmanager
-async def client(root, name, port):
+async def client(root, name, port, *, invitation=None):
     root = root / name
     root.mkdir()
     pipe = (r"\\.\pipe\yiqikan-desktop-" + secrets.token_hex(12) if os.name == "nt"
             else str(root / "yiqikan-desktop-test.sock"))
-    config = Config(dict(name=name, room="test", auto_connect="yes", server="127.0.0.1:%d" % port,
+    config = Config(dict(name=name, room="test", auto_connect="no" if invitation else "yes",
+                         server="127.0.0.1:%d" % port,
                          trusted_domains="127.0.0.1", plugins="sync", ready_at_start="yes"))
     proc = subprocess.Popen([MPV, "--no-config", "--load-scripts=no", "--no-terminal",
                              "--vo=null", "--no-audio", "--force-window=no", "--idle=yes", "--ytdl=no",
@@ -88,7 +89,7 @@ async def client(root, name, port):
                              "--curl-max-request-size=4MiB", "--cache-secs=15", "--demuxer-max-bytes=" + CACHE,
                              "--demuxer-max-back-bytes=8MiB", "--user-agent=" + name,
                              "--input-ipc-server=" + pipe], cwd=root, creationflags=FLAGS)
-    b = Bridge(pipe, config, script_dir=str(root), data_dir=str(root))
+    b = Bridge(pipe, config, script_dir=str(root), data_dir=str(root), control=bool(invitation))
 
     # Count commands sent by the bridge, not mpv's internal decoder events.
     seeks = []
@@ -102,7 +103,13 @@ async def client(root, name, port):
     b.mpv.command = track
     task = asyncio.create_task(b.run())
     try:
-        await until(lambda: task.done() or "sync" in b.plugins and b.plugins["sync"]._in_room())
+        if invitation:
+            await until(lambda: task.done() or "sync" in b.plugins)
+            if task.done():
+                task.result()
+            b.post(b.plugins["sync"].on_call, "room.join", {"invitation": invitation, "name": name})
+        await until(lambda: task.done() or "sync" in b.plugins and b.plugins["sync"]._in_room()
+                    and b.plugins["sync"]._room_session)
         if task.done():
             task.result()
         assert b.plugins["sync"]._desktop

@@ -120,6 +120,8 @@ class NetClient:
                 raise AuthError("服务器协议版本 v%s 与插件 v%d 不兼容" % (welcome.get("v"), PROTO_VERSION))
             hello = {"t": "hello", "v": PROTO_VERSION, "client": "yiqikan/" + APP_VERSION,
                      "name": self.name, "room": self.room, "sid": self.sid}
+            if welcome.get("hall") is True:
+                hello["hall"] = True
             if welcome.get("auth"):
                 if not self.password:
                     raise AuthError("服务器需要密码，请在 yiqikan.conf 里填写 password")

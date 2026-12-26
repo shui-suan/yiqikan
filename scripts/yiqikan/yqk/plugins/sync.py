@@ -19,7 +19,7 @@ import secrets
 import socket
 from typing import NamedTuple
 
-from ..common import (DEFAULT_PORT, BridgeError, as_pos, fmt_time, item_key, item_label, now,
+from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_pos, fmt_time, item_key, item_label, now,
                       report_label, room_title)
 from ..config import parse_hostport
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
@@ -1060,6 +1060,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.lookup.disconnect()
         self.joined = True
         self._room_session = secrets.token_hex(12)
+        self._start_hall(msg)
         again, self.entered = self.entered, True
         before = self.current
         previous = self._current_item()
@@ -1068,7 +1069,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.control_mode = msg.get("control_mode", "free")
         if self._room_trash:
             self._set_trash([])
-        self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
+        self._set_members(msg.get("members"))
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
         self.current = msg.get("current")
         selected = self._current_item()
@@ -1200,7 +1201,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.control_mode = msg.get("control_mode", "free")
         ev = msg.get("event") or {}
         kind, name = ev.get("kind"), ev.get("name")
-        self.members = {mm.get("name"): mm for mm in msg.get("members") or [] if isinstance(mm, dict)}
+        self._set_members(msg.get("members"))
         self._changed()
         if not name or name == self.my_name:
             return
@@ -1223,6 +1224,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._set_slow(False)
             self._room_clock_at = None
             self.joined = False
+            self._hall_writer = None
             self.lua("state", {"connected": False})
             if self._was_connected:
                 self._was_connected = False
@@ -1324,8 +1326,20 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if password is None:
             password = self.cfg.str("password")
         post = self.ctx.post
+        incoming = RateLimit(100, 80)
+
+        def receive(msg):
+            if msg.get("t") == "act":
+                # Keep transient events ordered with joins/seeks, but never
+                # build a playback backlog or replay a previous TCP session.
+                t = now()
+                if self.bridge.queue.qsize() < 32 and incoming.allow(t):
+                    post(self._receive_act, net.writer, msg, t)
+            else:
+                post(self._from_net, net, self._on_server, msg)
+
         net = NetClient(host, port, self.my_name, self.room_name, password, self.sid,
-                        on_message=lambda msg: post(self._from_net, net, self._on_server, msg),
+                        on_message=receive,
                         on_status=lambda k, t: post(self._from_net, net, self._on_net_status, k, t), tls=tls)
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
@@ -1355,6 +1369,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._conn_args = (None, None)
         self._follow_selection = False
         self._chat_log.clear()
+        self._hall_writer = self._my_look = None
         self.net.stop()
         self.net = None
         self.joined = False
@@ -1421,9 +1436,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif cmd in ("room", "r"):
             if not arg:
                 self.sys("用法：/room 房间名", "error")
-            else:
+            elif arg[:64] != self.room_name:
                 self.room_name = arg[:64]
                 if self._in_room():
+                    self._hall_writer = self._my_look = None
                     self.loaded_item = None
                     self.entered = False        # ids of the other room mean nothing here
                     self.net.send({"t": "join", "room": self.room_name})

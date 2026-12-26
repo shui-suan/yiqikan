@@ -6,6 +6,7 @@ and go out as plugin.event {"plugin_id": "sync", "name": ..., "data": ...}:
   room_updated      the state below, whenever something in it changes
   playlist_updated  first page of the room's list
   chat              {"kind": "me" | "chat" | "sys", "from", "text", "ts"}
+  room.act          one live gesture, never a chat or a replayable snapshot
 
 The invitation holds the room's password. It is only given out on request,
 never in an event, because the browser extension gets the events as well.
@@ -22,7 +23,8 @@ import sys
 import time
 
 from urllib.parse import quote, unquote
-from ..common import MAX_NAME, MAX_ROOM, BridgeError, as_int, clean_text, now, room_title
+from ..common import (MAX_NAME, MAX_ROOM, BridgeError, RateLimit, as_int, as_number, clean_text,
+                      hall_act, hall_look, now, room_title)
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
 from .. import preferences
@@ -85,6 +87,7 @@ class RoomApi:
         self._named = False
         self._desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
         self._osd_chat = True
+        self._hall_writer = self._my_look = None
         self.owner, self.control_mode = None, "free"
         self._room_trash = []
         # These cursors belong to this local subscription. Reordering and
@@ -124,6 +127,12 @@ class RoomApi:
         fn = getattr(self, "_do_" + action, None) if action.isidentifier() else None
         if fn is None:
             raise BridgeError("BAD_REQUEST", "同步插件不认识这个操作：%s" % action)
+        if action in ("act", "look"):
+            self._check_session(args)
+            if not self._has_hall():
+                raise BridgeError("NO_HALL", "当前房间不支持放映厅互动，请更新房间服务器")
+            # No playback mutation. Avoid rebuilding 50 member rows per pen sample.
+            return await fn(args)
         if "room_session" in args:
             self._check_session(args)
         res = await fn(args)
@@ -330,6 +339,88 @@ class RoomApi:
         self._set_ready(bool(args.get("ready", True)))
         if self.ready and self.waiting and self.current is not None and self.follow_pref == "ready":
             await self._back()
+
+    # -------------------------------------------------------- live cinema
+    def _has_hall(self):
+        return (self._hall_writer is not None and self._in_room()
+                and self.net.writer is self._hall_writer)
+
+    def _start_hall(self, snapshot):
+        self._hall_writer = self.net.writer if snapshot.get("hall") is True else None
+        self._gestures = RateLimit(2, 3)
+        self._pointers = RateLimit(16, 4)
+        self._looks = RateLimit(4, 5)
+        self._pointing = False
+        if self._my_look and self._has_hall():
+            # Reconnecting can lose the socket again while applying the snapshot.
+            # Cosmetic state must never interrupt the playback restore path.
+            self.net.send({"t": "look", "look": self._my_look})
+
+    def _set_members(self, rows):
+        # Validate optional attributes once per membership change, not on
+        # every playback update while a large room watches the same movie.
+        self.members = {}
+        for row in rows or ():
+            if isinstance(row, dict) and isinstance(row.get("name"), str):
+                self.members[row["name"]] = dict(row, look=hall_look(row.get("look")))
+
+    def _can_point(self):
+        # A paused film is fine. A waiting lobby, private rewatch, blocked
+        # seek or previous frame left visible during a switch is not.
+        return (self._can_recover() and not self.waiting and not self.m.get("seeking")
+                and not self.m.get("paused-for-cache") and self.bridge.seek_stalled is not True
+                and self.pending_untrusted is None and not self._missing_now())
+
+    async def _do_look(self, args):
+        look = hall_look(args.get("look"))
+        if "look" not in args or (look is None and args["look"] is not None):
+            raise BridgeError("BAD_REQUEST", "请选择有效的放映厅形象")
+        if look != self._my_look:
+            if not self._looks.allow(now()):
+                raise BridgeError("BUSY", "请稍后再换形象")
+            self._tell({"t": "look", "look": look})
+            self._my_look = look
+        return {"look": look}
+
+    async def _do_act(self, args):
+        act = hall_act(args, self.members)
+        if act is None:
+            raise BridgeError("BAD_REQUEST", "动作无效或对方已离开房间")
+        if act["a"] == "point":
+            if (not self._can_point() or ("room_item_id" in args and
+                                        str(args["room_item_id"]) != str(self.current))):
+                return {"sent": False}
+            if act["on"]:
+                if not self._pointers.allow(now()):
+                    return {"sent": False}
+            elif not self._pointing:
+                return {"sent": False}
+            self._pointing = act["on"]
+            act.update(item=self.current, rev=self.rs["rev"])
+        elif not self._gestures.allow(now()):
+            return {"sent": False}
+        self._tell({"t": "act", "at": self.net.server_now(), **act})
+        return {"sent": True}
+
+    async def _receive_act(self, writer, msg, received):
+        if not self._has_hall() or writer is not self._hall_writer:
+            return
+        sender = msg.get("from")
+        if not isinstance(sender, str) or sender not in self.members:
+            return
+        act = hall_act(msg, self.members)
+        if act is None:
+            return
+        point = act["a"] == "point"
+        at = as_number(msg.get("at"))
+        t = now()
+        lifetime = 1.2 if point else 2.5
+        if t - received > lifetime or at is None or t - self.net.to_local(at) > lifetime:
+            return
+        if point and (as_int(msg.get("item")) != self.current
+                      or as_int(msg.get("rev")) != self.rs["rev"] or not self._can_point()):
+            return
+        self.ctx.emit_plugin_event("room.act", {"from": sender, "room_session": self._room_session, **act})
 
     async def _do_chat(self, args):
         text = str(args.get("text") or "").strip()
@@ -576,10 +667,11 @@ class RoomApi:
         for name, mm in sorted(self.members.items(), key=lambda x: (x[0] != self.my_name, x[0]))[:50]:
             lag = self.lags.get(name)
             members.append({"name": name, "me": name == self.my_name, "ready": bool(mm.get("ready")),
-                            "status": self._status_of(name, mm),
+                            "status": self._status_of(name, mm), "look": mm.get("look"),
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
                 "room_session": self._room_session if self._in_room() else None,
+                "hall": self._has_hall(),
                 "owner": self.owner, "control_mode": self.control_mode,
                 "is_host": self.owner == self.my_name, "can_control": self._can_control(),
                 "trash_count": len(self._room_trash),
