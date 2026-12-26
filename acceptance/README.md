@@ -160,6 +160,8 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 
 ## 放映厅联机验收
 
+`dual` 中的 `acceptance/test_hall_peers.py` 使用同一批构建的双窗客户端和独立服。在两个临时解压的目录里打开自带的 SyncCheck，先进入等候席再回房。从真实 WebView2 网页调用放映厅接口，逐一检查四个页面的角色、五连传、事件去重、播放进度、光点的显示和收回、独看隔离。该项会打开桌面窗口。单独执行时将 `YQK_RELEASES` 指向包含两个 zip 和校验文件的目录。动画、快捷键和画面效果另测。
+
 `core` 包含 `tests/test_room_hall.py`，覆盖限速、隐私、混合版本、同名房间重连和定向动作。`player` 包含 `acceptance/test_hall_playback.py`，用两个隐藏的 mpv、实际本机桥、加密房间和实时生成的测试片验证坐标收发、暂停画面、独看和回房。可单独增加网络延迟，单位是毫秒，双向各加入给定值及 0～25% 随机抖动。输出时间从发起本机调用算到对端本机桥收到事件，不包含动画绘制。
 
 ~~~powershell
