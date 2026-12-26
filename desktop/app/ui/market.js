@@ -929,7 +929,10 @@
         case "update": {
           const args = { version: obj.version, sha256: detail.sha256 };
           if (action === "install") args.grants = obj.permissions;
-          if (preview) args.package = preview;
+          if (preview) {
+            args.package = preview;
+            view = lastView = viewOf(obj.kind);            // 导入的装好以后，返回就到它那一页
+          }
           const installed = obj.kind === "avatar" ? "已加入衣柜，在放映厅换上" : "已安装并启用";
           return modify(action, args, action === "install" ? installed : "版本已更新");
         }

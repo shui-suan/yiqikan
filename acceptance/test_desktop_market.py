@@ -187,16 +187,21 @@ async def first(panel):
     package = ROOT / "market/templates/break.yqk.json"
     await drop_package(panel, broken, package)
     await panel.until("q('.mk-error')?.textContent.includes('一个')")
+    await turn(panel, "appearance")
     await drop_package(panel, package)
     await ready(panel, "[data-mk=install]")
     assert await panel.js("q('.mk-detail').innerText.includes('每小时休息')")
     assert not await panel.js("!!last?.loaded")
     await button(panel, "back")
+    await ready(panel, '[data-tab="appearance"][aria-pressed="true"]')
     assert not await panel.js("!!q('[data-market-id=\"example.break\"]')")
     await file_input(panel, package)
     await ready(panel, "[data-mk=install]")
     await button(panel, "install")
     await button(panel, "back")
+    # An installed package takes you to the page where it lives.
+    await ready(panel, '[data-tab="features"][aria-pressed="true"]')
+    await ready(panel, '[data-market-id="example.break"]')
     offline = json.loads(package.read_bytes())
     offline.update(name="观影休息", defaults={"minutes": 90}, changes="改为 90 分钟提醒一次。",
                    description="每累计观看 90 分钟提醒一次。")
