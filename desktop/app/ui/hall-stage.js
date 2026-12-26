@@ -365,7 +365,7 @@
       m.act = null;
       m.walk = { t: 0, time: 1.5, from: m.x < S.w / 2 ? -R * 3 : S.w + R * 3, out: true };
     }
-    function drop(m) { if (m.tag) m.tag.remove(); actors.delete(m.name); lasers.delete(m.name); }
+    function drop(m) { if (m.tag) m.tag.remove(); actors.delete(m.name); lasers.get(m.name)?.tag?.remove(); lasers.delete(m.name); }
 
     const gone = m => m.state === "away" || (m.walk && m.walk.out);
     function neighbor(m) {
@@ -375,7 +375,7 @@
     }
     function perform(name, id, to) {
       const m = actors.get(name), act = ACTS[id];
-      if (!m || !act || gone(m)) return;
+      if (!m || !Object.hasOwn(ACTS, id) || gone(m)) return;
       const target = to && to !== name ? actors.get(to) : null, near = neighbor(m);
       const toward = o => Math.sign(o.x - m.x) || 1;
       m.act = { id, t: 0, target: target && !gone(target) ? target : null, side: near ? toward(near) : m.x < S.w / 2 ? 1 : -1, dir: target ? toward(target) : near ? toward(near) : 1, seen: {} };
@@ -644,8 +644,16 @@
 
     // ---------------------------------------------------------------- 激光笔
     const FADE = 1.25;
+    function clearPoints() {
+      if (!lasers.size) return;
+      for (const l of lasers.values()) l.tag?.remove();
+      lasers.clear();
+      focus = null;
+      wake(.05);
+    }
     function setPoint(msg) {
       let l = lasers.get(msg.from);
+      if (!l && msg.on === false) return;
       const m = actors.get(msg.from), now = performance.now() / 1000;
       if (!l) lasers.set(msg.from, l = { pts: [], line: [], on: false, color: [255, 90, 80], tag: null });
       if (m) l.color = m.paint.glow;
@@ -692,6 +700,15 @@
           a.fillStyle = dot; a.fillRect(tip.x - r, tip.y - r, r * 2, r * 2);
           focus = { x: tip.x, y: tip.y, until: performance.now() / 1000 + .35 };
         }
+        // 明亮背景也能看清。点一下就放开的笔只短暂停留，不遮住细节。
+        const fade = l.on ? 1 : 1 - clamp((now - tip.at) / .45, 0, 1);
+        if (fade > 0) {
+          a.globalCompositeOperation = "source-over";
+          a.globalAlpha = fade;
+          a.beginPath(); a.arc(tip.x, tip.y, clamp(R * .22, 4.5, 11), 0, Math.PI * 2);
+          a.lineWidth = 3.5; a.strokeStyle = "rgba(12,10,24,.78)"; a.stroke();
+          a.lineWidth = 1.5; a.strokeStyle = "#fff"; a.stroke();
+        }
         a.restore();
         if (l.tag) l.tag.style.transform = `translate(${round(tip.x + R * .4)}px,${round(tip.y + R * .3)}px)`;
       }
@@ -717,7 +734,24 @@
       setTimeout(() => { tag.classList.add("out"); setTimeout(() => { tag.remove(); if (m.tag === tag) m.tag = null; }, 260); }, time);
       wake(2);
     }
+    // 提示避开字幕和座位名，靠近看时留在自己一侧的角落。
+    const reply = el("div", "hall-pass", tags);
+    reply.hidden = true;
+    el("kbd", "", reply).textContent = "5";
+    el("span", "", reply).textContent = "回传";
+    function placeReply() {
+      const half = seats.length * pitch / 2, dy = bars.bottom.now + 10;
+      const p = [...actors.values()].find(m => m.me);
+      const left = p && p.x < S.w / 2, side = left ? -1 : 1;
+      const x = S.view === "room" ? S.w / 2 + side * (half + R * .7 + 48) : (left ? 52 : S.w - 52);
+      const y = dy + (S.view !== "room" || S.w * .5 - half < 112 ? 3.9 * R : 0);
+      const pos = round(clamp(x, 48, S.w - 48)) + "," + round(S.h - y);
+      if (reply.dataset.at === pos) return;
+      reply.dataset.at = pos;
+      reply.style.transform = "translate(" + pos.split(",").join("px,") + "px) translate(-50%,-100%)";
+    }
     function placeTags() {
+      if (!reply.hidden) placeReply();
       const taken = [];                                    // 刚说的贴着头顶，早说的往上让
       for (const m of [...actors.values()].filter(m => m.tag).sort((p, q) => q.said - p.said)) {
         const w = m.tagW, h = m.tagH, x = round(clamp(m.px - w / 2, 8, max(8, S.w - w - 8)));
@@ -958,8 +992,10 @@
       seats: m => setSeats(m.list),
       act: m => perform(m.from, m.a, m.to),
       relay: setRelay,
+      "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },
       fly: setFly,
       point: setPoint,
+      "clear-points": clearPoints,
       say: m => say(m.from, m.text),
       light: m => setLight(m.rgb),
       wheel: setWheel,
@@ -970,7 +1006,7 @@
     watch.observe(box);
     fit();
     return {
-      box, tell(m) { if (!dead && hear[m.t]) hear[m.t](m); },
+      box, tell(m) { if (!dead && Object.hasOwn(hear, m.t)) hear[m.t](m); },
       actors, state: S, smooth, icon: actIcon,
       destroy() { dead = true; watch.disconnect(); cancelAnimationFrame(raf); clearTimeout(timer); box.remove(); },
     };
