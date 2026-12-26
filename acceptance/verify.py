@@ -70,6 +70,7 @@ def programs(group, env):
             yield desktop(name)
         yield desktop("drop", "--parts")
         yield desktop("recovery", "--limit")
+        yield accept("hall_peers")
     if group == "single":
         yield desktop("browse", "--zip")
         yield desktop("drop")

@@ -147,6 +147,10 @@
       return left > 0 ? .3 : .74;
     }
 
+    // 昵称属于真人。只有独坐时才有陪看角色，不能凭“团子”两个字判定。
+    const withCat = () => !inRoom() || st.room.members.length < 2;
+    const catName = () => myName() === CAT.name ? "猫咪团子" : CAT.name;
+    const isCat = name => withCat() && name === catName();
     function seats() {
       const word = { buffering: "缓冲中", loading: "加载中", missing: "缺片", catching_up: "追赶中", waiting: "待加入", away: "自己看" };
       let list;
@@ -158,7 +162,7 @@
           return { name: m.name, me: mine, look: mine ? myLook() : m.look || null, state, note: word[s] && !(mine && s === "away") ? m.name + " · " + word[s] : "" };
         });
       } else list = [{ name: "我", me: true, look: myLook(), state: "watch", note: "" }];
-      if (list.length < 2) list.push(CAT);
+      if (withCat()) list.push({ ...CAT, name: catName() });
       const me = list.find(m => m.me);
       if (me && st.playback.loaded && st.playback.buffering) { me.state = "doze"; me.note = me.name + " · 缓冲中"; }
       return list;
@@ -170,6 +174,8 @@
       frame = 0;
       if (dead) return;
       const want = goal();
+      penBoundary(want);
+      if (pendingPass && !canPass(want)) dropPass();
       if (want !== applied && !busy) { move(want); return; }
       const live = applied !== "off" && !hidden && st.playerVisible !== false && !flipping();
       if (line && applied !== "off" && scale !== global.devicePixelRatio) {     // 换到另一块缩放不同的屏幕
@@ -254,28 +260,41 @@
 
     // ---------------------------------------------------------------- 银幕的光
     let lightTimer = 0, lighting = false, bright = null, startled = 0;
-    function shine(live) {
-      if (!live || quiet.matches && bright != null) { clearTimeout(lightTimer); lightTimer = 0; return; }
-      if (!lightTimer && !lighting) lightTimer = setTimeout(sample, 60);
+    // 停住的同一帧只读一次。拖动后即便仍然暂停，也要刷新墙面和肩头的光。
+    let lightLive = false, sampled = null;
+    function stationary(p) { return p.paused || p.ended ? p.pos : quiet.matches ? -1 : null; }
+    function shine(live, wait = 60) {
+      lightLive = live;
+      const p = st.playback, at = stationary(p);
+      if (!live || dead || document.hidden || !p.loaded || p.has_video === false || loading()) {
+        clearTimeout(lightTimer);
+        lightTimer = 0;
+        sampled = null;
+        return;
+      }
+      if (sampled && sampled.entry === p.entry && sampled.at === at) return;
+      if (!lighting && !lightTimer) lightTimer = setTimeout(sample, wait);
     }
     async function sample() {
       lightTimer = 0;
       lighting = true;
-      const p = st.playback;
+      const p = st.playback, at = stationary(p);
+      sampled = null;
       try {
-        if (p.loaded && !loading() && !document.hidden) {
-          const got = await client.request("window.light", {});
-          if (got && Array.isArray(got.rgb) && got.rgb.length === 180) {
-            tell({ t: "light", rgb: got.rgb });
-            const y = got.rgb.reduce((sum, v) => sum + v, 0) / 180;
-            // 画面突然一亮，猫会吓一跳。别太频繁
-            if (bright != null && y - bright > 70 && !p.paused && now() - startled > 90000 && Math.random() < .5) { startled = now(); cat("shock", 60); }
-            bright = y;
-          }
+        const got = await client.request("window.light", {});
+        if (lightLive && !dead && p.entry === st.playback.entry && at === stationary(st.playback) &&
+            got && Array.isArray(got.rgb) && got.rgb.length === 180) {
+          if (at != null) sampled = { entry: p.entry, at };
+          tell({ t: "light", rgb: got.rgb });
+          const y = got.rgb.reduce((sum, v) => sum + v, 0) / 180;
+          // 画面突然一亮，猫会吓一跳。别太频繁
+          if (bright != null && y - bright > 70 && !p.paused && now() - startled > 90000 && Math.random() < .5) { startled = now(); cat("shock", 60); }
+          bright = y;
         }
       } catch (e) { void e; } finally { lighting = false; }
-      if (dead || applied === "off" || hidden || st.playerVisible === false) return;
-      lightTimer = setTimeout(sample, p.paused ? 2200 : quiet.matches ? 1500 : applied === "room" ? 380 : 900);
+      // 读取期间换片或改变了播放状态，尽快取新画面。窗口被遮住时降低重试频率。
+      const changed = p.entry !== st.playback.entry || at !== stationary(st.playback);
+      shine(lightLive, changed ? 60 : at != null ? 2200 : applied === "room" ? 380 : 900);
     }
 
     // ---------------------------------------------------------------- 做动作
@@ -287,15 +306,43 @@
       tokensAt = t;
       return tokens >= 1 && !!(tokens--, true);
     }
-    const seated = name => name === CAT.name ? !inRoom() || st.room.members.length < 2 : inRoom() ? st.room.members.some(m => m.name === name) : name === "我";
+    const seated = name => isCat(name) || (inRoom() ? st.room.members.some(m => m.name === name) : name === "我");
+    // 同一场次内短暂显示回传提示，给服务器 6 秒的时限留一点往返余量。
+    // 只在用户按键或选择轮盘时回传，明确指向另一位朋友时优先给那一位。
+    let pendingPass = null;
+    function canPass(view = applied) {
+      const p = pendingPass, r = st.room;
+      return p && !dead && !st.locked && !hidden && st.playerVisible !== false && view !== "off" &&
+        r.hall && p.session === r.session && p.item === r.currentItemId && now() < p.until &&
+        inRoom() && r.members.some(m => m.name === p.from && !m.me);
+    }
+    function dropPass() {
+      if (!pendingPass) return;
+      clearTimeout(pendingPass.show);
+      clearTimeout(pendingPass.hide);
+      pendingPass = null;
+      tell({ t: "return-pass", on: false });
+    }
+    function catchPass(from) {
+      dropPass();
+      pendingPass = { from, session: st.room.session, item: st.room.currentItemId, until: now() + 5200 };
+      pendingPass.show = setTimeout(() => {
+        if (canPass()) tell({ t: "return-pass", on: true });
+      }, quiet.matches ? 0 : 1050);
+      pendingPass.hide = setTimeout(dropPass, 5200);
+    }
     function act(id, to) {
-      if (applied === "off" || !ACTS[id]) return false;
+      if (applied === "off" || !Object.hasOwn(ACTS, id)) return false;
       const me = myName();
       if (to === me || !seated(to)) to = "";
       if (!allowed()) return true;
+      if (id === "popcorn") {
+        if (!to && canPass()) to = pendingPass.from;
+        dropPass();
+      }
       tell({ t: "act", from: me, a: id, to });
       tally(me, id);
-      const friend = to && to !== CAT.name;
+      const friend = to && !isCat(to);
       if (inRoom() && st.room.hall && (!to || friend)) {
         echo.push({ a: id, to: to || "", at: now() });
         call("room.act", friend ? { a: id, to } : { a: id }).catch(() => {});
@@ -336,22 +383,33 @@
         b.replaceChildren(c);
       }
     }
-    const cat = (id, ms, to) => { if (seated(CAT.name) && applied !== "off") setTimeout(() => tell({ t: "act", from: CAT.name, a: id, to: to || "" }), ms); };
+    const cat = (id, ms, to) => {
+      const name = catName(), entry = st.playback.entry, session = st.room.session;
+      setTimeout(() => {
+        if (!dead && applied !== "off" && isCat(name) && entry === st.playback.entry && session === st.room.session)
+          tell({ t: "act", from: name, a: id, to: to || "" });
+      }, ms);
+    };
     /** 一个人看的时候，团子会接话。 */
     function answer(id, to) {
-      if (!seated(CAT.name)) return;
+      if (!withCat()) return;
       const ms = 500 + Math.random() * 700;
       if (id === "cry") cat("pat", ms, myName());
       else if (id === "heart") cat("heart", ms + 500, myName());
-      else if (id === "popcorn" && to === CAT.name) cat("popcorn", 1900, myName());
+      else if (id === "popcorn" && isCat(to)) cat("popcorn", 1900, myName());
       else if (id !== "pat" && Math.random() < .8) cat(id, ms);
     }
 
-    let diary = [], diaryOf = null;                        // 这部片子里大家都干了什么，散场时用
+    let diary = [], diaryOf = null, diaryRoom = null, bestRelay = 0;                        // 这部片子里大家都干了什么，散场时用
+    function checkFilm() {
+      if (diaryOf === st.playback.entry && diaryRoom === st.room.session) return;
+      diary = []; bestRelay = 0;
+      diaryOf = st.playback.entry; diaryRoom = st.room.session;
+    }
     function tally(from, id) {
       const p = st.playback;
       if (!p.loaded || !(ACTS[id] && (!ACTS[id].hidden || id === "pat"))) return;
-      if (diaryOf !== p.entry) { diary = []; diaryOf = p.entry; }
+      checkFilm();
       if (diary.length < 2000) diary.push({ from, id, pos: p.pos || 0 });
     }
 
@@ -360,9 +418,14 @@
     const time = sec => { const s = Math.floor(sec), m = Math.floor(s / 60), two = n => String(n).padStart(2, "0"); return s >= 3600 ? Math.floor(m / 60) + ":" + two(m % 60) + ":" + two(s % 60) : two(m) + ":" + two(s % 60); };
     function receipt() {
       const p = st.playback, count = {}, label = { laugh: "大笑", clap: "鼓掌", cheer: "打 call", heart: "比心", popcorn: "爆米花", shock: "吓一跳", hide: "不敢看", cry: "哭了", pat: "摸头" };
-      const mine = diaryOf === p.entry ? diary : [];
+      checkFilm();
+      const mine = diary;
       for (const d of mine) count[d.id] = (count[d.id] || 0) + 1;
       const counts = Object.entries(count).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([id, n]) => [n, label[id]]);
+      if (bestRelay > 1) {
+        counts.unshift(["×" + bestRelay, "最高接力"]);
+        counts.length = Math.min(counts.length, 5);
+      }
       let best = null;                                     // 二十秒里动静最大的那一段
       for (const d of mine) {
         const near = mine.filter(o => o.pos >= d.pos && o.pos < d.pos + 20);
@@ -376,7 +439,7 @@
         moment = ({ laugh: "最好笑的是 ", shock: "最吓人的是 ", hide: "最不敢看的是 ", cry: "最好哭的是 ", cheer: "最燃的是 ", heart: "最心动的是 " }[top] || "最热闹的是 ") + time(best.at);
       }
       const names = inRoom() ? st.room.members.map(m => m.name) : ["我"];
-      if (names.length < 2) names.push(CAT.name);
+      if (names.length < 2) names.push(catName());
       const d = new Date(), two = n => String(n).padStart(2, "0");
       return { t: "ticket", title: p.title || "这部影片", when: d.getFullYear() + "." + two(d.getMonth() + 1) + "." + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()),
         people: names.length > 6 ? names.slice(0, 5).join("、") + " 等 " + names.length + " 人" : names.join("、"), counts, moment };
@@ -449,11 +512,27 @@
     }
 
     // ---------------------------------------------------------------- 激光笔
-    let pen = null;
+    let pen = null, penScene = null;
+    const pointing = () => inRoom() && st.room.hall && st.room.following && !st.room.waiting && !st.room.connecting &&
+      st.room.members.length > 1 && !st.room.loading && !loading() && !st.playback.buffering;
+    // 一笔只属于开始时所在的画面。切片、独看或回房不会带过去上一笔的落点。
+    function penBoundary(view) {
+      const r = st.room, p = st.playback;
+      const next = [view, r.session, r.currentItemId, r.clock?.rev, p.entry, !!pointing(),
+        !!r.following, !!st.locked, hidden || st.playerVisible === false || flipping() || document.hidden];
+      if (penScene && next.every((v, i) => v === penScene[i])) return;
+      if (penScene) {
+        endPen();
+        closeRing(false);
+        tell({ t: "clear-points" });
+      }
+      penScene = next;
+    }
     function startPen() {
-      if (pen || applied === "off" || !st.playback.loaded) return;
-      pen = { last: null, sent: 0, wait: [], timer: setInterval(flush, 80) };
-      track(true, false).then(at => { if (pen) draw(at); });
+      if (pen || applied === "off" || !st.playback.loaded || st.locked || hidden) return;
+      const stroke = pen = { last: null, sent: 0, wait: [], timer: setInterval(flush, 80),
+        item: st.room.currentItemId, session: st.room.session, rev: st.room.clock?.rev, share: pointing() };
+      track(true, false).then(at => { if (pen === stroke) draw(at); });
     }
     function draw(at) {
       if (!pen || !at || !pic) return;
@@ -464,7 +543,6 @@
       pen.wait.push(p);
       tell({ t: "point", from: myName(), pts: [p], on: true, mine: true });
     }
-    const pointing = () => inRoom() && st.room.hall && st.room.following && st.room.members.length > 1;
     function flush() {
       if (!pen || !pen.last) return;
       const t = now(), some = pen.wait;
@@ -473,16 +551,20 @@
       pen.sent = t;
       const step = Math.max(1, some.length / 12), pts = some.length ? Array.from({ length: Math.min(12, some.length) }, (_, i) => some[Math.min(some.length - 1, Math.round((i + 1) * step) - 1)]) : [pen.last];
       if (!some.length) tell({ t: "point", from: myName(), pts, on: true, mine: true });
-      if (pointing()) { pen.shared = true; call("room.act", { a: "point", pts, on: true, room_item_id: st.room.currentItemId }).catch(() => {}); }
+      if (pen.share && pointing() && pen.session === st.room.session && pen.item === st.room.currentItemId) {
+        pen.shared = true;
+        call("room.act", { a: "point", pts, on: true, room_item_id: pen.item, room_revision: pen.rev }).catch(() => {});
+      }
     }
-    function endPen() {
+    function endPen(finish = false) {
       if (!pen) return;
-      const { timer, shared } = pen;
+      if (finish && pen.wait.length) flush();           // 快点 Q 也能让朋友看到
+      const { timer, shared, item, session, rev } = pen;
       clearInterval(timer);
       pen = null;
       track(false);
       tell({ t: "point", from: myName(), pts: [], on: false, mine: true });
-      if (shared) call("room.act", { a: "point", pts: [], on: false, room_item_id: st.room.currentItemId }).catch(() => {});
+      if (shared && session === st.room.session && item === st.room.currentItemId) call("room.act", { a: "point", pts: [], on: false, room_item_id: item, room_revision: rev }).catch(() => {});
     }
 
     // ---------------------------------------------------------------- 手势
@@ -508,7 +590,7 @@
       return false;
     }
     // 坐后排时，银幕外面这一圈是网页。点墙和点画面一个意思：单击暂停，双击全屏。
-    const onWall = e => applied === "room" && !hidden && (e.target === stage || e.target === slot || slot.contains(e.target)) && !st.drawer;
+    const onWall = e => applied === "room" && !hidden && !st.locked && (e.target === stage || e.target === slot || slot.contains(e.target)) && !st.drawer;
     let tapTimer = 0;
     const pass = (kind, e) => { const r = slot.getBoundingClientRect(); gesture({ kind, x: clamp((e.clientX - r.left) / r.width, 0, 1), y: clamp((e.clientY - r.top) / r.height, 0, 1), shift: e.shiftKey, ctrl: e.ctrlKey, step: e.deltaY < 0 ? 1 : -1 }); };
     on(stage, "pointerdown", e => {
@@ -531,7 +613,7 @@
     on(global, "blur", () => { endPen(); closeRing(false); });
 
     function key(e) {
-      if (st.role === "panel" || !playing()) return false;
+      if (st.role === "panel" || st.locked || hidden || !playing()) return false;
       const k = e.key.toLowerCase();
       if (k === "h") {
         if (e.repeat || !possible()) return !e.repeat ? false : true;
@@ -553,7 +635,7 @@
     let held = "";
     on(document, "keyup", e => {
       const k = e.key.toLowerCase();
-      if (k === "q") endPen();
+      if (k === "q") endPen(true);
       else if (k === "r" && held) { held = ""; if (ring && !stay) closeRing(true); track(false); }
     });
 
@@ -561,7 +643,7 @@
     let foreign = -1e9, lookFor = null;
     /** 每条宿主和房间消息先从这里过。返回 true 表示不用再往下传。 */
     function event(type, p) {
-      if (type === "window.gesture") return st.role !== "panel" && onGesture(p);
+      if (type === "window.gesture") return st.role !== "panel" && !st.locked && !hidden && applied !== "off" && onGesture(p);
       if (type === "window.track") { moved(place(p)); return true; }
       if (type === "window.presentation" && p.aspect > .2 && p.aspect < 6 && Math.abs(p.aspect - aspect) > .002) { aspect = p.aspect; later(); }
       if (type === "window.drag") later();
@@ -580,16 +662,25 @@
       if (applied === "off" || (d.room_session && st.room.session && d.room_session !== st.room.session)) return;
       const mine = d.from === myName();
       if (d.a === "point") {
-        if (!mine && (d.on === false || Array.isArray(d.pts))) tell({ t: "point", from: d.from, pts: d.pts || [], on: d.on !== false });
+        if (d.room_revision != null && d.room_revision !== st.room.clock?.rev) return;
+        if (d.room_item_id != null && String(d.room_item_id) !== String(st.room.currentItemId)) return;
+        if (!mine && pointing() && (d.on === false || Array.isArray(d.pts))) tell({ t: "point", from: d.from, pts: d.pts || [], on: d.on !== false });
         return;
       }
-      if (!ACTS[d.a]) return;                              // 新版本才有的动作，不认识就算了
+      if (!Object.hasOwn(ACTS, d.a)) return;                              // 新版本才有的动作，不认识就算了
       const t = now();
       while (echo.length && t - echo[0].at > 6000) echo.shift();
       const i = mine ? echo.findIndex(e => e.a === d.a && e.to === (d.to || "")) : -1;
       if (i >= 0) echo.splice(i, 1);
       else { tell({ t: "act", from: d.from, a: d.a, to: d.to || "" }); tally(d.from, d.a); }
-      if (d.relay > 1 && d.to) tell({ t: "relay", from: d.from, to: d.to, relay: d.relay });
+      if (d.a === "popcorn" && d.to) {
+        if (!mine && d.to === myName()) catchPass(d.from);
+        if (d.relay > 1) {
+          checkFilm();
+          bestRelay = Math.max(bestRelay, d.relay);
+          tell({ t: "relay", from: d.from, to: d.to, relay: d.relay });
+        }
+      }
     }
     let was = { paused: true, entry: null };
     /** 页面每次重画以后调用。 */
@@ -626,7 +717,7 @@
         <div class="hall-picks" role="group" aria-label="形象">${KINDS.map(kind => `<button type="button" data-hall-kind="${kind}" title="${CAST[kind].name}" aria-label="${CAST[kind].name}" aria-pressed="${look.kind === kind}"><canvas></canvas></button>`).join("")}</div>
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
         <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔</span></div>
-        <small>${seated(CAT.name) ? "点一下团子可以摸摸，它还会追 Q 的光点" : "点朋友的头可以摸一摸"}</small>`;
+        <small>${withCat() ? "点一下团子可以摸摸，它还会追 Q 的光点" : "点朋友的头可以摸一摸<br>指向朋友按 <b>5</b> 传爆米花，接到后按 <b>5</b> 回传"}</small>`;
     }
     /** 菜单里换座位、换形象。拖颜色时边拖边变，松手再告诉房间。 */
     function bind(panel) {
@@ -667,6 +758,7 @@
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
       hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); } sync(); },
       destroy() {
+        dropPass();
         dead = true;
         endPen();
         abort.abort();

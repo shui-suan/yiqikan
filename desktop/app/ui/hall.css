@@ -81,3 +81,10 @@
 .hall-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding-top: 2px; font-size: var(--yqk-fs-xs); color: var(--yqk-text-muted); }
 .hall-keys span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .hall-keys b { padding: 1px 6px; border-radius: 4px; background: var(--yqk-surface-input); color: var(--yqk-text-secondary); font-weight: 600; }
+
+/* 一次短暂的回传机会，没有音效，也不会捕获鼠标。 */
+.hall-pass { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px;
+  padding: 4px 10px 4px 5px; border-radius: 9px; color: #ffe5ab; background: rgba(31, 22, 29, .93);
+  border: 1px solid #e2ae555e; box-shadow: 0 3px 9px #08081345; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.hall-pass kbd { min-width: 18px; border-radius: 5px; text-align: center; font: 700 12px/18px "Segoe UI", sans-serif;
+  background: #ffda89; color: #35232a; box-shadow: 0 1px 0 #a37c48; }

@@ -43,7 +43,7 @@
 
   /** 没挑过形象的人，按名字给一个固定的，谁看到的都一样。 */
   function lookOf(name, look) {
-    if (look && CAST[look.kind] && Number.isFinite(look.hue)) return look;
+    if (look && Object.hasOwn(CAST, look.kind) && Number.isFinite(look.hue)) return look;
     let h = 2166136261;
     for (const ch of String(name)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
     const kind = KINDS[h % KINDS.length];

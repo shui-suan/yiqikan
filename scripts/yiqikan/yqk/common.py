@@ -110,19 +110,26 @@ def as_int(value):
 
 # The hall is an optional protocol-1 extension. Rebuild both messages from
 # bounded fields on BOTH sides. Never forward e.g. supplied names or URLs.
+def _hall_key(value):
+    # UI packs are keyed by plain JS object properties. Lowercase letters
+    # already exclude all inherited keys except this one. This applies to
+    # action/costume ids, never to a viewer's display name.
+    return (isinstance(value, str) and value != "constructor"
+            and re.fullmatch("[a-z]{1,16}", value) is not None)
+
+
 def hall_look(value):
     if not isinstance(value, dict):
         return None
     kind, hue = value.get("kind"), as_number(value.get("hue"))
-    if (not isinstance(kind, str) or not re.fullmatch("[a-z]{1,16}", kind)
-            or hue is None or not 0 <= hue <= 360):
+    if not _hall_key(kind) or hue is None or not 0 <= hue <= 360:
         return None
     return {"kind": kind, "hue": round(hue, 2)}
 
 
 def hall_act(msg, members):
     action, target = msg.get("a"), msg.get("to")
-    if not isinstance(action, str) or not re.fullmatch("[a-z]{1,16}", action):
+    if not _hall_key(action):
         return None
     if action != "point":
         if target is None:

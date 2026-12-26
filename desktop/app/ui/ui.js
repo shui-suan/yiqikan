@@ -1625,6 +1625,9 @@
             Object.keys(next).every(k => k === "pos" || k === "buffered_until" || Object.is(next[k], previous[k]))) {
           if (showPlayerStage()) renderTimes();
           else if (next.pos !== previous.pos) updateLandingTime();
+          // A paused seek can arrive as a position-only update. The hall
+          // must resample that frame without polling during normal pauses.
+          if (next.paused && next.pos !== previous.pos) hall?.update();
           return;
         }
         renderDeck();

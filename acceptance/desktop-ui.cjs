@@ -3048,6 +3048,82 @@ hallCheck("按住 Q 才有激光，成批发给房间，松手收尾；朋友断
   await p.waitForSelector(".hall-point", { state: "detached" });
 });
 
+hallCheck("快点 Q 能传到，跳转立即收笔，按住 Q 回房不能恢复旧轨迹", async p => {
+  await p.mouse.move(330, 290);
+  await p.evaluate(() => room("room.state", { active: true, following: true, playback: { rev: 8, paused: true } }));
+  await p.keyboard.press("q");
+  await p.waitForFunction(() => sent.some(s => s.on === false));
+  assert.deepEqual(await p.evaluate(() => [sent[0].on, sent[0].room_revision, sent.at(-1).on]), [true, 8, false]);
+  await p.keyboard.down("q");
+  await p.mouse.move(480, 320);
+  await p.waitForFunction(() => sent.at(-1).on);
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "point", on: true, room_revision: 8, pts: [[.33, .77]] }));
+  await p.waitForSelector(".hall-point");
+  await p.evaluate(() => {
+    room("room.state", { active: true, following: true, playback: { rev: 9, paused: true } });
+    room("room.act", { from: "阿屿", a: "point", on: true, room_revision: 8, pts: [[.8, .3]] });
+  });
+  assert.equal(await p.locator(".hall-point").count(), 0);
+  await p.keyboard.up("q");
+  await p.keyboard.down("q");
+  await p.mouse.move(580, 420);
+  await p.waitForFunction(() => sent.at(-1).on && sent.at(-1).room_revision === 9);
+  await p.evaluate(() => {
+    room("room.state", { active: true, following: false });
+    sent.length = 0;
+  });
+  await p.mouse.move(200, 200);
+  await p.evaluate(() => room("room.state", { active: true, following: true }));
+  await p.mouse.move(250, 240);
+  await p.waitForTimeout(510);
+  await p.keyboard.up("q");
+  assert.equal(await p.evaluate(() => sent.some(s => s.on)), false);
+});
+
+hallCheck("同名的团子是真朋友，5 回传一次，离座就清掉目标", async p => {
+  await p.evaluate(() => {
+    window.members = YqkPreview.app.getState().room.members;
+    room("room.members", { members: members.map(m => m.me ? m : { ...m, name: "团子" }) });
+    room("room.act", { a: "popcorn", from: "团子", to: "小明", relay: 5 });
+  });
+  await p.waitForSelector(".hall-pass:not([hidden])");
+  await p.mouse.move(350, 230);
+  await p.keyboard.press("5");
+  await p.waitForFunction(() => sent.some(s => s.a === "popcorn"));
+  assert.equal(await p.evaluate(() => sent.at(-1).to), "团子");
+  await p.waitForSelector(".hall-pass", { state: "hidden" });
+  await p.keyboard.press("5");
+  await p.waitForFunction(() => sent.filter(s => s.a === "popcorn").length === 2);
+  assert.equal(await p.evaluate(() => sent.at(-1).to), undefined);
+  await p.evaluate(() => {
+    room("room.act", { a: "popcorn", from: "团子", to: "小明" });
+    room("room.members", { members });
+  });
+  await p.waitForTimeout(1300);
+  assert.equal(await p.locator(".hall-pass:visible").count(), 0);
+});
+
+hallCheck("静止画面取色一次，暂停时换帧、恢复播放都能继续更新", async p => {
+  await p.evaluate(async () => {
+    const m = YqkPreview.mock, ask = m.request;
+    window.reads = 0;
+    m.request = (type, d) => {
+      if (type === "window.light") reads++;
+      return ask.call(m, type, d);
+    };
+    await m.request("control.pause");
+  });
+  await p.waitForFunction(() => reads > 0 && YqkPreview.app.getState().playback.paused);
+  const n = await p.evaluate(() => reads);
+  await p.waitForTimeout(2450);
+  assert.equal(await p.evaluate(() => reads), n);
+  await p.evaluate(() => film({ paused: true, pos: 111.5 }));
+  await p.waitForFunction(n => reads > n, n);
+  const after = await p.evaluate(() => reads);
+  await p.evaluate(() => YqkPreview.mock.request("control.play"));
+  await p.waitForFunction(n => reads >= n + 2, after);
+});
+
 hallCheck("加载时合上幕布，首帧迟迟不来也会拉开；散场有小票，点一下收起", async p => {
   await p.evaluate(() => YqkPreview.mock.request("control.pause"));
   await p.evaluate(() => film({ replacing: true, loading: true, title: "葬送的芙莉莲 第 12 话" }));
