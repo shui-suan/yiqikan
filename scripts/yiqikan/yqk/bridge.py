@@ -25,11 +25,12 @@ from . import queue_store
 from . import comments
 from . import subtitles
 from .common import (APP_VERSION, BridgeError, as_number, as_pos, fmt_time, item_label, now,
-                     room_title, web_label, without_paths)
+                     live_page, room_title, web_label, without_paths)
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
 from .history import PAGE as HISTORY_PAGE
 from .history import History, id_of, item_for, key_of
+from .live import LiveWindow, RECOVERY_INTERVAL
 from .mpvipc import MpvError, MpvIpc, sample_position
 from .quality import QualitySwitch
 from .queue_store import QueueStore, make_item, public_label, target_of
@@ -125,6 +126,8 @@ class Bridge:
                                lock_timeout=.04)
         self.queue = None
         self.m = {k: None for k in OBSERVED}
+        self.live_window = LiveWindow()
+        self._live_recovery_after = 0.0
         self.pos = self.tick_sample_at = None
         self._buffer_probe = self._buffered_until = None
         self._seek_started = None
@@ -278,7 +281,7 @@ class Bridge:
     async def _intercept(self, kind, payload, origin):
         for p in list(self.plugins.values()):
             if kind in ("control.boost", "control.seek", "control.rate", "control.play", "control.pause",
-                        "control.toggle_pause") and p.plugin_id == "sync":
+                        "control.toggle_pause", "control.live_edge") and p.plugin_id == "sync":
                 # A refused room operation must not fall through to the
                 # standalone player and change it while still synchronized.
                 try:
@@ -511,6 +514,10 @@ class Bridge:
             prop, value = e.get("name"), e.get("data")
             old = self.m.get(prop)
             self.m[prop] = value
+            if prop == "pause":
+                self.live_window.pause(value)
+            elif prop == "duration" and self.live_window.grew(value):
+                await self._mark_live()
             if self._previews and old != value:
                 if prop in ("path", "vid"):
                     self._previews.clear()
@@ -526,7 +533,20 @@ class Bridge:
                         title = self.m.get("media-title")
                         self.history.learn_title(title)
                         self._late_title(title, path)
-            await self.emit("mpv.event", dict(e, old=old))
+            delayed = False
+            if prop == "paused-for-cache" and self.live_window.live:
+                ready = (self.frame_ready and not self.m.get("pause") and not self.m.get("eof-reached")
+                         and self._share_source and not self._short_open and not self.pending_trust
+                         and not self.loading and self._quality.active is None)
+                if self.live_window.buffering(value, ready) and now() >= self._live_recovery_after:
+                    # Bound retries across loadfile (which replaces LiveWindow).
+                    self._live_recovery_after = now() + RECOVERY_INTERVAL
+                    delayed = True
+            local = delayed and not self._owned()
+            await self.emit("mpv.event", dict(e, old=old, live_delayed=delayed))
+            if local:
+                await self._go_live(IN_MPV)
+                return
             if prop == "focused":
                 if value and self.control:
                     self.control.touch()
@@ -560,6 +580,7 @@ class Bridge:
             self.item_id = None
             self._share_source = None
             self._needs_title = False
+            self.live_window = LiveWindow()
             self.m["media-title"] = None
             self.pos = None
             self._clear_buffer()
@@ -645,6 +666,9 @@ class Bridge:
         # Prefer the URL the user requested over a resolved stream URL. A property
         # change alone (including path changes between files) is not confirmation.
         self._share_source = (self.entry, path, ld["target"] if ld else path) if path else None
+        await self.live_window.identify(self.mpv, ld["target"] if ld else path)
+        if self.live_window.live:
+            await self._mark_live()
         await self.emit("media.loaded", {"path": path, "origin": origin})
         if ld is not None:
             self._remember_item(ld)
@@ -653,8 +677,9 @@ class Bridge:
             self._match_item(path)
         if self._owned():
             self.item_id = None            # a room is in charge of this one
-        self.history.begin(ld["item"] if ld is not None else item_for(path) if path else None,
-                           self.m.get("media-title"))
+        if not self.live_window.live:
+            self.history.begin(ld["item"] if ld is not None else item_for(path) if path else None,
+                               self.m.get("media-title"))
         if self.m.get("vid") is False:
             self.frame_ready = True
         return True
@@ -727,7 +752,10 @@ class Bridge:
                 self._share_source = (entry, path, path)
                 self.pos = pos
                 self.frame_ready = True
-                if self.history.enabled:
+                await self.live_window.identify(self.mpv, path)
+                if self.live_window.live:
+                    await self._mark_live()
+                elif self.history.enabled:
                     # Only resume an existing record. A deleted record must stay deleted.
                     try:
                         item = item_for(path)
@@ -751,6 +779,7 @@ class Bridge:
             self._seek_started = None
             self.frame_ready = False
             self._share_source = None
+            self.live_window = LiveWindow()
             self._quality.reset()
             self._comment_feed = None
             self._overlays.clear()
@@ -843,6 +872,7 @@ class Bridge:
         await self.emit("mpv.event", {"event": "end-file", "reason": "stop",
                                       "playlist_entry_id": self.entry})
         self.item_id = self.entry = self.pos = None
+        self.live_window = LiveWindow()
         if self._previews:
             self._previews.clear()
         self._seek_started = None
@@ -858,6 +888,8 @@ class Bridge:
         self._push_playback()
 
     async def _on_eof(self):
+        if self.live_window.live:
+            return  # a closed connection isn't a completed film
         self._history(ended=True)
         if self.item_id is None or self.loading is not None or self._owned():
             return
@@ -883,7 +915,7 @@ class Bridge:
         # Query once for both local views. Never observe cache state: mpv can
         # publish it many times per second, including every old seek range.
         pos, duration = as_pos(self.pos), as_pos(self.m.get("duration"))
-        if (not self.control or not self.control.listening("playback")
+        if (self.live_window.live or not self.control or not self.control.listening("playback")
                 or not self.frame_ready or self.loading is not None or self._seek_started is not None
                 or self._quality.active is not None or self.m.get("eof-reached")
                 or pos is None or not duration or pos >= duration):
@@ -1087,7 +1119,7 @@ class Bridge:
         self._clear_buffer()
         self._quality.reset()
         target = target_of(item)
-        start = item.get("start_pos") or 0.0
+        start = 0.0 if live_page(target) else item.get("start_pos") or 0.0
         await self.emit("media.opening", {"target": target, "origin": origin})
         await self.hold_open("queue")
         self.item_id = None
@@ -1180,7 +1212,8 @@ class Bridge:
         def num(v):
             return round(v, 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         path = self.m.get("path")
-        buffered = bool(path) and self.frame_ready and self.loading is None and self._quality.active is None
+        buffered = (bool(path) and not self.live_window.live and self.frame_ready
+                    and self.loading is None and self._quality.active is None)
         title = self.m.get("media-title")
         src = self._comment_source()
         if not path:
@@ -1193,7 +1226,9 @@ class Bridge:
             title = os.path.basename(path)
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "comments": {"platform": src[0], "entry": self.entry} if src else None,
-                "pos": num(self.pos), "dur": num(self.m.get("duration")), "rate": num(self.m.get("speed")) or 1.0,
+                "live": bool(path and self.live_window.live),
+                "pos": num(self.pos), "dur": None if self.live_window.live else num(self.m.get("duration")),
+                "rate": num(self.m.get("speed")) or 1.0,
                 "buffered_until": num(self._buffered_until) if buffered else None,
                 "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
                 "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
@@ -1287,6 +1322,8 @@ class Bridge:
                 raise BridgeError("BAD_REQUEST", "请在桌面端插件市场中操作")
             return self._market().request(kind[7:], payload)
         if kind == "playback.preview":
+            if self.live_window.live:
+                raise BridgeError("LIVE_STREAM", "直播没有固定时间轴，无法预览历史画面")
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("BAD_REQUEST", "请在桌面播放器中预览画面")
             if self._previews is None:
@@ -1373,19 +1410,32 @@ class Bridge:
             return res
 
         # everything below changes what is playing: plugins may take it over
-        if ("entry" in payload and (kind in ("control.seek", "control.play", "control.pause",
-                                             "control.toggle_pause", "control.rate") or
-                                    (kind == "control.boost" and payload.get("rate") is not None))):
+        if kind == "control.live_edge":
+            if origin != "entry:desktop":
+                raise BridgeError("FORBIDDEN", "请在本机播放器中回到直播")
+            if set(payload) - {"entry", "room_session", "room_item_id"}:
+                raise BridgeError("BAD_REQUEST", "回到最新只接受当前播放标识")
+            self.share_source(payload.get("entry"))
+            if not self.live_window.live:
+                raise BridgeError("NOT_LIVE", "当前播放的不是直播")
+        boost = kind == "control.boost" and payload.get("rate") is not None
+        if ("entry" in payload and (boost or kind in ("control.seek", "control.play", "control.pause",
+                                                      "control.toggle_pause", "control.rate", "control.live_edge"))):
             if (type(payload["entry"]) is not int or self.entry != payload["entry"]
                     or self.loading is not None or not self.m.get("path")):
                 raise BridgeError("STALE_MEDIA", "影片已更换或正在加载，请稍后重试")
             if payload.get("room_session") is not None and "sync" not in self.plugins:
                 raise BridgeError("STALE_ROOM", "已离开房间，这次操作已取消")
+        if self.live_window.live and (boost or kind in ("control.seek", "control.rate")):
+            raise BridgeError("LIVE_STREAM", "直播不支持跳转和倍速，请使用回到最新")
         by = await self._intercept(kind, payload, origin)
         if by:
             if kind == "control.boost":
                 return {"boost": payload.get("rate") is not None}
             return {"handled_by": by}
+        if (kind == "control.live_edge" or self.live_window.live and self.live_window.stale()
+                and self.m.get("pause") and kind in ("control.play", "control.toggle_pause")):
+            return await self._go_live(origin)
         if kind == "open":
             if payload.get("driver") == "browser":
                 raise BridgeError("PLAYER_UNAVAILABLE", "还不支持在浏览器里放")
@@ -1405,6 +1455,53 @@ class Bridge:
         if kind.startswith("control."):
             return await self._control(kind[8:], payload)
         raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
+
+    async def _mark_live(self):
+        self.live_window.live = True
+        self.live_window.pause(self.m.get("pause"))
+        self._clear_buffer()
+        if self._previews:
+            self._previews.clear()
+        self.history.begin(None)
+        # Do not carry a film's speed (or a held boost) into a broadcast.
+        # The file-local option lets mpv restore it on the next movie.
+        if self.held_speed is not None:
+            await self._control("boost", {})
+        if abs((self.m.get("speed") or 1) - 1) > .001:
+            await self.mpv.set("file-local-options/speed", 1.0)
+
+    async def live_source(self):
+        # A native switch can precede its queued start-file notification.
+        # Never let a delayed click or a recovered stream cancel that switch.
+        entry = self.entry
+        source = self.share_source(entry)
+        if not self.live_window.live or not is_url(source):
+            raise BridgeError("NOT_LIVE", "当前直播源无法重新打开")
+        if self._short_open or self.pending_trust:
+            raise BridgeError("BUSY", "正在打开其他影片，请稍后重试")
+
+        async def check():
+            index = await self.mpv.get("playlist-pos")
+            return (type(index) is int and index >= 0
+                    and await self.mpv.get("playlist/%d/id" % index) == entry
+                    and await self.mpv.get("path") == self.m.get("path"))
+        try:
+            valid = await asyncio.wait_for(check(), 1.5)
+        except asyncio.TimeoutError:
+            valid = False
+        if not valid or self.share_source(entry) != source:
+            raise BridgeError("STALE_MEDIA", "直播源已变更或播放器暂时无响应")
+        return source
+
+    async def _go_live(self, origin):
+        # Reuse the confirmed URL, never a redirect or a user-supplied URL.
+        source = await self.live_source()
+        item = self.store.get(self.item_id) if self.item_id else None
+        keep = bool(item and same_target(target_of(item), source))
+        if not keep:
+            item = make_item({"input": source})
+        return await self._play_target(dict(item, start_pos=0), origin, host_of(source),
+                                       keep, source if keep else None)
 
     async def _qualities(self):
         # The desktop gets only track ids and numeric metadata, never track titles,

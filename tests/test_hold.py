@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 from yqk.bridge import Bridge
+from yqk.live import LiveWindow
 from yqk.common import BridgeError, now
 from yqk.plugins.sync import SyncPlugin
 
@@ -177,6 +178,7 @@ class HoldTests(unittest.IsolatedAsyncioTestCase):
     async def test_bridge_does_not_bypass_room_rejection(self):
         s = self.sync
         bridge = Bridge.__new__(Bridge)
+        bridge.live_window = LiveWindow()
         bridge.plugins = {"sync": s}
         bridge._control = AsyncMock()
         s.loading = {"id": 8}

@@ -206,6 +206,7 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 |---|---|---|---|
 | `control.play` / `control.pause` | 【第一批】 | `{}` | 继续 / 暂停播放。 |
 | `control.toggle_pause` | 【第一批】 | `{}` | 切换播放/暂停。 |
+| `control.live_edge` | Windows 桌面 | `{ "entry": 7, "room_session": null, "room_item_id": null }` | 仅在本机重新打开刚确认的直播源。跟房时两项房间标识均必填。 |
 | `control.seek` | 【第一批】 | `{ "pos": 179.0, "mode?": "absolute\|relative" }` | 跳转进度（秒，下限钳制为 0）。 |
 | `control.rate` | 后续 | `{ "rate": 1.25 }` | 设置倍速（范围 `0.25 ~ 4.0`）。 |
 | `control.boost` | 桌面 | `{ "rate": 2 }` 或 `{ "rate": null }` | 长按临时变速。第一次按下时记住原倍速，`null` 恢复，没有在长按时也返回成功，可以重复发。返回 `{ "boost": true }` 或 `{ "boost": false }`。在房间里跟着房间看同一部片时，同步插件会先让本机转为自己看，不带动朋友；追赶进行中则暂停追赶，松开后继续。期间用 `control.rate` 手动选倍速会取消恢复。 |
@@ -250,7 +251,7 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 |---|---|---|
 | `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history", "appearance" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。旧版快照可缺少 `appearance`。 |
 | `appearance.updated` | `{ "seekbar": null, "theme": null }`，启用时分别为六个和四个数字组成的对象 | 仅发给本机 `plugins` 订阅者。事件和快照中的 `appearance` 总是同时包含两项，`null` 只恢复对应项目的默认值。旧客户端可能缺少 `theme`。见[外观参数](MARKET.md#进度条外观)。 |
-| `playback.updated` | `{ "paused", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
+| `playback.updated` | `{ "paused", "live", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
 | `history.updated` | 同 `history.list` | 观看历史新增、看完、删除、清空时推送；只换位置不推。控制会话订阅主题 `history`。 |
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
 | `plugin.event` | `{ "plugin_id": "sync", "name": "members_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
@@ -387,6 +388,13 @@ class BridgePlugin:
 ## Test15 的播控目标
 
 `control.seek`、`control.toggle_pause`、`control.play`、`control.pause`、`control.rate` 和开始临时倍速的 `control.boost` 可附 `entry`（mpv 编号）、`room_session` 和 `room_item_id`（字符串）。不在房间时后两项为 null。两扇桌面窗口均带上当前目标，操作送达时目标已变化会返回 `STALE_MEDIA` 或 `STALE_ROOM`。旧客户端省略这些字段仍可使用。松开临时倍速无须匹配目标，以免卡在加速状态。
+
+### 直播与回到最新
+
+- 本机 `playback.updated.live` 和快照 `playback.live` 表示实际播放的内容。房间插件的 `ui.playback.live` 和 `room_updated.playback.live` 只描述房间。个人看直播时房间可以播放普通影片，反过来也成立。顶层 `mode: "live"` 只表示桥已连接。旧版没有直播字段时按原来的点播交互处理。
+- 本机直播的 `dur` 和 `buffered_until` 为 `null`。`pos` 只代表本机播放窗口中的读数，不能用来计算公共进度、百分比或落后时间。隐藏进度条、预览、追赶和倍速。播放、暂停、音量、字幕、聊天和放映厅继续可用。对直播调用 `control.seek`、`control.rate`、发起 `control.boost` 或 `playback.preview` 会得到 `LIVE_STREAM`。
+- Windows 桌面调用 `control.live_edge`。传当前本机 `entry`，跟房播放还必须传本机 `room_session` 和字符串形式的 `room_item_id`。不接受网址、路径、`scope` 或其他字段。后端再次核对 mpv 当前条目和已确认的源。操作仅重开当前设备，房主控制模式下普通成员也可操作，无须取得公共播控权。换片、重连、非直播或房间暂停时分别返回 `STALE_MEDIA`、`STALE_ROOM`、`NOT_LIVE`、`LIVE_PAUSED`。房间回复 `handled_by: "sync"` 表示已接受，实际起播须看新 `entry` 的 `ready`。个人播放在载入后回复 `status: "loaded"`。
+- 直播暂停达到 3 秒后继续播放会尝试重开。已经起播的直播连续缓冲达到 3 秒，且仍处于可播放状态时，恢复后可自动重开，30 秒内最多一次。主动暂停、换片、换轨或房间失联时不应强制回到最新。用户仍可手动操作。具体画面取决于平台提供的分片。
 
 ## Test15 的短链接与播放确认
 

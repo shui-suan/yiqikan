@@ -12,7 +12,7 @@ import urllib.request
 from collections import deque
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
-from .common import MAX_TITLE, as_int, bare_filename, item_label
+from .common import MAX_TITLE, as_int, bare_filename, item_label, live_page
 
 log = logging.getLogger("yiqikan.media")
 
@@ -96,6 +96,9 @@ def normalize_url(url: str) -> str:
     host = (parts.hostname or "").lower()
 
     if host == "bilibili.com" or host.endswith(".bilibili.com"):
+        if live_page(url):
+            # The public room number is sufficient to share a broadcast.
+            return "https://live.bilibili.com/" + parts.path.rstrip("/").rsplit("/", 1)[-1]
         video = _bili_video(parts)
         if video:
             vid, part = video

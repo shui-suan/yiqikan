@@ -75,21 +75,21 @@ class Stream:
 
 
 @asynccontextmanager
-async def client(root, name, port, *, invitation=None):
+async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge):
     root = root / name
     root.mkdir()
     pipe = (r"\\.\pipe\yiqikan-desktop-" + secrets.token_hex(12) if os.name == "nt"
             else str(root / "yiqikan-desktop-test.sock"))
     config = Config(dict(name=name, room="test", auto_connect="no" if invitation else "yes",
                          server="127.0.0.1:%d" % port,
-                         trusted_domains="127.0.0.1", plugins="sync", ready_at_start="yes"))
+                         trusted_domains="127.0.0.1", plugins="sync,hall" if hall else "sync", ready_at_start="yes"))
     proc = subprocess.Popen([MPV, "--no-config", "--load-scripts=no", "--no-terminal",
                              "--vo=null", "--no-audio", "--force-window=no", "--idle=yes", "--ytdl=no",
                              "--keep-open=yes", "--network-timeout=10", "--curl-buffer-size=1MiB",
                              "--curl-max-request-size=4MiB", "--cache-secs=15", "--demuxer-max-bytes=" + CACHE,
                              "--demuxer-max-back-bytes=8MiB", "--user-agent=" + name,
                              "--input-ipc-server=" + pipe], cwd=root, creationflags=FLAGS)
-    b = Bridge(pipe, config, script_dir=str(root), data_dir=str(root), control=bool(invitation))
+    b = bridge(pipe, config, script_dir=str(root), data_dir=str(root), control=bool(invitation))
 
     # Count commands sent by the bridge, not mpv's internal decoder events.
     seeks = []

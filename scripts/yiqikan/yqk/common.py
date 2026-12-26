@@ -203,6 +203,19 @@ def bare_filename(name):
             and not name.endswith(".") and not any(c in name for c in '/\\:*?"<>|'))
 
 
+def live_page(uri):
+    """An actual Bilibili room URL, never a recording or an arbitrary HLS file."""
+    if not isinstance(uri, str):
+        return False
+    try:
+        parts = urlsplit(uri)
+        return (parts.scheme in ("http", "https") and parts.hostname == "live.bilibili.com"
+                and parts.username is None and parts.port in (None, 80, 443)
+                and re.fullmatch(r"/(?:(?:blanc|h5)/)?[1-9][0-9]{0,18}/?", parts.path) is not None)
+    except ValueError:
+        return False
+
+
 def validate_item(raw):
     """Validate a playlist item coming from the network.
 

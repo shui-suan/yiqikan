@@ -25,7 +25,7 @@ from . import avatar
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
-                     report_label, room_title, same_item, validate_item)
+                     live_page, report_label, room_title, same_item, validate_item)
 
 MAX_ROOMS = 200
 MAX_MEMBERS = 50
@@ -57,6 +57,7 @@ class Conn:
         self.peer = writer.get_extra_info("peername")
         self.last_seen = now()
         self.hall = False
+        self.live = False
         self.art = False
         self._limit = RateLimit(30, 60)
 
@@ -178,6 +179,9 @@ class Room:
         self.items = []
         self._last_index = 0
         self.current = None
+        self.live = False
+        self.legacy_offset = 0.0
+        self.selected_by = None
         self.owner = None
         self.control_mode = "free"
         self.rate = 1.0
@@ -200,12 +204,15 @@ class Room:
         self.members_dirty = False
 
     def pos_now(self, t):
+        if self.live:
+            return 0.0  # different playback windows have different PTS origins
         return self.pos if self.paused else self.pos + (t - self.at) * self.rate
 
     def state_msg(self, t, cause):
         return {"t": "state", "rev": self.rev, "paused": self.paused,
                 "ended": self.ended, "pos": round(self.pos_now(t), 3), "at": t, "by": self.by,
-                "cause": cause, "ref": self.ref, "rate": self.rate}
+                "cause": cause, "ref": self.ref, "rate": 1.0 if self.live else self.rate,
+                "live": self.live}
 
     def playlist_msg(self, by, cause):
         return {"t": "playlist", "items": self.items, "current": self.current,
@@ -332,7 +339,7 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            conn.send({"t": "welcome", "v": PROTO_VERSION, "hall": True, "art": True, "server": "yiqikan-server/" + APP_VERSION,
+            conn.send({"t": "welcome", "v": PROTO_VERSION, "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
             if not line:
@@ -385,6 +392,7 @@ class Server:
         room = clean_text(msg.get("room"), MAX_ROOM) or "default"
         sid = clean_text(msg.get("sid"), 64)
         conn.hall = msg.get("hall") is True
+        conn.live = msg.get("live") is True
         conn.art = msg.get("art") is True
         return self._join(conn, name, room, sid)
 
@@ -420,11 +428,16 @@ class Server:
         conn.member = m
         if room.owner is None or (old is room.owner and event is None):
             room.owner = m
+        if old is not None and event is None and old is room.selected_by:
+            room.selected_by = m
         room.members[name] = m
         room.empty_since = None
         t = now()
         conn.send({"t": "joined", "name": name, "room": room.name})
-        conn.send(room.snapshot(t))
+        snapshot = room.snapshot(t)
+        if room.live and getattr(conn, "live", False) is not True:
+            snapshot["state"]["pos"] = room.legacy_offset
+        conn.send(snapshot)
         if room.trash:
             conn.send(room.trash_msg())
         self._broadcast(room, room.members_msg(event))
@@ -439,6 +452,8 @@ class Server:
         room = m.room
         if room.members.get(m.name) is m:
             del room.members[m.name]
+            if room.selected_by is m:
+                room.selected_by = None
             if room.owner is m:
                 room.owner = next(iter(room.members.values()), None)
                 if room.owner is None:
@@ -455,7 +470,33 @@ class Server:
             # list. A subsequent mutation cannot change an earlier revision.
             data = encode(msg)
             for m in list(room.members.values()):
-                m.conn.send(data)
+                if room.live and msg.get("t") in ("state", "sync") and getattr(m.conn, "live", False) is not True:
+                    legacy = self._legacy_live_state(m, msg)
+                    if legacy is not None:
+                        m.conn.send(encode(legacy))
+                else:
+                    m.conn.send(data)
+
+    @staticmethod
+    def _legacy_live_state(m, msg):
+        # Old players need regular sync packets for the laser pointer. A
+        # shared time would seek them to another viewer's unrelated origin.
+        # Echo only this connection's own fresh clock, never another user's.
+        if msg.get("cause") == "live":
+            return None
+        room, r = m.room, m.report
+        if r and r["item"] == room.current and r["pos"] is not None:
+            age = max(0, msg["at"] - r["at"])
+            if msg["t"] == "sync" and (age > 2 or r["rev"] != room.rev or r["buffering"]):
+                return None
+            pos = r["pos"]
+            if not r["paused"] and not r["buffering"]:
+                pos += min(REPORT_FRESH, age)
+        elif msg["t"] == "sync" and not (r and r["view"] in ("waiting", "away")):
+            return None  # no position during a load, never seek back to zero
+        else:
+            pos = room.legacy_offset
+        return dict(msg, pos=round(pos, 3))
 
     # -------------------------------------------------------------- handlers
     def _on_ping(self, m, msg):
@@ -483,15 +524,29 @@ class Server:
         idx = (room.find(item) if item is not None and item == room.current and view is None
                and loading is None and missing is None else -1)
         active = idx >= 0
+        # A trusted controller's demuxer can identify a rolling playlist
+        # after loading. Never infer this from a missing duration alone.
+        if (active and rev == room.rev and msg.get("live") is True
+                and getattr(m.conn, "live", False) is True and room.items[idx]["kind"] == "url"
+                and (room.owner is m or room.control_mode == "free" and room.selected_by is m)):
+            offset = as_pos(msg.get("live_offset"))
+            if not room.legacy_offset and offset is not None and .5 < offset <= 120:
+                room.legacy_offset = round(offset, 3)
+            if not room.live:
+                room.live = True
+                room.ended, room.burst, room.ref = False, None, None
+                room.pos, room.at = 0.0, t
+                room.rev += 1
+                self._broadcast(room, room.state_msg(t, "live"))
         f = msg.get("file")
         file_info = None
         if active and isinstance(f, dict):
             file_info = {"name": report_label(room.items[idx])[:MAX_FILENAME]}
             size = as_int(f.get("size"))
-            if size is not None and 0 <= size < 2 ** 53:
+            if not room.live and size is not None and 0 <= size < 2 ** 53:
                 file_info["size"] = size
             dur = as_pos(f.get("dur"))
-            if dur is not None:
+            if not room.live and dur is not None:
                 file_info["dur"] = round(dur, 3)
         buffering = active and bool(msg.get("buffering"))
         r = {
@@ -521,7 +576,7 @@ class Server:
         """Only finish an active, matching revision at the end of its clock.
         A spectator's own EOF, a stale EOF and a second viewer's EOF are inert."""
         room, r = m.room, m.report
-        if (room.paused or room.current is None or r["item"] != room.current
+        if (room.live or room.paused or room.current is None or r["item"] != room.current
                 or r["rev"] != room.rev or r["view"] or r["buffering"]):
             return
         owner = room.owner.report or {}
@@ -584,6 +639,10 @@ class Server:
         pos = as_pos(msg.get("pos"))
         if op not in ("pause", "play", "seek", "rate") or pos is None:
             return
+        if room.live:
+            if op not in ("play", "pause"):
+                return self._error(m.conn, "live_control", "直播不支持跳转和倍速，请使用回到最新")
+            pos = 0.0
         t = now()
         if op == "seek" and "delta" in msg:
             # A low-latency client can receive a revision between two taps.
@@ -766,6 +825,10 @@ class Server:
         room.burst = None
         room.ended = False
         room.current = item_id
+        room.selected_by = room.members.get(by)
+        room.legacy_offset = 0.0
+        idx = room.find(item_id) if item_id is not None else -1
+        room.live = idx >= 0 and live_page(room.items[idx].get("uri"))
         room.paused = True
         room.pos = 0.0
         room.at = t
@@ -914,6 +977,8 @@ class Server:
         # only the first client that reaches the end moves the room on
         if as_int(msg.get("from")) != room.current or room.current is None:
             return
+        if room.live and msg.get("autoplay"):
+            return  # a legacy client's end of stream isn't a vote for the next episode
         idx = room.find(room.current) + delta
         if idx >= len(room.items) or idx < 0:
             if not msg.get("loop") or not room.items:
@@ -988,7 +1053,7 @@ class Server:
             if t - r["at"] > REPORT_FRESH:
                 m.clear_playback()
                 continue
-            if (not room.paused and r["item"] is not None and r["item"] == room.current
+            if (not room.live and not room.paused and r["item"] is not None and r["item"] == room.current
                     and r["rev"] == room.rev and r["pos"] is not None
                     and not r["paused"] and not r["buffering"]):
                 ext = r["pos"] + max(0.0, t - r["at"]) * room.rate

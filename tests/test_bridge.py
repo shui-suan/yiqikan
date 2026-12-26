@@ -32,8 +32,9 @@ YT = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 class Entry:
     """Talks to the bridge the way native_host.py does."""
 
-    def __init__(self, info):
+    def __init__(self, info, origin="entry:test"):
         self.info = info
+        self.origin = origin
         self.events = []
         self.waiting = {}
         self.n = 0
@@ -73,7 +74,7 @@ class Entry:
         self.n += 1
         rid = "t%d" % self.n
         fut = self.waiting[rid] = asyncio.get_running_loop().create_future()
-        self.writer.write((json.dumps({"v": 1, "kind": "req", "id": rid, "type": kind, "origin": "entry:test",
+        self.writer.write((json.dumps({"v": 1, "kind": "req", "id": rid, "type": kind, "origin": self.origin,
                                        "payload": payload}) + "\n").encode())
         return fut
 

@@ -736,8 +736,9 @@ class RoomApi:
             pending = None
         failed = self._failed if self._failed and self._failed["id"] == self.current else None
         members = []
+        live = self._room_live()
         for name, mm in sorted(self.members.items(), key=lambda x: (x[0] != self.my_name, x[0]))[:50]:
-            lag = self.lags.get(name)
+            lag = None if live else self.lags.get(name)
             members.append({"name": name, "me": name == self.my_name, "ready": bool(mm.get("ready")),
                             "status": self._status_of(name, mm), "look": mm.get("look"),
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
@@ -759,9 +760,11 @@ class RoomApi:
                 "title": title, "count": len(self.items),
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": title,
                                                     "uri": it.get("uri")},
-                "playback": None if it is None else {"paused": self.rs["paused"], "pos": round(self._expected(), 3),
-                                                     "ended": bool(self.rs.get("ended") and self._on_current() and not self.waiting),
-                                                     "rev": self.rs["rev"], "rate": self.rs.get("rate", 1.0),
+                "playback": None if it is None else {"live": live,
+                                                     "paused": self.rs["paused"], "pos": round(self._expected(), 3),
+                                                     "ended": bool(not live and self.rs.get("ended") and self._on_current()
+                                                                   and not self.waiting),
+                                                     "rev": self.rs["rev"], "rate": 1.0 if live else self.rs.get("rate", 1.0),
                                                      "ts": round(time.time(), 3)},
                 "missing": {"id": it["id"], "label": title} if it and self._missing_now() else None,
                 "untrusted": None if pending is None else {"id": pending["id"], "host": host_of(pending["uri"]),
@@ -775,7 +778,7 @@ class RoomApi:
         play = st["playback"]
         # Compare values directly. Clock progress and small lag fluctuations
         # must not cause a broadcast, nor should rounding affect the event.
-        key = dict(st, rev=self.rs["rev"], playback=play and (play["paused"], play["ended"]),
+        key = dict(st, rev=self.rs["rev"], playback=play and (play["paused"], play["ended"], play["live"]),
                    members=[dict(m, lag=None if m["lag"] is None else round(m["lag"] * 2))
                             for m in st["members"]])
         if key != self._sent_state:

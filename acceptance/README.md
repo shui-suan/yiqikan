@@ -175,3 +175,21 @@ python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candida
 ~~~
 
 最后一项针对本地自行构建的两套 Test18 完整包，目录内均须有客户端、独立服务器及相应 .sha256。脚本在临时目录依次启动旧、新加密服务端，分别接入一个旧版和两个新版包中的网络客户端，核对片单、跳转、聊天和动作能否按能力协商工作。
+
+## 直播同看验收
+
+`core` 运行 `tests/test_live.py`。`player` 运行 `acceptance/test_room_live.py`，用附带的 mpv 在临时目录生成带时间戳的测试图样，不访问外部直播站点。两个无窗口播放器通过 TLS 邀请进入同一房间，各自从本机 HTTP 服务器读取动态 HLS 清单。测试用分片时间戳比较画面，播放器协议不会交换这些时间戳。
+
+~~~powershell
+$env:YQK_MPV = (Resolve-Path packaging/deps/mpv.exe).Path
+python -B acceptance/test_room_live.py
+python -B acceptance/test_room_live.py --window 3
+python -B acceptance/test_room_live.py --segment-seconds 4 --media-delay-ms 80
+python -B acceptance/test_room_live.py --delay-ms 120
+python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-client
+python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-server
+~~~
+
+`--window` 指定 3 到 12 个分片，`--segment-seconds` 选择 1 到 6 秒的关键帧间隔，`--media-delay-ms` 给每个播放清单和分片请求增加固定延迟。`--delay-ms` 只影响房间控制连接，在两个方向分别加延迟和随机抖动。`--previous` 需要本机可信的 v0.12.0 **源码根目录**，脚本会直接导入其中的代码。省略 `--mode` 则依次运行新版、新服接旧成员和旧服接新版两端三种组合。
+
+覆盖晚进房、激光笔、摸头、爆米花接力、聊天和切回点播。新版场景另测本机管道的回到最新、过期操作、暂停恢复、断线重连、只阻塞一人的分片、私人直播隔离及同分片数的回放。局域网合成流的两端偏差和距直播源的延迟是两个不同指标。这里没有测公网 CDN、真实站点登录、声音或桌面按钮。

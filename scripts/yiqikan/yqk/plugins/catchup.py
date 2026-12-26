@@ -108,7 +108,8 @@ class CatchupMixin:
             await self.mpv.set("speed", hold)
 
     def _same_video(self):
-        if (not self.private or not self._in_room() or self.loading is not None
+        if (not self.private or self._room_live() or self._local_live()
+                or not self._in_room() or self.loading is not None
                 or self.bridge.loading or self.m.get("eof-reached")
                 or self._room_clock_at is None or now() - self._room_clock_at > 5):
             return False
