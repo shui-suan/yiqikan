@@ -755,6 +755,8 @@
       event, key, update, menu, bind, act, setView,
       get view() { return applied; },
       get choice() { return choice(); },
+      /** 轮盘或小票开着，Esc 先收它们。 */
+      get open() { return !!ring || ticketShown(); },
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
       hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); } sync(); },
       destroy() {

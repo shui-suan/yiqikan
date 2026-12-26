@@ -541,7 +541,7 @@
   });
   window.addEventListener("keydown", e => {
     if (!ui || e.isComposing || ui.isSwitching() || ui.getState().drawer || !document.getElementById("yqk-tools").hidden ||
-        (e.key === "Escape" && ui.getState().pip)) return;
+        (e.key === "Escape" && (ui.getState().pip || ui.hall?.open))) return;
     if (e.key === "F11" || (e.key === "Escape" && fullscreen)) {
       e.preventDefault();
       if (!e.repeat) request("window.fullscreen", { enabled: !fullscreen }).catch(err => toast(err.message, "error"));

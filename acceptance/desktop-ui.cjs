@@ -3175,7 +3175,7 @@ test("正式页面和透明层是两张网页，用频道接上，坐标、动�
     const state = { bridge: true, player: true, role: "combined", docked: "none", player_visible: true, panel_visible: true, aspect: 2 };
     mock.hall = "layer";
     mock.loadPreset("room");
-    window.host = { asked: [], event: (type, payload) => post({ event: true, type, payload }) };
+    window.host = { state, asked: [], event: (type, payload) => post({ event: true, type, payload }) };
     mock.onEvent(e => e.type.startsWith("window.") || host.event(e.type, e.payload));
     window.chrome = { webview: { addEventListener: (name, f) => hear.push(f), async postMessage({ id, type, payload }) {
       host.asked.push([type, payload]);
@@ -3212,6 +3212,18 @@ test("正式页面和透明层是两张网页，用频道接上，坐标、动�
   await layer.waitForFunction(() => /按键/.test(document.querySelector(".hall-wheel small").textContent));
   await p.evaluate(() => { host.event("window.gesture", { kind: "right_up", x: .5, y: .5 }); });
   await p.waitForFunction(() => host.asked.some(a => a[0] === "plugin.call" && a[1].action === "room.act" && a[1].args.a !== "point"));
+  await p.evaluate(() => {                                 // 全屏时轮盘开着，Esc 先收轮盘，再按一次才退出全屏
+    host.event("window.state", { ...host.state, fullscreen: true });
+    for (const kind of ["right_down", "right_up"]) host.event("window.gesture", { kind, x: .5, y: .4 });
+  });
+  await layer.waitForSelector(".hall-wheel.in");
+  await p.keyboard.press("Escape");
+  await layer.waitForSelector(".hall-wheel:not(.in)", { state: "attached" });
+  assert.deepEqual(await asked("window.fullscreen"), []);
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(() => host.asked.some(a => a[0] === "window.fullscreen"));
+  assert.deepEqual(await asked("window.fullscreen"), [{ on: false }]);
+  await p.evaluate(() => host.event("window.state", host.state));
   await layer.reload();                                    // 透明层的网页崩了重开，也要自己接回来
   await layer.waitForFunction(() => document.querySelector(".hall:not(.off)")?.style.width === "960px");
   await p.click("#yqk-btn-hall");
