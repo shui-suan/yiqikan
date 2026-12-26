@@ -191,6 +191,8 @@ python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-cl
 python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-server
 ~~~
 
+`dual` 中的 `acceptance/test_desktop_live.py` 在真窗口里看界面：两个双窗客户端同看本机滚动 HLS，检查时间、进度条和倍速收起，画面位置不变，按 `End` 只重连自己，房间暂停再继续后两边自动接上，重连途中播控不闪回点播样子，换回影片立即恢复。设置 `YQK_SHOTS` 可保存截图。
+
 `--window` 指定 3 到 12 个分片，`--segment-seconds` 选择 1 到 6 秒的关键帧间隔，`--media-delay-ms` 给每个播放清单和分片请求增加固定延迟。`--delay-ms` 只影响房间控制连接，在两个方向分别加延迟和随机抖动。`--lost-segment` 让一名观众的同一个分片一直不响应。该观众必须在旧请求还没返回时恢复到新分片，期间还能聊天，其他观众继续播放。`--previous` 需要本机可信的 v0.12.0 **源码根目录**，脚本会直接导入其中的代码。省略 `--mode` 则依次运行新版、新服接旧成员和旧服接新版两端三种组合。
 
 覆盖晚进房、激光笔、摸头、爆米花接力、聊天和切回点播。新版场景另测本机管道的回到最新、过期操作、暂停恢复、断线重连、只阻塞一人的分片、私人直播隔离及同分片数的回放。局域网合成流的两端偏差和距直播源的延迟是两个不同指标。这里没有测公网 CDN、真实站点登录、声音或桌面按钮。

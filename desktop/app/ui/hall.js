@@ -483,7 +483,7 @@
       const p = st.playback;
       if (!p.loaded || !(ACTS[id] && (!ACTS[id].hidden || id === "pat"))) return;
       checkFilm();
-      if (diary.length < 2000) diary.push({ from, id, pos: p.pos || 0 });
+      if (diary.length < 2000 && !p.live) diary.push({ from, id, pos: p.pos || 0 });
     }
 
     // ---------------------------------------------------------------- 散场小票
@@ -524,7 +524,7 @@
     }
     /** 真正放完了才给。一会儿就接着放下一部的话，不挡着。 */
     function stub() {
-      const over = applied === "room" && st.playback.loaded && atEnd() && !loading();
+      const over = applied === "room" && st.playback.loaded && !st.playback.live && atEnd() && !loading();      // 直播断了不算散场
       if (over === ended) return;
       ended = over;
       clearTimeout(ticketTimer);

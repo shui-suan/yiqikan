@@ -151,6 +151,23 @@
 /* 单窗口的侧栏盖在画面右边时，右边的锁让到侧栏外 */
 .cinema:not(.role-player):is(.peek, :has(#yqk-drawer:not([hidden]))) #yqk-btn-lock-right { right: calc(var(--yqk-aside-w) + 14px); }
 
+/* 直播：没有时长可拖，时间、快进快退和倍速都收起来。进度那一行换成一条亮着的线，右端就是现在，
+   高度不变，画面不用重新排版。 */
+.yqk-live { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; font-size: var(--yqk-fs-sm); color: var(--yqk-text); white-space: nowrap; }
+.yqk-live[hidden] { display: none; }
+.yqk-live b { font-weight: 600; }
+.yqk-live i { width: 7px; height: 7px; border-radius: 50%; background: #e5484d; }
+[data-live]:not([data-live=on]) .yqk-live i { background: none; box-shadow: inset 0 0 0 1.5px currentColor; opacity: .7; }
+[data-live=paused] #yqk-btn-live:not(:disabled) { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
+.is-live :is(#yqk-btn-back10, #yqk-btn-fwd10, #yqk-btn-rate, .yqk-stamp) { display: none; }
+.is-live .yqk-seek-stack > :not(.yqk-live-line) { visibility: hidden; }
+.yqk-live-line { display: none; position: absolute; inset: 0 6px; pointer-events: none; }
+.is-live .yqk-live-line { display: block; }
+.yqk-live-line::before, .yqk-live-line::after { content: ""; position: absolute; top: 50%; right: 0; background: #e5484d; }
+.yqk-live-line::before { left: 0; height: 3px; margin-top: -1.5px; border-radius: 3px; background: linear-gradient(to right, color-mix(in srgb, #e5484d 30%, transparent), #e5484d); }
+.yqk-live-line::after { width: 9px; height: 9px; margin: -4.5px -4px; border-radius: 50%; }
+[data-live]:not([data-live=on]) .yqk-live-line { opacity: .4; filter: grayscale(.7); }
+
 /* Both tracks share a fixed-height slot inside the deck. */
 .yqk-deck { position: relative; }
 .yqk-seek-stack {
@@ -372,6 +389,12 @@
   background: #ffdf9c;
   transform: none;
 }
+/* 直播时整条地面灯带亮着，像片场的「正在拍摄」。 */
+.hall-room .yqk-live-line { inset: 0; }
+.hall-room .yqk-live-line::before { height: 5px; margin-top: -2.5px; border-radius: 0; background: linear-gradient(to right, #7a2a2c, #ff6a55 72%, #ffcf8a); }
+.hall-room .yqk-live-line::after { width: 11px; height: 11px; margin: -5.5px 0; border-radius: 0; background: #ffdf9c; }
+.hall-room.cinema.idle .yqk-live-line::before { inset: 0; height: auto; margin: 0; opacity: .7; }
+.hall-room.cinema.idle .yqk-live-line::after { display: none; }
 /* 收起后留一条静态的本机进度。锁屏、画中画和退出放映厅沿用普通播控。 */
 .hall-room.cinema.idle:not(.locked,.mini) #yqk-deck:not([hidden]) { display: block !important; }
 .hall-room.cinema.idle .yqk-deck :is(.yqk-transport,#yqk-deck-right,.yqk-wave) { display: none !important; }

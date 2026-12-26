@@ -3083,6 +3083,108 @@ check("偏好设置可停用自动检查，单窗口选片页跟随宿主通知"
   assert.equal(await btn.count(), 0);
 });
 
+// ---------------------------------------------------------------- 直播
+// 演示数据每秒报一次进度。这几项要自己摆状态，先让它停下
+const live = async (p, choose) => {
+  await p.clock.install();
+  await choose("live");
+  await p.waitForFunction(() => document.querySelector("#yqk-shell").classList.contains("is-live"));
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview, ask = mock.request;
+    window.asked = [];
+    mock.request = (type, d) => { if (/^control/.test(type)) asked.push([type, d]); return ask.call(mock, type, d); };
+    window.film = more => mock.hostEvent("playback.updated", { ...app.getState().playback, ...more });
+    window.shows = s => { const el = document.querySelector(s); return !!el && el.checkVisibility({ visibilityProperty: true }); };
+  });
+};
+const VOD_ONLY = ["#yqk-btn-back10", "#yqk-btn-fwd10", "#yqk-btn-rate", ".yqk-stamp", "#yqk-seek"];
+
+check("看直播时收起时间、快进快退、倍速和进度条，换片回点播立即恢复，画面位置不变", async (p, act, choose) => {
+  await live(p, choose);
+  const see = () => p.evaluate(list => ({ vod: list.map(shows), live: ["#yqk-live", "#yqk-btn-live", ".yqk-live-line"].map(shows),
+    slot: [...["x", "y", "width", "height"].map(k => document.querySelector("#video-slot").getBoundingClientRect()[k])] }), VOD_ONLY);
+  const on = await see();
+  assert.deepEqual([on.vod, on.live], [[false, false, false, false, false], [true, true, true]]);
+  assert.equal(await p.innerText("#yqk-live"), "直播");
+  // 换皮肤也不露馅，波浪画布不再画
+  await p.evaluate(wave => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: wave, theme: null }), WILD);
+  assert.equal(await p.evaluate(() => shows(".yqk-wave")), false);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: null, theme: null }));
+  await p.evaluate(() => film({ live: false, dur: 600, pos: 12, entry: 77, item_id: "it_other", title: "普通影片" }));
+  const off = await see();
+  assert.deepEqual([off.vod, off.live, off.slot], [[true, true, true, true, true], [false, false, false], on.slot]);
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("is-live")), false);
+});
+
+check("方向键和按住加速在直播里只提示，End 和按钮回到最新，重连的几秒不闪回点播样子", async (p, act, choose) => {
+  await live(p, choose);
+  await p.keyboard.press("ArrowRight");
+  assert.match(await p.innerText("#yqk-meter"), /直播不能快进快退/);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.gesture", { kind: "hold_start", x: .5, y: .5 }));
+  assert.match(await p.innerText("#yqk-meter"), /直播不能变速/);
+  assert.equal(await p.locator("#yqk-boost").isVisible(), false);
+  assert.deepEqual(await p.evaluate(() => asked), []);
+  await p.evaluate(() => {
+    window.looks = [];
+    const shell = document.querySelector("#yqk-shell"), deck = document.querySelector("#yqk-deck");
+    const note = () => { const now = [shell.classList.contains("is-live"), deck.dataset.live].join(); if (looks.at(-1) !== now) looks.push(now); };
+    note();
+    new MutationObserver(note).observe(shell, { subtree: true, attributeFilter: ["class", "data-live"] });
+  });
+  const entry = await p.evaluate(() => YqkPreview.app.getState().playback.entry);
+  await p.keyboard.press("End");
+  await p.waitForFunction(() => document.querySelector("#yqk-deck").dataset.live === "linking");
+  assert.equal(await p.locator("#yqk-btn-live").isDisabled(), true);
+  await p.keyboard.press("End");
+  await p.clock.runFor(900);
+  await p.waitForFunction(old => { const pb = YqkPreview.app.getState().playback; return pb.live && pb.entry !== old && document.querySelector("#yqk-deck").dataset.live === "on"; }, entry);
+  assert.deepEqual(await p.evaluate(() => [looks, asked.map(a => a[0])]), [["true,on", "true,linking", "true,on"], ["control.live_edge"]], "连着按只发一次，全程保持直播样子");
+  await p.click("#yqk-btn-live");
+  await p.waitForFunction(() => asked.length === 2);
+  // 迟迟没有新画面，20 秒后按钮要能再点
+  await p.evaluate(() => { YqkPreview.mock.request = () => Promise.resolve({ handled_by: "sync" }); });
+  await p.clock.runFor(900);
+  await p.waitForFunction(() => document.querySelector("#yqk-deck").dataset.live === "on");
+  await p.click("#yqk-btn-live");
+  await p.clock.runFor(19000);
+  assert.equal(await p.locator("#yqk-btn-live").isDisabled(), true);
+  await p.clock.runFor(1500);
+  assert.equal(await p.locator("#yqk-btn-live").isDisabled(), false);
+});
+
+check("房间暂停时回不到最新，自己看时可以，直播断了给出重新连接，不收起窗口", async (p, act, choose) => {
+  await live(p, choose);
+  const say = () => p.evaluate(() => [document.querySelector("#yqk-live").textContent, document.querySelector("#yqk-btn-live").textContent, document.querySelector("#yqk-btn-live").disabled]);
+  await p.evaluate(() => film({ paused: true }));
+  assert.deepEqual(await say(), ["直播 · 已暂停", "回到最新", true]);
+  await p.evaluate(() => { YqkPreview.app.getState().room.following = false; film({ paused: true, volume: 71 }); });
+  assert.deepEqual(await say(), ["直播 · 已暂停", "回到最新", false]);
+  await p.evaluate(() => { const st = YqkPreview.app.getState(); st.room.following = true; st.prefs.end = "compact"; film({ paused: true, ended: true }); });
+  assert.deepEqual(await say(), ["直播已结束", "重新连接", false]);
+  assert.match(await p.innerText("#yqk-stage-banner"), /直播已结束[\s\S]*重新连接/);
+  await p.clock.runFor(700);
+  await p.evaluate(() => film({ paused: true, ended: true }));
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().view), "player");
+  await p.evaluate(() => film({ paused: false, ended: false }));
+  assert.equal(await p.locator("#yqk-stage-banner").isVisible(), false);
+});
+
+check("小面板播报直播，不显示假时间，换回点播还是老样子", async (p, act, choose) => {
+  await live(p, choose);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  const bar = p.locator(".yqk-mini-bar");
+  await bar.waitFor();
+  const read = () => bar.evaluate(el => ({ text: el.innerText.replace(/\s+/g, " "), rail: !!el.querySelector(".yqk-progress-rail"), acts: [...el.querySelectorAll("[data-act]")].map(b => b.dataset.act) }));
+  let now = await read();
+  assert.match(now.text, /房间正在看直播.*直播中/);
+  assert(!/\d:\d\d/.test(now.text), now.text);
+  assert.deepEqual([now.rail, now.acts], [false, ["go-home", "ctrl-toggle", "ctrl-live"]]);
+  await p.evaluate(() => film({ live: false, dur: 600, pos: 12 }));
+  now = await read();
+  assert.match(now.text, /00:12 \/ 10:00/);
+  assert.deepEqual([now.rail, now.acts], [true, ["go-home", "ctrl-back10", "ctrl-toggle", "ctrl-fwd10"]]);
+});
+
 // ---------------------------------------------------------------- 放映厅
 const HALL = "ui/preview.html#hall";
 const hallCheck = (name, body) => check("放映厅：" + name, async (p, act, preset) => {
@@ -3542,6 +3644,23 @@ hallCheck("加载时合上幕布，首帧迟迟不来也会拉开；散场有小
   assert(/葬送的芙莉莲 第 12 话/.test(text) && /小明、阿屿|阿屿、小明/.test(text), text);
   await p.mouse.click(300, 250);
   await p.waitForSelector(".hall-ticket", { state: "hidden" });
+});
+
+hallCheck("看直播时地面灯带整条亮着，小人照常互动，直播断了不发散场小票", async p => {
+  await p.evaluate(() => film({ live: true, dur: null, pos: 40 }));
+  await p.waitForSelector("#yqk-shell.is-live.hall-room");
+  await p.waitForFunction(() => who("小明").spot && who("阿屿").spot);
+  const strip = await p.evaluate(() => {
+    const box = document.querySelector(".yqk-seek-stack").getBoundingClientRect(), line = document.querySelector(".yqk-live-line"), at = getComputedStyle(line, "::before");
+    return { h: box.height, wide: line.getBoundingClientRect().width === box.width, tall: at.height, seats: who("小明").spot.top[1] };
+  });
+  assert.deepEqual([strip.h, strip.wide, strip.tall], [13, true, "5px"]);
+  await p.keyboard.press("1");
+  await p.waitForFunction(() => sent.some(d => d.a === "laugh"));
+  await p.evaluate(() => film({ live: true, dur: null, ended: true, paused: true }));
+  await p.waitForTimeout(1900);
+  assert.equal(await p.locator(".hall-ticket").isVisible(), false);
+  assert.equal(await p.evaluate(() => who("小明").spot.top[1]) - strip.seats < 12, true);
 });
 
 hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上的内容", async p => {
