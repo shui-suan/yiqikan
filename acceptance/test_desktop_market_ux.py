@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 
 from test_desktop_market import (BREAK, ROOT, action, button, change, drop_package,
-                                 key, open_market, pages, ready, released, rig, snap, tap)
+                                 key, open_market, pages, ready, released, rig, snap, tap, turn)
 from test_desktop_upgrade import call
 
 
@@ -16,7 +16,8 @@ async def inspect(page, name):
     await snap(page, "small-" + name)
     bad = await page.js("""Array.from(document.querySelectorAll(
         '.yqk-market,.mk-intro,.mk-nav,.mk-filters,.mk-content,.mk-row,.mk-clock,.mk-detail,.mk-version,' +
-        '.mk-actions,.mk-presets,.mk-buttons,.mk-confirm,.mk-grants,label.mk-slider'
+        '.mk-actions,.mk-buttons,.mk-confirm,.mk-grants,label.mk-slider,.mk-bar,.mk-chips,.mk-shelf,.mk-section-head,' +
+        '.mk-cards,.mk-card,.mk-tiles,.mk-tile,.mk-offer'
         )).filter(e=>e.clientWidth && e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth])""")
     assert not bad, (name, bad)
 
@@ -35,6 +36,11 @@ async def small(panel):
     await panel.until("innerHeight<=362")
     await open_market(panel)
     await inspect(panel, "home")
+    await turn(panel, "avatars")
+    await panel.until("document.querySelectorAll('.mk-tile img').length===5", 5)
+    await inspect(panel, "avatars")
+    await turn(panel, "features")
+    await inspect(panel, "features")
     nav = await panel.js("""(()=>{const n=q('.mk-nav').getBoundingClientRect();
                              return [n.left,innerWidth-n.right,q('#yqk-dock-ear').offsetWidth]})()""")
     assert nav[2] == 16 and min(nav[:2]) >= nav[2] and abs(nav[0] - nav[1]) <= 1, nav
@@ -56,9 +62,8 @@ async def small(panel):
     await ready(panel, "[data-mk=toggle]")
     await inspect(panel, "detail")
     await button(panel, "back")
-    await tap(panel, '[data-tab="installed"]')
     await inspect(panel, "installed")
-    await tap(panel, '.mk-view')
+    await tap(panel, '[data-market-id="example.break"] .mk-view')
     await button(panel, "uninstall")
     await inspect(panel, "uninstall")
     await in_view(panel, "[data-mk=confirm-uninstall]")
@@ -66,7 +71,6 @@ async def small(panel):
     assert await panel.js("!q('.mk-confirm') && !!q('.mk-detail')")
     await button(panel, "uninstall")
     await button(panel, "confirm-uninstall")
-    await tap(panel, '[data-tab="all"]')
     await tap(panel, BREAK + " [data-mk=quick]")
     await tap(panel, BREAK + " .mk-view")
     await ready(panel, "[name=minutes]")
@@ -104,7 +108,6 @@ async def small(panel):
 async def presets(panel, player):
     """Select in the panel, verify the actual saved state from the other window."""
     await button(panel, "back")
-    await tap(panel, '[data-tab="installed"]')
     await tap(panel, BREAK + " [data-mk=settings]")
     await panel.until("document.activeElement===q('[name=minutes]')", 2)
     await inspect(panel, "reminder-settings")
@@ -116,7 +119,7 @@ async def presets(panel, player):
     await button(panel, "back")
     await inspect(panel, "reminder")
     await in_view(panel, BREAK + " [data-mk=settings]")
-    assert await panel.js("q('.mk-row [data-mk=settings]').innerText.trim()==='设置'")
+    assert await panel.js("q('.mk-row [data-mk=settings]').ariaLabel==='观影休息提醒设置'")
     assert await panel.js("""(() => {
         const clock = q('.mk-row .mk-clock');
         return clock.innerText.includes('每 60 分钟') && clock.innerText.includes('等待播放') &&
@@ -124,48 +127,52 @@ async def presets(panel, player):
     })()""")
     print("通过  休息提醒直达设置，快捷间隔只改草稿，保存后更新列表，等待播放时隐藏空进度条")
 
-    night = '[data-mk=preset][data-preset="yiqikan.night"]'
-    matcha = '[data-mk=preset][data-preset="yiqikan.matcha"]'
-    await tap(panel, '[data-tab="all"]')
-    await change(panel, ".mk-category", "theme")
-    await panel.until("document.querySelectorAll('.mk-row').length===1 && !!q('[data-mk=preset]')", 3)
-    ids = await panel.js("Array.from(q('.mk-row').querySelectorAll('[data-mk=preset]'), e=>e.dataset.preset)")
-    assert set(ids) == {"yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink"} and len(ids) == 4
-    await tap(panel, matcha)
+    night, matcha = ('.mk-card[data-market-id="yiqikan.%s"]' % name for name in ("night", "matcha"))
+    await turn(panel, "appearance")
+    ids = await panel.js("Array.from(q('.mk-shelf').querySelectorAll('.mk-card[data-market-id]'), e=>e.dataset.marketId)")
+    assert ids == ["yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink"], ids
+    # Every card wears its own colours before anything is installed.
+    inks = await panel.js("Array.from(q('.mk-shelf').querySelectorAll('.mk-card'), e=>getComputedStyle(e).getPropertyValue('--yqk-accent'))")
+    assert len(set(inks)) == 5, inks
+    await tap(panel, matcha + " .mk-pick")
     await inspect(panel, "themes")
-    await ready(panel, '[data-market-id="yiqikan.matcha"] ' + matcha + '[aria-pressed="true"]')
+    await ready(panel, '.mk-offer[data-market-id="yiqikan.matcha"]')
     assert (await call(player, "market.list", category="theme", filter="installed"))["total"] == 0
-    await tap(panel, night)
-    await tap(panel, '[data-market-id="yiqikan.night"] [data-mk=quick]')
+    await tap(panel, night + " .mk-pick")
+    await button(panel, "quick")
+    await ready(panel, night + '[data-state="on"]')
     assert (await call(player, "market.detail", id="yiqikan.night"))["enabled"]
-    await tap(panel, matcha)
-    assert not await panel.js("!!q('.mk-row [data-mk=quick]')")
-    await tap(panel, '[data-market-id="yiqikan.matcha"] .mk-view')
+    await tap(panel, matcha + " [data-mk=detail]")
+    assert await panel.js("q('.mk-warning').innerText.includes('夜航')")
     await button(panel, "install")
     assert (await call(player, "market.detail", id="yiqikan.matcha"))["enabled"]
     await button(panel, "back")
-    await tap(panel, '[data-tab="installed"]')
-    await change(panel, ".mk-category", "theme")
-    await panel.until("document.querySelectorAll('.mk-row').length===1 && !!q('[data-mk=preset]')", 3)
-    assert await panel.js("document.querySelectorAll('.mk-row [data-mk=preset]').length===2")
-    await tap(panel, night)
+    await ready(panel, matcha + '[data-state="on"]')
+    await ready(panel, night + '[data-state="off"]')
     await inspect(panel, "installed-themes")
-    await tap(panel, '[data-market-id="yiqikan.night"] [data-mk=settings]')
+    await button(panel, "settings")
     await panel.until("document.activeElement===q('.mk-values input[name=hue]')", 2)
     await inspect(panel, "theme-settings")
     await in_view(panel, "[name=hue]")
-    assert await panel.js("q('[name=hue]').value==='250'")
+    assert await panel.js("q('[name=hue]').value==='145'")
+    await button(panel, "back")
+    await tap(panel, night + " [data-mk=detail]")
     await change(panel, "[name=hue]", 210, "input")
     await button(panel, "save")
     custom = await call(player, "market.detail", id="yiqikan.night")
     assert not custom["enabled"] and custom["settings"]["hue"] == 210
     await button(panel, "back")
-    await tap(panel, night)
-    await tap(panel, '[data-market-id="yiqikan.night"] [data-mk=quick-toggle]')
+    # One click switches. The card repaints with the saved colour.
+    await tap(panel, night + " .mk-pick")
+    await ready(panel, night + '[data-state="on"]')
+    await panel.until("q('" + night + "').style.getPropertyValue('--tint-hue')==='210'", 3)
     assert (await call(player, "market.detail", id="yiqikan.night"))["enabled"]
     other = await call(player, "market.detail", id="yiqikan.matcha")
     assert not other["enabled"] and other["settings"]["hue"] == 145
-    print("通过  主题合并与筛选，选择不自动安装，切换主题时保留独立配色")
+    await tap(panel, '.mk-card.is-theme [data-mk=plain]')
+    await ready(panel, '.mk-card.is-theme.is-plain[data-state="on"]')
+    assert not (await call(player, "market.detail", id="yiqikan.night"))["enabled"]
+    print("通过  主题按真实配色排开，点选不自动安装，装过的一点就换，参数各自保留，「默认」换回来")
 
 
 async def slow_catalog(panel, player):
@@ -199,6 +206,7 @@ async def slow_catalog(panel, player):
     await panel.js("q('[data-mk=refresh]').click()")
     assert await panel.js("!!window.dropNetwork && !q('.yqk-market[aria-busy]')"), "refresh locked local operations"
     assert await panel.js("q('[data-mk=refresh]').disabled")
+    await button(panel, "find")
     await change(panel, ".mk-search input", "休息", "input")
     await panel.until("document.querySelectorAll('.mk-row').length===1")
     await tap(panel, BREAK + " .mk-view")

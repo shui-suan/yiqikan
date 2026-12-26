@@ -14,7 +14,7 @@ import threading
 import time
 
 from test_desktop_market import (ROOT, BREAK, STYLE, action, button, change, open_market,
-                                 pages, ready, released, rig, tap)
+                                 pages, ready, released, rig, tap, turn)
 from test_desktop_browse import drag
 
 sys.path.insert(0, str(ROOT / "tests"))
@@ -53,8 +53,9 @@ async def online(panel, server):
     movie = Path(panel.config).parent / "media/SyncCheck.mkv"
     await drag(panel, {"items": [], "files": [str(movie)]}, "play")
     await player.until("last.ready && last.pos>0 && !last.paused", 12)
-    await open_market(panel)
+    await open_market(panel, "appearance")
     await ready(panel, STYLE)
+    await turn(panel, "features")
     assert await panel.js("!q('" + EXAMPLE + "')")
     assert not server.requests, "Opening the catalog must be offline"
     first = json.loads((ROOT / "market/templates/break.yqk.json").read_bytes())

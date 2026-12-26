@@ -394,6 +394,7 @@
             '<span id="yqk-seek-room" hidden></span>' +
           '</div>' +
         '</div>' +
+        '<i class="yqk-live-line" aria-hidden="true"></i>' +
       '</div>' +
       '<div class="yqk-transport">' +
         '<div class="yqk-play-group" data-hall-hole>' +
@@ -402,6 +403,8 @@
           '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 5 秒（→）" disabled>' + icon("f5", 19) + '</button>' +
           '<span class="yqk-stamp yqk-num"><strong id="yqk-time-cur">--:--</strong> / <span id="yqk-time-dur">--:--</span>' +
             '<span id="yqk-time-room" hidden></span></span>' +
+          '<span class="yqk-live" id="yqk-live" role="status" hidden><i></i><b></b></span>' +
+          '<button type="button" class="yqk-btn quiet sm" id="yqk-btn-live" data-act="ctrl-live" hidden></button>' +
         '</div>' +
         '<div class="yqk-play-group" data-hall-hole>' +
           '<button type="button" class="yqk-btn quiet sm yqk-num" id="yqk-btn-rate" data-act="ctrl-rate" title="选择播放速度" disabled>1×</button>' +
@@ -425,12 +428,15 @@
     const elSeekRoom = elDeck.querySelector("#yqk-seek-room");
     const elTimeRoom = elDeck.querySelector("#yqk-time-room");
     const elBtnRate = elDeck.querySelector("#yqk-btn-rate");
+    const elLive = elDeck.querySelector("#yqk-live");
+    const elBtnLive = elDeck.querySelector("#yqk-btn-live");
     const elBtnSub = elDeck.querySelector("#yqk-btn-sub");
     const elBtnFs = elDeck.querySelector("#yqk-btn-fs");
     let lastDeckRightKey = "";
     let lastTogglePaused = null;
     let lastFsState = null;
     let lastBuffer = "";
+    let liveKept = false, rejoin = null;                    // 直播之后还在加载，仍按直播显示；rejoin 是自己点的那一次重连
     let lastDockEarKey = "";
     let lastSideEarKey = "";
 
@@ -569,7 +575,7 @@
         side: st.role === "player" && id !== "player" ? beside
           : st.role === "panel" && id === "player" ? (beside && (beside === "left" ? "right" : "left")) : undefined }, more));
       add("player", "cinema", st.role === "combined" ? "大画面" : "放映窗", pb.loaded ? pb.title || "正在播放" : "还没有影片",
-        pb.loaded ? { still: true, lines: [(pb.paused ? "已暂停 · " : "") + fmtTime(pb.pos) + " / " + fmtTime(pb.dur)],
+        pb.loaded ? { still: true, lines: [pb.live ? playedText() : (pb.paused ? "已暂停 · " : "") + playedText()],
           pct: pb.dur > 0 ? Math.min(100, pb.pos / pb.dur * 100) : 0 }
           : st.role === "combined" && !hasStageMedia() ? { when: "有影片时出现" } : null);
       const names = (items, tail) => items.slice(0, 3).map(it => itemLabel(it) + (tail ? tail(it) : ""));
@@ -652,7 +658,7 @@
     if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
       gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
-      openMarket: () => { tools.close(); openScreen("market"); } });
+      openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); } });
 
     function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
@@ -1460,7 +1466,7 @@
       const replacing = wantPlayerStage() && (nextLoading || (!nextLoaded && st.room.loading && st.room.following));
       // 只在用户偏好设为「播完收起」时才处理真正的片尾边沿；默认停留或连播时不强制缩窗。
       if (!pb.ended || !nextLoaded || nextLoading || pb.item_id !== prev.item_id) clearTimeout(endTimer);
-      if (st.prefs.end === "compact" && pb.ended && !prev.ended && nextLoaded && !nextLoading && wantPlayerStage()) {
+      if (st.prefs.end === "compact" && pb.ended && !pb.live && !prev.ended && nextLoaded && !nextLoading && wantPlayerStage()) {
         endTimer = setTimeout(function () {
           if (!destroyed && st.connected && st.prefs.end === "compact" && st.playback.ended && wantPlayerStage() && !st.drawer && !(st.room.following && st.room.loading)) {
             transitionView("home", false);
@@ -1496,6 +1502,7 @@
         paused: pb.paused !== undefined ? Boolean(pb.paused) : prev.paused,
         pos: pb.pos !== undefined ? pb.pos : prev.pos,
         dur: pb.dur !== undefined ? pb.dur : prev.dur,
+        live: nextLoaded && (pb.live !== undefined ? pb.live === true : prev.live === true),
         rate: typeof pb.rate === "number" && pb.rate > 0 ? pb.rate : prev.rate,
         buffering: pb.buffering !== undefined ? Boolean(pb.buffering) : prev.buffering,
         buffered_until: typeof pb.buffered_until === "number" ? pb.buffered_until : null,
@@ -1506,10 +1513,52 @@
       };
       if (prev.entry !== st.playback.entry || prev.vid !== st.playback.vid || prev.item_id !== st.playback.item_id ||
           !nextLoaded || nextLoading) bar.hide();
+      // 重开直播源要几秒，暂停久了或断流以后后端也会自己重开。画面出来之前还不知道新的一路是不是直播，
+      // 先停在「正在连接」，别闪回点播的样子。
+      const opening = nextLoading || replacing || (nextLoaded && !nextReady);
+      liveKept = st.playback.live || (liveKept && opening);
+      if (rejoin && !opening && nextLoaded && st.playback.entry !== rejoin.entry) endRejoin();
       if (st.playback.loaded) {
         st.lastLoadError = "";
       }
       syncReadyTimer();
+    }
+
+    // -------------------------------------------------------- 直播：没有时长，也没有共同的进度
+    function endRejoin() {
+      if (!rejoin) return;
+      clearTimeout(rejoin.timer);
+      rejoin = null;
+    }
+    function renderLive() {
+      const pb = st.playback, live = pb.live || liveKept;
+      elShell.classList.toggle("is-live", live);
+      elLive.hidden = elBtnLive.hidden = !live;
+      if (!live) { delete elDeck.dataset.live; return; }
+      const linking = Boolean(rejoin || !pb.loaded || pb.ready === false), over = !linking && pb.ended;
+      const state = linking ? "linking" : over ? "over" : pb.paused ? "paused" : "on";
+      const waiting = !over && pb.paused && st.room.active && st.room.following;      // 房间暂停着，谁也回不到最新
+      if (elDeck.dataset.live !== state) {
+        elDeck.dataset.live = state;
+        elLive.lastElementChild.textContent = { linking: "正在连接", over: "直播已结束", paused: "直播 · 已暂停", on: "直播" }[state];
+      }
+      const label = over ? "重新连接" : "回到最新";
+      if (elBtnLive.textContent !== label) elBtnLive.textContent = label;
+      elBtnLive.disabled = linking || waiting || st.room.connecting || !st.connected;
+      elBtnLive.title = waiting ? "房间暂停着，继续播放后会回到最新" : over ? "再连一次，看看是不是又开播了" : "跳到最新画面（End），只影响自己";
+    }
+    async function goLive() {
+      const pb = st.playback;
+      if (!pb.loaded || !pb.live || st.locked || rejoin) return;
+      const mine = rejoin = { entry: pb.entry };
+      mine.timer = setTimeout(() => { if (rejoin === mine) { endRejoin(); renderDeck(); } }, 20000);
+      renderDeck();
+      try { await client.request("control.live_edge", {}); }
+      catch (err) {
+        if (rejoin === mine) endRejoin();
+        renderDeck();
+        showToast(err?.code === "LIVE_PAUSED" ? "info" : "error", err?.message || "没能回到最新画面");
+      }
     }
 
     function applyHistory(raw) {
@@ -1668,7 +1717,9 @@
         renderDeck();
         renderVideoSlot();
         renderHeader();
+        if (previous.ended !== next.ended && (next.live || previous.live)) renderStageBanner();
         if (!showPlayerStage()) {
+          if (previous.live !== next.live) renderLanding();
           updateLandingPlaybackText();
         }
         hall?.update();
@@ -2358,7 +2409,13 @@
     }
 
     function miniLabel() {
-      return st.playback.ended ? "已播完" : st.room.active && st.room.following ? "房间正在放映" : "正在播放";
+      const together = st.room.active && st.room.following;
+      if (st.playback.live) return st.playback.ended ? "直播已结束" : together ? "房间正在看直播" : "正在看直播";
+      return st.playback.ended ? "已播完" : together ? "房间正在放映" : "正在播放";
+    }
+    function playedText() {
+      const pb = st.playback;
+      return pb.live ? (pb.paused ? "已暂停" : "直播中") : pb.dur ? fmtTime(pb.pos) + " / " + fmtTime(pb.dur) : "正在播放";
     }
 
     function playedPercent() {
@@ -2375,9 +2432,7 @@
     function updateLandingTime() {
       const sub = elLanding.querySelector(".yqk-hero-sub");
       if (sub && st.playback.loaded) {
-        const time = st.playback.dur
-          ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur)
-          : "正在播放";
+        const time = playedText();
         if (sub.textContent !== time) sub.textContent = time;
         const rail = elLanding.querySelector(".is-panel-only > .yqk-progress-rail > i");
         if (rail) rail.style.width = playedPercent();
@@ -2428,23 +2483,25 @@
       if (st.playback.loaded) {
         const isPanelOnly = st.role === "panel";
         const playerOpen = wantPlayerStage();
-        const glyph = st.playback.paused ? "play" : "pause";
+        const glyph = st.playback.paused ? "play" : "pause", live = st.playback.live;
+        const skip = (act, text, title, cls) => live ? "" : '<button type="button" class="yqk-btn quiet ' + cls + 'yqk-num" data-act="' + act + '" title="' + title + '">' + text + '</button>';
+        const latest = live && !st.playback.ended ? '<button type="button" class="yqk-btn quiet sm" data-act="ctrl-live" title="跳到最新画面，只影响自己">回到最新</button>' : "";
         blocks.push(
           '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
             '<div class="yqk-mini-meta">' +
               '<span class="yqk-kicker">' + miniLabel() + '</span>' +
               '<div class="yqk-hero-title">' + esc(st.playback.title || "当前影片") + '</div>' +
               '<div class="yqk-hero-sub yqk-num">' +
-                (st.playback.dur ? fmtTime(st.playback.pos) + " / " + fmtTime(st.playback.dur) : "正在播放") +
+                playedText() +
               '</div>' +
               '<div class="yqk-mini-actions">' +
                 (isPanelOnly
                   ? (playerOpen
                       ? '<button type="button" class="yqk-btn plain sm" data-act="go-home">收起放映窗</button>'
                       : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
-                    '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
+                    skip("ctrl-back10", "-5", "后退 5 秒", "sm ") +
                     '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
-                    '<button type="button" class="yqk-btn quiet sm yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>'
+                    skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest
                   : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
             '</div>' +
@@ -2453,9 +2510,9 @@
               : '<div class="yqk-mini-slot-shell">' +
                   '<div class="yqk-mini-spacer"></div>' +
                   '<div class="yqk-mini-dock-ctrl">' +
-                    '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-back10" title="后退 5 秒">-5</button>' +
+                    skip("ctrl-back10", "-5", "后退 5 秒", "") +
                     '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
-                    '<button type="button" class="yqk-btn quiet yqk-num" data-act="ctrl-fwd10" title="前进 5 秒">+5</button>' +
+                    skip("ctrl-fwd10", "+5", "前进 5 秒", "") + latest +
                   '</div>' +
                 '</div>') +
           '</section>'
@@ -2605,6 +2662,13 @@
         elStageBanner.hidden = false;
         elStageBanner.className = "yqk-stage-banner warn";
         elStageBanner.textContent = "连接中断，正在重新连接房间…";
+        return;
+      }
+      if (st.playback.live && st.playback.ended) {
+        elStageBanner.hidden = false;
+        elStageBanner.className = "yqk-stage-banner";
+        elStageBanner.innerHTML = '<div class="yqk-banner-left">' + icon("signal", 14) + '<span><strong>直播已结束</strong> · 画面停在最后一刻</span></div>' +
+          '<button type="button" class="yqk-btn plain sm" data-act="ctrl-live">重新连接</button>';
         return;
       }
       if (st.room.active && st.room.waiting && st.room.currentItemId != null) {
@@ -2920,6 +2984,7 @@
         : "拖动调整播放进度");
       elSeek.max = String(hasDur ? Math.floor(pb.dur) : 100);
       renderTimes();
+      renderLive();
 
       elBtnToggle.disabled = !pb.loaded;
       if (lastTogglePaused !== pb.paused) {
@@ -3371,7 +3436,7 @@
         elDrawer.classList.add("market-drawer");
         marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
           client, esc, builtin: buildPluginsListHtml, enabled: isPluginEnabled, togglePlugin,
-          chooseAvatar: hall?.chooseMarket,
+          chooseAvatar: hall?.chooseMarket, wearing: hall?.worn,
           closeIcon: icon("close", 15), focusId: st.drawer.focusId
         });
         return;
@@ -3680,9 +3745,11 @@
         danmaku: "自动加载 B 站视频弹幕",
         panel: "兼容旧版浏览器伴侣面板",
       };
+      const signs = { sync: "users", hall: "seat", danmaku: "chat", panel: "panel" };
       return list.map(function (p) {
         return (
           '<div class="yqk-plugin-row">' +
+            '<span class="mk-symbol" aria-hidden="true">' + icon(signs[p.plugin_id] || "plug", 19) + '</span>' +
             '<div><strong>' + esc(p.name || p.plugin_id) + '</strong><small>' + esc(descMap[p.plugin_id] || "") + '</small></div>' +
             '<button type="button" class="yqk-switch" data-act="toggle-plugin" aria-label="' + esc(p.name || p.plugin_id) + '" aria-pressed="' + !!p.enabled + '" data-id="' + esc(p.plugin_id) + '">' +
               '<span class="yqk-toggle ' + (p.enabled ? "yes" : "") + '"><i></i></span>' +
@@ -4429,9 +4496,10 @@
           try { await client.request("control.toggle_pause", {}); }
           catch (err) { showToast("error", (err && err.message) || "暂停/播放失败"); }
           return;
+        case "ctrl-live": return goLive();
         case "ctrl-back10":
         case "ctrl-fwd10":
-          if (!st.playback.loaded || st.locked) return;
+          if (!st.playback.loaded || st.playback.live || st.locked) return;
           try {
             const payload = { pos: act === "ctrl-back10" ? -5 : 5, mode: "relative" };
             if (st.room.active && (isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
@@ -4439,7 +4507,7 @@
           } catch (err) { showToast("error", (err && err.message) || "跳转失败"); }
           return;
         case "ctrl-rate":
-          if (!st.playback.loaded || st.locked) return;
+          if (!st.playback.loaded || st.playback.live || st.locked) return;
           if (tools.show) { tools.show("rate"); return; }
           try {
             const idx = SPEEDS.findIndex(function (s) { return Math.abs(s - st.playback.rate) < 0.05; });

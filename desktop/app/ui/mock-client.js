@@ -306,7 +306,9 @@
         source_hint: item.source_hint || "",
         paused: false,
         pos: typeof startPos === "number" && startPos > 0 ? startPos : (item.start_pos || 0),
-        dur: item.dur || 600,
+        dur: item.live ? null : item.dur || 600,
+        live: Boolean(item.live),
+        ready: true,
         rate: 1.0,
         buffering: false,
         sub_visible: true,
@@ -743,6 +745,21 @@
         return { status: "loaded", item_id: item.id, driver: "mpv" };
       }
 
+      // 直播：没有时长，不能跳，回到最新就是把同一路重开一次
+      if (sim.playback.live && (type === "control.seek" || type === "control.rate" || type === "control.boost" && p.rate != null))
+        throw { code: "LIVE_STREAM", message: "直播不支持跳转和倍速，请使用回到最新" };
+      if (type === "control.live_edge") {
+        if (!sim.playback.live) throw { code: "NOT_LIVE", message: "当前播放的不是直播" };
+        if (sim.room.active && sim.room.following && sim.playback.paused) throw { code: "LIVE_PAUSED", message: "房间已暂停，继续播放后会回到最新" };
+        const old = sim.playback;
+        sim.playback = Object.assign({}, old, { loaded: false, loading: true, live: false, ready: false, ended: false });
+        pushPlayback();
+        setTimeout(function () {
+          sim.playback = Object.assign({}, old, { entry: ++mediaSeq, pos: 4, paused: false, ended: false, ready: true });
+          pushPlayback();
+        }, 700);
+        return { status: "loaded" };
+      }
       if (type === "control.toggle_pause") {
         sim.playback.paused = !sim.playback.paused;
         if (sim.room.active && sim.room.following) sim.room.room_paused = sim.playback.paused;
@@ -1347,6 +1364,16 @@
             loadItemIntoPlayback(roomFilm, 24);
           }
         }
+      } else if (presetName === "live") {
+        const show = { id: "it_live", title: "深夜观星台 · 一起等流星雨", kind: "url", host: "live.bilibili.com", source_hint: "live.bilibili.com", live: true };
+        sim.queue = [show].concat(SAMPLE_ITEMS.map(function (x) { return Object.assign({}, x); }));
+        sim.history = [];
+        const roomShow = Object.assign({}, show, { id: "rm_live_1", by: "小明" });
+        Object.assign(sim.room, { active: true, following: true, name: "周五放映室", ready: true, playlist: [roomShow], current_id: roomShow.id, room_item: roomShow,
+          invite: "YQK4-lan 192.168.1.24:8999 DEMO 演示邀请",
+          members: [{ name: "小明", me: true, ready: true, private_viewing: false }, { name: "阿屿", me: false, ready: true, private_viewing: false }],
+          chat: [{ from: "阿屿", time: "23:41", text: "刚才那颗看到了吗！" }] });
+        loadItemIntoPlayback(roomShow, 75);
       } else if (presetName === "disconnected") {
         sim.connected = false;
         emit("connection.state", { connected: false, reason: "本机桥进程已断开（模拟断线态）" });

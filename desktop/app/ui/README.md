@@ -3,11 +3,17 @@
 本目录为桌面版前端正式页面模块，遵循 [BRIDGE_PROTOCOL.md](../../../docs/BRIDGE_PROTOCOL.md) 与 [TEST14_API.md](../../../docs/TEST14_API.md)。
 
 ## 文件清单
-- `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)，同时保留内置插件的独立开关。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
+- `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
+  - 按用途分三页，不按「装没装」分。外观一个位置一组（`SHELVES`），格子就是单选，点一下发一次 `market.toggle`，同组原来那款由服务端停用。没装过的先在组下面摆出说明和权限（`offer`），点了「安装并使用」才写入。形象是头像网格，用一次 `thumbnails:true` 的列表画完。功能页上面是主界面给的内置开关，下面是装上的功能插件。搜索是第四种视图，列出全部插件。
+  - `pull()` 把一个查询的各页取齐再排，正在用的那款才不会落在后面看不见。几次查询的 `revision` 不一致就整页重取。
+  - 重画走 `repaint()`：带 `data-keep` 的格子只要包没变就留着原来的节点，只抄新的状态，所以样张不闪、开关会滑过去、焦点不丢。以后加会动的东西，状态写在 `data-state`、`aria-*` 和 `title` 上，别写进格子里面。
+  - 每格都用播放器自己的绘制：主题是 `YqkAppearance.theme(格子, 参数)`，进度条是 `YqkSeekbar.sample(格子, true)`，平时只有一张静图，鼠标指着才动。
+  - 消息浮在底边，不挤动列表。做成了的 2.6 秒后收起，出错的留着。
 - `library.js` 和 `library.css` 复用侧栏抽屉。点我的片单旁的放大镜或按 Ctrl+F，按标题、站点、状态和来源检索整个个人片单或回收站。排序只影响检索视图，播放、移除和恢复均使用原条目 ID。真实跨页验收使用 `acceptance/test_desktop_library.py`。
 - `theme.css`：轻量化视觉令牌，集中管理 `auto`（未播浅纸、播片柔暗）、`light`（浅色）与 `dark`（雾灰轻暗）三档外观及细滚动条变量，兼容 `controls.css` 与 `network.css`。
 - `ui.css`：单一空间骨架样式，同时支持一体化窗口（`role="combined"`）与独立播放器/控制面板双窗口（`role="player"` / `role="panel"`），包含精准插入线、底部隐身回收站投放条、偏好设置与独立回收站抽屉。
 - `controls.js` & `controls.css`：播控栏浮动工具（一级点击静音 + 悬停音量滑条、个人/房间双倍速分段切换、双向追赶/领先等待、按需双进度条与冷蓝个人态、画质/亮度/弹幕、`Shift+←/→` 个人微调）。
+- 直播：`playback.live` 为真时外壳加 `is-live`，播控栏写 `data-live`（`on`、`paused`、`linking`、`over`），样式据此收起时间、快进快退、倍速和两条进度，换成一条亮着的线，高度不变。`renderLive()` 只看本机这一路，不看房间的 `ui.playback.live`，也不要用顶层的 `mode: "live"`（那是桥已连接的意思）。直播之后只要还在加载就停在「正在连接」，新画面出来再决定换不换回点播，因为暂停久了或断流后后端会自己重开。「回到最新」发 `control.live_edge`，不带 `scope`。
 - `motion.js`：一次性的界面动效（`enter` 淡入、`swap` 包住重绘后让条目和标签底色从旧位置滑到新位置、`collapse` 收行、`pop` 图标轻弹），跟随系统的“减少动态效果”。浮在视频上的方框和 `#video-slot` 的祖先节点只能淡入，不能位移，否则宿主会按移动中的位置挖洞。样式里写 `animation` 用 `--yqk-curve` / `--yqk-curve-out`，`--yqk-ease*` 自带时长，只能用于 `transition`。
 - `appearance.js` 和 `appearance.css`：声明式外观的共用入口，检查数字范围后写入 CSS 变量，并提供主题配色。主题由 `appearance.updated { theme }` 或快照字段 `appearance.theme` 给出，为 `null` 时用默认配色。`theme` 必须同时包含四个数字：`hue`（0–360，强调色）、`vivid`（0–1，鲜艳程度）、`base`（0–360，底色）、`wash`（0–1，底色浓度，0 为默认底色）。明度写在样式里，深浅两套自动换算，任何色相都保证文字可读。两个窗口都会换色，跟随主题的进度条也一起变。事件和快照都带齐 `seekbar`、`wavebar`、`theme` 三项。未启用的传 `null`，使另一扇窗口可以清除旧样式。
 - `seekbar.js` 和 `seekbar.css`：进度条悬停时间和画面预览（房间内标明「仅自己 / 全房间」）、跳转残影、卡顿提醒和可替换的外观。外观由事件 `appearance.updated { seekbar }` 或快照字段 `appearance.seekbar` 给出，两种进度条外观都为 `null` 时用默认样式。`seekbar` 必须同时包含六个数字：`hue`、`mine`（0–360，主色和个人条色相）、`tint`（0–1，0 为主题色）、`height`（4–10 像素，展开高度）、`slant`（0–45 度）、`trail`（0–1.5 秒，0 为关闭残影）。缺项或类型不对时整体忽略，超出范围的收到边界。只作用于播控栏的两条进度条，音量、亮度滑条不变。鼠标离进度条 12px 以内时加 `.is-near` 先展开，指到条上时加 `.is-aimed`，用竖线和一段底色标出会跳到哪，各种外观都一样。`YqkSeekbar.paint(el, values)` 也用来画插件详情里的预览，安装前就能看到效果，拖动参数时同步变化，不影响正在播放的窗口。`playback.buffered_until` 只画在自己的进度条上，为 `null` 时不画。

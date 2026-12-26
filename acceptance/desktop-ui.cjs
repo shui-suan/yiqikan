@@ -2094,36 +2094,152 @@ check("缓冲段只画在自己的进度条上，没有可靠数据时消失", a
 const SKINS = ["hunter", "slant"].map(name =>
   JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/packages/yiqikan." + name + "/1.0.0.yqk.json"), "utf8")));
 
-// 用真实清单和假的本机桥检查市场页面，安装流程由 test_desktop_seekbar.py 验收。
+// 用真实清单和假的本机桥检查市场页面，真正的安装流程由 test_desktop_market.py 和 test_desktop_seekbar.py 验收。
+// 假桥照服务端的规矩来：一个位置同时只开一款，每次写入版本加一。
 async function openSkins(p, installed, skins = SKINS) {
   await p.evaluate(({ skins, installed }) => {
     const { mock } = YqkPreview, request = mock.request;
+    const slotOf = kind => kind === "wavebar" ? "seekbar" : kind, sectionOf = kind => ({ avatar: "avatars", break: "features" })[kind] || "appearance";
+    const have = new Set(installed ? skins.map(m => m.id) : []), on = {};
+    if (installed) for (const m of skins) on[slotOf(m.kind)] ??= m.id;
+    const market = window.market = { have, on, revision: 1, calls: [] };
     window.saved = [];
     mock.request = async (type, data) => {
       if (!type.startsWith("market.")) return request(type, data);
-      if (type === "market.configure") { window.saved.push(data.settings); return {}; }
-      const row = m => ({ id: m.id, version: m.version, name: m.name, author: m.author, description: m.description,
-        kind: m.kind, permissions: m.permissions, compatible: true, installed: installed ? m.version : null, enabled: installed, update: null });
-      if (type === "market.detail") {
-        const m = skins.find(s => s.id === data.id), settings = window.saved.at(-1) || m.defaults;
-        return { manifest: m, sha256: "0", compatible: true, installed: installed ? m.version : null, installed_settings: installed ? settings : null,
-          enabled: installed, grants: installed ? m.permissions : [], settings, releases: [{ version: m.version, compatible: true }], revision: 1, api: 1 };
+      const action = type.slice(7), m = skins.find(one => one.id === data.id), slot = m && slotOf(m.kind);
+      market.calls.push([action, data]);
+      const live = one => on[slotOf(one.kind)] === one.id;
+      if (action === "configure") { window.saved.push(data.settings); return {}; }
+      if (action === "install") { have.add(m.id); on[slot] = m.id; return { revision: ++market.revision }; }
+      if (action === "toggle") { on[slot] = data.enabled ? m.id : undefined; return { revision: ++market.revision }; }
+      const row = one => ({ id: one.id, version: one.version, name: one.name, author: one.author, description: one.description, sha256: "0" + one.id,
+        kind: one.kind, permissions: one.permissions, compatible: true, installed: have.has(one.id), enabled: live(one), update: null });
+      if (action === "detail") {
+        const settings = window.saved.at(-1) || m.defaults, ready = have.has(m.id);
+        return { manifest: m, sha256: "0" + m.id, compatible: true, installed: ready ? m.version : null, installed_settings: ready ? settings : null,
+          enabled: live(m), grants: ready ? m.permissions : [], settings, releases: [{ version: m.version, compatible: true }], revision: market.revision, api: 1 };
       }
-      const items = skins.filter(s => !data.category || ["all", s.kind].includes(data.category)).map(row);
-      return { items, total: items.length, offset: 0, page_size: 20, active: {}, warnings: [], revision: 1 };
+      const sections = {}, slots = {};
+      for (const key of ["features", "appearance", "avatars"]) sections[key] = { total: 0, installed: 0, enabled: 0, updates: 0 };
+      for (const one of skins) {
+        const part = sections[sectionOf(one.kind)];
+        part.total++; part.installed += have.has(one.id); part.enabled += live(one);
+        if (live(one)) slots[slotOf(one.kind)] = { id: one.id, kind: one.kind, name: one.name };
+      }
+      const all = skins.filter(one => ["all", undefined, sectionOf(one.kind)].includes(data.section) && ["all", undefined, one.kind, slotOf(one.kind)].includes(data.category) &&
+        (data.filter !== "installed" || have.has(one.id)) && data.filter !== "updates" && one.name.includes(data.query || ""));
+      const from = data.offset || 0;
+      return { items: all.slice(from, from + 12).map(row), total: all.length, offset: from, page_size: 12, active: {}, sections, slots, warnings: [], revision: market.revision,
+        capacity: { plugins: { used: have.size, limit: 32 }, avatars: { used: 0, limit: 32 } } };
     };
   }, { skins, installed });
   await p.locator('[data-act="drawer-plugins"]:visible').first().click();
-  await p.locator(".mk-row").first().waitFor();
+  await p.locator(".mk-card[data-market-id]").first().waitFor();
 }
+const plugin = (p, id) => p.locator('[data-market-id="' + id + '"]').first();
+const openPlugin = (p, id) => plugin(p, id).locator('[data-mk="detail"]').first().click();
 
-check("安装前就能预览进度条外观，外观分类可以筛选，说明里写明用途", async (p, act, choose) => {
+check("外观页一个位置一组：没装的先说明再装，装过的点一下就换，「默认」换回来", async (p, act, choose) => {
   await choose("solo");
   await openSkins(p, false);
-  await p.selectOption(".mk-category", "seekbar");
-  await p.locator(".mk-row").nth(1).waitFor();
-  assert.match(await p.locator(".mk-row").first().innerText(), /更换本机进度条外观/);
-  await p.locator(".mk-view").first().click();
+  const bars = p.locator('.mk-shelf[aria-label="进度条"]'), [hunter, slant] = SKINS;
+  assert.deepEqual(await p.locator(".mk-shelf h4").allTextContents(), ["主题", "进度条", "弹幕"]);
+  assert.deepEqual(await bars.locator(".mk-pick").allTextContents(), ["默认", hunter.name, slant.name]);
+  const pressed = () => bars.locator(".mk-pick").evaluateAll(all => all.map(el => el.getAttribute("aria-pressed") === "true"));
+  assert.deepEqual(await pressed(), [true, false, false]);
+  await p.waitForFunction(([id, hue]) => document.querySelector('[data-market-id="' + id + '"]').style.getPropertyValue("--bar-hue") === hue, [hunter.id, String(hunter.defaults.hue)]);
+  const wrote = () => p.evaluate(() => market.calls.filter(([name]) => ["install", "toggle"].includes(name)).map(([name, d]) => [name, d.id, d.enabled ?? d.grants]));
+  await plugin(p, hunter.id).locator(".mk-pick").click();
+  const offer = bars.locator(".mk-offer");
+  assert.match(await offer.innerText(), /更换本机进度条外观/);
+  assert.deepEqual([await wrote(), await pressed()], [[], [true, false, false]], "点一下只是看说明，还没装");
+  await offer.locator('[data-mk="quick"]').click();
+  await p.waitForFunction(() => document.querySelector(".mk-card[data-state=on][data-market-id]"));
+  assert.deepEqual([await pressed(), await offer.count(), await bars.locator("small").first().innerText()], [[false, true, false], 0, hunter.name]);
+  await plugin(p, slant.id).locator(".mk-pick").click();
+  await offer.locator('[data-mk="quick"]').click();
+  await p.waitForFunction(id => document.querySelector('[data-market-id="' + id + '"]').dataset.state === "on", slant.id);
+  // 装过的，点一下就换。重画以后还是原来那张卡片，焦点也在
+  await plugin(p, hunter.id).evaluate(el => { window.cell = el; });
+  await plugin(p, hunter.id).locator(".mk-pick").focus();
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => cell.isConnected && cell.dataset.state === "on" && document.activeElement === cell.querySelector(".mk-pick"));
+  assert.deepEqual(await pressed(), [false, true, false]);
+  await p.keyboard.press("ArrowLeft");
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.mk), "plain");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.querySelector(".mk-card.is-seekbar.is-plain").dataset.state === "on");
+  assert.deepEqual(await wrote(), [["install", hunter.id, ["ui.seekbar"]], ["install", slant.id, ["ui.seekbar"]], ["toggle", hunter.id, true], ["toggle", hunter.id, false]]);
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin")), false, "样张只画在自己那格");
+  for (const width of [300, 360, 440]) {
+    await p.setViewportSize({ width, height: 640 });
+    await settled(p);
+    assert.deepEqual(await p.evaluate(() => [".yqk-market", ".mk-content", ".mk-bar", ".mk-nav"].filter(s => { const el = document.querySelector(s); return el.scrollWidth > el.clientWidth; })), [], String(width));
+  }
+});
+
+check("波浪条正在用的时候，别的进度条样张照样看得见", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(wave => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: wave, theme: null }), WILD);
+  await openSkins(p, false);
+  // 浏览器读不出滑条轨道真正的样式，只能截图数绿色的点
+  const green = async at => p.evaluate(async png => {
+    const image = new Image(), c = document.createElement("canvas"), g = c.getContext("2d");
+    image.src = "data:image/png;base64," + png;
+    await image.decode();
+    c.width = image.width; c.height = image.height;
+    g.drawImage(image, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) n += d[i + 1] > d[i] + 40 && d[i + 1] > d[i + 2] + 40;
+    return n;
+  }, (await p.locator(at).screenshot()).toString("base64"));
+  const [hunter] = SKINS;
+  await p.waitForFunction(id => document.querySelector('[data-market-id="' + id + '"]').classList.contains("bar-skin"), hunter.id);
+  await settled(p);
+  assert(await green('[data-market-id="' + hunter.id + '"] .mk-look') > 150, "列表里的小样");
+  await openPlugin(p, hunter.id);
+  await p.waitForSelector(".mk-bars.bar-skin");
+  await settled(p);
+  assert(await green(".mk-bars .yqk-seek-stack") > 400, "详情里的样张");
+});
+
+check("一个位置有几十款时先收着，正在用的那款一定在，搜索能翻页", async (p, act, choose) => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ ...SKINS[1], id: "studio.bar-" + String(i).padStart(2, "0"), name: "进度条" + i }));
+  await choose("solo");
+  await openSkins(p, false, many);
+  await p.evaluate(() => { market.have.add("studio.bar-27"); market.on.seekbar = "studio.bar-27"; });
+  await p.click('[data-tab="features"]');
+  await p.click('[data-tab="appearance"]');
+  const cards = p.locator('.mk-shelf[aria-label="进度条"] .mk-card');
+  await p.waitForFunction(() => document.querySelector('[data-market-id="studio.bar-27"]')?.dataset.state === "on");
+  assert.equal(await cards.count(), 9, "默认、前七款和正在用的");
+  await p.click('[data-mk="expand"]');
+  assert.equal(await cards.count(), 31);
+  await p.click('[data-mk="expand"]');
+  assert.equal(await cards.count(), 9);
+  await p.keyboard.press("Control+f");
+  await p.waitForFunction(() => document.activeElement.matches(".mk-search input"));
+  assert.deepEqual([await p.locator(".mk-row").count(), await p.locator(".mk-pages span").innerText()], [12, "1–12 / 30"]);
+  await p.click('[data-mk="next"]');
+  await p.waitForFunction(() => /^13–24/.test(document.querySelector(".mk-pages span").textContent));
+  await p.click('[data-filter="installed"]');
+  await p.waitForFunction(() => document.querySelectorAll(".mk-row").length === 1);
+  await p.fill(".mk-search input", "没有这一款");
+  await p.waitForSelector(".mk-empty");
+  assert.match(await p.innerText(".mk-empty"), /没有找到「没有这一款」/);
+  await p.focus(".mk-search input");
+  await p.keyboard.press("Escape");
+  await p.waitForFunction(() => document.querySelectorAll(".mk-row").length === 1);
+  await p.keyboard.press("Escape");
+  await p.waitForSelector(".mk-shelf");
+  assert.equal(await p.locator("#yqk-drawer").isVisible(), true, "Esc 先退出搜索，不关市场");
+});
+
+check("安装前就能预览进度条外观，不影响播放器", async (p, act, choose) => {
+  await choose("solo");
+  await openSkins(p, false);
+  await openPlugin(p, SKINS[0].id);
   const box = p.locator(".mk-bars");
   await box.waitFor();
   const read = name => box.evaluate((el, name) => el.style.getPropertyValue(name), name);
@@ -2131,7 +2247,7 @@ check("安装前就能预览进度条外观，外观分类可以筛选，说明�
   assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("bar-skin")), false, "只预览，不影响播放器");
   assert.equal(await p.locator(".mk-values").count(), 0);
   await p.click('[data-mk="back"]');
-  await p.locator(".mk-view").nth(1).click();
+  await openPlugin(p, SKINS[1].id);
   await p.waitForFunction(() => /颜色跟随主题/.test(document.querySelector(".mk-bars small")?.textContent));
   await settled(p);
   assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -2140,7 +2256,7 @@ check("安装前就能预览进度条外观，外观分类可以筛选，说明�
 check("拖动外观参数时预览同步变化，保存完整的六个数字，音量滑条不受影响", async (p, act, choose) => {
   await choose("solo");
   await openSkins(p, true);
-  await p.locator(".mk-view").first().click();
+  await openPlugin(p, SKINS[0].id);
   await p.waitForSelector(".mk-bars");
   assert.equal(await p.locator(".mk-values input").count(), 6);
   const set = (name, value) => p.locator('.mk-values input[name="' + name + '"]').evaluate((el, value) => {
@@ -2175,7 +2291,16 @@ check("波浪进度条安装前可预览，拖动参数和试跳转即时可见�
   await choose("solo");
   await waveTools(p);
   await openSkins(p, true, [wilds, ...SKINS]);
-  await p.locator(".mk-view").first().click();
+  // 列表里的小样平时一张静图，指着整张卡片才动，移开又停
+  await p.waitForSelector('[data-market-id="yiqikan.wilds"] .yqk-wave');
+  await p.waitForTimeout(300);
+  assert.equal(await frames(p, 300), 0);
+  await plugin(p, "yiqikan.wilds").hover();
+  assert(await frames(p, 300) >= 4, "指着就动");
+  await p.mouse.move(3, 3);
+  await p.waitForTimeout(200);
+  assert.equal(await frames(p, 300), 0);
+  await openPlugin(p, "yiqikan.wilds");
   const box = p.locator(".mk-bars");
   await box.waitFor();
   assert.equal(await box.evaluate(el => el.className), "mk-bars bar-wave");
@@ -2203,7 +2328,7 @@ check("波浪进度条安装前可预览，拖动参数和试跳转即时可见�
   assert(await p.locator(".yqk-market").evaluate(el => el.scrollWidth <= el.clientWidth));
   await p.evaluate(() => { window.saved = []; });
   await p.click('[data-mk="back"]');
-  await p.locator(".mk-view").nth(1).click();
+  await openPlugin(p, SKINS[0].id);
   await p.waitForSelector(".mk-bars.bar-skin");
   assert.equal(await p.locator(".yqk-wave").count(), 0);
 });
@@ -2275,8 +2400,7 @@ check("主题插件安装前可预览，拖动参数只改预览卡片，不改�
   await choose("solo");
   const theme = { ...SKINS[0], id: "yiqikan.night", name: "夜航", kind: "theme", permissions: ["ui.theme"], defaults: THEME };
   await openSkins(p, true, [theme]);
-  await p.selectOption(".mk-category", "theme");
-  await p.locator(".mk-view").first().click();
+  await p.click('[data-mk="settings"]');
   const card = p.locator(".mk-tint");
   await card.waitFor();
   assert.equal(await p.locator(".mk-values input").count(), 4);
@@ -2383,7 +2507,7 @@ check("插件设置未保存时收起侧栏不丢草稿，中键切页确认后�
   await p.emulateMedia({ reducedMotion: "reduce" });
   await openSkins(p, true);
   const edit = async () => {
-    await p.locator(".mk-view").first().click();
+    await openPlugin(p, SKINS[0].id);
     await p.locator('.mk-values input[name="hue"]').evaluate(el => {
       el.value = "222";
       el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2959,6 +3083,108 @@ check("偏好设置可停用自动检查，单窗口选片页跟随宿主通知"
   assert.equal(await btn.count(), 0);
 });
 
+// ---------------------------------------------------------------- 直播
+// 演示数据每秒报一次进度。这几项要自己摆状态，先让它停下
+const live = async (p, choose) => {
+  await p.clock.install();
+  await choose("live");
+  await p.waitForFunction(() => document.querySelector("#yqk-shell").classList.contains("is-live"));
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview, ask = mock.request;
+    window.asked = [];
+    mock.request = (type, d) => { if (/^control/.test(type)) asked.push([type, d]); return ask.call(mock, type, d); };
+    window.film = more => mock.hostEvent("playback.updated", { ...app.getState().playback, ...more });
+    window.shows = s => { const el = document.querySelector(s); return !!el && el.checkVisibility({ visibilityProperty: true }); };
+  });
+};
+const VOD_ONLY = ["#yqk-btn-back10", "#yqk-btn-fwd10", "#yqk-btn-rate", ".yqk-stamp", "#yqk-seek"];
+
+check("看直播时收起时间、快进快退、倍速和进度条，换片回点播立即恢复，画面位置不变", async (p, act, choose) => {
+  await live(p, choose);
+  const see = () => p.evaluate(list => ({ vod: list.map(shows), live: ["#yqk-live", "#yqk-btn-live", ".yqk-live-line"].map(shows),
+    slot: [...["x", "y", "width", "height"].map(k => document.querySelector("#video-slot").getBoundingClientRect()[k])] }), VOD_ONLY);
+  const on = await see();
+  assert.deepEqual([on.vod, on.live], [[false, false, false, false, false], [true, true, true]]);
+  assert.equal(await p.innerText("#yqk-live"), "直播");
+  // 换皮肤也不露馅，波浪画布不再画
+  await p.evaluate(wave => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: wave, theme: null }), WILD);
+  assert.equal(await p.evaluate(() => shows(".yqk-wave")), false);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("appearance.updated", { seekbar: null, wavebar: null, theme: null }));
+  await p.evaluate(() => film({ live: false, dur: 600, pos: 12, entry: 77, item_id: "it_other", title: "普通影片" }));
+  const off = await see();
+  assert.deepEqual([off.vod, off.live, off.slot], [[true, true, true, true, true], [false, false, false], on.slot]);
+  assert.equal(await p.locator("#yqk-shell").evaluate(el => el.classList.contains("is-live")), false);
+});
+
+check("方向键和按住加速在直播里只提示，End 和按钮回到最新，重连的几秒不闪回点播样子", async (p, act, choose) => {
+  await live(p, choose);
+  await p.keyboard.press("ArrowRight");
+  assert.match(await p.innerText("#yqk-meter"), /直播不能快进快退/);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.gesture", { kind: "hold_start", x: .5, y: .5 }));
+  assert.match(await p.innerText("#yqk-meter"), /直播不能变速/);
+  assert.equal(await p.locator("#yqk-boost").isVisible(), false);
+  assert.deepEqual(await p.evaluate(() => asked), []);
+  await p.evaluate(() => {
+    window.looks = [];
+    const shell = document.querySelector("#yqk-shell"), deck = document.querySelector("#yqk-deck");
+    const note = () => { const now = [shell.classList.contains("is-live"), deck.dataset.live].join(); if (looks.at(-1) !== now) looks.push(now); };
+    note();
+    new MutationObserver(note).observe(shell, { subtree: true, attributeFilter: ["class", "data-live"] });
+  });
+  const entry = await p.evaluate(() => YqkPreview.app.getState().playback.entry);
+  await p.keyboard.press("End");
+  await p.waitForFunction(() => document.querySelector("#yqk-deck").dataset.live === "linking");
+  assert.equal(await p.locator("#yqk-btn-live").isDisabled(), true);
+  await p.keyboard.press("End");
+  await p.clock.runFor(900);
+  await p.waitForFunction(old => { const pb = YqkPreview.app.getState().playback; return pb.live && pb.entry !== old && document.querySelector("#yqk-deck").dataset.live === "on"; }, entry);
+  assert.deepEqual(await p.evaluate(() => [looks, asked.map(a => a[0])]), [["true,on", "true,linking", "true,on"], ["control.live_edge"]], "连着按只发一次，全程保持直播样子");
+  await p.click("#yqk-btn-live");
+  await p.waitForFunction(() => asked.length === 2);
+  // 迟迟没有新画面，20 秒后按钮要能再点
+  await p.evaluate(() => { YqkPreview.mock.request = () => Promise.resolve({ handled_by: "sync" }); });
+  await p.clock.runFor(900);
+  await p.waitForFunction(() => document.querySelector("#yqk-deck").dataset.live === "on");
+  await p.click("#yqk-btn-live");
+  await p.clock.runFor(19000);
+  assert.equal(await p.locator("#yqk-btn-live").isDisabled(), true);
+  await p.clock.runFor(1500);
+  assert.equal(await p.locator("#yqk-btn-live").isDisabled(), false);
+});
+
+check("房间暂停时回不到最新，自己看时可以，直播断了给出重新连接，不收起窗口", async (p, act, choose) => {
+  await live(p, choose);
+  const say = () => p.evaluate(() => [document.querySelector("#yqk-live").textContent, document.querySelector("#yqk-btn-live").textContent, document.querySelector("#yqk-btn-live").disabled]);
+  await p.evaluate(() => film({ paused: true }));
+  assert.deepEqual(await say(), ["直播 · 已暂停", "回到最新", true]);
+  await p.evaluate(() => { YqkPreview.app.getState().room.following = false; film({ paused: true, volume: 71 }); });
+  assert.deepEqual(await say(), ["直播 · 已暂停", "回到最新", false]);
+  await p.evaluate(() => { const st = YqkPreview.app.getState(); st.room.following = true; st.prefs.end = "compact"; film({ paused: true, ended: true }); });
+  assert.deepEqual(await say(), ["直播已结束", "重新连接", false]);
+  assert.match(await p.innerText("#yqk-stage-banner"), /直播已结束[\s\S]*重新连接/);
+  await p.clock.runFor(700);
+  await p.evaluate(() => film({ paused: true, ended: true }));
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().view), "player");
+  await p.evaluate(() => film({ paused: false, ended: false }));
+  assert.equal(await p.locator("#yqk-stage-banner").isVisible(), false);
+});
+
+check("小面板播报直播，不显示假时间，换回点播还是老样子", async (p, act, choose) => {
+  await live(p, choose);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  const bar = p.locator(".yqk-mini-bar");
+  await bar.waitFor();
+  const read = () => bar.evaluate(el => ({ text: el.innerText.replace(/\s+/g, " "), rail: !!el.querySelector(".yqk-progress-rail"), acts: [...el.querySelectorAll("[data-act]")].map(b => b.dataset.act) }));
+  let now = await read();
+  assert.match(now.text, /房间正在看直播.*直播中/);
+  assert(!/\d:\d\d/.test(now.text), now.text);
+  assert.deepEqual([now.rail, now.acts], [false, ["go-home", "ctrl-toggle", "ctrl-live"]]);
+  await p.evaluate(() => film({ live: false, dur: 600, pos: 12 }));
+  now = await read();
+  assert.match(now.text, /00:12 \/ 10:00/);
+  assert.deepEqual([now.rail, now.acts], [true, ["go-home", "ctrl-back10", "ctrl-toggle", "ctrl-fwd10"]]);
+});
+
 // ---------------------------------------------------------------- 放映厅
 const HALL = "ui/preview.html#hall";
 const hallCheck = (name, body) => check("放映厅：" + name, async (p, act, preset) => {
@@ -3418,6 +3644,23 @@ hallCheck("加载时合上幕布，首帧迟迟不来也会拉开；散场有小
   assert(/葬送的芙莉莲 第 12 话/.test(text) && /小明、阿屿|阿屿、小明/.test(text), text);
   await p.mouse.click(300, 250);
   await p.waitForSelector(".hall-ticket", { state: "hidden" });
+});
+
+hallCheck("看直播时地面灯带整条亮着，小人照常互动，直播断了不发散场小票", async p => {
+  await p.evaluate(() => film({ live: true, dur: null, pos: 40 }));
+  await p.waitForSelector("#yqk-shell.is-live.hall-room");
+  await p.waitForFunction(() => who("小明").spot && who("阿屿").spot);
+  const strip = await p.evaluate(() => {
+    const box = document.querySelector(".yqk-seek-stack").getBoundingClientRect(), line = document.querySelector(".yqk-live-line"), at = getComputedStyle(line, "::before");
+    return { h: box.height, wide: line.getBoundingClientRect().width === box.width, tall: at.height, seats: who("小明").spot.top[1] };
+  });
+  assert.deepEqual([strip.h, strip.wide, strip.tall], [13, true, "5px"]);
+  await p.keyboard.press("1");
+  await p.waitForFunction(() => sent.some(d => d.a === "laugh"));
+  await p.evaluate(() => film({ live: true, dur: null, ended: true, paused: true }));
+  await p.waitForTimeout(1900);
+  assert.equal(await p.locator(".hall-ticket").isVisible(), false);
+  assert.equal(await p.evaluate(() => who("小明").spot.top[1]) - strip.seats < 12, true);
 });
 
 hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上的内容", async p => {

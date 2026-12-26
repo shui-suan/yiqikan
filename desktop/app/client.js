@@ -183,7 +183,7 @@
     if (type === "open") checkUrl(payload.input);
     if (type === "queue.add") payload.items.forEach(item => checkUrl(item.input));
     if (type === "plugin.call" && payload.plugin_id === "sync") return roomRequest(payload.action, payload.args);
-    if (ui && (/^control\.(?:seek|pause|toggle_pause|play|rate)$/.test(type) ||
+    if (ui && (/^control\.(?:seek|pause|toggle_pause|play|rate|live_edge)$/.test(type) ||
         (type === "control.boost" && payload.rate != null))) {
       const { playback: pb, room } = ui.getState();
       // mpv and either WebView can advance independently of this UI. Keep
@@ -192,7 +192,7 @@
         room_session: room.active ? room.session ?? null : null,
         room_item_id: room.active && room.currentItemId != null ? String(room.currentItemId) : null };
       if (room.active && (!room.following || room.canControl === false) && !payload.scope &&
-          type !== "control.boost") payload.scope = "personal";
+          type !== "control.boost" && type !== "control.live_edge") payload.scope = "personal";
     }
     const res = await send(type, payload);
     if (type === "queue.remove" || type === "queue.clear") {

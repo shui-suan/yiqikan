@@ -11,7 +11,8 @@
   const smooth = k => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k); };
 
   // bars 是滑条，它们的 --v 和 --buf 就是要画的位置。own(el) 返回这条是不是个人进度。
-  function create(stack, bars, own) {
+  // resting() 为真时只画一张静止的波形，市场里的小卡片用。
+  function create(stack, bars, own, resting) {
     const canvas = document.createElement("canvas");
     canvas.className = "yqk-wave";
     canvas.setAttribute("aria-hidden", "true");
@@ -24,11 +25,11 @@
     let playing = false, stalled = false, inkAt = 0, width = 0, height = 0, dpr = 1;
     let restingFrame = null;
     // 鼠标靠近：lift 是展开程度，aim 是鼠标的横坐标，两者都慢半拍跟上。
-    const zone = stack.closest(".yqk-deck, .mk-bars") || stack;
+    const zone = stack.closest(".yqk-deck, .mk-bars, .mk-card") || stack;
     let close = false, lift = 0, aim = 0, aimTo = 0;
     const bump = (x, wide) => lift * Math.exp(-(((x - aim) / wide) ** 2));
 
-    const still = () => !global.YqkMotion || global.YqkMotion.off();
+    const still = () => !global.YqkMotion || global.YqkMotion.off() || Boolean(resting?.());
     const shown = () => canvas.isConnected && canvas.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     const percent = (el, name) => (parseFloat(el.style.getPropertyValue(name)) || 0) / 100;
 

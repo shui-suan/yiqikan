@@ -673,6 +673,7 @@
     // switches to watching alone, so the others are not dragged along.
     async function startHold(source, rate) {
       if (holding || !st.playback.loaded || st.locked) return;
+      if (st.playback.live) { notice("直播不能变速 · 按 End 回到最新画面"); return; }
       const leaving = st.room.active && st.room.following;
       const pending = holding = { source, rate, entry: st.playback.entry, session: st.room.session };
       boost.textContent = (rate > 1 ? "▶▶ " + rate + "× 加速播放" : "▶ " + rate + "× 慢放") +
@@ -746,8 +747,12 @@
       const k = e.key.toLowerCase();
       if (k === "l") {
         if (!e.repeat) setLocked(!st.locked);
-      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "f", "w", "p", "m", "j", "v"].includes(k)) {
+      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "end", "f", "w", "p", "m", "j", "v"].includes(k)) {
         if (!e.repeat) lockedHint();
+      } else if (st.playback.live && (k === "arrowleft" || k === "arrowright" || k === "end")) {
+        if (e.repeat) { /* 按着不放也只说一次 */ }
+        else if (k === "end") handleAction("ctrl-live");
+        else notice("直播不能快进快退 · 按 End 回到最新画面");
       } else if (k === "arrowleft" || k === "arrowright") {
         // Short press: 5 seconds. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
         if (!e.repeat && !arrow && st.playback.loaded) {

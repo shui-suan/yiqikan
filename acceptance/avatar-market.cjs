@@ -92,6 +92,7 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   const id = "yiqikan.conductor", row = p.locator('[data-market-id="' + id + '"]');
   const action = name => p.locator('[data-mk="' + name + '"]:visible').first().click();
   const snap = async name => {
+    await p.waitForFunction(() => document.querySelector(".mk-content").getAnimations().every(a => a.playState === "finished"));
     assert(await p.locator(".yqk-market").evaluate(m => m.scrollWidth <= m.clientWidth));
     if (process.env.YQK_FIGURE_SHOTS) {
       await p.locator(".yqk-market").screenshot({ animations: "disabled",
@@ -99,12 +100,15 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
     }
   };
   await p.locator('[data-act="drawer-plugins"]:visible').first().click();
-  await p.selectOption(".mk-category", "avatar");
-  await p.waitForFunction(() => !document.querySelector(".mk-row .mk-theme"));
-  await row.locator(".mk-avatar canvas").waitFor();
+  await p.locator('[data-tab="avatars"]').click();
+  // 一格一套，一次就带回全部小图，按屏幕像素的整数倍放大
+  await p.waitForFunction(() => document.querySelectorAll(".mk-tile img").length === 5);
+  const sizes = await p.locator(".mk-tile img").evaluateAll(all => all.map(img => parseFloat(img.style.width) / img.naturalWidth));
+  assert.deepEqual(sizes, [1, 1, 1, 1, 1]);
+  assert.equal(await p.locator('.mk-shelf[aria-label="衣柜里"] .mk-tile').count(), 0);
   await snap("gallery");
   // 带动作的一套：比心从第 1 格抬手，之后只在 2、3 格之间换，和放映厅里一样
-  await p.locator('[data-market-id="yiqikan.petal"]').getByRole("button", { name: "预览 山樱来信" }).click();
+  await p.getByRole("button", { name: "山樱来信，未安装" }).click();
   await p.waitForFunction(() => document.querySelector(".mk-figure select")?.options.length === 12);
   const poses = await p.evaluate(async () => {
     const c = document.querySelector(".mk-figure canvas"), s = document.querySelector(".mk-figure select"), seen = [];
@@ -118,7 +122,7 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   });
   assert(new Set(poses).size === 3 && new Set(poses.slice(-4)).size === 2, "三格都用到，最后四次只剩两格来回：" + poses);
   await p.locator('[data-mk="back"]').click();
-  await row.getByRole("button", { name: "预览 夜班站长" }).click();
+  await row.click();
   const sprite = p.locator(".mk-figure canvas");
   await p.waitForFunction(() => document.querySelector(".mk-figure canvas")?.width === 48);
   assert.equal((await request("avatars")).items.length, 0);
@@ -147,8 +151,16 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   await p.waitForFunction(() => document.querySelector('[data-mk="toggle"]')?.textContent === "停用");
   assert.equal((await request("avatars")).items.length, 1);
   await action("uninstall");
+  // 装上的排进「衣柜里」
+  await p.locator('.mk-confirm [data-mk="cancel"]').click();
+  await p.locator('[data-mk="back"]').click();
+  await p.locator('.mk-shelf[aria-label="衣柜里"] .mk-tile[data-state="on"]').waitFor();
+  assert.equal(await p.evaluate(() => document.activeElement.dataset.id), id, "返回后焦点还在那一格");
+  await snap("wardrobe");
+  await row.click();
+  await action("uninstall");
   await p.locator('.mk-confirm button:not([data-mk="cancel"])').click();
-  await row.locator('[data-mk="quick"]').waitFor();
+  await p.locator('.mk-shelf[aria-label="还能加"] [data-market-id="' + id + '"]').waitFor();
   assert.equal((await request("avatars")).items.length, 0);
 });
 

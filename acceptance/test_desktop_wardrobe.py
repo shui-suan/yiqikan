@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 
 import test_hall_peers as peers
-from test_desktop_market import open_market, tap
+from test_desktop_market import button, open_market, ready, tap
 
 
 async def shot(page, name):
@@ -44,11 +44,11 @@ async def verify(host, player, guest, viewer):
     for p in (player, viewer):
         await watch(p)
         assert await p.js("room.art && !activeOutfits.length")
-    await open_market(host)
-    await host.js("q('.mk-category').value='avatar'; q('.mk-category').dispatchEvent(new Event('change',{bubbles:true}))")
-    await host.until("document.querySelectorAll('.mk-row').length===5 && !q('.mk-row:not(:has(.mk-avatar))')", 6)
-    await tap(host, '[data-market-id="yiqikan.petal"] [data-mk="quick"]')
-    await host.until("!!q('[data-market-id=\u0022yiqikan.petal\u0022] [data-mk=quick-toggle]')", 6)
+    await open_market(host, "avatars")
+    await host.until("document.querySelectorAll('.mk-tile img').length===5", 6)
+    await tap(host, '[data-market-id="yiqikan.petal"]')
+    await button(host, "install")
+    await ready(host, "[data-mk=toggle]")
     await shot(host, "装好形象")
     assert await viewer.js("!activeOutfits.length && !rows.some(m=>m.look?.art)")
     await tap_player(player, "#yqk-btn-hall")
@@ -85,7 +85,7 @@ async def verify(host, player, guest, viewer):
     await viewer.js("gesture('pat',{to:room.members.find(m=>!m.me).name})")
     await player.until("hallEvents.some(m=>m.a==='pat'&&m.to===room.me)", 5)
     await asyncio.sleep(.65)
-    await tap(host, '[data-market-id="yiqikan.petal"] [data-mk="quick-toggle"]')
+    await button(host, "toggle")
     await viewer.until("activeOutfits.length===1 && !rows.find(m=>!m.me).look?.art", 7)
     await player.until("activeOutfits.length===1 && !rows.find(m=>m.me).look?.art", 7)
     print("PASS disabling the package removes it on both stages")
@@ -103,13 +103,14 @@ async def verify(host, player, guest, viewer):
     await player.until("!activeOutfits.length && !rows.some(m=>m.name==='阿蓝')", 7)
     print("PASS reactivation and peer departure")
     # Selection in the small panel must reach the player via local state.
-    await tap(host, '[data-market-id="yiqikan.petal"] [data-mk="quick-toggle"]')
-    await tap(host, '[data-market-id="yiqikan.petal"] [data-mk="settings"]')
+    await button(host, "toggle")
     await tap(host, '[data-mk="wear"]')
     assert not await player.js("activeOutfits.length")
     await tap(host, '[data-mk="confirm-wear"]')
     await player.until("activeOutfits.length===1", 7)
     assert (await player.js("activeOutfits[0]")) == mine
+    await button(host, "back")
+    await ready(host, '.mk-tile[data-market-id="yiqikan.petal"][data-state="worn"]')
     print("PASS explicit market selection in the panel reaches the player")
     for p in (host,player,guest,viewer):
         problems = await p.js("problems")
