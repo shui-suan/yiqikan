@@ -274,7 +274,21 @@
       const u = p.t / p.life, fade = p.fade === false ? 1 : 1 - ease((u - .6) / .4), pop = min(1, p.t / .1);
       a.save();
       a.globalAlpha = fade;
-      a.translate(p.x, p.y);
+      let x = p.x, y = p.y;
+      if (p.kind === "text") {
+        // Actors move when the control bar appears. Keep reactions above the
+        // current heads, including a third friend joining an existing chorus.
+        const half = Math.min(S.w / 2, p.size * (.5 * p.text.length + .34));
+        x = clamp(x, half, S.w - half);
+        const row = seatY - bars.bottom.now - R * (p.shout ? 4.7 : 3.1);
+        y = min(y, row - p.size*.6);
+        for (const m of actors.values()) {
+          if (!m.spot || gone(m) || abs(m.x-x) > half+R*1.15) continue;
+          y = min(y, m.spot.top[1] - p.size*.8 - (p.shout ? R*1.2 : 0));
+        }
+        y = max(bars.top.now + p.size*.7, y);
+      }
+      a.translate(x, y);
       a.rotate(p.rot);
       if (p.kind === "text") {
         a.scale(pop, pop);
@@ -333,7 +347,8 @@
         let m = actors.get(info.name);
         const fresh = !m || (m.walk && m.walk.out);
         if (!m) actors.set(info.name, m = create(info));
-        const look = C.lookOf(info.name, info.look), key = look.kind + look.hue;
+        m.art = global.YqkSprites.valid(info.look?.art) ? info.look.art : "";
+        const look = C.lookOf(info.name, info.look), key = look.kind + look.hue + m.art;
         if (m.key !== key) {
           m.look = look; m.paint = C.paint(look);
           if (m.key) { m.body.kick("squash", 5); burst(m.px, m.py - R, 10, m.paint.glow, R * 1.2); }
@@ -405,9 +420,9 @@
       recent.push({ id, m, at: now });
       if (!same.length || ACTS[id].hidden) return;
       const who = [m, ...new Set(same.map(r => r.m))], x = who.reduce((s, o) => s + o.px, 0) / who.length;
-      const y = min(...who.map(o => o.py)) - R * 3.5;
+      const y = min(...who.map(o => o.py)) - R * 3.9;
       const words = who.length > 2 ? "全场默契 ×" + who.length : "默契", last = chorus && chorus.id === id && bits.includes(chorus.bit) ? chorus.bit : null;
-      if (last) { last.text = words; last.t = 0; last.size = R * (.56 + .05 * who.length); }      // 又多了一个人：改刚才那句，不另喊一句
+      if (last) { last.text = words; last.x = x; last.y = y; last.t = 0; last.size = min(R * (.56 + .05 * who.length), S.w / 9); }      // 又多了一个人：改刚才那句，不另喊一句
       else { chorus = { id, bit: shout(words, x, y, R * .6, [255, 226, 160]) }; burst(x, y, 14, [255, 222, 150], R * 1.5); }
       if (who.length > 2) for (let i = 0; i < 40; i++) add({ kind: "paper", x: random() * S.w, y: -10 - random() * S.h * .2, vx: (random() - .5) * 60, vy: 90 + random() * 120, g: 60, life: 2.6 + random(), spin: (random() - .5) * 6, flip: 5 + random() * 7, size: R * .24, color: hsl(random() * 360, .8, .66) });
     }
@@ -444,7 +459,7 @@
         if (e.target) { if (hit("throw", .6)) for (let i = 0; i < 6; i++) send(m, e.target, "corn", { size: R * .19, time: .5 + i * .045, arc: R * (1.1 + random() * .8), late: i }, i ? null : () => react(e.target, m, "bonk")); }
         else if (every(.74, .3, 2.8)) for (let i = 0; i < 2; i++) add({ kind: "corn", x: m.px + (random() - .5) * R * .6, y: m.py - R * .7, vx: (random() - .5) * R * 5, vy: -R * (2.4 + random() * 2), g: R * 20, life: .9, size: R * .15, spin: 6 });
       }
-      if (e.id === "pat" && e.target) {
+      if (e.id === "pat" && e.target && !gone(e.target)) {
         if (hit("start", .25)) react(e.target, m, "petted");
         if (every(.42, .5, 1.9)) add({ kind: "heart", x: e.target.px + (random() - .5) * R, y: e.target.py - R * 2.1, vy: -R * 1.1, vx: (random() - .5) * R * .6, life: 1.2, size: R * .24, color: [255, 128, 150] });
         if (e.target.paint.animal && hit("purr", .8)) word(e.target, "咕噜", { size: R * .46 });
@@ -452,9 +467,11 @@
       if (e.id === "hide" && every(.5, .3, 1.7)) add({ kind: "tear", x: spot.head[0] + (random() < .5 ? -1 : 1) * R * 1.1, y: spot.head[1] - R * .3, vx: 0, vy: R * .6, life: .7, size: R * .17 });
     }
     function send(m, target, kind, { size, time, arc }, hit) {
-      const from = m.spot.right;
+      const from = target.x < m.x ? m.spot.left : m.spot.right;
+      const dx = kind === "corn" ? (random() - .5) * R * .5 : 0;
+      // Pick one landing point per grain. Randomizing on each frame looked like jitter.
       add({ kind, size, life: time + .7, spin: kind === "corn" ? 9 : 0, color: [255, 118, 144],
-        path: { x: from[0], y: from[1], time, arc, hit, to: () => target.spot ? [target.spot.head[0] + (kind === "corn" ? (random() - .5) * R * .5 : 0), target.spot.head[1] - R * .5] : [target.px, target.py - R] } });
+        path: { x: from[0], y: from[1], time, arc, hit: hit && (() => { if (!gone(target) && actors.get(target.name) === target) hit(); }), to: () => target.spot ? [target.spot.head[0] + dx, target.spot.head[1] - R * .5] : [target.px, target.py - R] } });
     }
     function react(m, from, id) {
       if (gone(m) || (m.act && !ACTS[m.act.id].hidden)) return;
@@ -541,7 +558,7 @@
         }
         if (act.prop === "bucket") mood.lap = BUCKET;
         else if (act.prop) mood.hold = { r: act.prop === "remote" ? REMOTE : C.props.stick(m.paint.glow) };
-        if (e.id === "pat" && e.target && e.target.spot && !S.calm) {
+        if (e.id === "pat" && reaches(m, e) && !S.calm) {
           const q = C.span(e.t, 0, .32, 1.85, 2.25), h = e.target.spot.top;
           m.hold = m.hold || [m.px + R * .8 * e.dir, m.py + R * .3];
           const gx = lerp(m.px + R * .8 * e.dir, h[0] + sin(e.t * 13) * R * .34, q), gy = lerp(m.py + R * .3, h[1] + R * .16, q);
@@ -555,7 +572,9 @@
         const w = m.walk;
         w.t += dt;
         const u = ease(w.t / w.time), v = w.out ? 1 - u : u;
-        p.x = (lerp(w.from, m.x, v) - m.x) / R;
+        // Enter or leave within the reserved seat. Crossing the whole row
+        // made a late arrival walk straight through seated friends.
+        p.x = (w.from < m.x ? -.10 : .10) * (1 - v);
         const go = 1 - abs(v * 2 - 1);
         p.y += -.5 * min(1, (1 - v) * 4) + .13 * abs(sin(w.t * 11)) * min(1, go * 4);
         p.lean = (w.from < m.x ? 1 : -1) * (w.out ? -.3 : .3) * min(1, go * 3); p.gh = (w.from < m.x ? 1 : -1) * (w.out ? -1.3 : 1.3) * min(1, go * 3);
@@ -617,6 +636,10 @@
       return out;
     }
 
+    const pixels = global.YqkSprites.stage(wake);
+    const useSprite = m => pixels.active || !!m.art;
+    const reaches = (m, e) => e.target?.spot && !gone(e.target) && !useSprite(m) &&
+      !useSprite(e.target) && Math.abs(m.x - e.target.x) <= R * 2.95;
     function drawRow() {
       g.setTransform(k, 0, 0, k, 0, 0);
       g.clearRect(0, 0, S.w, cRow.height / k);
@@ -631,9 +654,17 @@
         m.px = m.x + m.body.now.x * R; m.py = y - m.body.now.y * R;
         const mood = m.mood || {};
         const shift = mood.reach ? { ...mood, reach: { ...mood.reach, y: mood.reach.y - bandTop } } : mood;
-        const at = C.draw(g, m.paint, m.body, shift, m.x, y - bandTop, R, light);
+        const at = useSprite(m)
+          ? pixels.actor(g, m, m.x, y - bandTop, R, lerp(pitch, R * 2.45, front), light, S.calm)
+          : C.draw(g, m.paint, m.body, shift, m.x, y - bandTop, R, light);
         const out = q => [q[0] / k, q[1] / k + bandTop];
         m.spot = { head: out(at.head), top: out(at.top), left: out(at.left), right: out(at.right) };
+      }
+      for (const m of list) {
+        const e = m.act;
+        if (e?.id !== "pat" || !e.target?.spot || gone(e.target) || reaches(m,e) || S.calm) continue;
+        const [x,y] = e.target.spot.top;
+        pixels.paw(g,x,y-bandTop,R,e.t,e.dir);
       }
       if (seats.length) {
         const half = seats.length * pitch / 2, down = seatY - lift - bandTop + front * R * 3.2;
@@ -791,6 +822,7 @@
         void wheelBox.offsetWidth;
         wheelBox.classList.add("in");
       }
+      wheel.art = msg.look?.art;
       const hot = WHEEL[wheel.hot];
       wheelText.innerHTML = "";
       el("b", "", wheelText).textContent = hot ? ACTS[hot].name : "做动作";
@@ -806,6 +838,7 @@
       c.clearRect(0, 0, RING.size, RING.size);
       c.translate(mid, mid);
       const tint = C.paint(wheel.look).glow;
+      const sheet = useSprite(wheel) && pixels.sheetFor(wheel);
       WHEEL.forEach((id, i) => {
         const goal = wheel.hot === i ? 1 : 0;
         if (abs(goal - wheel.heat[i]) > .01) { wheel.heat[i] += (goal - wheel.heat[i]) * min(1, dt * 20); moving = true; } else wheel.heat[i] = goal;
@@ -813,8 +846,9 @@
         c.beginPath(); c.arc(0, 0, out, from, to); c.arc(0, 0, RING.in + 6, to, from, true); c.closePath();
         c.fillStyle = css(mix([24, 25, 32], tint, .42 * h), .86 + .08 * h); c.fill();
         c.lineWidth = 1; c.strokeStyle = h > .1 ? css(mix(tint, [255, 255, 255], .3), .9 * h) : "rgba(255,255,255,.12)"; c.stroke();
-        const q = i / n * TAU - PI / 2, r = 91 + 6 * h, s = 80 + 14 * h, icon = actIcon(id, wheel.look);
-        c.drawImage(icon, cos(q) * r - s / 2, sin(q) * r - s / 2 - 2, s, s);
+        const q = i / n * TAU - PI / 2, r = 91 + 6 * h, s = 80 + 14 * h;
+        if (!global.YqkSprites.reaction(c,sheet,id,cos(q)*r,sin(q)*r,52+8*h))
+          c.drawImage(actIcon(id, wheel.look), cos(q) * r - s / 2, sin(q) * r - s / 2 - 2, s, s);
         const kx = cos(from + .13) * (out - 11), ky = sin(from + .13) * (out - 11);
         c.font = "600 10px Bahnschrift, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "rgba(255,255,255," + (.42 + .5 * h) + ")";
         c.fillText(i + 1, kx, ky);
@@ -955,6 +989,12 @@
     // ---------------------------------------------------------------- 外面说的话
     let boxAt = "";
     const hear = {
+      wardrobe(m) {
+        pixels.active = m.pixel;
+        pixels.reset(m.items.map(item => item.art));
+        for (const item of m.items) pixels.receive(item);
+        wake(.25);
+      },
       scene(m) {
         const was = [S.view, S.pic.x, S.pic.y, S.pic.w, S.pic.h].join();
         for (const key of ["pic", "view", "holes", "bars", "house", "open", "calm", "playing"]) if (key in m) S[key] = m[key];

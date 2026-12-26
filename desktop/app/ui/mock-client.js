@@ -269,7 +269,7 @@
         history: { enabled: true, items: sim.history.map(function (x) { return Object.assign({}, x); }) },
         current_id: sim.currentId,
         driver: "mpv",
-        plugins: sim.plugins.map(function (p) {
+        plugins: sim.plugins.concat(api.hall ? [{ plugin_id: "hall", name: "放映厅", enabled: true }] : []).map(function (p) {
           return Object.assign({}, p, p.plugin_id === "sync" ? { ui: makeRoomPayload() } : {});
         }),
         room: makeRoomPayload(),

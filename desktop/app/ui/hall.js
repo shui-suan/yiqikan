@@ -10,7 +10,7 @@
 (function (global) {
   "use strict";
   const KEY = "yqk.hall", VIEWS = ["room", "front", "off"];
-  const KEEP = ["live", "scene", "seats", "light", "card", "ticket"];          // 透明层重开时要补发的
+  const KEEP = ["live", "scene", "wardrobe", "seats", "light", "card", "ticket"];          // 透明层重开时要补发的
   const CAT = { name: "团子", npc: true, look: { kind: "mochi", hue: 356 }, state: "watch" };
   // 页面里会盖在影厅上的东西。舞台在这些地方留空。
   const OVER = "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,[data-video-hole],[data-float]";
@@ -27,7 +27,7 @@
     return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
-  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu }) {
+  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket }) {
     const { ACTS, WHEEL, lookOf } = global.YqkCast, RING = global.YqkStage.RING;
     const prefs = load(), abort = new AbortController(), quiet = global.matchMedia("(prefers-reduced-motion: reduce)");
     const on = (node, name, fn, more) => node.addEventListener(name, fn, { signal: abort.signal, ...more });
@@ -84,11 +84,17 @@
     // ---------------------------------------------------------------- 现在该是什么样
     const inRoom = () => st.room.active && st.room.members.length > 0;
     const choice = () => prefs[st.room.active ? "room" : "solo"];
+    const available = () => !!(st.plugins.find(p => p.plugin_id === "hall")?.enabled ?? (client.hall === "page"));
+    const closet = global.YqkCloset.mount({
+      st, client, call, tell, openMarket, enabled: available, choice, setSeat: setView,
+      base: () => prefs.look || null, notify: showToast, signal: abort.signal,
+      redraw: () => { quick(); sync(); },
+    });
     const myName = () => (inRoom() && (st.room.me || st.room.members.find(m => m.me)?.name)) || "我";
     // 自己没挑过时，用房间里记着的那个，和朋友看到的一样。
     const myLook = () => {
       const l = lookOf(myName(), prefs.look || (inRoom() && st.room.members.find(m => m.me)?.look));
-      return { kind: l.kind, hue: l.hue };
+      return { kind: l.kind, hue: l.hue, ...(closet.mine ? { art: closet.mine } : {}) };
     };
     /** 影厅能用的地方：画面原来占的那一块。 */
     function area() {
@@ -97,7 +103,7 @@
     }
     function possible() {
       const p = st.playback;
-      return st.role !== "panel" && st.connected && !st.pip && playing() && (p.loaded || p.replacing || !!st.loadingLabel);
+      return available() && st.role !== "panel" && st.connected && !st.pip && playing() && (p.loaded || p.replacing || !!st.loadingLabel);
     }
     function goal() {
       if (dead || !possible() || choice() === "off") return "off";
@@ -263,6 +269,7 @@
       if (prefs[key] === view) return;
       prefs[key] = view;
       save();
+      closet.update();
       quick();
       sync();
     }
@@ -352,7 +359,7 @@
       pendingPass.hide = setTimeout(dropPass, 5200);
     }
     function act(id, to) {
-      if (applied === "off" || !Object.hasOwn(ACTS, id)) return false;
+      if (!available() || applied === "off" || !Object.hasOwn(ACTS, id)) return false;
       const me = myName();
       if (to === me || !seated(to)) to = "";
       if (!allowed()) return true;
@@ -380,11 +387,12 @@
       const bar = shell.querySelector("#yqk-hall-quick");
       if (!bar) return;
       const p = st.playback, look = myLook();
-      const show = inRoom() && st.room.hall && prefs.room !== "off" && (p.loaded || p.replacing) && (st.role === "panel" ? st.playerVisible !== false : playing());
-      if (bar.hidden === !show && bar.dataset.look === look.kind + look.hue) return;
+      const show = available() && inRoom() && st.room.hall && prefs.room !== "off" && (p.loaded || p.replacing) && (st.role === "panel" ? st.playerVisible !== false : playing());
+      const lookKey = look.kind + look.hue + (closet.pixel ? "pix" : "old") + (closet.quickArt || "");
+      if (bar.hidden === !show && bar.dataset.look === lookKey) return;
       bar.hidden = !show;
       if (!show) return;
-      bar.dataset.look = look.kind + look.hue;
+      bar.dataset.look = lookKey;
       if (!bar.firstChild) {
         bar.innerHTML = WHEEL.map((id, i) => `<button type="button" data-hall-act="${id}" title="${ACTS[id].name}（${i + 1}）" aria-label="${ACTS[id].name}"></button>`).join("");
         bar.addEventListener("click", e => {
@@ -404,10 +412,13 @@
         });
       }
       const px = Math.round(36 * (devicePixelRatio || 1));
+      const sheet = closet.pixel && closet.quickSheet(look);
       for (const b of bar.children) {                      // 小图是共用的，要拷一份出来
         const c = document.createElement("canvas");
         c.width = c.height = px;
-        c.getContext("2d").drawImage(global.YqkCast.pose(b.dataset.hallAct, look, px, 1.3), 0, 0);
+        const ctx = c.getContext("2d"), id = b.dataset.hallAct;
+        if (!global.YqkSprites.reaction(ctx,sheet,id,px/2,px/2,px))
+          ctx.drawImage(global.YqkCast.pose(id,look,px,1.3),0,0);
         b.replaceChildren(c);
       }
     }
@@ -608,7 +619,7 @@
 
     // ---------------------------------------------------------------- 手势
     let swallow = false;                                   // 这一下按在了人身上，后面的单击、双击、长按都不算画面的
-    function press(at) {
+    function press(at, throwing = false) {
       swallow = false;
       if (applied === "off" || hidden) return false;
       if (ring && stay) { aim(at); closeRing(true); return swallow = true; }
@@ -616,13 +627,13 @@
       const who = hit(at);
       if (!who) return false;
       if (who.name === myName()) openMenu();
-      else act("pat", who.name);
+      else act(throwing ? "popcorn" : "pat", who.name);
       return swallow = true;
     }
     /** 宿主认出来的鼠标动作。返回 true 表示这里用掉了。 */
     function onGesture(p) {
       const r = slot.getBoundingClientRect(), at = { x: r.left + r.width * p.x, y: r.top + r.height * p.y };
-      if (p.kind === "down") { mouse = at; press(at); return true; }
+      if (p.kind === "down") { mouse = at; press(at, !!p.shift); return true; }
       if (p.kind === "right_down") { mouse = at; if (ring) closeRing(true); else openRing(at); return true; }
       if (p.kind === "right_up") { releaseRing(); return true; }
       if (swallow && ["tap", "double", "hold_start", "hold_end"].includes(p.kind)) return true;
@@ -635,7 +646,7 @@
     on(stage, "pointerdown", e => {
       mouse = { x: e.clientX, y: e.clientY };
       if (!onWall(e)) return;
-      if (e.button === 0) press(mouse);
+      if (e.button === 0) press(mouse, e.shiftKey);
       else if (e.button === 2) { if (ring) closeRing(true); else openRing(mouse); }
     });
     on(global, "pointerup", e => { if (e.button === 2) releaseRing(); });
@@ -658,7 +669,7 @@
     });
 
     function key(e) {
-      if (st.role === "panel" || st.locked || hidden || !playing()) return false;
+      if (!available() || st.role === "panel" || st.locked || hidden || !playing()) return false;
       const k = e.key.toLowerCase();
       if (k === "h") {
         if (e.repeat || !possible()) return !e.repeat ? false : true;
@@ -694,9 +705,11 @@
     });
 
     // ---------------------------------------------------------------- 外面来的消息
-    let foreign = -1e9, lookFor = null;
+    let foreign = -1e9;
     /** 每条宿主和房间消息先从这里过。返回 true 表示不用再往下传。 */
     function event(type, p) {
+      if (!available() && type !== "window.presentation") return false;
+      if (type === "plugin.event" && p.plugin_id === "market" && p.name === "changed") closet.changed();
       if (type === "window.gesture") return st.role !== "panel" && !st.locked && !hidden && applied !== "off" && onGesture(p);
       if (type === "window.track") { moved(place(p)); return true; }
       if (type === "window.presentation" && p.aspect > .2 && p.aspect < 6 && Math.abs(p.aspect - aspect) > .002) { aspect = p.aspect; later(); }
@@ -744,19 +757,24 @@
     let was = { paused: true, entry: null };
     /** 页面每次重画以后调用。 */
     function update() {
-      const p = st.playback;
+      const p = st.playback, button = shell.querySelector("#yqk-btn-hall");
+      const enabled = available();
+      if (button && button.hidden === enabled) button.hidden = !enabled;
+      closet.update();
+      if (!enabled) {
+        if (ring || held) closeRing(false);
+        if (pen) endPen(true);
+        if (pendingPass) dropPass();
+        quick(); sync(); return;
+      }
       if (p.entry === was.entry && p.loaded && !p.ended && !loading() && p.paused !== was.paused && now() - foreign > 1500 && applied !== "off")
         tell({ t: "act", from: myName(), a: "remote" });
       was = { paused: p.paused, entry: p.entry };
-      if (st.room.active && st.room.hall && st.room.session && lookFor !== st.room.session) {
-        lookFor = st.room.session;
-        if (prefs.look && st.role !== "panel") call("room.look", { look: prefs.look }).catch(() => {});
-      }
-      if (!st.room.active) { lookFor = null; warned = false; }
+      if (!st.room.active) warned = false;
       if (!prefs.told && !st.room.active && applied === "off" && prefs.solo === "off" && possible() && p.ready && p.has_video && !p.paused) {
         prefs.told = true;                                 // 一个人看时默认不进来，只说一次
         save();
-        setTimeout(() => { if (!dead && applied === "off" && playing()) showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看"); }, 2500);
+        setTimeout(() => { if (!dead && available() && applied === "off" && playing()) showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看"); }, 2500);
       }
       quick();
       sync();
@@ -765,6 +783,7 @@
     // ---------------------------------------------------------------- 小菜单
     const thumb = (canvas, look, name) => {
       const C = global.YqkCast, k = devicePixelRatio || 1, w = 58, h = 56, g = canvas.getContext("2d"), body = C.createBody();
+      delete canvas.dataset.portrait;
       canvas.width = w * k; canvas.height = h * k;
       body.jump({ ...C.REST, lit: 1, gb: 2.72, gh: .2 });
       C.draw(g, C.paint(C.lookOf(name, look)), body, { eyes: "open", mouth: "smile", blush: .25 }, w * k / 2, h * k * .86, 17 * k, { rim: [255, 255, 255], amb: [1, 1, 1], power: .3, dx: 0 });
@@ -775,33 +794,44 @@
       return `<div class="tool-seg hall-seat" role="group" aria-label="座位">${chip("room", "坐后排", "画面小一点，看得见大家")}${chip("front", "贴近看", "画面占满，有动静时大家才冒出来")}${chip("off", "关掉", "不显示放映厅")}</div>
         <div class="hall-picks" role="group" aria-label="形象">${KINDS.map(kind => `<button type="button" data-hall-kind="${kind}" title="${CAST[kind].name}" aria-label="${CAST[kind].name}" aria-pressed="${look.kind === kind}"><canvas></canvas></button>`).join("")}</div>
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
+        ${closet.menu()}
         <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔</span></div>
-        <small>${withCat() ? "点一下团子可以摸摸，它还会追 Q 的光点" : "点朋友的头可以摸一摸<br>指向朋友按 <b>5</b> 传爆米花，接到后按 <b>5</b> 回传"}</small>`;
+        <small>${withCat() ? "点一下团子可以摸摸，它还会追 Q 的光点" : "点朋友的头可以摸一摸<br>按住 Shift 点朋友或指向朋友按 <b>5</b> 传爆米花，按 <b>5</b> 回传"}</small>`;
     }
     /** 菜单里换座位、换形象。拖颜色时边拖边变，松手再告诉房间。 */
     function bind(panel) {
-      const paint = () => { for (const b of panel.querySelectorAll("[data-hall-kind]")) thumb(b.firstElementChild, { kind: b.dataset.hallKind, hue: myLook().hue }, ""); };
-      const press = (sel, on) => { for (const b of panel.querySelectorAll(sel)) b.setAttribute("aria-pressed", String(on(b))); };
-      let timer = 0;
+      function paint() {
+        const current = myLook();
+        for (const b of panel.querySelectorAll("[data-hall-kind]")) {
+          const look = { kind: b.dataset.hallKind, hue: current.hue };
+          b.setAttribute("aria-pressed",String(!closet.mine && current.kind === look.kind));
+          if (closet.pixel) global.YqkSprites.portrait(b.firstElementChild,look);
+          else thumb(b.firstElementChild, look, "");
+        }
+        for (const b of panel.querySelectorAll("[data-hall-view]")) b.setAttribute("aria-pressed",String(b.dataset.hallView === choice()));
+        panel.querySelector(".hall-picks").classList.toggle("pixel",closet.pixel);
+        panel.querySelector(".hall-closet")?.refresh?.();
+      }
       const wear = look => {
         prefs.look = look;
         save();
+        closet.removeChoice();
+        closet.update();
+        paint();
         quick();
         sync();
-        clearTimeout(timer);
-        timer = setTimeout(() => { if (st.room.active && st.room.hall) call("room.look", { look }).catch(() => {}); }, 260);
       };
+      // Attach to this opening's elements only. The panel itself is reused.
+      for (const b of panel.querySelectorAll("[data-hall-view],[data-hall-kind]")) b.onclick = () => {
+        if (b.dataset.hallView) { setView(b.dataset.hallView); paint(); }
+        else wear({ kind: b.dataset.hallKind, hue: myLook().hue });
+      };
+      panel.querySelector(".hall-hue input").addEventListener("input", e => wear({ kind: myLook().kind, hue: +e.target.value }));
+      closet.bind(panel,paint);
       paint();
-      panel.addEventListener("click", e => {
-        const b = e.target.closest("[data-hall-view],[data-hall-kind]");
-        if (!b) return;
-        if (b.dataset.hallView) { setView(b.dataset.hallView); press("[data-hall-view]", x => x === b); }
-        else { wear({ kind: b.dataset.hallKind, hue: myLook().hue }); press("[data-hall-kind]", x => x === b); }
-      });
-      panel.querySelector(".hall-hue input").addEventListener("input", e => { wear({ kind: myLook().kind, hue: +e.target.value }); paint(); });
     }
 
-    on(global, "storage", e => { if (e.key === KEY) { Object.assign(prefs, load()); quick(); sync(); } });      // 另一扇窗改了
+    on(global, "storage", e => { if (e.key === KEY) { Object.assign(prefs, load()); closet.update(); quick(); sync(); } });      // 另一扇窗改了
     on(shell, "yqk-layout", later);
     on(shell, "transitionend", e => { if (e.target.hasAttribute("data-video-hole")) later(); });
     on(global, "resize", later);
@@ -813,6 +843,7 @@
     return {
       event, key, update, menu, bind, act, setView,
       get view() { return applied; },
+      get enabled() { return available(); },
       get choice() { return choice(); },
       /** 轮盘或小票开着，Esc 先收它们。 */
       get open() { return !!ring || !!held || ticketShown(); },
@@ -821,6 +852,7 @@
       destroy() {
         dropPass();
         dead = true;
+        closet.destroy();
         closeRing(false);
         endPen();
         abort.abort();

@@ -205,7 +205,11 @@
       quality.setAttribute("aria-busy", String(!!switching));
       for (const el of [quality, volume, brightness]) el.disabled = !pb.loaded;
       pip.disabled = !pb.loaded && !st.pip;
-      if (seat) seat.classList.toggle("lit", Boolean(hall()) && hall().choice !== "off");
+      if (seat) {
+        seat.hidden = !hall()?.enabled;
+        seat.classList.toggle("lit", !seat.hidden && hall().choice !== "off");
+        if (seat.hidden && menu === "hall") close();
+      }
       if (menu === "volume" || menu === "brightness") refreshSlider();
       if (menu === "rate") {
         const c = st.room.catchup;
@@ -495,7 +499,7 @@
           '<small>开启后可调整字号、透明度、显示区域和速度。</small>');
     }
     function show(kind, fresh = false) {
-      if (st.view !== "player" || (kind === "hall" && !hall())) return;
+      if (st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
       const same = kind === menu;
       close();
       if (same && !fresh) return;
@@ -919,7 +923,7 @@
     });
     size.observe(deck);
     paintLock();
-    return { event, update, key, toggleSide, show, lockedHint, destroy() {
+    return { event, update, key, toggleSide, show, close, lockedHint, destroy() {
       letGo();
       size.disconnect();
       abort.abort();

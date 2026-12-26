@@ -245,6 +245,7 @@
         ready: false,
         osdChat: true,
         hall: false,           // 房间服务器会不会转发动作和形象
+        art: false,            // 房间支持按需取得自定义像素图
         latencyMs: null,
         syncText: "",
         missingFile: "",
@@ -619,7 +620,8 @@
     // 放映厅：画面上坐着的小人。client.hall 说明有没有盖在画面上的透明层，没说就不开。
     if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
-      gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall") });
+      gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
+      openMarket: () => { tools.close(); openScreen("market"); } });
 
     function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
@@ -1332,6 +1334,7 @@
       if (typeof data.ready === "boolean") r.ready = data.ready;
       if (typeof data.osd_chat === "boolean") r.osdChat = data.osd_chat;
       if (typeof data.hall === "boolean") r.hall = data.hall;
+      if (typeof data.art === "boolean") r.art = data.art;
       if (data.latency_ms !== undefined) r.latencyMs = data.latency_ms;
       if (typeof data.sync_text === "string") r.syncText = data.sync_text;
       if (data.missing_file !== undefined) r.missingFile = data.missing_file || "";
@@ -1361,6 +1364,7 @@
         r.loading = false;
         r.waiting = false;
         r.hall = false;
+        r.art = false;
         r.title = "";
         chatDraft = "";
         chatSession++;
@@ -2038,7 +2042,7 @@
 
     async function syncCall(action, args) {
       // A WebView request can arrive after the other window has changed rooms.
-      if (/^room\.(?:add|chat|act|look|remove|select|move|collect|trash_(?:restore|purge|clear))$/.test(action)) {
+      if (/^room\.(?:add|chat|act|look|art_get|art_put|remove|select|move|collect|trash_(?:restore|purge|clear))$/.test(action)) {
         args = { room_session: st.room.session ?? null, ...args };
       }
       return client.request("plugin.call", {
@@ -3638,6 +3642,7 @@
       if (!list.length) return '<p class="yqk-drawer-note">尚未收到本机插件状态</p>';
       const descMap = {
         sync: "与朋友同步播控、聊天与共享片单",
+        hall: "沙发座位、个人形象、动作与激光笔。停用后不再收发互动",
         danmaku: "自动加载 B 站视频弹幕",
         panel: "兼容旧版浏览器伴侣面板",
       };
