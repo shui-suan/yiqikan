@@ -54,6 +54,14 @@ class Wire(unittest.TestCase):
         self.assertEqual(hall_act(dict(self.pen, pts=[[0, 1]]*12), {})["pts"], [[0, 1]]*12)
         self.assertEqual(hall_act(dict(a="cheer", pts="ignored"), {}), {"a": "cheer"})
 
+    def test_ui_keys_are_distinct_from_member_names(self):
+        self.assertIsNone(hall_look({"kind": "constructor", "hue": 120}))
+        self.assertIsNone(hall_act({"a": "constructor"}, self.room.members))
+        self.join("constructor")
+        msg = {"a": "future", "to": "constructor"}
+        self.assertEqual(hall_act(msg, self.room.members), msg)
+        self.assertEqual(hall_look({"kind": "future", "hue": 360}), {"kind": "future", "hue": 360})
+
     def test_look_is_a_bounded_member_attribute(self):
         m = self.alice
         self.server._on_look(m, {"look": {"kind": "cat", "hue": 0, "path": "never"}})
