@@ -35,7 +35,7 @@
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne 'af417695b33c1c23d605b5db263e5ac53fa94df0e0fd3aaa3c1b0acc5a0541e0') {
+    if ($hash -ne '3e4ca99ee9e6ba5949b20158b94d98aae94920acad2afa68aa8997e790f8fbf8') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
