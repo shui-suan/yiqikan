@@ -610,7 +610,12 @@
     on(document, "contextmenu", e => { if (applied !== "off" && onWall(e)) e.preventDefault(); });
     const moved = at => { mouse = at; if (ring) aim(at); if (pen) draw(at); };
     on(global, "pointermove", e => moved({ x: e.clientX, y: e.clientY }), { passive: true });
-    on(global, "blur", () => { endPen(); closeRing(false); });
+    // 松开右键时宿主会挪一下焦点，失焦可能比松手先到。等一下再收，别把刚选好的动作丢了。
+    on(global, "blur", () => {
+      const was = ring;
+      endPen();
+      if (was) setTimeout(() => { if (ring === was) closeRing(false); }, 120);
+    });
 
     function key(e) {
       if (st.role === "panel" || st.locked || hidden || !playing()) return false;
