@@ -32,8 +32,13 @@ async def shot(page, name):
 
 async def verify(host, player, guest, viewer):
     both, every = (player, viewer), (host, player, guest, viewer)
+    # The guest can decode the first frame before the hall's first layout.
+    # Compare two seated views, never the undecorated startup viewport.
+    for p in both:
+        await p.until("last.ready && q('#yqk-shell').classList.contains('hall-room') && "
+                      "!!q('#video-slot').style.margin && q('#video-slot').offsetWidth > 0", 5)
     before = [await p.js(LOOK) for p in both]
-    assert not any(v["live"] for v in before) and all(v["vod"] for v in before), before
+    assert all(v["hall"] and not v["live"] and v["vod"] for v in before), before
     first = await player.js("room.current.id")
     with tempfile.TemporaryDirectory(prefix="yqk-live-") as tmp:
         root = Path(tmp)
@@ -66,7 +71,7 @@ async def verify(host, player, guest, viewer):
                 await p.until("q('#yqk-deck').dataset.live==='on'", 5)
             now = [await p.js(LOOK) for p in both]
             assert all(v["live"] and v["text"] == "直播" and v["hall"] and not v["vod"] and not v["busy"] for v in now), now
-            assert [v["box"] for v in now] == [v["box"] for v in before], "going live must not move the picture"
+            assert [v["box"] for v in now] == [v["box"] for v in before], ("live layout", before, now)
             for p in (host, guest):
                 assert await p.js("!!q('.yqk-mini-bar [data-act=ctrl-live]') && !q('.yqk-mini-bar [data-act=ctrl-back10]')"), "panel"
             await shot(player, "hall")
@@ -111,7 +116,7 @@ async def verify(host, player, guest, viewer):
                 await p.until("last.live===false && last.dur>10 && last.ready", 12)
             after = [await p.js(LOOK) for p in both]
             assert not any(v["live"] for v in after) and all(v["vod"] for v in after), after
-            assert [v["box"] for v in after] == [v["box"] for v in before]
+            assert [v["box"] for v in after] == [v["box"] for v in before], ("replay layout", before, after)
             print("通过  换回影片，时间、进度条和快进快退马上回来")
     for p in every:
         problems = await p.js("problems")
