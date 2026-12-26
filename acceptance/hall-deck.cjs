@@ -253,18 +253,28 @@ check("125% 缩放下固定控制栏，锁屏和解锁都不残留胶片或指�
     YqkPreview.mock.hostEvent("window.presentation",
       {role:"player", docked:"right", player_visible:true, panel_visible:true, wide:false});
   });
+  // 固定顶栏显隐会改变舞台高度。CSS 类先切换，透明层下一帧才收到新画面坐标。
+  const aligned = () => p.waitForFunction(() => {
+    const { h, pic } = YqkPreview.app.hall.stage.state;
+    const area = document.getElementById("yqk-stage").getBoundingClientRect();
+    const video = document.getElementById("video-slot").getBoundingClientRect();
+    return h === Math.round(area.height) && pic.w === Math.round(video.width) && pic.h === Math.round(video.height);
+  });
   await p.waitForSelector("#yqk-shell.hall-room:not(.cinema)");
+  await aligned();
   const {left,right,screen,track} = await holes(p);
   assert(left && right && track && left.top > screen.bottom && right.top > screen.bottom);
   await p.mouse.move(track.width * .35, track.y + track.height / 2);
   await p.waitForFunction(() => lastAim > .3 && !document.querySelector(".yqk-seek-tip").hidden);
   await p.keyboard.press("l");
   await p.waitForSelector("#yqk-shell.locked");
+  await aligned();
   await p.mouse.move(170,210);
   await p.waitForFunction(() => lastAim === null && document.querySelector(".yqk-seek-tip").hidden);
   assert.equal((await holes(p)).floor, undefined);
   await p.keyboard.press("l");
   await p.waitForSelector("#yqk-shell.hall-room:not(.locked,.cinema)");
+  await aligned();
   const back = await holes(p);
   assert(back.left && back.right && back.track);
   assert.deepEqual(back.screen, screen);
