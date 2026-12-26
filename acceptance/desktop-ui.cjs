@@ -3296,6 +3296,28 @@ hallCheck("加载时合上幕布，首帧迟迟不来也会拉开；散场有小
   await p.waitForSelector(".hall-ticket", { state: "hidden" });
 });
 
+hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上的内容", async p => {
+  await p.evaluate(() => {
+    window.copied = [];                                    // 不碰系统剪贴板
+    Object.defineProperty(navigator, "clipboard", { value: { write: async items => { copied.push(await items[0].getType("image/png")); } } });
+  });
+  await p.evaluate(() => YqkPreview.mock.request("control.pause"));
+  await p.evaluate(() => film({ ended: true, paused: true }));
+  await p.waitForSelector(".hall-ticket.in canvas");
+  const seen = await p.evaluate(() => { const c = document.querySelector(".hall-ticket canvas"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; return { ratio: c.width / parseFloat(c.style.width) / devicePixelRatio, colors: new Set(new Uint32Array(d.buffer)).size }; });
+  assert(Math.abs(seen.ratio - 1) < .01, "合影按屏幕像素画，不放大糊掉");
+  assert(seen.colors > 24, "合影里有人，颜色 " + seen.colors);
+  await p.keyboard.press("c");
+  await p.waitForFunction(() => copied.length === 1);
+  const pic = await p.evaluate(async () => { const b = await createImageBitmap(copied[0]), t = document.querySelector(".hall-ticket"); return { type: copied[0].type, size: copied[0].size, w: b.width / t.offsetWidth, h: b.height / t.offsetHeight }; });
+  assert.equal(pic.type, "image/png");
+  assert(pic.w === 2 && pic.h > 1.8 && pic.h < 2 && pic.size < 600000, JSON.stringify(pic));
+  await p.waitForFunction(() => /已复制成图片/.test(document.body.innerText));
+  assert.equal(await p.locator(".hall-ticket:not([hidden])").count(), 1, "复制完票还在");
+  await p.keyboard.press("Escape");
+  await p.waitForSelector(".hall-ticket", { state: "hidden" });
+});
+
 hallCheck("自己看默认不打扰，按 H 才进来，旁边坐着猫；减少动态时不飞", async (p, act, choose) => {
   await p.emulateMedia({ reducedMotion: "reduce" });
   await choose("solo");

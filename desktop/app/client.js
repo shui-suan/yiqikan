@@ -162,6 +162,11 @@
       await navigator.clipboard.writeText(payload.text);
       return {};
     }
+    if (type === "window.copy_image") {
+      const raw = Uint8Array.from(atob(payload.png), c => c.charCodeAt(0));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([raw], { type: "image/png" }) })]);
+      return {};
+    }
     if (!online) throw failure("PLAYER_UNAVAILABLE", "播放器尚未连接，请稍后重试。");
     if (type === "window.preferences") {
       const prefs = preferences(payload);

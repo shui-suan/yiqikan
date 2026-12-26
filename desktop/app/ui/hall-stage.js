@@ -541,7 +541,10 @@
       const every = (gap, from, to) => t > from && t < to && Math.floor(t / gap) !== Math.floor(was / gap);
       const spot = m.spot;
       if (!spot) return;
-      if (e.id === "laugh" && every(.24, .1, 2.1)) word(m, m.paint.animal ? "喵" : "哈");
+      if (e.id === "laugh" && every(.24, .1, 2.1)) {       // 左一声右一声，字不叠在一起
+        const n = e.seen.ha = (e.seen.ha || 0) + 1, side = n % 2 ? 1 : -1;
+        word(m, m.paint.animal ? "喵" : "哈", { x: m.px + side * R * (.62 + random() * .2), vx: side * R * (.45 + random() * .3), vy: -R * 2.1, rot: side * (.05 + random() * .2) });
+      }
       if (e.id === "clap" && every(TAU / 22, .2, 2.1)) burst((spot.left[0] + spot.right[0]) / 2, (spot.left[1] + spot.right[1]) / 2 - R * .1, 6, [255, 236, 190], R * .8);
       if (e.id === "shock" && hit("bang", .05)) { add({ kind: "text", text: "！", x: m.px + R * .2, y: m.py - R * 2.7, vy: -R * .5, life: 1.3, size: R * 1.25, color: [255, 226, 120] }); burst(m.px, m.py - R * 1.4, 12, [255, 236, 190], R * 1.5); }
       if (e.id === "cry" && every(.13, .4, 3.1)) for (const s of [-1, 1]) add({ kind: "tear", x: spot.head[0] + s * R * .55, y: spot.head[1] + R * .1, vx: s * R * (1.6 + random()), vy: -R * (1.6 + random() * 1.4), g: R * 13, life: .75, size: R * .16 });
@@ -722,6 +725,7 @@
       const arm = R * .62;
       slab(x0 - arm, y + R * .34, arm * 1.5, R * .3, .8);
       slab(x1 - arm * .5, y + R * .34, arm * 1.5, R * .3, .8);
+      g.fillStyle = css(tone(base, .45)); g.fillRect(x0, y + R * .42, x1 - x0, S.h - bandTop - y);      // 座位之间的缝后面垫一块，尾巴不会从缝里露出来
       seats.forEach((name, i) => {
         const m = actors.get(name), x = x0 + (i * (x1 - x0)) / seats.length, w = (x1 - x0) / seats.length;
         const path = slab(x + R * .035, y, w - R * .07, R * .46, 1);
@@ -1107,6 +1111,7 @@
       const list = el("ul", "", ticket);
       for (const [n, label] of msg.counts) { const li = el("li", "", list); el("b", "", li).textContent = n; el("span", "", li).textContent = label; }
       if (msg.moment) el("em", "", ticket).textContent = msg.moment;
+      el("div", "hall-ticket-hint", ticket).textContent = "按 C 复制成图片，点一下收起";
       ticket.style.left = round(S.pic.x + (S.pic.w - ticket.offsetWidth) / 2) + "px";
       ticket.style.top = round(S.pic.y + max(8, (S.pic.h - ticket.offsetHeight) * .46)) + "px";
       ticket.classList.remove("in");
@@ -1116,6 +1121,42 @@
       wake(3);
     }
 
+    /** 小票画成一张图，好贴到聊天里。版式照着页面上排好的来，一字一字量位置。 */
+    function printTicket() {
+      if (ticket.hidden) return;
+      const hint = ticket.querySelector(".hall-ticket-hint"), r0 = ticket.getBoundingClientRect(), z = max(2, ceil(k)), w = ticket.offsetWidth, h = ticket.offsetHeight - hint.offsetHeight - 4, c = X.canvas(w * z, h * z), p = c.getContext("2d");
+      const at = node => { const r = node.getBoundingClientRect(); return [r.left - r0.left, r.top - r0.top, r.width, r.height]; };
+      p.scale(z, z);
+      p.fillStyle = "#f7f0e2";
+      if (dots()) {
+        p.fillRect(6, 0, w - 12, h); p.fillRect(0, 6, w, h - 12); p.fillRect(3, 3, w - 6, h - 6);
+        p.fillStyle = "#dcc9a6"; for (let y = 6; y < h - 9; y += 15) { p.fillRect(6, y, 3, 6); p.fillRect(w - 9, y, 3, 6); }
+      } else { p.beginPath(); p.roundRect(0, 0, w, h, 6); p.fill(); }
+      p.strokeStyle = "#cbb79b"; p.setLineDash([3, 3]);
+      for (const node of ticket.querySelectorAll("ul, em")) if (node.offsetHeight) { const [x, y, bw] = at(node); p.beginPath(); p.moveTo(x, round(y) + .5); p.lineTo(x + bw, round(y) + .5); p.stroke(); }
+      const shot = ticket.querySelector("canvas");
+      if (shot) { const [x, y, bw, bh] = at(shot); p.fillStyle = "#cbb79b"; p.fillRect(x - 4, y - 4, bw + 8, bh + 8); p.fillStyle = "#fffaf0"; p.fillRect(x - 3, y - 3, bw + 6, bh + 6); p.imageSmoothingEnabled = false; p.drawImage(shot, x, y, bw, bh); }
+      const walk = document.createTreeWalker(ticket, NodeFilter.SHOW_TEXT), range = document.createRange();
+      p.textBaseline = "middle";
+      for (let n; (n = walk.nextNode());) {
+        const from = n.parentElement, cs = getComputedStyle(from), low = from.getBoundingClientRect().bottom + 2;
+        if (from === hint) continue;
+        p.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; p.fillStyle = cs.color; p.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
+        let line = null, i = 0;
+        const put2 = () => { if (line) p.fillText(line.text, line.x - r0.left, line.y - r0.top); line = null; };
+        for (const ch of n.data) {
+          range.setStart(n, i); range.setEnd(n, i += ch.length);
+          const b = range.getClientRects()[0];
+          if (!b || !b.width) continue;
+          if (b.bottom > low) { if (line) line.text = line.text.slice(0, -1) + "…"; break; }      // 片名太长，第三行起不显示
+          if (line && abs(b.top + b.height / 2 - line.y) > 4) put2();
+          line = line || { text: "", x: b.left, y: b.top + b.height / 2 };
+          line.text += ch;
+        }
+        put2();
+      }
+      report({ t: "print", png: c.toDataURL("image/png").split(",")[1] });
+    }
     /** 散场合影：背景是最后一幕的颜色，大家穿着今天的衣服，每人摆一个姿势。人多就站两排，自己站前排。 */
     function photo(c, big) {
       const all = seats.map(name => actors.get(name)).filter(m => m && !gone(m)).sort((x, y) => !!y.me - !!x.me).slice(0, 8), n = all.length;
@@ -1317,6 +1358,7 @@
       wheel: setWheel,
       card: setCard,
       ticket: setTicket,
+      print: printTicket,
     };
     const watch = new ResizeObserver(fit);
     watch.observe(box);

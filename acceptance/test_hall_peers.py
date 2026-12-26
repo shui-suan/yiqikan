@@ -176,6 +176,17 @@ async def verify(host, player, guest, viewer):
         await page.until("room.playback?.ended === true && room.playback.paused", 10)
         await page.until("tickets.at(-1)?.counts?.some(([n,tag])=>tag==='最高接力' && n==='×5')", 7)
         assert await page.js("tickets.filter(t=>t.title).length") == 1
+    # C turns the stub into a picture. The overlay draws it, the player page
+    # copies it. The real clipboard stays untouched.
+    for page in (player, viewer):
+        assert await page.js("isSecureContext && ClipboardItem.supports('image/png')")
+        await page.js("""window.copied=[];
+            navigator.clipboard.write=async items=>{copied.push(await createImageBitmap(await items[0].getType('image/png')))};
+            document.dispatchEvent(new KeyboardEvent('keydown',{key:'c',bubbles:true}))""")
+        await page.until("copied.length===1", 4)
+        width, height = await page.js("[copied[0].width,copied[0].height]")
+        assert width >= 400 and height >= 300, (width, height)
+    print("PASS C copies the end ticket as a picture drawn by the overlay")
     await player.js("hallRequest('control.play',{scope:'room'})")
     for page in (player, viewer):
         await page.until("!room.playback?.ended && !last.paused && last.pos<5 && tickets.at(-1)?.title===''", 6)

@@ -63,6 +63,7 @@
         if (line.met) line.met();
       } else if (m.t === "spots") spots = m.list;
       else if (m.t === "still" && stillDone) stillDone();
+      else if (m.t === "print") client.request("window.copy_image", { png: m.png }).then(() => showToast("ok", "小票已复制成图片，去聊天窗口粘贴就行"), () => showToast("warn", "没有复制上，点一下放映窗再按 C"));
     }
     let scale = 0;
     /** 舞台准备好了才算完。透明层用到了才开，久不用宿主会收走，下次重新开；开不出来就画在本页。 */
@@ -730,6 +731,7 @@
         setView(choice() === "room" ? "front" : "room");
       } else if (applied === "off") return false;
       else if (k === "escape" && (ring || held || ticketShown())) { if (ring || held) closeRing(false); else tell({ t: "ticket", title: "" }); }
+      else if (k === "c" && ticketShown()) { if (!e.repeat) tell({ t: "print" }); }
       else if (/^[1-8]$/.test(k)) {
         const id = WHEEL[k - 1], to = ring ? ring.to : null, scene = penScene;
         if (e.repeat) {                                    // 按住不放：演完一遍接着演

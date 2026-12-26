@@ -457,6 +457,12 @@
         return { copied: true };
       }
 
+      if (type === "window.copy_image") {
+        const raw = Uint8Array.from(atob(p.png), c => c.charCodeAt(0));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([raw], { type: "image/png" }) })]);
+        return { copied: true };
+      }
+
       if (type === "window.hall") return { layer: false };
       if (type === "window.light") return { rgb: film().rgb };
       if (type === "window.snapshot") {

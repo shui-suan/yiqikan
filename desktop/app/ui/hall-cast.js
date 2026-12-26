@@ -471,7 +471,8 @@
     const mx = (from[0] + to[0]) / 2 + bend * slack * abs(dy / len) + bend * .06, my = (from[1] + to[1]) / 2 + slack * abs(dx / len) * .9;
     const p = new Path2D();
     p.moveTo(from[0], from[1]);
-    if (len > 2.1) {                                       // 橡皮胳膊：先往上甩，再落到人家头上
+    if (to[1] < -1.5 && abs(to[0]) < 1.1) p.quadraticCurveTo(bend * 2.35, -1.1, to[0], to[1]);      // 举过头顶：从脑袋外面绕上去，不横穿脸
+    else if (len > 2.1) {                                       // 橡皮胳膊：先往上甩，再落到人家头上
       const lift = min(1.5, len * .28);
       p.bezierCurveTo(from[0] + dx * .2, min(from[1], to[1]) - lift, from[0] + dx * .8, min(from[1], to[1]) - lift, to[0], to[1]);
     } else p.quadraticCurveTo(mx, my, to[0], to[1]);
