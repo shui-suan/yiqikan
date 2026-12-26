@@ -21,8 +21,12 @@ namespace Yiqikan
     class VideoSurface : Control
     {
         public const int HoldMs = 350;
-        /// <summary>kind 是 tap、double、hold_start、hold_end、wheel；wheel 时 step 是 +1 或 -1。</summary>
+        /// <summary>kind 是 down、tap、double、hold_start、hold_end、right_down、right_up、middle、wheel；wheel 时 step 是 +1 或 -1。
+        /// down 一按下就报，后面照样认单击、双击和长按。</summary>
         public Action<string, Point, int> Gesture;
+        /// <summary>Tracking 期间或按着右键时，鼠标动到哪里。</summary>
+        public Action<Point> Moved;
+        public bool Tracking;
         /// <summary>有东西拖到画面上了。窗口会把画面挖空，之后的拖放交给底下的网页。</summary>
         public Action DragIn;
         /// <summary>挖空前就松手了（很少见），文件直接交给窗口。</summary>
@@ -33,10 +37,10 @@ namespace Yiqikan
         readonly Timer holdTimer = new Timer { Interval = HoldMs };
         const int CursorIdleMs = 2500;
         readonly Timer idleTimer = new Timer { Interval = CursorIdleMs };
-        bool down, holding, dragged, swallowUp, pendingTap, cursorHidden;
+        bool down, holding, dragged, swallowUp, pendingTap, cursorHidden, rightDown, noArrow;
         Point downAt, tapAt, lastMove;
         DateTime lastUp;
-        int movedAt;
+        int movedAt, tracedAt;
         int wheelRest;
 
         public VideoSurface()
@@ -65,7 +69,9 @@ namespace Yiqikan
         {
             base.OnMouseDown(e);
             ShowCursor();
+            if (e.Button == MouseButtons.Right) { rightDown = true; Fire("right_down", e.Location, 0); return; }
             if (e.Button != MouseButtons.Left) return;
+            Fire("down", e.Location, 0);
             var near = SystemInformation.DoubleClickSize;
             if (pendingTap && (DateTime.UtcNow - lastUp).TotalMilliseconds <= tapTimer.Interval + 50 &&
                 Math.Abs(e.X - tapAt.X) <= near.Width && Math.Abs(e.Y - tapAt.Y) <= near.Height)
@@ -86,7 +92,13 @@ namespace Yiqikan
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (e.Location != lastMove) { lastMove = e.Location; ShowCursor(); }
+            if (e.Location != lastMove)
+            {
+                lastMove = e.Location;
+                ShowCursor();
+                int now = Environment.TickCount;            // 高回报率的鼠标一秒能报上千次，用不着
+                if ((Tracking || rightDown) && Moved != null && unchecked(now - tracedAt) >= 6) { tracedAt = now; Moved(e.Location); }
+            }
             if (down && !holding && !dragged)
             {
                 var drag = SystemInformation.DragSize;
@@ -102,6 +114,7 @@ namespace Yiqikan
         {
             base.OnMouseUp(e);
             if (e.Button == MouseButtons.Middle && ClientRectangle.Contains(e.Location)) { ShowCursor(); Fire("middle", e.Location, 0); return; }
+            if (e.Button == MouseButtons.Right && rightDown) { rightDown = false; Fire("right_up", e.Location, 0); return; }
             if (e.Button != MouseButtons.Left) return;
             holdTimer.Stop();
             if (swallowUp) { swallowUp = false; down = false; return; }
@@ -122,6 +135,7 @@ namespace Yiqikan
         {
             base.OnMouseCaptureChanged(e);
             if (Capture) return;
+            if (rightDown) { rightDown = false; Fire("right_up", lastMove, 0); }
             swallowUp = false;
             if (!down) return;
             holdTimer.Stop();
@@ -180,6 +194,17 @@ namespace Yiqikan
         }
 
         // ------------------------------------------------------------ 光标
+        /// <summary>画面上不显示箭头。鼠标动也不出来，直到改回去。</summary>
+        public bool NoArrow
+        {
+            set
+            {
+                if (noArrow == value) return;
+                noArrow = value;
+                if (Under()) Native.SetCursor(value || cursorHidden ? IntPtr.Zero : Cursors.Default.Handle);
+            }
+        }
+
         void ShowCursor()
         {
             movedAt = Environment.TickCount;
@@ -190,7 +215,7 @@ namespace Yiqikan
             }
             if (!cursorHidden) return;
             cursorHidden = false;
-            if (Under()) Cursor.Current = Cursors.Default;
+            if (!noArrow && Under()) Cursor.Current = Cursors.Default;
         }
 
         void HideCursorWhenIdle()
@@ -237,7 +262,7 @@ namespace Yiqikan
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == Native.WM_SETCURSOR && cursorHidden)
+            if (m.Msg == Native.WM_SETCURSOR && (cursorHidden || noArrow))
             {
                 Native.SetCursor(IntPtr.Zero);
                 m.Result = (IntPtr)1;
@@ -325,7 +350,7 @@ namespace Yiqikan
             Controls.Add(web);
             video.BringToFront();
             pointer.Tick += delegate { WatchPointer(); };
-            guard.Tick += delegate { video.KeepPlayerOutOfInput(); };
+            guard.Tick += delegate { video.KeepPlayerOutOfInput(); WatchHall(); };
             video.VisibleChanged += delegate
             {
                 if (closing) return;
@@ -334,6 +359,7 @@ namespace Yiqikan
             };
             VisibleChanged += delegate { if (!closing) TrackPointer(); };
             video.Gesture = OnGesture;
+            video.Moved = OnSurfaceMove;
             video.MouseMove += OverVideo;
             video.DragIn = StartDrag;
             video.Dropped = OnSurfaceDrop;
@@ -412,6 +438,7 @@ namespace Yiqikan
             };
             player = new Player(settings, video.Handle);
             player.Message = OnPlayerKey;
+            player.Shape = OnFilmShape;
             player.Started = async delegate(int pid)
             {
                 if (closing) return;
@@ -441,6 +468,7 @@ namespace Yiqikan
             var options = new CoreWebView2EnvironmentOptions(settings.BrowserArguments);
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(settings.Data, "webview"), options);
             if (closing) return;
+            webEnv = env;
             if (panel == null) await LoadPage(web, env, null);
             else await Task.WhenAll(LoadPage(panel.Web, env, "panel"), LoadPage(web, env, "player"));
         }
@@ -561,7 +589,7 @@ namespace Yiqikan
             switch (type)
             {
                 case "window.gesture": case "window.pointer": case "window.drag":
-                case "window.key": case "window.float": return Pages.Player;
+                case "window.key": case "window.float": case "window.track": return Pages.Player;
                 case "window.go": return Pages.Panel;
                 default: return Pages.Both;
             }
@@ -591,12 +619,12 @@ namespace Yiqikan
                                 "minimized", panel != null && (panelHidden ? WindowState : panel.WindowState) == FormWindowState.Minimized,
                                 "player", playerRunning, "bridge", bridge != null && bridge.Ready,
                                 "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden, "seam", Seam(),
-                                "updates", updates.State(),
+                                "updates", updates.State(), "aspect", Math.Round(filmAspect, 4),
                                 "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(),
+                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(), "aspect", Math.Round(filmAspect, 4),
                             "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
@@ -757,6 +785,9 @@ namespace Yiqikan
                 case "window.networks": return NetworkChoices();
                 case "window.video": await PlaceVideo(p); return null;
                 case "window.snapshot": return await Snapshot(p);
+                case "window.hall": return await ShowHall(p);
+                case "window.light": return await Light();
+                case "window.track": return Track(p);
                 case "window.pip":
                     if (!compact) SetPip(Json.Bool(p, "on"));
                     return State();
@@ -1587,6 +1618,7 @@ namespace Yiqikan
                     wide = normalWide;
             }
             shown = WindowState;
+            WatchHall();
             if (pendingCompact.HasValue && shown != FormWindowState.Minimized && !closing)
                 BeginInvoke(new Action(delegate { if (pendingCompact.HasValue) SetCompact(pendingCompact.Value, compact); }));
             if (!changingMode && !closing && IsHandleCreated && pointer != null) { TrackPointer(); SendState(); }
@@ -1693,6 +1725,8 @@ namespace Yiqikan
             guard.Dispose();
             dragWatch.Dispose();
             ReleaseHeld();
+            if (hallIdle != null) hallIdle.Dispose();
+            CloseHall();
             if (bridge != null) bridge.Drop();
             if (player != null)
                 try { await player.Stop(); }

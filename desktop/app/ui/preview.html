@@ -70,6 +70,7 @@
       <button class="preview-btn" data-bar-pick="wild" type="button">荒野血条</button>
       <button class="preview-btn" data-bar-pick="hunter" type="button">猎人血条</button>
       <button class="preview-btn" data-bar-pick="slash" type="button">斜切主题色</button>
+      <button class="preview-btn" id="btn-hall" type="button">放映厅</button>
       <button class="preview-btn" id="btn-hide-ribbon" type="button">收起预览条</button>
     </div>
   </div>
@@ -89,6 +90,10 @@
   <link rel="stylesheet" href="explode.css" />
   <script src="explode-fx.js"></script>
   <script src="explode.js"></script>
+  <link rel="stylesheet" href="hall.css" />
+  <script src="hall-cast.js"></script>
+  <script src="hall-stage.js"></script>
+  <script src="hall.js"></script>
   <script src="floats.js"></script>
   <script src="../network.js"></script>
   <script src="controls.js"></script>
@@ -99,6 +104,14 @@
     (function () {
       const mock = window.YqkMockClient.create();
       const start = ["empty","home-resume","lobby"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "room";
+      // 放映厅平时不开，免得别的演示和测试都带着它。
+      const hall = /^#hall/.test(location.hash);
+      if (hall) {
+        mock.hall = "page";
+        mock.setVideoCover = function () { return Promise.resolve(); };      // 预览没有单独的画面窗口，不用真的盖
+      }
+      document.getElementById("btn-hall").classList.toggle("active", hall);
+      document.getElementById("btn-hall").addEventListener("click", function () { location.hash = hall ? "" : "hall"; location.reload(); });
       mock.loadPreset(start);
       mock.setWindowMode = function (compact, height) {
         document.getElementById("app-root").style.setProperty("--panel-height", height + "px");

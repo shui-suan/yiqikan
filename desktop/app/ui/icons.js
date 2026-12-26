@@ -12,6 +12,7 @@
     history: "M3 12a9 9 0 1 0 3-6.7L3 8m0-4.5V8h4.5M12 7.5V12l3 2",
     cinema: "M2 5.5h20v13H2z M6 9v6m12-6v6",
     mini: "M21 8V4H3v15h6 M12 11h10v8H12z",
+    seat: "M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3 M3 13a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3z M6 18v2 M18 18v2",
     restore: "M10 4H4v6M4 4l7 7 M14 5h6v14H4v-5m8-2h8v7h-8z",
     download: "M12 3v12m-5-5 5 5 5-5 M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4",
     down: "M6 9l6 6 6-6",

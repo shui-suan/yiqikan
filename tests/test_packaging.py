@@ -108,10 +108,20 @@ class BuildInputs(unittest.TestCase):
                 build.check_pages(self.work)
 
     def test_missing_packaged_page_rejected(self):
+        for name in ("ui/market.css", "hall.html"):
+            self.copy_pages()
+            (self.work / name).unlink()
+            with self.assertRaisesRegex(ValueError, name):
+                build.check_pages(self.work)
+
+    def test_cinema_layer_uses_listed_files_only(self):
         self.copy_pages()
-        (self.work / "ui/market.css").unlink()
-        with self.assertRaisesRegex(ValueError, "market.css"):
-            build.check_pages(self.work)
+        file = self.work / "hall.html"
+        initial = file.read_text(encoding="utf-8")
+        for url in ("ui/mock-client.js", "ui/hall-cast.js", "https://example.invalid/extra.js"):
+            file.write_text(initial + '<script src="' + url + '"></script>', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "hall.html"):
+                build.check_pages(self.work)
 
     def test_host_sources_are_all_listed(self):
         folder = build.DESKTOP / "host/src"

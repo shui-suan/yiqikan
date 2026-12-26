@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, hall = () => null }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -61,6 +61,7 @@
     const pip = $("#yqk-btn-pip");
     const wide = $("#yqk-btn-wide");
     const quality = $("#yqk-btn-quality");
+    const seat = $("#yqk-btn-hall");
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
     const fail = err => showToast("error", err?.message || "暂时无法调节");
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
@@ -204,6 +205,7 @@
       quality.setAttribute("aria-busy", String(!!switching));
       for (const el of [quality, volume, brightness]) el.disabled = !pb.loaded;
       pip.disabled = !pb.loaded && !st.pip;
+      if (seat) seat.classList.toggle("lit", Boolean(hall()) && hall().choice !== "off");
       if (menu === "volume" || menu === "brightness") refreshSlider();
       if (menu === "rate") {
         const c = st.room.catchup;
@@ -493,7 +495,7 @@
           '<small>开启后可调整字号、透明度、显示区域和速度。</small>');
     }
     function show(kind, fresh = false) {
-      if (st.view !== "player") return;
+      if (st.view !== "player" || (kind === "hall" && !hall())) return;
       const same = kind === menu;
       close();
       if (same && !fresh) return;
@@ -501,7 +503,7 @@
       const textTracks = kind === "danmaku" || kind === "subtitles";
       focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
       focusButton.setAttribute("aria-expanded", "true");
-      const titles = { volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置" };
+      const titles = { volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
       let body;
       if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
@@ -526,6 +528,7 @@
         subtitleEntry = st.playback.entry;
         body = '<div id="subtitle-list">正在读取字幕…</div>';
       }
+      else if (kind === "hall") body = hall().menu();
       else body = danmaku();
       const title = textTracks ? '<div class="tool-seg tool-caption-tabs">' +
         option('data-action="danmaku"', "弹幕", kind === "danmaku") +
@@ -534,7 +537,8 @@
         '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">×</button></div>' + body;
       panel.setAttribute("aria-label", textTracks ? "字幕与弹幕" : titles[kind]);
       panel.hidden = false;
-      for (const input of panel.querySelectorAll("input")) {
+      if (kind === "hall") hall().bind(panel);
+      else for (const input of panel.querySelectorAll("input")) {
         input.dataset.initial = input.value;
         paint(input);
       }
@@ -702,6 +706,7 @@
     // Clicks on the picture reach the page through the window (mpv owns that part of the screen).
     function gesture(p) {
       if (p.kind === "hold_end") { endHold("mouse"); return; }
+      if (!["tap", "double", "hold_start", "wheel"].includes(p.kind)) return;       // 按下、右键归放映厅
       if (!st.playback.loaded || st.drawer) return;
       if (st.view !== "player") {
         if (!st.drawer && (p.kind === "tap" || p.kind === "double")) handleAction("go-player");
@@ -788,7 +793,7 @@
     });
     on(panel, "input", e => {
       const input = e.target;
-      if (input.type !== "range") return;
+      if (input.type !== "range" || menu === "hall") return;
       paint(input);
       if (menu === "brightness" || menu === "volume") adjust(menu, +input.value);
     });

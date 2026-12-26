@@ -1,0 +1,76 @@
+/* 放映厅。舞台（.hall）在透明层页面和预览页里用的是同一份样式。 */
+[data-hall-layer], [data-hall-layer] body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+.hall.in-page { position: fixed; z-index: 50; }
+.hall-room .yqk-stage { background: #07070b; }
+.hall-room #video-slot { border-radius: 3px; }
+.hall-room .yqk-slot-empty.is-loading > * { visibility: hidden; }      /* 片名写在幕布上 */
+
+.hall { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; user-select: none; color: #f3f1ee; transition: opacity .22s; }
+.hall.off { opacity: 0; transition: none; }
+.hall > canvas { position: absolute; left: 0; top: 0; display: block; }
+.hall [hidden], .hall > canvas[hidden] { display: none; }
+.hall-fly { position: absolute; transform-origin: 0 0; object-fit: fill; }
+
+/* 幕布合着时上面的字 */
+.hall-card { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 8%; box-sizing: border-box; text-align: center;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, .6); animation: hall-rise .5s cubic-bezier(.2, .8, .3, 1) both; }
+.hall-card small { font-size: 13px; letter-spacing: .32em; text-indent: .32em; color: #f0c98d; }
+.hall-card strong { max-width: 30em; font-size: clamp(16px, 2.1vw, 34px); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 头上的话 */
+.hall-tags { position: absolute; inset: 0; }
+.hall-say { position: absolute; left: 0; top: 0; max-width: min(320px, 44vw); padding: 7px 13px; border-radius: 13px; box-sizing: border-box; width: max-content;
+  background: rgba(20, 21, 27, .88); border: 1px solid color-mix(in srgb, var(--tint) 55%, transparent); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; animation: hall-say .24s cubic-bezier(.2, 1.5, .4, 1) both; }
+.hall-say::after { content: ""; position: absolute; left: calc(50% + var(--nib, 0px)); bottom: -5px; width: 8px; height: 8px; margin-left: -4px; rotate: 45deg;
+  background: rgb(20, 21, 27); border: solid color-mix(in srgb, var(--tint) 55%, transparent); border-width: 0 1px 1px 0; }
+.hall-say.move { transition: transform .18s cubic-bezier(.2, .8, .3, 1); }
+.hall-say.out { opacity: 0; transition: opacity .24s; }
+.hall-point { position: absolute; left: 0; top: 0; padding: 1px 7px; border-radius: 9px; background: rgba(16, 17, 22, .72); color: var(--tint); font-size: 12px; }
+
+/* 动作轮盘 */
+.hall-wheel { position: absolute; left: 0; top: 0; width: 300px; height: 300px; }
+.hall-wheel > canvas { display: block; opacity: 0; scale: .72; transition: opacity .12s, scale .2s cubic-bezier(.2, 1.4, .4, 1); }
+.hall-wheel.in > canvas { opacity: 1; scale: 1; }
+.hall-wheel > div { position: absolute; inset: 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; text-align: center; opacity: 0; transition: opacity .12s; }
+.hall-wheel.in > div { opacity: 1; }
+.hall-wheel b { font-size: 15px; font-weight: 600; }
+.hall-wheel small { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #aeb2bd; }
+
+/* 散场小票 */
+.hall-ticket { position: absolute; width: min(340px, 80%); padding: 20px 24px 18px; box-sizing: border-box; border-radius: 6px; background: #f7f0e2; color: #35292a;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .5); text-align: center;
+  -webkit-mask: radial-gradient(circle 7px at 0 50%, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 7px at 100% 50%, transparent 98%, #000) right / 51% 100% no-repeat; }
+.hall-ticket.in { animation: hall-ticket .55s cubic-bezier(.2, 1.3, .35, 1) both; }
+.hall-ticket small { font-size: 12px; letter-spacing: .08em; color: #a0744a; }
+.hall-ticket strong { display: -webkit-box; margin: 6px 0 4px; font-size: 18px; line-height: 1.35; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.hall-ticket p { margin: 0 0 12px; font-size: 13px; color: #6d5b57; }
+.hall-ticket ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; margin: 0; padding: 12px 0 2px; border-top: 1px dashed #cbb79b; list-style: none; }
+.hall-ticket ul:empty { display: none; }
+.hall-ticket li { display: grid; justify-items: center; font-size: 12px; color: #6d5b57; }
+.hall-ticket li b { font: 600 22px/1.15 Bahnschrift, "Segoe UI", sans-serif; color: #c4453f; }
+.hall-ticket em { display: block; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #cbb79b; font-size: 12.5px; font-style: normal; color: #6d5b57; }
+
+@keyframes hall-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes hall-say { from { opacity: 0; scale: .7; } }
+@keyframes hall-ticket { from { opacity: 0; translate: 0 -60px; rotate: -8deg; } }
+.hall.calm :is(.hall-card, .hall-say, .hall-ticket) { animation: none; }
+.hall.calm .hall-wheel > * { transition: none; }
+@media (prefers-reduced-motion: reduce) { .hall *, .hall { animation: none !important; transition: none !important; } }
+
+/* 控制栏里的小菜单 */
+#yqk-tools .hall-seat { grid-template-columns: repeat(3, 1fr); }
+.hall-picks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.hall-picks button { padding: 0; border: 1px solid transparent; border-radius: 9px; background: var(--yqk-surface-input); cursor: pointer; line-height: 0; }
+.hall-picks canvas { width: 100%; height: auto; }
+.hall-picks button:hover { border-color: var(--yqk-line-strong); }
+#yqk-tools .hall-picks button[aria-pressed=true] { border-color: var(--yqk-accent); }
+.hall-hue { display: flex; align-items: center; gap: 10px; font-size: var(--yqk-fs-sm); }
+.hall-hue span { flex: none; }
+.hall-hue input { flex: 1; min-width: 0; height: 14px; margin: 0; appearance: none; background: none; cursor: pointer; }
+.hall-hue input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, hsl(0 80% 62%), hsl(60 80% 62%), hsl(120 80% 62%), hsl(180 80% 62%), hsl(240 80% 62%), hsl(300 80% 62%), hsl(360 80% 62%)); }
+.hall-hue input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), 0 1px 4px rgba(0, 0, 0, .3); }
+.hall-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding-top: 2px; font-size: var(--yqk-fs-xs); color: var(--yqk-text-muted); }
+.hall-keys span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.hall-keys b { padding: 1px 6px; border-radius: 4px; background: var(--yqk-surface-input); color: var(--yqk-text-secondary); font-weight: 600; }
