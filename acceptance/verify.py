@@ -57,6 +57,7 @@ def programs(group, env):
                       "--script=tests/run_lua_in_mpv.lua"], {}
         yield test("native_host")
         yield accept("room_stall")
+        yield accept("quality_network")
         yield accept("room_live")
         yield accept("market_playback")
         yield accept("hall_playback")

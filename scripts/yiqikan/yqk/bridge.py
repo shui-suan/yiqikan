@@ -138,6 +138,7 @@ class Bridge:
         self._share_source = None       # (mpv id, confirmed path, original target), never serialized
         self._needs_title = False
         self._quality = QualitySwitch(self)
+        self._quality_reopen_after = 0.0
         self.market = None
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
         self._market_stamp = None
@@ -191,6 +192,7 @@ class Bridge:
             except OSError as e:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
+        self._quality.reset()
         log.info("mpv closed, shutting down")
         self._history(end=True)
         ticker.cancel()
@@ -1106,7 +1108,7 @@ class Bridge:
             return request
         return await self._play_target(item, origin, confirmed, keep, selected)
 
-    async def _play_target(self, item, origin, confirmed, keep, selected):
+    async def _play_target(self, item, origin, confirmed, keep, selected, *, recover_vid=None):
         if item["kind"] == "url":
             host = host_of(item["uri"])
             if confirmed != host and not self.trusted(item["uri"]):
@@ -1141,7 +1143,10 @@ class Bridge:
                 # know this entry is a finite replay.
                 ld["resume_after_probe"] = start
                 start = 0
-            extra = (-1, "start=%.3f" % start) if start > 0.5 else ()
+            options = ["start=%.3f" % start] if start > 0.5 else []
+            if recover_vid is not None:
+                options.append("vid=%d" % recover_vid)
+            extra = (-1, ",".join(options)) if options else ()
             res = await self.mpv.command("loadfile", target, "replace", *extra)
             if isinstance(res, dict):
                 ld["entry"] = res.get("playlist_entry_id")
@@ -1551,10 +1556,55 @@ class Bridge:
         return await self._play_target(dict(item, start_pos=0), origin, host_of(source),
                                        keep, source if keep else None)
 
+    async def recover_quality(self, entry, vid):
+        """One last resort for a dead network demuxer. Never replay a CDN URL."""
+        if (now() < self._quality_reopen_after or type(vid) is not int or vid <= 0
+                or self.live_window.live or self.m.get("pause") is not False
+                or self.m.get("eof-reached") or self._short_open or self.pending_trust
+                or self.loading or not self._share_source or self.entry != entry):
+            return False
+        source = self.share_source(entry)
+        if not is_url(source) or not self.trusted(source):
+            return False
+
+        async def verify():
+            if not await self._native_entry_matches(entry, self.m.get("path")):
+                return False
+            if await self.mpv.get("pause") is not False or await self.mpv.get("eof-reached"):
+                return False
+            return any(t["id"] == vid for t in (await self._qualities())["tracks"])
+
+        try:
+            if not await asyncio.wait_for(verify(), 1.5):
+                return False
+        except asyncio.TimeoutError:
+            return False
+        pos, duration = as_pos(self.pos), as_pos(self.m.get("duration"))
+        if (self.share_source(entry) != source or pos is None or not duration
+                or pos + .75 >= duration or self.m.get("pause") is not False):
+            return False
+        if self._owned():
+            self._quality_reopen_after = now() + RECOVERY_INTERVAL
+            await self.emit("media.quality_stalled", {"entry": entry, "vid": vid})
+            return True
+        item = self.store.get(self.item_id) if self.item_id else None
+        if self.item_id and (not item or not same_target(target_of(item), source)):
+            return False
+        keep = item is not None
+        item = item or make_item({"input": source})
+        self._quality_reopen_after = now() + RECOVERY_INTERVAL
+        self.toast("info", "画质仍未恢复，正在从原进度重新连接")
+        await self._play_target(dict(item, start_pos=pos), IN_MPV, None, keep,
+                                source if keep else None, recover_vid=vid)
+        return True
+
     async def _qualities(self):
         # The desktop gets only track ids and numeric metadata, never track titles,
         # external filenames, the stream URL or yt-dlp's signed segment URLs.
-        tracks = await self.mpv.get("track-list") or []
+        try:
+            tracks = await asyncio.wait_for(self.mpv.get("track-list"), 1.5) or []
+        except asyncio.TimeoutError:
+            raise BridgeError("PLAYER_UNAVAILABLE", "读取画质超时，请稍后重试")
         result = []
         for t in tracks:
             if not isinstance(t, dict) or t.get("type") != "video" or t.get("image") or t.get("albumart"):

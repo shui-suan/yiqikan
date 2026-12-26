@@ -173,6 +173,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
         elif event == "media.opening":
             await self._on_private_open()
+        elif event == "media.quality_stalled":
+            item = self._current_item()
+            if (self._desktop and self._can_recover() and not self._room_live()
+                    and not self.rs["paused"] and item and item["kind"] == "url"
+                    and self.bridge.share_source(data["entry"]) == item["uri"]):
+                self.bridge.toast("info", "正在重新连接本机画质，朋友的播放不受影响")
+                await self._load_room_target(item, item["uri"], recover_vid=data["vid"])
+                self._changed()
         elif event == "media.live_delayed":
             if (self._desktop and self._can_recover() and self._room_live()
                     and not self.rs["paused"] and self.bridge.claim_live_recovery()):
@@ -860,7 +868,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self._load_room_target(item, target)
         return {"found": True}
 
-    async def _load_room_target(self, item, target):
+    async def _load_room_target(self, item, target, *, recover_vid=None):
         self.missing = None
         self.pending_untrusted = None
         # A late join must open the player's live edge, never the room's
@@ -880,7 +888,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.loaded_item = None
         self.synced = False
         try:
-            res = await self.mpv.command("loadfile", target, "replace")
+            options = (-1, "vid=%d" % recover_vid) if recover_vid is not None else ()
+            res = await self.mpv.command("loadfile", target, "replace", *options)
             if isinstance(res, dict):
                 self.loading["entry"] = res.get("playlist_entry_id")
         except MpvError as e:
