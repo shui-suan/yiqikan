@@ -159,6 +159,36 @@ class StoreTests(unittest.TestCase):
     def enabled(self):
         return active(self.market.local.load()[0])
 
+    def test_list_settings_are_opt_in_and_match_detail(self):
+        for invalid in (1, 0, "yes", None, {}, []):
+            with self.assertRaises(BridgeError):
+                self.cmd("list", settings=invalid)
+        self.install(THEMES[0], "1.0.0")
+        chosen = dict(self.cmd("detail", id=THEMES[0])["settings"], hue=42)
+        self.cmd("settings", id=THEMES[0], settings=chosen)
+        self.cmd("toggle", id=THEMES[0], enabled=False)
+        local = custom(defaults={"minutes": 13})
+        self.install(local["id"], local["version"], package=as_file(local))
+        seen = {}
+        for offset in (0, 12):
+            page = self.cmd("list", settings=True, thumbnails=True, offset=offset)
+            self.assertLess(len(frame(page)), MAX_LINE - 1024)
+            for item in page["items"]:
+                self.assertEqual(item["settings"], self.cmd("detail", id=item["id"])["settings"])
+                seen[item["id"]] = item["settings"]
+                self.assertNotIn("png", item)
+        self.assertEqual(seen[THEMES[0]], chosen)
+        self.assertEqual(seen[local["id"]], {"minutes": 13})
+        self.assertEqual(len(seen), len(CATALOG) + 1)
+        for flag in ({}, {"settings": False}):
+            self.assertNotIn("settings", as_file(self.cmd("list", **flag)))
+        card = self.cmd("list", category="theme", group_themes=True, settings=True)["items"][0]
+        self.assertEqual(card["settings"], chosen)
+        self.assertEqual(card["presets"][0]["settings"], chosen)
+        seen[THEMES[1]].clear()
+        fresh = self.cmd("list", settings=True, query=THEMES[1])
+        self.assertEqual(fresh["items"][0]["settings"], self.cmd("detail", id=THEMES[1])["settings"])
+
     def test_sections_and_slots_track_global_state_across_filters(self):
         self.assertEqual(s.PLACEMENT.keys(), s.PERMISSIONS.keys())
         for key in ("section", "slot", "activation"):

@@ -142,8 +142,9 @@ def _list(payload, state, catalog, summaries):
     section = payload.get("section", "all")
     group_themes = payload.get("group_themes", False)
     thumbnails = payload.get("thumbnails", False)
+    settings = payload.get("settings", False)
     if (not isinstance(query, str) or len(query) > 128 or type(offset) is not int or offset < 0
-            or type(group_themes) is not bool or type(thumbnails) is not bool
+            or type(group_themes) is not bool or type(thumbnails) is not bool or type(settings) is not bool
             or section not in ("all", *s.SECTIONS)
             or category not in ("all", *s.PERMISSIONS)
             or only not in ("all", "installed", "enabled", "disabled", "updates")):
@@ -204,6 +205,14 @@ def _list(payload, state, catalog, summaries):
                     avatars=dict(used=avatars, limit=s.MAX_AVATARS))
     result = dict(items=items[offset:offset + PAGE], total=len(items), offset=offset, page_size=PAGE, active=active,
                   installed=len(installed), updates=updates, sections=sections, slots=slots, capacity=capacity)
+    if settings:
+        # Use the version actually shown, including local and rolled-back
+        # copies. Only enrich this page, never the shared summary cache.
+        for i, info in enumerate(result["items"]):
+            pid = info["id"]
+            values = (options(installed[pid]) if pid in installed
+                      else catalog[pid][info["version"]]["defaults"])
+            result["items"][i] = dict(info, settings=values)
     if thumbnails:
         _portraits(result, installed, catalog)
     return result
