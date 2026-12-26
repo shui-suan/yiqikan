@@ -89,7 +89,7 @@ async def exercise(panel):
     small = await steady(player, full, hall)
     await asyncio.sleep(.6)
     assert small[2] < full[2] and small[3] < full[3] - 60, (full, small)
-    shape = await player.js("hostState.aspect")
+    shape = (await call(player, "window.state"))["aspect"]
     assert shape > .2 and abs(small[2] / small[3] - shape) < .02, ("银幕和影片形状不一样", small, shape)
     assert await hall.js("[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]") == size, "两张网页的坐标对不上"
     shot = player.shot()
@@ -101,7 +101,12 @@ async def exercise(panel):
     keep(player, "坐后排")
     print("通过  按 H 坐进放映厅，银幕、座位和小人合在同一扇窗口里")
 
-    light = (await call(player, "window.light"))["rgb"]
+    for _ in range(20):                                     # 页面自己正在取色时，宿主不接第二次
+        light = await call(player, "window.light")
+        if light:
+            break
+        await asyncio.sleep(.1)
+    light = light["rgb"]
     assert len(light) == 180 and max(light) - min(light) > 60 and all(0 <= v <= 255 for v in light), light[:12]
     print("通过  银幕的颜色取自正在播放的画面")
 

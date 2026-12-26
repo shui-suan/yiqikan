@@ -150,8 +150,9 @@ async def verify(host, player, guest, viewer):
     await viewer.until("hallEvents.at(-1).on===false")
     pos = await positions(player, viewer)
     elapsed = min(pos) - start
-    assert elapsed > 5 and abs(pos[0] - pos[1]) < .35, (start, pos)
-    print(f"PASS live pointer after {elapsed:.2f}s of continuous playback", pos)
+    gap = abs(pos[0] - pos[1])
+    assert elapsed > 5 and gap < .25, (start, pos, gap)
+    print(f"PASS live pointer after {elapsed:.2f}s of continuous playback, {gap * 1000:.0f} ms apart", pos)
     await viewer.js("hallCall('private',{})")
     await viewer.until("room.private")
     before = await viewer.js("hallEvents.length")
