@@ -178,6 +178,8 @@ python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candida
 
 ## 直播同看验收
 
+`python -B acceptance/test_market_playback.py` 用两个真实播放器和三个本机桌面连接，验证直播同看中安装与切换外观、浏览形象缩略图、撤销衣柜权限、拒绝过期编辑和处理损坏离线包。检查这些操作不会改变房间进度，或把个人片单与未选择分享的形象传给朋友。已纳入 `player` 组。此测试不创建可见窗口。
+
 `core` 运行 `tests/test_live.py`。`player` 运行 `acceptance/test_room_live.py`，用附带的 mpv 在临时目录生成带时间戳的测试图样，不访问外部直播站点。两个无窗口播放器通过 TLS 邀请进入同一房间，各自从本机 HTTP 服务器读取动态 HLS 清单。测试用分片时间戳比较画面，播放器协议不会交换这些时间戳。
 
 ~~~powershell
@@ -188,11 +190,12 @@ python -B acceptance/test_room_live.py --segment-seconds 4 --media-delay-ms 80
 python -B acceptance/test_room_live.py --delay-ms 120
 python -B acceptance/test_room_live.py --lost-segment --delay-ms 120
 python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-client
+python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-host
 python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-server
 ~~~
 
-`dual` 中的 `acceptance/test_desktop_live.py` 在真窗口里看界面：两个双窗客户端同看本机滚动 HLS，检查时间、进度条和倍速收起，画面位置不变，按 `End` 只重连自己，房间暂停再继续后两边自动接上，重连途中播控不闪回点播样子，换回影片立即恢复。设置 `YQK_SHOTS` 可保存截图。
+`dual` 中的 `acceptance/test_desktop_live.py` 使用两个双窗客户端同看本机滚动 HLS，检查时间、进度条和倍速收起，画面位置不变，按 `End` 只重连自己，房间暂停再继续后两边自动接上，重连途中播控不闪回点播样子，换回影片立即恢复。设置 `YQK_SHOTS` 可保存截图。
 
-`--window` 指定 3 到 12 个分片，`--segment-seconds` 选择 1 到 6 秒的关键帧间隔，`--media-delay-ms` 给每个播放清单和分片请求增加固定延迟。`--delay-ms` 只影响房间控制连接，在两个方向分别加延迟和随机抖动。`--lost-segment` 让一名观众的同一个分片一直不响应。该观众必须在旧请求还没返回时恢复到新分片，期间还能聊天，其他观众继续播放。`--previous` 需要本机可信的 v0.12.0 **源码根目录**，脚本会直接导入其中的代码。省略 `--mode` 则依次运行新版、新服接旧成员和旧服接新版两端三种组合。
+`--window` 指定 3 到 12 个分片，`--segment-seconds` 选择 1 到 6 秒的关键帧间隔，`--media-delay-ms` 给每个播放清单和分片请求增加固定延迟。`--delay-ms` 只影响房间控制连接，在两个方向分别加延迟和随机抖动。`--lost-segment` 让一名观众的同一个分片一直不响应。该观众必须在旧请求还没返回时恢复到新分片，期间还能聊天，其他观众继续播放。`--previous` 需要本机可信的 v0.12.0 **源码根目录**，脚本会直接导入其中的代码。省略 `--mode` 则依次运行新版、新服接旧成员、新服接旧房主和旧服接新版两端四种组合。旧房主用例在开播 12.5 秒后让新成员加入一个无后缀的直播地址，验证不会带着旧版的进度去等未来的分片。
 
-覆盖晚进房、激光笔、摸头、爆米花接力、聊天和切回点播。新版场景另测本机管道的回到最新、过期操作、暂停恢复、断线重连、只阻塞一人的分片、私人直播隔离及同分片数的回放。局域网合成流的两端偏差和距直播源的延迟是两个不同指标。这里没有测公网 CDN、真实站点登录、声音或桌面按钮。
+覆盖晚进房、激光笔、摸头、爆米花接力、聊天和切回点播。新版场景另测本机管道的回到最新、过期操作、暂停恢复、断线重连、只阻塞一人的分片、私人直播隔离及同分片数的回放。用第 410 秒的旧断点打开直播，再检查普通 HLS 回放能从第 24 秒开始。暂停后读取历史，确认下次从保存位置前两秒续播。局域网合成流的两端偏差和距直播源的延迟是两个不同指标。这里没有测公网 CDN、真实站点登录、声音或桌面按钮。

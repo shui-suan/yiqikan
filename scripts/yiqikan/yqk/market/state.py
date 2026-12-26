@@ -98,10 +98,23 @@ class LocalState:
     def __init__(self, root):
         self.path = Path(root) / "installed.json"
         self.lock = str(self.path.with_suffix(".lock"))
+        self._verified = None
 
-    def load(self):
+    def release_cache(self):
+        self._verified = None
+
+    def load(self, *, reuse=False):
+        # Never trust a revision, size or mtime for a permission decision.
+        # Reuse validation only for byte-identical, fully verified records.
+        # A fresh JSON tree prevents one caller from modifying another's read.
+        # Startup, repair and every transaction still validate from scratch.
+        previous, self._verified = self._verified, None
         try:
-            state = s.loads(s.read_file(self.path, s.MAX_STATE), s.MAX_STATE)
+            raw = s.read_file(self.path, s.MAX_STATE)
+            if reuse and previous == (LATEST_FORMAT, raw):
+                self._verified = previous
+                return json.loads(raw.decode("utf-8-sig")), None
+            state = s.loads(raw, s.MAX_STATE)
             if isinstance(state, dict) and type(state.get("schema")) is int and state["schema"] > LATEST_FORMAT:
                 return empty(), "NEWER_FORMAT"
             s.fields(state, ("schema", "revision", "installed"))
@@ -136,6 +149,8 @@ class LocalState:
             except BridgeError:
                 issue = "DAMAGED"
                 del state["installed"][pid]
+        if reuse and not issue:
+            self._verified = (LATEST_FORMAT, raw)
         return state, issue
 
     def transaction(self, operation, revision=None, repair=False):

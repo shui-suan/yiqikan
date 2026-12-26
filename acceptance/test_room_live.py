@@ -63,10 +63,14 @@ class RollingStream:
                 if not self.lost_segment or name == self.held_segment:
                     self.blocked.set()
                     await self.release.wait()
-            if name in ("live.m3u8", "stream", "movie.m3u8", "private.m3u8", "replay.m3u8"):
-                vod = name in ("movie.m3u8", "replay.m3u8")
-                end = 45 // self.segment if name == "movie.m3u8" else 24 if vod else int(self.edge() / self.segment)
-                start = 0 if name == "movie.m3u8" else end - self.window
+            if name in ("live.m3u8", "stream", "movie.m3u8", "private.m3u8", "replay.m3u8", "archive"):
+                fixed = {"movie.m3u8": 45, "archive": 75}
+                vod = name in fixed or name == "replay.m3u8"
+                if name in fixed:
+                    start, end = 0, fixed[name] // self.segment
+                else:
+                    end = 24 if vod else int(self.edge() / self.segment)
+                    start = end - self.window
                 assert end < 90, "scenario exceeded synthetic clip duration"
                 text = (f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{self.segment}\n"
                         f"#EXT-X-MEDIA-SEQUENCE:{start}\n")
@@ -214,7 +218,9 @@ async def private_broadcast(host, guest, room, movie):
     personal = guest.store.load()
     await command(guest, "rate", scope="personal", rate=1.75)
     await until(lambda: guest.m.get("speed") == 1.75 and b.private)
-    loaded = await guest.command("open", {"input": source, "add_to_queue": False}, "entry:desktop")
+    # A v0.12 bookmark can be many minutes beyond a short sliding window.
+    loaded = await guest.command("open", {"input": source, "start_pos": 410,
+                                          "add_to_queue": False}, "entry:desktop")
     result = await asyncio.wait_for(loaded, 10)
     assert result["status"] == "loaded", result
     await until(lambda: guest.frame_ready and guest.playback_state()["live"] and guest.m["speed"] == 1)
@@ -273,7 +279,65 @@ async def desktop_edge(guest):
         desktop.close()
 
 
-async def exercise(root, server, stream, url, guest_cls, mode, invitation):
+async def private_bookmark(guest, movie):
+    # Keep the original history test's untrusted-domain check and also run
+    # the full write / read / resume path against an actual mpv playlist ID.
+    archive = movie.rsplit("/", 1)[0] + "/archive"
+    old = guest.entry
+    loaded = await guest.command("open", {"input": archive, "start_pos": 24,
+                                          "add_to_queue": False}, "entry:desktop")
+    assert (await asyncio.wait_for(loaded, 10))["status"] == "loaded"
+    await until(lambda: guest.entry != old and guest.frame_ready and 23.8 <= (guest.pos or 0) <= 25.5, 8)
+    assert not guest.playback_state()["live"] and guest.plugins["sync"].private
+    await command(guest, "pause")
+    await until(lambda: guest.m["pause"] and any(x.get("uri") == archive for x in guest.history.load()))
+    saved = next(x for x in guest.history.load() if x.get("uri") == archive)
+    assert not saved.get("done") and 23.8 <= saved["pos"] < 27, saved["pos"]
+    old = guest.entry
+    resume = await guest.command("history.resume", {"id": saved["id"]}, "entry:desktop")
+    assert (await asyncio.wait_for(resume, 10))["status"] == "loaded"
+    expected = saved["pos"] - 2
+    await until(lambda: guest.entry != old and guest.frame_ready and guest.m["path"] == archive
+                and expected - .3 <= (guest.pos or 0) <= expected + 1.5, 8)
+    assert not guest.playback_state()["live"]
+    print("private HLS movie bookmark after live: %.1f s, resumed %.1f s" %
+          (saved["pos"], guest.pos), flush=True)
+
+
+async def legacy_host(root, server, stream, url, old_cls, invitation):
+    """New server, old owner. The server has not heard a live report."""
+    async with client(root, "host", server.port, hall=True, invitation=invitation, bridge=old_cls) as (host, _):
+        owner = host.plugins["sync"]
+        await owner.on_call("add", dict(input=url, play=True))
+        await until(lambda: host.frame_ready, 10)
+        room = server.rooms["test"]
+        await command(host, "play", scope="room")
+        await until(lambda: not room.paused and not host.m["pause"])
+        await until(lambda: room.pos_now(now()) > 12.5, 16)
+        assert not room.live
+        start = now()
+        async with client(root, "guest", server.port, hall=True, invitation=invitation) as (guest, gs):
+            b = guest.plugins["sync"]
+            if b.waiting or b.private:
+                await b.on_call("back", {})
+            await until(lambda: guest.frame_ready and b._on_current() and not b.after_load, 6)
+            elapsed = now() - start
+            assert guest.playback_state()["live"] and b.get_ui_state()["playback"]["live"]
+            assert not room.live and not gs
+            await interaction(host, guest)
+            before = host.entry, room.rev
+            await desktop_edge(guest)
+            await until(lambda: b._on_current() and not b.after_load and not guest.m["pause"])
+            assert before == (host.entry, room.rev) and not gs
+            behind = stream.edge() - await stamp(guest)
+            assert -.5 < behind < stream.segment * 5 + 2
+            print("old owner, extensionless channel, hall and local edge: OK, "
+                  "joined %.3f s, guest %.2f s behind source" % (elapsed, behind), flush=True)
+
+
+async def exercise(root, server, stream, url, peer_cls, mode, invitation):
+    if mode == "old-host":
+        return await legacy_host(root, server, stream, url, peer_cls, invitation)
     async with client(root, "host", server.port, hall=True, invitation=invitation) as (host, hs):
         a = host.plugins["sync"]
         await a.on_call("add", dict(input=url, play=True))
@@ -286,7 +350,7 @@ async def exercise(root, server, stream, url, guest_cls, mode, invitation):
         assert not hs and a.get_ui_state()["playback"]["live"]
         if mode != "old-server":
             assert room.live and room.pos_now(now()) == 0
-        async with client(root, "guest", server.port, hall=True, invitation=invitation, bridge=guest_cls) as (guest, gs):
+        async with client(root, "guest", server.port, hall=True, invitation=invitation, bridge=peer_cls) as (guest, gs):
             b = guest.plugins["sync"]
             assert all(s.net.writer.get_extra_info("ssl_object") for s in (a, b))
             if b.waiting or b.private:
@@ -381,9 +445,11 @@ async def exercise(root, server, stream, url, guest_cls, mode, invitation):
                     state = p.playback_state()
                     assert not state["live"] and abs(state["dur"] - stream.window * stream.segment) < .5
                 print("finite replay with same number of segments and shifted origin: OK", flush=True)
+                await private_bookmark(guest, movie)
+                assert host.m["path"] == replay
 
 
-async def run(root, guest_cls, server_cls, mode, args):
+async def run(root, peer_cls, server_cls, mode, args):
     stream = RollingStream(root, args)
     http = await asyncio.start_server(stream.serve, "127.0.0.1", 0)
     url = "http://127.0.0.1:%d/" % http.sockets[0].getsockname()[1]
@@ -400,7 +466,7 @@ async def run(root, guest_cls, server_cls, mode, args):
             if args.delay_ms:
                 proxy, port = await start_lag_proxy(port, args.delay_ms / 1000, args.delay_ms / 4000)
             invite = room_transport.invite("server", "127.0.0.1:%d" % port, code, "test")
-            await exercise(folder, server, stream, url, guest_cls, mode, invite)
+            await exercise(folder, server, stream, url, peer_cls, mode, invite)
         finally:
             if proxy:
                 proxy.close()
@@ -411,7 +477,7 @@ async def run(root, guest_cls, server_cls, mode, args):
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--previous", type=Path)
-    parser.add_argument("--mode", choices=("current", "old-client", "old-server"))
+    parser.add_argument("--mode", choices=("current", "old-client", "old-host", "old-server"))
     parser.add_argument("--window", type=int, default=8, choices=range(3, 13))
     parser.add_argument("--delay-ms", type=int, default=0)
     parser.add_argument("--segment-seconds", type=int, choices=range(1, 7), default=1)
@@ -419,9 +485,9 @@ async def main():
     parser.add_argument("--lost-segment", action="store_true",
                         help="one HLS segment never responds, keep the room connection and newer segments available")
     args = parser.parse_args()
-    if args.lost_segment and args.mode in ("old-client", "old-server"):
+    if args.lost_segment and args.mode not in (None, "current"):
         parser.error("--lost-segment needs --mode current")
-    if args.mode in ("old-client", "old-server") and not args.previous:
+    if args.mode not in (None, "current") and not args.previous:
         parser.error("use --previous with a trusted v0.12.0 checkout")
     with tempfile.TemporaryDirectory(prefix="yqk-live-") as d:
         root = Path(d)
@@ -432,6 +498,8 @@ async def main():
             old_bridge, old_server = released(args.previous)
             if args.mode in (None, "old-client"):
                 await run(root, old_bridge, Server, "old-client", args)
+            if args.mode in (None, "old-host"):
+                await run(root, old_bridge, Server, "old-host", args)
             if args.mode in (None, "old-server"):
                 await run(root, Bridge, old_server, "old-server", args)
 

@@ -48,7 +48,7 @@ def _group(pid, catalog, row):
         item = metadata(row)
         local = group.get(item["version"])
         if ((row["source"] == "local" and local is None)
-                or (local is not None and s.digest(item) != s.digest(local))
+                or (local is not None and row["release"]["sha256"] != s.digest(local))
                 or any(obj["kind"] != item["kind"] or obj["author"] != item["author"]
                        for obj in group.values())):
             return {}
@@ -68,7 +68,8 @@ def _summary(pid, catalog, row):
               and s.version(latest["version"]) > s.version(installed["version"]))
     return dict(id=pid, kind=item["kind"], name=item["name"], author=item["author"],
                 **s.placement(item["kind"]),
-                sha256=s.digest(item), permissions=item["permissions"],
+                sha256=row["release"]["sha256"] if row else s.digest(item),
+                permissions=item["permissions"],
                 description=item["description"], version=item["version"],
                 compatible=s.compatible(item), installed=bool(row),
                 enabled=bool(row and row["enabled"] and s.compatible(item)),
@@ -369,6 +370,7 @@ class Market:
 
     def release_cache(self):
         _thumbnail.cache_clear()
+        self.local.release_cache()
         self.catalog.snapshot = None
         self.summaries = (None, {})
 
@@ -381,7 +383,7 @@ class Market:
             bad("没有这个插件市场操作")
         if action in ("avatars", "avatar"):
             # The hall opens on playback, independent of the online catalog.
-            state, issue = self.local.load()
+            state, issue = self.local.load(reuse=True)
             result = _wardrobe(state, s.identifier(payload.get("id")) if action == "avatar" else None)
             result.update(revision=state["revision"], issue=issue)
             return result, state
@@ -390,7 +392,7 @@ class Market:
             state = self.local.transaction(lambda data: _change(action, payload, catalog, data),
                                            payload.get("revision"), repair=action == "repair")
             return {"revision": state["revision"]}, state
-        state, issue = self.local.load()
+        state, issue = self.local.load(reuse=True)
         if action == "list":
             if self.summaries[0] is not catalog:
                 self.summaries = (catalog, {})

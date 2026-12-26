@@ -30,7 +30,7 @@ from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is
                     same_target)
 from .history import PAGE as HISTORY_PAGE
 from .history import History, id_of, item_for, key_of
-from .live import LiveWindow, RECOVERY_INTERVAL
+from .live import LiveWindow, RECOVERY_INTERVAL, probe_before_start
 from .mpvipc import MpvError, MpvIpc, sample_position
 from .quality import QualitySwitch
 from .queue_store import QueueStore, make_item, public_label, target_of
@@ -659,6 +659,8 @@ class Bridge:
         await self.live_window.identify(self.mpv, ld["target"] if ld else path)
         if self.live_window.live:
             await self._mark_live()
+        elif ld and ld.get("resume_after_probe"):
+            await self._resume_after_probe(ld["resume_after_probe"], path)
         await self.emit("media.loaded", {"path": path, "origin": origin})
         if ld is not None:
             self._remember_item(ld)
@@ -1124,6 +1126,12 @@ class Bridge:
         try:
             # the start position goes with this one file, so it cannot end up on
             # another one (needs mpv 0.38, like the input box)
+            if start > .5 and probe_before_start(target):
+                # An old bookmark can make a live reader wait minutes for a
+                # future timestamp. Do not hand it to the demuxer before we
+                # know this entry is a finite replay.
+                ld["resume_after_probe"] = start
+                start = 0
             extra = (-1, "start=%.3f" % start) if start > 0.5 else ()
             res = await self.mpv.command("loadfile", target, "replace", *extra)
             if isinstance(res, dict):
@@ -1483,6 +1491,29 @@ class Bridge:
         elif self.claim_live_recovery():
             await self._go_live(IN_MPV)
 
+    async def _native_entry_matches(self, entry, path):
+        if type(entry) is not int or not path:
+            return False
+        index = await self.mpv.get("playlist-pos")
+        return (type(index) is int and index >= 0
+                and await self.mpv.get("playlist/%d/id" % index) == entry
+                and await self.mpv.get("path") == path)
+
+    async def _resume_after_probe(self, start, path):
+        entry = self.entry
+
+        async def ready():
+            duration = as_pos(await self.mpv.get("duration"))
+            return (duration and start < duration and await self._native_entry_matches(entry, path))
+
+        try:
+            if (await asyncio.wait_for(ready(), .35) and self.entry == entry
+                    and not self.loading and not self.live_window.live):
+                await self.mpv.command("seek", round(start, 3), "absolute+exact", timeout=.5)
+        except (MpvError, asyncio.TimeoutError):
+            # Loading succeeded. A refused resume must not fail the open.
+            log.debug("resume unavailable for the newly opened stream")
+
     async def live_source(self):
         # A native switch can precede its queued start-file notification.
         # Never let a delayed click or a recovered stream cancel that switch.
@@ -1493,13 +1524,8 @@ class Bridge:
         if self._short_open or self.pending_trust:
             raise BridgeError("BUSY", "正在打开其他影片，请稍后重试")
 
-        async def check():
-            index = await self.mpv.get("playlist-pos")
-            return (type(index) is int and index >= 0
-                    and await self.mpv.get("playlist/%d/id" % index) == entry
-                    and await self.mpv.get("path") == self.m.get("path"))
         try:
-            valid = await asyncio.wait_for(check(), 1.5)
+            valid = await asyncio.wait_for(self._native_entry_matches(entry, self.m.get("path")), 1.5)
         except asyncio.TimeoutError:
             valid = False
         if not valid or self.share_source(entry) != source:

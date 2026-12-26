@@ -63,6 +63,18 @@ class SchemaTests(unittest.TestCase):
             with self.subTest(raw=str(raw)[:40]), self.assertRaises(BridgeError):
                 s.loads(raw)
 
+    def test_structural_scan_ignores_escaped_json_text_but_counts_adjacent_arrays(self):
+        for count in (0, 1, 2, 3, 16, 63):
+            value = "汉字" + "\\" * count + '"{' * 30 + "\\" * count
+            data = as_file(value)
+            self.assertEqual(s.loads(data), value)
+            self.assertTrue(s.loads("[" * 12 + data + "]" * 12))
+            with self.assertRaises(BridgeError) as exc:
+                s.loads("[" * 13 + data + "]" * 13)
+            self.assertIn("层级", exc.exception.message)
+            with self.assertRaises(BridgeError):
+                s.loads('{"name":' + data + ',"name":"two"}')
+
     def test_index_fails_closed(self):
         for items in ([custom(), custom()], [custom(), custom(version="2.0.0", author="changed")],
                       [custom(version="0.1.0-rc.1")], []):
@@ -553,6 +565,60 @@ class StoreTests(unittest.TestCase):
         self.install()
         self.assertEqual(self.enabled()["break"]["minutes"], 45)
 
+    def test_only_identical_verified_reads_skip_work_and_never_share_mutable_grants(self):
+        self.install()
+        local = self.market.local
+        with patch.object(s, "check_release", wraps=s.check_release) as validate:
+            info, state = self.market.dispatch("detail", {"id": REST})
+            self.assertTrue(validate.called)
+            validate.reset_mock()
+            state["installed"][REST]["grants"].clear()
+            state["installed"][REST]["release"]["manifest"]["defaults"]["minutes"] = -1
+            again, changed = self.market.dispatch("detail", {"id": REST})
+            self.assertEqual(again, info)
+            self.assertEqual(active(changed)["break"]["minutes"], 45)
+            self.assertTrue(changed["installed"][REST]["grants"])
+            validate.assert_not_called()
+            self.market.release_cache()
+            self.assertIsNone(local._verified)
+            self.cmd("list")
+            self.assertTrue(validate.called)
+            validate.reset_mock()
+            self.cmd("toggle", id=REST, enabled=False)
+            self.assertGreaterEqual(validate.call_count, 2)  # before and after modification
+            self.assertIsNone(local._verified)
+
+    def test_recheck_same_size_revision_and_mtime_and_never_reuse_damaged_records(self):
+        self.install()
+        path = self.market.local.path
+        length, stamp = path.stat().st_size, path.stat().st_mtime_ns
+        saved = json.loads(path.read_bytes())
+        row = saved["installed"][REST]
+
+        def replace():
+            raw = s.encode(saved)
+            self.assertLess(len(raw), length)
+            path.write_bytes(raw.ljust(length))
+            os.utime(path, ns=(stamp, stamp))
+            self.assertEqual((path.stat().st_size, path.stat().st_mtime_ns), (length, stamp))
+
+        self.assertTrue(self.cmd("detail", id=REST)["enabled"])
+        row.update(enabled=False, grants=[])
+        replace()
+        self.assertEqual(self.cmd("list")["slots"], {})
+        self.assertEqual(self.cmd("detail", id=REST)["grants"], [])
+        row["release"]["manifest"]["defaults"]["minutes"] += 1
+        replace()
+        for _ in range(2):
+            self.assertEqual(self.cmd("list")["issue"], "DAMAGED")
+            self.assertIsNone(self.market.local._verified)
+        row["release"]["manifest"]["defaults"]["minutes"] -= 1
+        replace()
+        self.assertFalse(self.cmd("list")["damaged"])
+        path.unlink()
+        self.assertEqual(self.cmd("list")["installed"], 0)
+        self.assertIsNone(self.market.local._verified)
+
     def test_theme_card_search_is_opt_in_and_does_not_mutate_summaries(self):
         plain = self.cmd("list", category="theme")
         self.assertEqual(plain["total"], 4)
@@ -708,10 +774,13 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
                                                   grants=obj["permissions"], sha256=info["sha256"]))
             self.assertTrue(runtime.service.catalog.snapshot)
             self.assertIsNotNone(runtime.clock)
+            await runtime.request("list", {})
+            self.assertIsNotNone(runtime.service.local._verified)
             bridge.frame_ready = False
             with patch("yqk.market.runtime.now", return_value=runtime.last_query + 46):
                 runtime.tick()
             self.assertIsNone(runtime.service.catalog.snapshot)
+            self.assertIsNone(runtime.service.local._verified)
             self.assertIsNotNone(runtime.clock)
             self.assertEqual((await runtime.request("list", {"filter":"enabled"}))["total"], 1)
 

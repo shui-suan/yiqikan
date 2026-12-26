@@ -18,11 +18,11 @@ import os
 import secrets
 import socket
 from typing import NamedTuple
-from urllib.parse import urlsplit
 
 from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_pos, fmt_time, item_key, item_label, now,
                       live_page, report_label, room_title)
 from ..config import parse_hostport
+from ..live import probe_before_start
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
 from ..mpvipc import MpvError, sample_position
@@ -867,13 +867,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         # elapsed time. For an unclassified manifest let mpv probe first:
         # a fixed VOD will still be aligned by _apply on playback-restart.
         exp = self._expected()
-        if exp > .5 and item["kind"] == "url":
-            path = urlsplit(target).path.lower()
-            # A legacy server can send any elapsed time, even for a live
-            # endpoint with no suffix. Avoid passing --start to its demuxer.
-            if (live_page(target) or path.endswith((".m3u8", ".mpd", ".flv", ".ts"))
-                    or not getattr(self.net, "live_capable", False) and "." not in path.rsplit("/", 1)[-1]):
-                exp = 0
+        if exp > .5 and item["kind"] == "url" and (live_page(target) or probe_before_start(target)):
+            # Even a current server can still have an elapsed movie clock
+            # when the person who opened the channel has an older client.
+            exp = 0
         await self._set_pause(self.rs["paused"])
         await self.mpv.set("start", ("%.3f" % exp) if exp > 0.5 else "none")
         self.loading = {"target": target, "id": item["id"], "deadline": now() + 120}

@@ -89,16 +89,21 @@ def _constant(_):
     invalid("数值不合法")
 
 
+_SYNTAX = re.compile(r'[\[\]{}"\\]')
+
+
 def _bounded_depth(data):
-    # Cap nesting before constructing objects. Recursion limits differ across
-    # supported Python versions. Delimiters inside JSON strings are just text.
+    # Cap nesting before constructing objects. Walk only structural characters:
+    # embedded avatar images can be hundreds of KiB of ordinary base64 text.
     depth = 0
-    quoted = escaped = False
-    for char in data:
-        if escaped:
-            escaped = False
-        elif quoted and char == "\\":
-            escaped = True
+    quoted = False
+    escaped = -1
+    for token in _SYNTAX.finditer(data):
+        if token.start() == escaped:
+            continue
+        char = token[0]
+        if quoted and char == "\\":
+            escaped = token.start() + 1
         elif char == '"':
             quoted = not quoted
         elif not quoted:

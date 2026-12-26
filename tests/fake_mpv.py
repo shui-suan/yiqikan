@@ -138,6 +138,12 @@ class FakeMpv:
         name = cmd[0]
         if name == "get_property":
             p = cmd[1]
+            # The active item has the same identity that loadfile and
+            # start-file reported, even when replacing a URL with itself.
+            if p == "playlist-pos":
+                return 0 if self.active else -1
+            if p == "playlist/0/id" and self.active:
+                return self.number
             if p == "time-pos":
                 v = self.time_pos()
                 if v is None:
@@ -232,7 +238,7 @@ class FakeMpv:
             else:
                 self._set("media-title", os.path.basename(target))
             if not self.waiting:
-                self.props["playlist"] = [{"filename": target, "current": True, "playing": True}]
+                self.props["playlist"] = [{"id": number, "filename": target, "current": True, "playing": True}]
             self._emit({"event": "file-loaded"})
             await asyncio.sleep(0.02)
             self._emit({"event": "playback-restart"})

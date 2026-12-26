@@ -391,6 +391,7 @@ class BridgePlugin:
 
 ### 直播与回到最新
 
+- 直播不恢复旧记录里的进度。对 HLS、DASH、TS、FLV 和可能直出流的无后缀链接，先让播放器识别内容。若是有限时长的回放，再对原条目应用有效的个人断点。换片、断点超过时长或识别为直播时不跳转。共享房间使用房间状态，个人断点不会发送给其他成员。
 - 本机 `playback.updated.live` 和快照 `playback.live` 表示实际播放的内容。房间插件的 `ui.playback.live` 和 `room_updated.playback.live` 只描述房间。个人看直播时房间可以播放普通影片，反过来也成立。顶层 `mode: "live"` 只表示桥已连接。旧版没有直播字段时按原来的点播交互处理。
 - 本机直播的 `dur` 和 `buffered_until` 为 `null`。`pos` 只代表本机播放窗口中的读数，不能用来计算公共进度、百分比或落后时间。隐藏进度条、预览、追赶和倍速。播放、暂停、音量、字幕、聊天和放映厅继续可用。对直播调用 `control.seek`、`control.rate`、发起 `control.boost` 或 `playback.preview` 会得到 `LIVE_STREAM`。
 - Windows 桌面调用 `control.live_edge`。传当前本机 `entry`，跟房播放还必须传本机 `room_session` 和字符串形式的 `room_item_id`。不接受网址、路径、`scope` 或其他字段。后端再次核对 mpv 当前条目和已确认的源。操作仅重开当前设备，房主控制模式下普通成员也可操作，无须取得公共播控权。换片、重连、非直播或房间暂停时分别返回 `STALE_MEDIA`、`STALE_ROOM`、`NOT_LIVE`、`LIVE_PAUSED`。房间回复 `handled_by: "sync"` 表示已接受，实际起播须看新 `entry` 的 `ready`。个人播放在载入后回复 `status: "loaded"`。

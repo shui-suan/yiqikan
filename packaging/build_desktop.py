@@ -152,6 +152,14 @@ def prepare_online(folder, text):
     return "".join(lines)
 
 
+def stage_backend(scripts, dest):
+    for name in (HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines():
+        rel = Path(name)
+        if rel.drive or rel.root or ".." in rel.parts or rel.suffix not in {".py", ".lua", ".css", ".html", ".js"}:
+            raise ValueError(f"无效源码路径 {name}")
+        copy(scripts / rel, dest / rel)
+
+
 def make_desktop(tmp, scripts, deps, dual=False, online=None):
     inputs = input_files(deps)
     folder = tmp / APP
@@ -173,11 +181,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
     for name in PAGES:
         copy(DESKTOP / "app" / name, folder / "interface" / name)
     check_pages(folder / "interface")
-    for name in (HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines():
-        rel = Path(name)
-        if rel.drive or rel.root or ".." in rel.parts or rel.suffix not in {".py", ".lua", ".css", ".html", ".js"}:
-            raise ValueError(f"无效源码路径 {name}")
-        copy(scripts / rel, dest / rel)
+    stage_backend(scripts, dest)
     subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
     copy(ROOT / "market/index.v3.json", dest / "yqk/market/index.v3.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
