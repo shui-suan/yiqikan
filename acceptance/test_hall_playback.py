@@ -65,6 +65,11 @@ async def exercise(host, guest, room, url, delay):
         await right("act", a="laugh")
         await until(lambda: len(first) == len(second) == 2)
         assert first[-1][1]["from"] == "guest"
+        await right("act", a="popcorn", to="host")
+        await until(lambda: len(first) == len(second) == 3)
+        assert first[-1][1]["relay"] == second[-1][1]["relay"] == 2
+        first.clear()
+        second.clear()
         await h.command("control.play", {"scope": "room"}, "entry:desktop")
         await until(lambda: not room.paused and (g.pos or 0) > .6 and (h.pos or 0) > .6
                     and hs._can_point() and gs._can_point() and hs.rs["rev"] == gs.rs["rev"])
@@ -83,11 +88,11 @@ async def exercise(host, guest, room, url, delay):
             await asyncio.sleep(.08)
         assert (await left("act", a="point", on=False))["sent"]
         await until(lambda: second[-1][1].get("on") is False)
-        assert len(first) == len(second) == count + 3
+        assert len(first) == len(second) == count + 1
         assert not second[-1][1]["pts"]
-        for i, (_, msg) in enumerate(second[2:-1]):
+        for i, (_, msg) in enumerate(second[:-1]):
             assert msg["on"] and msg["pts"] == [[round(i/count, 4), .375], [round((i+1)/count, 4), .4]]
-        lat = [(t-s)*1000 for s, (t, _) in zip(sent, second[2:])]
+        lat = [(t-s)*1000 for s, (t, _) in zip(sent, second[:-1])]
         assert [await call("chat_log") for call in (left, right)] == logs
         assert room.rev == revision and not room.paused
         positions = await asyncio.gather(h.mpv.get("time-pos"), g.mpv.get("time-pos"))

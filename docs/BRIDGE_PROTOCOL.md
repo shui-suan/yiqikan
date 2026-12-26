@@ -411,6 +411,6 @@ class BridgePlugin:
 | `room.act` | `{"a":"laugh"}` 或 `{"a":"popcorn","to":"乙"}` | `sent` 表示是否已经交给本机连接 |
 | `room.act` | `{"a":"point","on":true,"room_item_id":3,"pts":[[0.3,0.8]]}` | `room_item_id` 可选，用于防止旧画面的输入落在新片上。松手发 `{"a":"point","on":false}` |
 
-本机收到 `plugin.event`，名称为 `room.act`，`data` 含当前接收方的 `room_session`、`from`、`a` 及可选的 `to` 或 `on` 和 `pts`。收到旧会话的事件应直接丢弃。对已经在本机播放的动作，按 `from` 忽略自己的回声。动作不进入聊天记录，指针静止需低频刷新，若连续约一秒无数据，界面应自行收起指针。
+本机收到 `plugin.event`，名称为 `room.act`，`data` 含当前接收方的 `room_session`、`from`、`a` 及可选的 `to` 或 `on` 和 `pts`。收到旧会话的事件应直接丢弃。爆米花接力时，事件里的 `relay` 为服务器确认的次数，自己的回声也可用来更新次数。对已经在本机播放的动作，按 `from` 忽略自己的回声。动作不进入聊天记录，指针静止需低频刷新，若连续约一秒无数据，界面应自行收起指针。
 
 过期会话返回 `STALE_ROOM`，不支持的服务端返回 `NO_HALL`，无效动作或目标返回 `BAD_REQUEST`。触发限速或当前不能指画面时返回 `{"sent":false}`。线上的字段范围见 [房间协议](PROTOCOL.md#放映厅协议-1-可选)。

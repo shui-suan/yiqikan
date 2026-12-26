@@ -86,6 +86,26 @@ class Wire(unittest.TestCase):
         self.assertTrue(self.old.conn.queue.empty())
         self.assertEqual(self.room.snapshot(30), before)
 
+    def test_popcorn_relay_requires_a_real_pass_in_time(self):
+        a, b, c = self.alice, self.bob, self.join("小白")
+
+        def toss(m, to=None):
+            self.server._on_act(m, dict(a="popcorn", to=to and to.name, relay=98))
+            return self.read(a).get("relay")
+
+        with patch("yqk.server.now", return_value=now()) as clock:
+            self.assertIsNone(toss(a, b))
+            self.assertIsNone(toss(a, b))
+            self.assertIsNone(toss(b, b))
+            self.assertIsNone(toss(b))
+            self.assertEqual(toss(b, c), 2)
+            self.assertIsNone(toss(a, c))
+            self.assertEqual(toss(c, a), 3)
+            clock.return_value += 6.01
+            self.assertIsNone(toss(a, b))
+            self.server._set_current(self.room, None, a.name)
+            self.assertIsNone(toss(b, a))
+
     def test_point_expires_on_switch_seek_or_stall(self):
         for change in (dict(item=1), dict(item=True), dict(rev=54), dict(rev=56), dict(at=now()-4)):
             self.server._on_act(self.alice, dict(self.pen, **change))
@@ -192,6 +212,10 @@ class Hall(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(a.comp._room_session, b.comp._room_session)
         self.assertEqual([await self.call(c, "chat_log") for c in (a, b)], before)
         self.assertEqual(self.room.rev, rev)
+        await self.call(b, "act", a="popcorn", to=a.name, relay=99)
+        await self.wait_for(lambda: len(events(a.entry)) == len(events(b.entry)) == 2)
+        self.assertEqual(events(a.entry)[1]["relay"], 2)
+        self.assertEqual(events(b.entry)[1]["relay"], 2)
         late = await self.join("小白")
         await self.call(b, "act", a="laugh")
         await self.wait_for(lambda: events(late.entry))

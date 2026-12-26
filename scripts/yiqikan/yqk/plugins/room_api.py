@@ -420,6 +420,9 @@ class RoomApi:
         if point and (as_int(msg.get("item")) != self.current
                       or as_int(msg.get("rev")) != self.rs["rev"] or not self._can_point()):
             return
+        relay = as_int(msg.get("relay"))
+        if act["a"] == "popcorn" and "to" in act and relay is not None and 2 <= relay <= 99:
+            act["relay"] = relay
         self.ctx.emit_plugin_event("room.act", {"from": sender, "room_session": self._room_session, **act})
 
     async def _do_chat(self, args):

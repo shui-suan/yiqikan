@@ -114,6 +114,7 @@ class Member:
         self.gestures = RateLimit(2, 3)
         self.pointers = RateLimit(16, 4)
         self.pointing = False
+        self.popcorn = None  # (expiry, passes), belongs to this seat only
         self.room = None
         self.ready = False
         self.noslow = False
@@ -652,6 +653,17 @@ class Server:
             act.update(item=room.current, rev=room.rev)
         elif not m.gestures.allow(t) or not room.gestures.allow(t):
             return
+        if act["a"] == "popcorn" and "to" in act:
+            # Passing a bag consumes it. An unrelated person's throw cannot
+            # advance the chain, nor erase a longer relay at the next seat.
+            target = room.members[act["to"]]
+            if target is not m and target.conn.hall:
+                count = 1
+                if m.popcorn and m.popcorn[0] > t:
+                    count = act["relay"] = min(99, m.popcorn[1] + 1)
+                m.popcorn = None
+                if not target.popcorn or target.popcorn[0] <= t or target.popcorn[1] <= count:
+                    target.popcorn = t + 6, count
         data = encode({"t": "act", "from": m.name, "at": t, **act})
         for peer in room.members.values():
             conn = peer.conn
@@ -689,6 +701,7 @@ class Server:
         for mm in room.members.values():
             mm.ready = False
             mm.clear_playback()
+            mm.popcorn = None
         room.members_dirty = True
 
     def _publish_playlist(self, room, by, cause, current_changed):
