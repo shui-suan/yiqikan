@@ -167,9 +167,8 @@
 .is-live .yqk-seek-stack > :not(.yqk-live-line) { visibility: hidden; }
 .yqk-live-line { display: none; position: absolute; inset: 0 6px; pointer-events: none; }
 .is-live .yqk-live-line { display: block; }
-.yqk-live-line::before, .yqk-live-line::after { content: ""; position: absolute; top: 50%; right: 0; background: #e5484d; }
-.yqk-live-line::before { left: 0; height: 3px; margin-top: -1.5px; border-radius: 3px; background: linear-gradient(to right, color-mix(in srgb, #e5484d 30%, transparent), #e5484d); }
-.yqk-live-line::after { width: 9px; height: 9px; margin: -4.5px -4px; border-radius: 50%; }
+/* 只有一条线，不画圆点，免得看着像能往回拖 */
+.yqk-live-line::before { content: ""; position: absolute; inset: 50% 0 auto; height: 2px; margin-top: -1px; border-radius: 2px; background: linear-gradient(to right, color-mix(in srgb, #e5484d 24%, transparent), #e5484d); }
 [data-live]:not([data-live=on]) .yqk-live-line { opacity: .4; filter: grayscale(.7); }
 
 /* Both tracks share a fixed-height slot inside the deck. */
@@ -298,6 +297,25 @@
 .cinema.mini #yqk-btn-pip { width: auto; padding-inline: 4px; }
 .cinema.mini #yqk-btn-pip::after { content: "还原"; font-size: var(--yqk-fs-xs); }
 
+/* 坐后排时，锁和拉耳跟按钮牌用同一套深木铜边，像钉在墙上的小牌子。画面上那套圆的由 floats.js 画，不受影响。 */
+.hall-room :is(.yqk-edge-lock, .yqk-side-ear) {
+  --rim: clamp(1px, var(--hall-u, 2px), 3px);
+  border: var(--rim) solid;
+  border-color: #b98046 #8d5a34 #5f3b26 #a56f3f;
+  border-radius: 0;
+  background: #1d1118;
+  color: #ead4c3;
+  box-shadow: none;
+}
+.hall-room .yqk-edge-lock { width: 34px; height: 34px; }
+.hall-room .yqk-side-ear { border-right: 0; }
+.hall-room :is(.yqk-edge-lock, .yqk-side-ear):is(:hover, :focus-visible) {
+  border-color: #dca35f #b98046 #8d5a34 #dca35f;
+  background: #4c3031;
+  color: #ffdb9a;
+}
+.hall-room .yqk-edge-lock[aria-pressed=true] { border-color: #ffdf9c #dca35f #b98046 #ffdf9c; color: #ffdf9c; }
+
 /* 后排的播控贴在地面上。中间的空隙交还给座位，只有实心的牌子和灯带接收点击。 */
 .hall-room .yqk-deck {
   --strip: 13px;
@@ -396,9 +414,7 @@
 /* 直播时整条地面灯带亮着，像片场的「正在拍摄」。 */
 .hall-room .yqk-live-line { inset: 0; }
 .hall-room .yqk-live-line::before { height: 5px; margin-top: -2.5px; border-radius: 0; background: linear-gradient(to right, #7a2a2c, #ff6a55 72%, #ffcf8a); }
-.hall-room .yqk-live-line::after { width: 11px; height: 11px; margin: -5.5px 0; border-radius: 0; background: #ffdf9c; }
 .hall-room.cinema.idle .yqk-live-line::before { inset: 0; height: auto; margin: 0; opacity: .7; }
-.hall-room.cinema.idle .yqk-live-line::after { display: none; }
 /* 收起后留一条静态的本机进度。锁屏、画中画和退出放映厅沿用普通播控。 */
 .hall-room.cinema.idle:not(.locked,.mini) #yqk-deck:not([hidden]) { display: block !important; }
 .hall-room.cinema.idle .yqk-deck :is(.yqk-transport,#yqk-deck-right,.yqk-wave) { display: none !important; }
@@ -434,3 +450,30 @@
   .hall-room .yqk-header .yqk-sync-pill { display: none; }
   .hall-room .yqk-header .yqk-logo span { display: none; }
 }
+
+/* 快捷键速查 */
+#yqk-tools.is-keys { width: min(660px, calc(100vw - 32px)); padding: 14px 20px 18px; }
+.key-sheet { container: keys / inline-size; }
+.key-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 268px), 1fr)); gap: 6px 30px; }
+.key-group + .key-group { margin-top: 14px; }
+.key-group h4 { margin: 0 0 4px; font-size: var(--yqk-fs-sm); font-weight: 600; color: var(--yqk-accent); }
+.key-group dl { margin: 0; }
+.key-group dl > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 27px; padding: 2px 0; }
+.key-group dt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--yqk-text); }
+.key-group dd { margin: 0; font-size: var(--yqk-fs-sm); line-height: 1.45; color: var(--yqk-text-secondary); }
+.key-group kbd {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1px solid var(--yqk-line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--yqk-surface-input);
+  font: 500 11px/1 var(--yqk-font-sans);
+}
+.key-group :is(em, i) { font-style: normal; font-size: 11px; color: var(--yqk-text-muted); }
+.key-mouse { fill: none; stroke: currentColor; stroke-width: 1.4; opacity: .9; }
+.key-mouse > :first-child { fill: var(--yqk-accent); stroke: none; }

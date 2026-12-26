@@ -3141,6 +3141,79 @@ check("浅色主题分出三层：卡片最亮，底色居中，侧栏往主色�
   }
 });
 
+// ---------------------------------------------------------------- 快捷键速查
+check("放映窗按 ? 弹出速查卡，点画面、再按一次或 Esc 都能收起，打字时不弹", async (p, act, choose) => {
+  await choose("room");
+  const card = p.locator("#yqk-tools.is-keys");
+  await p.keyboard.press("?");
+  await card.waitFor();
+  const at = await p.evaluate(() => {
+    const r = s => document.querySelector(s).getBoundingClientRect(), a = r("#yqk-tools"), b = r("#yqk-stage");
+    return { mid: Math.abs(a.left + a.right - b.left - b.right) / 2, inside: a.top >= b.top && a.bottom <= b.bottom, fits: document.querySelector("#yqk-tools").scrollWidth <= document.querySelector("#yqk-tools").clientWidth,
+      columns: new Set([...document.querySelectorAll(".key-sheet > div")].map(el => Math.round(el.getBoundingClientRect().left))).size };
+  });
+  assert.deepEqual([at.mid <= 1, at.inside, at.fits, at.columns], [true, true, true, 2], JSON.stringify(at));
+  await p.keyboard.press("?");
+  assert.equal(await card.count(), 0);
+  await p.keyboard.press("?");
+  await p.keyboard.press("Escape");
+  assert.equal(await card.count(), 0);
+  await p.keyboard.press("?");
+  // 点画面只收起卡片，不会顺手暂停
+  const paused = await p.evaluate(() => { YqkPreview.mock.hostEvent("window.gesture", { kind: "tap", x: .1, y: .9 }); return YqkPreview.app.getState().playback.paused; });
+  assert.deepEqual([await card.count(), paused], [0, false]);
+  await p.focus("#yqk-chat-input");
+  await p.keyboard.press("?");
+  assert.deepEqual([await card.count(), await p.inputValue("#yqk-chat-input")], [0, "?"]);
+});
+
+check("面板里从偏好设置打开速查，从头显示，不出横向滚动条，放映厅停用时不列它的键", async (p, act, choose) => {
+  await choose("solo");
+  await p.setViewportSize({ width: 360, height: 640 });
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  await act("drawer-settings");
+  await p.locator('[data-act="drawer-keys"]').click();
+  await p.waitForSelector("#yqk-drawer .key-sheet");
+  const titles = () => p.locator("#yqk-drawer .key-group h4").allTextContents();
+  assert.deepEqual(await titles(), ["播放", "窗口", "放映厅", "界面"]);
+  assert.equal(await p.locator("#yqk-drawer").evaluate(el => el.scrollTop), 0);
+  for (const width of [300, 360, 440]) {
+    await p.setViewportSize({ width, height: 640 });
+    assert(await p.locator("#yqk-drawer").evaluate(el => el.scrollWidth <= el.clientWidth), String(width));
+  }
+  await p.keyboard.press("?");
+  assert.equal(await p.locator("#yqk-drawer").isVisible(), false);
+  await p.evaluate(() => { YqkPreview.app.getState().plugins.find(m => m.plugin_id === "hall").enabled = false; });
+  await p.keyboard.press("?");
+  assert.deepEqual(await titles(), ["播放", "窗口", "界面"]);
+});
+
+check("面板开着整页时收放按钮缩成细把手，指过去照样能点，下拉框跟着主题走", async (p, act, choose) => {
+  await choose("solo");
+  await p.setViewportSize({ width: 360, height: 640 });
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  const ear = p.locator("#yqk-dock-ear"), look = () => ear.evaluate(el => [el.offsetWidth, getComputedStyle(el).backgroundColor, getComputedStyle(el, "::before").width]);
+  assert.notEqual((await look())[1], "rgba(0, 0, 0, 0)");
+  await act("drawer-library");
+  await p.mouse.move(200, 600);
+  await settled(p);
+  assert.deepEqual(await look(), [16, "rgba(0, 0, 0, 0)", "4px"], "点得到的地方没变小");
+  await ear.hover();
+  await settled(p);
+  assert.notEqual((await look())[1], "rgba(0, 0, 0, 0)");
+  await p.mouse.move(200, 600);
+  // 展开的列表归下拉框自己管，Esc 只收起它
+  const sort = p.locator('#yqk-drawer select[name="sort"]');
+  assert.equal(await sort.evaluate(el => getComputedStyle(el).appearance), "base-select");
+  await sort.click();
+  assert.equal(await p.evaluate(() => !!document.querySelector("select:open")), true);
+  await p.keyboard.press("Escape");
+  assert.deepEqual(await p.evaluate(() => [!!document.querySelector("select:open"), !!document.querySelector(".yqk-library")]), [false, true]);
+  // 放映窗上面压着原生画面，网页画的列表会被盖住，那里用系统自带的
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "player", docked: "right", wide: true, fullscreen: true, player_visible: true, panel_visible: true }));
+  assert.notEqual(await p.evaluate(() => { const el = document.createElement("select"); document.querySelector("#yqk-shell").append(el); const a = getComputedStyle(el).appearance; el.remove(); return a; }), "base-select");
+});
+
 // ---------------------------------------------------------------- 直播
 // 演示数据每秒报一次进度。这几项要自己摆状态，先让它停下
 const live = async (p, choose) => {
@@ -3719,6 +3792,17 @@ hallCheck("看直播时地面灯带整条亮着，小人照常互动，直播断
   await p.waitForTimeout(1900);
   assert.equal(await p.locator(".hall-ticket").isVisible(), false);
   assert.equal(await p.evaluate(() => who("小明").spot.top[1]) - strip.seats < 12, true);
+});
+
+hallCheck("坐后排时锁和拉耳是墙上的方牌子，贴近看换回圆的", async p => {
+  await p.mouse.move(300, 200);
+  const look = () => p.evaluate(() => ["#yqk-btn-lock", "#yqk-side-ear"].map(s => { const el = document.querySelector(s), css = getComputedStyle(el); return el.offsetWidth ? [css.borderTopLeftRadius, css.backgroundColor] : null; }));
+  await p.waitForSelector("#yqk-btn-lock:visible");
+  const rear = await look();
+  assert.deepEqual(rear[0], ["0px", "rgb(29, 17, 24)"]);
+  await p.keyboard.press("h");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "front");
+  assert.equal((await look())[0][0], "19px");
 });
 
 hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上的内容", async p => {

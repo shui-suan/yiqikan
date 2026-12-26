@@ -289,6 +289,14 @@
 
     function place() {
       if (!menu) return;
+      if (menu === "keys") {                               // 速查卡摆在画面正中
+        const s = $("#yqk-stage").getBoundingClientRect(), room = s.height - 24;
+        panel.style.maxHeight = Math.max(120, room) + "px";
+        panel.style.bottom = "auto";
+        panel.style.left = Math.round(s.left + (s.width - panel.offsetWidth) / 2) + "px";
+        panel.style.top = Math.round(s.top + Math.max(12, (s.height - panel.offsetHeight) / 2)) + "px";
+        return layout();
+      }
       const r = focusButton.getBoundingClientRect();
       const below = shell.classList.contains("hall-room") && deck.classList.contains("raised");
       const bottom = below ? 8 : Math.min(innerHeight - 60, Math.max(8, innerHeight - r.top + 9));
@@ -301,7 +309,8 @@
     function close() {
       if (!menu) return;
       ++qualityRequest;
-      focusButton.setAttribute("aria-expanded", "false");
+      focusButton?.setAttribute("aria-expanded", "false");
+      panel.classList.remove("is-keys");
       panel.hidden = true;
       panel.replaceChildren();
       menu = "";
@@ -516,10 +525,12 @@
       menu = kind;
       const textTracks = kind === "danmaku" || kind === "subtitles";
       focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
-      focusButton.setAttribute("aria-expanded", "true");
-      const titles = { volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
+      focusButton?.setAttribute("aria-expanded", "true");
+      panel.classList.toggle("is-keys", kind === "keys");
+      const titles = { keys: "快捷键和手势", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
       let body;
-      if (kind === "rate") {
+      if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
+      else if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
         const scopeBar = st.room.active
           ? '<div class="tool-seg" role="group" aria-label="倍速范围">' +
@@ -908,7 +919,7 @@
       if (menu && e.key === "Escape") {
         e.preventDefault();
         close();
-        focusButton.focus({ preventScroll: true });
+        focusButton?.focus({ preventScroll: true });
       }
       wake();
     }, { capture: true });

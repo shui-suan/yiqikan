@@ -1239,7 +1239,7 @@
       if (compact && !compactByChoice && (st.playback.loading || (st.room.loading && st.room.following))) return;
       let height = 700;
       if (st.drawer) {
-        height = ({ url: 360, leave: 360, trust: 416, join: 460, create: 565, settings: 560, trash: 520 })[st.drawer.type] || 620;
+        height = ({ url: 360, leave: 360, trust: 416, join: 460, create: 565, settings: 560, keys: 620, trash: 520 })[st.drawer.type] || 620;
       } else if (!st.room.active && !st.historyExpanded) {
         height = Math.min(700, Math.max(416, 210 + st.queue.items.length * 52 +
           (st.playback.loaded ? 164 : st.history.length ? 130 : 0)));
@@ -3292,6 +3292,13 @@
                   '<small class="yqk-pref-hint">从 GitHub 检查公开版本，含预览版。有新版时在面板右下角提示，不会自动下载。</small>' +
                 '</div>'
               : "") +
+            (global.YqkKeys
+              ? '<div class="yqk-pref-group">' +
+                  '<div class="yqk-pref-title">快捷键和手势</div>' +
+                  '<button type="button" class="yqk-btn plain wide" data-act="drawer-keys">' + icon("list", 14) + '看看都能怎么操作</button>' +
+                  '<small class="yqk-pref-hint">放映窗里按 ? 随时能打开。</small>' +
+                '</div>'
+              : "") +
             (global.YqkExplode
               ? '<div class="yqk-pref-group">' +
                   '<div class="yqk-pref-title">中键切换界面</div>' +
@@ -3307,6 +3314,10 @@
             '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">完成</button>' +
           '</div>'
         );
+      }
+
+      if (d.type === "keys") {
+        return head("快捷键和手势") + '<p class="yqk-drawer-note">放映窗里按 ? 随时能打开。</p>' + global.YqkKeys.html({ seats: hall ? hall.enabled : isPluginEnabled("hall"), single: st.role === "combined" });
       }
 
       if (d.type === "trash") {
@@ -3435,7 +3446,10 @@
         const list = listTop && elDrawer.querySelector(".yqk-trash-list");
         if (list) list.scrollTop = listTop;
       }, !same || !!internalDrag);
-      if (turned) motion.enter(elDrawer, { y: -6 });
+      if (turned) {
+        elDrawer.scrollTop = 0;                            // 换了一页，从头看起
+        motion.enter(elDrawer, { y: -6 });
+      }
       if (st.drawer.type === "library" && global.YqkLibrary) {
         elDrawer.classList.add("library-drawer");
         libraryView = global.YqkLibrary.mount(elDrawer.querySelector(".yqk-library"), {
@@ -4235,6 +4249,9 @@
           if (st.drawer && st.drawer.type === "plugins") { closeDrawer(); return; }
           openDrawer({ type: "plugins" });
           return;
+        case "drawer-keys":
+          openDrawer({ type: "keys" });
+          return;
         case "drawer-settings":
           if (st.drawer && st.drawer.type === "settings") { closeDrawer(); return; }
           openDrawer({ type: "settings" });
@@ -4511,6 +4528,12 @@
           catch (err) { showToast("error", (err && err.message) || "暂停/播放失败"); }
           return;
         case "ctrl-live": return goLive();
+        // 正在看片就弹在画面上，否则用抽屉。再按一次收起
+        case "open-keys":
+          if (st.drawer?.type === "keys") closeDrawer();
+          else if (showPlayerStage() && !st.drawer) tools.show("keys");
+          else openDrawer({ type: "keys" });
+          return;
         case "ctrl-back10":
         case "ctrl-fwd10":
           if (!st.playback.loaded || st.playback.live || st.locked) return;
@@ -5075,6 +5098,7 @@
 
     function onKeyDown(e) {
       if (destroyed || e.defaultPrevented || e.isComposing) return;
+      if (CSS.supports("selector(:open)") && document.querySelector("select:open")) return;      // 下拉框正展开着，按键都归它
       if (marketView && marketView.key(e)) return;
       if (global.YqkLibrary && !st.locked && e.ctrlKey && !e.altKey && !e.shiftKey &&
           e.key.toLowerCase() === "f" && (!st.drawer || libraryView || st.drawer.type === "trash")) {
@@ -5090,6 +5114,11 @@
       }
       const active = document.activeElement;
       if (active && active.matches("input, textarea, select, [contenteditable='true']")) {
+        return;
+      }
+      if ((e.key === "?" || e.key === "？") && !e.ctrlKey && !e.altKey && !e.metaKey && !st.locked && global.YqkKeys) {
+        e.preventDefault();
+        if (!e.repeat) handleAction("open-keys");
         return;
       }
       if (e.ctrlKey || e.altKey || e.metaKey || !showPlayerStage() || st.drawer) return;

@@ -1941,6 +1941,18 @@ h1, h2, h3, p { margin: 0; }
   line-height: 1;
   transition: max-width var(--yqk-ease), opacity var(--yqk-ease);
 }
+/* 面板里开着市场、设置这类整页时，收放按钮缩成贴边的一道细把手，指过去再伸出来。能点的地方不变。 */
+.role-panel:has(#yqk-drawer:not([hidden])) .yqk-dock-ear:not(:hover, :focus-visible) { border-color: transparent; background: none; color: transparent; }
+.role-panel:has(#yqk-drawer:not([hidden])) .yqk-dock-ear:not(:hover, :focus-visible)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 4px;
+  height: 40px;
+  border-radius: 0 4px 4px 0;
+  background: var(--yqk-line-strong);
+}
+.role-panel:has(#yqk-drawer:not([hidden])) .yqk-dock-ear[data-side=right]:not(:hover, :focus-visible)::before { left: auto; right: 0; border-radius: 4px 0 0 4px; }
 .yqk-dock-ear:is(:hover, :focus-visible) {
   padding: 0 4px;
   background: var(--yqk-surface-card-hover);
@@ -1970,4 +1982,51 @@ h1, h2, h3, p { margin: 0; }
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* 下拉框：展开的列表也跟着主题走。放映窗里列表会被原生画面盖住，那里仍用系统自带的。 */
+@supports (appearance: base-select) {
+  .yqk-shell:not(.role-player) select, .yqk-shell:not(.role-player) select::picker(select) { appearance: base-select; }
+  .yqk-shell:not(.role-player) select { display: inline-flex; align-items: center; gap: 5px; padding-inline: 9px 7px; min-width: 0; white-space: nowrap; }
+  .yqk-shell:not(.role-player) select:hover { background-color: var(--yqk-surface-hover); }
+  .yqk-shell:not(.role-player) select:open { border-color: var(--yqk-accent-border); }
+  .yqk-shell:not(.role-player) select::picker-icon {
+    content: "";
+    width: 11px;
+    height: 11px;
+    margin-left: auto;
+    flex: none;
+    background: currentColor;
+    opacity: .7;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate var(--yqk-ease);
+  }
+  .yqk-shell:not(.role-player) select:open::picker-icon { rotate: 180deg; }
+  .yqk-shell:not(.role-player) select::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    max-height: 300px;
+    border: 1px solid var(--yqk-line-strong);
+    border-radius: 10px;
+    background: var(--yqk-surface-card);
+    color: var(--yqk-text);
+    box-shadow: var(--yqk-shadow-pop);
+    scrollbar-width: thin;
+  }
+  .yqk-shell:not(.role-player) option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 28px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    background: none;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .yqk-shell:not(.role-player) option:is(:hover, :focus-visible) { background: var(--yqk-surface-hover); outline: none; }
+  .yqk-shell:not(.role-player) option:checked { color: var(--yqk-accent); font-weight: 600; }
+  .yqk-shell:not(.role-player) option:disabled { opacity: .45; }
+  .yqk-shell:not(.role-player) option::checkmark { order: 1; margin-left: auto; font-size: 11px; }
 }
