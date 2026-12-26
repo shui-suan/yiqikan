@@ -225,6 +225,7 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 #### D. 插件管理与命名空间透传
 | `type` | 阶段 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
+| `market.list` | 桌面 | `{"section":"appearance","category":"subtitle","settings":true}` | 当前页按需返回每项的预览参数。读 `slots` 判断当前启用的音效、字幕等单选项。[市场桥请求](MARKET.md#桥请求)列出全部分类和权限规则。 |
 | `plugin.list` | 【第一批】 | `{}` | 返回已注册插件列表、启用状态、UI 状态快照。 |
 | `plugin.toggle` | 【第一批】 | `{ "plugin_id": "sync", "enabled": true }` | 热启用或停用指定插件（关闭后其状态与 OSD 图层自动清理，**绝不清空个人队列**）。 |
 | `plugin.call` | 桌面 | `{ "plugin_id": "danmaku", "action": "settings", "args": { "size": 46, "area": 0.75, "opacity": 0.85, "duration": 9 } }` | 支持部分更新。本机保存，正在播放 B 站视频时重载弹幕。 |

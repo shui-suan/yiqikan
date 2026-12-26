@@ -512,6 +512,11 @@ class Bridge:
             self._previews.clear()
         if name == "property-change":
             prop, value = e.get("name"), e.get("data")
+            if prop in ("sid", "secondary-sid"):
+                # Local observers requested by the subtitle preset only.
+                if self.market:
+                    self.market.media_changed(tracks_only=True)
+                return
             old = self.m.get(prop)
             self.m[prop] = value
             if prop == "pause":
@@ -594,6 +599,8 @@ class Bridge:
         elif name == "file-loaded":
             if not await self._on_file_loaded():
                 return
+            if self.market:
+                self.market.media_changed()
         elif name == "end-file":
             await self._on_end_file(e)
         await self.emit("mpv.event", e)
@@ -755,6 +762,8 @@ class Bridge:
                             self.history.begin(item, self.m.get("media-title"))
                     except (BridgeError, ValueError, OSError):
                         log.info("could not restore previous history entry")
+                if self.market:
+                    self.market.media_changed(adopted=True)
                 self._push_playback()
 
     def share_source(self, entry):

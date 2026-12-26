@@ -42,7 +42,7 @@ def programs(group, env):
         yield accept("privacy")
     if group == "market":
         yield "index", [*PY, "tools/build_market.py", "--check"], {}
-        for name in ("market", "market_avatar", "market_tools", "market_transport", "market_seekbar"):
+        for name in ("market", "market_avatar", "market_tools", "market_transport", "market_seekbar", "market_presets"):
             yield test(name)
     if group == "room":
         yield accept("room_transport")

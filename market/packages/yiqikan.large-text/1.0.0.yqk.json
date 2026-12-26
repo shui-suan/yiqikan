@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.large-text",
+  "version": "1.0.0",
+  "name": "大字衬底",
+  "author": "一起看",
+  "description": "放大普通文字主字幕，配半透明黑底，便于在明亮画面上阅读。保留特效字幕和弹幕的原样式。",
+  "changes": "首版。支持调整参数、停用和恢复原设置。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "subtitle",
+  "permissions": [
+    "subtitle.style"
+  ],
+  "defaults": {
+    "size": 54,
+    "outline": 1.8,
+    "position": 94,
+    "background": 0.6
+  }
+}

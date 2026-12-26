@@ -45,6 +45,8 @@ class Runtime:
         self.busy = 0
         self.refreshing = False
         self.style = self.clock = self.clock_id = None
+        self.presets = None
+        self.adopting = False
         self._appearance = dict.fromkeys(("seekbar", "wavebar", "theme"))
         self.revision = -1
         self.issue = None
@@ -134,6 +136,23 @@ class Runtime:
         return {kind: dict(values) if values is not None else None
                 for kind, values in self._appearance.items()}
 
+    def _player_presets(self):
+        if self.presets is None:
+            from .playback import PlaybackPresets
+            self.presets = PlaybackPresets(self.bridge)
+        return self.presets
+
+    def media_changed(self, *, tracks_only=False, adopted=False):
+        if adopted and not self.presets:
+            # Permissions may have been revoked while mpv was left running.
+            # Wait until the initial state read before reconciling its effects.
+            self.adopting = True
+            if self.revision >= 0:
+                self._player_presets().schedule("recover")
+                self.adopting = False
+        elif self.presets:
+            self.presets.media_changed(tracks_only=tracks_only)
+
     def _apply(self, state):
         effects = active(state)
         reminder = effects.get("break")
@@ -145,6 +164,11 @@ class Runtime:
             self.clock_id = clock_id
             self.clock = WatchClock(reminder["minutes"])
         self.revision = state["revision"]
+        if self.presets or self.adopting or "audio" in effects or "subtitle" in effects:
+            self._player_presets().update(effects.get("audio"), effects.get("subtitle"))
+            if self.adopting:
+                self.presets.schedule("recover")
+                self.adopting = False
         # Subscribers replace their whole appearance, including on cold start.
         appearance = {kind: effects.get(kind) for kind in self._appearance}
         if self._appearance != appearance:
@@ -152,8 +176,7 @@ class Runtime:
             self.bridge.emit_entry("appearance.updated", self.appearance())
         if self.style != effects.get("danmaku"):
             self.style = effects.get("danmaku")
-            # Only the trusted danmaku handler may touch mpv. Queue it behind
-            # any in-flight open, with the same isolation as other built-ins.
+            # The danmaku handler owns its overlay, independent of subtitles.
             self.bridge.post_for("danmaku", self._refresh_style, self.style)
 
     async def _refresh_style(self, style):

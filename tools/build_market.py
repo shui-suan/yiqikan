@@ -116,10 +116,9 @@ def sync_indexes(root, data, catalog, check):
     # v0.8.0 rejects the whole feed on an unknown kind, even with an API range.
     legacy = [item for versions in catalog.values() for item in versions.values()
               if item["kind"] in ("break", "danmaku")]
-    # v2 knows forward-compatible kinds but requires exactly the original
-    # fields and an 8 KiB maximum. A sheet would break the entire feed.
+    # Keep the two historical feeds stable. Only v3 publishes new kinds.
     v2 = [item for versions in catalog.values() for item in versions.values()
-          if item["kind"] != "avatar"]
+          if item["kind"] in ("break", "danmaku", "seekbar", "theme", "wavebar")]
     # A private store may have no legacy releases. v0.8.0 rejects empty feeds.
     targets = (("index.json", schema.build_index(legacy) if legacy else None),
                ("index.v2.json", schema.build_index(v2) if v2 else None),

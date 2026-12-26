@@ -43,6 +43,8 @@
 | `seekbar` | `ui.seekbar` | 必须同时提供「斜切进度条」中的六个有限数字 |
 | `wavebar` | `ui.seekbar` | 必须同时提供「波浪进度条」中的七个有限数字 |
 | `theme` | `ui.theme` | 仅调整本机界面配色，必须同时提供「主题配色」中的四个有限数字 |
+| `audio` | `audio.filter` | `compression` 0–1，`voice` −4–4 dB，`bass` −6–6 dB，`ceiling` −12–0 dBFS |
+| `subtitle` | `subtitle.style` | `size` 为 24–72 的整数，`outline` 0–5，`position` 75–100，`background` 0–1 |
 | `avatar` | `hall.avatar` | `defaults` 为空对象，`png` 为规范化透明 PNG 的 Base64。可同时启用多套，须在本机确认穿上才用于放映厅。见[形象规范](AVATAR.md)和 [JSON Schema](../market/avatar.schema.json) |
 
 ### 斜切进度条
@@ -89,6 +91,15 @@
 
 插件市场的「外观」页把主题、进度条和弹幕各排成一组，每组同时只用一款。每一格直接用插件的参数画出来，所以 `defaults` 就是别人看到的第一印象。第三方主题和随包的排在一起。一组超过 7 款时先收起一部分，正在用的和装过的始终露在外面。
 
+### 音效和字幕预设（开发版）
+
+[音效模板](../market/templates/audio.yqk.json)和[字幕模板](../market/templates/subtitle.yqk.json)各有四个必填数字。两类预设可以同时用，同类只启用一款。它们只改变本机播放，不会把片名、轨道或参数传给房间。需要支持相应类型的播放器，v0.12.0 会跳过这五款新插件。
+
+- 音效按顺序处理低频（110 Hz）、人声频段（2.2 kHz）、动态压缩和峰值限制。`compression=0` 跳过压缩，仍保留峰值限制。`ceiling` 限定这组滤镜的信号峰值，播放器音量和系统音量仍会影响实际响度。夜间可从「深夜轻音」开始。其他两款是「人声清晰」和「影院低音」。
+- 字幕适用于外挂和内封的普通文字主字幕，支持 SubRip、WebVTT、mov_text、text 和 LRC。`position` 越小，字幕越靠上。`background=0` 使用描边和阴影，非零时使用相应不透明度的黑色底框。可对照「清晰描边」和「大字衬底」两个例子。
+- 保留 ASS、SSA、图形字幕及未知格式的原样式。弹幕占用主轨时不套用字幕预设，作为副轨时保留弹幕样式。用户另开独立副字幕时暂停两轨的美化，避免误改第二路字幕。
+- 参数只能是有限数字。播放器在本机生成固定格式的滤镜和颜色，拒绝脚本、路径、任意滤镜命令和额外字段。停用或卸载音效只移除本插件的滤镜。字幕设置只对当前影片生效，停用时还原该片之前的样式，保留期间手动改动的选项。后台控制进程重连同一个 mpv 时，使用该进程内暂存的滤镜标识和样式记录恢复，不写入影片或 mpv 配置文件。
+
 ### 调整已安装的插件
 
 正在用的外观点标题右边的「调整」，功能插件点开关旁的滑杆图标，可以直接调整参数。点格子右下角的「…」或插件名会从详情顶部打开，方便查看版本和更新记录。休息提醒提供 25、45、60、90 分钟四个常用间隔，也能用滑条选择 1–180 分钟。点「保存设置」后生效，修改间隔会重新计时。列表在开始播放前显示间隔，开始后显示本轮剩余时间。暂停和缓冲期间不扣时间。
@@ -103,6 +114,8 @@
 
 ```powershell
 python -B tools/build_market.py --validate market/templates/danmaku.yqk.json
+python -B tools/build_market.py --validate market/templates/audio.yqk.json
+python -B tools/build_market.py --validate market/templates/subtitle.yqk.json
 python -B tools/build_market.py --validate market/templates/seekbar.yqk.json
 python -B tools/build_market.py --validate market/templates/wavebar.yqk.json
 python -B tools/build_market.py --validate market/templates/theme.yqk.json
@@ -112,7 +125,7 @@ python -B tools/build_market.py --validate market/templates/break.yqk.json
 
 ### 从模板创建可安装的插件
 
-以下命令在独立目录中创建五个可直接导入的插件。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
+以下命令在独立目录中创建八种示例插件。导入时要使用支持相应类型的客户端。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
 
 ```powershell
 python -B tools/build_market.py --root my-market --new break --id studio.hourly --name "整点休息" --author "Studio"
@@ -120,6 +133,8 @@ python -B tools/build_market.py --root my-market --new danmaku --id studio.upper
 python -B tools/build_market.py --root my-market --new seekbar --id studio.mint --name "薄荷进度条" --author "Studio"
 python -B tools/build_market.py --root my-market --new wavebar --id studio.wave --name "林间流光" --author "Studio"
 python -B tools/build_market.py --root my-market --new theme --id studio.ocean --name "海蓝主题" --author "Studio"
+python -B tools/build_market.py --root my-market --new audio --id studio.night --name "夜间对白" --author "Studio"
+python -B tools/build_market.py --root my-market --new subtitle --id studio.letters --name "高对比字幕" --author "Studio"
 python -B tools/build_market.py --root my-market --new avatar --id studio.pilot --name "夜航员" --author "Studio"
 python -B tools/build_market.py --root my-market
 python -B tools/build_market.py --root my-market --check
@@ -136,7 +151,7 @@ python -B tools/build_market.py --root my-market --check
 3. 审核生成差异，包括作者归属、所有版本、权限与更新说明。审核后才可按仓库权限流程发布。生成工具只在本机写入文件，不调用 Git，也不会上传。
 4. 新客户端手动刷新时固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v3.json`。仅当服务返回 404 时回退读取 `index.v2.json`。由维护者把该文件发布到仓库 main 后，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
 
-完整目录 `index.v3.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。形象只进入 v3。`index.v2.json` 保留两类进度条、主题、弹幕和提醒，避免图片大小超出旧版限制。v0.9.0 读取混合目录时会先核对元数据、摘要和标识冲突，再跳过未知的 `wavebar`，继续展示支持的插件。给原有的 `seekbar` 多加字段会使 v0.9.0 拒绝整个目录。构建工具、离线导入和安装仍严格拒绝不支持的类型。
+完整目录 `index.v3.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。形象、音效和字幕预设只进入 v3。`index.v2.json` 保留两类进度条、主题、弹幕和提醒，避免图片大小超出旧版限制。v0.9.0 读取混合目录时会先核对元数据、摘要和标识冲突，再跳过未知的 `wavebar`，继续展示支持的插件。给原有的 `seekbar` 多加字段会使 v0.9.0 拒绝整个目录。构建工具、离线导入和安装仍严格拒绝不支持的类型。
 
 若仓库中有休息提醒或弹幕预设，生成器会把这两类另存为兼容目录 `index.json`。请勿手工把新类型加入兼容目录，v0.8.0 遇到未知类型会拒绝整份索引。
 
@@ -180,8 +195,9 @@ python -B acceptance/test_player.py
 | 装有任意波浪进度条，包括已停用的波浪插件 | 4 |
 | 装有任意形象插件，包括已停用的形象 | 5 |
 | 安装总量超过 32 项，含已停用项 | 6 |
+| 安装了音效或字幕预设，含已停用项 | 7 |
 
-功能和外观合计最多 32 项，形象另有 32 个名额。存档仍须小于 1 MiB，含图片、设置和上一个版本。较大的形象可能提前达到字节上限，安装失败时保留原存档。与 v0.12.0 共用前先备份，若合计超过 32 项，在新版卸载部分插件直至合计不超过 32 项。
+功能和外观合计最多 32 项，形象另有 32 个名额。存档仍须小于 1 MiB，含图片、设置和上一个版本。较大的形象可能提前达到字节上限，安装失败时保留原存档。退回 v0.12.0 前先备份，再在新版中卸载所有音效和字幕预设，并将安装总数减至 32 项以内。
 
 旧客户端遇到超出自身支持范围的格式会保留原件并暂停市场插件。需要共用同一份存档时，请先备份。退回 v0.11.0 前，在新版中先卸载所有形象插件。退回 v0.9.0 前，再卸载所有波浪插件。退回只支持斜切进度条的内部版还需卸载所有主题。退回 v0.8.0 还需卸载全部斜切进度条插件。也可使用升级前的独立备份。
 
@@ -202,6 +218,7 @@ python -B acceptance/test_player.py
 | --- | --- | --- | --- |
 | `features` 功能 | `break` | `feature` 开关 | `break` |
 | `appearance` 外观 | `danmaku`、`theme` | `slot` 单选 | 分别是 `danmaku`、`theme` |
+| `appearance` 外观 | `audio`、`subtitle` | `slot` 单选 | 分别是 `audio`、`subtitle` |
 | `appearance` 外观 | `seekbar`、`wavebar` | `slot` 单选 | 共用 `seekbar` |
 | `avatars` 形象 | `avatar` | `collection` 多选 | `null` |
 
@@ -213,6 +230,10 @@ python -B acceptance/test_player.py
 - `slots` 以互斥项为键，每项返回当前启用的 `id`、`kind`、`name`，空位省略。旧的 `active` 仍按类型返回名称。
 - `capacity.plugins` 与 `capacity.avatars` 分别返回 `used` 和 `limit`，停用仍占名额。默认摘要和总览不含形象图片。
 
+### 列表内预览参数
+
+请求 `market.list` 时可传 `{"section":"appearance","category":"audio","settings":true}`。当前页每张卡片的 `settings` 是该插件已保存的参数（含自定义值），未安装时为展示版本的默认参数。主题分组时该字段对应卡片的主条目。此开关只接受布尔值，默认关闭，形象图仍需单独请求 `thumbnails`。旧客户端缺少该字段时，可按需回退到 `market.detail`。编辑、授权、更新和回退应始终使用详情页对应版本的摘要和修订号。
+
 ### 形象网格缩略图
 
 `market.list` 传 `{"section":"avatars","thumbnails":true}` 时，当前页每个形象条目额外带 `thumbnail`，值为静态 PNG 的纯 Base64 文本。可拼接 `data:image/png;base64,`，使用等比例、像素化显示。普通条目无此字段，未请求时不会生成缩略图。旧后端可能没有该字段。只在打开详情或试动作时才需要整张图。
@@ -223,7 +244,9 @@ python -B acceptance/test_player.py
 
 `revision` 由读取结果返回。界面写操作应携带该值，发生 `STALE` 时先重新读取，禁止自动重放。
 
-`hello.snapshot.appearance` 和 `state.snapshot.appearance` 都包含 `seekbar`、`wavebar` 和 `theme`。任一外观变化时，订阅 `plugins` 的本机窗口收到 `appearance.updated`，载荷同样包含三项的完整状态。未启用的项为 `null`。两种进度条最多一项有值。例如只停用进度条时，仍要带上当前主题的四个数字。
+音效和字幕属于「外观」分区，分别从 `slots.audio` 和 `slots.subtitle` 获取当前启用项。二者由本机宿主直接应用，变更时按现有 `plugin.event` 的 `market / changed` 通知重新拉取对应列表，不会把滤镜、轨道或设置加入房间状态。旧进度条和主题仍使用原有三项外观事件。
+
+`hello.snapshot.appearance` 和 `state.snapshot.appearance` 都包含 `seekbar`、`wavebar` 和 `theme`。任一进度条或主题变化时，订阅 `plugins` 的本机窗口收到 `appearance.updated`，载荷同样包含三项的完整状态。未启用的项为 `null`。两种进度条最多一项有值。例如只停用进度条时，仍要带上当前主题的四个数字。
 
 ```json
 {"seekbar": null, "wavebar": null, "theme": {"hue": 240, "vivid": 0.8, "base": 0, "wash": 0}}
@@ -233,7 +256,7 @@ python -B acceptance/test_player.py
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `section`、`thumbnails`、`query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.list` | 可选 `section`、`thumbnails`、`settings`、`query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme、audio、subtitle 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
 | `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
 | `market.avatars` | 不传参数。只列已授权且启用的形象。`items` 按图像摘要去重，各项含 `id`、`name`、`author`、`art`。 |
 | `market.avatar` | 通过 `id` 读取当前可用形象的 `png`、`name` 和 `art`。停用、撤权或卸载后不可再读取。两项也返回 `revision` 和 `issue`。 |

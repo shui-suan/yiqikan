@@ -1,0 +1,237 @@
+"""Local mpv effects. Only this trusted code constructs commands and colors."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import re
+
+from .schema import settings
+
+log = logging.getLogger("yiqikan.presets")
+LABEL = "yiqikan-market-audio"
+SESSION = "user-data/yiqikan-playback-presets"
+# These codecs have no ASS typesetting to preserve. Unknown/bitmap formats
+# and styled ASS/SSA remain under the author's control, including danmaku.
+TEXT_CODECS = frozenset(("subrip", "srt", "webvtt", "mov_text", "text", "lrc"))
+SUB_OPTIONS = ("sub-font-size", "sub-outline-size", "sub-pos", "sub-border-style", "sub-back-color")
+
+
+def audio_graph(values):
+    """Bound all inputs again at the last boundary before native playback."""
+    v = settings("audio", values)
+    filters = []
+    if v["bass"]:
+        filters.append("bass=f=110:t=q:w=0.7:g=%.3f" % v["bass"])
+    if v["voice"]:
+        filters.append("equalizer=f=2200:t=q:w=1.1:g=%.3f" % v["voice"])
+    c = v["compression"]
+    if c:
+        filters.append("acompressor=threshold=%.4f:ratio=%.3f:attack=8:release=220:makeup=1:detection=peak"
+                       % (.4 - .3 * c, 1 + 5 * c))
+    # Disable automatic gain compensation. The ceiling is a signal level
+    # before user/system volume, never a promise about sound at the ear.
+    filters.append("alimiter=limit=%.6f:level=false:latency=true" % (10 ** (v["ceiling"] / 20)))
+    return ",".join(filters)
+
+
+def subtitle_style(values):
+    v = settings("subtitle", values)
+    alpha = round(v["background"] * 255)
+    return {"sub-font-size": v["size"], "sub-outline-size": v["outline"], "sub-pos": v["position"],
+            "sub-border-style": "background-box" if alpha else "outline-and-shadow",
+            "sub-back-color": "#%02X000000" % alpha}
+
+
+def _same(a, b):
+    if type(a) in (int, float) and type(b) in (int, float):
+        return math.isclose(a, b, abs_tol=1e-5)
+    return a == b
+
+
+def _style_record(value):
+    """Only accept the five native properties returned by mpv itself."""
+    return (isinstance(value, dict) and set(value) == set(SUB_OPTIONS)
+            and all(type(value[k]) in (int, float) and -100000 <= value[k] <= 100000
+                    for k in SUB_OPTIONS[:3])
+            and isinstance(value["sub-border-style"], str)
+            and re.fullmatch("[a-z-]{1,40}", value["sub-border-style"])
+            and isinstance(value["sub-back-color"], str)
+            and re.fullmatch("#[0-9a-fA-F]{8}", value["sub-back-color"]))
+
+
+class PlaybackPresets:
+    """Coalesce updates behind the bridge's current load/track selection."""
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.mpv = bridge.mpv
+        self.audio = self.subtitle = None
+        self.graph = self.entry = None
+        self.original = {}
+        self.applied = {}
+        self.observed = set()
+        self.pending = set()
+        self.warned = set()
+        self.recovered = False
+
+    def update(self, audio, subtitle):
+        if audio != self.audio:
+            self.audio = audio
+            self.schedule("audio")
+        if subtitle != self.subtitle:
+            self.subtitle = subtitle
+            self.schedule("subtitle")
+
+    def schedule(self, kind):
+        if not self.pending:
+            self.bridge.post(self._flush)
+        self.pending.add(kind)
+
+    def media_changed(self, *, tracks_only=False):
+        if not tracks_only and (self.audio or self.graph):
+            self.schedule("audio")
+        if self.subtitle or self.applied:
+            self.schedule("subtitle")
+
+    def _record(self):
+        # Named, volatile mpv memory survives a bridge restart, never a player
+        # restart. Do not store an IPC endpoint, path, title or track name.
+        record = {}
+        if self.graph:
+            record["graph"] = self.graph
+        if self.applied:
+            record.update(entry=self.entry, original=self.original, applied=self.applied)
+        return record
+
+    async def _recover(self, pending):
+        record = await asyncio.wait_for(self.mpv.get(SESSION), .5)
+        self.recovered = True
+        if not isinstance(record, dict):
+            return
+        graph = record.get("graph")
+        if isinstance(graph, str) and 0 < len(graph) <= 1024:
+            self.graph = graph  # comparison only, never used to construct an af command
+            pending.add("audio")
+        if (type(record.get("entry")) is int and _style_record(record.get("original"))
+                and _style_record(record.get("applied"))):
+            self.entry = record["entry"]
+            self.original, self.applied = record["original"], record["applied"]
+            pending.add("subtitle")
+
+    async def _flush(self):
+        pending, self.pending = self.pending, set()
+        if not self.recovered:
+            try:
+                await self._recover(pending)
+            except Exception as exc:
+                log.warning("preset recovery unavailable (%s)", type(exc).__name__)
+                return
+        before = self._record()
+        for kind, apply, title in (("audio", self._audio, "音效"), ("subtitle", self._subtitle, "字幕")):
+            if kind not in pending:
+                continue
+            try:
+                await apply()
+                self.warned.discard(kind)
+            except Exception as exc:
+                # Do not include IPC arguments, media metadata or user settings.
+                log.warning("%s preset unavailable (%s)", kind, type(exc).__name__)
+                if kind not in self.warned:
+                    self.warned.add(kind)
+                    self.bridge.toast("error", title + "预设未能应用，请检查播放器设置或切换预设")
+        after = self._record()
+        if before != after:
+            try:
+                await self.mpv.command("set_property", SESSION, after, timeout=.5)
+            except Exception as exc:
+                log.warning("preset recovery record unavailable (%s)", type(exc).__name__)
+
+    async def _audio(self):
+        wanted = self.audio
+        graph = audio_graph(wanted) if wanted else None
+        if graph is None and self.graph is None:
+            return
+        chain = await self.mpv.command("get_property", "af", timeout=.75)
+        if self.audio != wanted:
+            return  # a newer choice or a revocation is already queued
+        matches = [f for f in chain if f.get("label") == LABEL]
+        if matches:
+            item = matches[0]
+            current = item.get("params", {}).get("graph")
+            if (len(matches) != 1 or item.get("name") != "lavfi" or not current or
+                    current != self.graph):
+                # A user changed or owns this label. Never replace their chain.
+                self.graph = None
+                raise ValueError("audio label in use")
+            if current == graph:
+                self.graph = graph
+                return
+        if graph:
+            # mpv replaces the matching label in-place, leaving other filters alone.
+            await self.mpv.command("af", "add", "@" + LABEL + ":lavfi=[" + graph + "]", timeout=.75)
+        elif matches:
+            await self.mpv.command("af", "remove", "@" + LABEL, timeout=.75)
+        self.graph = graph
+
+    async def _current(self, entry):
+        if self.bridge.loading or self.bridge.entry != entry:
+            return False
+        index = await self.mpv.command("get_property", "playlist-playing-pos", timeout=.5)
+        return (type(index) is int and index >= 0 and
+                await self.mpv.command("get_property", "playlist/%d/id" % index, timeout=.5) == entry)
+
+    async def _read(self, *names):
+        return await asyncio.gather(*(self.mpv.command("get_property", k, timeout=.5) for k in names))
+
+    async def _write(self, values):
+        # Enqueue one batch. Wait for every reply before considering rollback.
+        replies = await asyncio.gather(*(self.mpv.command("set_property", "file-local-options/" + k, v,
+                                                          timeout=.5) for k, v in values.items()),
+                                       return_exceptions=True)
+        return [k for k, result in zip(values, replies) if isinstance(result, BaseException)]
+
+    async def _subtitle(self):
+        wanted = self.subtitle
+        if wanted:
+            for prop in ("sid", "secondary-sid"):
+                if prop not in self.observed:
+                    await asyncio.wait_for(self.mpv.observe(prop), .5)
+                    self.observed.add(prop)
+        entry = self.bridge.entry
+        if type(entry) is not int or self.bridge.loading:
+            # The existing item may still be under adoption after reconnect.
+            return
+        if self.entry != entry:
+            # mpv itself resets file-local options on a new item. Never
+            # replay an old movie's values onto a different item.
+            self.entry = entry
+            self.original, self.applied = {}, {}
+        style = {}
+        if wanted:
+            sid, second = await self._read("sid", "secondary-sid")
+            managed = {overlay.track for overlay in self.bridge._overlays.values()}
+            if (type(sid) is int and sid not in managed and (not second or second in managed)
+                    and await asyncio.wait_for(self.mpv.get("current-tracks/sub/codec"), .5) in TEXT_CODECS):
+                style = subtitle_style(wanted)
+        if style == self.applied:
+            return
+        actual = dict(zip(SUB_OPTIONS, await self._read(*SUB_OPTIONS)))
+        # A user may adjust an option externally while a preset is active.
+        # Only revert our own writes, preserving the user's newer selection.
+        original = {k: self.original[k] if k in self.applied and _same(v, self.applied[k]) else v
+                    for k, v in actual.items()}
+        changes = {k: v for k, v in (style or original).items() if not _same(v, actual[k])}
+        if changes:
+            if not await self._current(entry) or self.subtitle != wanted:
+                return
+            failed = await self._write(changes)
+            if failed:
+                # Even if a single option is unsupported, leave no partial style.
+                if await self._current(entry):
+                    restore = {k: v for k, v in original.items()
+                               if k not in failed and (k in changes or not _same(v, actual[k]))}
+                    failed = set(failed) | set(await self._write(restore))
+                    self.applied = {k: v for k, v in self.applied.items() if k in failed}
+                    self.original = original if self.applied else {}
+                raise ValueError("subtitle write failed")
+        self.original, self.applied = (original, style) if style else ({}, {})

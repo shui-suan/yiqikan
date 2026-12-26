@@ -36,7 +36,8 @@ class CatalogToolTests(unittest.TestCase):
     def test_templates_load_from_index_and_offline(self):
         offline = Market(self.folder / "offline")
         templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观",
-                     "wavebar": "波浪外观", "theme": "本地配色", "avatar": "列车猫"}
+                     "wavebar": "波浪外观", "theme": "本地配色", "avatar": "列车猫",
+                     "audio": "音效", "subtitle": "字幕样式"}
         self.assertEqual(set(templates), set(tool.schema.PERMISSIONS))
         for kind, name in templates.items():
             pid = "studio." + kind
@@ -56,7 +57,8 @@ class CatalogToolTests(unittest.TestCase):
         self.run_tool("--check", "--against", self.index)
         self.run_tool()
         self.assertEqual(before, self.index.read_bytes())
-        self.assertNotIn("studio.avatar", tool.schema.parse_index(self.v2.read_bytes()))
+        self.assertEqual(set(tool.schema.parse_index(self.v2.read_bytes())),
+                         {"studio." + k for k in ("break", "danmaku", "theme", "seekbar", "wavebar")})
         via_index = Market(self.folder / "index", bundled=self.full)
         for kind in templates:
             pid = "studio." + kind

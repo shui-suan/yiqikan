@@ -33,10 +33,14 @@ PERMISSIONS = {
     "wavebar": ("ui.seekbar",),
     "theme": ("ui.theme",),
     "avatar": ("hall.avatar",),
+    "audio": ("audio.filter",),
+    "subtitle": ("subtitle.style",),
 }
 LIMITS = {
     "avatar": {},
     "break": {"minutes": (1, 180)},
+    "audio": {"compression": (0, 1), "voice": (-4, 4), "bass": (-6, 6), "ceiling": (-12, 0)},
+    "subtitle": {"size": (24, 72), "outline": (0, 5), "position": (75, 100), "background": (0, 1)},
     "danmaku": {"size": (20, 80), "duration": (4, 20), "area": (.1, 1), "opacity": (.1, 1)},
     "seekbar": {"hue": (0, 360), "mine": (0, 360), "tint": (0, 1),
                 "height": (4, 10), "slant": (0, 45), "trail": (0, 1.5)},
@@ -58,6 +62,8 @@ PLACEMENT = {
     "wavebar": ("appearance", "slot", "seekbar"),
     "theme": ("appearance", "slot", "theme"),
     "avatar": ("avatars", "collection", None),
+    "audio": ("appearance", "slot", "audio"),
+    "subtitle": ("appearance", "slot", "subtitle"),
 }
 SECTIONS = tuple(dict.fromkeys(section for section, _, _ in PLACEMENT.values()))
 

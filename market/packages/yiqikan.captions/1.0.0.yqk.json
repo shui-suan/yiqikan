@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.captions",
+  "version": "1.0.0",
+  "name": "清晰描边",
+  "author": "一起看",
+  "description": "给普通文字主字幕加粗描边，略微抬高位置。保留特效字幕和弹幕的原样式。",
+  "changes": "首版。支持调整参数、停用和恢复原设置。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "subtitle",
+  "permissions": [
+    "subtitle.style"
+  ],
+  "defaults": {
+    "size": 42,
+    "outline": 2.6,
+    "position": 97,
+    "background": 0
+  }
+}

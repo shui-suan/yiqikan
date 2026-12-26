@@ -21,6 +21,7 @@ yqk/history.py
 yqk/live.py
 yqk/market/__init__.py
 yqk/market/catalog.py
+yqk/market/playback.py
 yqk/market/runtime.py
 yqk/market/schema.py
 yqk/market/service.py

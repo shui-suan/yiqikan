@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.dialogue",
+  "version": "1.0.0",
+  "name": "人声清晰",
+  "author": "一起看",
+  "description": "适当提升对白所在的中频，轻度压缩响度差。适用于访谈和对白较多的影片。",
+  "changes": "首版。支持调整参数、停用和恢复原设置。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "audio",
+  "permissions": [
+    "audio.filter"
+  ],
+  "defaults": {
+    "compression": 0.28,
+    "voice": 3,
+    "bass": -1,
+    "ceiling": -2
+  }
+}

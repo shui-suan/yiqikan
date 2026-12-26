@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = "Yiqikan-Plugin-Kit-API1"
-TEMPLATES = ("break", "danmaku", "seekbar", "wavebar", "theme", "avatar")
+TEMPLATES = ("break", "danmaku", "seekbar", "wavebar", "theme", "avatar", "audio", "subtitle")
 FILES = (
     "docs/AVATAR.md", "docs/BRIDGE_PROTOCOL.md", "docs/PROTOCOL.md", "market/avatar.schema.json",
     "LICENSE", "docs/MARKET.md", "market/README.md", "market/index.json", "market/index.v2.json", "market/index.v3.json",
