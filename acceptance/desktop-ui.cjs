@@ -23,7 +23,8 @@ function check(name, body, file = "ui/preview.html") {
     t.after(async () => { await p.close(); assert.deepEqual(errors, []); });
     p.on("pageerror", err => errors.push(err.message));
     await p.route(/^https?:/, route => { errors.push("不应访问网络"); return route.abort(); });
-    await p.goto(url(file));
+    const [name, hash] = file.split("#");
+    await p.goto(url(name) + (hash ? "#" + hash : ""));
     const act = key => p.locator('[data-act="' + key + '"]:visible').first().click();
     const preset = key => p.click('[data-preset="' + key + '"]');
     if (file.startsWith("ui/")) await p.waitForSelector("#yqk-chat-input");
@@ -2945,4 +2946,200 @@ check("偏好设置可停用自动检查，单窗口选片页跟随宿主通知"
   await p.locator('[data-act=pref-updates][data-value=on]').click();
   await p.waitForSelector('[data-act=pref-updates][data-value=on].on');
   assert.equal(await btn.count(), 0);
+});
+
+// ---------------------------------------------------------------- 放映厅
+const HALL = "ui/preview.html#hall";
+const hallCheck = (name, body) => check("放映厅：" + name, async (p, act, preset) => {
+  await p.waitForFunction(() => YqkPreview.app.hall?.view === "room" && YqkPreview.app.hall.stage.actors.size > 1);
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview, ask = mock.request;
+    window.sent = [];                                      // 发给房间的动作
+    mock.request = (type, d) => { if (d?.action === "room.act") sent.push(d.args); return ask.call(mock, type, d); };
+    window.who = name => app.hall.stage.actors.get(name);
+    window.film = more => mock.hostEvent("playback.updated", { ...app.getState().playback, ...more });
+    window.room = (name, data) => mock.hostEvent("plugin.event", { plugin_id: "sync", name, data });
+  });
+  await body(p, act, preset);
+}, HALL);
+
+check("放映厅只在有透明层的地方出现，别的预览不带它", async p => {
+  assert.equal(await p.locator("#yqk-btn-hall, .hall, #yqk-hall-quick").count(), 0);
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall), null);
+  assert.equal(await p.evaluate(() => document.getElementById("video-slot").style.margin), "");
+});
+
+hallCheck("进房间坐后排，银幕给座位让出地方，H 换座位，关掉后恢复原样并记住", async p => {
+  const see = () => p.evaluate(() => {
+    const s = document.getElementById("video-slot").getBoundingClientRect(), a = document.getElementById("yqk-stage").getBoundingClientRect();
+    return { ratio: s.width / s.height, left: s.left - a.left, right: a.right - s.right, below: document.getElementById("yqk-deck").getBoundingClientRect().top - s.bottom,
+      margin: document.getElementById("video-slot").style.margin, off: document.querySelector(".hall").classList.contains("off") };
+  });
+  let now = await see();
+  assert(Math.abs(now.ratio - 16 / 9) < .02 && now.below > 80 && now.left > 50 && Math.abs(now.left - now.right) <= 1, JSON.stringify(now));
+  assert.deepEqual(await p.evaluate(() => [...YqkPreview.app.hall.stage.actors.keys()].sort()), ["小明", "阿屿"].sort());
+  await p.keyboard.press("h");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "front" && !document.querySelector(".hall-fly"));
+  now = await see();
+  assert.equal(now.margin, "");
+  assert.equal(now.off, false);
+  await p.click("#yqk-btn-hall");
+  assert.equal(await p.locator("[data-hall-view=front]").getAttribute("aria-pressed"), "true");
+  await p.click("[data-hall-view=off]");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "off" && document.querySelector(".hall").classList.contains("off"));
+  assert.equal((await see()).margin, "");
+  assert.equal(await p.locator("#yqk-hall-quick").isVisible(), false);
+  await p.reload();
+  await p.waitForSelector("#yqk-btn-hall:not(.lit)");
+  await p.waitForTimeout(150);
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall.view), "off");
+});
+
+hallCheck("数字键和小图都能做动作，自己的回声不演第二遍，刷得太快不发", async p => {
+  await p.keyboard.press("1");
+  assert.equal(await p.evaluate(() => (window.first = who("小明").act)?.id), "laugh");
+  await p.waitForTimeout(90);                              // 房间把自己的动作转了回来
+  assert.equal(await p.evaluate(() => who("小明").act === first), true);
+  await p.click("[data-hall-act=clap]");
+  assert.equal(await p.evaluate(() => who("小明").act.id), "clap");
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "popcorn", to: "小明", relay: 3 }));
+  assert.deepEqual(await p.evaluate(() => [who("阿屿").act.id, who("阿屿").act.target.name]), ["popcorn", "小明"]);
+  for (const key of ["3", "4", "5", "6", "7"]) await p.keyboard.press(key);
+  const sent = await p.evaluate(() => window.sent);
+  assert(sent.length >= 3 && sent.length <= 4, "发了 " + sent.length);
+  assert(sent.every(s => s.room_session !== undefined && !s.to), JSON.stringify(sent));
+  await p.evaluate(() => { room("room.act", { from: "阿屿", a: "新版本才有的" }); room("room.act", { from: "不在的人", a: "laugh" }); });
+});
+
+hallCheck("按住右键选动作，点一下右键就留着，Esc 收起，点朋友的头是摸摸", async p => {
+  await p.mouse.move(400, 300);
+  await p.mouse.down({ button: "right" });
+  await p.waitForSelector(".hall-wheel.in");
+  await p.mouse.move(490, 300, { steps: 4 });
+  await p.waitForFunction(() => document.querySelector(".hall-wheel b").textContent === "打 call");
+  await p.mouse.up({ button: "right" });
+  assert.equal(await p.evaluate(() => who("小明").act.id), "cheer");
+  await p.mouse.click(400, 300, { button: "right" });
+  await p.waitForTimeout(80);
+  assert.equal(await p.locator(".hall-wheel.in").count(), 1);
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(".hall-wheel.in").count(), 0);
+  const at = await p.waitForFunction(() => { const m = who("阿屿"), b = document.querySelector(".hall").getBoundingClientRect(); return m.spot && !m.act && { x: b.left + m.spot.head[0], y: b.top + m.spot.head[1] }; });
+  const spot = await at.jsonValue(), paused = await p.evaluate(() => YqkPreview.app.getState().playback.paused);
+  await p.waitForTimeout(300);                             // 小人的位置隔一会儿才报给页面
+  await p.mouse.click(spot.x, spot.y);
+  await p.waitForFunction(() => who("小明").act?.id === "pat" && who("小明").act.target.name === "阿屿");
+  await p.waitForTimeout(320);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().playback.paused), paused, "摸头不该暂停影片");
+  assert.deepEqual(await p.evaluate(() => ({ a: sent.at(-1).a, to: sent.at(-1).to })), { a: "pat", to: "阿屿" });
+});
+
+hallCheck("按住 Q 才有激光，成批发给房间，松手收尾；朋友断线光也会灭", async p => {
+  await p.mouse.move(300, 300);
+  await p.keyboard.down("q");
+  await p.mouse.move(520, 380, { steps: 40 });
+  await p.waitForFunction(() => sent.some(s => s.pts?.length > 1));
+  await p.keyboard.up("q");
+  const sent = await p.evaluate(() => window.sent);
+  assert(sent.every(s => s.a === "point" && s.pts.length <= 12 && s.pts.every(q => q.every(n => n >= 0 && n <= 1))));
+  assert.deepEqual([sent.at(-1).on, sent.at(-1).pts.length, sent[0].on], [false, 0, true]);
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "point", on: true, pts: [[.2, .2], [.3, .25]] }));
+  await p.waitForFunction(() => document.querySelector(".hall-point")?.textContent === "阿屿");
+  await p.waitForSelector(".hall-point", { state: "detached" });
+});
+
+hallCheck("加载时合上幕布，首帧迟迟不来也会拉开；散场有小票，点一下收起", async p => {
+  await p.evaluate(() => YqkPreview.mock.request("control.pause"));
+  await p.evaluate(() => film({ replacing: true, loading: true, title: "葬送的芙莉莲 第 12 话" }));
+  await p.waitForFunction(() => YqkPreview.app.hall.stage.smooth.open === 0 && document.querySelector(".hall-card:not([hidden]) strong")?.textContent === "葬送的芙莉莲 第 12 话", null, { timeout: 9000 });
+  await p.evaluate(() => film({ replacing: false, loading: false }));
+  await p.waitForFunction(() => YqkPreview.app.hall.stage.smooth.open === 1 && document.querySelector(".hall-card").hidden, null, { timeout: 9000 });
+  await p.clock.install();
+  await p.evaluate(() => film({ ready: false }));
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall.stage.state.open), 0);
+  await p.clock.fastForward(10100);
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall.stage.state.open), 1);
+  await p.clock.resume();
+  await p.evaluate(() => { film({ ready: true }); film({ ended: true, paused: true }); });
+  await p.waitForSelector(".hall-ticket:not([hidden])");
+  const text = await p.innerText(".hall-ticket");
+  assert(/葬送的芙莉莲 第 12 话/.test(text) && /小明、阿屿|阿屿、小明/.test(text), text);
+  await p.mouse.click(300, 250);
+  await p.waitForSelector(".hall-ticket", { state: "hidden" });
+});
+
+hallCheck("自己看默认不打扰，按 H 才进来，旁边坐着猫；减少动态时不飞", async (p, act, choose) => {
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await choose("solo");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "off");
+  await p.evaluate(() => { window.flew = 0; new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => { if (n.className === "hall-fly") flew++; }))).observe(document.querySelector(".hall"), { childList: true, subtree: true }); });
+  await p.keyboard.press("h");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "room" && who("团子"));
+  assert.equal(await p.evaluate(() => YqkPreview.app.hall.stage.state.calm), true);
+  await p.keyboard.press("h");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "front");
+  assert.equal(await p.evaluate(() => flew), 0);
+  assert.equal(await p.locator("#yqk-hall-quick").isVisible(), false);
+});
+
+test("正式页面和透明层是两张网页，用频道接上，坐标、动作和关闭都对得上", async t => {
+  const app = path.resolve(__dirname, "../desktop/app"), errors = [];
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-CN" });
+  t.after(async () => { await c.close(); assert.deepEqual(errors, []); });
+  c.on("weberror", e => errors.push(e.error().message));
+  await c.route(/^https?:/, r => {
+    const u = new URL(r.request().url());
+    if (u.origin !== "https://ui.yiqikan.example") { errors.push("不应访问网络 " + u.href); return r.abort(); }
+    return r.fulfill({ path: path.join(app, u.pathname) });
+  });
+  await c.addInitScript({ path: path.join(app, "ui/mock-client.js") });
+  await c.addInitScript(() => {                            // 假的宿主：播放和房间用演示数据，窗口请求自己答
+    if (!location.pathname.endsWith("index.html")) return;
+    const mock = YqkMockClient.create(), hear = [], post = d => setTimeout(() => hear.forEach(f => f({ data: JSON.parse(JSON.stringify(d)) })));
+    const state = { bridge: true, player: true, role: "combined", docked: "none", player_visible: true, panel_visible: true, aspect: 2 };
+    mock.hall = "layer";
+    mock.loadPreset("room");
+    window.host = { asked: [], event: (type, payload) => post({ event: true, type, payload }) };
+    mock.onEvent(e => e.type.startsWith("window.") || host.event(e.type, e.payload));
+    window.chrome = { webview: { addEventListener: (name, f) => hear.push(f), async postMessage({ id, type, payload }) {
+      host.asked.push([type, payload]);
+      const fresh = !host.asked.slice(0, -1).some(a => a[0] === "window.hall");
+      if (type === "window.hall" && payload.on && fresh) openLayer();
+      const mine = { "window.state": state, "window.compact": state, "window.hall": { layer: true, fresh }, "window.track": { x: .3, y: .4 }, "window.video": null };
+      try { post({ id, ok: true, data: type in mine ? mine[type] : await mock.request(type, payload) }); }
+      catch (e) { post({ id, ok: false, error: { code: e.code, message: e.message } }); }
+    } } };
+  });
+  const p = await c.newPage(), layer = await c.newPage();
+  p.setDefaultTimeout(4000);
+  layer.setDefaultTimeout(4000);
+  await p.exposeFunction("openLayer", () => { layer.goto("https://ui.yiqikan.example/hall.html"); });
+  await p.goto("https://ui.yiqikan.example/index.html");
+  await layer.waitForSelector(".hall:not(.off)", { state: "attached" });
+  const asked = type => p.evaluate(t => host.asked.filter(a => a[0] === t).map(a => a[1]), type);
+  assert.deepEqual(await asked("window.hall"), [{ on: true, dpr: 1 }]);
+  await layer.waitForFunction(() => document.querySelector(".hall").style.width === "960px");
+  const area = await p.evaluate(() => { const a = document.getElementById("yqk-stage").getBoundingClientRect(); return [a.left, a.top, a.width, document.getElementById("yqk-deck").getBoundingClientRect().top - a.top].map(Math.round); });
+  assert.deepEqual(await layer.evaluate(() => { const r = document.querySelector(".hall").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }), area);
+  await p.waitForFunction(() => { const v = host.asked.filter(a => a[0] === "window.video").at(-1)[1]; return Math.abs(v.width / v.height - 2) < .02; });      // 银幕按影片的形状挂
+  const film = (await asked("window.video")).at(-1);
+  assert.deepEqual([film.holes, film.floats], [[], []], "按钮都在银幕外面，画面不用挖洞");
+  assert(await layer.evaluate(() => { const g = document.querySelector(".hall-back").getContext("2d"), at = (x, y) => g.getImageData(x, y, 1, 1).data[3]; return at(480, 300) === 0 && at(480, 640) === 255; }), "银幕处透明，墙不透明");
+  await p.keyboard.down("q");
+  await p.waitForFunction(() => host.asked.some(a => a[0] === "window.track" && a[1].on && a[1].cursor === false));
+  await layer.waitForSelector(".hall-air:not([hidden])", { state: "attached" });
+  await p.keyboard.up("q");
+  await p.waitForFunction(() => host.asked.filter(a => a[0] === "window.track").at(-1)[1].on === false);
+  await p.evaluate(() => { host.event("window.gesture", { kind: "right_down", x: .5, y: .4 }); });
+  await layer.waitForSelector(".hall-wheel.in");
+  await p.evaluate(() => { host.event("window.track", { x: .36, y: .55 }); });
+  await layer.waitForFunction(() => /按键/.test(document.querySelector(".hall-wheel small").textContent));
+  await p.evaluate(() => { host.event("window.gesture", { kind: "right_up", x: .5, y: .5 }); });
+  await p.waitForFunction(() => host.asked.some(a => a[0] === "plugin.call" && a[1].action === "room.act" && a[1].args.a !== "point"));
+  await layer.reload();                                    // 透明层的网页崩了重开，也要自己接回来
+  await layer.waitForFunction(() => document.querySelector(".hall:not(.off)")?.style.width === "960px");
+  await p.click("#yqk-btn-hall");
+  await p.click("[data-hall-view=off]");
+  await p.waitForFunction(() => host.asked.filter(a => a[0] === "window.hall").at(-1)[1].on === false);
+  await layer.waitForSelector(".hall.off", { state: "attached" });
 });

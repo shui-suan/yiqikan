@@ -60,6 +60,13 @@
 @media (prefers-reduced-motion: reduce) { .hall *, .hall { animation: none !important; transition: none !important; } }
 
 /* 控制栏里的小菜单 */
+.hall-quick { flex: none; display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 4px calc(var(--yqk-pad-side) - 4px) 0; }
+.hall-quick button { display: grid; place-items: center; min-width: 0; height: 38px; padding: 0; border: 0; border-radius: 9px; background: none; cursor: pointer; transition: background-color var(--yqk-ease); }
+.hall-quick button:hover { background: var(--yqk-surface-input); }
+.hall-quick canvas { display: block; width: 36px; height: 36px; max-width: 100%; object-fit: contain; transition: scale .16s cubic-bezier(.2, 1.6, .4, 1); }
+.hall-quick button:hover canvas { scale: 1.08; }
+.hall-quick button:active canvas { scale: .84; transition-duration: .05s; }
+.hall-quick + .yqk-chat-form { padding-top: 6px; }
 #yqk-tools .hall-seat { grid-template-columns: repeat(3, 1fr); }
 .hall-picks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .hall-picks button { padding: 0; border: 1px solid transparent; border-radius: 9px; background: var(--yqk-surface-input); cursor: pointer; line-height: 0; }

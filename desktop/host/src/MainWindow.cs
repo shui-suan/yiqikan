@@ -40,7 +40,8 @@ namespace Yiqikan
         bool down, holding, dragged, swallowUp, pendingTap, cursorHidden, rightDown, noArrow;
         Point downAt, tapAt, lastMove;
         DateTime lastUp;
-        int movedAt, tracedAt;
+        int movedAt;
+        long tracedAt;
         int wheelRest;
 
         public VideoSurface()
@@ -96,8 +97,8 @@ namespace Yiqikan
             {
                 lastMove = e.Location;
                 ShowCursor();
-                int now = Environment.TickCount;            // 高回报率的鼠标一秒能报上千次，用不着
-                if ((Tracking || rightDown) && Moved != null && unchecked(now - tracedAt) >= 6) { tracedAt = now; Moved(e.Location); }
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();         // 高回报率的鼠标一秒能报上千次，用不着
+                if ((Tracking || rightDown) && Moved != null && now - tracedAt >= System.Diagnostics.Stopwatch.Frequency / 160) { tracedAt = now; Moved(e.Location); }
             }
             if (down && !holding && !dragged)
             {
@@ -1278,7 +1279,7 @@ namespace Yiqikan
         /// <summary>画面上的鼠标动作。位置按画面宽高折成 0~1，网页按左右半边决定调亮度还是音量。</summary>
         void OnGesture(string kind, Point at, int step)
         {
-            if (kind != "wheel") web.Focus();       // 键盘一直归网页管
+            if (kind != "wheel" && !kind.EndsWith("down")) web.Focus();       // 键盘一直归网页管。刚按下时先不动焦点，免得丢了鼠标捕获
             double w = Math.Max(1, video.Width), h = Math.Max(1, video.Height);
             var p = Json.Obj("kind", kind, "x", Math.Round(Math.Max(0, Math.Min(1, at.X / w)), 3),
                              "y", Math.Round(Math.Max(0, Math.Min(1, at.Y / h)), 3),

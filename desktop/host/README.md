@@ -35,11 +35,14 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 
 | 请求 | 参数 | 作用 |
 |---|---|---|
-| `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线；`role`（现在是 `combined`）、`docked`、`panel_height`、`panel_height_fixed` |
+| `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线；`role`（现在是 `combined`）、`docked`、`panel_height`、`panel_height_fixed`；`aspect` 是影片显示出来的宽高比，还不知道时为 0 |
 | `window.update_auto` | `{enabled: boolean}` | 将自动检查偏好保存到 `window.json`，关闭时取消进行中的检查并移除提示。 |
 | `window.open_update` | `{version}` | 只接受当前通知中已核实的标签。宿主拼接本项目固定的 GitHub 发布页地址，交由系统浏览器打开。 |
 | `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?, reason?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回。画面尺寸变化写进 `desktop.log`，原因取 `reason` |
 | `window.snapshot` | `{max_width?: 960}` | 截播放器窗口当前的样子，返回 `{url: "data:image/jpeg;base64,…", width, height}`，只在内存里。整块挖空期间给挖空那一刻的画面；没画面或整张一个颜色时返回 `NO_VIDEO` |
+| `window.hall` | `{on, dpr?}` | 在整个窗口最上面贴一张透明网页（`hall.html`），或揭下来。返回 `{layer, fresh}`：`layer` 为假表示系统贴不了，页面改画在自己那一页；`fresh` 表示网页是新开的。`dpr` 跟着页面走。揭下 60 秒没人再用就关掉。它不收鼠标键盘，也不能给宿主发消息 |
+| `window.light` | | 画面现在的颜色，缩成 12×5 格，返回 `{rgb: [180 个 0–255 的数]}`，从左上开始一行一行排，每格红绿蓝。没画面、画面被整块挖空或窗口被挡住时返回 `null`。图不落盘也不外传 |
+| `window.track` | `{on, cursor?}` | 开始或停止报告画面上的鼠标，返回当前位置 `{x, y}`（按窗口客户区折算的 0~1，可能在外面）。`cursor: false` 时画面上不显示箭头 |
 | `window.wide` | `{on}` | 切换宽屏，最大化时默认进入宽屏 |
 | `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
 | `window.fullscreen` | `{on}` | 进出全屏 |
@@ -54,7 +57,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 |---|---|
 | `window.state` | 同上，有变化就推 |
 | `window.pointer` | `{active}`，全屏、宽屏或画中画时鼠标移动，或停止 2.5 秒 |
-| `window.gesture` | `{kind, x, y, shift, ctrl, step?}`，画面上的鼠标动作。`kind` 为 `tap`（单击）、`double`（双击）、`hold_start` / `hold_end`（按住 350 毫秒起算，松开或失去捕获时结束）、`wheel`（每格一次，`step` 为 ±1）。`x`、`y` 是按画面宽高折算的 0~1 位置。窗口只报告动作，做什么由页面决定，所以锁定、左右半边区分都在页面里 |
+| `window.gesture` | `{kind, x, y, shift, ctrl, step?}`，画面上的鼠标动作。`kind` 为 `down`（左键一按下就报，后面照样认下面几种）、`right_down` / `right_up`（右键按下、松开或失去捕获）、`middle`（中键）、`tap`（单击）、`double`（双击）、`hold_start` / `hold_end`（按住 350 毫秒起算，松开或失去捕获时结束）、`wheel`（每格一次，`step` 为 ±1）。`x`、`y` 是按画面宽高折算的 0~1 位置。窗口只报告动作，做什么由页面决定，所以锁定、左右半边区分都在页面里 |
+| `window.track` | `{x, y}`，`window.track` 打开时或按着右键时鼠标动到了哪里，只推给放映窗页，每秒最多一百多次 |
 | `window.key` | `{key: "chat"}`，播放器有焦点时按了回车；键盘焦点始终归页面 |
 | `window.drag` | `{active}`，有东西拖到画面上时为 `true`：画面整块挖空，之后的拖放落到页面上，页面照常处理 HTML5 拖放并用 `window.drop` 交文件。文件和网页链接都算。松手后留 0.4 秒等网页处理完拖放，拖出窗口或收到 `window.drop` 时马上恢复画面并推 `false`。快速松手时也按画面左侧播放、右侧入队处理。锁定或打开抽屉时，页面发送 `drop_blocked: true` 禁用原生拖放 |
 

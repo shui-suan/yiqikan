@@ -3695,6 +3695,7 @@
             '</button>' +
           '</div>' +
           '<div class="yqk-messages" id="yqk-messages" role="log" aria-label="房间聊天"></div>' +
+          (client.hall ? '<div class="hall-quick" id="yqk-hall-quick" role="group" aria-label="做动作" hidden></div>' : "") +
           '<form class="yqk-chat-form" id="yqk-chat-form">' +
             '<input id="yqk-chat-input" type="text" maxlength="500" placeholder="发条消息…" autocomplete="off">' +
             '<button type="submit" class="yqk-btn icon sm" title="发送">' + icon("send", 15) + '</button>' +
