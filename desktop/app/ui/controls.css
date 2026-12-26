@@ -276,3 +276,134 @@
 .cinema.mini .yqk-toast-bar { top: 0; right: 0; font-size: var(--yqk-fs-xs); }
 .cinema.mini #yqk-btn-pip { width: auto; padding-inline: 4px; }
 .cinema.mini #yqk-btn-pip::after { content: "还原"; font-size: var(--yqk-fs-xs); }
+
+/* 后排的播控贴在地面上。中间的空隙交还给座位，只有实心的牌子和灯带接收点击。 */
+.hall-room .yqk-deck {
+  --strip: 13px;
+  --plate: 34px;
+  --rim: clamp(1px, var(--hall-u, 2px), 3px);
+  --gutter: 14px;
+  --air: 5px;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 10;
+  display: block;
+  height: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  overflow: visible;
+  pointer-events: none;
+}
+.hall-room .yqk-deck:has(.yqk-seek-public-row:not([hidden])) { --strip: 24px; }
+.hall-room.bar-wave #yqk-deck:has(.yqk-seek-stack.is-near, .yqk-range:focus-visible) { --strip: 27px; }
+.hall-room .yqk-header .yqk-movie-meta { flex: 1 1 0; overflow: hidden; }
+.hall-room:not(.idle,.locked):has(.yqk-deck.raised) > #yqk-notices { top: calc(var(--yqk-topbar-h) + 44px); }
+.hall-room .yqk-header .yqk-header-group:last-child { flex: none; }
+.hall-room .yqk-header #yqk-deck-right { min-width: 0; }
+.hall-room .yqk-titleline { display: contents; }
+.hall-room .yqk-transport {
+  position: absolute;
+  inset: auto var(--gutter) calc(var(--strip) + var(--air));
+  flex-wrap: nowrap;
+  gap: 0;
+}
+/* 座位挤到墙角的小窗：按钮挂到两侧上方，避免盖住朋友的脸。 */
+.hall-room .yqk-deck.raised .yqk-transport {
+  bottom: calc(var(--room-height) - var(--plate) - var(--ceiling, 0px) - 4px);
+  inset-inline: max(var(--gutter), var(--lock-space, 0px));
+}
+.hall-room.cinema .yqk-deck.raised { --ceiling: var(--yqk-topbar-h); }
+.hall-room .yqk-deck :is(.yqk-play-group,#yqk-deck-right) {
+  --yqk-text: #fff2dc;
+  --yqk-text-secondary: #ead4c3;
+  --yqk-text-muted: #dbbda6;
+  --yqk-private: #a4caff;
+  --yqk-surface-hover: #483039;
+  --yqk-surface-active: #573935;
+  height: var(--plate);
+  pointer-events: auto;
+  color: var(--yqk-text);
+  background: #1d1118;
+  border: var(--rim) solid;
+  border-color: #b98046 #8d5a34 #5f3b26 #a56f3f;
+  padding: 0 7px;
+  gap: 2px;
+}
+.hall-room .yqk-play-group .yqk-btn { color: #f1e2d2; height: 100%; }
+.hall-room .yqk-play-group .yqk-btn:is([aria-expanded=true], :hover, :focus-visible) {
+  background: #4c3031;
+  color: #ffdb9a;
+}
+.hall-room .yqk-play-group .yqk-btn:focus-visible { outline-offset: -2px; }
+.hall-room .yqk-deck #yqk-deck-right {
+  position: absolute;
+  bottom: calc(var(--strip) + var(--plate) + 2 * var(--air));
+  right: var(--gutter);
+  height: 30px;
+  padding: 0 4px;
+}
+.hall-room .yqk-deck #yqk-deck-right:empty { display: none !important; }
+.hall-room .yqk-deck .yqk-scope-pill.is-locked { background: transparent; }
+.hall-room .yqk-seek-stack {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--strip);
+  gap: 0;
+  background: #150b12;
+  pointer-events: auto;
+  z-index: 1;
+}
+.hall-room .yqk-seek-wrap { height: 100%; }
+.hall-room #yqk-seek-public-row:not([hidden]) + .yqk-seek-wrap { height: 12px; }
+.hall-room .yqk-seek-public-row { flex: 1; }
+.hall-room .yqk-seek-stack :is(.yqk-seek-track-box,#yqk-seek,#yqk-seek-public) { height: 100%; }
+.hall-room .yqk-seek-stack .yqk-range { --yqk-rail-bg: #533642; --yqk-buffer-bg: #88605f; }
+.hall-room .yqk-seek-stack .yqk-seek-aim { height: 12px; margin-top: -6px; background: #fff4df; }
+.hall-room .yqk-seek-stack .yqk-seek-span { background: #fff4df55; }
+.hall-room:not(.bar-wave,.bar-skin) .yqk-seek-stack :is(#yqk-seek,#yqk-seek-public)::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 0;
+}
+.hall-room:not(.bar-wave,.bar-skin) .yqk-seek-stack :is(#yqk-seek,#yqk-seek-public)::-webkit-slider-thumb {
+  height: 11px;
+  margin-top: -3px;
+  border-radius: 0;
+  background: #ffdf9c;
+  transform: none;
+}
+/* 收起后留一条静态的本机进度。锁屏、画中画和退出放映厅沿用普通播控。 */
+.hall-room.cinema.idle:not(.locked,.mini) #yqk-deck:not([hidden]) { display: block !important; }
+.hall-room.cinema.idle .yqk-deck :is(.yqk-transport,#yqk-deck-right,.yqk-wave) { display: none !important; }
+.hall-room.cinema.idle .yqk-seek-stack { height: 3px; overflow: hidden; pointer-events: none; }
+.hall-room.cinema.idle .yqk-seek-stack .yqk-seek-wrap { height: 3px; }
+.hall-room.cinema.idle .yqk-seek-stack #yqk-seek {
+  opacity: .56;
+  background: linear-gradient(to right, var(--fill) var(--v), #36222d var(--v));
+}
+.hall-room.cinema.idle.bar-wave #yqk-seek { --fill: var(--wave-main); }
+.hall-room.cinema.idle.bar-wave .is-personal-scope #yqk-seek { --fill: var(--wave-self); }
+.hall-room.cinema.idle #yqk-seek::-webkit-slider-runnable-track { opacity: 0; }
+
+@container (max-width: 780px) {
+  .hall-room .yqk-deck { --gutter: 6px; }
+  .hall-room .yqk-play-group .yqk-btn.icon { width: 25px; padding: 0; }
+  .hall-room .yqk-deck .yqk-play-group { gap: 0; padding: 0 4px; }
+  .hall-room .yqk-play-group .yqk-btn.quiet { padding-inline: 3px; }
+  .hall-room #yqk-time-room { display: none; }
+}
+@container (max-width: 610px) {
+  .hall-room .yqk-deck .yqk-play-group { padding: 0 3px; gap: 0; }
+  .hall-room .yqk-play-group .yqk-btn.icon { width: 24px; padding: 0; }
+  .hall-room #yqk-btn-back10, .hall-room #yqk-btn-fwd10 { display: none; }
+  .hall-room .yqk-deck.raised .yqk-stamp { font-size: 0; }
+  .hall-room .yqk-deck.raised #yqk-time-cur { font-size: var(--yqk-fs-xs); }
+}
+@media (max-width: 820px) {
+  .hall-room .yqk-header { gap: 4px; padding-inline: 6px; }
+  .hall-room .yqk-header :is(.yqk-open span,.yqk-crumb-sep,.yqk-crumb-room,.yqk-peers) { display: none; }
+}
+@media (max-width: 620px) {
+  .hall-room .yqk-header .yqk-sync-pill { display: none; }
+  .hall-room .yqk-header .yqk-logo span { display: none; }
+}

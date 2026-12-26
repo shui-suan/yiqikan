@@ -14,6 +14,7 @@ import urllib.request
 
 from test_desktop_dual import fit, pages, released, rig
 from test_desktop_upgrade import call
+from test_desktop_preview import hover, move, cleared
 
 URL = "https://ui.yiqikan.example/hall.html"
 MOVE, RIGHT_DOWN, RIGHT_UP = 0x0200, 0x0204, 0x0205
@@ -77,6 +78,33 @@ def keep(player, name):
         player.shot().save(str(Path(os.environ["YQK_SHOTS"]) / (name + ".png")))
 
 
+async def check_floor(player, hall, original):
+    """底部的播放牌、时间和真实预览都必须穿透独立的透明舞台。"""
+    _, point = await hover(player, .72)
+    assert picture(player)[1] == original, "预览改变了银幕尺寸"
+    locations = await player.js("""['#yqk-btn-toggle','#yqk-btn-fs','#yqk-seek','.yqk-seek-tip img'].map(s => {
+        const r=q(s).getBoundingClientRect();
+        if (!r.width || !r.height) throw Error(s);
+        return [r.left+r.width*.5, r.top+r.height*.5];
+    })""")
+    # 不能只看元素可见性。蒙在它上方的三层画布也要同时透明。
+    await hall.until("""(() => {
+        const pts = %s;
+        return [...document.querySelectorAll('.hall-back,.hall-row,.hall-air')].every(c => {
+            const b = c.getBoundingClientRect();
+            if (!b.width || !b.height) return true;
+            return pts.every(([x,y]) => x < b.left || x >= b.right || y < b.top || y >= b.bottom ||
+                c.getContext('2d').getImageData((x-b.left)*c.width/b.width,(y-b.top)*c.height/b.height,1,1).data[3] === 0);
+        });
+    })()""" % json.dumps(locations), 3)
+    keep(player, "地面胶片")
+    await move(player, 100, 110)
+    await cleared(player, point)
+    await player.until("q('#yqk-shell').matches('.cinema.idle')", 5)
+    assert picture(player)[1] == original, "收起灯带改变了银幕尺寸"
+    print("通过  真实预览、两侧播控与地面灯带穿透舞台，收起时银幕保持不动")
+
+
 async def exercise(panel):
     player = await pages(panel)
     await player.until("last.ready && !last.paused && last.pos > 0", 9)
@@ -99,6 +127,7 @@ async def exercise(panel):
     seat = shot.colors(x + w // 3, under, w // 3, int(size[1]) - under - 4, 3)
     assert seat > 40, ("银幕下面没有坐着的人", seat)
     keep(player, "坐后排")
+    await check_floor(player, hall, small)
     print("通过  按 H 坐进放映厅，银幕、座位和小人合在同一扇窗口里")
 
     for _ in range(20):                                     # 页面自己正在取色时，宿主不接第二次

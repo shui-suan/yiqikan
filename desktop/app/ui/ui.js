@@ -382,9 +382,9 @@
           '<span class="yqk-movie-title" id="yqk-deck-title"></span>' +
           '<span class="yqk-tag warn" id="yqk-deck-buf" hidden>缓冲中</span>' +
         '</div>' +
-        '<div id="yqk-deck-right" style="display:flex;align-items:center;gap:8px;flex:none;"></div>' +
+        '<div id="yqk-deck-right" data-hall-hole style="display:flex;align-items:center;gap:8px;flex:none;"></div>' +
       '</div>' +
-      '<div class="yqk-seek-stack">' +
+      '<div class="yqk-seek-stack" data-hall-hole>' +
         '<div class="yqk-seek-public-row" id="yqk-seek-public-row" hidden>' +
           '<input type="range" id="yqk-seek-public" class="yqk-range" min="0" max="100" step="1" value="0" style="--v:0%" aria-label="房间公共进度">' +
         '</div>' +
@@ -396,14 +396,14 @@
         '</div>' +
       '</div>' +
       '<div class="yqk-transport">' +
-        '<div class="yqk-play-group">' +
+        '<div class="yqk-play-group" data-hall-hole>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-toggle" data-act="ctrl-toggle" title="播放 / 暂停（空格）" disabled>' + icon("play", 20) + '</button>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-back10" data-act="ctrl-back10" title="后退 5 秒（←）" disabled>' + icon("b5", 19) + '</button>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 5 秒（→）" disabled>' + icon("f5", 19) + '</button>' +
           '<span class="yqk-stamp yqk-num"><strong id="yqk-time-cur">--:--</strong> / <span id="yqk-time-dur">--:--</span>' +
             '<span id="yqk-time-room" hidden></span></span>' +
         '</div>' +
-        '<div class="yqk-play-group">' +
+        '<div class="yqk-play-group" data-hall-hole>' +
           '<button type="button" class="yqk-btn quiet sm yqk-num" id="yqk-btn-rate" data-act="ctrl-rate" title="选择播放速度" disabled>1×</button>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-sub" data-act="ctrl-sub" title="弹幕设置" hidden><span class="yqk-han">弹</span></button>' +
           (client.hall ? '<button type="button" class="yqk-btn icon" id="yqk-btn-hall" data-tool="hall" aria-label="放映厅" title="放映厅：和朋友坐在一起看（H 换座位）">' + icon("seat", 19) + '</button>' : "") +
@@ -460,6 +460,37 @@
         return fmtTime(sec) + (mine ? " · 仅自己" : " · 全房间");
       }
     }) : { follow() {}, hold() {}, drag() {}, release() {}, state() {}, hide() {}, apply() {}, destroy() {} };
+
+    // 后排把片名和同步信号搬到顶栏。复用原控件（包括评论入口），离座时原样放回。
+    const titleLine = elDeck.querySelector(".yqk-titleline");
+    const movieMeta = titleLine.querySelector(".yqk-movie-meta");
+    const plates = elDeck.querySelectorAll(".yqk-play-group,.yqk-seek-stack");
+    let rearSeats = false, low = false;
+    function placeTitle() {
+      const top = rearSeats && showPlayerStage();
+      const topStatus = top && (low || !!elDeckRight.querySelector(".yqk-sync-pill"));
+      if (top && movieMeta.parentNode !== elHeader) elHeader.insertBefore(movieMeta, elHeader.lastElementChild);
+      if (!top && movieMeta.parentNode !== titleLine) titleLine.prepend(movieMeta);
+      if (topStatus && elDeckRight.parentNode !== elHeader) elHeader.insertBefore(elDeckRight, elHeader.lastElementChild);
+      if (!topStatus && elDeckRight.parentNode !== titleLine) titleLine.append(elDeckRight);
+      elDeckRight.toggleAttribute("data-hall-hole", !topStatus);
+      elDeckRight.toggleAttribute("data-video-hole", top && !topStatus);
+    }
+    const seating = new MutationObserver(() => {
+      const next = elShell.classList.contains("hall-room");
+      const short = next && elShell.classList.contains("hall-low");
+      if (next === rearSeats && short === low) return;
+      if (next !== rearSeats) {
+        bar.hide();
+        // 高处的按钮牌可能与原生视频相交，透明舞台和 mpv 需要分别让出点击区域。
+        for (const part of plates) part.toggleAttribute("data-video-hole", next);
+      }
+      rearSeats = next;
+      low = short;
+      placeTitle();
+      notifyLayout();
+    });
+    if (client.hall) seating.observe(elShell, { attributes: true, attributeFilter: ["class"] });
 
     function notifyLayout() {
       elShell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
@@ -2207,6 +2238,7 @@
       if (content !== headerContent) {
         headerContent = content;
         elHeader.innerHTML = content;
+        if (rearSeats) placeTitle();
       }
     }
 
@@ -2866,6 +2898,7 @@
       if (rightKey !== lastDeckRightKey) {
         lastDeckRightKey = rightKey;
         elDeckRight.innerHTML = rightHtml;
+        if (rearSeats) placeTitle();
       }
       const elGap = elDeckRight.querySelector(".yqk-chase-gap");
       if (elGap && chase) {
@@ -5020,6 +5053,7 @@
       unmount: function () {
         destroyed = true;
         boom.destroy();
+        seating.disconnect();
         hall?.destroy();
         document.removeEventListener("mousedown", middleDown);
         document.removeEventListener("auxclick", middleUp);

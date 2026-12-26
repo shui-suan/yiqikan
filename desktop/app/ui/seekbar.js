@@ -43,12 +43,24 @@
       waves?.near(null);
     };
     function sensePointer(e) {
+      // 靠近按钮牌底缘时别让波浪展开把正要点击的按钮推走。
+      if (stage && e.target.closest(".yqk-play-group,#yqk-deck-right") && zone.closest(".hall-room")) return;
       const box = stack.getBoundingClientRect();
       const away = Math.max(box.top - e.clientY, e.clientY - box.bottom, box.left - e.clientX, e.clientX - box.right);
       const dragging = (e.buttons & 1) && tracks.some(el => el.matches(":active"));
       if ((away > REACH && !dragging) || tracks.every(el => el.disabled || !el.offsetWidth)) return leave();
       if (!stack.classList.contains("is-near")) stack.classList.add("is-near");
       waves?.near(e.clientX - box.left);
+    }
+    // 地面灯带上下没有整块底栏。只在靠近时探测，不用透明遮罩截住座位的鼠标事件。
+    const stage = zone.closest(".yqk-stage");
+    if (stage) {
+      stage.addEventListener("pointermove", e => {
+        if (zone.contains(e.target) || !stage.closest(".hall-room")) return;
+        if (e.clientY < stage.getBoundingClientRect().bottom - 40) return leave();
+        sensePointer(e);
+      }, { signal });
+      stage.addEventListener("pointerleave", leave, { signal });
     }
     zone.addEventListener("pointermove", sensePointer, { signal });
     zone.addEventListener("pointerup", sensePointer, { signal });
@@ -121,6 +133,7 @@
     const tip = document.createElement("span");
     tip.className = "yqk-seek-tip yqk-num";
     tip.setAttribute("aria-hidden", "true");
+    tip.setAttribute("data-hall-hole", "");
     tip.hidden = true;
     const stamp = document.createElement("span");
     tip.append(stamp);
@@ -131,7 +144,12 @@
     span.className = "yqk-seek-span";
     stack.append(span, aim, tip);
     const leave = sense(stack, tracks, waves, abort.signal);
-    let aimed = null;
+    let aimed = null, gaze = null;
+    function lookAt(at) {
+      if (at === gaze) return;
+      gaze = at;
+      shell.dispatchEvent(new CustomEvent("yqk-aim", { detail: at }));
+    }
     const thumbOf = el => el.id === "yqk-seek-public" ? 9 : 11;      // 与滑块的换算一致
     function point() {
       if (!aimed) return;
@@ -139,14 +157,18 @@
       if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
       const x = k => box.left - base.left + thumb / 2 + k * (box.width - thumb);
       const second = Math.round(at * Number(el.max)), text = time(el, second, aimed);
-      if (stamp.textContent !== text) stamp.textContent = text;
+      const rear = shell.classList.contains("hall-room");
+      const changed = tip.hidden || stamp.textContent !== text;
+      if (changed) stamp.textContent = text;
+      if (rear) lookAt(at);
       frames.aim(second);
+      if (rear && !tip.hasAttribute("data-video-hole")) tip.setAttribute("data-video-hole", "");
       tip.hidden = false;
       const half = tip.offsetWidth / 2;
       const left = clamp(x(at), half, Math.max(half, base.width - half)) + "px";
-      if (tip.style.left !== left) {
+      if (tip.style.left !== left || changed) {
         tip.style.left = left;
-        if (tip.hasAttribute("data-video-hole")) notifyLayout();
+        if (rear || tip.hasAttribute("data-video-hole")) notifyLayout();
       }
       const now = (parseFloat(el.style.getPropertyValue("--v")) || 0) / 100;
       const top = box.top - base.top + box.height / 2 + "px";
@@ -210,6 +232,11 @@
       aimed = null;
       frames.clear();
       stack.classList.remove("is-aimed");
+      if (gaze != null) {
+        tip.removeAttribute("data-video-hole");
+        lookAt(null);
+        notifyLayout();
+      }
     }
     // Shift 可以在鼠标静止时改变跳转范围，拖动中则由按下时的手势决定。
     function modifier(e) {

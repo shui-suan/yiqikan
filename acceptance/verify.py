@@ -50,7 +50,7 @@ def programs(group, env):
         yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
         yield test("multi", "--strict")
     if group == "web":
-        for name in ("bridge.test.mjs", "desktop-ui.cjs", "avatar-market.cjs", "wardrobe.cjs"):
+        for name in ("bridge.test.mjs", "desktop-ui.cjs", "avatar-market.cjs", "wardrobe.cjs", "hall-deck.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",

@@ -29,7 +29,7 @@
     const bump = (x, wide) => lift * Math.exp(-(((x - aim) / wide) ** 2));
 
     const still = () => !global.YqkMotion || global.YqkMotion.off();
-    const shown = () => stack.isConnected && stack.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const shown = () => canvas.isConnected && canvas.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     const percent = (el, name) => (parseFloat(el.style.getPropertyValue(name)) || 0) / 100;
 
     // 颜色写在样式里，跟着主题和插件参数变。这里只取算好的结果。
@@ -166,7 +166,10 @@
 
         const left = r.left - box.left + pad, room = r.width - pad * 2, mid = r.top - box.top + r.height / 2;
         const to = left + room * percent(lane.el, "--v"), loaded = left + room * percent(lane.el, "--buf");
-        const limit = rows.length > 1 ? 5 : 10.5, most = rows.length > 1 ? 6 : 12.5;
+        // 地面灯带收窄时保留波峰和游标，不把它们画到画布或相邻轨道外。
+        const clearance = Math.min(mid, height - mid);
+        const most = Math.min(rows.length > 1 ? 6 : 12.5, clearance - .5);
+        const limit = Math.min(rows.length > 1 ? 5 : 10.5, most - .5);
         const amp = limit * look.sway * mix(0.45, 1.05, energy), ink = lane.ink;
         const tail = left + room;
         const tall = lift < 0.02 ? 0 : rows.length > 1 ? 1.6 : 4;
@@ -188,7 +191,7 @@
           ctx.fillRect(left, r.top - box.top - 6, to - left, r.height + 12);
           ctx.restore();
         }
-        const cap = rows.length > 1 ? 9 + lift : 14 + 6 * lift, thick = 2 + lift;
+        const cap = Math.min(2 * most, rows.length > 1 ? 9 + lift : 14 + 6 * lift), thick = 2 + lift;
         ctx.fillStyle = ink.high;
         ctx.fillRect(to - thick / 2, mid - cap / 2, thick, cap);
       }

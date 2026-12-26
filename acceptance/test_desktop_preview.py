@@ -69,14 +69,24 @@ async def hover(player, fraction):
     match = re.search(r"(\d+):(\d\d)", label)
     assert match and abs(int(match[1]) * 60 + int(match[2]) - target) <= 1, (label, target)
     assert contrast > 80, ("测试片预览为空白", contrast)
-    await check_region(player, point, cut=True)
+    # 后排的胶片通常在银幕外，只有相交点才由原生视频窗口开孔。
+    if not await player.js("q('#yqk-shell').classList.contains('hall-room')") or await inside_video(player, point):
+        await check_region(player, point, cut=True)
     return fingerprint, point
+
+
+async def inside_video(player, point):
+    return await player.js("""(() => {
+        const [x,y] = [%d,%d], r = q('#video-slot').getBoundingClientRect();
+        return x >= 0 && y >= 0 && x < r.width*devicePixelRatio && y < r.height*devicePixelRatio;
+    })()""" % tuple(point))
 
 
 async def cleared(player, point):
     hidden = "!q('.yqk-seek-tip')?.offsetWidth"
     await player.until(hidden, 2)
-    await check_region(player, point, cut=False)
+    if not await player.js("q('#yqk-shell').classList.contains('hall-room')") or await inside_video(player, point):
+        await check_region(player, point, cut=False)
     await asyncio.sleep(.4)
     assert await player.js(hidden), "迟到的缩略图重新出现"
 

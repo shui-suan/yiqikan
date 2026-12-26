@@ -15,7 +15,7 @@
   white-space: nowrap;
   pointer-events: none;
 }
-.yqk-seek-tip[data-video-hole] {
+.yqk-seek-tip:has(img) {
   width: min(200px, 100%, 38vh);
   padding: 3px 3px 4px;
   text-align: center;
@@ -132,3 +132,30 @@
 }
 .bar-skin #yqk-seek-room { background: var(--bar-main); transform: translateY(-50%) skewX(var(--bar-slant)); }
 .bar-skin .yqk-progress-rail > i { background: var(--bar-main); }
+
+/* 后排胶片用左右两排齿孔和时间戳标出跳转位置，影片本身不做裁剪。 */
+.hall-room .yqk-seek-tip {
+  bottom: calc(100% + 3px);
+  color: #ffe8bc;
+  background: #1c1116;
+  border: 1px solid #b38051;
+  border-radius: 2px;
+}
+.hall-room .yqk-seek-tip:has(img) {
+  width: min(var(--film-w, 180px), 100%);
+  padding: 3px 10px 2px;
+}
+.hall-room .yqk-seek-tip img { border-radius: 0; margin-bottom: 2px; }
+.hall-room .yqk-seek-tip:has(img)::before,
+.hall-room .yqk-seek-tip:has(img)::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 4px;
+  background: repeating-linear-gradient(#cfab76 0 3px, transparent 3px 8px);
+}
+.hall-room .yqk-seek-tip::before { left: 3px; }
+.hall-room .yqk-seek-tip::after { right: 3px; }
+/* 低矮窗口没有足够的地面放胶片，预览抬到画面中段，让出底部字幕。 */
+.hall-room .short-floor .yqk-seek-tip:has(img) { bottom: calc(var(--room-height) * .43 - var(--strip)); }

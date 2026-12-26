@@ -85,6 +85,8 @@
         // 顶栏和播控栏的方框立即到位，宿主按它挖洞，只让里面的内容滑入。
         const motion = window.YqkMotion;
         if (motion) for (const [bar, y] of [[$("#yqk-header"), -6], [deck, 6]]) {
+          // 后排孔位固定，不能让透明的整排容器带着控件滑过座位。
+          if (bar === deck && shell.classList.contains("hall-room")) continue;
           for (const el of bar.children) motion.enter(el, { y });
         }
       }
@@ -130,8 +132,14 @@
       updateSideButton();
       tuck(() => shell.classList.add("idle"));
     }
+    let occupants = 0;
     function update() {
       const pb = st.playback;
+      const count = st.room.active ? Math.max(2, st.room.members.length) : 2;
+      if (occupants !== count) {
+        occupants = count;
+        if (shell.classList.contains("hall-room")) fitFloor();
+      }
       if (!pb.loaded || st.view !== "player" || !st.connected || st.drawer ||
           (holding && (holding.entry !== pb.entry || holding.session !== st.room.session))) {
         cancelArrow();
@@ -282,9 +290,11 @@
     function place() {
       if (!menu) return;
       const r = focusButton.getBoundingClientRect();
-      const bottom = Math.min(innerHeight - 60, Math.max(8, innerHeight - r.top + 9));
-      panel.style.bottom = bottom + "px";
-      panel.style.maxHeight = Math.max(60, innerHeight - bottom - 12) + "px";
+      const below = shell.classList.contains("hall-room") && deck.classList.contains("raised");
+      const bottom = below ? 8 : Math.min(innerHeight - 60, Math.max(8, innerHeight - r.top + 9));
+      panel.style.top = below ? r.bottom + 9 + "px" : "";
+      panel.style.bottom = below ? "auto" : bottom + "px";
+      panel.style.maxHeight = Math.max(60, innerHeight - bottom - (below ? r.bottom + 9 : 12)) + "px";
       panel.style.left = clamp((r.left + r.right - panel.offsetWidth) / 2, 8, innerWidth - panel.offsetWidth - 8) + "px";
       layout();
     }
@@ -917,11 +927,42 @@
     on(document, "visibilitychange", () => { if (document.hidden) letGo(); });
     on(shell, "pointermove", wake);
     on(window, "resize", place);
+    const plates = deck.querySelectorAll(".yqk-play-group");
+    function fitFloor() {
+      if (!plates[0].offsetHeight) return;
+      const stage = deck.parentElement, h = stage.clientHeight;
+      const unit = parseFloat(shell.style.getPropertyValue("--hall-u")) ||
+        window.YqkPixel.fit(stage.clientWidth * devicePixelRatio, h * devicePixelRatio, occupants).p / devicePixelRatio;
+      const floor = stage.getBoundingClientRect().bottom - slot.getBoundingClientRect().bottom;
+      // 椅背约 19 格，座间距至多 46 格。小人挤到墙角时，牌子移到上方。
+      const side = (stage.clientWidth - occupants * 46 * unit) / 2;
+      const gutter = parseFloat(getComputedStyle(deck).getPropertyValue("--gutter"));
+      const crowd = side < Math.max(plates[0].offsetWidth, plates[1].offsetWidth) + gutter;
+      const raised = floor < 66 || (crowd && unit * 19 < 56);
+      deck.classList.toggle("raised", raised);
+      shell.classList.toggle("hall-low", raised || floor < 103 || (crowd && unit * 19 < 100));
+      deck.classList.toggle("short-floor", floor < 115);
+      deck.style.setProperty("--room-height", h + "px");
+      deck.style.setProperty("--lock-space", h < 360 ? "54px" : "0px");
+      deck.style.setProperty("--film-w", clamp(Math.floor((floor - 58) * 16 / 9) + 20, 112, 192) + "px");
+    }
     const size = new ResizeObserver(() => {
-      if (deck.offsetHeight) shell.style.setProperty("--deck-h", deck.offsetHeight + "px");
+      const hall = shell.classList.contains("hall-room");
+      if (hall) fitFloor();
+      else {
+        deck.classList.remove("raised", "short-floor");
+        shell.classList.remove("hall-low");
+      }
+      if (hall || deck.offsetHeight) shell.style.setProperty("--deck-h", deck.offsetHeight + "px");
       place();
+      if (hall && !menu) layout();
     });
     size.observe(deck);
+    // 后排的容器自身一直是零高，双轨、波浪展开和追赶文字会改变各块的孔位。
+    if (client.hall) {
+      size.observe(slot);
+      for (const part of deck.querySelectorAll("[data-hall-hole]:not(.yqk-seek-tip)")) size.observe(part);
+    }
     paintLock();
     return { event, update, key, toggleSide, show, close, lockedHint, destroy() {
       letGo();
