@@ -160,6 +160,8 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 
 ## 放映厅联机验收
 
+`dual` 包含 `acceptance/test_desktop_hall.py`，在双窗口成品里检查透明层：银幕、座位和小人合成到同一扇窗口，取色、右键轮盘、激光笔、换座位和最小化。右键和移动只发给测试窗口，不动真实鼠标。`web` 组里的放映厅测试用假宿主接起正式页面和透明层，不需要桌面。
+
 `core` 包含 `tests/test_room_hall.py`，覆盖限速、隐私、混合版本、同名房间重连和定向动作。`player` 包含 `acceptance/test_hall_playback.py`，用两个隐藏的 mpv、实际本机桥、加密房间和实时生成的测试片验证坐标收发、暂停画面、独看和回房。可单独增加网络延迟，单位是毫秒，双向各加入给定值及 0～25% 随机抖动。输出时间从发起本机调用算到对端本机桥收到事件，不包含动画绘制。
 
 ~~~powershell

@@ -24,7 +24,7 @@
     const pick = (v, or) => VIEWS.includes(v) ? v : or;
     const look = d.look && global.YqkCast.KINDS.includes(d.look.kind) && d.look.hue >= 0 && d.look.hue <= 360 ? { kind: d.look.kind, hue: +d.look.hue } : null;
     // 有朋友在就坐进放映厅。自己看时默认不打扰，按 H 再进来。
-    return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met };
+    return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
   function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu }) {
@@ -233,9 +233,9 @@
         busy = false;
         if (!dead) {
           if (applied !== "off" && !prefs.met) {
-            prefs.met = true;
+            prefs.met = prefs.told = true;
             save();
-            setTimeout(() => { if (!dead && applied !== "off") showToast("info", "坐进放映厅了：右键选动作，按 H 换座位"); }, 1500);
+            setTimeout(() => { if (!dead && applied !== "off") showToast("info", inRoom() ? "坐进放映厅了：右键选动作，按 H 换座位" : "坐进放映厅了：旁边的猫叫团子，按住 Q 可以用光点逗它"); }, 1500);
           }
           if (applied === "off" && line) client.request("window.hall", { on: false }).catch(() => {});
           sync();
@@ -603,6 +603,11 @@
         if (prefs.look && st.role !== "panel") call("room.look", { look: prefs.look }).catch(() => {});
       }
       if (!st.room.active) { lookFor = null; warned = false; }
+      if (!prefs.told && !st.room.active && applied === "off" && prefs.solo === "off" && possible() && p.ready && p.has_video && !p.paused) {
+        prefs.told = true;                                 // 一个人看时默认不进来，只说一次
+        save();
+        setTimeout(() => { if (!dead && applied === "off" && playing()) showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看"); }, 2500);
+      }
       quick();
       sync();
     }
@@ -621,7 +626,7 @@
         <div class="hall-picks" role="group" aria-label="形象">${KINDS.map(kind => `<button type="button" data-hall-kind="${kind}" title="${CAST[kind].name}" aria-label="${CAST[kind].name}" aria-pressed="${look.kind === kind}"><canvas></canvas></button>`).join("")}</div>
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
         <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔</span></div>
-        <small>点朋友的头可以摸一摸</small>`;
+        <small>${seated(CAT.name) ? "点一下团子可以摸摸，它还会追 Q 的光点" : "点朋友的头可以摸一摸"}</small>`;
     }
     /** 菜单里换座位、换形象。拖颜色时边拖边变，松手再告诉房间。 */
     function bind(panel) {

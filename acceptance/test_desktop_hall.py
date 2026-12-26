@@ -1,0 +1,166 @@
+"""解压 YQK_RELEASES 的双窗口包，在随包测试片上验证放映厅的透明层。
+
+只看测试窗口自己的画面，输入只发给测试网页和测试窗口，不移动真实鼠标。
+想自己看一眼合成后的样子，可以把 YQK_SHOTS 设成一个文件夹。
+"""
+import asyncio
+import copy
+from ctypes import wintypes
+import json
+import os
+from pathlib import Path
+import tempfile
+import urllib.request
+
+from test_desktop_dual import fit, pages, released, rig
+from test_desktop_upgrade import call
+
+URL = "https://ui.yiqikan.example/hall.html"
+MOVE, RIGHT_DOWN, RIGHT_UP = 0x0200, 0x0204, 0x0205
+
+
+def tabs(app):
+    with urllib.request.urlopen("http://127.0.0.1:%d/json" % app.port, timeout=2) as f:
+        return [t for t in json.load(f) if t["url"] == URL]
+
+
+async def layer(app):
+    for _ in range(80):
+        found = tabs(app)
+        if found:
+            break
+        await asyncio.sleep(.05)
+    else:
+        raise AssertionError("透明层没有打开")
+    page = copy.copy(app)
+    page.session = (await app.cdp.send("Target.attachToTarget", {"targetId": found[0]["id"], "flatten": True}))["sessionId"]
+    await page.until("!!document.querySelector('.hall:not(.off)')", 5)
+    return page
+
+
+async def press(player, key, kind="keydown"):
+    await player.js("document.dispatchEvent(new KeyboardEvent(%s,{key:%s,bubbles:true}))" % (json.dumps(kind), json.dumps(key)))
+
+
+def picture(player):
+    """承载画面的控件，和它在窗口客户区里的位置。"""
+    view, r, at = rig.u.GetParent(player.mpv_window()), wintypes.RECT(), wintypes.POINT(0, 0)
+    rig.u.GetWindowRect(wintypes.HWND(view), rig.ctypes.byref(r))
+    rig.u.ClientToScreen(wintypes.HWND(player.hwnd), rig.ctypes.byref(at))
+    return view, (r.left - at.x, r.top - at.y, r.right - r.left, r.bottom - r.top)
+
+
+def point(view, message, x, y, keys=0):
+    rig.u.PostMessageW(wintypes.HWND(view), message, keys, (int(y) << 16) | int(x))
+
+
+async def steady(player):
+    """画面不再变大变小。"""
+    before = None
+    for _ in range(60):
+        now = picture(player)[1]
+        if now == before and await player.js("!document.querySelector('.hall-fly')"):
+            return now
+        before = now
+        await asyncio.sleep(.12)
+    raise AssertionError("画面一直没停下")
+
+
+def keep(player, name):
+    if os.environ.get("YQK_SHOTS"):
+        Path(os.environ["YQK_SHOTS"]).mkdir(parents=True, exist_ok=True)
+        player.shot().save(str(Path(os.environ["YQK_SHOTS"]) / (name + ".png")))
+
+
+async def exercise(panel):
+    player = await pages(panel)
+    await player.until("last.ready && !last.paused && last.pos > 0", 9)
+    await fit(player)
+    full = await steady(player)
+    assert not tabs(player), "自己看时不该打开透明层"
+    size = await player.js("[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]")
+
+    await press(player, "h")
+    hall = await layer(player)
+    small = await steady(player)
+    await asyncio.sleep(.6)
+    assert small[2] < full[2] and small[3] < full[3] - 60, (full, small)
+    shape = await player.js("hostState.aspect")
+    assert shape > .2 and abs(small[2] / small[3] - shape) < .02, ("银幕和影片形状不一样", small, shape)
+    assert await hall.js("[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]") == size, "两张网页的坐标对不上"
+    shot = player.shot()
+    x, y, w, h = small
+    assert shot.colors(x + 20, y + 20, w - 40, h - 40) > 12, "银幕上没有影片"
+    under = y + h + 6
+    seat = shot.colors(x + w // 3, under, w // 3, int(size[1]) - under - 4, 3)
+    assert seat > 40, ("银幕下面没有坐着的人", seat)
+    keep(player, "坐后排")
+    print("通过  按 H 坐进放映厅，银幕、座位和小人合在同一扇窗口里")
+
+    light = (await call(player, "window.light"))["rgb"]
+    assert len(light) == 180 and max(light) - min(light) > 60 and all(0 <= v <= 255 for v in light), light[:12]
+    print("通过  银幕的颜色取自正在播放的画面")
+
+    await press(player, "1")
+    await hall.until("!document.querySelector('.hall-air').hidden", 3)
+    view, _ = picture(player)
+    middle = w // 2, h // 2
+    point(view, RIGHT_DOWN, *middle, keys=2)
+    await hall.until("!!document.querySelector('.hall-wheel.in')", 3)
+    for i in range(1, 10):
+        point(view, MOVE, middle[0] + 10 * i, middle[1], keys=2)
+        await asyncio.sleep(.02)
+    await hall.until("document.querySelector('.hall-wheel b').textContent === '打 call'", 3)
+    keep(player, "轮盘")
+    point(view, RIGHT_UP, middle[0] + 90, middle[1])
+    await hall.until("!document.querySelector('.hall-wheel.in') && document.querySelector('.hall-wheel').dataset.pick === '2'", 3)
+    print("通过  数字键和画面上的右键轮盘都能做动作")
+
+    await hall.until("document.querySelector('.hall-air').hidden", 9)
+    await press(player, "q")
+    await asyncio.sleep(.1)
+    for i in range(24):
+        point(view, MOVE, w * (.25 + i * .02), h * (.3 + .1 * (i % 5) / 5))
+        await asyncio.sleep(.015)
+    await hall.until("""(() => { const c = document.querySelector('.hall-air');
+        return !c.hidden && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v > 200); })()""", 3)
+    keep(player, "激光")
+    await press(player, "q", "keyup")
+    await hall.until("document.querySelector('.hall-air').hidden", 4)
+    print("通过  按住 Q 出激光，松开就灭")
+
+    await press(player, "h")
+    assert await steady(player) == full, "贴近看时画面没有铺满"
+    await player.js("document.getElementById('yqk-btn-hall').click()")
+    await player.until("!!document.querySelector('[data-hall-view=off]')", 3)
+    await player.js("document.querySelector('[data-hall-view=off]').click()")
+    await hall.until("document.hidden", 4)
+    assert await steady(player) == full
+    await press(player, "h")
+    await hall.until("!document.hidden && !!document.querySelector('.hall:not(.off)')", 4)
+    assert await steady(player) == small, "再次打开时银幕的位置变了"
+    rig.u.ShowWindow(wintypes.HWND(player.hwnd), 6)          # 最小化
+    await hall.until("document.hidden", 4)
+    rig.u.ShowWindow(wintypes.HWND(player.hwnd), 9)
+    await hall.until("!document.hidden", 4)
+    assert "hall:" not in player.log(), "透明层报过错"
+    print("通过  换座位、关掉、再打开，最小化时透明层跟着休息")
+
+
+async def run(panel):
+    rig.HOST = panel.host_dir
+    assert panel.settings.get("windows") == "dual" and panel.args
+    try:
+        await panel.start()
+        await exercise(panel)
+    finally:
+        if getattr(panel, "hwnd", None):
+            await panel.close()
+        elif getattr(panel, "proc", None) and panel.proc.poll() is None:
+            panel.proc.terminate()
+            panel.proc.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="yqk-hall-", ignore_cleanup_errors=True) as tmp:
+        asyncio.run(run(released(tmp)[0]))

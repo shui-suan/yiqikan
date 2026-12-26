@@ -66,7 +66,7 @@ def programs(group, env):
         yield desktop("controls")
         yield accept("desktop")
     if group == "dual":
-        for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "preview", "library", "capacity", "share"):
+        for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "preview", "hall", "library", "capacity", "share"):
             yield desktop(name)
         yield desktop("drop", "--parts")
         yield desktop("recovery", "--limit")
