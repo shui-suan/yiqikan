@@ -560,15 +560,19 @@ async def together(host, player, guest, settings):
             const rect=s=>q(s).getBoundingClientRect();
             const pub=rect('#yqk-seek-public'), me=rect('#yqk-seek');
             const back=rect('#yqk-deck-right [data-act=room-back]');
-            return rect('#yqk-deck').top<=back.top && back.bottom<=pub.top &&
-                pub.bottom<=me.top && me.bottom<=rect('#yqk-deck').bottom &&
-                !q('#yqk-stage-banner').offsetHeight;
+            const deck=rect('#yqk-deck'), hall=q('#yqk-shell').classList.contains('hall-room');
+            const slot=rect('#video-slot');
+            const placed=hall ? (deck.height===0 && me.bottom===rect('#yqk-stage').bottom &&
+                pub.top>=slot.bottom && (back.top>=slot.bottom || back.bottom<=rect('#yqk-header').bottom))
+                : deck.top<=back.top;
+            return placed && back.left>=0 && back.right<=innerWidth && back.bottom<=pub.top &&
+                pub.bottom<=me.top && me.bottom<=deck.bottom && !q('#yqk-stage-banner').offsetHeight;
         })()""")
         await click(viewer, "#yqk-deck-right [data-act=room-back]")
         await viewer.until("!room.private && !last.paused && last.ready", 8)
         await viewer.until("!q('#yqk-seek-public').offsetWidth", 5)
         assert await fit(viewer) == dual
-        print("通过  点击自己的成员行展开，双轨与回房按钮都在播控栏里，回到单轨时 mpv 尺寸不变")
+        print("通过  点击自己的成员行展开，双轨与回房按钮互不遮挡，回到单轨时 mpv 尺寸不变")
         print("通过  关闭放映窗仅暂停自己，面板、房间及草稿保留，朋友继续播放，可重新加入同看")
         await action(guest, "go-home")
         await guest.until("!!q('#yqk-landing [data-act=go-player]')?.offsetWidth", 4)
