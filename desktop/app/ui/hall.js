@@ -312,22 +312,33 @@
     let pendingPass = null;
     function canPass(view = applied) {
       const p = pendingPass, r = st.room;
-      return p && !dead && !st.locked && !hidden && st.playerVisible !== false && view !== "off" &&
+      const visible = st.role === "panel" ? prefs.room !== "off" && st.playback.loaded : view !== "off";
+      return p && !dead && !st.locked && !hidden && st.playerVisible !== false && visible &&
         r.hall && p.session === r.session && p.item === r.currentItemId && now() < p.until &&
         inRoom() && r.members.some(m => m.name === p.from && !m.me);
+    }
+    function showPass(on) {
+      const button = shell.querySelector('#yqk-hall-quick [data-hall-act="popcorn"]');
+      if (button) {
+        button.classList.toggle("returning", on);
+        const label = on ? "回传给" + pendingPass.from : ACTS.popcorn.name;
+        button.title = label + "（5）";
+        button.setAttribute("aria-label", label);
+      }
+      if (st.role !== "panel") tell({ t: "return-pass", on });
     }
     function dropPass() {
       if (!pendingPass) return;
       clearTimeout(pendingPass.show);
       clearTimeout(pendingPass.hide);
       pendingPass = null;
-      tell({ t: "return-pass", on: false });
+      showPass(false);
     }
     function catchPass(from) {
       dropPass();
       pendingPass = { from, session: st.room.session, item: st.room.currentItemId, until: now() + 5200 };
       pendingPass.show = setTimeout(() => {
-        if (canPass()) tell({ t: "return-pass", on: true });
+        if (canPass()) showPass(true);
       }, quiet.matches ? 0 : 1050);
       pendingPass.hide = setTimeout(dropPass, 5200);
     }
@@ -369,10 +380,18 @@
         bar.innerHTML = WHEEL.map((id, i) => `<button type="button" data-hall-act="${id}" title="${ACTS[id].name}（${i + 1}）" aria-label="${ACTS[id].name}"></button>`).join("");
         bar.addEventListener("click", e => {
           const b = e.target.closest("[data-hall-act]");
-          if (!b) return;
+          if (!b || bar.hidden || st.locked) return;
           b.blur();
-          if (st.role !== "panel") act(b.dataset.hallAct, "");
-          else if (allowed()) call("room.act", { a: b.dataset.hallAct }).catch(() => {});
+          const id = b.dataset.hallAct;
+          if (st.role !== "panel") act(id, "");
+          else if (allowed()) {
+            const args = { a: id };
+            if (id === "popcorn" && canPass()) {
+              args.to = pendingPass.from;
+              dropPass();
+            }
+            call("room.act", args).catch(() => {});
+          }
         });
       }
       const px = Math.round(36 * (devicePixelRatio || 1));
@@ -659,8 +678,14 @@
       return false;
     }
     function fromRoom(d) {
-      if (applied === "off" || (d.room_session && st.room.session && d.room_session !== st.room.session)) return;
+      if (!inRoom() || (d.room_session && d.room_session !== st.room.session)) return;
       const mine = d.from === myName();
+      // 两个独立窗口都能回传。自己从任一处传出，另一处也要收起提示。
+      if (d.a === "popcorn" && d.to) {
+        if (mine) dropPass();
+        else if (d.to === myName() && !st.locked && (applied !== "off" || st.role === "panel")) catchPass(d.from);
+      }
+      if (applied === "off") return;
       if (d.a === "point") {
         if (d.room_revision != null && d.room_revision !== st.room.clock?.rev) return;
         if (d.room_item_id != null && String(d.room_item_id) !== String(st.room.currentItemId)) return;
@@ -674,7 +699,6 @@
       if (i >= 0) echo.splice(i, 1);
       else { tell({ t: "act", from: d.from, a: d.a, to: d.to || "" }); tally(d.from, d.a); }
       if (d.a === "popcorn" && d.to) {
-        if (!mine && d.to === myName()) catchPass(d.from);
         if (d.relay > 1) {
           checkFilm();
           bestRelay = Math.max(bestRelay, d.relay);
