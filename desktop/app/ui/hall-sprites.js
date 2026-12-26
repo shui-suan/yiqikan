@@ -78,6 +78,11 @@
     const n = canvas.width = canvas.height = Math.max(sprite.w, sprite.h), i = cell(sprite, row, col);
     canvas.getContext("2d").drawImage(sprite.img, i % 3 * sprite.w, Math.floor(i / 3) * sprite.h, sprite.w, sprite.h, (n - sprite.w) >> 1, n - sprite.h, sprite.w, sprite.h);
   }
+  /** 按屏幕像素的整数倍显示，点才一样大。room 是最多能占的页面像素。 */
+  function crisp(canvas, room) {
+    const k = global.devicePixelRatio || 1, n = Math.max(1, Math.floor(room * k / Math.max(canvas.width, canvas.height) + .04));
+    canvas.style.width = canvas.width * n / k + "px"; canvas.style.height = canvas.height * n / k + "px";
+  }
   function stage(wake) {
     const sprites = new Map(), seats = new WeakMap();
     function sheetFor(m) {
@@ -122,5 +127,5 @@
     g.restore();
     return true;
   }
-  global.YqkSprites = { ACTS: poses, preset, preview, portrait, compose, decode, stage, valid, cell, reaction };
+  global.YqkSprites = { ACTS: poses, preset, preview, portrait, crisp, compose, decode, stage, valid, cell, reaction };
 })(window);

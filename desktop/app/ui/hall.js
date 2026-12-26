@@ -876,8 +876,8 @@
         for (const b of panel.querySelectorAll("[data-hall-kind]")) {
           const look = { kind: b.dataset.hallKind, hue: current.hue };
           b.setAttribute("aria-pressed",String(!closet.mine && current.kind === look.kind));
-          if (closet.pixel) global.YqkSprites.portrait(b.firstElementChild,look);
-          else thumb(b.firstElementChild, look, "");
+          if (closet.pixel) { global.YqkSprites.portrait(b.firstElementChild,look); global.YqkSprites.crisp(b.firstElementChild,60); }
+          else { b.firstElementChild.removeAttribute("style"); thumb(b.firstElementChild, look, ""); }
         }
         for (const b of panel.querySelectorAll("[data-hall-view]")) b.setAttribute("aria-pressed",String(b.dataset.hallView === choice()));
         panel.querySelector(".hall-picks").classList.toggle("pixel",closet.pixel);

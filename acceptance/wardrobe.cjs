@@ -120,16 +120,34 @@ test("衣柜里试穿不外发，确认后才同步，撤权和停用及时生�
 test("捏人、换色、导入、回退与反复打开时没有重复发送",{timeout:40000},async t=>{
   const {p,click,shot,ask}=await setup(t);
   for(let i=0;i<3;i++) {await p.click("#yqk-btn-hall");await p.click("#yqk-btn-hall");}
+  const tab=name=>p.locator('[data-doll-tab="'+name+'"]').click();
+  const picked=(key,id)=>p.locator('[data-pick="'+key+":"+id+'"]').getAttribute("aria-pressed");
   await click("create");
-  await p.selectOption('[data-recipe="hair"]',"twin");
-  await p.selectOption('[data-recipe="top"]',"fox");
-  await p.selectOption('[data-recipe="wear"]',"yukata");
+  // Only the fitting room is left in the popover.
+  assert.equal(await p.locator(".hall-picks:visible, [data-hall-view]:visible").count(),0);
+  await tab("头饰");
+  await p.click('[data-pick="top:hood"]');
+  await tab("头发");
+  await p.click('[data-pick="hair:twin"]');             // a hood hides every haircut, so it comes off
   await p.fill('[data-recipe="hairColor"]',"#4c3678");
-  await p.check('[data-recipe="glass"]');
+  await p.locator('[data-recipe="hairColor"]').dispatchEvent("change");
+  await tab("头饰");
+  assert.equal(await picked("top",""),"true");
+  await p.click('[data-pick="top:fox"]');
+  await tab("衣服");
+  await p.click('[data-pick="wear:yukata"]');
+  await tab("脸");
+  await p.click('[data-pick="glass:on"]');
+  // Undo steps back one choice at a time, a dragged colour counts as one.
+  await click("undo");
+  assert.equal(await picked("glass","on"),"false");
+  await p.click('[data-pick="glass:on"]');
   await p.waitForTimeout(200);
   await shot("wear-doll");
   await click("make");
   await p.locator(".wear-confirm:visible").waitFor();
+  assert.equal(await p.locator("[data-hall-view]:visible").count(),3);
+  await p.fill(".wear-name","夏祭小狐");
   await click("copy");
   const data = await p.evaluate(()=>transfer);
   assert.match(data,/^YQK-AVATAR-1\/iVBORw0KGgo[\w+/=]+$/);
@@ -163,9 +181,13 @@ test("捏人、换色、导入、回退与反复打开时没有重复发送",{ti
   await p.locator(".wear-list [data-costume][aria-pressed=true]").click();
   await click("edit");
   assert.equal(await p.inputValue('[data-recipe="hairColor"]'),"#4c3678");
-  assert.equal(await p.inputValue('[data-recipe="hair"]'),"twin");
-  assert(await p.isChecked('[data-recipe="glass"]'));
-  await click("create");
+  assert.equal(await picked("hair","twin"),"true");
+  await tab("脸");
+  assert.equal(await picked("glass","on"),"true");
+  await click("back");
+  assert.match(await p.locator(".wear-current").textContent(),/夏祭小狐/);
+  // The name is only for this wardrobe. It never travels with the picture.
+  assert.equal(await p.evaluate(()=>JSON.stringify(sent).includes("夏祭小狐")),false);
   await p.click('[data-hall-kind="cap"]');
   await p.waitForFunction(()=>!me().art && sent.at(-1)?.args.look?.kind==="cap");
   const png=JSON.parse(fs.readFileSync(path.resolve(root,"market/templates/avatar.yqk.json"))).png;
@@ -211,31 +233,44 @@ test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿�
       pic:{x:8,y:12,w:w-16,h:h-110},view,playing:true,house:.4,open:1});
     window.roster=(names)=>stage.tell({t:"seats",list:[...names].map(name=>({name,state:"watch"}))});
     const c=stage.box.querySelector(".hall-row").getContext("2d"),air=stage.box.querySelector(".hall-air").getContext("2d");
-    const clear=c.clearRect.bind(c),image=c.drawImage.bind(c),write=air.fillText.bind(air);
-    const sample=window.sample={overlaps:{},draws:0,labels:0,blocked:0};
+    const clear=c.clearRect.bind(c),image=c.drawImage.bind(c),write=YqkPixel.text,paste=air.drawImage.bind(air);
+    const sample=window.sample={overlaps:{},uneven:0,crossed:0,walked:0,draws:0,labels:0,blocked:0};
+    // Columns and rows that really hold paint. Empty margins may overlap.
+    const solid=(img,sx,sy,sw,sh)=>{
+      const d=img.getContext("2d").getImageData(sx,sy,sw,sh).data;
+      let l=sw,r=-1,t=sh,b=-1;
+      for(let i=3;i<d.length;i+=4)if(d[i]){const p=i>>2,x=p%sw,y=p/sw|0;l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);}
+      return r<0?null:[l,t,r+1,b+1];
+    };
     let row=[];
     c.clearRect=(...a)=>{row=[];clear(...a);};
     c.drawImage=(...a)=>{
-      if(a.length===9 && c.globalAlpha>.12){
-        const [x,y,w,h]=a.slice(-4);
-        for(const b of row) {
-          // Check the actual destination rectangle, not just the target seat.
-          const dx=Math.min(x+w,b.x+b.w)-Math.max(x,b.x);
-          const dy=Math.min(y+h,b.y+b.h)-Math.max(y,b.y);
+      if(a.length===9){
+        const [img,sx,sy,sw,sh,X,Y,W,H]=a,who=[...stage.actors.values()].find(m=>m.lit?.c===img),paint=solid(img,sx,sy,sw,sh);
+        const q=W/sw;
+        // One drawn dot is a whole number of screen dots, the same both ways.
+        if(q!==H/sh||q%1||X%1||Y%1||c.globalAlpha!==1)sample.uneven++;
+        const seated=!!who&&!who.walk;
+        if(!seated){sample.walked++;if(row.some(b=>b.seated))sample.crossed++;}
+        if(paint&&seated)for(const b of row)if(b.seated&&b.img!==img) {
+          const dx=Math.min(X+paint[2]*q,b.r)-Math.max(X+paint[0]*q,b.l);
+          const dy=Math.min(Y+paint[3]*q,b.b)-Math.max(Y+paint[1]*q,b.t);
           if(dx>1 && dy>1) sample.overlaps[phase]=Math.max(dx,sample.overlaps[phase]||0);
         }
-        row.push({x,y,w,h});sample.draws++;
+        if(paint)row.push({img,seated,l:X+paint[0]*q,r:X+paint[2]*q,t:Y+paint[1]*q,b:Y+paint[3]*q});
+        sample.draws++;
       }
       return image(...a);
     };
-    air.fillText=(text,...a)=>{
-      if(text.includes("默契")){
-        const mat=air.getTransform();
-        const y=mat.f/1.25;
+    const labels=new WeakSet();
+    YqkPixel.text=(text,...a)=>{const got=write(text,...a);if(text.includes("默契"))labels.add(got);return got;};
+    air.drawImage=(...a)=>{
+      if(labels.has(a[0])){
+        const y=(a[2]+a[4]/2)/1.25;
         for(const m of stage.actors.values()) if(m.spot && y>m.spot.top[1])sample.blocked++;
         sample.labels++;
       }
-      return write(text,...a);
+      return paste(...a);
     };
     window.phase="开场";scene(880,520);roster("甲乙丙");
   });
@@ -244,14 +279,15 @@ test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿�
   await p.clock.runFor(1600);
   await p.evaluate(()=>{phase="加座";roster("甲乙丙");});
   // Status updates should not restart the entrance, or an active friend never settles.
-  for (let i=0;i<5;i++) {
-    await p.clock.runFor(260);
+  for (let i=0;i<8;i++) {
+    await p.clock.runFor(400);
     await p.evaluate(()=>roster("甲乙丙"));
   }
   assert.equal(await p.evaluate(()=>!!foyer.actors.get("乙").walk),false);
   await p.evaluate(()=>{phase="摸头";foyer.tell({t:"act",from:"甲",a:"pat",to:"丙"});});
   await p.clock.runFor(480);
   assert.equal(await p.evaluate(()=>!!foyer.actors.get("甲").mood.reach),false);
+  assert(await p.evaluate(()=>foyer.actors.get("丙").press>0),"手按下去，脑袋要扁");
   await p.evaluate(()=>{
     phase="默契";
     for(const from of "甲乙丙")foyer.tell({t:"act",from,a:"laugh"});
@@ -265,7 +301,7 @@ test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿�
   await p.evaluate(()=>{phase="连进连出";roster("甲乙丁戊");});
   await p.clock.runFor(160);
   await p.evaluate(()=>roster("甲乙丙丁"));
-  await p.clock.runFor(1800);
+  await p.clock.runFor(3200);
   const measured=await p.evaluate(()=>{
     const names=Array.from(foyer.actors.keys()).sort();
     foyer.destroy();return {...sample,names};
@@ -274,6 +310,8 @@ test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿�
   assert(measured.draws>350 && measured.labels>10,JSON.stringify(measured));
   assert.equal(measured.blocked,0);
   assert.deepEqual(measured.overlaps,{});
+  assert.deepEqual([measured.uneven,measured.crossed],[0,0],"格子要一样大，走路的人在别人身后");
+  assert(measured.walked>20,JSON.stringify(measured));
 });
 
 test("连传只显示最新计数，定向投递不算默契，换房同名也不接收上局延迟动画",{timeout:30000},async t=>{
@@ -285,11 +323,11 @@ test("连传只显示最新计数，定向投递不算默契，换房同名也�
     window.enter=scope=>hall.tell({t:"seats",scope,list:[{name:"甲"},{name:"乙"}]});
     enter(1);
     const air=hall.box.querySelector(".hall-air").getContext("2d");
-    const clear=air.clearRect.bind(air),write=air.fillText.bind(air);
+    const clear=air.clearRect.bind(air),write=YqkPixel.text;
     window.observed={labels:[],simultaneous:0};
     let inFrame=0;
     air.clearRect=(...args)=>{inFrame=0;return clear(...args);};
-    air.fillText=(s,...a)=>{
+    YqkPixel.text=(s,...a)=>{
       if(/默契|接力/.test(s)){
         if(!observed.labels.includes(s))observed.labels.push(s);
         observed.simultaneous=Math.max(++inFrame,observed.simultaneous);

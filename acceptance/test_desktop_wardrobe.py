@@ -67,9 +67,11 @@ async def verify(host, player, guest, viewer):
     print("PASS installation and fitting were local, unmodified guest fetched the confirmed outfit")
     await tap_player(viewer, "#yqk-btn-hall")
     await tap_player(viewer, "[data-wear=create]")
-    await viewer.js("""for(const [k,v] of Object.entries({body:'',hair:'twin',top:'fox',hairColor:'#463787',wear:'yukata'})){
-       const c=q('[data-recipe='+k+']'); c.value=v;c.dispatchEvent(new Event('input'));
-    }""")
+    await viewer.js("""for(const [tab,pick] of [['头饰','top:fox'],['衣服','wear:yukata'],['头发','hair:twin']]){
+       q('[data-doll-tab="'+tab+'"]').click();q('[data-pick="'+pick+'"]').click();
+    }
+    const dye=q('[data-recipe=hairColor]');dye.value='#463787';
+    for(const type of ['input','change'])dye.dispatchEvent(new Event(type));""")
     await shot(viewer, "捏人")
     await tap_player(viewer, "[data-wear=make]")
     await tap_player(viewer, "[data-wear=apply]")

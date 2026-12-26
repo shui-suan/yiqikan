@@ -27,14 +27,14 @@ async def check(app):
     view = u.GetParent(mpv)
     assert view and rig.pid_of(view) == app.proc.pid
 
-    def send(msg, fx=0.5, delta=0):
+    def send(msg, fx=0.5, delta=0, held=False):
         assert rig.pid_of(view) == app.proc.pid
         x, y, width, height = rig.client(view)
         pt = (round(fx * width), height // 2)
         if msg == 0x20a:     # WM_MOUSEWHEEL uses screen coordinates
             pt = x + pt[0], y + pt[1]
         packed = (pt[0] & 65535) | ((pt[1] & 65535) << 16)
-        flags = (delta & 65535) << 16 if delta else int(msg == 0x201)
+        flags = (delta & 65535) << 16 if delta else int(msg == 0x201 or held)
         if not u.PostMessageW(view, msg, flags, packed):
             raise ctypes.WinError()
 
@@ -85,17 +85,33 @@ async def check(app):
     assert await fit(app) == before_lock
     print("PASS normal window: move over mpv restores both lock buttons only, idle fades them")
     await wheel()
+    kinds = "gestures.map(g=>g.kind).join()"
+    await app.js("gestures.length=0")
     await tap()
     await app.until("last.paused", 3)
+    assert await app.js(kinds) == "down,up,tap", await app.js(kinds)
     await tap()
     await app.until("!last.paused", 3)
+    # A drag is neither a tap nor a hold, yet the page still hears the release.
+    await app.js("gestures.length=0")
+    send(0x201, .4)
+    for fx in (.45, .5, .6):
+        send(0x200, fx, held=True)
+        await asyncio.sleep(.03)
+    send(0x202, .6)
+    await app.until(kinds + "==='down,up'", 3)
+    await asyncio.sleep(.5)
+    assert await app.js(kinds) == "down,up", await app.js(kinds)
+    assert not await app.js("last.paused")
+    await app.js("gestures.length=0")
     send(0x201)
     try:
         await app.until("last.rate===2 && !document.querySelector('#yqk-boost').hidden", 3)
     finally:
         send(0x202)
     await app.until("last.rate===1 && document.querySelector('#yqk-boost').hidden", 3)
-    print("PASS tap, hold and release")
+    assert await app.js(kinds) == "down,hold_start,up,hold_end", await app.js(kinds)
+    print("PASS tap, hold, drag and release")
     await tap()
     await tap()
     await app.until("document.querySelector('#yqk-shell').classList.contains('cinema')", 4)

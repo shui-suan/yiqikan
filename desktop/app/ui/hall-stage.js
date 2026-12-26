@@ -758,7 +758,7 @@
       g.setTransform(k, 0, 0, k, 0, 0);
       g.clearRect(0, 0, S.w, cRow.height / k);
       const list = [...actors.values()].sort((x, y) => (x.act && x.act.id === "pat") - (y.act && y.act.id === "pat"));
-      const lift = bars.bottom.now, front = smooth.view, env = { k, P, t: now, beat: beat(), calm: S.calm, dt, house: smooth.house };
+      const lift = bars.bottom.now, front = smooth.view, env = { k, P, slots, t: now, beat: beat(), calm: S.calm, dt, house: smooth.house };
       const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
       for (const m of list) { m.press = 0; m.hands = 0; m.drag = 0; m.mid = S.w / 2; }
       for (const m of list) {                              // 先算每只手按到哪了，脑袋才能同时被压扁

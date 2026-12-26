@@ -14,9 +14,9 @@
   const pack = c => (255 << 24 | c[2] << 16 | c[1] << 8 | c[0]) >>> 0;
   function canvas(w, h) { const c = document.createElement("canvas"); c.width = max(1, w); c.height = max(1, h); return c; }
 
-  /** 一格占几个屏幕像素、座位隔几格。人多了先缩小，再把座位挤一挤。w、h 是屏幕像素。 */
+  /** 一格占几个屏幕像素、座位隔几格。人多了先缩小，再把座位挤一挤。w、h 是屏幕像素。两可的时候取小的，把地方留给画面。 */
   function fit(w, h, n) {
-    let p = clamp(round(h / 225), 1, 16);
+    let p = clamp(round(h / 225 - .15), 1, 16);
     while (p > 1 && n * 34 * p > w * .94) p--;
     return { p, pitch: clamp(floor(w * .94 / p / max(1, n)), 26, 46) };
   }
@@ -423,8 +423,9 @@
       }
       const mess = m.mess > t, flat = cellOf(s, sheets.cell(s, row, col)), c = mess ? messy(flat) : flat, idle = !m.act && !m.walk && !calm;
       const breathe = idle && sin(t * 1.9 + m.phase) > .25 ? 1 : 0, press = m.press || 0;
-      const squash = round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), fat = press > 2.5 ? 2 : 0;
-      const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, shake = mess && m.mess - t < .5 ? (floor(t * 22) % 2 ? 2 : -2) : 0, lean = clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3) + (m.sway || 0) + shake;
+      const spare = max(0, floor((env.slots * P - s.body.w * q) / 2 / P)), sway = max(1, min(5, spare));      // 左右还空着几格：歪身、晃头、压扁都不出这个范围，碰不到邻座
+      const squash = round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), fat = press > 2.5 && spare ? 2 : 0;
+      const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, shake = mess && m.mess - t < .5 ? (floor(t * 22) % 2 ? 2 : -2) : 0, lean = clamp(clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3) + (m.sway || 0) + shake, -sway, sway);
       const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + s.body.foot * q;
       const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power), lit = clamp(n.lit, 0, 1);
       const amb = dark.map((v, i) => lerp(lerp(v, 1, lit), [1.04, .97, .9][i], house * .9));

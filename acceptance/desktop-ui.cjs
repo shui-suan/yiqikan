@@ -3040,6 +3040,70 @@ hallCheck("按住右键选动作，点一下右键就留着，Esc 收起，点�
   assert.deepEqual(await p.evaluate(() => ({ a: sent.at(-1).a, to: sent.at(-1).to })), { a: "pat", to: "阿屿" });
 });
 
+hallCheck("按住朋友的头一直揉，手跟着鼠标走，松开就停；轻点一下只摸一次", async p => {
+  const at = await p.waitForFunction(() => { const m = who("阿屿"), b = document.querySelector(".hall").getBoundingClientRect(); return m.spot && !m.act && { x: b.left + m.spot.head[0], y: b.top + m.spot.head[1] }; });
+  const { x, y } = await at.jsonValue(), pats = () => p.evaluate(() => sent.filter(s => s.a === "pat" && s.to === "阿屿").length), rubbing = () => p.evaluate(() => document.querySelector(".hall-rub") !== null);
+  const paused = await p.evaluate(() => YqkPreview.app.getState().playback.paused);
+  await p.waitForTimeout(300);
+  await p.mouse.move(x, y);
+  await p.waitForSelector(".hall-pet", { state: "attached" });                    // 指到头上，箭头变成手
+  await p.mouse.down();
+  await p.waitForFunction(() => who("阿屿").press > 0 && who("小明").act?.id === "pat");
+  await p.waitForSelector(".hall-rub", { state: "attached" });
+  await p.mouse.move(x + 26, y, { steps: 5 });
+  await p.waitForFunction(() => who("小明").act.rub > .3 && who("阿屿").sway > .5);
+  await p.mouse.move(x - 26, y, { steps: 5 });
+  await p.waitForFunction(() => who("小明").act.rub < -.3 && who("阿屿").sway < -.5);
+  await p.waitForFunction(() => sent.filter(s => s.a === "pat").length >= 3, null, { timeout: 4000 });
+  assert.equal(await p.evaluate(() => who("小明").act.t < 2), true, "接着摸，手不收回去");
+  await p.mouse.move(x - 260, y - 60, { steps: 3 });                              // 拖到别处也不会断，更不会当成拖画面
+  assert.equal(await rubbing(), true);
+  await p.mouse.up();
+  assert.equal(await rubbing(), false);
+  const many = await pats();
+  await p.waitForFunction(() => !who("小明").act, null, { timeout: 3000 });
+  await p.waitForTimeout(700);
+  assert.equal(await pats(), many, "松手以后不再摸");
+  assert(many <= 6, "一秒一次就够，发了 " + many);
+  await p.mouse.click(x, y);
+  await p.waitForTimeout(260);
+  assert.deepEqual([await pats(), await rubbing()], [many + 1, false]);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().playback.paused), paused, "摸头不该暂停影片");
+  await p.mouse.down();                                                           // 揉着揉着人走了
+  await p.waitForSelector(".hall-rub", { state: "attached" });
+  await p.evaluate(() => { const r = YqkPreview.app.getState().room; r.members = r.members.filter(m => m.name !== "阿屿"); YqkPreview.app.hall.update(); });
+  await p.waitForFunction(() => !document.querySelector(".hall-rub"), null, { timeout: 2500 });
+  await p.mouse.up();
+});
+
+hallCheck("摸久了会炸毛，过一会儿自己顺回去", async p => {
+  await p.evaluate(() => { window.again = setInterval(() => room("room.act", { from: "阿屿", a: "pat", to: "小明" }), 800); });
+  await p.waitForFunction(() => who("小明").pats?.n >= 2);
+  await p.evaluate(() => { who("小明").pats.n += 11; });        // 不用真的摸满十五下
+  await p.waitForFunction(() => who("小明").pats.n >= 15 && who("小明").mess > 0);
+  assert.equal(await p.evaluate(() => { const c = document.querySelector(".hall-row"); return c.width > 0 && who("小明").press >= 0; }), true);
+  await p.evaluate(() => clearInterval(again));
+  await p.waitForFunction(() => !who("小明").mess, null, { timeout: 7000 });
+});
+
+hallCheck("按住数字键接着演，聊天里的哈哈哈也会让小人笑，两样都不多发消息", async p => {
+  await p.evaluate(() => { YqkCast.ACTS.laugh.dur = .7; });
+  await p.keyboard.down("1");
+  for (let i = 0; i < 16; i++) { await p.waitForTimeout(70); await p.keyboard.down("1"); }      // 系统按住键时会一直重复
+  await p.keyboard.up("1");
+  const many = await p.evaluate(() => sent.filter(s => s.a === "laugh").length);
+  assert(many >= 2 && many <= 3, "连着演了 " + many + " 遍");
+  await p.waitForFunction(() => !who("小明").act);
+  const before = await p.evaluate(() => sent.length);
+  for (const [text, act] of [["哈哈哈哈太好笑了", "laugh"], ["？？？", "shock"], ["呜呜呜", "cry"], ["666", "clap"], ["awsl", "heart"], ["冲啊！", "cheer"]]) {
+    await p.evaluate(t => room("room.chat", { from: "阿屿", text: t, kind: "chat" }), text);
+    assert.equal(await p.evaluate(() => who("阿屿").act?.id), act, text);
+  }
+  await p.evaluate(() => { who("阿屿").act = null; room("room.chat", { from: "阿屿", text: "这集讲了什么？", kind: "chat" }); });
+  assert.equal(await p.evaluate(() => who("阿屿").act), null, "普通的话不做动作");
+  assert.equal(await p.evaluate(() => sent.length), before, "动作是各自认出来的，不用再发");
+});
+
 hallCheck("轻按 R 不会留下轮盘，按住选择、松开执行，切走窗口取消", async p => {
   await p.mouse.move(400, 300);
   await p.evaluate(() => {
@@ -3294,6 +3358,21 @@ test("正式页面和透明层是两张网页，用频道接上，坐标、动�
   await layer.waitForSelector(".hall-air:not([hidden])", { state: "attached" });
   await p.keyboard.up("q");
   await p.waitForFunction(() => host.asked.filter(a => a[0] === "window.track").at(-1)[1].on === false);
+  // 按在朋友头上：宿主报 down，松手报 up。中间藏起箭头，一直在摸
+  await p.waitForTimeout(350);
+  const pats = () => p.evaluate(() => host.asked.filter(a => a[0] === "plugin.call" && a[1].action === "room.act" && a[1].args.a === "pat").length);
+  let found = 0;
+  for (let x = .34; x < .68 && !(found = await pats()); x += .02) await p.evaluate(async x => {
+    host.event("window.gesture", { kind: "down", x, y: 1.06 });
+    await new Promise(done => setTimeout(done, 25));
+    if (!host.asked.some(a => a[1]?.args?.a === "pat")) host.event("window.gesture", { kind: "up", x, y: 1.06 });
+  }, x);
+  assert.equal(found, 1, "按得到朋友的头");
+  await p.waitForFunction(() => { const t = host.asked.filter(a => a[0] === "window.track").at(-1)[1]; return t.on && t.cursor === false; });
+  await p.waitForFunction(() => host.asked.filter(a => a[1]?.args?.a === "pat").length >= 2, null, { timeout: 3000 });
+  await p.evaluate(() => { host.event("window.gesture", { kind: "up", x: .5, y: .9 }); });
+  await p.waitForFunction(() => host.asked.filter(a => a[0] === "window.track").at(-1)[1].on === false);
+  await p.waitForTimeout(600);
   await p.evaluate(() => { host.event("window.gesture", { kind: "right_down", x: .5, y: .4 }); });
   await layer.waitForSelector(".hall-wheel.in");
   await p.evaluate(() => { host.event("window.track", { x: .36, y: .55 }); });

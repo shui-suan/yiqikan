@@ -819,7 +819,7 @@ async def real_input(tmp):
         release()
         await asyncio.sleep(0.6)
         kinds = [g["kind"] for g in await app.js(gestures)]
-        check("按住画面报长按、松开报结束，不再算单击", kinds == ["hold_start", "hold_end"], kinds)
+        check("按住画面报长按、松开报结束，不再算单击", kinds == ["down", "hold_start", "up", "hold_end"], kinds)
         await drag_onto_picture(app, tmp)
         return True
     finally:
