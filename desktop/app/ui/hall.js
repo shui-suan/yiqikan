@@ -260,28 +260,41 @@
 
     // ---------------------------------------------------------------- 银幕的光
     let lightTimer = 0, lighting = false, bright = null, startled = 0;
-    function shine(live) {
-      if (!live || quiet.matches && bright != null) { clearTimeout(lightTimer); lightTimer = 0; return; }
-      if (!lightTimer && !lighting) lightTimer = setTimeout(sample, 60);
+    // 停住的同一帧只读一次。拖动后即便仍然暂停，也要刷新墙面和肩头的光。
+    let lightLive = false, sampled = null;
+    function stationary(p) { return p.paused || p.ended ? p.pos : quiet.matches ? -1 : null; }
+    function shine(live, wait = 60) {
+      lightLive = live;
+      const p = st.playback, at = stationary(p);
+      if (!live || dead || document.hidden || !p.loaded || p.has_video === false || loading()) {
+        clearTimeout(lightTimer);
+        lightTimer = 0;
+        sampled = null;
+        return;
+      }
+      if (sampled && sampled.entry === p.entry && sampled.at === at) return;
+      if (!lighting && !lightTimer) lightTimer = setTimeout(sample, wait);
     }
     async function sample() {
       lightTimer = 0;
       lighting = true;
-      const p = st.playback;
+      const p = st.playback, at = stationary(p);
+      sampled = null;
       try {
-        if (p.loaded && !loading() && !document.hidden) {
-          const got = await client.request("window.light", {});
-          if (got && Array.isArray(got.rgb) && got.rgb.length === 180) {
-            tell({ t: "light", rgb: got.rgb });
-            const y = got.rgb.reduce((sum, v) => sum + v, 0) / 180;
-            // 画面突然一亮，猫会吓一跳。别太频繁
-            if (bright != null && y - bright > 70 && !p.paused && now() - startled > 90000 && Math.random() < .5) { startled = now(); cat("shock", 60); }
-            bright = y;
-          }
+        const got = await client.request("window.light", {});
+        if (lightLive && !dead && p.entry === st.playback.entry && at === stationary(st.playback) &&
+            got && Array.isArray(got.rgb) && got.rgb.length === 180) {
+          if (at != null) sampled = { entry: p.entry, at };
+          tell({ t: "light", rgb: got.rgb });
+          const y = got.rgb.reduce((sum, v) => sum + v, 0) / 180;
+          // 画面突然一亮，猫会吓一跳。别太频繁
+          if (bright != null && y - bright > 70 && !p.paused && now() - startled > 90000 && Math.random() < .5) { startled = now(); cat("shock", 60); }
+          bright = y;
         }
       } catch (e) { void e; } finally { lighting = false; }
-      if (dead || applied === "off" || hidden || st.playerVisible === false) return;
-      lightTimer = setTimeout(sample, p.paused ? 2200 : quiet.matches ? 1500 : applied === "room" ? 380 : 900);
+      // 读取期间换片或改变了播放状态，尽快取新画面。窗口被遮住时降低重试频率。
+      const changed = p.entry !== st.playback.entry || at !== stationary(st.playback);
+      shine(lightLive, changed ? 60 : at != null ? 2200 : applied === "room" ? 380 : 900);
     }
 
     // ---------------------------------------------------------------- 做动作
