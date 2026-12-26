@@ -152,6 +152,16 @@
     return l;
   }
 
+  /** 轮廓别太光滑：两鬓翘一点，碎刘海顶上有根呆毛。 */
+  function tufts(q, r, view) {
+    const l = new Layer(), side = view === "side";
+    if (r.hair === "short" || r.hair === "fluffy") {
+      if (side) l.runs(r.hair === "short" ? 23 : 26, [[37, 39], [37, 40], [36, 40], [36, 39]], q.base);
+      else { l.runs(22, [[9, 11], [8, 11], [7, 11], [8, 12], [9, 12]], q.base).runs(24, [[7, 7]], q.dark); if (r.hair === "fluffy") l.runs(15, [[9, 10], [8, 10], [8, 10], [9, 10]], q.base).runs(28, [[8, 12], [8, 12], [9, 12]], q.base); l.both(); }
+    }
+    if (r.bangs === "messy") l.runs(4, side ? [[20, 23], [19, 20], [20, 21], [21, 23], [22, 25]] : [[25, 29], [24, 25], [23, 24], [22, 24], [22, 26]], q.base).tint(side ? 20 : 28, 4, q.light);
+    return l;
+  }
   // 双马尾、单马尾、丸子：画左边，照镜子补右边
   const TAIL = [[7, 10], [5, 10], [4, 10], [3, 9], [3, 9], [2, 8], [2, 8], [2, 8], [2, 8], [2, 8], [2, 8], [2, 7], [2, 7], [2, 7], [3, 7], [3, 7], [3, 7], [3, 7], [4, 7], [4, 6], [4, 6], [5, 6], [5, 5]];
   const PONY = [[21, 26], [20, 27], [19, 28], [19, 28], [19, 28], [19, 28], [19, 28], [19, 28], [19, 28], [20, 28], [20, 28], [20, 27], [20, 27], [20, 27], [21, 27], [21, 27], [21, 26], [21, 26], [22, 26], [22, 25], [23, 25], [23, 24]];
@@ -169,8 +179,9 @@
     open: [".LLLL", "LLDDD", ".WDDD", ".WDII", ".WIII", "..iii"],
     happy: ["..LL.", ".L..L", "L...."], tight: ["LL...", "..LL.", "LL..."], sleep: ["L....", ".LLLL"],
     shock: [".LLL.", "LWWWL", "LWDWL", "LWWWL", ".LLL."], half: ["LLLLL", ".WDDD", ".WIII", "..iii"],
+    round: [".DDD.", "DWWDD", "DWDDD", "DDDID", ".III."], melt: [".LLL.", "L...L"],
   };
-  const EYE_ROW = { open: 20, happy: 22, tight: 21, sleep: 23, shock: 20, half: 22 };
+  const EYE_ROW = { open: 20, happy: 22, tight: 21, sleep: 23, shock: 21, half: 22, round: 20, melt: 22 };
   const MOUTH = {
     smile: [27, 22, ["m..m", ".mm."]], laugh: [26, 21, ["mmmmmm", "mrrrrm", ".mttm.", "..mm.."]], o: [27, 22, [".mm.", "mrrm", ".mm."]], big: [26, 21, [".mmmm.", "mrrrrm", "mrrrrm", ".mttm."]],
     wavy: [27, 21, [".m.m..", "m.m.mm"]], cat: [26, 21, ["m.mm.m", ".m..m."]], chew: [27, 22, ["mmmm"]], none: [27, 22, []],
@@ -183,10 +194,11 @@
   }
   /** 五官单独一层，画在刘海下面。 */
   function features(q, mood, dx = 0) {
+    if (q.animal && mood.eyes === "open") mood = { ...mood, eyes: "round" };
     const l = new Layer(), e = EYES[mood.eyes], y = EYE_ROW[mood.eyes], c = { L: q.lash, W: WHITE, D: q.eye.deep, I: q.eye.base, i: q.eye.light };
-    const two = mood.wink ? EYES.happy : e, y2 = mood.wink ? EYE_ROW.happy : y;
+    const two = mood.wink ? EYES.happy : e, y2 = mood.wink ? EYE_ROW.happy : y, straight = mood.eyes === "round";      // 圆眼两只一样，高光都在左上
     l.text(15 + dx, y, e, c);
-    l.text(28 + dx, y2, two.map(r => [...r].reverse().join("")), c);
+    l.text(28 + dx, y2, straight ? two : two.map(r => [...r].reverse().join("")), c);
     if (mood.eyes === "open") { l.set(17 + dx, 22, WHITE).set(28 + dx, 22, WHITE); l.set(18 + dx, 24, q.eye.light).set(30 + dx, 24, q.eye.light); }
     if (mood.eyes === "half") l.set(17 + dx, 23, WHITE).set(28 + dx, 23, WHITE);
     const [my, mx, rows] = MOUTH[q.animal && mood.mouth === "smile" ? "cat" : mood.mouth];
@@ -296,7 +308,7 @@
     l.bar(6, 15, 22, q.light).bar(7, 13, 19, q.light).bar(10, 11, 37, q.dark).bar(11, 13, 36, q.dark);
     return s < 0 ? l : l.flip();
   };
-  const GLASS = [".ggggg.", "g.....g", "g.....g", "g.....g", "g.....g", "g.....g", ".ggggg."];
+  const GLASS = [".ggggg.", "g.....g", "g....wg", "g...w.g", "g.....g", "g.....g", "g.....g", ".ggggg."];
 
   // ---------------------------------------------------------------- 衣服
   // 上身第 31–41 行，腿第 41–46 行。返回 { torso, legs, sleeve, cuff }
@@ -317,8 +329,7 @@
       else if (side) l.bar(31, 21, 28, a.base).bar(32, 21, 29, a.base).bar(33, 24, 29, a.base).box(20, 34, 2, 3, b.base);
       else l.wide(31, [6, 7], a.base).bar(33, 17, 20, a.base).bar(33, 27, 30, a.base).bar(34, 18, 20, a.base).bar(34, 27, 29, a.base).text(20, 34, ["bb..bb", "bblbbb".slice(0, 6), "b.bb.b"], { b: b.base, l: b.light });
     } else if (kind === "tee") {
-      fill(a.base); edge(a.dark); cuff = 3; l.wide(36, [7, 7], white.base).wide(38, [7], a.base);
-      if (side) { fill(a.base); edge(a.dark); l.wide(36, [5, 5], white.base, 25); }
+      fill(a.base); edge(a.dark); cuff = 3; l.wide(36, side ? [5, 5] : [7, 7], white.base, mid);
     } else if (kind === "jacket") {
       fill(a.base); edge(a.dark);
       if (!back && !side) { l.box(21, 31, 6, 11, white.base).bar(31, 20, 27, a.light).bar(32, 20, 20, a.light).bar(32, 27, 27, a.light).box(21, 36, 6, 1, b.base); l.set(20, 36, b.base); }
@@ -396,6 +407,7 @@
       else if (hooded) { hoodEars(out, q, r, true, hx, hy); out.add(hoodBack(q.cloth), q.cloth.line, hx, hy); }
       else {
         if (r.hair === "bun") out.add(strandy(new Layer().runs(4, [[11, 14], [9, 16], [8, 17], [8, 17], [8, 17], [9, 16], [10, 15]], hair.base).both(), hair, 1), hair.line, hx, hy);
+        if (r.top !== "cap" && r.top !== "beret") out.add(tufts(hair, r, view), hair.line, hx, hy);
         out.add(hairBack(hair, r), hair.line, hx, hy);
         if (r.hair === "twin") { out.add(strandy(new Layer().runs(13, TAIL, hair.base), hair, -1).both(), hair.line, hx, hy); for (const x of [7, 36]) out.add(bow(x, 12, q.accent), q.accent.line, hx, hy); }
         if (r.hair === "pony") { out.add(strandy(new Layer().runs(13, PONY, hair.base), hair, 1), hair.line, hx, hy); out.add(bow(21, 12, q.accent), q.accent.line, hx, hy); }
@@ -407,7 +419,7 @@
       for (let x = 0; x < W; x++) for (let y = 12; y < 27; y++) if (top.at(x, y) && !top.at(x, y + 1) && face.at(x, y + 1) === q.skin.base) face.set(x, y + 1, q.skin.dark);
       if (!side && !hooded) { const e = new Layer().box(10, 21, 2, 4, q.skin.base).set(11, 22, q.skin.dark); if (r.hair === "short" && r.bangs === "none") out.add(e.both(), q.skin.line, hx, hy); }
       out.add(face, q.skin.line, hx, hy);
-      if (r.glass) out.add(side ? new Layer().text(11, 19, GLASS, { g: INK }).bar(21, 18, 26, INK) : new Layer().text(14, 19, GLASS, { g: INK }).text(27, 19, GLASS, { g: INK }).bar(21, 21, 26, INK), 0, hx, hy);
+      if (r.glass) out.add(side ? new Layer().text(11, 19, GLASS, q.lens).bar(22, 18, 26, q.lens.g) : new Layer().text(14, 19, GLASS, q.lens).text(27, 19, GLASS, q.lens).bar(22, 21, 26, q.lens.g), 0, hx, hy);
       if (hooded) {
         const inner = side ? new Layer() : top;
         if (side) { const s = hairSide(hair, { ...r, hair: "short" }); for (let y = 0; y < H; y++) for (let x = 23; x < W; x++) s.set(x, y, 0); inner.add(s); }
@@ -415,6 +427,7 @@
         hoodEars(out, q, r, false, hx, hy, side);
         out.add(side ? hoodSide(q.cloth) : hoodFront(q.cloth), q.cloth.line, hx, hy);
       } else {
+        if (r.top !== "cap" && r.top !== "beret") out.add(tufts(hair, r, view), hair.line, hx, hy);
         out.add(top, hair.line, hx, hy);
         if (r.hair === "twin") { if (side) out.add(bow(34, 12, q.accent), q.accent.line, hx, hy); else for (const x of [7, 36]) out.add(bow(x, 12, q.accent), q.accent.line, hx, hy); }
         if (r.hair === "pony" && side) out.add(bow(34, 10, q.accent), q.accent.line, hx, hy);
@@ -444,11 +457,11 @@
     const l = new Layer(), f = q.skin, side = view === "side", back = view === "back";
     const e = side ? earSide(q.animal, f, q.inner) : ears(q.animal, f, q.inner, back, 0), head = new Layer();
     if (side) {
-      head.runs(9, [[18, 30], [15, 33], [13, 35], [12, 36], [11, 37], [11, 37], [10, 38], [10, 38], [10, 38], [10, 38], [10, 38], [10, 38], [10, 38], [9, 38], [9, 38], [9, 38], [9, 37], [10, 37], [11, 36], [12, 35], [14, 33], [17, 29]], f.base);
+      head.runs(9, [[18, 30], [15, 33], [13, 35], [12, 36], [11, 37], [11, 37], [10, 38], [10, 38], [10, 38], [10, 38], [10, 38], [10, 38], [10, 38], [9, 38], [9, 38], [9, 38], [10, 37], [12, 35], [15, 32]], f.base);
       for (let y = 9; y < 31; y++) { let x = 47; while (x > 20 && !head.at(x, y)) x--; head.tint(x, y, f.dark); }
     } else {
-      head.wide(9, [7, 10, 12, 13, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 13, 13, 12, 10, 7], f.base);
-      head.wide(29, [10, 7], f.dark).wide(29, [7], f.base);
+      head.wide(9, [7, 10, 12, 13, 14, 14, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 14, 14, 13, 11, 8], f.base);
+      head.wide(28, [11, 8], f.dark).wide(28, [8], f.base);
     }
     if (back) { head.bar(11, 20, 21, f.dark).bar(11, 26, 27, f.dark).bar(13, 22, 25, f.dark); }
     else if (q.patch) { if (side) head.runs(9, [[22, 29], [22, 31], [23, 32], [24, 32]], q.patch); else head.runs(9, [[25, 30], [25, 33], [26, 35], [27, 36], [28, 37], [30, 37]], q.patch); }
@@ -467,7 +480,7 @@
     if (view === "back") l.runs(34, [[23, 24], [22, 25], [22, 25], [22, 25], [22, 25], [22, 25], [22, 25], [22, 25]], f.dark);
     out.add(l, f.line, 0, body);
     const s = new Layer(), a = q.accent;                   // 围巾
-    s.wide(30, side ? [7, 8, 7] : [9, 10, 9], a.base, side ? 24 : MID).wide(32, side ? [7] : [9], a.dark, side ? 24 : MID);
+    s.wide(30, side ? [8, 9, 9, 8] : [10, 11, 11, 10], a.base, side ? 24 : MID).wide(33, side ? [8] : [10], a.dark, side ? 24 : MID).wide(31, side ? [9] : [11], a.light, side ? 24 : MID);
     if (view === "front") s.box(28, 33, 4, 5, a.base).box(31, 33, 1, 5, a.dark).bar(37, 28, 31, a.light);
     if (view === "back") s.box(16, 33, 4, 6, a.base).box(16, 33, 1, 6, a.dark).bar(38, 16, 19, a.light);
     out.add(s, a.line, 0, body);
@@ -505,6 +518,12 @@
     ];
   }
 
+  /** 自带形象多画三格，不进导出的图：被摸头眯起眼、眨眼、打盹。 */
+  const extras = () => [
+    { mood: { eyes: "melt", mouth: "smile", blush: 2 }, body: 1, over: true, left: [[16, 34], [13, 38], [18, 39]], right: other([[16, 34], [13, 38], [18, 39]]) },
+    { mood: { eyes: "sleep", mouth: "smile", blush: 1 } }, { mood: { eyes: "sleep", mouth: "o", blush: 1 }, body: 1, head: [1, 1] },
+  ];
+
   // ---------------------------------------------------------------- 配方
   const HAIRS = { short: "短发", bob: "波波头", long: "长发", twin: "双马尾", pony: "马尾", bun: "丸子头", fluffy: "蓬蓬头" };
   const FRINGE = { soft: "斜刘海", straight: "齐刘海", messy: "碎刘海", part: "中分", none: "露额头" };
@@ -532,7 +551,7 @@
     const animal = r.body || "", skin = ramp(animal ? r.hairColor : r.skin), cloth = ramp(r.cloth), accent = ramp(r.accent);
     if (!animal) { const [l, c, h] = toLch(r.skin); skin.dark = lch(l * .89, c * 1.75 + .02, h - 14); skin.line = lch(l * .47, .075, 25); }
     return { animal, skin, hair: ramp(r.hairColor), eye: ramp(r.eye), cloth, accent, white: ramp("#f7f6fb"), dark: ramp("#3c3a52"), pants: ramp("#4a4c6b"), shoe: ramp("#e8e3ea"), glow: ramp(r.accent), paw: animal ? { base: ramp(r.hairColor).light } : null,
-      patch: r.patch ? hex(r.patch) : 0, inner: hex("#ffb3b8"), lash: hex("#33243a"), lip: hex("#9c4a4d"), tongue: hex("#8e2f45"), tongue2: hex("#f28b96"), blush: hex("#ff9f9b"), tear: hex("#7cc7ff") };
+      patch: r.patch ? hex(r.patch) : 0, lens: { g: hex("#c98b4b"), w: hex("#eaf6ff") }, inner: hex("#ffb3b8"), lash: hex("#33243a"), lip: hex("#9c4a4d"), tongue: hex("#8e2f45"), tongue2: hex("#f28b96"), blush: hex("#ff9f9b"), tear: hex("#7cc7ff") };
   }
   // 调色时衣柜同时展示八张脸。只画正面中帧，避免每个滑块事件重做 288 帧。
   function portrait(r) {
@@ -540,15 +559,17 @@
     if (!q.animal) q.sleeve = clothes(q, r, "front").sleeve;
     return cell(q,r,poses(q)[0][1]).d;
   }
-  /** 画出整张，返回 144×576 的 ImageData 像素（Uint32，小端 RGBA）。 */
-  function build(r) {
-    const q = colors(r), sheet = new Uint32Array(W * 3 * H * 12), rows = poses(q);
+  /** 画出整张，返回 144×576 的 ImageData 像素（Uint32，小端 RGBA）。more 时最下面多一行，只给本机用。 */
+  function build(r, more = false) {
+    const q = colors(r), rows = poses(q);
+    if (more) rows.push(extras());
+    const sheet = new Uint32Array(W * 3 * H * rows.length);
     if (!q.animal) q.sleeve = clothes(q, r, "front").sleeve;
     rows.forEach((row, j) => {
       const cells = j === 2 ? rows[1].map((p, i) => cell(q, r, rows[1][2 - i]).flip()) : row.map(p => cell(q, r, p));
       cells.forEach((c, i) => { for (let y = 0; y < H; y++) sheet.set(c.d.subarray(y * W, y * W + W), (j * H + y) * W * 3 + i * W); });
     });
-    return { w: W * 3, h: H * 12, rows: 12, d: sheet };
+    return { w: W * 3, h: H * rows.length, rows: rows.length, d: sheet };
   }
 
   global.YqkDoll = { W, H, build, portrait, preset, PRESETS, HAIRS, FRINGE, TOPS, WEAR, BODY, SKINS, hslHex };

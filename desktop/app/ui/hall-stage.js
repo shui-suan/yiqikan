@@ -11,7 +11,8 @@
   "use strict";
   const C = global.YqkCast;
   const { css, mix, hsl, clamp, lerp, ease, ACTS, WHEEL, REST } = C;
-  const { sin, cos, abs, min, max, round, hypot, random, PI } = Math;
+  const X = global.YqkPixel;
+  const { sin, cos, abs, min, max, round, floor, ceil, random, PI } = Math;
   const TAU = PI * 2;
   const el = (tag, name, parent) => { const n = document.createElement(tag); if (name) n.className = name; if (parent) parent.append(n); return n; };
   const WARM = [1, .86, .7], RING = { out: 134, in: 50, size: 300 };
@@ -34,6 +35,9 @@
     const smooth = { house: 0, open: 1, view: 0 };
     const bars = { top: { high: 0, seen: 0, now: 0 }, bottom: { high: 0, seen: 0, now: 0 } };     // 页面的上下栏露出了多少
     let k = 1, R = 40, pitch = 0, bandTop = 0, seatY = 0;
+    let P = 3, u = 3, slots = 46;                          // 像素画风：一格几个屏幕像素、合几个页面像素，座位隔几格
+    const pixels = global.YqkSprites.stage(() => wake(.25)), scene = X.backdrop(), cast = X.troupe(global.YqkSprites);
+    const dots = () => pixels.active;
     const actors = new Map();                              // 名字 → 小人，按座位顺序
     let seats = [];
     const slideTime = .22;
@@ -92,11 +96,12 @@
       canvas.style.width = w + "px"; canvas.style.height = h + "px";
     }
     function place() {
-      const n = max(1, seats.length);
+      const n = max(1, seats.length), f = X.fit(S.w * k, S.h * k, n), dot = dots();
       const base = clamp(S.h * (S.view === "room" ? .0415 : .046), 16, 84);
-      R = min(base, S.w * .9 / (n * 2.86 + .9));
-      pitch = R * 2.86;
-      seatY = S.h - R * 1.2;
+      P = f.p; u = P / k; slots = f.pitch;
+      R = dot ? 14 * u : min(base, S.w * .9 / (n * 2.86 + .9));
+      pitch = dot ? slots * u : R * 2.86;
+      seatY = S.h - (dot ? 17 * u : R * 1.2);
       const band = min(S.h, round(R * 7 + 130));
       if (bandTop !== S.h - band || cRow.width !== round(S.w * k)) {
         bandTop = S.h - band;
@@ -104,7 +109,7 @@
         cRow.style.top = bandTop + "px";
       }
       // 贴近看时分坐左右两角，中间留给字幕
-      const left = Math.ceil(n / 2), tight = R * 2.45;
+      const left = Math.ceil(n / 2), tight = dot ? min(pitch, 42 * u) : R * 2.45;
       seats.forEach((name, i) => {
         const m = actors.get(name);
         if (!m) return;
@@ -112,11 +117,37 @@
         m.front = i < left ? R * 1.75 + i * tight : S.w - R * 1.75 - (n - 1 - i) * tight;
       });
       wallDirty = true;
+      hung = "";
     }
 
     // ---------------------------------------------------------------- 影厅和幕布
+    let hung = "", drape = null, curtain = "";             // 像素影厅现在是按什么尺寸搭的、幕布画的是哪一刻
+    const top = () => round(S.h * k) - ceil(S.h * k / P) * P;                    // 画格从底边对齐，最上面一行可能露半格
+    function hang() {
+      const p = S.pic, key = [S.w, S.h, k, P, p.x, p.y, p.w, p.h, seats.length].join();
+      if (hung === key) return;
+      hung = key; curtain = "";
+      scene.layout(ceil(S.w * k / P), ceil(S.h * k / P), { x: p.x * k / P, y: (p.y * k - top()) / P, w: p.w * k / P, h: p.h * k / P }, seats.length * slots + 6);
+    }
+    function pixelBack(t) {
+      const p = S.pic, w = ceil(S.w * k / P) * P, h = ceil(S.h * k / P) * P, now = [smooth.open, S.open !== smooth.open ? t : "", lit].join();
+      hang();
+      if (curtain !== now) { curtain = now; drape = scene.drawDrape(smooth.open, smooth.house, t, S.open !== smooth.open); }
+      b.setTransform(1, 0, 0, 1, 0, 0);
+      b.imageSmoothingEnabled = false;
+      b.globalCompositeOperation = "copy";
+      b.drawImage(mural, 0, top(), w, h);
+      b.globalCompositeOperation = "destination-out";
+      b.fillRect(round(p.x * k), round(p.y * k), round(p.w * k), round(p.h * k));
+      b.globalCompositeOperation = "source-over";
+      b.drawImage(drape, 0, top(), w, h);
+      b.setTransform(k, 0, 0, k, 0, 0);
+      carve(b, 0);
+    }
+    let mural = null, lit = 0;
     /** 墙和光只画四分之一大，铺上去时再放大：本来就是糊的。 */
     function drawWalls() {
+      if (dots()) { hang(); mural = scene.drawWall(glow, COLS, ROWS, smooth.house); lit++; return; }
       const c = cRoom.getContext("2d"), w = cRoom.width, h = cRoom.height, s = w / S.w, p = S.pic;
       const house = smooth.house;
       for (let i = 0; i < COLS * ROWS; i++) {
@@ -198,7 +229,9 @@
       const on = S.view === "room" || !!flying;
       if (cBack.hidden === on) cBack.hidden = !on;
       if (S.view !== "room" || !(backDirty || S.open !== smooth.open)) return;
+      if (dots() && !mural) return;
       backDirty = false;
+      if (dots()) return pixelBack(t);
       const p = S.pic;
       b.setTransform(k, 0, 0, k, 0, 0);
       b.globalCompositeOperation = "copy";
@@ -292,6 +325,7 @@
         }
         y = max(bars.top.now + p.size*.7, y);
       }
+      if (dots()) { a.restore(); return drawDot(p, x, y, fade); }
       a.translate(x, y);
       a.rotate(p.rot);
       if (p.kind === "text") {
@@ -322,6 +356,31 @@
       }
       a.restore();
     }
+    /** 像素画风的粒子：小图整数倍放大，不转不糊，淡出分几级。 */
+    function drawDot(p, x, y, fade) {
+      let c, q = P;
+      if (p.kind === "paper") {
+        const flat = abs(cos(p.t * p.flip)) < .5;
+        a.save(); a.setTransform(1, 0, 0, 1, 0, 0); a.globalAlpha = ceil(fade * 4) / 4; a.fillStyle = css(p.color);
+        a.fillRect(round(x * k / P) * P, round(y * k / P) * P, flat ? P * 2 : P, flat ? P : P * 2); a.restore();
+        return;
+      }
+      if (p.kind === "text") {
+        if (p.text === "z") c = X.sprite("z");
+        else if (p.text === "！") c = X.sprite("bang");
+        else { c = X.text(p.text, p.color); q = max(1, round(p.size * k * 1.25 / X.GLYPH)); }
+      } else if (p.kind === "heart") c = X.sprite(p.size < R * .34 ? "heart0" : p.size < R * .55 ? "heart1" : "heart2");
+      else if (p.kind === "corn") c = X.sprite(p.size > R * .17 ? "corn1" : "corn0");
+      else if (p.kind === "tear") c = X.sprite("tear");
+      else c = X.sprite(p.kind === "note" ? "note" : p.t < p.life * .55 ? "star" : "dot", p.color);
+      a.save();
+      a.setTransform(1, 0, 0, 1, 0, 0);
+      a.imageSmoothingEnabled = false;
+      a.globalAlpha = ceil(clamp(fade, 0, 1) * 4) / 4;
+      const w = c.width * q, h = c.height * q, pop = p.kind === "text" && p.t < .07 ? q * 2 : 0;       // 冒出来那一下先矮两格
+      a.drawImage(c, round(x * k - w / 2), round(y * k - h / 2) + pop, w, h);
+      a.restore();
+    }
     function stepBits(dt) {
       for (let i = bits.length - 1; i >= 0; i--) {
         const p = bits[i];
@@ -344,6 +403,7 @@
       return { name: info.name, body: C.createBody(), look: null, paint: null, state: "watch", act: null, x: 0, back: 0, front: 0, px: 0, py: 0,
         phase: random() * 9, fidget: 4 + random() * 9, glance: null, talk: 0, blush: 0, peek: 0, walk: null, spot: null, tag: null, npc: !!info.npc, idle: 0, nap: 0 };
     }
+    const leavers = [];                                    // 走掉的人：从别人身后走出去，座位马上让出来
     function setSeats(list) {
       const next = new Map(list.map(i => [i.name, !!i.npc])), first = !seats.length;
       const changed = seats.length !== list.length ||
@@ -352,7 +412,8 @@
       // A vacated slot must be free *before* its neighbours close the gap.
       // A short sparkle remains at the seat, never the departed user's image.
       for (const [name, m] of actors) if (next.get(name) !== m.npc) {
-        if (m.spot && !S.calm) burst(...m.spot.head, 8, m.paint.glow, R * .7);
+        if (dots() && S.view === "room" && !S.calm && m.spot && !m.npc && leavers.length < 6) leavers.push({ m, t: 0, x: m.x, to: m.x < S.w / 2 ? -pitch : S.w + pitch });
+        else if (m.spot && !S.calm) burst(...m.spot.head, 8, m.paint.glow, R * .7);
         drop(m);
       }
       list.forEach((info, i) => {
@@ -390,7 +451,7 @@
         for (const m of actors.values()) {
           if (m.start == null && m.walk) m.walk.t = -slide;
           if (m.start == null || !slide) m.x = lerp(m.back, m.front, smooth.view);
-          if (m.walk) m.walk.from = m.x < S.w / 2 ? -R * 3 : S.w + R * 3;
+          if (m.walk) { m.walk.from = m.x < S.w / 2 ? -R * 3 : S.w + R * 3; if (dots() && S.view === "room") m.walk.time = clamp(abs(m.x - m.walk.from) / (92 * u), .8, 2.6); }
         }
       }
       wake(1);
@@ -403,11 +464,18 @@
       for (const o of actors.values()) if (o !== m && !gone(o) && (!best || abs(o.x - m.x) < abs(best.x - m.x))) best = o;
       return best;
     }
+    const STROKE = .3;                                     // 摸一下多久（秒）
     function perform(name, id, to) {
       const m = actors.get(name), act = ACTS[id];
       if (!m || !Object.hasOwn(ACTS, id) || gone(m)) return;
       const target = to && to !== name ? actors.get(to) : null, near = neighbor(m);
       const toward = o => Math.sign(o.x - m.x) || 1;
+      if (id === "pat" && target && !S.calm && m.act?.id === "pat" && m.act.target === target && m.act.t > .4) {      // 手没拿开，接着摸
+        m.act.t = .4 + (m.act.t - .4) % STROKE;
+        react(target, m, "petted");
+        wake(act.dur);
+        return;
+      }
       m.act = { id, t: 0, target: target && !gone(target) ? target : null, side: near ? toward(near) : m.x < S.w / 2 ? 1 : -1, dir: target ? toward(target) : near ? toward(near) : 1, seen: {} };
       m.idle = 0; m.nap = 0;
       if (S.calm) { const e = m.act; setTimeout(() => { if (m.act === e) { m.act = null; wake(); } }, 1800); }
@@ -485,12 +553,26 @@
         if (e.target) { if (hit("throw", .6)) for (let i = 0; i < 6; i++) send(m, e.target, "corn", { size: R * .19, time: .5 + i * .045, arc: R * (1.1 + random() * .8), late: i }, i ? null : () => react(e.target, m, "bonk")); }
         else if (every(.74, .3, 2.8)) for (let i = 0; i < 2; i++) add({ kind: "corn", x: m.px + (random() - .5) * R * .6, y: m.py - R * .7, vx: (random() - .5) * R * 5, vy: -R * (2.4 + random() * 2), g: R * 20, life: .9, size: R * .15, spin: 6 });
       }
+      if (e.id === "pat" && e.target && !gone(e.target) && dots() && t > .3 && t < 2 && floor(t / STROKE) !== floor(was / STROKE)) stroke(e.target);
       if (e.id === "pat" && e.target && !gone(e.target)) {
         if (hit("start", .25)) react(e.target, m, "petted");
         if (every(.42, .5, 1.9)) add({ kind: "heart", x: e.target.px + (random() - .5) * R, y: e.target.py - R * 2.1, vy: -R * 1.1, vx: (random() - .5) * R * .6, life: 1.2, size: R * .24, color: [255, 128, 150] });
         if (e.target.paint.animal && hit("purr", .8)) word(e.target, "咕噜", { size: R * .46 });
       }
       if (e.id === "hide" && every(.5, .3, 1.7)) add({ kind: "tear", x: spot.head[0] + (random() < .5 ? -1 : 1) * R * 1.1, y: spot.head[1] - R * .3, vx: 0, vy: R * .6, life: .7, size: R * .17 });
+    }
+    /** 又摸了一下。几个人一起摸就一起数，停三秒重新数。 */
+    function stroke(m) {
+      const now = performance.now();
+      if (!m.pats || now - m.pats.at > 3000) m.pats = { n: 0, bit: null };
+      const c = m.pats, side = m.x > S.w / 2 ? -1 : 1;
+      c.n++; c.at = now;
+      if (c.n < 5) return;
+      if (!c.bit || !bits.includes(c.bit)) c.bit = add({ kind: "text", text: "", x: 0, y: 0, vy: 0, life: 1.5, size: R * .5, color: [255, 190, 205] });
+      if (c.bit) Object.assign(c.bit, { text: "摸摸×" + c.n, x: m.px + side * R * 2.5, y: m.py - R * 1.5, t: .08 });
+      if (c.n % 20) return;
+      word(m, m.paint.animal ? "呼噜呼噜" : c.n > 20 ? "要秃啦" : "嘿嘿", { x: m.px, size: R * .62, life: 1.6 });
+      for (let i = 0; i < 9; i++) add({ kind: "heart", x: m.px + (random() - .5) * R * 2, y: m.py - R * 1.8, vx: (random() - .5) * R * 5, vy: -R * (2 + random() * 2.5), g: R * 3, life: 1.3, size: R * (.28 + random() * .4), color: [255, 118, 144] });
     }
     function send(m, target, kind, { size, time, arc }, hit) {
       const from = target.x < m.x ? m.spot.left : m.spot.right;
@@ -500,6 +582,7 @@
         path: { x: from[0], y: from[1], time, arc, hit: hit && (() => { if (!gone(target) && actors.get(target.name) === target) hit(); }), to: () => target.spot ? [target.spot.head[0] + dx, target.spot.head[1] - R * .5] : [target.px, target.py - R] } });
     }
     function react(m, from, id) {
+      if (id === "petted" && m.act?.id === "petted") { m.act.t = min(m.act.t, .5); return; }
       if (gone(m) || (m.act && !ACTS[m.act.id].hidden)) return;
       m.act = { id, t: 0, target: null, side: Math.sign(from.x - m.x) || 1, dir: Math.sign(from.x - m.x) || 1, seen: {} };
       m.nap = 0; m.idle = 0;
@@ -599,10 +682,12 @@
         const w = m.walk;
         w.t = w.t < 0 ? -slide : w.t + dt;
         const v = ease(w.t / w.time);
+        if (dots() && S.view === "room") { p.x = p.y = p.lean = 0; } else {
         p.x = (w.from < m.x ? -.10 : .10) * (1 - v);
         const go = 1 - abs(v * 2 - 1);
         p.y += -.5 * min(1, (1 - v) * 4) + .13 * abs(sin(w.t * 11)) * min(1, go * 4);
         p.lean = (w.from < m.x ? 1 : -1) * .3 * min(1, go * 3); p.gh = (w.from < m.x ? 1 : -1) * 1.3 * min(1, go * 3);
+        }
         m.body.jump({ x: p.x });
         if (w.t >= w.time) {
           m.walk = null;
@@ -660,17 +745,50 @@
       return out;
     }
 
-    const pixels = global.YqkSprites.stage(wake);
     const useSprite = m => pixels.active || !!m.art;
     const reaches = (m, e) => e.target?.spot && !gone(e.target) && !useSprite(m) &&
       !useSprite(e.target) && Math.abs(m.x - e.target.x) <= R * 2.95;
-    function drawRow() {
+    function drawRow(now, dt) {
       g.setTransform(k, 0, 0, k, 0, 0);
       g.clearRect(0, 0, S.w, cRow.height / k);
       const list = [...actors.values()].sort((x, y) => (x.act && x.act.id === "pat") - (y.act && y.act.id === "pat"));
-      const lift = bars.bottom.now, front = smooth.view;
-      for (const m of list) {
+      const lift = bars.bottom.now, front = smooth.view, env = { k, P, t: now, beat: beat(), calm: S.calm, dt, house: smooth.house };
+      const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
+      for (const m of list) { m.press = 0; m.hands = 0; m.mid = S.w / 2; }
+      for (const m of list) {                              // 先算每只手按到哪了，脑袋才能同时被压扁
+        const e = m.act;
+        if (e?.id !== "pat" || !e.target || gone(e.target) || S.calm || !(useSprite(m) || useSprite(e.target))) continue;
+        e.near = C.span(e.t, .05, .3, 2.02, 2.26); e.step = X.PAT[floor(e.t / STROKE * 5) % 5]; e.stack = e.target.hands++;
+        if (e.near > .7) e.target.press = max(e.target.press, e.step[1]);
+      }
+      for (let i = leavers.length - 1; i >= 0; i--) {
+        const q = leavers[i], far = abs(q.to - q.x), time = clamp(far / (92 * u), .8, 2.6);
+        q.t += dt;
+        if (q.t >= time) { leavers.splice(i, 1); continue; }
+        const x = lerp(q.x, q.to, q.t / time);
+        Object.assign(q.m, { act: null, talk: 0, press: 0, face: q.to > q.x ? 2 : 1, walk: { t: q.t, time: 99, from: q.to > q.x ? -1e6 : 1e6 }, state: "watch" });
+        sprite(q.m, x, seatY - lift + 6 * u, lightAtX(x));
+        busyWalk = true;
+      }
+      for (const m of [...list].sort((x, y) => !!y.walk - !!x.walk)) {
         if (m.walk?.t < 0) continue;
+        if (useSprite(m)) {
+          const rise = m.act && dots() ? (X.RISE[m.act.id] || 0) : smooth.house > .45 && dots() ? 3 : 0;
+          m.rise = (m.rise || 0) + (rise * (1 - front) - (m.rise || 0)) * (S.calm ? 1 : min(1, dt * 15));
+          let x = m.x, feet = lerp(seatY + 12 * u, S.h + lerp(50, 9, m.peek) * u, front) - m.rise * u - lift;
+          if (m.walk && dots() && S.view === "room") {     // 从过道走进来，走到座位再坐下
+            const v = clamp(m.walk.t / m.walk.time, 0, 1), sit = ease((v - .86) / .14);
+            x = lerp(m.walk.from, m.x, min(1, v / .9)); feet -= 6 * u * (1 - sit) - 7 * u * sin(sit * PI) * -1;
+          } else if (m.walk) feet += 34 * u * (1 - ease(m.walk.t / m.walk.time));
+          if (m.state === "away") feet += 46 * u * ease(m.since / .8);
+          const light = lightAtX(x);
+          for (const o of list) if (o.act?.id === "cheer" && !S.calm) { const near = max(0, 1 - abs(o.x - x) / (pitch * 1.7)); light.rim = mix(light.rim, o.paint.glow, .7 * near); light.power = max(light.power, .9 * near); }
+          const at = sprite(m, x, feet, light), out = q => [q[0] / k, q[1] / k + bandTop];
+          m.spot = { head: out(at.head), top: out(at.top), left: out(at.left), right: out(at.right) };
+          m.thin = at.thin;
+          m.px = m.spot.head[0]; m.py = m.spot.head[1] + 13 * u;
+          continue;
+        }
         const y = seatY - lift - R * .42 + front * R * lerp(3.05, .75, m.peek), light = lightAtX(m.x);
         if (smooth.house > .01) light.amb = [0, 1, 2].map(i => lerp(1, WARM[i] * 1.04, smooth.house)); else light.amb = [1, 1, 1];
         light.power *= 1 - .45 * smooth.house;
@@ -679,23 +797,58 @@
         m.px = m.x + m.body.now.x * R; m.py = y - m.body.now.y * R;
         const mood = m.mood || {};
         const shift = mood.reach ? { ...mood, reach: { ...mood.reach, y: mood.reach.y - bandTop } } : mood;
-        const at = useSprite(m)
-          ? pixels.actor(g, m, m.x, y - bandTop, R, lerp(pitch, R * 2.45, front), light, S.calm)
-          : C.draw(g, m.paint, m.body, shift, m.x, y - bandTop, R, light);
+        const at = C.draw(g, m.paint, m.body, shift, m.x, y - bandTop, R, light);
         const out = q => [q[0] / k, q[1] / k + bandTop];
         m.spot = { head: out(at.head), top: out(at.top), left: out(at.left), right: out(at.right) };
       }
-      for (const m of list) {
-        const e = m.act;
-        if (e?.id !== "pat" || !e.target?.spot || gone(e.target) || reaches(m,e) || S.calm) continue;
-        const [x,y] = e.target.spot.top;
-        pixels.paw(g,x,y-bandTop,R,e.t,e.dir);
+      if (seats.length && dots() && front < .98) pixelSofa(seatY - lift + front * 30 * u, env);
+      for (const m of list) if (m.act?.near && m.act.target?.spot && !reaches(m, m.act)) drawHand(m, m.act);
+      for (const m of list) if (m.spot && useSprite(m) && m.act && !S.calm && (m.thin || m.act.id === "wave" || m.act.id === "remote")) {
+        const e = m.act, c = X.balloon(e.id), up = e.t < .06 ? -4 : e.t < .12 ? 1 : floor(now * 3) % 2, left = ACTS[e.id].dur - e.t;
+        if (left < .12) continue;
+        g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false;
+        g.drawImage(c, round(m.spot.top[0] * k) + 5 * P, round((m.spot.top[1] - bandTop) * k) - (15 + up) * P, c.width * P, c.height * P);
+        g.restore();
       }
       if (seats.length) {
         const half = seats.length * pitch / 2, down = seatY - lift - bandTop + front * R * 3.2;
-        if (front < .98) drawSofa(S.w / 2 - half, S.w / 2 + half, down, lightAtX(S.w / 2));
+        if (!dots() && front < .98) drawSofa(S.w / 2 - half, S.w / 2 + half, down, lightAtX(S.w / 2));
       }
       carve(g, bandTop);
+    }
+
+    let busyWalk = false;
+    /** 摸头的手：从摸的人那边伸过来，袖子是他衣服的颜色。几只手一起摸就摞起来。 */
+    function drawHand(m, e) {
+      const t = e.target, c = X.handOf(m.paint.animal ? [246, 240, 230] : m.paint.sleeve, m.paint.animal ? "#fff6ea" : undefined), flip = m.x < t.x, a = e.near, [dy] = e.step;
+      const rub = e.rub != null ? e.rub * 7 : sin(e.t * 5.2) * 1.6, x = round(t.spot.top[0] * k) + round((rub + (flip ? -1 : 1) * (1 - a) * 12) * P), y = round((t.spot.top[1] - bandTop) * k) - round((t.press - dy) * P);
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.imageSmoothingEnabled = false;
+      g.globalAlpha = ceil(min(1, a * 1.6) * 4) / 4;
+      g.translate(x, y - (14 + e.stack * 9 + round((1 - a) * 9)) * P);
+      if (flip) g.scale(-1, 1);
+      g.drawImage(c, -11 * P, 0, c.width * P, c.height * P);
+      g.restore();
+    }
+    /** 一人一张座椅，名牌钉在靠背上。字用普通字体按屏幕像素写，再小也清楚。 */
+    function pixelSofa(y, env) {
+      const n = seats.length, y0 = round((y - bandTop) * k), x0 = round(S.w * k / 2 - n * slots * P / 2);
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.imageSmoothingEnabled = false;
+      seats.forEach((name, i) => {
+        const m = actors.get(name), x = x0 + i * slots * P, s = X.seat(slots, !!m?.me), light = lightAtX((x / P + slots / 2) * P / k), house = env.house;
+        const amb = [.36, .33, .46].map((v, j) => lerp(v + light.rim[j] / 255 * .26 * light.power, [1, .9, .82][j], house * .9));
+        g.drawImage(X.relight(s, (m || S).chair || ((m || S).chair = {}), amb, light.rim, light.power * lerp(.9, .3, house)), x, y0, s.w * P, s.h * P);
+        if (!m) return;
+        const text = m.note || m.name, fs = max(11 * k, round(P * 5.2)), p = s.plate;
+        g.font = "600 " + fs + 'px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+        g.textAlign = "center"; g.textBaseline = "middle";
+        g.fillStyle = m.me ? "#ffdf9c" : "#efe4dc";
+        g.fillText(short(text, (p.w - 3) * P), x + (p.x + p.w / 2) * P, y0 + (p.y + p.h / 2) * P + max(1, round(fs * .06)));
+      });
+      g.restore();
     }
 
     // ---------------------------------------------------------------- 激光笔
@@ -872,7 +1025,7 @@
         c.fillStyle = css(mix([24, 25, 32], tint, .42 * h), .86 + .08 * h); c.fill();
         c.lineWidth = 1; c.strokeStyle = h > .1 ? css(mix(tint, [255, 255, 255], .3), .9 * h) : "rgba(255,255,255,.12)"; c.stroke();
         const q = i / n * TAU - PI / 2, r = 91 + 6 * h, s = 80 + 14 * h;
-        if (!global.YqkSprites.reaction(c,sheet,id,cos(q)*r,sin(q)*r,52+8*h))
+        if (!global.YqkSprites.reaction(c, sheet, id, cos(q) * r, sin(q) * r, 74))
           c.drawImage(actIcon(id, wheel.look), cos(q) * r - s / 2, sin(q) * r - s / 2 - 2, s, s);
         const kx = cos(from + .13) * (out - 11), ky = sin(from + .13) * (out - 11);
         c.font = "600 10px Bahnschrift, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "rgba(255,255,255," + (.42 + .5 * h) + ")";
@@ -961,7 +1114,9 @@
       showCard();
       slide = S.calm ? 0 : max(0, slide - dt);
       for (const m of [...actors.values()]) busy = stepActor(m, now, dt) || busy;
-      drawRow();
+      busyWalk = false;
+      drawRow(now, dt);
+      busy = busyWalk || busy;
       stepBits(dt);
       const pens = [...lasers.values()].some(l => l.line.length || l.pts.length), air = bits.length > 0 || pens;
       if (air || airShown) {
@@ -1021,7 +1176,12 @@
     let boxAt = "", audience;
     const hear = {
       wardrobe(m) {
-        pixels.active = m.pixel;
+        if (pixels.active !== m.pixel) {                    // 换画风：座位、墙、幕布都按新的来
+          pixels.active = m.pixel;
+          mural = null; leavers.length = 0; backDirty = true;
+          if (S.w) place();
+        }
+        box.classList.toggle("dots", m.pixel);
         pixels.reset(m.items.map(item => item.art));
         for (const item of m.items) pixels.receive(item);
         wake(.25);
@@ -1060,6 +1220,8 @@
         setSeats(m.list);
       },
       act: m => perform(m.from, m.a, m.to),
+      /** 自己按着左键揉：手跟着鼠标左右走。x 是页面坐标，空的就是松手了。 */
+      rub(m) { const e = actors.get(m.from)?.act; if (e?.id !== "pat" || !e.target) return; if (m.x == null) { e.rub = null; if (e.t < 1.7) e.t = 1.7 + e.t % STROKE; } else { e.rub = clamp((m.x - e.target.x) / (R * 1.1), -1, 1); wake(.3); } },
       relay: setRelay,
       "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },
       fly: setFly,

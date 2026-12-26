@@ -1,0 +1,406 @@
+/* 像素影厅：墙、幕布、沙发、小人的打光，还有飘出来的小玩意。
+ *
+ * 所有东西先画在「画格」上，一格等于 P 个屏幕像素。P 是整数，所以每个点一样大，边缘不糊。
+ * 明暗按点算：底色 ×（环境光 + 银幕颜色 × 远近），远近用 4×4 抖动分级，影片一变整个厅跟着变。
+ * 小人每次只画一整格，外沿按银幕的颜色勾一道光。这里不认识房间，也不管动作从哪来。
+ */
+(function (global) {
+  "use strict";
+  const { abs, min, max, round, floor, ceil, sin, cos, exp, hypot, PI } = Math;
+  const clamp = (v, a, b) => max(a, min(b, v)), lerp = (a, b, k) => a + (b - a) * k;
+  const ease = k => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const pack = c => (255 << 24 | c[2] << 16 | c[1] << 8 | c[0]) >>> 0;
+  function canvas(w, h) { const c = document.createElement("canvas"); c.width = max(1, w); c.height = max(1, h); return c; }
+
+  /** 一格占几个屏幕像素、座位隔几格。人多了先缩小，再把座位挤一挤。w、h 是屏幕像素。 */
+  function fit(w, h, n) {
+    let p = clamp(round(h / 225), 1, 16);
+    while (p > 1 && n * 34 * p > w * .94) p--;
+    return { p, pitch: clamp(floor(w * .94 / p / max(1, n)), 26, 46) };
+  }
+  /** 坐后排时银幕下面要留几格，坐得下一排人。 */
+  const FOOT = 41;
+
+  // ---------------------------------------------------------------- 用字符画的小图
+  const INK = "#2b1f33";
+  const art = {};
+  function icon(name, rows, map) {
+    const w = max(...rows.map(r => r.length)), c = canvas(w, rows.length), g = c.getContext("2d");
+    rows.forEach((row, y) => [...row].forEach((ch, x) => { if (map[ch]) { g.fillStyle = map[ch]; g.fillRect(x, y, 1, 1); } }));
+    return (art[name] = c);
+  }
+  /** 外面描一圈深色边，在什么画面上都看得清。 */
+  function outline(c, color = INK) {
+    const o = canvas(c.width + 2, c.height + 2), g = o.getContext("2d");
+    for (const [x, y] of [[0, 1], [2, 1], [1, 0], [1, 2]]) g.drawImage(c, x, y);
+    g.globalCompositeOperation = "source-in"; g.fillStyle = color; g.fillRect(0, 0, o.width, o.height);
+    g.globalCompositeOperation = "source-over"; g.drawImage(c, 1, 1);
+    return o;
+  }
+  const PINK = { p: "#ff6f91", w: "#ffd9e2", d: "#d9446f" };
+  icon("heart0", [".p.p.", "pwppp", "ppppp", ".ppd.", "..d.."], PINK);
+  icon("heart1", [".pp.pp.", "pwwpppp", "pwppppp", "ppppppd", ".ppppd.", "..ppd..", "...d..."], PINK);
+  icon("heart2", ["..pp...pp..", ".pwwp.pppp.", "pwwpppppppp", "pwppppppppp", "pppppppppdd", ".ppppppppd.", "..ppppppd..", "...ppppd...", "....ppd....", ".....d....."], PINK);
+  icon("corn0", [".ww.", "wwwy", "ywww", ".yw."], { w: "#fff3d0", y: "#f0c566" });
+  icon("corn1", ["..ww.", "wwwww", "wwyww", ".yww.", "..w.."], { w: "#fff6da", y: "#e9b955" });
+  icon("tear", [".b.", "bbb", "bwb", ".b."], { b: "#6cc4ff", w: "#e4f6ff" });
+  icon("star", ["..w..", "..w..", "wwwww", "..w..", "..w.."], { w: "#ffe9a8" });
+  icon("dot", ["ww", "ww"], { w: "#ffe9a8" });
+  icon("z", ["wwwww", "...w.", "..w..", ".w...", "wwwww"], { w: "#cfe0ff" });
+  icon("note", ["..nnn", "..n.n", "..n.n", "..n..", "nnn..", "nnn.."], { n: "#ffd36b" });
+  icon("bang", ["yyyy", "yyyy", "yyyy", "yyyy", ".yy.", ".yy.", ".yy.", "....", ".yy.", ".yy."], { y: "#ffdf5e" });
+  icon("sweat", ["..b", ".bb", "bbb", "bwb", ".b."], { b: "#7fccff", w: "#ffffff" });
+  // 表情泡里的图：只画了四个朝向的形象，做动作时靠它说明在干什么
+  const FACE = { L: "#3a2740", r: "#c8405a", t: "#ff9aa8", b: "#5cb8ff", w: "#ffffff", p: "#ff6f91", y: "#ffd35c", o: "#e4574c", c: "#fff0c4", g: "#58d6a4", v: "#ff7fb0", k: "#8a6a4c", s: "#ffd9c4" };
+  icon("laugh", [".LL.....LL.", "L..L...L..L", "...........", "..LLLLLLL..", "..LrrrrrL..", "...LtttL...", "....LLL...."], FACE);
+  icon("clap", ["....y......", ".y..y..y...", "..y...y....", "...ss.ss...", "..sssssss..", ".sssssssss.", ".sssssssss.", "..sssssss..", "...LL.LL..."], FACE);
+  icon("cheer", ["g.........v", "gg.......vv", ".gg.....vv.", "..gg...vv..", "...gg.vv...", "....L.L....", "....LLL....", "...ss.ss..."], FACE);
+  icon("heart", ["..pp...pp..", ".pwpp.pppp.", ".pwppppppp.", ".ppppppppp.", "..ppppppp..", "...ppppp...", "....ppp....", ".....p....."], FACE);
+  icon("popcorn", ["...cc.cc...", "..ccyccycc.", "..cyccyccc.", "..owwoowwo.", "..owwoowwo.", "...wwoowwo.", "...wwoowwo.", "...wwoowwo."], FACE);
+  icon("shock", ["....oo.oo..", "....oo.oo..", "....oo.oo..", "....oo.oo..", "....oo.oo..", "...........", "....oo.oo..", "....oo.oo.."], FACE);
+  icon("hide", ["LL.......LL", "..LL...LL..", "....L.L....", "..LL...LL..", "LL.......LL", "...........", "...L.L.L...", "..L.L.L.L.."], FACE);
+  icon("cry", ["LLLL...LLLL", ".LL.....LL.", ".bb.....bb.", ".bb.LLL.bb.", ".bbL...Lbb.", ".bb.....bb.", "..b.....b.."], FACE);
+  icon("wave", ["....s.s....", "..s.s.s.s..", "..s.s.s.s..", "..sssssss..", "s.sssssss..", "ssssssss...", ".sssssss...", "...sssss..."], FACE);
+  icon("remote", ["..LL.......", "..LLLL.....", "..LLLLLL...", "..LLLLLLLL.", "..LLLLLLLL.", "..LLLLLL...", "..LLLL.....", "..LL......."], FACE);
+  const bubble = new Map();
+  /** 头顶的表情泡，和 RPG 里的一样。 */
+  function balloon(id) {
+    if (bubble.has(id)) return bubble.get(id);
+    const c = canvas(19, 19), g = c.getContext("2d"), face = art[id] || art.shock, box = (x, y, w, h, f) => { g.fillStyle = f; g.fillRect(x, y, w, h); };
+    box(2, 0, 15, 15, INK); box(1, 1, 17, 13, INK); box(0, 2, 19, 11, INK);
+    box(2, 1, 15, 13, "#fffaf0"); box(1, 2, 17, 11, "#fffaf0"); box(2, 13, 15, 1, "#e3d5cf");
+    box(7, 14, 5, 1, "#fffaf0"); box(6, 15, 7, 1, INK); box(7, 15, 5, 1, "#fffaf0"); box(7, 16, 5, 1, INK); box(8, 16, 3, 1, "#fffaf0"); box(8, 17, 3, 1, INK); box(9, 17, 1, 1, "#fffaf0"); box(9, 18, 1, 1, INK);
+    g.drawImage(face, 4, round(7 - face.height / 2));
+    bubble.set(id, c);
+    return c;
+  }
+
+  const ready = new Map();
+  /** 描好边的小图。给了颜色就整个染成那个颜色。 */
+  function sprite(name, color) {
+    const key = name + (color ? color.map(v => v >> 4).join() : "");
+    if (ready.has(key)) return ready.get(key);
+    let c = art[name];
+    if (color) { c = canvas(c.width, c.height); const g = c.getContext("2d"); g.drawImage(art[name], 0, 0); g.globalCompositeOperation = "source-in"; g.fillStyle = "rgb(" + color.map(v => v | 0).join() + ")"; g.fillRect(0, 0, c.width, c.height); }
+    c = outline(c);
+    ready.set(key, c);
+    return c;
+  }
+
+  // 点阵字：宋体 16 号自带点阵，一个半透明的点都没有，整数倍放大多少都不糊
+  const words = new Map(), GLYPH = 16;
+  function text(value, color, size = GLYPH) {
+    const key = value + "|" + color + "|" + size;
+    if (words.has(key)) return words.get(key);
+    if (words.size > 160) words.clear();
+    const probe = canvas(1, 1).getContext("2d"), font = size + 'px SimSun, NSimSun, "MS Gothic", "Microsoft YaHei", sans-serif';
+    probe.font = font;
+    const w = ceil(probe.measureText(value).width) + 1, c = canvas(w, size + 3), g = c.getContext("2d", { willReadFrequently: true });
+    g.font = font; g.textBaseline = "alphabetic"; g.fillStyle = "#fff";
+    g.fillText(value, 0, size); g.fillText(value, 1, size);                 // 横着错开一格，笔画粗一点
+    const data = g.getImageData(0, 0, w, size + 3), [r, gg, b] = Array.isArray(color) ? color : hex(color);
+    for (let i = 0; i < data.data.length; i += 4) { const on = data.data[i + 3] > 105, y = floor(i / 4 / w) / (size + 2), k = 1.12 - y * .3; data.data.set(on ? [min(255, r * k), min(255, gg * k), min(255, b * k), 255] : [0, 0, 0, 0], i); }
+    g.putImageData(data, 0, 0);
+    const done = outline(c, "#2a1730");
+    words.set(key, done);
+    return done;
+  }
+
+  // ---------------------------------------------------------------- 打光
+  /** 哪些点会被银幕勾亮：头顶最亮，两边次之，往下渐弱。 */
+  function rimOf(d, w, h) {
+    const rim = new Uint8Array(w * h), on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && d[y * w + x] >>> 24 > 127;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y)) {
+      const up = !on(x, y - 1), side = !on(x - 1, y) || !on(x + 1, y), low = clamp(1.15 - y / h, .1, 1);
+      rim[y * w + x] = up ? 255 * clamp(1.35 - y / h, .3, 1) : side ? 190 * low : !on(x, y - 2) ? 110 * low : 0;
+    }
+    return rim;
+  }
+  /** 一格小图上光。src 是 { w, h, d, rim }，结果写进 out（同样大小的画布，带缓存）。 */
+  function relight(src, out, amb, rim, power) {
+    const q = v => round(v * 48), key = [src.id, q(amb[0]), q(amb[1]), q(amb[2]), rim[0] >> 3, rim[1] >> 3, rim[2] >> 3, q(power)].join();
+    if (out.key === key) return out.c;
+    if (!out.c || out.c.width !== src.w || out.c.height !== src.h) {
+      out.c = canvas(src.w, src.h); out.g = out.c.getContext("2d");
+      out.img = out.g.createImageData(src.w, src.h); out.px = new Uint32Array(out.img.data.buffer);
+    }
+    out.key = key;
+    const ar = amb[0] * 256, ag = amb[1] * 256, ab = amb[2] * 256, d = src.d, o = out.px;
+    for (let i = 0; i < d.length; i++) {
+      const c = d[i];
+      if (c < 0x1000000) { o[i] = 0; continue; }
+      let r = min(255, (c & 255) * ar >> 8), g = min(255, (c >> 8 & 255) * ag >> 8), b = min(255, (c >> 16 & 255) * ab >> 8);
+      if (src.rim[i]) { const k = src.rim[i] / 255 * power; r += (rim[0] - r) * k; g += (rim[1] - g) * k; b += (rim[2] - b) * k; }
+      o[i] = c & 0xff000000 | b << 16 | g << 8 | r;
+    }
+    out.g.putImageData(out.img, 0, 0);
+    return out.c;
+  }
+  let ids = 0;
+  const part = (d, w, h) => ({ id: ++ids, w, h, d, rim: rimOf(d, w, h) });
+  const partOf = c => part(new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer), c.width, c.height);
+
+  // ---------------------------------------------------------------- 影厅
+  const LAMP = ["....ssssss....", "...ssssssss...", "...ssssssss...", "..sssssssttt..", "..ssssssstttt.", ".sssssssssttt.", ".ssssssssstttt", "ssssssssssttt.", "......gg......", "......gg......", "......gg......", ".....gggg.....", "....gggggg....",
+    "wwwwwwwwwwwwww", "WWWWWWWWWWWWWW", ".kk........kk.", ".kk.c..... kk.", ".kk.ccc....kk.", ".kkcccccc..kk.", ".kkWWWWWWWWkk.", ".kk........kk.", ".kk........kk.", ".kk........kk.", ".kk........kk."];
+  const PLANT = [".......l........", "..ll..ll...l....", ".lLll.lL..ll....", "..lLLllL.lLl.l..", "...lLLLllLl.ll..", ".ll.lLLlLL.lLl..", "llLl.lLLLllLl...", ".lLLllLLlLLl....", "...lLLLLLLl.ll..", ".lll.lLLLlllLll.", "lLLLlllLLlLLLl..", "..lLLLLLLLLl....", "....lLLLLl......", "......kLk.......", "...oooooooooo...", "...pppppppppO...", "...pppppppppO...", "....ppppppOO....", "....pppppppO....", "....ppppppOO....", ".....ppppOO....."];
+  /** 光太强时往回收，免得颜色发荧光。 */
+  const soft = v => v < .8 ? v : .8 + (v - .8) * .22;
+  function backdrop() {
+    const wall = canvas(1, 1), drape = canvas(1, 1), wg = wall.getContext("2d"), dg = drape.getContext("2d");
+    let A = null, img = null, px = null, dimg = null, dpx = null;
+    /** 尺寸变了：把底色、每个点离银幕多远、被哪一段银幕照到，一次算好。单位都是格。 */
+    function layout(w, h, pic, span) {
+      wall.width = drape.width = w; wall.height = drape.height = h;
+      const c = canvas(w, h), g = c.getContext("2d", { willReadFrequently: true }), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); };
+      const x0 = floor(pic.x), y0 = floor(pic.y), x1 = ceil(pic.x + pic.w), y1 = ceil(pic.y + pic.h), lip = y1 + 1, floorY = lip + 6;
+      // 墙纸：竖条和小菱花
+      box(0, 0, w, h, "#5a3350");
+      for (let x = 0; x < w; x += 12) { box(x, 0, 1, h, "#4a2944"); box(x + 1, 0, 1, h, "#6b3f5e"); }
+      for (let y = 6; y < floorY; y += 12) for (let x = 6; x < w; x += 12) { box(x, y - 1, 1, 3, "#8a5a72"); box(x - 1, y, 3, 1, "#8a5a72"); }
+      // 银幕的木框
+      box(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 5, "#2a1822"); box(x0 - 2, y0 - 2, x1 - x0 + 4, 1, "#a5713f"); box(x0 - 2, y0 - 2, 1, y1 - y0 + 3, "#8a5a34"); box(x1 + 1, y0 - 2, 1, y1 - y0 + 3, "#8a5a34");
+      // 台口和地毯
+      box(0, lip, w, 1, "#c08a52"); box(0, lip + 1, w, 3, "#8a5636"); box(0, lip + 4, w, 1, "#5b3526"); box(0, lip + 5, w, 1, "#2a1720");
+      for (let x = 5; x < w; x += 17) box(x, lip + 1, 1, 3, "#6b4029");
+      box(0, floorY, w, h - floorY, "#6a2b45");
+      for (let y = floorY; y < h; y++) for (let x = 0; x < w; x++) {
+        const u = x + (y % 16 < 8 ? 0 : 8), v = y % 8;
+        if ((u % 16) - 8 === (v < 4 ? v - 4 : 4 - v) + 4 || (u % 16) - 8 === -((v < 4 ? v - 4 : 4 - v) + 4)) box(x, y, 1, 1, "#7f3a52");
+      }
+      box(0, floorY, w, 2, "#3a1628");
+      // 沙发两头：小桌上的台灯、盆栽。放得下才放
+      const things = [], put = (rows, map, x, y) => { rows.forEach((row, j) => [...row].forEach((ch, i) => { if (map[ch]) box(x + i, y + j, 1, 1, map[ch]); })); things.push([x, y, rows[0].length, rows.length]); };
+      let lamp = null;
+      const room = (w - span) / 2;
+      if (room > 34) {
+        const lx = round(w / 2 - span / 2 - min(26, room * .5)), ly = h - LAMP.length - 2;
+        put(LAMP, { s: "#ffdf9e", t: "#f0b96a", g: "#b98643", w: "#a8683f", W: "#744328", k: "#5b3322", c: "#e9dcc4" }, lx, ly);
+        lamp = [lx + 7, ly + 4];
+        put(PLANT, { l: "#69a86a", L: "#3f7b57", k: "#6b4a30", o: "#e0a070", p: "#c67850", O: "#9a5238" }, round(w / 2 + span / 2 + min(26, room * .5)) - 14, h - PLANT.length - 1);
+      }
+      // 顶上的帘头，一荡一荡的，下面镶金边
+      const drop = max(3, min(9, y0));
+      for (let x = 0; x < w; x++) {
+        const u = (x % 18) / 18, deep = round(drop - 2 + sin(u * PI) * 2.2), f = x % 6;
+        box(x, 0, 1, deep, f < 1 ? "#6d1629" : f < 3 ? "#9c2238" : f < 5 ? "#b93347" : "#8a1c32"); box(x, 0, 1, 1, "#5a1022"); box(x, deep, 1, 1, "#e8b45c"); if (x % 3 === 1) box(x, deep + 1, 1, 1, "#b98240");
+      }
+      const alb = new Uint8Array(g.getImageData(0, 0, w, h).data.buffer), n = w * h, near = new Uint16Array(n), fall = new Uint8Array(n), warm = new Uint8Array(n);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x, dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0, dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0, d = hypot(dx, dy * .8);
+        if (!dx && !dy) { fall[i] = 0; continue; }
+        // 银幕四条边排成一圈：上、右、下、左
+        const u = clamp((x - x0) / max(1, x1 - x0), 0, .999), v = clamp((y - y0) / max(1, y1 - y0), 0, .999);
+        near[i] = dy > dx * .6 ? (y > y1 ? 128 : 0) + floor(u * 64) : (x > x1 ? 64 : 192) + floor(v * 64);
+        const streak = y > floorY ? .82 + .36 * ((x * 7 + (x >> 2) * 3) % 5) / 5 : 1;
+        fall[i] = clamp(floor(exp(-d / (y > y1 ? 21 : 15)) * 15.5 * streak + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16);
+        if (lamp) { const e = hypot(x - lamp[0], (y - lamp[1]) * 1.1); warm[i] = clamp(floor(exp(-e / 26) * 15 + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16); }
+        else warm[i] = 0;
+      }
+      const shade = new Set();
+      if (lamp) for (let y = 0; y < 8; y++) for (let x = 0; x < 14; x++) if (LAMP[y][x] === "s" || LAMP[y][x] === "t") shade.add((lamp[1] - 4 + y) * w + lamp[0] - 7 + x);
+      A = { w, h, x0, y0, x1, y1, alb, near, fall, warm, shade, bottom: lip + 5, edge: new Float32Array(256 * 3) };
+      img = wg.createImageData(w, h); px = new Uint32Array(img.data.buffer);
+      dimg = dg.createImageData(w, h); dpx = new Uint32Array(dimg.data.buffer);
+    }
+    /** 银幕四条边现在是什么颜色。glow 是 12×5 个色块。 */
+    function edges(glow, cols, rows) {
+      const e = A.edge, at = (i, j, c) => glow[(clamp(j, 0, rows - 1) * cols + clamp(i, 0, cols - 1)) * 3 + c];
+      const mixAt = (n, u, v, dx, dy) => {
+        const x = u * (cols - 1), y = v * (rows - 1), i = floor(x), j = floor(y), fx = x - i, fy = y - j;
+        for (let c = 0; c < 3; c++) {
+          const near = lerp(lerp(at(i, j, c), at(i + 1, j, c), fx), lerp(at(i, j + 1, c), at(i + 1, j + 1, c), fx), fy);
+          const deep = lerp(lerp(at(i + dx, j + dy, c), at(i + 1 + dx, j + dy, c), fx), lerp(at(i + dx, j + 1 + dy, c), at(i + 1 + dx, j + 1 + dy, c), fx), fy);
+          e[n * 3 + c] = near * .62 + deep * .38;
+        }
+      };
+      for (let i = 0; i < 64; i++) { const u = i / 63; mixAt(i, u, 0, 0, 1); mixAt(64 + i, 1, u, -2, 0); mixAt(128 + i, u, 1, 0, -1); mixAt(192 + i, 0, u, 2, 0); }
+    }
+    function drawWall(glow, cols, rows, house) {
+      edges(glow, cols, rows);
+      const { w, h, alb, near, fall, warm, edge, x0, x1, y0, y1 } = A, amb = [lerp(.17, .8, house), lerp(.15, .66, house), lerp(.25, .6, house)], film = (1 - house * .55) * 2.1 / 16 / 255, lamp = (.1 + house * .9) / 16;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        if (x > x0 && x < x1 && y > y0 && y < y1) { x = x1 - 1; continue; }
+        const i = y * w + x, a = i * 4, n = near[i] * 3, f = fall[i] * film, l = warm[i] * lamp;
+        const r = soft(amb[0] + edge[n] * f + l * 1.15), g = soft(amb[1] + edge[n + 1] * f + l * .78), b = soft(amb[2] + edge[n + 2] * f + l * .42);
+        px[i] = 0xff000000 | min(255, alb[a + 2] * b) << 16 | min(255, alb[a + 1] * g) << 8 | min(255, alb[a] * r);
+      }
+      const glowing = lerp(.34, 1, house);
+      for (const i of A.shade) { const a = i * 4; px[i] = pack([alb[a] * glowing, alb[a + 1] * glowing * lerp(.86, 1, house), alb[a + 2] * glowing * lerp(.7, 1, house)].map(v => v | 0)); }
+      wg.putImageData(img, 0, 0);
+      return wall;
+    }
+    // 幕布：五种红，褶子越收越密
+    const VELVET = ["#4a0f20", "#74182c", "#a3263b", "#c83d4c", "#e0605f"].map(hex), GOLD = ["#8a5a2a", "#d9a04c", "#ffd98a"].map(hex);
+    function drawDrape(open, house, t, moving) {
+      const { w, h, edge, x0, x1, bottom } = A, half = ceil(w / 2) + 1, side = max(8, x0 * .74), tie = bottom * .64, amb = [lerp(.3, .98, house), lerp(.24, .84, house), lerp(.34, .8, house)];
+      dpx.fill(0);
+      for (let y = 0; y < bottom; y++) {
+        // 上面先走，下摆拖在后面
+        const lag = clamp(open * 1.22 - (y / bottom) * .22, 0, 1), o = ease(lag);
+        const cinch = y < tie ? lerp(1, .46, ease(y / tie)) : lerp(.46, .72, Math.sqrt((y - tie) / (bottom - tie)));
+        const sway = moving ? sin(y * .07 - t * 9) * 2.2 * sin(o * PI) : 0, wide = min(half, round(lerp(half, side * cinch, o) + sway)), folds = 6, hem = bottom - y;
+        const top = clamp(1 - y / 10, 0, 1) * .5, low = clamp((y - bottom + 30) / 30, 0, 1) * .3;
+        for (let x = 0; x < wide; x++) {
+          const u = (x + .5) / wide * folds, v = u - floor(u);
+          let tone = v < .16 ? 0 : v < .36 ? 1 : v < .62 ? 2 : v < .8 ? 3 : v < .94 ? 2 : 1;
+          let c = VELVET[tone];
+          if (hem < 5 && hem > 1) c = GOLD[tone > 2 ? 2 : tone > 0 ? 1 : 0];
+          const rope = o > .97 && abs(y - tie) < 2;
+          if (rope) c = GOLD[y < tie - .5 ? 2 : y < tie + .5 ? 1 : 0];
+          const d = max(0, x0 - x), shine = o > .5 ? exp(-d / 12) * 1.25 * (1 - house * .5) / 255 * (tone > 1 ? 1 : .5) : 0, dim = 1 - top - low;
+          for (const right of [0, 1]) {
+            const X = right ? w - 1 - x : x, e = ((right ? 64 : 192) + floor(clamp((y - A.y0) / (A.y1 - A.y0), 0, .99) * 64)) * 3;
+            dpx[y * w + X] = 0xff000000 | min(255, c[2] * dim * soft(amb[2] + edge[e + 2] * shine)) << 16 | min(255, c[1] * dim * soft(amb[1] + edge[e + 1] * shine)) << 8 | min(255, c[0] * dim * soft(amb[0] + edge[e] * shine));
+          }
+        }
+      }
+      dg.putImageData(dimg, 0, 0);
+      return drape;
+    }
+    return { layout, drawWall, drawDrape, get ready() { return !!A; } };
+  }
+
+  // ---------------------------------------------------------------- 沙发
+  const SEAT = 23;                                         // 靠背露出来的高度
+  const seatArt = new Map();
+  /** 从背后看的一张座椅。w 是座位宽，格。 */
+  function seat(w, me) {
+    const key = w + (me ? "+" : "");
+    if (seatArt.has(key)) return seatArt.get(key);
+    const c = canvas(w, SEAT + 6), g = c.getContext("2d", { willReadFrequently: true }), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); };
+    const C = { line: "#2d0c1c", deep: "#6a1a30", base: "#94273f", light: "#b83a4e", hi: "#d85f66" }, l = 2, r = w - 3;
+    // 靠背：圆角、滚边、竖着的软包线
+    for (let y = 0; y < SEAT + 6; y++) {
+      const cut = [5, 3, 2, 1, 1][y] || 0;
+      box(l + cut, y, r - l + 1 - cut * 2, 1, C.base);
+      box(l + cut, y, 1, 1, C.light); box(r - cut, y, 1, 1, C.deep); box(r - cut - 1, y, 1, 1, C.deep);
+    }
+    box(l + 5, 0, r - l - 9, 1, C.hi); box(l + 3, 1, r - l - 5, 1, C.light); box(l + 3, 3, r - l - 6, 1, C.deep);
+    for (let x = l + 7; x < r - 4; x += 8) for (let y = 4; y < SEAT + 6; y++) box(x, y, 1, 1, y % 2 ? C.deep : C.base);
+    // 名牌：深色底、铜边，字在外面用普通字体写，才清楚
+    const pw = min(w - 8, 36), px = round((w - pw) / 2), py = 6;
+    box(px + 1, py, pw - 2, 11, me ? "#e9b45e" : "#8d6440"); box(px, py + 1, pw, 9, me ? "#e9b45e" : "#8d6440"); box(px + 1, py + 1, pw - 2, 9, "#261620"); box(px + 1, py + 1, pw - 2, 1, "#3a2430");
+    // 扶手
+    for (const x of [0, w - 2]) { box(x, 5, 2, SEAT, "#4a2030"); box(x, 5, 2, 1, "#8a5534"); box(x, 6, 2, 1, "#6b3d28"); }
+    const done = partOf(c);
+    done.plate = { x: px, y: py, w: pw, h: 11 };
+    seatArt.set(key, done);
+    return done;
+  }
+
+  // ---------------------------------------------------------------- 摸头的手
+  // 掌心朝下，袖子是摸的人衣服的颜色，一眼看得出是谁的手
+  const HAND = [
+    "......................LLLLL.", ".....................LccccCL", "....................LcccccCL", "...................LLccccCCL", ".................LLcccccCCL.", "................LcccccccCL..", "...............LccccccCCCL..", "...............LwwccccCCL...", "..............LwwwwwccCL....", "..............LssswwwwL.....",
+    ".......LLLLLLLsssssssL......", ".....LLssssssssssssssL......", "....LsshhhssssssssssSL......", "...LsshhsssssssssssSSL......", "..LssssssssssssssssSSL......", "..LsssssssssssssssSSLsL.....", "..LsssLssssLssssLsssLssL....", "..LsssLssssLssssLsssLssL....", "..LsssLssssLssssLsssLLL.....", "..LSssLSsssLSsssLSssL.......", "...LLL.LLLL.LLLL.LLL........"];
+  const hands = new Map();
+  function handOf(tint, skin = "#ffe3d3") {
+    const key = tint.map(v => v >> 3).join() + skin;
+    if (hands.has(key)) return hands.get(key);
+    if (hands.size > 40) hands.clear();
+    const c = canvas(28, HAND.length), g = c.getContext("2d"), dark = tint.map(v => v * .72), s = hex(skin), map = { L: [58, 34, 52], s, h: s.map(v => v + (255 - v) * .6), S: [s[0] * .94, s[1] * .8, s[2] * .77], c: tint, C: dark, w: [250, 246, 240] };
+    HAND.forEach((row, y) => [...row].forEach((ch, x) => { const v = map[ch]; if (v) { g.fillStyle = "rgb(" + v.map(n => n | 0).join() + ")"; g.fillRect(x, y, 1, 1); } }));
+    hands.set(key, c);
+    return c;
+  }
+  /** 一下一下地拍：手往下落多少格、脑袋压扁多少格。 */
+  const PAT = [[0, 0], [4, 3], [6, 5], [4, 3], [1, 1]];
+
+  // ---------------------------------------------------------------- 小人
+  /** 每个动作怎么翻那三格。b 是全场共用的拍子。 */
+  const PLAY = {
+    laugh: t => [0, 1, 2, 1][floor(t * 9) % 4], clap: t => [0, 1, 2, 1][floor(t * 11) % 4],
+    cheer: (t, b) => { const w = sin(b * PI * 2); return w < -.35 ? 0 : w > .35 ? 2 : 1; },
+    heart: t => t < .14 ? 0 : t < .28 ? 1 : floor((t - .28) * 2.4) % 2 ? 1 : 2, popcorn: t => [0, 0, 1, 2, 2, 1][floor(t * 6.5) % 6],
+    shock: t => t < .32 ? 0 : 1 + floor(t * (t < 1.1 ? 16 : 5)) % 2, hide: t => t > 1.75 && t < 2.75 ? 2 : floor(t * 13) % 2, cry: t => [0, 1, 2, 1][floor(t * 5) % 4],
+  };
+  /** 站起来多高（格），免得手上的动作被沙发挡住。 */
+  const RISE = { laugh: 9, clap: 9, cheer: 5, heart: 9, popcorn: 10, shock: 7, hide: 6, cry: 6, wave: 7, petted: 3, pat: 5, remote: 3, bonk: 2 };
+  const RING = [3, 1, 0, 2];                               // 转身的顺序：背、左、正、右
+
+  function troupe(sheets) {
+    /** 一格画拆出来备用：点、外沿、上下左右留了多少空。 */
+    function cellOf(s, index) {
+      s.parts = s.parts || [];
+      if (s.parts[index]) return s.parts[index];
+      const d = new Uint32Array(s.w * s.h), x0 = index % 3 * s.w, y0 = floor(index / 3) * s.h, stride = s.w * 3;
+      for (let y = 0; y < s.h; y++) d.set(s.pixels.subarray((y0 + y) * stride + x0, (y0 + y) * stride + x0 + s.w), y * s.w);
+      const p = part(d, s.w, s.h);
+      p.top = 0;
+      while (p.top < s.h && !d.subarray(p.top * s.w, p.top * s.w + s.w).some(v => v >>> 24)) p.top++;
+      return (s.parts[index] = p);
+    }
+    /** 别的尺寸的形象也坐得下：按站着的样子量身高，再取整数倍。 */
+    function zoom(s, P) {
+      if (!s.body) {
+        let l = s.w, r = 0, t = s.h, b = 0;
+        for (const i of [1, 10]) if (s.present[i]) { const c = cellOf(s, i); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (c.d[y * s.w + x] >>> 24) { l = min(l, x); r = max(r, x); t = min(t, y); b = max(b, y); } }
+        s.body = { w: max(8, r - l + 1), h: max(12, b - t + 1), foot: s.h - 1 - b };
+      }
+      return clamp(round(42 * P / s.body.h), 1, max(1, floor(48 * P / s.body.w)));
+    }
+    /** 画一格。squash 大于 0 抽掉几行压扁，小于 0 多画几行拉长；fat 往两边鼓出几列。x 是中线，y 是脚底。 */
+    function blit(g, c, x, y, q, top, squash = 0, fat = 0) {
+      const w = c.width, h = c.height, cuts = (n, a, b) => Array.from({ length: abs(n) }, (_, i) => floor(a + (b - a) * (i + .5) / abs(n)));
+      const slice = (size, n, a, b) => {                   // [从哪, 多长, 画到哪]
+        const out = []; let from = 0, at = 0;
+        for (const cut of cuts(n, a, b)) { out.push([from, cut - from, at]); at += cut - from; from = n > 0 ? cut + 1 : cut; if (n < 0) { out.push([cut, 1, at]); at += 1; } }
+        out.push([from, size - from, at]);
+        return out;
+      };
+      const ys = slice(h, clamp(squash, -4, 9), top + 2, h * .8), xs = slice(w, -fat, w * .3, w * .7), W = w + fat, H = h - clamp(squash, -4, 9);
+      const X = round(x - W * q / 2), Y = round(y - H * q);
+      for (const [sy, sh, dy] of ys) if (sh > 0) for (const [sx, sw, dx] of xs) if (sw > 0) g.drawImage(c, sx, sy, sw, sh, X + dx * q, Y + dy * q, sw * q, sh * q);
+      return H * q;
+    }
+    const facing = (m, s) => {                             // 想朝哪边
+      const n = m.body.now, id = m.act && m.act.id, turn = n.gb + n.gh * .82;
+      if (id === "cheer") return 3;
+      if (id && (PLAY[id] || id === "wave" || id === "petted")) return 0;
+      if (id === "pat") return m.act.dir > 0 ? 2 : 1;
+      if (m.walk) return m.walk.t < m.walk.time * .8 ? (m.walk.from < m.x ? 2 : 1) : 3;
+      if (m.talk > 0 || abs(turn) > 2.05) return 0;
+      return abs(turn) > .7 ? (turn > 0 ? 2 : 1) : 3;
+    };
+    /** 不会一下子变脸：背面到正面要先经过侧面。 */
+    function turn(m, want, dt, calm) {
+      if (m.face == null || calm) { m.face = want; m.turning = 0; return; }
+      if (m.face === want) { m.turning = 0; return; }
+      m.turning = (m.turning || 0) + dt;
+      if (m.turning < .07) return;
+      m.turning = 0;
+      const a = RING.indexOf(m.face), b = RING.indexOf(want), d = (b - a + 4) % 4, right = m.act ? m.act.side > 0 : m.x < (m.mid || 0);
+      m.face = RING[(a + (d === 1 ? 1 : d === 3 ? 3 : right ? 3 : 1)) % 4];
+    }
+    /** env：k 屏幕像素比，P 一格几像素，light 银幕的光，house 场灯，t、beat、calm、dt。feet 是脚底（页面坐标，相对画布）。 */
+    function actor(g, m, s, x, feet, env) {
+      const { k, P, light, house, t, beat, calm, dt } = env, q = zoom(s, P), n = m.body.now, id = m.act && m.act.id, act = sheets.ACTS.indexOf(id);
+      turn(m, facing(m, s), dt, calm);
+      const full = act >= 0 && s.present[(act + 4) * 3 + 1], ready = id === "cheer" || m.face === 0;
+      let row = m.face, col = 1;
+      if (full && ready) { row = act + 4; col = calm ? 1 : PLAY[id](m.act.t, beat); }
+      else if (m.walk && m.walk.t >= 0) col = [0, 1, 2, 1][floor(m.walk.t * 9) % 4];
+      else if (!calm && act >= 0) col = floor(m.act.t * 6) % 2 ? 0 : 2;            // 只画了四个朝向：原地踏两步
+      if (s.extra && row === 0 && !m.act?.id?.match(/wave/)) {                      // 自带形象多三格：眯眼、眨眼、打盹
+        if (id === "petted" || m.press > 0) { row = 12; col = 0; } else if (m.state === "doze" || m.nap > .6) { row = 12; col = 2; } else if (!calm && (t + m.phase * 3) % 3.7 < .12) { row = 12; col = 1; }
+      }
+      const c = cellOf(s, sheets.cell(s, row, col)), idle = !m.act && !m.walk && !calm;
+      const breathe = idle && sin(t * 1.9 + m.phase) > .25 ? 1 : 0, press = m.press || 0;
+      const squash = round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), fat = press > 2.5 ? 2 : 0;
+      const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, lean = clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3);
+      const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + s.body.foot * q;
+      const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power), lit = clamp(n.lit, 0, 1);
+      const amb = dark.map((v, i) => lerp(lerp(v, 1, lit), [1.04, .97, .9][i], house * .9));
+      const pic = relight(c, m.lit || (m.lit = {}), amb, light.rim, light.power * lerp(.95, .45, max(lit * .6, house)));
+      g.imageSmoothingEnabled = false;
+      const high = blit(g, pic, cx, base, q, c.top, squash, fat), headY = base - high + (c.top - 0) * q;
+      return { head: [cx, headY + 12 * P], top: [cx, headY], left: [cx - 11 * P, base - 11 * P], right: [cx + 11 * P, base - 11 * P], thin: act >= 0 && !full };
+    }
+    return { actor, zoom, cellOf };
+  }
+
+  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PAT, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, seat, handOf, troupe, canvas, hex, BAYER };
+})(window);
