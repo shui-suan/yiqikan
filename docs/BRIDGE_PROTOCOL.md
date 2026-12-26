@@ -403,16 +403,21 @@ class BridgePlugin:
 
 ## 放映厅互动
 
+桌面内置插件 `hall` 负责开关及本地图片校验。`plugin.call` 的 `action` 为 `import` 时传 `args: {png}`，不传文件名。返回清理后的 `{art,png,width,height,rows}`。图片规则见[形象制作指南](AVATAR.md)。`market.avatars`、`market.avatar` 查询本机已授权的衣柜，不会把图片发给房间。
+
 房间状态的 `playback.ended` 表示本机正在跟看的影片已由服务器确认结束。它和顶层的 `ended`（离房原因）含义不同。个人回看、尚未加入同看或尚未载入相同影片时，该标志不会触发房间散场小票。切回自己的影片时不自动向房间发送鼓掌。
 
 通过 `plugin.call` 调用 `sync`。从 `room_updated` 或初始化快照取得 `hall`、`room_session` 和 `members[].look`。旧服务器的 `hall` 为 false。每次调用都要传当前 `room_session`。它只供本机窗口校验，不会发给其他人。
 
 | 操作 | 参数示例（省略 room_session） | 结果 |
 | --- | --- | --- |
+| `room.art_put` | `{"art":"…","png":"…"}` | 会话须支持 `art`。仅校验并暂存到本机，返回 `{art}`。 |
+| `room.art_get` | `{"art":"…"}` | 只对当前成员穿着的图有效。相同请求合并，返回经过校验的图及尺寸。 |
+| `room.look` | `{"look":{"kind":"own","hue":0,"art":"…"}}` | 确认穿上后引用刚暂存的形象。此时才向同一房间提供 PNG。 |
 | `room.look` | `{"look":{"kind":"cat","hue":28}}` 或 `{"look":null}` | 回传规范化形象，成员表随后更新 |
 | `room.act` | `{"a":"laugh"}` 或 `{"a":"popcorn","to":"乙"}` | `sent` 表示是否已经交给本机连接 |
 | `room.act` | `{"a":"point","on":true,"room_item_id":3,"room_revision":9,"pts":[[0.3,0.8]]}` | 可带上落笔时的 `room_item_id` 和 `room_revision`（`playback.rev`），换片、跳转后旧点失效。松手发 `{"a":"point","on":false}` |
 
 本机收到 `plugin.event`，名称为 `room.act`，`data` 含当前接收方的 `room_session`、`from`、`a` 及可选的 `to` 或 `on` 和 `pts`。收到旧会话的事件应直接丢弃。坐标事件也附带 `room_item_id` 和 `room_revision`，只用于当前画面。切换到个人观看或更换房间时清空笔迹，重新按键才能分享。爆米花接力时，事件里的 `relay` 为服务器确认的次数，自己的回声也可用来更新次数。对已经在本机播放的动作，按 `from` 忽略自己的回声。动作不进入聊天记录，指针静止需低频刷新，若连续约一秒无数据，界面应自行收起指针。
 
-过期会话返回 `STALE_ROOM`，不支持的服务端返回 `NO_HALL`，无效动作或目标返回 `BAD_REQUEST`。触发限速或当前不能指画面时返回 `{"sent":false}`。线上的字段范围见 [房间协议](PROTOCOL.md#放映厅协议-1-可选)。
+过期会话返回 `STALE_ROOM`，不支持互动的服务端返回 `NO_HALL`，不支持图片时返回 `NO_ART`，无效动作或目标返回 `BAD_REQUEST`。触发限速或当前不能指画面时返回 `{"sent":false}`。线上的字段范围见 [房间协议](PROTOCOL.md#放映厅协议-1-可选)。

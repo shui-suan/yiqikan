@@ -1,6 +1,6 @@
 # 声明式插件开发指南 · API 1
 
-[使用说明](../market/README.md) · [示例和历史版本](../market/packages/) · [校验器](../scripts/yiqikan/yqk/market/schema.py) · [索引工具](../tools/build_market.py)
+[使用说明](../market/README.md) · [像素形象制作](AVATAR.md) · [离线工坊](../tools/avatar_studio.html) · [示例和历史版本](../market/packages/) · [校验器](../scripts/yiqikan/yqk/market/schema.py) · [索引工具](../tools/build_market.py)
 
 ## 做一个可安装的插件
 
@@ -22,13 +22,13 @@
 }
 ```
 
-也可复制[休息提醒](../market/templates/break.yqk.json)、[弹幕预设](../market/templates/danmaku.yqk.json)、[斜切进度条](../market/templates/seekbar.yqk.json)、[波浪进度条](../market/templates/wavebar.yqk.json)或[主题配色](../market/templates/theme.yqk.json)模板。作者只定义元数据、类型和数字参数。宿主不接受 JavaScript、Python、Lua、表达式、外部资源、命令、回调、自定义 HTML 或 CSS。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
+也可复制[休息提醒](../market/templates/break.yqk.json)、[弹幕预设](../market/templates/danmaku.yqk.json)、[斜切进度条](../market/templates/seekbar.yqk.json)、[波浪进度条](../market/templates/wavebar.yqk.json)、[主题配色](../market/templates/theme.yqk.json)或[形象](../market/templates/avatar.yqk.json)模板。预设只定义元数据、类型和数字参数。形象包另附一张静态 PNG。宿主不接受 JavaScript、Python、Lua、表达式、外部资源、命令、回调、自定义 HTML 或 CSS。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
 
 ### 字段
 
 | 字段 | 规则 |
 | --- | --- |
-| `schema` | 必须为整数 1。仅支持下列字段，全部必填。 |
+| `schema` | 必须为整数 1。以下字段全部必填。仅当 `kind` 为 `avatar` 时，还必须提供顶层字段 `png`。 |
 | `id` | `author.plugin`，两个片段都以小写字母开头，后续仅小写字母、数字或连字符，分别为 2–24、2–31 个字符。不要使用其他人的命名空间。 |
 | `version` | 3 段以点号分隔的 0–9999 整数，无多余前导零。按数字比较，如 1.10.0 高于 1.9.0。 |
 | `name`、`author` | 非空纯文本，分别最多 40、48 个字符。相同插件不同版本必须保持作者和类型一致。 |
@@ -43,6 +43,7 @@
 | `seekbar` | `ui.seekbar` | 必须同时提供「斜切进度条」中的六个有限数字 |
 | `wavebar` | `ui.seekbar` | 必须同时提供「波浪进度条」中的七个有限数字 |
 | `theme` | `ui.theme` | 仅调整本机界面配色，必须同时提供「主题配色」中的四个有限数字 |
+| `avatar` | `hall.avatar` | `defaults` 为空对象，`png` 为规范化透明 PNG 的 Base64。可同时启用多套，须在本机确认穿上才用于放映厅。见[形象规范](AVATAR.md)和 [JSON Schema](../market/avatar.schema.json) |
 
 ### 斜切进度条
 
@@ -94,7 +95,7 @@
 
 ### 通用限制
 
-单包最大 8192 字节。只接受 UTF-8 JSON。重复字段、非有限浮点、超过 12 层嵌套、错误类型或未声明的字段均被拒绝。模板数据不包含 HTML 或 URL 入口，所有显示文字都按文本转义。包中的 `author` 是作者自述。哈希用于一致性检查，不能证明发布者身份。
+形象包上限 58 KiB，其他包上限 8192 字节。只接受 UTF-8 JSON。重复字段、非有限浮点、超过 12 层嵌套、错误类型或未声明的字段均被拒绝。模板数据不包含 HTML 或 URL 入口，所有显示文字都按文本转义。包中的 `author` 是作者自述。哈希用于一致性检查，不能证明发布者身份。
 
 ## 静态仓库工作流
 
@@ -105,6 +106,7 @@ python -B tools/build_market.py --validate market/templates/danmaku.yqk.json
 python -B tools/build_market.py --validate market/templates/seekbar.yqk.json
 python -B tools/build_market.py --validate market/templates/wavebar.yqk.json
 python -B tools/build_market.py --validate market/templates/theme.yqk.json
+python -B tools/build_market.py --validate market/templates/avatar.yqk.json
 python -B tools/build_market.py --validate market/templates/break.yqk.json
 ```
 
@@ -118,6 +120,7 @@ python -B tools/build_market.py --root my-market --new danmaku --id studio.upper
 python -B tools/build_market.py --root my-market --new seekbar --id studio.mint --name "薄荷进度条" --author "Studio"
 python -B tools/build_market.py --root my-market --new wavebar --id studio.wave --name "林间流光" --author "Studio"
 python -B tools/build_market.py --root my-market --new theme --id studio.ocean --name "海蓝主题" --author "Studio"
+python -B tools/build_market.py --root my-market --new avatar --id studio.pilot --name "夜航员" --author "Studio"
 python -B tools/build_market.py --root my-market
 python -B tools/build_market.py --root my-market --check
 ```
@@ -131,9 +134,9 @@ python -B tools/build_market.py --root my-market --check
 1. 准备目录 `market/packages/<id>/<version>.yqk.json`，目录名和文件名要与清单相符。保留老版本便于检查改动，禁止原地改写已经发布的版本。不要在包目录放脚本、链接文件或说明文档。
 2. 运行下面的生成和测试命令。另建独立仓库时，可给生成命令加 `--root 路径`，其下也要有 `packages/`。只对受审源树运行工具。
 3. 审核生成差异，包括作者归属、所有版本、权限与更新说明。审核后才可按仓库权限流程发布。生成工具只在本机写入文件，不调用 Git，也不会上传。
-4. 新客户端手动刷新时固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v2.json`。由维护者把该文件发布到仓库 main 后，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
+4. 新客户端手动刷新时固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v3.json`。仅当服务返回 404 时回退读取 `index.v2.json`。由维护者把该文件发布到仓库 main 后，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
 
-完整目录 `index.v2.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。两类进度条和主题只进入完整目录。v0.9.0 读取混合目录时会先核对元数据、摘要和标识冲突，再跳过未知的 `wavebar`，继续展示支持的插件。给原有的 `seekbar` 多加字段会使 v0.9.0 拒绝整个目录。构建工具、离线导入和安装仍严格拒绝不支持的类型。
+完整目录 `index.v3.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。形象只进入 v3。`index.v2.json` 保留两类进度条、主题、弹幕和提醒，避免图片大小超出旧版限制。v0.9.0 读取混合目录时会先核对元数据、摘要和标识冲突，再跳过未知的 `wavebar`，继续展示支持的插件。给原有的 `seekbar` 多加字段会使 v0.9.0 拒绝整个目录。构建工具、离线导入和安装仍严格拒绝不支持的类型。
 
 若仓库中有休息提醒或弹幕预设，生成器会把这两类另存为兼容目录 `index.json`。请勿手工把新类型加入兼容目录，v0.8.0 遇到未知类型会拒绝整份索引。
 
@@ -153,7 +156,7 @@ $env:YQK_WATCH_TEST = "1"
 python -B acceptance/test_player.py
 ```
 
-构建桌面包会先执行 `--check`，再将完整索引复制到 `yqk/market/index.v2.json`。索引内联清单而不分发可执行文件，最多 256 个版本和 512 KiB。按插件 ID 和数字版本升序排列。每项为 `{"manifest": {...}, "sha256": "..."}`，摘要针对 Python 中 `json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")`。请用生成器消除不同语言数值格式差异。
+构建桌面包会先执行 `--check`，再将完整索引复制到 `yqk/market/index.v3.json`。索引内联清单而不分发可执行文件，最多 256 个版本和 512 KiB。按插件 ID 和数字版本升序排列。每项为 `{"manifest": {...}, "sha256": "..."}`，摘要针对 Python 中 `json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")`。请用生成器消除不同语言数值格式差异。
 
 客户端仅在手动刷新时读取 GitHub 原始索引。缺版本、修改已发布内容、校验不通过、超时或下载截断都会保留上次有效的缓存。随包索引可领先于线上版本。已安装包的完整清单另存于本机，删除缓存或离线不影响已装插件。离线重导入也会比对当前和留存的上一版。同一标识的相同版本必须通过清单摘要比对，修改包内容请递增版本号。
 
@@ -161,7 +164,7 @@ python -B acceptance/test_player.py
 
 运行期间如果系统占用权限存档，客户端会暂停市场插件并在约三秒后重试。遇到新版存档会保留原文件并提示升级播放器。这两种情况都不提供修复按钮。只有确认是数据损坏时，才可选择「备份并修复」。备份与存档同目录，文件名为 `installed.<随机串>.bak`。单条记录损坏不会停掉其余可验证的插件。
 
-本机 `market/installed.json` 的格式由已安装的插件决定，与插件 API 和索引格式相互独立。停用不会改变存档格式，卸载后会按剩余插件自动降级。
+本机 `market/installed.json` 的格式由已安装的插件决定，与插件 API 和索引格式相互独立。停用不会改变存档格式，卸载后会按剩余插件自动降级。若符合多行，取最大格式号。
 
 | 已安装的类型 | 存档格式 |
 | --- | --- |
@@ -169,13 +172,14 @@ python -B acceptance/test_player.py
 | 装有斜切进度条，未装主题或波浪进度条 | 2 |
 | 装有主题，未装波浪进度条 | 3 |
 | 装有任意波浪进度条，包括已停用的波浪插件 | 4 |
+| 装有任意形象插件，包括已停用的形象 | 5 |
 
-旧客户端遇到超出自身支持范围的格式会保留原件并暂停市场插件。需要共用同一份存档时，请先备份。退回 v0.9.0 前，在新版中卸载所有波浪插件。退回只支持斜切进度条的内部版还需卸载所有主题。退回 v0.8.0 还需卸载全部斜切进度条插件。也可使用升级前的独立备份。
+旧客户端遇到超出自身支持范围的格式会保留原件并暂停市场插件。需要共用同一份存档时，请先备份。退回 v0.11.0 前，在新版中先卸载所有形象插件。退回 v0.9.0 前，再卸载所有波浪插件。退回只支持斜切进度条的内部版还需卸载所有主题。退回 v0.8.0 还需卸载全部斜切进度条插件。也可使用升级前的独立备份。
 
 - 本机桥的 `market.*` 操作只接受桌面入口。UI 不把导入文件的磁盘路径发给桥，只传校验过大小的文本。摘要和版本从详情页核对后再次在安装端检查。离线安装不会自动刷新 GitHub。
 - 只有受信任的宿主处理器能接触播放器。运行时只投影已校验的类型和参数。休息提醒由已有的一秒心跳驱动，按单调时钟采样。跳转、持续卡顿和长时间休眠不会被当作观看。提醒不会驱动播放控制或发送房间消息。
 - 弹幕预设覆盖内置弹幕生成 ASS 时的四个样式参数。内置插件停用时预设休眠，不代用户开启任何联网功能。启用预设时在预设中编辑，停用或卸载后恢复内置原值。预设不提供弹幕内容或解析器。
-- 同类仅启用一个实例，最多安装 32 个插件。更新保留自定义参数和授权，回退只保留一步。低版本只有在已有回退副本时可直接恢复。其他版本可以先记下设置再卸载，从版本列表选择或单独导入。卸载会删除该插件本机设置。
+- 形象可同时启用多套，穿着一套。其余同类仅启用一个实例，两类进度条互斥。最多安装 32 个插件。更新保留自定义参数和授权，回退只保留一步。低版本只有在已有回退副本时可直接恢复。其他版本可以先记下设置再卸载，从版本列表选择或单独导入。卸载会删除该插件本机设置。
 - 缓存与安装状态独立。索引读取、刷新和写盘放在串行播放队列外处理。存档通过跨进程锁、修订号、临时文件与原子替换保护。损坏记录不激活，恢复原件保存在本机。刷新失败或摘要不匹配不会替换上次有效索引。
 - 新增能力需修改受信任的客户端及处理器，审查数据去向并补齐权限撤销、异常和兼容性测试。切勿把任意脚本入口加入清单。
 
@@ -193,8 +197,10 @@ python -B acceptance/test_player.py
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar 或 theme。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.list` | 可选 `query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
 | `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
+| `market.avatars` | 不传参数。只列已授权且启用的形象。`items` 按图像摘要去重，各项含 `id`、`name`、`author`、`art`。 |
+| `market.avatar` | 通过 `id` 读取当前可用形象的 `png`、`name` 和 `art`。停用、撤权或卸载后不可再读取。两项也返回 `revision` 和 `issue`。 |
 | `market.inspect` | `package` 为离线 JSON 文本，返回预览，未确认不会安装。 |
 | `market.install` | `id`、`version`、`sha256`、`grants`，离线时另附 `package`。明确同意全部所需权限后生效。 |
 | `market.toggle` | `id` 与布尔值 `enabled`。 |

@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KIT = "Yiqikan-Plugin-Kit-API1"
 TEMPLATES = ("break", "danmaku", "seekbar", "wavebar", "theme", "avatar")
 FILES = (
+    "docs/AVATAR.md", "docs/BRIDGE_PROTOCOL.md", "docs/PROTOCOL.md", "market/avatar.schema.json",
     "LICENSE", "docs/MARKET.md", "market/README.md", "market/index.json", "market/index.v2.json", "market/index.v3.json",
     *(f"market/templates/{kind}.yqk.json" for kind in TEMPLATES),
     "tools/avatar_studio.html", "tools/avatar_example.py", "scripts/yiqikan/yqk/avatar.py",

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "一起看放映厅形象 · API 1",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,23}\\.[a-z][a-z0-9-]{1,30}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,3})(?:\\.(?:0|[1-9][0-9]{0,3})){2}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^(?=.*\\S)[^<>\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^(?=.*\\S)[^<>\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^(?=.*\\S)[^<>\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$"
+    },
+    "changes": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^(?=.*\\S)[^<>\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$"
+    },
+    "api": {
+      "type": "object",
+      "required": [
+        "min",
+        "max"
+      ],
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        }
+      },
+      "additionalProperties": false
+    },
+    "kind": {
+      "const": "avatar"
+    },
+    "permissions": {
+      "const": [
+        "hall.avatar"
+      ]
+    },
+    "defaults": {
+      "const": {}
+    },
+    "png": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "contentMediaType": "image/png",
+      "maxLength": 54616,
+      "pattern": "^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$",
+      "description": "静态透明 PNG，三列、四行或十二行。发布前用 tools/build_market.py --validate 检查图格及像素。"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "name",
+    "author",
+    "description",
+    "changes",
+    "api",
+    "kind",
+    "permissions",
+    "defaults",
+    "png"
+  ],
+  "additionalProperties": false
+}

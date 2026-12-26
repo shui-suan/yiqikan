@@ -83,5 +83,11 @@
 - 两个片单分别读取各自的 `played`。当前条目保留在上方，已播放组可独立折叠。拖动使用 `data-orig-idx` 换算原片单位置，不用显示序号。
 - `client.js` 全局 `Ctrl+V` 智能识别后，可直接调用 `ui.openJoinWithInvite(text)` 或 `ui.openUrlWithValue(url)` 唤起对应表单。
 
+## 像素放映厅
+
+`hall.js` 维护放映厅、座位和动作。`hall-closet.js` 管理试穿、捏人配方与确认穿着。`hall-doll.js` 以本机参数绘制整套动作，`hall-sprites.js` 从[三列图格](../../../docs/AVATAR.md)中选择朝向及动作。绘制器始终按格子裁切，图像按底边中心对齐。触及远处座位的互动用独立手势提示，避免拉长角色手臂。开启减少动态效果时仍可识别动作。
+
+市场形象只提供静态图，不提供 DOM、脚本或 CSS。不要在组件中下载外部图片、发送完整衣柜或把试穿状态写入成员表。切换会话或撤权后丢弃旧异步结果。调试请运行 `node --test acceptance/wardrobe.cjs` 和 `node --test acceptance/avatar-market.cjs`。
+
 ## 独立预览演示步骤
 打开 `preview.html#home-resume` 可预览窄窗续播。打开 `preview.html` 默认展示房间同看，顶部可切换 9 种状态（含「续播首页」「房间大厅」）以及「自动 / 浅色 / 深色」三档外观。

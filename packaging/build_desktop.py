@@ -216,7 +216,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
         "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
-                "data": "data", "title": "一起看 · " + VERSION, "app_version": app_version(scripts)}
+                "data": "data", "title": "一起看 · " + VERSION + " · 像素放映厅", "app_version": app_version(scripts)}
     if dual:
         settings["windows"] = "dual"
     (folder / "desktop.json").write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
