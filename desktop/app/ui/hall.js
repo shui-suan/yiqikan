@@ -38,6 +38,7 @@
     // ---------------------------------------------------------------- 跟舞台说话
     const kept = new Map(), keys = new Map();
     let line = null, local = null, stillDone = null;
+    let audience, audienceID = 0;
     function tell(msg) {
       if (KEEP.includes(msg.t)) {                          // 状态没变就不重复说
         const key = JSON.stringify(msg);
@@ -202,7 +203,10 @@
         const p = st.playback, { list, bars } = holes(), closed = applied === "room" && loading();
         // 幕布本来就合着时（刚打开窗口），一上来就是合着的，不从开着的样子拉上
         tell({ t: "scene", box, pic, view: applied, holes: list, bars, house: house(), open: closed ? 0 : 1, calm: quiet.matches, playing: p.loaded && !p.paused && !p.ended && !loading(), snap });
-        tell({ t: "seats", list: seats() });
+        // Only a local epoch crosses the renderer channel, never the session ID.
+        const session = inRoom() ? st.room.session : null;
+        if (audience !== session) { audience = session; audienceID++; }
+        tell({ t: "seats", scope: audienceID, list: seats() });
         tell({ t: "card", title: closed ? st.loadingLabel || p.title || "影片" : "", label: "即将放映" });
         snap = false;
         stub();
@@ -843,6 +847,7 @@
     return {
       event, key, update, menu, bind, act, setView,
       get view() { return applied; },
+      chooseMarket: closet.chooseMarket,
       get enabled() { return available(); },
       get choice() { return choice(); },
       /** 轮盘或小票开着，Esc 先收它们。 */

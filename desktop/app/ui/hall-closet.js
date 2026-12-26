@@ -13,6 +13,22 @@
     const picked = S.valid(data.picked?.art) && typeof data.picked.id === "string" ? data.picked : null;
     return { picked, items, pixel:data.pixel !== false };
   };
+  // Recipes belong to the local editor. They are never attached to an image
+  // request. Ignore obsolete values rather than passing them to the renderer.
+  function recipeOf(input, initial) {
+    const next = D.preset(initial.kind,initial.hue);
+    if (!input || typeof input !== "object") return next;
+    for (const [key,map] of Object.entries({body:D.BODY,hair:D.HAIRS,bangs:D.FRINGE,top:D.TOPS,wear:D.WEAR})) {
+      const value=input[key];
+      if (typeof value === "string" && Object.hasOwn(map,value)) next[key]=value;
+    }
+    for (const key of ["hairColor","eye","cloth","accent","skin","patch"]) {
+      if (/^#[a-f0-9]{6}$/i.test(input[key])) next[key]=input[key];
+      else if (key==="patch") delete next.patch;
+    }
+    next.glass = input.glass === true;
+    return next;
+  }
   function mount({st, client, call, tell, redraw, setSeat, enabled, choice, base, notify, signal, openMarket}) {
     let saved = load(), mine = null, peers = new Map();
     let localSheet = null, sheetKey = "";
@@ -54,7 +70,7 @@
       if (item.id) return client.request("market.avatar",{id:item.id});
       const result = await image(item.png);
       if (result?.art !== item.art) throw Error("请重新导入这张形象");
-      return { ...result, id:"", name:label(item.name) };
+      return { ...result, id:"", name:label(item.name), recipe:item.recipe };
     }
     function removeChoice() {
       ++intent;
@@ -201,9 +217,13 @@
       S.preview(preview.querySelector("canvas"),sprite);
       preview.querySelector("strong").textContent=label(item.name);
       preview.querySelector("small").textContent="穿上后，每次开启房间放映厅都会与同房成员分享这张图。";
+      preview.querySelector("[data-wear=edit]").hidden = !!item.id || !item.recipe;
+      preview.querySelector("[data-wear=copy]").hidden = !!item.id;
       const remove = preview.querySelector("[data-wear=delete]");
       remove.textContent = "移除";
       remove.hidden = !!item.id || !saved.items.some(i=>i.art===item.art);
+      box.querySelector(".wear-doll").hidden = true;
+      box.querySelector("[data-wear=create]").textContent = "捏一个";
       preview.scrollIntoView({block:"nearest"});
     }
     function wear(item) {
@@ -216,6 +236,17 @@
       if (choice() === "off") setSeat("room");
       sync(); redraw();
       notify("info",st.room.active && !st.room.art ? "已换上。房间服务器更新后朋友才能看到" : "已换上「"+label(item.name)+"」");
+      return true;
+    }
+    async function chooseMarket(id,revision) {
+      if (dead || !enabled()) throw Error("请先开启放映厅");
+      const ticket = ++intent;
+      const value = await obtain({id});
+      if (dead || !enabled() || ticket !== intent || value.revision !== revision) throw Error("形象已变化，请重新打开详情");
+      // Use a fresh copy: the other window may just have added a local draft.
+      if (!store({...load(),pixel:true,picked:{id,art:value.art}})) return false;
+      if (live()) { ++generation; mine=value; sync(); }
+      redraw();
       return true;
     }
     let renderId = 0;
@@ -270,15 +301,16 @@
         <section class="wear-confirm" hidden>
           <div class="wear-line"><canvas></canvas><div><strong></strong><small></small></div></div>
           <div class="wear-line">${button("apply","穿上") }${button("cancel","取消")}${button("delete","移除")}</div>
+          <div class="wear-more">${button("edit","继续捏")}${button("copy","复制到像素工坊")}</div>
         </section>
         <small class="wear-current" hidden></small>
       </section>`;
     }
-    function designer(node, box) {
+    function designer(node, box, source) {
       const options = (key, label, map) => `<label>${label}<select data-recipe="${key}">${Object.entries(map).map(([id,title])=>`<option value="${id}">${title}</option>`).join("")}</select></label>`;
       const color = (key, label) => `<label>${label}<input type="color" data-recipe="${key}"></label>`;
       node.innerHTML = `<div class="wear-show"><canvas></canvas><canvas></canvas><canvas></canvas></div>
-        <div class="wear-controls">${button("random","随机搭配")}${button("make","加入试衣镜")}</div>
+        <div class="wear-controls">${button("random","随机搭配")}${button("make","试穿")}</div>
         <div class="wear-fields">
           ${options("body","造型",D.BODY)}${options("hair","头发",D.HAIRS)}
           ${options("bangs","刘海",D.FRINGE)}${options("top","头饰",D.TOPS)}
@@ -290,7 +322,7 @@
         </div>`;
       const controls = Array.from(node.querySelectorAll("[data-recipe]"));
       const initial = base() || {kind:"cat",hue:30};
-      let recipe = D.preset(initial.kind, initial.hue), sprite, raf;
+      let recipe = recipeOf(source,initial), sprite, raf;
       function paint() {
         cancelAnimationFrame(raf);
         sprite = S.compose(recipe);
@@ -319,10 +351,10 @@
       };
       node.querySelector("[data-wear=make]").onclick=async()=>{
         paint();
-        const original = sprite;
+        const original = sprite, picked = {...recipe};
         try {
           const item = await image(original.img.toDataURL("image/png").split(",")[1]);
-          if (box.isConnected && live()) askShare(box,{...item,id:"",name:"自制形象"},original);
+          if (box.isConnected && live()) askShare(box,{...item,id:"",name:"自制形象",recipe:picked},original);
         } catch (err) { notify("warn",err.message || "请调整搭配后再试"); }
       };
       show();
@@ -407,9 +439,27 @@
         focused = null; confirm.hidden = true; refresh(); populate(box);
       };
       find("market").onclick = openMarket;
+      find("edit").onclick = () => {
+        if (!live() || !focused?.recipe || focused.id) return;
+        ++intent;
+        const node = box.querySelector(".wear-doll");
+        designer(node,box,focused.recipe);
+        confirm.hidden = true; node.hidden = false;
+        find("create").textContent = "收起捏人";
+        node.scrollIntoView({block:"nearest"});
+      };
+      find("copy").onclick = async () => {
+        if (!live() || !focused || focused.id) return;
+        try {
+          // Export only this validated sheet. No path, profile or room info.
+          await client.request("window.copy_text",{text:"YQK-AVATAR-1/" + focused.png});
+          notify("ok","已复制。在「像素工坊」按 Ctrl+V，就能继续画或导出插件");
+        } catch (_) { notify("warn","无法复制，请激活播放器窗口后再试"); }
+      };
       find("create").onclick=()=>{
         const node = box.querySelector(".wear-doll");
         if (!node.children.length) designer(node,box);
+        if (node.hidden) { confirm.hidden = true; ++intent; }
         node.hidden = !node.hidden;
         find("create").textContent = node.hidden ? "捏一个" : "收起捏人";
         if (!node.hidden) node.scrollIntoView({block:"nearest"});
@@ -427,7 +477,7 @@
         } catch(err) { notify("warn",err.message || "形象无法导入"); }
       };
     }
-    return { menu, bind, update, changed, removeChoice, quickSheet,
+    return { menu, bind, update, changed, removeChoice, quickSheet, chooseMarket,
       get quickArt(){ return saved.picked?.art + (localSheet ? "!" : ""); },
       replay(){ stageInfo(true); },
       get mine(){ return mine?.art; },

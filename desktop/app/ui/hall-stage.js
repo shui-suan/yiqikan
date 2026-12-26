@@ -36,6 +36,8 @@
     let k = 1, R = 40, pitch = 0, bandTop = 0, seatY = 0;
     const actors = new Map();                              // 名字 → 小人，按座位顺序
     let seats = [];
+    const slideTime = .22;
+    let slide = 0;
     const bits = [];                                       // 粒子
     const lasers = new Map();
     let focus = null;                                      // 大家正看着哪
@@ -75,6 +77,7 @@
     function fit() {
       const w = box.clientWidth, h = box.clientHeight, d = opts.dpr ? opts.dpr() : global.devicePixelRatio || 1;
       if (!w || !h) return;
+      if (w !== S.w || h !== S.h) slide = 0;
       S.w = w; S.h = h; k = d;
       place();
       size(cAir, w, h);
@@ -104,8 +107,9 @@
       const left = Math.ceil(n / 2), tight = R * 2.45;
       seats.forEach((name, i) => {
         const m = actors.get(name);
-        if (m) m.goal = S.view === "room" ? S.w / 2 + (i - (seats.length - 1) / 2) * pitch
-          : i < left ? R * 1.75 + i * tight : S.w - R * 1.75 - (n - 1 - i) * tight;
+        if (!m) return;
+        m.back = S.w / 2 + (i - (n - 1) / 2) * pitch;
+        m.front = i < left ? R * 1.75 + i * tight : S.w - R * 1.75 - (n - 1 - i) * tight;
       });
       wallDirty = true;
     }
@@ -337,15 +341,23 @@
 
     // ---------------------------------------------------------------- 小人
     function create(info) {
-      return { name: info.name, body: C.createBody(), look: null, paint: null, state: "watch", act: null, x: 0, goal: 0, px: 0, py: 0,
+      return { name: info.name, body: C.createBody(), look: null, paint: null, state: "watch", act: null, x: 0, back: 0, front: 0, px: 0, py: 0,
         phase: random() * 9, fidget: 4 + random() * 9, glance: null, talk: 0, blush: 0, peek: 0, walk: null, spot: null, tag: null, npc: !!info.npc, idle: 0, nap: 0 };
     }
     function setSeats(list) {
-      const next = new Set(list.map(i => i.name)), first = !seats.length;
-      for (const [name, m] of actors) if (!next.has(name) && !(m.walk && m.walk.out)) leave(m);
+      const next = new Map(list.map(i => [i.name, !!i.npc])), first = !seats.length;
+      const changed = seats.length !== list.length ||
+        list.some((v, i) => v.name !== seats[i] || actors.get(v.name)?.npc !== !!v.npc);
+      const oldRadius = R;
+      // A vacated slot must be free *before* its neighbours close the gap.
+      // A short sparkle remains at the seat, never the departed user's image.
+      for (const [name, m] of actors) if (next.get(name) !== m.npc) {
+        if (m.spot && !S.calm) burst(...m.spot.head, 8, m.paint.glow, R * .7);
+        drop(m);
+      }
       list.forEach((info, i) => {
         let m = actors.get(info.name);
-        const fresh = !m || (m.walk && m.walk.out);
+        const fresh = !m;
         if (!m) actors.set(info.name, m = create(info));
         m.art = global.YqkSprites.valid(info.look?.art) ? info.look.art : "";
         const look = C.lookOf(info.name, info.look), key = look.kind + look.hue + m.art;
@@ -359,30 +371,33 @@
         m.state = info.state || "watch";
         m.note = info.note || "";
         m.order = i;
-        if (fresh) {
-          m.fresh = true;
-          m.walk = first || S.calm ? null : { t: 0, time: 1.5, from: 0, out: false };
-        }
+        if (fresh) m.walk = first || S.calm ? null : { t: 0, time: .78 };
+        if (changed) m.start = fresh || m.walk?.t < 0 ? null : m.x;
       });
       seats = list.map(i => i.name);
       place();
-      list.forEach(info => {
-        const m = actors.get(info.name);
-        if (!m.fresh) return;
-        m.fresh = false;
-        m.x = m.goal;
-        if (m.walk) m.walk.from = m.goal < S.w / 2 ? -R * 3 : S.w + R * 3;
-      });
+      // All incumbents use the same interpolation. Skip the slide when a
+      // resize has enlarged the sprites or a new ordering crosses old slots.
+      if (changed) {
+        let last = -Infinity;
+        slide = first || S.calm || oldRadius < R ? 0 : slideTime;
+        for (const name of seats) {
+          const m = actors.get(name);
+          if (m.start == null) continue;
+          if (m.start <= last) slide = 0;
+          last = m.start;
+        }
+        for (const m of actors.values()) {
+          if (m.start == null && m.walk) m.walk.t = -slide;
+          if (m.start == null || !slide) m.x = lerp(m.back, m.front, smooth.view);
+          if (m.walk) m.walk.from = m.x < S.w / 2 ? -R * 3 : S.w + R * 3;
+        }
+      }
       wake(1);
-    }
-    function leave(m) {
-      if (S.calm) { drop(m); return; }
-      m.act = null;
-      m.walk = { t: 0, time: 1.5, from: m.x < S.w / 2 ? -R * 3 : S.w + R * 3, out: true };
     }
     function drop(m) { if (m.tag) m.tag.remove(); actors.delete(m.name); lasers.get(m.name)?.tag?.remove(); lasers.delete(m.name); }
 
-    const gone = m => m.state === "away" || (m.walk && m.walk.out);
+    const gone = m => m.state === "away" || actors.get(m.name) !== m;
     function neighbor(m) {
       let best = null;
       for (const o of actors.values()) if (o !== m && !gone(o) && (!best || abs(o.x - m.x) < abs(best.x - m.x))) best = o;
@@ -400,14 +415,23 @@
       // 别人听到动静会看一眼
       if (["laugh", "shock", "clap", "cry"].includes(id)) for (const o of actors.values())
         if (o !== m && !o.act && !gone(o) && random() < (o === near ? .9 : .4)) o.glance = { at: m, t: -.15 - random() * .35, for: .9 + random() * .6 };
-      together(m, id);
+      // A targeted return throw is part of a relay, not a coincidental reaction.
+      if (!(id === "popcorn" && target)) together(m, id);
       wake(act.dur);
     }
 
-    /** 头顶的大字。前后脚冒出来的往上让，不叠在一起。 */
+    // One headline at a time, above the confetti. Refresh the counter instead
+    // of stacking the previous recipient's score across the new one.
+    let headline = null;
     function shout(text, x, y, size, color) {
-      for (const p of bits) if (p.shout && p.t < p.life * .85 && abs(p.x - x) < (p.size + size) * 2.6 && abs(p.y - y) < (p.size + size) * .6) y = p.y - (p.size + size) * .62;
-      return add({ kind: "text", text, x, y, vy: -R * .5, life: 1.8, size, color, shout: true });
+      if (S.calm) return null;
+      if (headline && bits.includes(headline)) {
+        Object.assign(headline, { text, x, y, size, color, t: 0, vy: -R * .5 });
+        return headline;
+      }
+      if (bits.length >= 260) bits.shift();
+      headline = add({ kind: "text", text, x, y, vy: -R * .5, life: 1.8, size, color, shout: true });
+      return headline;
     }
 
     // 差不多同时做了同一个动作，就算默契
@@ -416,7 +440,7 @@
     function together(m, id) {
       const now = performance.now();
       while (recent.length && now - recent[0].at > 1600) recent.shift();
-      const same = recent.filter(r => r.id === id && r.m !== m && actors.has(r.m.name) && !r.m.npc && !m.npc);
+      const same = recent.filter(r => r.id === id && r.m !== m && !gone(r.m) && !r.m.npc && !m.npc);
       recent.push({ id, m, at: now });
       if (!same.length || ACTS[id].hidden) return;
       const who = [m, ...new Set(same.map(r => r.m))], x = who.reduce((s, o) => s + o.px, 0) / who.length;
@@ -429,15 +453,17 @@
 
     /** 爆米花一个传一个。人数由房间服务器数，这里等丢到了再喊。 */
     function setRelay(msg) {
+      const m = actors.get(msg.to);
+      if (!m || S.calm) return;
       setTimeout(() => {
-        const m = actors.get(msg.to);
-        if (dead || !m || gone(m)) return;
+        if (dead || !S.live || gone(m) || S.calm) return;
+        chorus = null;
         const n = msg.relay, big = min(1.5, .8 + n * .07);
         shout("接力 ×" + n, m.px, m.py - R * 3.1, R * big, [255, 214, 120]);
         burst(m.px, m.py - R * 3, 10 + min(14, n * 2), [255, 222, 150], R * (1 + big * .5));
         if (n >= 5) for (let i = 0; i < 24; i++) add({ kind: "corn", x: m.px + (random() - .5) * R * 5, y: m.py - R * 4 - random() * R * 3, vx: (random() - .5) * R * 2, vy: R * random(), g: R * 9, life: 1.5 + random() * .6, size: R * .2, spin: 5 });
         wake(2);
-      }, S.calm ? 0 : 1150);
+      }, 1150);
     }
 
     /** 动作进行到某一刻时冒出来的东西。 */
@@ -486,7 +512,8 @@
       let mood = { eyes: "open", mouth: "smile", blush: m.blush > 0 ? min(1, m.blush) : 0 };
       m.blush = max(0, m.blush - dt);
       m.idle += dt; m.since = (m.since || 0) + dt;
-      m.x += (m.goal - m.x) * min(1, dt * 7);
+      const assigned = lerp(m.back, m.front, smooth.view);
+      m.x = slide && m.start != null ? lerp(assigned, m.start, ease(slide / slideTime)) : assigned;
       p.lit = lerp(.13, .92, house);
       // 平时：看银幕中间，有激光点就看激光点
       const eye = focus && t < focus.until ? focus : { x: S.w / 2, y: S.pic.y + S.pic.h * .5 };
@@ -568,28 +595,25 @@
         peek = 1;
       } else m.hold = null;
       m.peek += (peek - m.peek) * min(1, dt * (peek > m.peek ? 11 : 4));
-      if (m.walk) {                                        // 弯着腰从旁边走进来、走出去
+      if (m.walk) {                                        // 座位让出来再探头
         const w = m.walk;
-        w.t += dt;
-        const u = ease(w.t / w.time), v = w.out ? 1 - u : u;
-        // Enter or leave within the reserved seat. Crossing the whole row
-        // made a late arrival walk straight through seated friends.
+        w.t = w.t < 0 ? -slide : w.t + dt;
+        const v = ease(w.t / w.time);
         p.x = (w.from < m.x ? -.10 : .10) * (1 - v);
         const go = 1 - abs(v * 2 - 1);
         p.y += -.5 * min(1, (1 - v) * 4) + .13 * abs(sin(w.t * 11)) * min(1, go * 4);
-        p.lean = (w.from < m.x ? 1 : -1) * (w.out ? -.3 : .3) * min(1, go * 3); p.gh = (w.from < m.x ? 1 : -1) * (w.out ? -1.3 : 1.3) * min(1, go * 3);
+        p.lean = (w.from < m.x ? 1 : -1) * .3 * min(1, go * 3); p.gh = (w.from < m.x ? 1 : -1) * 1.3 * min(1, go * 3);
         m.body.jump({ x: p.x });
         if (w.t >= w.time) {
-          if (w.out) { drop(m); place(); return false; }
           m.walk = null;
-          if (!m.npc) perform(m.name, "wave");
+          if (!m.npc && !m.act) perform(m.name, "wave");
         }
       }
       if (m.state === "away") { p.y -= 3.4 * ease(m.since / .8); }
       m.mood = mood;
       if (S.calm) { m.body.jump(p); return false; }
       const busy = m.body.step(p, dt);
-      return busy && (m.act || m.glance || m.walk || m.talk > 0 || m.since < 1.5) || abs(m.goal - m.x) > .5 || abs(peek - m.peek) > .01;
+      return busy && (m.act || m.glance || m.walk || m.talk > 0 || m.since < 1.5) || slide > 0 || abs(peek - m.peek) > .01;
     }
 
     // ---------------------------------------------------------------- 沙发
@@ -646,6 +670,7 @@
       const list = [...actors.values()].sort((x, y) => (x.act && x.act.id === "pat") - (y.act && y.act.id === "pat"));
       const lift = bars.bottom.now, front = smooth.view;
       for (const m of list) {
+        if (m.walk?.t < 0) continue;
         const y = seatY - lift - R * .42 + front * R * lerp(3.05, .75, m.peek), light = lightAtX(m.x);
         if (smooth.house > .01) light.amb = [0, 1, 2].map(i => lerp(1, WARM[i] * 1.04, smooth.house)); else light.amb = [1, 1, 1];
         light.power *= 1 - .45 * smooth.house;
@@ -934,6 +959,7 @@
       }
       drawBack(now);
       showCard();
+      slide = S.calm ? 0 : max(0, slide - dt);
       for (const m of [...actors.values()]) busy = stepActor(m, now, dt) || busy;
       drawRow();
       stepBits(dt);
@@ -945,7 +971,12 @@
         airShown = air;
         if (air) {
           drawLasers(now);
-          bits.forEach(drawBit);
+          let score = null;
+          for (const bit of bits) {
+            if (bit.shout) score = bit;
+            else drawBit(bit);
+          }
+          if (score) drawBit(score);
           carve(a, 0);
           busy = true;
         }
@@ -987,7 +1018,7 @@
     }
 
     // ---------------------------------------------------------------- 外面说的话
-    let boxAt = "";
+    let boxAt = "", audience;
     const hear = {
       wardrobe(m) {
         pixels.active = m.pixel;
@@ -996,6 +1027,7 @@
         wake(.25);
       },
       scene(m) {
+        if (m.calm || (m.view && m.view !== S.view)) slide = 0;
         const was = [S.view, S.pic.x, S.pic.y, S.pic.w, S.pic.h].join();
         for (const key of ["pic", "view", "holes", "bars", "house", "open", "calm", "playing"]) if (key in m) S[key] = m[key];
         if (m.snap) for (const key of ["house", "open"]) smooth[key] = S[key];
@@ -1014,7 +1046,19 @@
         box.classList.toggle("off", !m.on);
         if (m.on) { last = 0; wake(.3); } else { cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = 0; }
       },
-      seats: m => setSeats(m.list),
+      seats(m) {
+        if (m.scope !== audience) {
+          audience = m.scope;
+          clearPoints();
+          focus = null;
+          for (const actor of actors.values()) drop(actor);
+          seats = [];
+          bits.length = recent.length = 0;
+          chorus = headline = null;
+          reply.hidden = true;
+        }
+        setSeats(m.list);
+      },
       act: m => perform(m.from, m.a, m.to),
       relay: setRelay,
       "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },

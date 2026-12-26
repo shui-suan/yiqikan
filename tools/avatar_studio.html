@@ -210,7 +210,7 @@ footer{padding:0 0 18px}
   </section>
  </aside>
 </main>
-<footer class="row between wrap"><small>本机离线制作 · 仅导出时保存 · 可重新打开 PNG 行走图或形象插件</small><button class="small ghost" id="example">重置为列车猫</button></footer>
+<footer class="row between wrap"><small>离线制作 · 可打开 PNG 和形象插件 · 从播放器衣柜复制后，在这里按 Ctrl+V</small><button class="small ghost" id="example">重置为列车猫</button></footer>
 <div role="status" aria-live="polite" id="message" hidden></div>
 <script>
 "use strict";
@@ -660,6 +660,19 @@ $("fillrow").onclick = () => operation(frame => {
 });
 for (const btn of document.querySelectorAll("[data-tool]")) btn.onclick=()=>chooseTool(btn.dataset.tool);
 for (const el of document.querySelectorAll(".fields input")) el.oninput=mark;
+// Only a deliberate paste outside the metadata form may open a costume.
+// Ignore other clipboard data, including links and ordinary screenshots.
+document.addEventListener("paste",async e=>{
+  if (editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  const prefix="YQK-AVATAR-1/", text=e.clipboardData?.getData("text/plain");
+  if (!text?.startsWith(prefix)) return;
+  e.preventDefault();
+  try {
+    const png=text.slice(prefix.length).trim();
+    if (png.length>54616 || !png.startsWith("iVBORw0KGgo")) throw Error("请从衣柜重新复制形象");
+    await readSheet(Uint8Array.from(atob(png), c=>c.charCodeAt(0)), { name:"我的像素伙伴" });
+  } catch(err) { msg("无法打开这张形象图",true); }
+});
 document.addEventListener("keydown",e=>{
   if (editing || e.isComposing || e.altKey || /INPUT|SELECT/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;

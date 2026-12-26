@@ -3338,6 +3338,7 @@
         elDrawer.classList.add("market-drawer");
         marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
           client, esc, builtin: buildPluginsListHtml, enabled: isPluginEnabled, togglePlugin,
+          chooseAvatar: hall?.chooseMarket,
           closeIcon: icon("close", 15), focusId: st.drawer.focusId
         });
         return;

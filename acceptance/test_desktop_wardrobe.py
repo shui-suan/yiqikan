@@ -100,6 +100,15 @@ async def verify(host, player, guest, viewer):
     await viewer.js("hallCall('leave',{})")
     await player.until("!activeOutfits.length && !rows.some(m=>m.name==='阿蓝')", 7)
     print("PASS reactivation and peer departure")
+    # Selection in the small panel must reach the player via local state.
+    await tap(host, '[data-market-id="yiqikan.petal"] [data-mk="quick-toggle"]')
+    await tap(host, '[data-market-id="yiqikan.petal"] [data-mk="settings"]')
+    await tap(host, '[data-mk="wear"]')
+    assert not await player.js("activeOutfits.length")
+    await tap(host, '[data-mk="confirm-wear"]')
+    await player.until("activeOutfits.length===1", 7)
+    assert (await player.js("activeOutfits[0]")) == mine
+    print("PASS explicit market selection in the panel reaches the player")
     for p in (host,player,guest,viewer):
         problems = await p.js("problems")
         assert not problems, problems

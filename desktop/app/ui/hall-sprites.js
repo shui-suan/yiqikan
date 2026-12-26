@@ -104,7 +104,7 @@
     function rowOf(m, body) {
       const id = m.act?.id, step = poses.indexOf(id);
       if (step >= 0) return step + 4;
-      if (m.walk) return (m.walk.from < m.x) !== !!m.walk.out ? 2 : 1;
+      if (m.walk) return m.walk.from < m.x ? 2 : 1;
       if (id === "pat" || m.glance?.at && m.glance.t > 0) return (m.act?.dir || (m.glance?.at?.x > m.x ? 1 : -1)) > 0 ? 2 : 1;
       if (id === "wave" || m.talk > 0 || Math.abs(body.gb) > 2.25) return 0;
       const turn = body.gb + body.gh * .82;
@@ -121,12 +121,12 @@
       // Stay inside this seat. A turn and a pat can't stretch arms across
       // a neighbour's face. The sofa covers only the bottom edge of the feet.
       const size = Math.max(1, Math.floor(Math.min(2.75 * r, pitch * .93) * scale));
-      let cx = x + clamp(state.x + state.lean * .22, -.09, .09) * r;
+      let cx = x + clamp(state.x + state.lean * .22, -.085, .085) * r;
       let feet = y + (.88 - clamp(state.y, -.20, .85)) * r;
       let alpha = 1;
       if (m.walk) {
         const f = clamp(m.walk.t / m.walk.time, 0, 1);
-        const v = m.walk.out ? f : 1-f;
+        const v = 1-f;
         feet += r * .9 * v; alpha *= 1-v;
       }
       if (m.state === "away") alpha *= 1 - clamp(m.since / .5, 0, 1);

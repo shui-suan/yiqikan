@@ -72,7 +72,7 @@
   }
   const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
-  function mount(root, { client, esc, builtin, enabled, togglePlugin, closeIcon, focusId }) {
+  function mount(root, { client, esc, builtin, enabled, togglePlugin, chooseAvatar, closeIcon, focusId }) {
     let tab = "all", category = "all", filter = "installed", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, selectedTheme, sample;
@@ -505,6 +505,8 @@
         action = btn("current", "同一版本已安装，查看设置", "plain");
       } else if (current) {
         if (d.update && !preview) action += btn("latest", "查看更新 " + d.update, "mk-install");
+        if (obj.kind === "avatar" && d.enabled && chooseAvatar && enabled("hall"))
+          action += btn("wear","穿上","mk-install");
         if (!d.needs_grant || d.enabled) action += btn("toggle", d.enabled ? "停用" : "启用", "plain");
         else action += '<small>授予本机权限后可启用</small>';
       } else if (update) {
@@ -712,7 +714,8 @@
         case "enable-hall":
           await togglePlugin("hall", true);
           if (enabled("hall")) {
-            $(".mk-dependency")?.remove();
+            if (!dirty) renderDetail();
+            else $(".mk-dependency")?.remove();
             setStatus("已开启放映厅");
           }
           return;
@@ -796,10 +799,11 @@
           return modify("configure", edits, edits.grants.length < obj.permissions.length ?
             "已保存，插件权限不足，已停用" : "设置和权限已保存在本机");
         }
+        case "wear":
         case "repair":
         case "uninstall":
         case "rollback": {
-          const label = { repair: "保留原始备份，跳过不可读的插件记录", uninstall: "卸载会移除本插件的设置和回退版本",
+          const label = { wear: "穿上「" + esc(obj?.name || "") + "」后，开启房间放映厅时会与同房成员分享这张图。", repair: "保留原始备份，跳过不可读的插件记录", uninstall: "卸载会移除本插件的设置和回退版本",
                           rollback: "将恢复上一版本和当时的设置，已撤销的权限不会恢复。" }[action];
           target.parentElement.querySelector(".mk-confirm")?.remove();
           const box = document.createElement("div");
@@ -808,6 +812,7 @@
           const diff = action === "rollback" ? compare("回退到 " + detail.previous, detail.installed_settings, detail.previous_settings) : "";
           box.innerHTML = `<span>${label}</span>${diff}${btn("cancel", "取消", "quiet")}${btn("confirm-" + action, "确认", "plain")}`;
           target.parentElement.append(box);
+          box.scrollIntoView({block:"nearest"});
           return;
         }
         case "cancel": {
@@ -816,6 +821,13 @@
           box.remove();
           return;
         }
+        case "confirm-wear":
+          if (obj?.kind === "avatar" && detail.enabled && chooseAvatar && enabled("hall")
+              && await chooseAvatar(obj.id,revision)) {
+            target.closest(".mk-confirm")?.remove();
+            setStatus("已穿上「" + obj.name + "」。播放时按 H 进入放映厅");
+          }
+          return;
         case "confirm-uninstall": return modify("uninstall", {}, "已卸载", true);
         case "confirm-repair": return modify("repair", { confirm: true }, "已备份并修复", true);
         case "confirm-rollback": return modify("rollback", {}, "已回退到上一版本");

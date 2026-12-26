@@ -116,3 +116,7 @@
 .hall-closet .wear-fields select,.hall-closet .wear-fields input[type=color] { color:inherit; background:var(--yqk-surface-input); font:inherit; width:100%; min-width:0; height:25px; border-radius:6px; border:1px solid var(--yqk-line); }
 .hall-closet .wear-fields input { cursor:pointer; }
 .hall-closet [data-wear=delete] { color:var(--yqk-danger); }
+
+.hall-closet .wear-more { display:flex; justify-content:space-around; }
+.hall-closet .wear-more:not(:has(button:not([hidden]))) { display:none; }
+.hall-closet .wear-more .yqk-btn { color:var(--yqk-text-secondary); font-size:var(--yqk-fs-xs); }
