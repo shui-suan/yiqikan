@@ -199,7 +199,7 @@ class Room:
 
     def state_msg(self, t, cause):
         return {"t": "state", "rev": self.rev, "paused": self.paused,
-                "pos": round(self.pos_now(t), 3), "at": t, "by": self.by,
+                "ended": self.ended, "pos": round(self.pos_now(t), 3), "at": t, "by": self.by,
                 "cause": cause, "ref": self.ref, "rate": self.rate}
 
     def playlist_msg(self, by, cause):

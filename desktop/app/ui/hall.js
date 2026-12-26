@@ -136,13 +136,18 @@
       return { list, bars };
     }
 
+    // 朋友的 mpv 可能在最后一帧先收到房间暂停，不再产生自己的片尾事件。
+    // 只认已确认的自然片尾，不能拿“暂停在最后一秒”猜测，更不能套到个人回看上。
+    const together = () => inRoom() && st.room.following && !st.room.waiting && !st.room.connecting && !st.room.loading;
+    const atEnd = () => !!st.playback.ended ||
+      (together() && st.playback.paused && st.room.clock?.paused === true && st.room.clock.ended === true);
     let pausedAt = 0, houseTimer = 0;
     /** 场灯：找片子时亮着让大家说说话，开演就暗下去。暂停先亮一点，停久了大家转过来聊天。 */
     function house() {
       const p = st.playback;
       if (applied !== "room") return 0;
       if (loading()) return .62;
-      if (p.ended) return 1;
+      if (atEnd()) return 1;
       if (!p.paused) { pausedAt = 0; return 0; }
       if (!pausedAt) pausedAt = now();
       const left = 4500 - (now() - pausedAt);
@@ -461,20 +466,30 @@
         const top = Object.entries(sum).sort((x, y) => y[1] - x[1])[0][0];
         moment = ({ laugh: "最好笑的是 ", shock: "最吓人的是 ", hide: "最不敢看的是 ", cry: "最好哭的是 ", cheer: "最燃的是 ", heart: "最心动的是 " }[top] || "最热闹的是 ") + time(best.at);
       }
-      const names = inRoom() ? st.room.members.map(m => m.name) : ["我"];
-      if (names.length < 2) names.push(catName());
+      const names = together() ? st.room.members.map(m => m.name) : [myName()];
+      const show = withCat() ? catName() + "陪看场" : names.length === 1 ? "我的放映" :
+        names.length === 2 ? "双人场" : names.length + " 人场";
+      if (withCat()) names.push(catName());
+      // 文件名隐藏时，票根只印场次和片长，不另找本地路径或文件名。
+      const title = p.title && p.title !== "（隐藏的文件名）" ? p.title :
+        show + (p.dur > 0 ? " · " + time(Math.round(p.dur)) : "");
       const d = new Date(), two = n => String(n).padStart(2, "0");
-      return { t: "ticket", title: p.title || "这部影片", when: d.getFullYear() + "." + two(d.getMonth() + 1) + "." + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()),
+      return { t: "ticket", title, when: d.getFullYear() + "." + two(d.getMonth() + 1) + "." + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()),
         people: names.length > 6 ? names.slice(0, 5).join("、") + " 等 " + names.length + " 人" : names.join("、"), counts, moment };
     }
     /** 真正放完了才给。一会儿就接着放下一部的话，不挡着。 */
     function stub() {
-      const over = applied === "room" && st.playback.loaded && !!st.playback.ended && !loading();
+      const over = applied === "room" && st.playback.loaded && atEnd() && !loading();
       if (over === ended) return;
       ended = over;
       clearTimeout(ticketTimer);
       if (!over) return tell({ t: "ticket", title: "" });
-      ticketTimer = setTimeout(() => { if (ended && !dead) { tell(receipt()); if (inRoom()) act("clap"); } }, 1500);
+      const entry = st.playback.entry, session = st.room.session, item = st.room.currentItemId, shared = together();
+      ticketTimer = setTimeout(() => {
+        if (!ended || dead || entry !== st.playback.entry || !atEnd()) return;
+        tell(receipt());
+        if (shared && together() && session === st.room.session && item === st.room.currentItemId) act("clap");
+      }, 1500);
     }
     const ticketShown = () => !!(kept.get("ticket") && kept.get("ticket").title);
 

@@ -696,6 +696,7 @@ class RoomApi:
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": title,
                                                     "uri": it.get("uri")},
                 "playback": None if it is None else {"paused": self.rs["paused"], "pos": round(self._expected(), 3),
+                                                     "ended": bool(self.rs.get("ended") and self._on_current() and not self.waiting),
                                                      "rev": self.rs["rev"], "rate": self.rs.get("rate", 1.0),
                                                      "ts": round(time.time(), 3)},
                 "missing": {"id": it["id"], "label": title} if it and self._missing_now() else None,
@@ -710,7 +711,7 @@ class RoomApi:
         play = st["playback"]
         # Compare values directly. Clock progress and small lag fluctuations
         # must not cause a broadcast, nor should rounding affect the event.
-        key = dict(st, rev=self.rs["rev"], playback=play and play["paused"],
+        key = dict(st, rev=self.rs["rev"], playback=play and (play["paused"], play["ended"]),
                    members=[dict(m, lag=None if m["lag"] is None else round(m["lag"] * 2))
                             for m in st["members"]])
         if key != self._sent_state:

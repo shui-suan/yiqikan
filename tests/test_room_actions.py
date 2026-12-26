@@ -175,9 +175,14 @@ async def main(tmp):
         await b.entry.ask("control.play")
         assert await until(lambda: room.ended and room.paused, 6)
         assert room.current == 2 and room.pos == 200 and a.comp.private
+        def finished(client):
+            return client.comp.get_ui_state()["playback"].get("ended")
+        assert await until(lambda: finished(b) and finished(late))
+        assert not finished(a), "a personal replay must not receive a shared end card"
         await b.entry.ask("control.play")
         assert await until(lambda: not room.ended and not b.paused() and not late.paused() and b.pos() < 3)
         assert a.comp.private and a.paused()
+        assert not any(finished(c) for c in (a, b, late))
         print("通过  房主个人回看期间，其他人正常停在片尾，重播从头开始")
         await a.call("room.control_mode", mode="host")
         assert await until(lambda: not b.comp.get_ui_state()["can_control"])

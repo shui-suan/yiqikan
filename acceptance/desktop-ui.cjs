@@ -3132,6 +3132,36 @@ hallCheck("同名的团子是真朋友，5 回传一次，离座就清掉目标"
   assert.equal(await p.locator(".hall-pass:visible").count(), 0);
 });
 
+hallCheck("放完时跟看片尾先到也有散场小票，手动暂停和独看不误报", async p => {
+  const ticket = p.locator(".hall-ticket");
+  await p.evaluate(() => YqkPreview.mock.request("control.pause", {}));
+  await p.evaluate(() => {
+    film({ paused: true, ended: false, pos: 23.917, dur: 23.958, title: "（隐藏的文件名）" });
+    room("room.state", { active: true, following: true, waiting: false, playback: { rev: 3, paused: true, pos: 23.958 } });
+  });
+  await p.waitForTimeout(1750);
+  assert.equal(await ticket.isVisible(), false, "最后一帧手动暂停不算结束");
+  await p.evaluate(() => room("room.state", { playback: { rev: 4, paused: true, ended: true, pos: 23.958 } }));
+  await ticket.waitFor({state: "visible", timeout: 3900});
+  assert.match(await ticket.locator("strong").innerText(), /^(双人场|\d+ 人场) · 00:24$/);
+  await p.waitForFunction(() => sent.some(s => s.a === "clap"));
+  await p.evaluate(() => {
+    room("room.state", { playback: { rev: 5, paused: false, ended: false, pos: 0 } });
+    film({ paused: false, ended: false, pos: 0 });
+  });
+  await ticket.waitFor({state: "hidden"});
+  await p.evaluate(() => {
+    window.sent.length = 0;
+    room("room.state", { following: false, private: true, playback: { rev: 6, paused: true, ended: true } });
+    film({ paused: true, ended: false });
+  });
+  await p.waitForTimeout(1750);
+  assert.equal(await ticket.isVisible(), false);
+  await p.evaluate(() => film({ ended: true }));
+  await ticket.waitFor({state: "visible", timeout: 3900});
+  assert.deepEqual(await p.evaluate(() => sent), [], "自己看的电影结束不自动向房间发动作");
+});
+
 hallCheck("灯亮后座位逐步降帧，安静二十秒停画，互动后立即醒来", async p => {
   await p.clock.install();
   await p.evaluate(() => {

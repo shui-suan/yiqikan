@@ -161,10 +161,30 @@ async def verify(host, player, guest, viewer):
     await player.js("gesture('laugh')")
     await viewer.until("hallEvents.at(-1).a==='laugh'")
     assert await viewer.js("hallEvents.length") == before + 1
+    print("PASS no pointer leaks in personal playback")
+
+    # The guest may be paused on the last video frame before mpv emits its
+    # own EOF. Observe both real stage messages, then replay from the start.
+    for p in (player, viewer):
+        await p.js("""window.tickets=[];
+            window.watchScreen=new BroadcastChannel("yqk.hall");
+            watchScreen.onmessage=({data})=>{if(data.t==="ticket")tickets.push(data)}""")
+    await viewer.js("hallCall('back',{})")
+    await viewer.until("!room.private && !room.waiting && !room.loading && last.ready", 6)
+    await player.js("hallRequest('control.seek',{pos:last.dur-2.5,scope:'room'})")
+    for page in (player, viewer):
+        await page.until("room.playback?.ended === true && room.playback.paused", 10)
+        await page.until("tickets.at(-1)?.counts?.some(([n,tag])=>tag==='最高接力' && n==='×5')", 7)
+        assert await page.js("tickets.filter(t=>t.title).length") == 1
+    await player.js("hallRequest('control.play',{scope:'room'})")
+    for page in (player, viewer):
+        await page.until("!room.playback?.ended && !last.paused && last.pos<5 && tickets.at(-1)?.title===''", 6)
+        await page.js("watchScreen.close()")
+    print("PASS both end tickets include x5 once and disappear together on replay")
     for p in all_pages:
         errors = await p.js("problems")
         assert not errors, errors
-    print("PASS no pointer leaks in personal playback and no script errors")
+    print("PASS no script errors")
 
 
 async def run(tmp):

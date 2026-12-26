@@ -62,6 +62,26 @@ class ReportClock(unittest.TestCase):
         self.report(self.owner, ended=True)
         self.assertTrue(self.room.ended)
 
+    def test_only_confirmed_room_end_persists_through_sync_until_replay(self):
+        # A viewer may receive the end pause just before the last local EOF.
+        self.server._on_ctl(self.owner, dict(op="pause", pos=15))
+        self.assertFalse(self.room.state_msg(self.t, "snapshot").get("ended"))
+        self.server._on_ctl(self.owner, dict(op="play", pos=15))
+        self.report(self.owner, ended=True)
+        self.assertTrue(self.room.ended)
+        for cause in ("pause", "snapshot", "sync"):
+            msg = self.room.state_msg(self.t, cause)
+            self.assertIs(msg.get("ended"), True)
+            self.assertTrue(msg["paused"])
+        self.server._on_ctl(self.owner, dict(op="play", pos=15))
+        self.assertFalse(self.room.state_msg(self.t, "play").get("ended"))
+        self.assertEqual(self.room.pos, 0)
+        self.t += 10
+        self.report(self.owner, ended=True)
+        self.assertTrue(self.room.ended)
+        self.server._on_ctl(self.owner, dict(op="seek", pos=9))
+        self.assertFalse(self.room.state_msg(self.t, "seek").get("ended"))
+
     def test_buffering_is_not_synced_and_a_fresh_report_recovers(self):
         self.report(self.guest, buffering=True)
         self.assertTrue(self.guest.public()["buffering"])

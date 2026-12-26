@@ -289,6 +289,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             rate = as_pos(st.get("rate"))
             self.rs = {"rate": rate if rate and 0.25 <= rate <= 2 else 1.0,
                        "paused": bool(st.get("paused")), "pos": float(st.get("pos") or 0.0),
+                       "ended": st.get("ended") is True and st.get("paused") is True,
                        "at_local": self.net.to_local(st.get("at")) if self.net else now(),
                        "rev": int(st.get("rev") or 0), "by": st.get("by"), "ref": st.get("ref")}
         except (TypeError, ValueError):
@@ -1149,7 +1150,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.missing = self.pending_untrusted = self._failed = None
             # the server resets the play state on every switch; mirror it now so
             # the new file is not started from the old position
-            self.rs.update(paused=True, pos=0.0, at_local=now())
+            self.rs.update(paused=True, ended=False, pos=0.0, at_local=now())
             self.synced = False
             await self._set_slow(False)
             if removed:

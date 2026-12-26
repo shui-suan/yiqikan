@@ -403,6 +403,8 @@ class BridgePlugin:
 
 ## 放映厅互动
 
+房间状态的 `playback.ended` 表示本机正在跟看的影片已由服务器确认结束。它和顶层的 `ended`（离房原因）含义不同。个人回看、尚未加入同看或尚未载入相同影片时，该标志不会触发房间散场小票。切回自己的影片时不自动向房间发送鼓掌。
+
 通过 `plugin.call` 调用 `sync`。从 `room_updated` 或初始化快照取得 `hall`、`room_session` 和 `members[].look`。旧服务器的 `hall` 为 false。每次调用都要传当前 `room_session`。它只供本机窗口校验，不会发给其他人。
 
 | 操作 | 参数示例（省略 room_session） | 结果 |
