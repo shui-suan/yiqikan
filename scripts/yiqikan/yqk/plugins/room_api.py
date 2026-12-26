@@ -387,8 +387,11 @@ class RoomApi:
         if act is None:
             raise BridgeError("BAD_REQUEST", "动作无效或对方已离开房间")
         if act["a"] == "point":
-            if (not self._can_point() or ("room_item_id" in args and
-                                        str(args["room_item_id"]) != str(self.current))):
+            # The WebView batches mouse samples. A seek can invalidate the
+            # frame even though the file and room did not change.
+            if (not self._can_point()
+                    or ("room_item_id" in args and str(args["room_item_id"]) != str(self.current))
+                    or ("room_revision" in args and as_int(args["room_revision"]) != self.rs["rev"])):
                 return {"sent": False}
             if act["on"]:
                 if not self._pointers.allow(now()):
@@ -420,6 +423,8 @@ class RoomApi:
         if point and (as_int(msg.get("item")) != self.current
                       or as_int(msg.get("rev")) != self.rs["rev"] or not self._can_point()):
             return
+        if point:
+            act.update(room_item_id=self.current, room_revision=self.rs["rev"])
         relay = as_int(msg.get("relay"))
         if act["a"] == "popcorn" and "to" in act and relay is not None and 2 <= relay <= 99:
             act["relay"] = relay
@@ -691,7 +696,7 @@ class RoomApi:
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": title,
                                                     "uri": it.get("uri")},
                 "playback": None if it is None else {"paused": self.rs["paused"], "pos": round(self._expected(), 3),
-                                                     "rate": self.rs.get("rate", 1.0),
+                                                     "rev": self.rs["rev"], "rate": self.rs.get("rate", 1.0),
                                                      "ts": round(time.time(), 3)},
                 "missing": {"id": it["id"], "label": title} if it and self._missing_now() else None,
                 "untrusted": None if pending is None else {"id": pending["id"], "host": host_of(pending["uri"]),

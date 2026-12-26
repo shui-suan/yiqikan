@@ -79,18 +79,23 @@ async def exercise(host, guest, room, url, delay):
             seeks.clear()
         logs = [await call("chat_log") for call in (left, right)]
         assert not (await left("act", a="point", on=True, pts=[[0, 1]], room_item_id=-1))["sent"]
+        assert hs.get_ui_state()["playback"]["rev"] == revision
+        for stale in (revision - 1, True, str(revision)):
+            assert not (await left("act", a="point", on=True, pts=[[0, 1]], room_revision=stale))["sent"]
         sent = []
         count = 24
         for n in range(count):
             sent.append(now())
             pts = [[n / count, .375], [(n+1) / count, .4]]
-            assert (await left("act", a="point", pts=pts, on=True))["sent"]
+            assert (await left("act", a="point", pts=pts, on=True, room_revision=revision))["sent"]
             await asyncio.sleep(.08)
         assert (await left("act", a="point", on=False))["sent"]
-        await until(lambda: second[-1][1].get("on") is False)
-        assert len(first) == len(second) == count + 1
+        # Separate lagged connections. Either end can receive pen-up first.
+        await until(lambda: all(events and events[-1][1].get("on") is False for events in (first, second)))
+        assert len(first) == len(second) == count + 1, (len(first), len(second))
         assert not second[-1][1]["pts"]
         for i, (_, msg) in enumerate(second[:-1]):
+            assert msg["room_item_id"] == gs.current and msg["room_revision"] == revision
             assert msg["on"] and msg["pts"] == [[round(i/count, 4), .375], [round((i+1)/count, 4), .4]]
         lat = [(t-s)*1000 for s, (t, _) in zip(sent, second[:-1])]
         assert [await call("chat_log") for call in (left, right)] == logs
@@ -102,6 +107,8 @@ async def exercise(host, guest, room, url, delay):
         await h.command("control.pause", {"scope": "room"}, "entry:desktop")
         await until(lambda: room.paused and h.m.get("pause") and g.m.get("pause")
                     and hs._can_point() and gs._can_point() and hs.rs["rev"] == gs.rs["rev"])
+        assert room.rev != revision
+        assert not (await right("act", a="point", on=True, pts=[[0, 1]], room_revision=revision))["sent"]
         assert (await right("act", a="point", on=True, pts=[[0, 1]]))["sent"]
         await until(lambda: first[-1][1].get("pts") == [[0, 1]])
         await right("private")
