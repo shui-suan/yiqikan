@@ -1,10 +1,10 @@
 # 一起看桌面版使用指南
 
-[下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [插件市场](../market/README.md) · [常见问题](#常见问题) · [升级与备份](TEST18_UPDATE.md)
+[下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [插件市场](../market/README.md) · [常见问题](#常见问题) · [升级与备份](TEST18_HALL.md)
 
-本指南默认使用双窗口。**放映厅需要包含沙发按钮的本地试用版**，与公开的 v0.11.0 都标作 Test18。试用包已带 mpv，解压到可写的新目录后直接打开 `Yiqikan.exe`。朋友也要用支持放映厅的版本。独立建房时请同步更新服务器。
+本指南使用 v0.12.0 的双窗口模式。要一起使用放映厅，请同步更新客户端和建房端或独立服务器。旧版 v0.11.0 也显示 Test18，支持同步观影和聊天，但没有观众席互动。
 
-使用公开的 Windows 预览版 v0.11.0 时，请将[联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-v0.11.0-Win64-Online.zip)解压到新的可写目录，先运行 `Setup.cmd` 下载并校验播放组件，再打开 `Yiqikan.exe`。已经安装自己的 mpv 并想沿用现有配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
+使用公开的 Windows 预览版 v0.12.0 时，请将[联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-v0.12.0-Win64-Online.zip)解压到新的可写目录，先运行 `Setup.cmd` 下载并校验播放组件，再打开 `Yiqikan.exe`。已经安装自己的 mpv 并想沿用现有配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
 
 ## 准备影片
 

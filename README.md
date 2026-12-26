@@ -4,30 +4,30 @@
 
 一起看是基于 mpv 的 Windows 桌面播放器。每个人在自己的电脑上播放同一部影片，大家可以同步暂停和跳转、共享片单、边看边聊。按住 `Shift` 拖动进度条只影响自己，点「回到房间」就能跟上朋友。
 
-[**下载 Windows x64 便携版 · v0.11.0**](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-v0.11.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-v0.11.0-Win64-Online.zip.sha256) · [更新与迁移](docs/TEST18_PARTS.md) · [使用指南](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [English](README_EN.md)
+[**下载 Windows x64 便携版 · v0.12.0**](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-v0.12.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-v0.12.0-Win64-Online.zip.sha256) · [更新与迁移](docs/TEST18_HALL.md) · [使用指南](docs/GUIDE.md) · [参与开发](CONTRIBUTING.md) · [English](README_EN.md)
 
 > [!IMPORTANT]
-> **首次使用请先运行 `Setup.cmd`，再打开 `Yiqikan.exe`。** v0.11.0 公开预览版提供联网便携包。若提示找不到 `mpv.exe`，请在解压后的目录运行 `Setup.cmd`，等它显示「准备完成」。[离线准备与下载失败处理](packaging/online/first-run.txt)
+> **首次使用请先运行 `Setup.cmd`，再打开 `Yiqikan.exe`。** v0.12.0 公开预览版提供联网便携包。若提示找不到 `mpv.exe`，请在解压后的目录运行 `Setup.cmd`，等它显示「准备完成」。[离线准备与下载失败处理](packaging/online/first-run.txt)
 
-[第一次打开](#第一次打开) · [和朋友同看](#和朋友试一次同步) · [插件设置](#插件市场) · [常见问题](docs/GUIDE.md#常见问题) · [升级与备份](docs/TEST18_PARTS.md#从旧版迁移)
+[第一次打开](#第一次打开) · [和朋友同看](#和朋友试一次同步) · [插件设置](#插件市场) · [常见问题](docs/GUIDE.md#常见问题) · [升级与备份](docs/TEST18_HALL.md#从旧版迁移)
 
 ## 第一次打开
 
 适用于 Windows 10 / 11 x64，需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。客户端自带 Python，普通建房和加入房间都无需另装服务端。
 
-1. **下载客户端。** 在[发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.11.0)选择 `Yiqikan-v0.11.0-Win64-Online.zip`，完整解压到可写的新文件夹。保留旧目录以便回退。GitHub 的 `Source code` 压缩包供开发者使用。
+1. **下载客户端。** 在[发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.12.0)选择 `Yiqikan-v0.12.0-Win64-Online.zip`，完整解压到可写的新文件夹。保留旧目录以便回退。GitHub 的 `Source code` 压缩包供开发者使用。
 2. **准备播放组件。** 双击 `Setup.cmd` 下载并校验 mpv 和 yt-dlp。完成后双击 `Yiqikan.exe`。以后可直接打开程序。
 3. **试播。** 启动后先看到片单小面板。点「打开文件」选择随包的 `media/SyncCheck.mkv`，放映窗会自动展开。看到彩条和变化的数字就说明画面正常，测试片本身无声。独自看片无需建房。
 
 <details>
-<summary>用 PowerShell 下载、校验并解压 v0.11.0</summary>
+<summary>用 PowerShell 下载、校验并解压 v0.12.0</summary>
 
 在空文件夹里打开 PowerShell，整段复制运行。脚本核对发布包的 SHA-256，校验通过才会解压。
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.11.0-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/$zip"
+    $zip = 'Yiqikan-v0.12.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -35,31 +35,32 @@
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne '820810b3df7fb64038cdb7e75ed37cd2077ba917e6566e60b7add814f1a2baa7') {
+    if ($hash -ne 'af417695b33c1c23d605b5db263e5ac53fa94df0e0fd3aaa3c1b0acc5a0541e0') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
 }
 ```
 
-打开新生成的 `Yiqikan-v0.11.0-Win64-Online` 文件夹，按上面的第 2、3 步操作。
+打开新生成的 `Yiqikan-v0.12.0-Win64-Online` 文件夹，按上面的第 2、3 步操作。
 
 </details>
 
-## v0.11.0 新功能
+## v0.12.0 像素放映厅
 
-- **拖入 B 站分 P。** 把分集标题拖到「我的片单」或「房间片单」，列表会标出 P2、P3 等编号。如果浏览器只给了视频主页，点「链接」粘贴网址，再填「B 站分 P」。
-- **预览进度条画面。** 鼠标指向进度条稍停，就能看到对应画面。拖动时松手才跳转，房间内会标明影响范围。部分在线片源只能显示时间。
-- **链接加入房间。** 点「链接 → 加入房间片单」，只加入当前房间，不自动开播。回车仍只在本机播放。
-- **切换界面。** 按中键后点「特效」，可以试用爆炸、斩击、碎屏、黑洞、扫描和翻牌六种动画。
+![放映厅实拍，双行字幕和预览画面分开显示](docs/images/test18-pixel-hall.png)
 
-[查看版本说明与升级步骤](docs/TEST18_PARTS.md)
+**一个人按 `H`，会有猫来陪你看。** 和朋友同看时，大家自动坐进后排。按住朋友的头左右揉，指向朋友按 `5` 传爆米花，按住 `Q` 指给大家看。按 `1` 到 `8` 做动作，试试看能不能一起笑出「默契」。
+
+进度条贴在观众席下面，鼠标靠近时小人会跟着转头。唤出播控不会把座位推到字幕上。再按 `H` 贴近银幕，或在「插件市场 → 内置」关闭放映厅。
+
+[查看操作、隐私和升级说明](docs/TEST18_HALL.md) · [制作自己的形象](docs/AVATAR.md) · [上版的 B 站分 P 和链接操作](docs/TEST18_PARTS.md)
 
 ## 更新提醒
 
 从 v0.10.0 或更早的公开版升级，请先手动下载本版。以后有可下载的新版时，小面板右下角才会出现[「更新」按钮](docs/images/test18-update.png)。点击可打开对应的 GitHub 发布页，自己选择何时升级。
 
-默认会在后台检查 GitHub 公开版本，包括预览版。可在「偏好设置 → 自动检查更新」关闭。[检查频率与隐私说明](docs/TEST18_PARTS.md#什么时候能看到更新按钮)
+默认会在后台检查 GitHub 公开版本，包括预览版。可在「偏好设置 → 自动检查更新」关闭。[检查频率与隐私说明](docs/TEST18_HALL.md#什么时候能看到更新按钮)
 
 ## 中键切换与双窗口
 
@@ -98,12 +99,13 @@
 
 **像素放映厅开发分支** 新增五套可安装形象。播放时按 `H` 入座，点屏幕下方的沙发打开衣柜，可以捏人、试穿、摸头和接力传爆米花。用[像素工坊](tools/avatar_studio.html)自制四向或八动作形象，详见[创作指南](docs/AVATAR.md)。联机分享需要带此功能的客户端与建房端。
 
-点小面板底部的拼图按钮，在「发现」里查看权限并安装。公开版 v0.11.0 随包提供 **9 款离线可装的插件**。进入「进度条 → 荒野血条」，点「试跳转」预览波浪和残影。安装后，鼠标靠近会引起局部波动，悬停可看目标时间。
+点小面板底部的拼图按钮，在「发现」里查看权限并安装。公开版 v0.12.0 随包提供 **14 款离线可装的插件**。进入「进度条 → 荒野血条」，点「试跳转」预览波浪和残影。安装后，鼠标靠近会引起局部波动，悬停可看目标时间。
 
 ![荒野血条，当前播放到 21 秒，鼠标指向 35 秒](docs/images/test18-wave.png)
 
 **设置在哪？** 打开「已安装」，点插件旁的**「设置」**。修改后点「保存设置」或按 `Ctrl+S`。[安装、授权和版本回退](market/README.md#安装和使用)
 
+- **五套像素形象**　在「形象」页预览并安装，沙发按钮可以打开衣柜。试穿只在本机，确认穿上并开启房间放映厅后才会向同房成员提供当前形象。
 - **主题和进度条**　夜航、抹茶、樱粉、墨白合到一张「内置主题」卡片。任选一款搭配荒野血条、猎人血条或斜切进度条。更换主题时小面板和放映窗一起换色。
 - **观影休息提醒**　默认累计观看 45 分钟后在本机提醒，不会暂停房间播放。暂停和缓冲期间不计时。可在详情页调整间隔或点「重新计时」。
 - **弹幕舒适预设**　默认把 B 站弹幕放在画面上方 40%，给字幕留出空间。看不到弹幕时，在插件详情里点「开启内置弹幕」。
@@ -111,7 +113,7 @@
 四款主题可配合深浅模式使用。下方为 v0.9.0 配色预览，片名与房间内容仅作示例。
 
 <p align="center">
-  <a href="docs/TEST18_PARTS.md"><img src="docs/images/test16-themes.png" width="720" alt="夜航、抹茶、樱粉、墨白和外观插件预览"></a>
+  <a href="docs/TEST18_HALL.md"><img src="docs/images/test16-themes.png" width="720" alt="夜航、抹茶、樱粉、墨白和外观插件预览"></a>
 </p>
 
 市场插件使用限定格式的 `.yqk.json`，不执行第三方脚本。[管理权限与回退版本](market/README.md) · [用模板制作插件](docs/MARKET.md)
@@ -120,12 +122,12 @@
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
-| 更新客户端或查找旧版 | [v0.11.0 发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.11.0) · [历史版本](https://github.com/shui-suan/yiqikan/releases) · [升级与备份](docs/TEST18_PARTS.md) |
-| 自建房间服务器 | [Test18 服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Server-Test18.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Server-Test18.zip.sha256) · [部署指南](packaging/secure-server-guide.txt) · [房间协议](docs/PROTOCOL.md) |
-| 调整弹幕样式 | [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Danmaku-Studio.zip.sha256) · 另附「双行弹幕」「客厅大字」两款离线预设，v0.8.0 也能用 |
-| 制作市场插件 | [API 1 开发包](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Plugin-Kit-API1.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.11.0/Yiqikan-Plugin-Kit-API1.zip.sha256) · [示例](market/packages/) · [模板](market/templates/) |
+| 更新客户端或查找旧版 | [v0.12.0 发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.12.0) · [历史版本](https://github.com/shui-suan/yiqikan/releases) · [升级与备份](docs/TEST18_HALL.md) |
+| 自建房间服务器 | [Test18 服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-Server-Test18.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-Server-Test18.zip.sha256) · [部署指南](packaging/secure-server-guide.txt) · [房间协议](docs/PROTOCOL.md) |
+| 调整弹幕样式 | [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-Danmaku-Studio.zip.sha256) · 另附「双行弹幕」「客厅大字」两款离线预设，v0.8.0 也能用 |
+| 制作市场插件 | [API 1 开发包](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-Plugin-Kit-API1.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.12.0/Yiqikan-Plugin-Kit-API1.zip.sha256) · [示例](market/packages/) · [模板](market/templates/) |
 | 了解代码和构建方式 | [代码导览](CONTRIBUTING.md#代码从哪里看) · [桌面界面](desktop/app/ui/README.md) · [窗口宿主](desktop/host/README.md) · [本机桥协议](docs/BRIDGE_PROTOCOL.md) · [从源码构建](packaging/BUILD.md) |
-| 验证一次改动 | [贡献指南](CONTRIBUTING.md) · [单项测试](tests/README.md) · [分组验收](acceptance/README.md) · [本版说明](docs/TEST18_PARTS.md) |
+| 验证一次改动 | [贡献指南](CONTRIBUTING.md) · [单项测试](tests/README.md) · [分组验收](acceptance/README.md) · [本版说明](docs/TEST18_HALL.md) |
 
 ## 反馈与参与
 

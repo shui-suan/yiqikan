@@ -93,7 +93,7 @@
 .hall.dots .hall-sign { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 240px; max-width: 100%; padding: calc(var(--u) * 7) calc(var(--u) * 12); box-sizing: border-box; animation: hall-drop .5s steps(9) both;
   background: #1d0f18; box-shadow: var(--u) 0 #a5713f, calc(var(--u) * -1) 0 #a5713f, 0 var(--u) #7a4c2c, 0 calc(var(--u) * -1) #e8b45c, 0 calc(var(--u) * 3) rgba(20, 4, 12, .45); }
 .hall.dots .hall-sign::before { content: ""; position: absolute; left: 18%; right: 18%; bottom: calc(100% + var(--u)); height: 100vh; border: solid #5b3526; border-width: 0 var(--u); box-shadow: inset var(--u) 0 #c08a52, inset calc(var(--u) * -1) 0 #c08a52; }
-.hall.dots .hall-sign::after { --bulb: #ffe9a8 0 var(--u), #c98a3c 0 var(--u2), transparent 0 calc(var(--u) * 5); content: ""; position: absolute; inset: var(--u2); 
+.hall.dots .hall-sign::after { --bulb: #ffe9a8 0 var(--u), #c98a3c 0 var(--u2), transparent 0 calc(var(--u) * 5); content: ""; position: absolute; inset: var(--u2);
   background: repeating-linear-gradient(90deg, var(--bulb)) 0 0 / 100% var(--u) no-repeat, repeating-linear-gradient(270deg, var(--bulb)) 0 100% / 100% var(--u) no-repeat, repeating-linear-gradient(var(--bulb)) 100% 0 / var(--u) 100% no-repeat, repeating-linear-gradient(0deg, var(--bulb)) 0 0 / var(--u) 100% no-repeat;
   animation: hall-bulbs 1s steps(1) infinite; }
 .hall.dots .hall-sign small { color: var(--gold); }
