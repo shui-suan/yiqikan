@@ -28,6 +28,7 @@ async def boot(app):
             window.addEventListener('unhandledrejection',e=>problems.push(String(e.reason)));
             chrome.webview.addEventListener('message',({data:m})=>{
                 if(m.type==='plugin.event'&&m.payload.name==='room.act')hallEvents.push(m.payload.data);
+                if(m.type==='playback.updated'&&!m.payload.paused)window.clock=m.payload.pos-Date.now()/1000;
             });
             window.hallRequest=(type,payload)=>new Promise((resolve,reject)=>{
                 const id=++window.seq, w=chrome.webview;
@@ -110,8 +111,10 @@ async def verify(host, player, guest, viewer):
     await viewer.until("hallEvents.at(-1).on===false")
     pos = [await p.js("last.pos") for p in (player, viewer)]
     elapsed = min(pos) - start
-    assert elapsed > 5 and abs(pos[0] - pos[1]) < .45, (start, pos)
-    print(f"PASS live pointer after {elapsed:.2f}s of continuous playback", pos)
+    # 进度一秒只报一次，两边报的时刻会错开，按收到的时刻折算才是真实差距。
+    gap = abs(await player.js("clock") - await viewer.js("clock"))
+    assert elapsed > 5 and gap < .25, (start, pos, gap)
+    print(f"PASS live pointer after {elapsed:.2f}s of continuous playback, {gap * 1000:.0f} ms apart")
     await viewer.js("hallCall('private',{})")
     await viewer.until("room.private")
     before = await viewer.js("hallEvents.length")

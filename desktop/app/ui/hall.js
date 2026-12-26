@@ -85,7 +85,11 @@
     const inRoom = () => st.room.active && st.room.members.length > 0;
     const choice = () => prefs[st.room.active ? "room" : "solo"];
     const myName = () => (inRoom() && (st.room.me || st.room.members.find(m => m.me)?.name)) || "我";
-    const myLook = () => { const l = lookOf(myName(), prefs.look); return { kind: l.kind, hue: l.hue }; };
+    // 自己没挑过时，用房间里记着的那个，和朋友看到的一样。
+    const myLook = () => {
+      const l = lookOf(myName(), prefs.look || (inRoom() && st.room.members.find(m => m.me)?.look));
+      return { kind: l.kind, hue: l.hue };
+    };
     /** 影厅能用的地方：画面原来占的那一块。 */
     function area() {
       const r = stage.getBoundingClientRect(), foot = shell.classList.contains("cinema") || deck.hidden ? 0 : deck.offsetHeight;
@@ -141,7 +145,7 @@
       if (p.ended) return 1;
       if (!p.paused) { pausedAt = 0; return 0; }
       if (!pausedAt) pausedAt = now();
-      const left = 7000 - (now() - pausedAt);
+      const left = 4500 - (now() - pausedAt);
       clearTimeout(houseTimer);
       if (left > 0) houseTimer = setTimeout(sync, left + 20);
       return left > 0 ? .3 : .74;
@@ -488,7 +492,7 @@
       paintRing();
       return true;
     }
-    const paintRing = () => tell({ t: "wheel", on: true, x: ring.x, y: ring.y, hot: ring.hot, to: ring.to, me: myName(), look: prefs.look });
+    const paintRing = () => tell({ t: "wheel", on: true, x: ring.x, y: ring.y, hot: ring.hot, to: ring.to, me: myName(), look: myLook() });
     function aim(at) {
       if (!ring || !at) return;
       const dx = at.x - box.x - ring.x, dy = at.y - box.y - ring.y;
