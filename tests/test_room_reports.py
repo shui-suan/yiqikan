@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqika
 from yqk.common import BridgeError, as_pos, validate_item
 from yqk.plugins.sync import SyncPlugin
 from yqk.server import Server, Member, Room
+from yqk.sleep_timer import SleepTimer
 
 
 class Reports(unittest.TestCase):
@@ -111,7 +112,12 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         ctx.bridge.cfg.bool.return_value = False
         ctx.bridge.cfg.list.return_value = []
         ctx.bridge.mpv.set = AsyncMock()
-        ctx.bridge.loading = None
+        ctx.bridge.loading = ctx.bridge._short_open = None
+        ctx.bridge.entry = 42
+        ctx.bridge.sleep_timer = SleepTimer(ctx.bridge)
+        ctx.bridge.frame_ready = True
+        ctx.bridge.live_window.live = False
+        ctx.bridge.m["duration"] = 120
         ctx.bridge.stop_removed = AsyncMock()
         ctx.bridge.mpv.path = ""
         await s.on_enable(ctx)
@@ -225,6 +231,22 @@ class SnapshotTests(unittest.IsolatedAsyncioTestCase):
         await s._on_snapshot(dict(current=7, items=[dict(s.items[0], title="片名")]))
         s._apply.assert_awaited_once_with("snapshot")
         self.assertTrue(s._on_current())
+
+    async def test_reconnect_after_room_advanced_keeps_only_armed_episode(self):
+        s = self.sync
+        timer = s.bridge.sleep_timer
+        await timer.command("set", {"mode": "episode", "entry": 42})
+        new = dict(kind="url", id=8, uri="https://new.example/watch")
+        await s._on_snapshot(dict(current=8, items=[s.items[0], new]))
+        self.assertTrue(s.private)
+        self.assertTrue(timer.for_entry(42))
+        self.assertEqual(s.current, 8)
+        self.assertIsNone(s.loaded_item)
+        self.assertFalse(s._on_current())
+        s._apply.assert_not_awaited()
+        s.mpv.set.assert_not_awaited()
+        s._report(52)
+        self.assertIsNone(s.net.send.call_args.args[0]["pos"])
 
     async def test_reused_id_requires_fresh_domain_consent(self):
         s = self.sync
