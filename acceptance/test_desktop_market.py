@@ -173,7 +173,8 @@ async def first(panel):
     print("通过  旧版安装、更新、回滚、保存设置、一键安装、撤权即停用、再授权和启用")
     await button(panel, "back")
     await turn(panel, "features")
-    await ready(panel, "[data-act=toggle-plugin][data-id=sync]")
+    for name in ("sync", "hall", "danmaku", "panel"):
+        await ready(panel, "[data-act=toggle-plugin][data-id=%s]" % name)
     await action(panel, "drawer-close")
     await action(panel, "cycle-theme")
     await action(panel, "cycle-theme")

@@ -88,6 +88,7 @@
       },
       plugins: [
         { plugin_id: "sync", name: "同步观影", enabled: true },
+        { plugin_id: "hall", name: "放映厅", enabled: true },
         { plugin_id: "danmaku", name: "B 站弹幕", enabled: true },
         { plugin_id: "panel", name: "旧版伴侣面板", enabled: false },
       ],
