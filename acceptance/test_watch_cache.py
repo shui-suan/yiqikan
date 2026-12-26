@@ -15,7 +15,7 @@ import tempfile
 from unittest.mock import patch
 
 from queue_adapter import BridgeError, SRC
-from test_room_stall import MPV, Server, client, make_clip, now, until
+from test_room_stall import MPV, Server, client, make_clip, now, submit, until
 
 
 class Pages:
@@ -64,24 +64,6 @@ class Pages:
             pass
         finally:
             writer.close()
-
-
-async def submit(b, kind, **args):
-    result = asyncio.get_running_loop().create_future()
-
-    async def work():
-        try:
-            result.set_result(await b.command(kind, args, "entry:desktop"))
-        except Exception as error:
-            result.set_exception(error)
-
-    b.post(work)
-    answer = await asyncio.wait_for(result, 4)
-    if asyncio.isfuture(answer):
-        answer = await asyncio.wait_for(answer, 12)
-    if isinstance(answer, Exception):
-        raise answer
-    return answer
 
 
 async def exercise(b, pages, baseline):

@@ -66,7 +66,7 @@ class WatchAttempt:
         try:
             result = await b.mpv.command("loadfile", ld["target"], "replace", *extra)
             ld["entry"] = result.get("playlist_entry_id") if isinstance(result, dict) else None
-            await b.mpv.set("pause", False)
+            await b.mpv.set("pause", bool(ld.get("pause_on_load")))
         except MpvError:
             await b._load_failed("LOAD_FAILED", "重新解析失败：%s")
         return True

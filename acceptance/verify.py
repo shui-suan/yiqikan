@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar bili_parts bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library live loading netclient packaging panel_events personal_trash preferences preview
-quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks slow_media start_alignment verify"""
+quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks sleep_timer slow_media start_alignment verify"""
 
 
 def programs(group, env):
@@ -59,6 +59,7 @@ def programs(group, env):
         yield accept("room_stall")
         yield accept("quality_network")
         yield accept("watch_cache")
+        yield accept("sleep_timer")
         yield accept("room_live")
         yield accept("market_playback")
         yield accept("hall_playback")

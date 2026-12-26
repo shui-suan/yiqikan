@@ -33,6 +33,7 @@ from .history import History, id_of, item_for, key_of
 from .live import LiveWindow, RECOVERY_INTERVAL, probe_before_start
 from .mpvipc import MpvError, MpvIpc, sample_position
 from .quality import QualitySwitch
+from .sleep_timer import SleepTimer
 from .watch_cache import WatchAttempt
 from .queue_store import QueueStore, make_item, public_label, target_of
 
@@ -139,6 +140,7 @@ class Bridge:
         self._share_source = None       # (mpv id, confirmed path, original target), never serialized
         self._needs_title = False
         self._quality = QualitySwitch(self)
+        self.sleep_timer = SleepTimer(self)
         self._quality_reopen_after = 0.0
         self.market = None
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
@@ -193,6 +195,7 @@ class Bridge:
             except OSError as e:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
+        self.sleep_timer.close()
         self._quality.reset()
         log.info("mpv closed, shutting down")
         self._history(end=True)
@@ -547,6 +550,14 @@ class Bridge:
             if (prop == "paused-for-cache" and self.live_window.live
                     and self.live_window.buffering(value, self._live_recovery_ready())):
                 await self._recover_live()
+            # Enter personal playback *before* sync sees EOF and issues any
+            # room end policy. Other clients and the server keep their policy.
+            stopping = False
+            if prop == "eof-reached" and value and self.sleep_timer.active and not self.loading:
+                if self._short_open and self.sleep_timer.for_entry(self.entry):
+                    self.sleep_timer.media_changed()   # the user already chose a replacement
+                else:
+                    stopping = await self.sleep_timer.eof()
             await self.emit("mpv.event", dict(e, old=old))
             if prop == "focused":
                 if value and self.control:
@@ -554,8 +565,8 @@ class Bridge:
                 return
             if prop == "path" and not value:
                 self.item_id = None
-            elif prop == "eof-reached" and value:
-                await self._on_eof()
+            elif prop == "eof-reached" and value and not old:
+                await self._on_eof(stopping)
             elif prop == "vid" and value is False and self.m.get("path"):
                 self.frame_ready = True            # sound only: nothing to wait for
             elif prop == "pause" and value and self.m.get("path"):
@@ -589,6 +600,8 @@ class Bridge:
             self._quality.reset()
             self._comment_feed = None
             self.entry = e.get("playlist_entry_id")
+            if not self.sleep_timer.for_entry(self.entry):
+                self.sleep_timer.media_changed()
             self.frame_ready = False
             self._played_id = None
             self._played_retry = None
@@ -608,6 +621,11 @@ class Bridge:
             if self.market:
                 self.market.media_changed()
         elif name == "end-file":
+            if self.sleep_timer.for_entry(e.get("playlist_entry_id", self.entry)):
+                if e.get("reason") == "eof" and not self.loading:
+                    await self.sleep_timer.finish()
+                else:
+                    self.sleep_timer.media_changed()
             await self._on_end_file(e)
         await self.emit("mpv.event", e)
         if name in ("file-loaded", "playback-restart"):
@@ -741,6 +759,8 @@ class Bridge:
 
     async def _adopt(self):
         """Something was already playing when the bridge started."""
+        if "yiqikan-desktop-" in str(getattr(self.mpv, "path", "")):
+            await self.sleep_timer.recover()
         path = await self.mpv.get("path")
         if path and self.loading is None and not self._owned():
             # No start-file / playback-restart event is replayed on IPC reconnect.
@@ -873,6 +893,7 @@ class Bridge:
             self._push_playback()
             self.toast("warn", "影片已移入回收站，播放器未确认停止，请检查播放状态。")
             return
+        self.sleep_timer.media_changed()
         self._removed_entries = retired
         self._history(end=True)
         # Give plugins the confirmed stop once, while the entry still matches.
@@ -894,7 +915,7 @@ class Bridge:
             await self._control("boost", {})
         self._push_playback()
 
-    async def _on_eof(self):
+    async def _on_eof(self, stopping=False):
         if self.live_window.live:
             return  # a closed connection isn't a completed film
         self._history(ended=True)
@@ -902,7 +923,7 @@ class Bridge:
             return
         # watched to the end: the next time it starts at the beginning
         self.store.update(self.item_id, start_pos=0.0)
-        if self.end_pref == "next" and not self._short_open:
+        if not stopping and self.end_pref == "next" and not self._short_open:
             await self._step(+1, auto=True)
 
     def _clear_buffer(self):
@@ -1181,6 +1202,8 @@ class Bridge:
             res = await self.mpv.command("loadfile", target, "replace", *extra)
             if isinstance(res, dict):
                 ld["entry"] = res.get("playlist_entry_id")
+                if recover_vid is not None and self.sleep_timer.for_entry(self.entry):
+                    self.sleep_timer.media_changed(ld["entry"])
             await self.mpv.set("pause", False)
         except MpvError as e:
             log.error("loadfile: %s", e)
@@ -1301,6 +1324,7 @@ class Bridge:
         return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                 "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
                 "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states(),
+                "sleep": self.sleep_timer.state(),
                 "appearance": self.market.appearance() if self.market else {
                     "seekbar": None, "wavebar": None, "theme": None},
                 "history": self.history.page()}
@@ -1369,6 +1393,10 @@ class Bridge:
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
+        if kind.startswith("sleep."):
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "只能从本机桌面播放器设置睡前定时")
+            return await self.sleep_timer.command(kind[6:], payload)
         if kind == "plugin.list":
             return {"plugins": self.plugin_states()}
         if kind.startswith("market."):
@@ -1511,6 +1539,7 @@ class Bridge:
         raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
 
     async def _mark_live(self):
+        self.sleep_timer.media_changed()
         self.live_window.live = True
         self.live_window.pause(self.m.get("pause"))
         self._clear_buffer()

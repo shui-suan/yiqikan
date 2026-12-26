@@ -173,6 +173,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
         elif event == "media.opening":
             await self._on_private_open()
+        elif event == "media.sleep":
+            if self._desktop and self.net is not None:
+                await self._sleep_private()
         elif event == "media.quality_stalled":
             item = self._current_item()
             if (self._desktop and self._can_recover() and not self._room_live()
@@ -354,10 +357,21 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         return next((it for it in self.items if self._playing_item_matches(it, key)), None)
 
     # ========================================================= mpv commands
-    async def _set_pause(self, value):
+    async def _set_pause(self, value, *, verify=False):
         value = bool(value)
         if bool(self.m.get("pause")) == value:
-            return
+            if not verify:
+                return
+            # Leaving a keep-open EOF can acknowledge unpause on the old
+            # file while starting the new one paused, with no change event.
+            # Check only on a handoff, not on every clock heartbeat.
+            try:
+                actual = await asyncio.wait_for(self.mpv.get("pause"), .35)
+            except asyncio.TimeoutError:
+                return
+            if type(actual) is not bool or actual == value:
+                return
+            self.m["pause"] = actual
         self.expect_pause = (value, now() + 3.0)
         if await self.mpv.set("pause", value):
             self.m["pause"] = value
@@ -492,6 +506,17 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self._changed()
         elif name == "media-title":
             self._maybe_title()
+
+    async def _sleep_private(self):
+        # Reuse personal viewing, including its reconnect and chase rules.
+        # No room pause, seek, playlist operation or change of end preference.
+        await self._on_private_open()
+        self._set_ready(False)
+        self._changed()
+
+    def _finish_here(self):
+        timer = getattr(self.bridge, "sleep_timer", None)
+        return self._desktop and timer is not None and timer.for_entry(self.bridge.entry)
 
     async def _on_private_open(self):
         """The bridge opens something this user asked for. It is his own business
@@ -892,6 +917,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             res = await self.mpv.command("loadfile", target, "replace", *options)
             if isinstance(res, dict):
                 self.loading["entry"] = res.get("playlist_entry_id")
+                if recover_vid is not None and self._finish_here():
+                    self.bridge.sleep_timer.media_changed(self.loading["entry"])
         except MpvError as e:
             log.error("loadfile: %s", e.reason)
             await self._room_load_failed(e.reason)
@@ -928,7 +955,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._live_edge()
             return
         if self.rs["paused"] or not self.m.get("eof-reached"):
-            await self._set_pause(self.rs["paused"])
+            await self._set_pause(self.rs["paused"], verify=cause in ("load", "resume", "snapshot"))
         self.synced = not (self.m.get("paused-for-cache") or self.m.get("eof-reached")
                            or self.bridge.seek_stalled is True or self.after_load)
         if cause == "recovered":
@@ -950,7 +977,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         # A decoder waiting for bytes may have no time-pos yet.
         paused = self.rs["paused"]
         if paused or not self.m.get("eof-reached"):
-            await self._set_pause(paused)
+            await self._set_pause(paused, verify=cause in ("load", "resume", "snapshot"))
         buffering = self.m.get("paused-for-cache") or self.bridge.seek_stalled is True
         pending = self.own_seek and now() < self.own_seek.until
         if buffering:
@@ -1005,6 +1032,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._apply_live(cause)
             return
         if getattr(self, "_desktop", False):
+            if (self.rs.get("ended") or cause == "seek" and self.rs.get("by") is None
+                    and self.rs["pos"] == 0) and self._finish_here():
+                await self._sleep_private()
+                return
             await self._apply_desktop(cause)
             return
         if self.user_seeking is not None and now() - self.user_seeking < 5.0:
@@ -1181,6 +1212,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                       or previous.get("size") != selected.get("size")):
             # After a server restart the same numeric id can refer to another
             # film. Never bind an old playback session to a new public item.
+            if (before is not None and selected and not self.private
+                    and self.loaded_item == before and self._finish_here()):
+                await self._sleep_private()
             if before is not None and self.current is None:
                 await self._stop_removed(before)
                 if self._desktop and not self.private:
@@ -1239,6 +1273,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if self.current != old:
             self.lookup.cancel_play()
             removed = old is not None and (self.current is None or cause in ("remove", "clear"))
+            if (not removed and not follow and not self.private and old is not None
+                    and self.loaded_item == old and self._finish_here()):
+                # The server or a friend can advance before our last frame.
+                # Finish locally; a manual selection or removal still wins.
+                await self._sleep_private()
             if removed and self.private and not self._chase and self._review_source != (old, self.bridge.entry):
                 self._review = None  # preserve a long press on an unrelated private film
             else:

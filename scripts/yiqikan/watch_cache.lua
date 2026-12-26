@@ -100,7 +100,8 @@ function M.install(mp, page_ok, media_ok)
                 local old = discard(i)
                 -- An explicit retry / recovery of the current file must always
                 -- reach the extractor, even if we just saw a good first frame.
-                if previous == path or old.key ~= key or now - old.time >= AGE then return end
+                if previous == path or old.key ~= key or current.agent ~= old.agent
+                        or now - old.time >= AGE then return end
                 local index = mp.get_property_number('playlist-pos', -1)
                 local id = mp.get_property_number(('playlist/%d/id'):format(index))
                 if not id or id < 0 then return end

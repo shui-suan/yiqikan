@@ -206,6 +206,8 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 |---|---|---|---|
 | `control.play` / `control.pause` | 【第一批】 | `{}` | 继续 / 暂停播放。 |
 | `control.toggle_pause` | 【第一批】 | `{}` | 切换播放/暂停。 |
+| `sleep.get` / `sleep.cancel` | Windows 桌面 | `{}` / `{ "rev": 2 }` | 读取或撤销本机定时，返回完整状态。撤销时版本可省略。 |
+| `sleep.set` | Windows 桌面 | `{ "mode": "countdown", "seconds": 1800 }` 或 `{ "mode": "episode", "entry": 7 }` | 替换本机定时。支持版本校验，见下文睡前定时。 |
 | `control.live_edge` | Windows 桌面 | `{ "entry": 7, "room_session": null, "room_item_id": null }` | 仅在本机重新打开刚确认的直播源。跟房时两项房间标识均必填。 |
 | `control.seek` | 【第一批】 | `{ "pos": 179.0, "mode?": "absolute\|relative" }` | 跳转进度（秒，下限钳制为 0）。 |
 | `control.rate` | 后续 | `{ "rate": 1.25 }` | 设置倍速（范围 `0.25 ~ 4.0`）。 |
@@ -250,8 +252,9 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 
 | `type` | `payload` 要点 | 触发时机 |
 |---|---|---|
-| `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history", "appearance" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。旧版快照可缺少 `appearance`。 |
+| `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history", "appearance", "sleep" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。旧版快照可缺少 `appearance`。 |
 | `appearance.updated` | `{ "seekbar": null, "theme": null }`，启用时分别为六个和四个数字组成的对象 | 仅发给本机 `plugins` 订阅者。事件和快照中的 `appearance` 总是同时包含两项，`null` 只恢复对应项目的默认值。旧客户端可能缺少 `theme`。见[外观参数](MARKET.md#进度条外观)。 |
+| `sleep.updated` | 同 `sleep.get` | 本机 `playback` 订阅者收到定时状态和剩余整秒变化。 |
 | `playback.updated` | `{ "paused", "live", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
 | `history.updated` | 同 `history.list` | 观看历史新增、看完、删除、清空时推送；只换位置不推。控制会话订阅主题 `history`。 |
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
@@ -398,9 +401,29 @@ class BridgePlugin:
 - Windows 桌面调用 `control.live_edge`。传当前本机 `entry`，跟房播放还必须传本机 `room_session` 和字符串形式的 `room_item_id`。不接受网址、路径、`scope` 或其他字段。后端再次核对 mpv 当前条目和已确认的源。操作仅重开当前设备，房主控制模式下普通成员也可操作，无须取得公共播控权。换片、重连、非直播或房间暂停时分别返回 `STALE_MEDIA`、`STALE_ROOM`、`NOT_LIVE`、`LIVE_PAUSED`。房间回复 `handled_by: "sync"` 表示已接受，实际起播须看新 `entry` 的 `ready`。个人播放在载入后回复 `status: "loaded"`。
 - 直播暂停达到 3 秒后继续播放会尝试重开。已起播的直播连续缓冲达到 3 秒，恢复后可自动回到最新。如果旧分片始终没有返回，播放器会在这 3 秒后检查本机缓存，只在读取器缺数据、没有可用前向缓存、缓存终点和字节数连续 3 秒不变时尝试重开。两种自动恢复共享 30 秒冷却，主动暂停、换片、换轨或房间失联时不强制重开。手动操作不受冷却限制。具体画面取决于平台提供的分片。
 
+## 睡前定时与本机播放
+
+Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初值，订阅 `playback` 接收 `sleep.updated`。缺少字段时隐藏入口。命令结果和事件均为完整状态。示例为剩余 12 秒、已开始渐弱的 30 分钟倒计时。
+
+```json
+{"rev":3,"active":true,"mode":"countdown","entry":null,"seconds":1800,"remaining_seconds":12,"fade_seconds":15,"fading":true}
+```
+
+- `sleep.get` 传 `{}`。设置或撤销可带最近的整数 `rev`。新设、替换、取消、结束或本集重新绑定会变更版本，倒计时走秒不变更。应同时处理同一版本的剩余秒数和渐弱状态变化。收到 `STALE_TIMER` 时重新读取并提示，避免覆盖另一窗口的新设置。重新连接后以新快照为准。
+- `sleep.set` 传 `{"mode":"countdown","seconds":1800,"fade_seconds":15,"rev":2}`。时长为 1–86400 整秒，渐弱为 0–60 整秒且不能超过总时长，省略时取 15 秒与总时长中较短者，设 0 关闭渐弱。剩余时间向上取整。暂停、缓冲、切集和直播期间仍计时。末段仅降低本机 mpv 的增益，取消、替换或暂停后恢复。用户调节的音量和静音状态保留。不支持增益时照常到点暂停。
+- `sleep.set` 也可传 `{"mode":"episode","entry":7,"rev":2}`。`entry` 必须取本机 `playback.entry`，不使用片单或房间编号。仅限已就绪、有正时长且未结束的点播。设置后手动换片或移除会取消，切画质触发的原片恢复可保留。跟房时若朋友先切到下一集，本机可留下看完旧集。
+- `sleep.cancel` 传 `{"rev":3}` 或 `{}`。未启用时重复取消无副作用。未启用时 `mode` 为 `null`，只有本集模式返回非空 `entry`。非倒计时状态的 `seconds` 和 `fade_seconds` 为 0，`remaining_seconds` 为 `null`。
+- `STALE_MEDIA` 表示影片切换、未就绪或已结束，`NO_EPISODE` 表示直播或未知时长，可引导使用倒计时。参数错误、额外的房间参数等返回 `BAD_REQUEST`，非本机桌面调用返回 `FORBIDDEN`。无效请求保留原设置。
+- 全机当前播放实例只有一项定时，不落盘、不随房间广播。到点后跟房者转为自己看并暂停，本机不触发连播。其他成员按房间原策略继续。恢复时可继续个人播放或手动回到房间。界面无需另发暂停或设置音量的命令。
+
+## 在线切轨与重复打开
+
+- `control.quality` 仍传本机 `entry` 和轨道 `id`。`queued: true` 表示请求已排队，实际选择以播放器后续状态为准。快速连续请求合并到最后选择，换片后丢弃旧请求。检测到持续卡住时会尝试恢复，必要时仅本机重开已确认的片源，可能产生新 `entry`。
+- 同一地址、起点、授权和播放目标的重复在途打开可共享结果。个人点播部分 B 站分 P 或剧集可以在短时切回时复用一次已校验的媒体轨道，仅留在本次 mpv 进程内存。房间、直播和需要额外认证信息的结果不复用。失败时回到常规解析。前端不需要缓存临时地址。
+
 ## Test15 的短链接与播放确认
 
-- 仅在主动点播、分享或加入房间片单时查询 b23.tv 指向的地址。本机最多同时保留 4 个尚未结束的查询，8 秒后返回 `LOAD_TIMEOUT`。超过上限返回 `BUSY`。解析不阻塞聊天和其他命令，解析成功也要经过原有域名确认。
+- 仅在主动点播、分享或加入房间片单时查询 b23.tv 指向的地址。本机最多同时保留 4 个不同地址的查询。同一原始地址最多 32 个请求共用正在进行的查询和原始截止时间，各自复核权限。查询到 8 秒后返回 `LOAD_TIMEOUT`。超过上限返回 `BUSY`。解析不阻塞聊天和其他命令，解析成功也要经过原有域名确认。
 - 解析返回后重新核对房间连接、原始条目以及切片权限。过期时返回 `STALE_ROOM`、`STALE_MEDIA` 或 `FORBIDDEN`。新播放操作打断旧操作时仍返回 `LOAD_FAILED`，附 `interrupted: true`，界面不应再提示重试旧网址。
 - 成功移除个人片单中正在加载的选中项时，中断其 `queue.select`，返回 `LOAD_FAILED` 和 `interrupted: true`。移除正在播放的选中项时停止该次播放，不自动连播。清空片单同理。只按片单身份匹配，其他条目和独立的房间播放不受影响。撤销只恢复条目，不自动开播。
 - 移除房间当前条目时，房间将当前项置空并暂停。同看端收到服务端确认后停止对应的播放或加载，保留成员和聊天。个人另行打开的影片即使来源相同也不受影响。恢复条目不会自动开播。
