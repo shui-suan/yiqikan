@@ -27,6 +27,7 @@ log = logging.getLogger("yiqikan.plugin")
 BUILTIN = {
     "sync": ("yqk.plugins.sync", "SyncPlugin", "同步房间"),
     "danmaku": ("yqk.plugins.danmaku", "DanmakuPlugin", "B站弹幕"),
+    "hall": ("yqk.plugins.hall", "HallPlugin", "放映厅"),
     "panel": ("yqk.plugins.panel", "PanelPlugin", "旧版面板"),
 }
 
@@ -41,7 +42,7 @@ def remember(data_dir, plugin_id, enabled):
     preferences.update(os.path.join(data_dir, "plugins.json"), {plugin_id: bool(enabled)})
 
 
-def enabled_at_start(cfg, script_dir, data_dir):
+def enabled_at_start(cfg, script_dir, data_dir, *, desktop=False):
     listed = [x.lower() for x in cfg.list("plugins")]
     chosen = choices(data_dir)
     out = []
@@ -49,7 +50,7 @@ def enabled_at_start(cfg, script_dir, data_dir):
         if pid in chosen:
             if chosen[pid]:
                 out.append(pid)
-        elif pid in listed:
+        elif pid in listed or (desktop and pid == "hall"):
             try:
                 if create(pid).wanted(cfg, script_dir):
                     out.append(pid)

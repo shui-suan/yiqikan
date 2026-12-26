@@ -124,7 +124,13 @@ def hall_look(value):
     kind, hue = value.get("kind"), as_number(value.get("hue"))
     if not _hall_key(kind) or hue is None or not 0 <= hue <= 360:
         return None
-    return {"kind": kind, "hue": round(hue, 2)}
+    look = {"kind": kind, "hue": round(hue, 2)}
+    if kind == "own":
+        art = value.get("art")
+        if not isinstance(art, str) or not re.fullmatch("[0-9a-f]{32}", art):
+            return None
+        look["art"] = art
+    return look
 
 
 def hall_act(msg, members):

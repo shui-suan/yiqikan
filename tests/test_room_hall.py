@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
+from test_avatar import make, block, b64
 from test_bridge import entry_for
+from yqk import avatar
 from test_integration import Client, Server, until
 from yqk.common import MAX_LINE, PROTO_VERSION, decode, encode, hall_act, hall_look, now
 from yqk.server import Conn, Member, Room
@@ -183,7 +185,7 @@ class Hall(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await until(pred, step=.015))
 
     async def join(self, name, room="r1", port=None, supported=True):
-        c = Client(name, self.tmp.name, port or self.server.port, None, {}, control=True, room=room)
+        c = Client(name, self.tmp.name, port or self.server.port, None, {}, control=True, room=room, plugins="sync,hall")
         self.addAsyncCleanup(c.stop)
         await c.start()
         e = c.entry = await entry_for(c)
@@ -203,6 +205,90 @@ class Hall(unittest.IsolatedAsyncioTestCase):
             return
         self.assertTrue(result["ok"], result)
         return result["data"]
+
+    async def wear(self):
+        a, b = self.a, self.b
+        self.assertTrue(a.comp.get_ui_state()["art"] and b.comp.get_ui_state()["art"])
+        image = make(extra=block(b"tEXt", b"Title\0hidden"))
+        res = await a.entry.ask("plugin.call", plugin_id="hall", action="import", args=dict(png=b64(image)))
+        self.assertTrue(res["ok"], res)
+        art = res["data"]
+        self.assertEqual(art["png"], b64(make()))
+        key = art["art"]
+        look = dict(kind="own", hue=0, art=key)
+        await self.call(a, "look", look=look, error="INVALID_AVATAR")
+        self.assertEqual(await self.call(a, "art_put", **art), {"art": key})
+        self.assertIsNone(self.room.members[a.name].png)
+        await self.call(b, "art_get", art=key, error="NOT_FOUND")
+        await self.call(a, "look", look=dict(look, src="never", title="never"))
+        await self.wait_for(lambda: b.comp.members[a.name]["look"] == look)
+        self.assertNotIn(art["png"], b.entry.raw)
+        self.assertNotIn(art["png"].encode(), encode(self.room.snapshot(now())))
+        return art
+
+    async def test_wardrobe_is_opt_in_ephemeral_and_scoped_to_live_members(self):
+        a, b = self.a, self.b
+        image = await self.wear()
+        key = image["art"]
+        other = await self.join("隔壁嘉宾", "隔壁")
+        await self.call(other, "art_get", art=key, error="NOT_FOUND")
+        other.comp.net.send({"t": "art_get", "art": key})
+        self.assertEqual(await self.call(b, "art_get", art=key), image)
+        self.assertEqual(await self.call(b, "art_get", art=key), image)
+        self.assertIn(key, b.comp._room_art.cache)
+        self.assertNotIn(image["png"], other.entry.raw)
+        await self.call(a, "look", look=dict(kind="fox", hue=10, art=key))
+        await self.wait_for(lambda: key not in b.comp._room_art.visible)
+        self.assertNotIn(key, b.comp._room_art.cache)
+        self.assertIsNone(self.room.members[a.name].png)
+        self.assertIsNone(a.comp._room_art.own)
+        await self.call(b, "art_get", art=key, error="NOT_FOUND")
+        self.assertFalse(a.mpv.loads or b.mpv.loads)
+
+    async def test_switch_off_clears_costume_without_leaving_or_muting_chat(self):
+        a, b = self.a, self.b
+        image = await self.wear()
+        session = a.comp._room_session
+        await a.bridge.disable_plugin("hall", remember=True)
+        await self.wait_for(lambda: not self.room.members[a.name].conn.hall and not b.comp.members[a.name]["look"])
+        self.assertIsNone(a.comp._room_art)
+        self.assertIsNone(self.room.members[a.name].png)
+        self.assertFalse(a.comp.get_ui_state()["art"])
+        await self.call(a, "art_put", **image, error="NO_HALL")
+        await self.call(a, "act", a="laugh", error="NO_HALL")
+        await self.call(b, "act", a="laugh")
+        await self.wait_for(lambda: events(b.entry))
+        self.assertFalse(events(a.entry))
+        await self.call(a, "chat", text="还在同一间")
+        await self.wait_for(lambda: "还在同一间" in str(b.comp._chat_log))
+        await a.bridge.enable_plugin("hall", remember=True)
+        await self.wait_for(lambda: self.room.members[a.name].conn.hall)
+        self.assertEqual(session, a.comp._room_session)
+        self.assertTrue(a.comp.get_ui_state()["art"])
+        await self.call(a, "look", look=dict(kind="own", hue=0, art=image["art"]), error="INVALID_AVATAR")
+        await self.call(a, "act", a="clap")
+        await self.wait_for(lambda: events(a.entry))
+
+    async def test_untrusted_and_late_images_never_replace_a_new_selection(self):
+        a, b = self.a, self.b
+        p = avatar.inspect(b64(make()))
+        look = dict(kind="own", hue=5, art=p["art"])
+        await self.call(a, "art_put", art="a"*32, png=p["png"], error="INVALID_AVATAR")
+        m = self.room.members[a.name]
+        self.server._on_look(m, dict(look=look, png="bad"))
+        await self.wait_for(lambda: not self.server._costumes)
+        self.assertIsNone(m.look)
+        self.server._on_look(m, dict(look=look, png=p["png"]))
+        self.server._on_look(m, dict(look=None))
+        await self.wait_for(lambda: not self.server._costumes)
+        self.assertIsNone(m.look)
+        self.assertIsNone(m.png)
+        await self.call(a, "art_put", **p)
+        s = a.comp._room_session
+        await a.comp._command("room", "新厅")
+        await self.wait_for(lambda: a.comp._room_session != s)
+        await self.call(a, "art_get", art=p["art"], room_session=s, error="STALE_ROOM")
+        await self.call(a, "look", look=look, error="INVALID_AVATAR")
 
     async def test_gesture_target_scoped_to_room_and_current_subscribers(self):
         a, b = self.a, self.b

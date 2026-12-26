@@ -218,7 +218,8 @@ class Bridge:
                 log.info("could not set yt-dlp proxy: %s", e)
         self._queue_stamp = self.store.stamp()
         self._poll_market()
-        for pid in plugins_.enabled_at_start(self.cfg, self.script_dir, self.store.dir):
+        desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
+        for pid in plugins_.enabled_at_start(self.cfg, self.script_dir, self.store.dir, desktop=desktop):
             self.post(self.enable_plugin, pid)
         self.post(self._adopt)
 

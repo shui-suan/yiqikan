@@ -1225,7 +1225,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._set_slow(False)
             self._room_clock_at = None
             self.joined = False
-            self._hall_writer = None
+            self._reset_hall(reconnect=True)
             self.lua("state", {"connected": False})
             if self._was_connected:
                 self._was_connected = False
@@ -1330,7 +1330,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         incoming = RateLimit(100, 80)
 
         def receive(msg):
-            if msg.get("t") == "act":
+            if msg.get("t") == "art":
+                if net is self.net and self._has_hall() and self._room_art:
+                    self._room_art.receive(msg.get("art"), msg.get("png"))
+            elif msg.get("t") == "act":
                 # Keep transient events ordered with joins/seeks, but never
                 # build a playback backlog or replay a previous TCP session.
                 t = now()
@@ -1342,6 +1345,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net = NetClient(host, port, self.my_name, self.room_name, password, self.sid,
                         on_message=receive,
                         on_status=lambda k, t: post(self._from_net, net, self._on_net_status, k, t), tls=tls)
+        net.hall = self._hall_enabled()
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
@@ -1370,7 +1374,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._conn_args = (None, None)
         self._follow_selection = False
         self._chat_log.clear()
-        self._hall_writer = self._my_look = None
+        self._reset_hall()
         self.net.stop()
         self.net = None
         self.joined = False
@@ -1440,7 +1444,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             elif arg[:64] != self.room_name:
                 self.room_name = arg[:64]
                 if self._in_room():
-                    self._hall_writer = self._my_look = None
+                    self._reset_hall()
                     self.loaded_item = None
                     self.entered = False        # ids of the other room mean nothing here
                     self.net.send({"t": "join", "room": self.room_name})

@@ -1,0 +1,97 @@
+"""The avatar decoder used by the portable client, gallery and room server."""
+import base64
+import binascii
+import struct
+import sys
+import unittest
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
+from yqk import avatar
+from yqk.common import BridgeError, encode
+
+
+def block(tag, data=b""):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", binascii.crc32(tag + data))
+
+
+def make(width=144, height=192, depth=8, mode=6, extra=b"", pixels=None, stream=None):
+    header = struct.pack(">IIBBBBB", width, height, depth, mode, 0, 0, 0)
+    if stream is None:
+        if pixels is None:
+            pixels = (b"\0" + b"\x99\x24\x60\xff" * (width // 2) + bytes(4 * (width - width // 2))) * height
+        stream = zlib.compress(pixels)
+    return (avatar.PNG + block(b"IHDR", header) + extra + block(b"IDAT", stream[:8])
+            + block(b"IDAT", stream[8:]) + block(b"IEND"))
+
+
+def b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+class Pictures(unittest.TestCase):
+    def test_size_and_identity(self):
+        for w, h, rows in [(72, 96, 4), (144, 192, 4), (144, 576, 12), (288, 1536, 12)]:
+            blob = make(w, h)
+            card = avatar.inspect(b64(blob))
+            self.assertEqual(card, dict(art=avatar.identifier(blob), width=w, height=h, rows=rows, png=b64(blob)))
+        for w, h in ((71, 96), (145, 192), (66, 192), (144, 191), (300, 192), (144, 2500), (0, 0)):
+            with self.assertRaises(BridgeError):
+                avatar.clean(make(w, h, pixels=b""))
+        with self.assertRaises(BridgeError):
+            avatar.inspect(b64(make()), art="0"*32)
+
+    def test_palette_and_row_padding(self):
+        palette = block(b"PLTE", b"\0\0\0\xaf\x45\x02") + block(b"tRNS", b"\0")
+        for depth in (1, 2, 4, 8):
+            width = 75
+            stride = (width * depth + 7) // 8
+            row = bytes([0, 1 << (8-depth)]) + bytes(stride-1)
+            data = make(width, 100, depth, 3, palette, row * 100)
+            self.assertEqual(avatar.clean(data)[0], data)
+        for payload in (b"", b"\x00" + bytes(75), b"\x00\x02" + bytes(74)):
+            with self.assertRaises(BridgeError):
+                avatar.clean(make(75, 100, 8, 3, palette, payload * 100))
+
+    def test_scanline_filters(self):
+        prev = bytearray((32, 64, 39, 110))
+        for i, raw in enumerate(((40, 55, 130, 160), (40, 15, 75, 30),
+                                 (8, 247, 91, 50), (24, 3, 83, 40), (8, 247, 91, 30))):
+            with self.subTest(filter=i):
+                line = bytearray(raw)
+                avatar._unfilter(line, prev, 1, i)
+                self.assertEqual(line, bytearray((40, 55, 130, 160)))
+
+    def test_strips_local_metadata_only(self):
+        text = b"Author\0C:\\Private\\drawing.png"
+        plain, meta = make(), make(extra=block(b"tEXt", text))
+        self.assertEqual(avatar.inspect(b64(meta), importing=True), avatar.inspect(b64(plain)))
+        with self.assertRaises(BridgeError):
+            avatar.inspect(b64(meta))
+        self.assertNotIn(text, base64.b64decode(avatar.inspect(b64(meta), importing=True)["png"]))
+
+    def test_invalid_png_and_extra_data(self):
+        sample = make()
+        no_transparency = (b"\0" + b"\x10\x20\x30\xff"*144)*192
+        for data in (b"", b"data:", sample[:-1], sample+b"\0", sample[:-4]+b"nope",
+                     make(extra=block(b"acTL")), make(extra=block(b"XYZY")),
+                     make(extra=block(b"PLTE", b"xx")), make(pixels=no_transparency),
+                     make(pixels=(b"\0"+b"\0"*576)*192),
+                     make(pixels=(b"\x05"+b"\0"*576)*192),
+                     make(pixels=(b"\0"+b"".join(bytes((i, 0, 0, i)) for i in range(144)))*192),
+                     make(stream=b"oops"), make(stream=zlib.compress(bytes(5_000_000))),
+                     make(stream=zlib.compress(no_transparency)+zlib.compress(b"extra"))):
+            with self.assertRaises(BridgeError):
+                avatar.clean(data, importing=True)
+        for value in (None, True, -5, {}, [], "data:image/png;base64,"+b64(sample), b64(sample)+"\n", "A"*62000):
+            with self.assertRaises(BridgeError):
+                avatar.inspect(value)
+
+    def test_wire_budget(self):
+        png = b64(bytes(avatar.MAX_BYTES))
+        self.assertLess(len(encode(dict(t="look", look={"art":"1"*32,"kind":"own","hue":240}, png=png))), 65536)
+
+
+if __name__ == "__main__":
+    unittest.main()

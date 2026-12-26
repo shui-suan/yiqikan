@@ -27,6 +27,7 @@ from ..common import (MAX_NAME, MAX_ROOM, BridgeError, RateLimit, as_int, as_num
                       hall_act, hall_look, now, room_title)
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
+from .hall import RoomArt
 from .. import preferences
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
@@ -87,7 +88,8 @@ class RoomApi:
         self._named = False
         self._desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
         self._osd_chat = True
-        self._hall_writer = self._my_look = None
+        self._hall_writer = self._my_look = self._room_art = None
+        self._art_supported = False
         self.owner, self.control_mode = None, "free"
         self._room_trash = []
         # These cursors belong to this local subscription. Reordering and
@@ -127,7 +129,7 @@ class RoomApi:
         fn = getattr(self, "_do_" + action, None) if action.isidentifier() else None
         if fn is None:
             raise BridgeError("BAD_REQUEST", "同步插件不认识这个操作：%s" % action)
-        if action in ("act", "look"):
+        if action in ("act", "look", "art_put", "art_get"):
             self._check_session(args)
             if not self._has_hall():
                 raise BridgeError("NO_HALL", "当前房间不支持放映厅互动，请更新房间服务器")
@@ -341,12 +343,51 @@ class RoomApi:
             await self._back()
 
     # -------------------------------------------------------- live cinema
+    def _hall_enabled(self):
+        return getattr(self.bridge.plugins.get("hall"), "enabled", False)
+
     def _has_hall(self):
         return (self._hall_writer is not None and self._in_room()
-                and self.net.writer is self._hall_writer)
+                and self.net.writer is self._hall_writer and self._hall_enabled())
+
+    def _reset_hall(self, *, reconnect=False):
+        if self._room_art:
+            self._room_art.close()
+        self._hall_writer = self._room_art = None
+        self._art_supported = self._pointing = False
+        if not reconnect or (self._my_look or {}).get("art"):
+            self._my_look = None
+
+    def hall_changed(self, enabled):
+        if self.net is not None:
+            self.net.hall = enabled
+        if not enabled:
+            self._my_look = None
+            self._pointing = False
+            if self._room_art:
+                self._room_art.close()
+                self._room_art = None
+        if not self._in_room() or self.net.writer is not self._hall_writer:
+            return
+        if self._art_supported:
+            self.net.send({"t": "hall_sub", "enabled": enabled})
+            if enabled:
+                self._room_art = RoomArt(self.net)
+                self._prune_art()
+        elif not enabled:
+            self.net.send({"t": "look", "look": None})
+        self._changed()
 
     def _start_hall(self, snapshot):
+        self._reset_hall(reconnect=True)
         self._hall_writer = self.net.writer if snapshot.get("hall") is True else None
+        self._art_supported = snapshot.get("art") is True and self._hall_writer is not None
+        if self._art_supported:
+            enabled = self._hall_enabled()
+            # The plugin may have changed between hello and this snapshot.
+            self.net.send({"t": "hall_sub", "enabled": enabled})
+            if enabled:
+                self._room_art = RoomArt(self.net)
         self._gestures = RateLimit(2, 3)
         self._pointers = RateLimit(16, 4)
         self._looks = RateLimit(4, 5)
@@ -363,6 +404,23 @@ class RoomApi:
         for row in rows or ():
             if isinstance(row, dict) and isinstance(row.get("name"), str):
                 self.members[row["name"]] = dict(row, look=hall_look(row.get("look")))
+        self._prune_art()
+
+    def _prune_art(self):
+        if self._room_art:
+            self._room_art.prune({m["look"]["art"] for m in self.members.values()
+                                  if (m.get("look") or {}).get("art")})
+
+    def _wardrobe(self):
+        if not self._room_art:
+            raise BridgeError("NO_ART", "房间服务器需要更新才能分享自制形象")
+        return self._room_art
+
+    async def _do_art_put(self, args):
+        return self._wardrobe().stage(args)
+
+    async def _do_art_get(self, args):
+        return self._wardrobe().get(args.get("art"))
 
     def _can_point(self):
         # A paused film is fine. A waiting lobby, private rewatch, blocked
@@ -376,10 +434,15 @@ class RoomApi:
         if "look" not in args or (look is None and args["look"] is not None):
             raise BridgeError("BAD_REQUEST", "请选择有效的放映厅形象")
         if look != self._my_look:
-            if not self._looks.allow(now()):
+            msg = {"t": "look", "look": look}
+            if (look or {}).get("art"):
+                msg["png"] = self._wardrobe().outfit(look["art"])
+            if look and not self._looks.allow(now()):
                 raise BridgeError("BUSY", "请稍后再换形象")
-            self._tell({"t": "look", "look": look})
+            self._tell(msg)
             self._my_look = look
+        if self._room_art and not (look or {}).get("art"):
+            self._room_art.unwear()
         return {"look": look}
 
     async def _do_act(self, args):
@@ -679,7 +742,7 @@ class RoomApi:
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
                 "room_session": self._room_session if self._in_room() else None,
-                "hall": self._has_hall(),
+                "hall": self._has_hall(), "art": self._has_hall() and self._room_art is not None,
                 "owner": self.owner, "control_mode": self.control_mode,
                 "is_host": self.owner == self.my_name, "can_control": self._can_control(),
                 "trash_count": len(self._room_trash),

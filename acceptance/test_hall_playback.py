@@ -36,6 +36,7 @@ async def pipe(bridge, stack):
     assert (await entry.connect())["ok"]
     stack.callback(entry.close)
     assert (await entry.ask("subscribe", topics=["plugins"]))["ok"]
+    await bridge.enable_plugin("hall")
     sync = bridge.plugins["sync"]
     assert sync.get_ui_state()["hall"] and sync.net.writer.get_extra_info("ssl_object")
 

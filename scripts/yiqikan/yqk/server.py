@@ -21,7 +21,8 @@ from bisect import bisect_left
 from collections import defaultdict
 from itertools import chain
 
-from .common import (APP_VERSION, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
+from . import avatar
+from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
                      report_label, room_title, same_item, validate_item)
@@ -56,6 +57,7 @@ class Conn:
         self.peer = writer.get_extra_info("peername")
         self.last_seen = now()
         self.hall = False
+        self.art = False
         self._limit = RateLimit(30, 60)
 
     def send(self, msg):
@@ -110,7 +112,10 @@ class Member:
         self.conn = conn
         self.name = name
         self.sid = sid
-        self.look = None
+        self.look = self.png = None
+        self.wardrobe_rev = 0
+        self.changes = RateLimit(4, 5)
+        self.reads = RateLimit(12, 50)  # even a full room can join at once
         self.gestures = RateLimit(2, 3)
         self.pointers = RateLimit(16, 4)
         self.pointing = False
@@ -241,7 +246,7 @@ class Room:
                 "event": event, **self.policy()}
 
     def snapshot(self, t):
-        return {"t": "room", "room": self.name, "hall": True, **self.policy(),
+        return {"t": "room", "room": self.name, "hall": True, "art": True, **self.policy(),
                 "members": [m.public() for m in self.members.values()],
                 "items": self.items, "current": self.current, "plrev": self.plrev,
                 "state": self.state_msg(t, "snapshot")}
@@ -268,10 +273,13 @@ class Server:
         self.conns = set()
         self._srv = None
         self._tick = None
+        self._costumes = set()
+        self._verifiers = asyncio.Semaphore(2)
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
             "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
+            "hall_sub": self._on_hall_sub, "art_get": self._on_art_get,
             "ctl": self._on_ctl, "chat": self._on_chat, "join": self._on_join,
             "pl_add": self._on_pl_add, "pl_remove": self._on_pl_remove,
             "pl_move": self._on_pl_move, "pl_select": self._on_pl_select,
@@ -299,6 +307,10 @@ class Server:
                 conn.send({"t": "bye", "text": message})
 
     async def stop(self):
+        for task in tuple(self._costumes):
+            task.cancel()
+        if self._costumes:
+            await asyncio.gather(*self._costumes, return_exceptions=True)
         if self._tick:
             self._tick.cancel()
         if self._srv:
@@ -320,7 +332,7 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            conn.send({"t": "welcome", "v": PROTO_VERSION, "hall": True, "server": "yiqikan-server/" + APP_VERSION,
+            conn.send({"t": "welcome", "v": PROTO_VERSION, "hall": True, "art": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
             if not line:
@@ -373,6 +385,7 @@ class Server:
         room = clean_text(msg.get("room"), MAX_ROOM) or "default"
         sid = clean_text(msg.get("sid"), 64)
         conn.hall = msg.get("hall") is True
+        conn.art = msg.get("art") is True
         return self._join(conn, name, room, sid)
 
     def _join(self, conn, name, room_name, sid):
@@ -624,9 +637,71 @@ class Server:
         look = hall_look(msg["look"])
         if look is None and msg["look"] is not None:
             return
+        key = (look or {}).get("art")
+        if not key:
+            self._wear(m, look)
+            return
+        if not m.conn.art:
+            return
+        if key == (m.look or {}).get("art") and m.png:
+            self._wear(m, look, m.png)
+            return
+        png = msg.get("png")
+        if (not isinstance(png, str) or len(self._costumes) >= 100
+                or not m.changes.allow(now())):
+            return
+        # Never block a play/pause packet on an image decoder. A later
+        # change, disconnect or opt-out always wins, even on the same TCP link.
+        m.wardrobe_rev += 1
+        task = asyncio.ensure_future(self._verify_look(m, m.wardrobe_rev, look, png))
+        self._costumes.add(task)
+        task.add_done_callback(self._costumes.discard)
+
+    @staticmethod
+    def _wear(m, look, png=None):
+        m.wardrobe_rev += 1
+        m.png = png
         if m.look != look:
             m.look = look
-            m.room.members_dirty = True  # fold slider changes into the next member update
+            m.room.members_dirty = True
+
+    async def _verify_look(self, m, rev, look, png):
+        def current():
+            return (not m.conn.closed and m.conn.member is m and m.conn.hall
+                    and m.room.members.get(m.name) is m and m.wardrobe_rev == rev)
+        async with self._verifiers:
+            if not current():
+                return
+            try:
+                await asyncio.get_running_loop().run_in_executor(
+                    None, lambda: avatar.inspect(png, art=look["art"]))
+            except BridgeError:
+                return
+            if current():
+                self._wear(m, look, png)
+
+    def _on_hall_sub(self, m, msg):
+        enabled = msg.get("enabled")
+        if not m.conn.art or type(enabled) is not bool:
+            return
+        m.conn.hall = enabled
+        if not enabled:
+            self._wear(m, None)
+            m.pointing = False
+            m.popcorn = None
+
+    def _on_art_get(self, m, msg):
+        key = msg.get("art")
+        c = m.conn
+        if not (c.hall and c.art and avatar.valid_id(key)):
+            return
+        png = None
+        # No global blob store or history. Only a currently worn costume
+        # from this very room, requested explicitly by an opted-in client.
+        if c.queued_bytes < MAX_LINE * 3 and m.reads.allow(now()):
+            png = next((p.png for p in m.room.members.values()
+                        if p.png and (p.look or {}).get("art") == key), None)
+        c.send({"t": "art", "art": key, "png": png})
 
     def _on_act(self, m, msg):
         if not m.conn.hall:
