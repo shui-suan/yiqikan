@@ -533,20 +533,10 @@ class Bridge:
                         title = self.m.get("media-title")
                         self.history.learn_title(title)
                         self._late_title(title, path)
-            delayed = False
-            if prop == "paused-for-cache" and self.live_window.live:
-                ready = (self.frame_ready and not self.m.get("pause") and not self.m.get("eof-reached")
-                         and self._share_source and not self._short_open and not self.pending_trust
-                         and not self.loading and self._quality.active is None)
-                if self.live_window.buffering(value, ready) and now() >= self._live_recovery_after:
-                    # Bound retries across loadfile (which replaces LiveWindow).
-                    self._live_recovery_after = now() + RECOVERY_INTERVAL
-                    delayed = True
-            local = delayed and not self._owned()
-            await self.emit("mpv.event", dict(e, old=old, live_delayed=delayed))
-            if local:
-                await self._go_live(IN_MPV)
-                return
+            if (prop == "paused-for-cache" and self.live_window.live
+                    and self.live_window.buffering(value, self._live_recovery_ready())):
+                await self._recover_live()
+            await self.emit("mpv.event", dict(e, old=old))
             if prop == "focused":
                 if value and self.control:
                     self.control.touch()
@@ -965,6 +955,10 @@ class Bridge:
             if self._played_retry and now() >= self._played_retry:
                 self._played_retry = None
                 self._mark_personal_played()
+            if (self.live_window.live and self.m.get("paused-for-cache") is True
+                    and self._live_recovery_ready() and now() >= self._live_recovery_after
+                    and await self.live_window.stalled(self.mpv)):
+                await self._recover_live()
         else:
             self.pos = None
             self._clear_buffer()
@@ -1469,6 +1463,25 @@ class Bridge:
             await self._control("boost", {})
         if abs((self.m.get("speed") or 1) - 1) > .001:
             await self.mpv.set("file-local-options/speed", 1.0)
+
+    def _live_recovery_ready(self):
+        return (self.frame_ready and self.m.get("pause") is False and not self.m.get("eof-reached")
+                and self._share_source is not None and not self._short_open and not self.pending_trust
+                and not self.loading and self._quality.active is None)
+
+    def claim_live_recovery(self):
+        # Bound retries across loadfile (which replaces LiveWindow).
+        if now() < self._live_recovery_after or not self._live_recovery_ready():
+            return False
+        self._live_recovery_after = now() + RECOVERY_INTERVAL
+        return True
+
+    async def _recover_live(self):
+        if self._owned():
+            # Only the room can decide if this is still the active channel.
+            await self.emit("media.live_delayed", {})
+        elif self.claim_live_recovery():
+            await self._go_live(IN_MPV)
 
     async def live_source(self):
         # A native switch can precede its queued start-file notification.

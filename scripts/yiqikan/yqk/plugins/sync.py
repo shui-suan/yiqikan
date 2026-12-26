@@ -173,6 +173,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
         elif event == "media.opening":
             await self._on_private_open()
+        elif event == "media.live_delayed":
+            if (self._desktop and self._can_recover() and self._room_live()
+                    and not self.rs["paused"] and self.bridge.claim_live_recovery()):
+                await self._live_edge()
         elif event == "tick.1s":
             await self._on_tick()
 
@@ -422,11 +426,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._between_files = True
             self._review_source = None
         elif name == "property-change":
-            if (e.get("live_delayed") and self._desktop and self._can_recover()
-                    and self._room_live() and not self.rs["paused"]):
-                await self._live_edge()
-            else:
-                await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
+            await self._on_prop(e.get("name"), e.get("data"), e.get("old"))
         elif name == "seek":
             # On desktop all real UI seeks arrive via control.seek. mpv also
             # emits seek/restart while changing decoders or refilling cache.

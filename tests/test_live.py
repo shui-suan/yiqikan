@@ -18,6 +18,8 @@ from yqk.server import Conn, Member, Room, Server
 BILI = "https://live.bilibili.com/481?from=share"
 FEED = "https://media.example.org/stream"
 VOD = "https://media.example.org/film.m3u8"
+DRY = {"eof": False, "idle": False, "underrun": True, "fw-bytes": 0,
+       "cache-end": 5.25, "total-bytes": 64 * 1024 * 1024}
 
 
 class Detection(unittest.IsolatedAsyncioTestCase):
@@ -154,6 +156,50 @@ class Detection(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(obj.stale())
             obj.pause(False)
             self.assertFalse(obj.stale())
+
+    async def test_dry_cache_requires_two_matching_samples_after_a_real_outage(self):
+        obj = LiveWindow()
+        obj.live = True
+        mpv = Mock(get=AsyncMock(return_value=DRY))
+        with patch("yqk.live.now", return_value=1) as clock:
+            obj.buffering(True, True)
+            clock.return_value = 3.9
+            self.assertFalse(await obj.stalled(mpv))
+            mpv.get.assert_not_awaited()
+            clock.return_value = 4
+            self.assertFalse(await obj.stalled(mpv))
+            for time, change in ((7, {"cache-end": 6}), (10, {"total-bytes": 15_000_000}),
+                                 (13, {"fw-bytes": 8}), (16, {"eof": True}), (19, {"idle": True}),
+                                 (22, {"underrun": False}), (25, {"eof-cached": True}),
+                                 (28, {"total-bytes": -1}), (31, {})):
+                mpv.get.return_value = dict(DRY, **change)
+                clock.return_value = time
+                self.assertFalse(await obj.stalled(mpv), change)
+            clock.return_value = 34
+            self.assertTrue(await obj.stalled(mpv))
+            obj.pause(True)
+            self.assertFalse(await obj.stalled(mpv))
+            obj.pause(False)
+            obj.buffering(True, True)
+            clock.return_value = 60
+            self.assertFalse(await obj.stalled(mpv))
+
+    async def test_cache_probe_timeout_is_not_proof_of_an_outage(self):
+        obj = LiveWindow()
+        obj.live = True
+        mpv = Mock(get=AsyncMock(return_value=DRY))
+        with patch("yqk.live.now", return_value=1) as clock:
+            obj.buffering(True, True)
+            clock.return_value = 4
+            self.assertFalse(await obj.stalled(mpv))
+            clock.return_value = 8
+            mpv.get.side_effect = lambda _: None
+            self.assertFalse(await obj.stalled(mpv))
+            mpv.get.side_effect = asyncio.TimeoutError()
+            self.assertFalse(await obj.stalled(mpv))
+            clock.return_value = 12
+            mpv.get.side_effect = None
+            self.assertFalse(await obj.stalled(mpv))
 
 
 class RoomClock(unittest.TestCase):
@@ -350,6 +396,51 @@ class LocalEdge(unittest.IsolatedAsyncioTestCase):
                 clock.return_value = at + 4
                 await cache(False)
                 self.assertEqual(b._go_live.await_count, count)
+
+    async def test_tick_reopens_only_a_playing_empty_cache_and_cannot_retry_twice(self):
+        b = self.b
+        b._go_live = AsyncMock()
+        b.mpv.get.side_effect = {"demuxer-cache-state": DRY, "time-pos": 5.25}.get
+        with patch("yqk.live.now", return_value=1) as clock, patch("yqk.bridge.now", clock):
+            await b._on_mpv(dict(event="property-change", name="paused-for-cache", data=True))
+            clock.return_value = 4
+            await b._on_tick()
+            clock.return_value = 7
+            for attr in ("pending_trust", "_short_open"):
+                setattr(b, attr, object())
+                await b._on_tick()
+                setattr(b, attr, None)
+            b.m["eof-reached"] = True
+            await b._on_tick()
+            b.m["eof-reached"] = False
+            b._go_live.assert_not_awaited()
+            await b._on_tick()
+            b._go_live.assert_awaited_once()
+            clock.return_value = 12
+            await b._on_tick()
+            await b._on_mpv(dict(event="property-change", name="paused-for-cache", data=False))
+            b._go_live.assert_awaited_once()
+
+    async def test_delayed_segment_cannot_unpause_or_override_reconnecting_room(self):
+        b = self.b
+        b._go_live = AsyncMock()
+        b.mpv.get.side_effect = {"demuxer-cache-state": DRY, "time-pos": 5.25}.get
+        with patch("yqk.live.now", return_value=1) as clock, patch("yqk.bridge.now", clock):
+            await b._on_mpv(dict(event="property-change", name="paused-for-cache", data=True))
+            clock.return_value = 5
+            await b._on_tick()
+            await b._on_mpv(dict(event="property-change", name="pause", data=True))
+            clock.return_value = 20
+            await b._on_tick()
+            await b._on_mpv(dict(event="property-change", name="paused-for-cache", data=False))
+            b._go_live.assert_not_awaited()
+            b.m["pause"] = False
+            b._owned = Mock(return_value=True)
+            b.emit = AsyncMock()
+            await b._recover_live()
+            b.emit.assert_awaited_once_with("media.live_delayed", {})
+            self.assertEqual(b._live_recovery_after, 0)
+            b._go_live.assert_not_awaited()
 
     async def test_live_refuses_trim_scrub_and_preview_but_allows_release(self):
         b = self.b

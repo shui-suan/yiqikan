@@ -42,6 +42,8 @@ class RollingStream:
         self.root = root
         self.start = now()
         self.hold_guest = False
+        self.lost_segment = args.lost_segment
+        self.held_segment = None
         self.blocked = asyncio.Event()
         self.release = asyncio.Event()
 
@@ -56,8 +58,11 @@ class RollingStream:
                 await asyncio.sleep(self.media_delay)
             if (self.hold_guest and name.endswith(".ts")
                     and "user-agent: guest" in req.lower().splitlines()):
-                self.blocked.set()
-                await self.release.wait()
+                if self.held_segment is None:
+                    self.held_segment = name
+                if not self.lost_segment or name == self.held_segment:
+                    self.blocked.set()
+                    await self.release.wait()
             if name in ("live.m3u8", "stream", "movie.m3u8", "private.m3u8", "replay.m3u8"):
                 vod = name in ("movie.m3u8", "replay.m3u8")
                 end = 45 // self.segment if name == "movie.m3u8" else 24 if vod else int(self.edge() / self.segment)
@@ -117,7 +122,7 @@ async def rejected(code, b, op, **kw):
         raise AssertionError("accepted " + op)
 
 
-async def interaction(host, guest):
+async def interaction(host, guest, text="live-room"):
     a, b = host.plugins["sync"], guest.plugins["sync"]
     await until(lambda: a._has_hall() and b._has_hall() and a._can_point() and b._can_point())
     received = []
@@ -134,7 +139,7 @@ async def interaction(host, guest):
     a.ctx.emit_plugin_event = capture(relay, original_a)
     b.ctx.emit_plugin_event = capture(received, original_b)
     try:
-        await a.on_call("room.chat", {"text": "live-room"})
+        await a.on_call("room.chat", {"text": text})
         await a.on_call("room.look", {"room_session": a._room_session, "look": {"kind": "cat", "hue": 75}})
         for act in (dict(a="pet", to=b.my_name), dict(a="popcorn", to=b.my_name),
                     dict(a="point", on=True, pts=[[.35, .25]])):
@@ -144,7 +149,7 @@ async def interaction(host, guest):
         await b.on_call("room.act", dict(a="popcorn", to=a.my_name, room_session=b._room_session))
         await until(lambda: any(p.get("relay") == 2 for p in relay))
         await until(lambda: b.members[a.my_name].get("look") and
-                    any(e.get("text") == "live-room" for e in b._chat_log))
+                    any(e.get("text") == text for e in b._chat_log))
     finally:
         a.ctx.emit_plugin_event, b.ctx.emit_plugin_event = original_a, original_b
 
@@ -157,11 +162,17 @@ async def stall(host, guest, stream, room):
     # Hold just one client's media. Its control socket and the other player's
     # connection stay healthy. Catching up must not send a shared transition.
     b = guest.plugins["sync"]
+
+    def recovered():
+        return (guest.entry != old and guest.frame_ready and b._on_current()
+                and not guest.m["paused-for-cache"] and b._can_point())
+
     before, old, revision = host.entry, guest.entry, room.rev
     stream.hold_guest = True
     try:
         await asyncio.wait_for(stream.blocked.wait(), stream.segment + 5)
         await until(lambda: guest.m.get("paused-for-cache"), stream.segment * 3 + 5)
+        start = now()
         await until(lambda: room.members[b.my_name].public()["buffering"], 2)
         assert not b._can_point()
         running, frozen = await asyncio.gather(stamp(host), stamp(guest))
@@ -170,12 +181,20 @@ async def stall(host, guest, stream, room):
         x, z = await asyncio.gather(stamp(host), stamp(guest))
         assert x - running >= 2.8 and abs(z - frozen) <= .2, (running, frozen, x, z)
         gap = abs(x - z)
+        if stream.lost_segment:
+            # Never return a response to this segment. Chat and other media
+            # requests still work. The new window must open without it.
+            await b.on_call("room.chat", {"text": "still-here"})
+            await until(lambda: any(e.get("text") == "still-here" for e in host.plugins["sync"]._chat_log))
+            await until(recovered, 9)
+            assert not stream.release.is_set()
+            print("lost segment bypassed while blocked in %.3f s" % (now() - start), flush=True)
     finally:
         stream.hold_guest = False
         stream.release.set()
-    start = now()
-    await until(lambda: guest.entry != old and guest.frame_ready and b._on_current()
-                and not guest.m["paused-for-cache"] and b._can_point(), 7)
+    if not stream.lost_segment:
+        start = now()
+        await until(recovered, 7)
     elapsed = now() - start
     entry = guest.entry
     await asyncio.sleep(1.1)
@@ -335,6 +354,7 @@ async def exercise(root, server, stream, url, guest_cls, mode, invitation):
                     assert not gs and not hs
                     print("pause/edge/reconnect: OK", flush=True)
                     await stall(host, guest, stream, room)
+                    await interaction(host, guest, "playing-again")
                     assert not gs and not hs
             # No sticky mode. A finite HLS VOD can seek and uses the room clock.
             old = room.current
@@ -396,7 +416,11 @@ async def main():
     parser.add_argument("--delay-ms", type=int, default=0)
     parser.add_argument("--segment-seconds", type=int, choices=range(1, 7), default=1)
     parser.add_argument("--media-delay-ms", type=int, default=0)
+    parser.add_argument("--lost-segment", action="store_true",
+                        help="one HLS segment never responds, keep the room connection and newer segments available")
     args = parser.parse_args()
+    if args.lost_segment and args.mode in ("old-client", "old-server"):
+        parser.error("--lost-segment needs --mode current")
     if args.mode in ("old-client", "old-server") and not args.previous:
         parser.error("use --previous with a trusted v0.12.0 checkout")
     with tempfile.TemporaryDirectory(prefix="yqk-live-") as d:

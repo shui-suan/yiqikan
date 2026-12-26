@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .common import as_pos, live_page, now
+from .common import as_int, as_pos, live_page, now
 from .media import is_url
 
 EDGE_DELAY = 3.0
@@ -22,6 +22,7 @@ class LiveWindow:
         self._duration = None
         self.opening_offset = None
         self._buffering_at = None
+        self._dry = None
         self.paused_at = None
 
     def pause(self, paused):
@@ -29,7 +30,7 @@ class LiveWindow:
             self.paused_at = None
         elif self.paused_at is None:
             self.paused_at = now()
-            self._buffering_at = None
+            self._buffering_at = self._dry = None
 
     def stale(self):
         return self.paused_at is not None and now() - self.paused_at >= EDGE_DELAY
@@ -37,13 +38,41 @@ class LiveWindow:
     def buffering(self, value, eligible):
         """A real playback outage, never a pre-roll, user pause or quality change."""
         if not self.live or not eligible or self.paused_at is not None or value is None:
-            self._buffering_at = None
+            self._buffering_at = self._dry = None
         elif value:
             if self._buffering_at is None:
                 self._buffering_at = now()
         elif self._buffering_at is not None:
             start, self._buffering_at = self._buffering_at, None
+            self._dry = None
             return now() - start >= EDGE_DELAY
+        return False
+
+    async def stalled(self, mpv):
+        """One lost segment can keep paused-for-cache true indefinitely.
+
+        Only sample on the existing 1s tick after a prolonged outage. Give a
+        slowly refilling cache time to finish and never infer a stall from
+        a missing sample, an idle reader or a stream ending normally.
+        """
+        if self._buffering_at is None or now() - self._buffering_at < EDGE_DELAY:
+            return False
+        try:
+            state = await asyncio.wait_for(mpv.get("demuxer-cache-state"), .15)
+        except asyncio.TimeoutError:
+            state = None
+        if (not isinstance(state, dict) or state.get("underrun") is not True
+                or state.get("idle") is not False or state.get("eof") is not False
+                or state.get("eof-cached") or as_int(state.get("fw-bytes")) != 0):
+            self._dry = None
+            return False
+        sample = (as_pos(state.get("cache-end")), as_int(state.get("total-bytes")))
+        if None in sample or sample[1] < 0:
+            self._dry = None
+        elif not self._dry or sample != self._dry[0]:
+            self._dry = (sample, now())
+        else:
+            return now() - self._dry[1] >= EDGE_DELAY
         return False
 
     async def identify(self, mpv, path):
