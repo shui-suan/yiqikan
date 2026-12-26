@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqika
 from yqk.bridge import Bridge
 from yqk.common import BridgeError, decode, live_page
 from yqk.config import Config
-from yqk.live import LiveWindow
+from yqk.live import LiveWindow, probe_before_start
 from yqk.media import normalize_url
+from yqk.mpvipc import MpvError
 from yqk.server import Conn, Member, Room, Server
 
 BILI = "https://live.bilibili.com/481?from=share"
@@ -23,6 +24,16 @@ DRY = {"eof": False, "idle": False, "underrun": True, "fw-bytes": 0,
 
 
 class Detection(unittest.IsolatedAsyncioTestCase):
+    def test_ambiguous_streams_do_not_pass_old_clock_to_the_demuxer(self):
+        for uri in (FEED, FEED + "?key=.mp4", VOD, FEED + ".M3U8?sig=test",
+                    FEED + ".mpd", FEED + ".flv", FEED + ".ts"):
+            self.assertTrue(probe_before_start(uri), uri)
+        for uri in (None, "movie.m3u8", FEED + ".mp4?redirect=movie.m3u8",
+                    "https://www.bilibili.com/video/BV1234567890/?p=2",
+                    "https://www.bilibili.com/bangumi/play/ep123",
+                    "https://www.youtube.com/watch?v=local"):
+            self.assertFalse(probe_before_start(uri), uri)
+
     def test_room_pages_only(self):
         for uri in (BILI, "https://live.bilibili.com/blanc/1243/",
                     "HTTP://LIVE.BILIBILI.COM/h5/7?share_source=web#top"):
@@ -382,6 +393,33 @@ class LocalEdge(unittest.IsolatedAsyncioTestCase):
         b.pending_trust = object()
         await self.reject("BUSY", {"entry": 7})
         b.mpv.command.assert_not_called()
+
+    async def test_bookmark_never_moves_a_different_or_live_entry(self):
+        b = self.b
+        props = {"playlist-pos": 1, "playlist/1/id": 7, "path": FEED, "duration": 45.0}
+        b.mpv.get.side_effect = props.get
+        await b._resume_after_probe(17.5, FEED)
+        b.live_window.live = False
+        for diff in ({"playlist-pos": None}, {"playlist/1/id": 8}, {"path": VOD},
+                     {"duration": None}, {"duration": 17.5}, {"duration": 3}):
+            b.mpv.get.side_effect = {**props, **diff}.get
+            await b._resume_after_probe(17.5, FEED)
+        b.mpv.command.assert_not_called()
+        b.mpv.get.side_effect = props.get
+        await b._resume_after_probe(17.5, FEED)
+        b.mpv.command.assert_awaited_once_with("seek", 17.5, "absolute+exact", timeout=.5)
+
+    async def test_refused_or_slow_resume_does_not_fail_the_open(self):
+        b = self.b
+        b.live_window.live = False
+        b.mpv.get.side_effect = {"playlist-pos": 0, "playlist/0/id": 7, "path": FEED, "duration": 45}.get
+        b.mpv.command.side_effect = MpvError("refused")
+        await b._resume_after_probe(12, FEED)
+        b.mpv.command.assert_awaited_once()
+        b.mpv.get.side_effect = asyncio.TimeoutError()
+        await b._resume_after_probe(12, FEED)
+        b.mpv.command.assert_awaited_once()
+        self.assertEqual(b.entry, 7)
 
     async def test_repeated_stalls_have_a_cooldown_but_not_a_timer(self):
         b = self.b

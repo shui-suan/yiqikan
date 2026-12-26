@@ -8,12 +8,32 @@ solely because its duration has not arrived yet.
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlsplit
 
 from .common import as_int, as_pos, live_page, now
 from .media import is_url
 
 EDGE_DELAY = 3.0
 RECOVERY_INTERVAL = 30.0
+
+
+def probe_before_start(target):
+    """A saved film position can point far beyond a moving playlist's edge."""
+    if not is_url(target):
+        return False
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        return False
+    path = parts.path.rstrip("/").lower()
+    if path.endswith((".m3u8", ".mpd", ".ts", ".flv")):
+        return True
+    if "." in path.rsplit("/", 1)[-1]:
+        return False
+    # Preserve native single-file start for the recognized watch pages.
+    # An extensionless CDN path, including one with a query, can serve HLS.
+    return not (parts.hostname == "www.bilibili.com" and path.startswith(("/video/", "/bangumi/play/"))
+                or parts.hostname == "www.youtube.com" and path == "/watch")
 
 
 class LiveWindow:
