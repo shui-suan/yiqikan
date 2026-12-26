@@ -700,5 +700,29 @@
   };
   const WHEEL = ["laugh", "clap", "cheer", "heart", "popcorn", "shock", "hide", "cry"];
 
-  global.YqkCast = { CAST, KINDS, ACTS, WHEEL, REST, props, lookOf, paint, createBody, draw, css, mix, hsl, clamp, lerp, ease, span };
+  const poses = new Map();
+  /** 一张小图：这个人正在做这个动作，转过来看得见表情。near 越大脸越近。 */
+  function pose(id, look, px, near = 1) {
+    const key = [id, look.kind, look.hue, px, near].join();
+    if (poses.has(key)) return poses.get(key);
+    if (poses.size > 80) poses.clear();                    // 拖颜色时会画出很多张
+    const c = document.createElement("canvas"), act = ACTS[id], colors = paint(look), body = createBody();
+    c.width = c.height = px;
+    let mood = {};
+    body.jump({ ...REST, lit: 1, gb: 2.72, gh: .2 });
+    for (let t = 0; t < act.at; t += 1 / 60) {
+      const p = { ...REST, lit: 1 };
+      mood = { eyes: "open", mouth: "smile", ...(act.run(t, p, { side: 1, dir: 1, beat: .22, to: null }) || {}) };
+      p.gb = 2.72; p.gh = .2; p.lean *= .6;
+      body.step(p, 1 / 60);
+    }
+    if (act.prop === "bucket") mood.lap = props.bucket(); else if (act.prop) mood.hold = { r: props[act.prop](colors.glow) };
+    const g = c.getContext("2d"), r = px * near * (["clap", "heart", "cheer", "shock"].includes(id) ? .215 : .25);
+    g.beginPath(); g.rect(0, 0, px, px * (near > 1 ? 1 : .92)); g.clip();
+    draw(g, colors, body, mood, px * .5, px * (id === "shock" ? .95 : near > 1 ? .9 : .78), r, { rim: [255, 255, 255], amb: [1, 1, 1], power: .3, dx: 0 });
+    poses.set(key, c);
+    return c;
+  }
+
+  global.YqkCast = { CAST, KINDS, ACTS, WHEEL, REST, props, lookOf, paint, createBody, draw, css, mix, hsl, clamp, lerp, ease, span, pose };
 })(typeof window !== "undefined" ? window : globalThis);

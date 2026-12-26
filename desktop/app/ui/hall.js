@@ -248,6 +248,7 @@
       if (prefs[key] === view) return;
       prefs[key] = view;
       save();
+      quick();
       sync();
     }
 
@@ -307,6 +308,34 @@
       return true;
     }
     let warned = false;
+    /** 聊天框上面那一排。面板窗口里也能点，放映窗会从房间收到再演。 */
+    function quick() {
+      const bar = shell.querySelector("#yqk-hall-quick");
+      if (!bar) return;
+      const p = st.playback, look = myLook();
+      const show = inRoom() && st.room.hall && prefs.room !== "off" && (p.loaded || p.replacing) && (st.role === "panel" ? st.playerVisible !== false : playing());
+      if (bar.hidden === !show && bar.dataset.look === look.kind + look.hue) return;
+      bar.hidden = !show;
+      if (!show) return;
+      bar.dataset.look = look.kind + look.hue;
+      if (!bar.firstChild) {
+        bar.innerHTML = WHEEL.map((id, i) => `<button type="button" data-hall-act="${id}" title="${ACTS[id].name}（${i + 1}）" aria-label="${ACTS[id].name}"></button>`).join("");
+        bar.addEventListener("click", e => {
+          const b = e.target.closest("[data-hall-act]");
+          if (!b) return;
+          b.blur();
+          if (st.role !== "panel") act(b.dataset.hallAct, "");
+          else if (allowed()) call("room.act", { a: b.dataset.hallAct }).catch(() => {});
+        });
+      }
+      const px = Math.round(36 * (devicePixelRatio || 1));
+      for (const b of bar.children) {                      // 小图是共用的，要拷一份出来
+        const c = document.createElement("canvas");
+        c.width = c.height = px;
+        c.getContext("2d").drawImage(global.YqkCast.pose(b.dataset.hallAct, look, px, 1.3), 0, 0);
+        b.replaceChildren(c);
+      }
+    }
     const cat = (id, ms, to) => { if (seated(CAT.name) && applied !== "off") setTimeout(() => tell({ t: "act", from: CAT.name, a: id, to: to || "" }), ms); };
     /** 一个人看的时候，团子会接话。 */
     function answer(id, to) {
@@ -574,6 +603,7 @@
         if (prefs.look && st.role !== "panel") call("room.look", { look: prefs.look }).catch(() => {});
       }
       if (!st.room.active) { lookFor = null; warned = false; }
+      quick();
       sync();
     }
 
@@ -601,6 +631,7 @@
       const wear = look => {
         prefs.look = look;
         save();
+        quick();
         sync();
         clearTimeout(timer);
         timer = setTimeout(() => { if (st.room.active && st.room.hall) call("room.look", { look }).catch(() => {}); }, 260);
@@ -615,6 +646,7 @@
       panel.querySelector(".hall-hue input").addEventListener("input", e => { wear({ kind: myLook().kind, hue: +e.target.value }); paint(); });
     }
 
+    on(global, "storage", e => { if (e.key === KEY) { Object.assign(prefs, load()); quick(); sync(); } });      // 另一扇窗改了
     on(shell, "yqk-layout", later);
     on(shell, "transitionend", e => { if (e.target.hasAttribute("data-video-hole")) later(); });
     on(global, "resize", later);

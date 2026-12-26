@@ -668,6 +668,7 @@
         if (l.on && now - l.heard > 1.1) l.on = false;
         while (l.line.length > 1 && now - l.line[0].at > FADE) l.line.shift();
         const tip = l.line[l.line.length - 1];
+        if (!tip && l.pts.length) { any = true; continue; }      // 刚收到，还没轮到第一个点
         if (!tip || (!l.on && now - tip.at > FADE)) { if (l.tag) l.tag.remove(); lasers.delete(name); continue; }
         any = true;
         a.save();
@@ -733,28 +734,8 @@
     }
 
     // ---------------------------------------------------------------- 动作轮盘
-    const icons = new Map();
     /** 轮盘上画的就是自己的小人在做这个动作。 */
-    function actIcon(id, look) {
-      const key = id + look.kind + look.hue;
-      if (icons.has(key)) return icons.get(key);
-      const c = document.createElement("canvas"), px = round(92 * k), act = ACTS[id], paint = C.paint(look), body = C.createBody();
-      c.width = c.height = px;
-      let mood = {};
-      body.jump({ ...REST, lit: 1, gb: 2.72, gh: .2 });
-      for (let t = 0; t < act.at; t += 1 / 60) {
-        const p = { ...REST, lit: 1 };
-        mood = { eyes: "open", mouth: "smile", ...(act.run(t, p, { side: 1, dir: 1, beat: .22, to: null }) || {}) };
-        p.gb = 2.72; p.gh = .2; p.lean *= .6;              // 小图里都转过来，看得见表情
-        body.step(p, 1 / 60);
-      }
-      if (act.prop === "bucket") mood.lap = BUCKET; else if (act.prop) mood.hold = { r: C.props[act.prop](paint.glow) };
-      const c2 = c.getContext("2d"), r = px * (["clap", "heart", "cheer", "shock"].includes(id) ? .215 : .25);
-      c2.beginPath(); c2.rect(0, 0, px, px * .92); c2.clip();
-      C.draw(c2, paint, body, mood, px * .5, px * (id === "shock" ? .95 : .78), r, { rim: [255, 255, 255], amb: [1, 1, 1], power: .3, dx: 0 });
-      icons.set(key, c);
-      return c;
-    }
+    const actIcon = (id, look) => C.pose(id, look, round(92 * k));
     let wheel = null;
     function setWheel(msg) {
       if (!msg.on) {
