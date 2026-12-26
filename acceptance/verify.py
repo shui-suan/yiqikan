@@ -58,6 +58,7 @@ def programs(group, env):
         yield test("native_host")
         yield accept("room_stall")
         yield accept("room_live")
+        yield accept("market_playback")
         yield accept("hall_playback")
         yield accept("preview")
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}

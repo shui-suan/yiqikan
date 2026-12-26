@@ -178,6 +178,8 @@ python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candida
 
 ## 直播同看验收
 
+`python -B acceptance/test_market_playback.py` 用两个真实播放器和三个本机桌面连接，验证直播同看中安装与切换外观、浏览形象缩略图、撤销衣柜权限、拒绝过期编辑和处理损坏离线包。检查这些操作不会改变房间进度，或把个人片单与未选择分享的形象传给朋友。已纳入 `player` 组。此测试不创建可见窗口。
+
 `core` 运行 `tests/test_live.py`。`player` 运行 `acceptance/test_room_live.py`，用附带的 mpv 在临时目录生成带时间戳的测试图样，不访问外部直播站点。两个无窗口播放器通过 TLS 邀请进入同一房间，各自从本机 HTTP 服务器读取动态 HLS 清单。测试用分片时间戳比较画面，播放器协议不会交换这些时间戳。
 
 ~~~powershell

@@ -72,6 +72,18 @@ class Wardrobe(unittest.TestCase):
         self.cmd("uninstall", id=obj["id"])
         self.assertEqual(self.cmd("list", thumbnails=True, query="test.extra")["items"], [])
 
+    def test_second_window_revocation_reaches_warm_wardrobe_before_next_use(self):
+        self.put(CAT)
+        pid = CAT["id"]
+        self.assertEqual(self.cmd("avatar", id=pid)["png"], CAT["png"])
+        self.assertTrue(self.cmd("list", thumbnails=True, section="avatars")["items"])
+        Market(self.root).dispatch("permissions", {"id": pid, "grants": []})
+        with self.assertRaises(BridgeError) as failure:
+            self.cmd("avatar", id=pid)
+        self.assertEqual(failure.exception.code, "NOT_FOUND")
+        self.assertFalse(self.cmd("avatars")["items"])
+        self.assertFalse(self.cmd("detail", id=pid)["enabled"])
+
     def test_portrait_transparency_packed_palette_and_missing_first_pose(self):
         def unpack(image):
             png = base64.b64decode(image, validate=True)
