@@ -37,7 +37,7 @@ async def small(panel):
     await open_market(panel)
     await inspect(panel, "home")
     await turn(panel, "avatars")
-    await panel.until("document.querySelectorAll('.mk-tile img').length===5", 5)
+    await panel.until("document.querySelectorAll('.mk-tile img').length===7", 5)
     await inspect(panel, "avatars")
     await turn(panel, "features")
     await inspect(panel, "features")

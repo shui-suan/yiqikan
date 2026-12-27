@@ -112,7 +112,7 @@ async def first(panel):
     await ready(panel, ".mk-card" + STYLE)
     assert not await panel.js("!!q('"+BREAK+"')")
     await turn(panel, "avatars")
-    await panel.until("document.querySelectorAll('.mk-tile img').length===5", 5)
+    await panel.until("document.querySelectorAll('.mk-tile img').length===7", 5)
     await turn(panel, "features")
     await ready(panel, BREAK)
     assert not await panel.js("!!q('"+STYLE+"')")

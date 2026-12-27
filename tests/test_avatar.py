@@ -7,9 +7,12 @@ import unittest
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "scripts/yiqikan"), str(ROOT / "tools")]
+import avatar_duo
 from yqk import avatar
 from yqk.common import BridgeError, encode
+from yqk.market import schema
 
 
 def block(tag, data=b""):
@@ -87,6 +90,32 @@ class Pictures(unittest.TestCase):
         for value in (None, True, -5, {}, [], "data:image/png;base64,"+b64(sample), b64(sample)+"\n", "A"*62000):
             with self.assertRaises(BridgeError):
                 avatar.inspect(value)
+
+    def test_duo_sheets_match_their_source_and_keep_a_clear_border(self):
+        catalog = schema.parse_index((ROOT / "market/index.v3.json").read_bytes())
+        poses = set()
+        for name in ("capybara", "astronaut"):
+            pid = "yiqikan." + name
+            package = ROOT / "market/packages" / pid / "1.0.0.yqk.json"
+            manifest = schema.package(package.read_bytes())
+            self.assertEqual(manifest, catalog[pid]["1.0.0"])
+            self.assertEqual(manifest["permissions"], ["hall.avatar"])
+            self.assertEqual(manifest["png"], b64(avatar_duo.draw(name)))
+            info = avatar.inspect(manifest["png"])
+            self.assertEqual((info["width"], info["height"], info["rows"]), (144, 576, 12))
+            for row in range(12):
+                for col in range(3):
+                    with self.subTest(name=name, row=row, col=col):
+                        tile = avatar_duo.frame(name, row, col)
+                        self.assertEqual(tile[0], ["."] * 48)
+                        self.assertEqual(tile[-1], ["."] * 48)
+                        # Adjacent actors can both lean into a 34-pixel seat.
+                        # Leave a further pixel on each side, even for props.
+                        self.assertTrue(all(line[:8] == line[-8:] == ["."] * 8 for line in tile))
+                        self.assertTrue(any(c != "." for c in tile[46][12:36]))
+                        pixels = "".join("".join(line) for line in tile)
+                        self.assertNotIn(pixels, poses)
+                        poses.add(pixels)
 
     def test_wire_budget(self):
         png = b64(bytes(avatar.MAX_BYTES))

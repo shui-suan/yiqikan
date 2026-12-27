@@ -55,7 +55,9 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   // Compare the batch thumbnails to the actual idle poses, pixel for
   // pixel, using an independent decoder (the webview's PNG implementation).
   const grid = await request("list", { section: "avatars", thumbnails: true });
-  assert.ok(grid.items.length >= 5);
+  const newcomers = ["yiqikan.capybara", "yiqikan.astronaut"];
+  assert.equal(grid.items.length, 7);
+  for (const id of newcomers) assert.ok(grid.items.some(item => item.id === id), id);
   const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/index.v3.json"))).releases;
   for (const item of grid.items) {
     const sheet = catalog.find(r => r.manifest.id === item.id && r.manifest.version === item.version).manifest.png;
@@ -102,11 +104,47 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   await p.locator('[data-act="drawer-plugins"]:visible').first().click();
   await p.locator('[data-tab="avatars"]').click();
   // 一格一套，一次就带回全部小图，按屏幕像素的整数倍放大
-  await p.waitForFunction(() => document.querySelectorAll(".mk-tile img").length === 5);
+  await p.waitForFunction(n => document.querySelectorAll(".mk-tile img").length === n, grid.items.length);
   const sizes = await p.locator(".mk-tile img").evaluateAll(all => all.map(img => parseFloat(img.style.width) / img.naturalWidth));
-  assert.deepEqual(sizes, [1, 1, 1, 1, 1]);
+  assert.deepEqual(sizes, grid.items.map(() => 1));
   assert.equal(await p.locator('.mk-shelf[aria-label="衣柜里"] .mk-tile').count(), 0);
   await snap("gallery");
+  // 两套新形象逐帧对比试衣镜与放映厅。关闭环境光和插值，
+  // 固定脚底，使画错格、少了一个像素或挪动一格也能被检测到。
+  for (const id of newcomers) {
+    await p.locator('[data-market-id="' + id + '"]').click();
+    await p.waitForFunction(() => document.querySelector(".mk-figure select")?.options.length === 12);
+    await snap(id);
+    const { manifest } = await request("detail", { id });
+    const counts = await p.evaluate(async png => {
+      const S = YqkSprites, X = YqkPixel, stage = X.troupe(S), atlas = await S.decode(png);
+      const preview = X.canvas(48, 48), live = X.canvas(48, 48), g = live.getContext("2d");
+      const seen = new Set();
+      for (let row = 0; row < 12; row++) {
+        const action = S.ACTS[row - 4], play = X.PLAY[action || "walk"];
+        const times = new Map();
+        for (let i = 0; i < 240; i++) times.set(play(i / 60, i / 60), i / 60);
+        for (let col = 0; col < 3; col++) {
+          const t = times.get(col);
+          if (!Number.isFinite(t)) throw Error("未播放第 " + (row + 1) + " 行第 " + (col + 1) + " 格");
+          const actor = { body: {now: {gb:0, gh:0, squash:0, y:0, lean:0, lit:1}},
+            face: action ? (action === "cheer" ? 3 : 0) : row,
+            act: action && {id: action, t}, walk: !action && {from: 1, t, time: 5} };
+          g.clearRect(0, 0, 48, 48);
+          const result = stage.actor(g, actor, atlas, 24, 47, {
+            k:1, P:1, slots:48, light:{rim:[0,0,0], power:0}, house:0, t, beat:t, calm:false, dt:0
+          });
+          S.preview(preview, atlas, row, col);
+          if (result.thin || live.toDataURL() !== preview.toDataURL())
+            throw Error("放映厅渲染与原图不符，行 " + (row + 1) + "，格 " + (col + 1));
+          seen.add(live.toDataURL());
+        }
+      }
+      return [atlas.present.filter(Boolean).length, seen.size];
+    }, manifest.png);
+    assert.deepEqual(counts, [36, 36], id);
+    await p.locator('[data-mk="back"]').click();
+  }
   // 带动作的一套：比心从第 1 格抬手，之后只在 2、3 格之间换，和放映厅里一样
   await p.getByRole("button", { name: "山樱来信，未安装" }).click();
   await p.waitForFunction(() => document.querySelector(".mk-figure select")?.options.length === 12);

@@ -158,6 +158,12 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 - `python -B acceptance/test_room_stall.py` 让两个真实播放器进入临时房间，只阻塞成员的旧 HTTP 区间。可选 `--mode natural`、`--mode pause` 或 `--mode seek`。检查恢复后的实际推进、暂停、在途状态、公共操作次数和两端偏差。已纳入 `player` 测试组。对比其他版本可以指定 `YQK_SOURCE` 为对应源码根目录或包内 `app/portable_config`，通过 `YQK_STALL_CACHE` 选用 `32MiB` 或 `64MiB`。
 - `python -B acceptance/measure_cache.py` 逐次使用 32 和 64 MiB 的预读上限，测量 66.36 Mbps 测试流停止送出数据 6.5 秒时的缓冲停顿。按需生成视频数据，内存和 CPU 负载会高于普通单元测试，单独运行。结果见 [Test18 缓冲与同步记录](../docs/TEST18_SYNC.md)。
 
+## 像素工坊与便携诊断
+
+在 `web` 组运行 `avatar-studio.cjs`，用浏览器内绘制的本地测试图检查裁切、调色、参考层、撤销及试播。脚本将真实下载的插件送给 Python 市场校验器，覆盖 24、32、48、64、96 像素的四行和十二行图。可用 `YQK_AVATAR_STUDIO_SHOT` 指定单独执行时的截图路径。
+
+`core` 组的 `tests/test_doctor.py` 覆盖预检、拒绝降级、备份与恢复等边界。`single` 组的 `test_portable_doctor.py` 只解压已校验的测试包，用包内解释器对临时存档操作。验证内置 mpv 的 IPC、受管文件清单、安装两套形象和三类预设、拒绝过期确认、降至格式 5 后保留形象、原样恢复和资源变更告警。此项需要 Windows、WebView2 Runtime 与未修改的离线便携包。
+
 ## 放映厅联机验收
 
 像素形象的 `core` 和 `market` 用例覆盖图片校验、存档、市场权限及按需取图。`web` 包含 `avatar-market.cjs` 和 `wardrobe.cjs`，验收离线工坊、试穿、捏人、导出、穿着和撤权。`dual` 的 `test_desktop_wardrobe.py` 在两个临时桌面客户端和新服务器上检查换装、收图、卸载与关闭插件后播放及聊天的连续性。请使用同次构建的客户端和服务端包。

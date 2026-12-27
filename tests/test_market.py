@@ -170,7 +170,7 @@ class StoreTests(unittest.TestCase):
         local = custom(defaults={"minutes": 13})
         self.install(local["id"], local["version"], package=as_file(local))
         seen = {}
-        for offset in (0, 12):
+        for offset in range(0, len(CATALOG) + 1, self.cmd("list")["page_size"]):
             page = self.cmd("list", settings=True, thumbnails=True, offset=offset)
             self.assertLess(len(frame(page)), MAX_LINE - 1024)
             for item in page["items"]:
@@ -203,7 +203,7 @@ class StoreTests(unittest.TestCase):
         full = self.cmd("list")
         self.assertEqual(full["total"], len(CATALOG))
         self.assertEqual(full["sections"]["features"], dict(total=1, installed=1, enabled=1, updates=1))
-        self.assertEqual(full["sections"]["avatars"], dict(total=5, installed=2, enabled=2, updates=0))
+        self.assertEqual(full["sections"]["avatars"], dict(total=7, installed=2, enabled=2, updates=0))
         self.assertEqual(full["sections"]["appearance"], dict(total=16, installed=3, enabled=2, updates=0))
         self.assertEqual(set(full["slots"]), {"theme", "break", "seekbar"})
         self.assertEqual(full["slots"]["seekbar"]["id"], "yiqikan.wilds")
@@ -714,19 +714,23 @@ class StoreTests(unittest.TestCase):
     def test_theme_card_does_not_split_across_pages(self):
         # Put one preset in the last slot and the other three on the next page.
         prefix = sorted(CATALOG).index(min(THEMES))
-        count = self.cmd("list")["page_size"] - prefix - 1
+        size = self.cmd("list")["page_size"]
+        # Pad to the next boundary, even if the catalog already spans a page.
+        count = size - (prefix + 1) % size
+        offset = prefix + count + 1 - size
         extra = [custom(pid="series.entry%d" % i) for i in range(count)]
         self.market.catalog.cache.parent.mkdir()
         self.market.catalog.cache.write_bytes(s.build_index(extra))
-        first = self.cmd("list", group_themes=True)
+        first = self.cmd("list", group_themes=True, offset=offset)
         self.assertEqual(first["total"], count + len(CATALOG) - 3)
         self.assertEqual(len(first["items"][-1]["presets"]), 4)
         self.assertLess(len(frame(first)), MAX_LINE - 500)
         self.install(THEMES[2], "1.0.0")
-        self.assertEqual(self.cmd("list", group_themes=True)["items"][-1]["id"], THEMES[2])
-        second = self.cmd("list", group_themes=True, offset=first["page_size"])
+        self.assertEqual(self.cmd("list", group_themes=True, offset=offset)["items"][-1]["id"], THEMES[2])
         rest = [pid for pid in sorted(CATALOG) if pid > min(THEMES) and pid not in THEMES]
-        self.assertEqual([row["id"] for row in second["items"]], rest)
+        later = [self.cmd("list", group_themes=True, offset=i)
+                 for i in range(offset + size, first["total"], size)]
+        self.assertEqual([row["id"] for page in later for row in page["items"]], rest)
 
     def test_pagination_does_not_exhaust_ipc_frame(self):
         big = [custom(pid="series.entry%d" % i, name="片" * 40, author="云" * 48, description="💡" * 240)

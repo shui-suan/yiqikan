@@ -45,7 +45,9 @@ async def verify(host, player, guest, viewer):
         await watch(p)
         assert await p.js("room.art && !activeOutfits.length")
     await open_market(host, "avatars")
-    await host.until("document.querySelectorAll('.mk-tile img').length===5", 6)
+    await host.until("document.querySelectorAll('.mk-tile img').length===7", 6)
+    for pid in ("yiqikan.capybara", "yiqikan.astronaut"):
+        await ready(host, f'.mk-tile[data-market-id="{pid}"] img')
     await tap(host, '[data-market-id="yiqikan.petal"]')
     await button(host, "install")
     await ready(host, "[data-mk=toggle]")

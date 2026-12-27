@@ -66,6 +66,10 @@ input[type=color]::-webkit-color-swatch{border-radius:5px;border:0}
 #tile.grid:after{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,#80808e38 1px,transparent 1px),linear-gradient(to bottom,#80808e38 1px,transparent 1px);background-size:var(--grid) var(--grid)}
 canvas{image-rendering:pixelated;display:block}
 #paint{cursor:crosshair;touch-action:none;user-select:none}
+#guide{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#guide-tools{margin:10px 0 0;flex-wrap:wrap}
+#guide-tools input{min-width:60px;flex:1}
+#guide-tools output{min-width:32px;text-align:right}
 #position{min-width:58px;font:12px Consolas,monospace;text-align:right}
 #frames{margin:12px 0 2px;display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr))}
 .direction{display:grid;gap:4px;grid-template-columns:repeat(3,1fr);text-align:center}
@@ -73,12 +77,17 @@ canvas{image-rendering:pixelated;display:block}
 .direction button{padding:2px;min-height:28px;background:var(--paper);min-width:0}
 .direction button[aria-pressed=true]{background:var(--tag);box-shadow:inset 0 0 0 1px var(--brand)}
 .direction canvas{width:100%;height:clamp(30px,3.2vw,49px);object-fit:contain}
-.scene{isolation:isolate;position:relative;height:184px;background:radial-gradient(ellipse at 50% 95%,#984964,transparent 65%),linear-gradient(#181a36,#35274a 61%,#131326 61%);border-radius:12px;margin:12px 0;overflow:hidden}
+.scene{isolation:isolate;position:relative;height:192px;background:radial-gradient(ellipse at 50% 95%,#984964,transparent 65%),linear-gradient(#181a36,#35274a 61%,#131326 61%);border-radius:12px;margin:12px 0;overflow:hidden;cursor:pointer;touch-action:none;user-select:none}
 .scene::before{position:absolute;content:"";background:linear-gradient(155deg,#1e2246,#63416c);box-shadow:0 0 40px #b87de025,inset 0 -10px 50px #9d59894a;inset:15px 14px 36%;border-radius:6px;outline:2px solid #f8b8ff21}
 .scene::after{content:"";position:absolute;width:5px;height:5px;top:55px;left:24%;background:#ffeecb;box-shadow:27px -19px #ffdf885e,107px 0 #fff6,128px 22px #ffc779,3px 29px #ffe9ab6b,-28px 4px #ffd4865e,91px -23px #fbf3dd}
 #stage{position:absolute;bottom:21px;left:50%;transform:translateX(-50%);width:144px;height:144px;object-fit:contain;object-position:center bottom;z-index:2}
 .ground{position:absolute;left:50%;transform:translateX(-50%);width:170px;height:29px;bottom:11px;background:radial-gradient(ellipse,#39223e,#9c4657);border:2px solid #e29175;border-radius:50%;box-shadow:0 6px 0 #44293f}
 #pose{min-width:0;flex:1}
+#fx{position:absolute;z-index:3;bottom:0;left:50%;transform:translateX(-50%)}
+.react{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
+.react button{padding:5px}
+.react svg{color:var(--tagtext)}
+.scene:has(+.pose +.react #laser[aria-pressed=true]){cursor:crosshair}
 .fields{display:grid;gap:9px;margin-top:12px}
 .fields label{font-size:12px;display:grid;gap:3px;color:var(--muted);min-width:0}
 .fields input{color:var(--ink)}
@@ -87,9 +96,41 @@ canvas{image-rendering:pixelated;display:block}
 #message{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);padding:12px 20px;border-radius:12px;background:#252231;color:white;box-shadow:0 6px 25px #14273e28;max-width:min(510px,90%);width:max-content;z-index:10}
 #message.alert{background:#942f20}
 footer{padding:0 0 18px}
+#picture{background:var(--tag);color:var(--tagtext);border-color:transparent;font-weight:600}
+.import-only,.importing .edit-only{display:none!important}
+.importing .import-only{display:revert!important}
+.importing .row.import-only{display:flex!important}
+.importing main{grid-template-columns:284px minmax(0,1fr) 284px}
+.importing #paint{pointer-events:none}
+.importing #guide{display:none}
+.importing #tile.grid:after{display:none}
+.importing .artboard{align-self:stretch}
+.importing #editor{flex:auto}
+.importing #frames,.importing .extra{display:none}
+#crop{display:block;width:100%;background:conic-gradient(#ddd9d2 25%,#fbfaf8 0 50%,#ddd9d2 0 75%,#fbfaf8 0) 0 0/16px 16px;image-rendering:auto;cursor:grab;touch-action:none;user-select:none;border-radius:10px;margin:12px 0 6px}
+#crop:active{cursor:grabbing}
+.tune{display:grid;gap:12px;margin:15px 0}
+.tune label{display:flex;align-items:center;gap:8px;font-size:13px}
+.tune label span{min-width:43px}
+.tune output{min-width:40px;text-align:right;font:13px Consolas,monospace}
+input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointer;margin:0}
+@supports selector(input::-webkit-slider-thumb){
+  input[type=range]{appearance:none;background:none;height:20px}
+  input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:5px;background:linear-gradient(to right,var(--brand) var(--progress),var(--line) var(--progress))}
+  input[type=range]::-webkit-slider-thumb{appearance:none;width:15px;height:15px;border-radius:50%;margin-top:-5px;background:var(--surface);border:3px solid var(--brand);box-shadow:0 1px 3px #0002}
+}
+.tune select{min-width:0;flex:1}
+.note{background:var(--tag);color:var(--tagtext);padding:9px 12px;border-radius:9px;font-size:12px;line-height:1.8}
+.sample{display:grid;grid-template-columns:repeat(16,1fr);gap:4px;margin-top:9px}
+.sample span{height:24px;border-radius:4px;box-shadow:inset 0 0 0 1px #0001}
+.actions{display:grid;gap:10px;margin:12px 0}
+.actions button{min-height:39px;font-weight:600}
+.actions .help{margin-top:-5px}
+#single:disabled + #apply-error{color:var(--tagtext)}
 [hidden]{display:none!important}
 @media(max-width:1020px){
   main{grid-template-columns:202px minmax(0,1fr) 238px;gap:10px}
+  .importing main{grid-template-columns:225px minmax(0,1fr) 235px}
   #frames{grid-template-columns:repeat(2,minmax(0,1fr))}
   .block{padding:12px}
   nav.row{gap:4px}
@@ -97,6 +138,7 @@ footer{padding:0 0 18px}
 }
 @media(max-width:860px){
   main{grid-template-columns: minmax(182px,32%) minmax(0,1fr)}
+  .importing main{grid-template-columns:minmax(205px,34%) minmax(0,1fr)}
   aside.right{grid-column:1/-1;grid-template-columns:1fr 1fr}
   .heading small{display:none}
   header>div{flex-wrap:wrap}
@@ -127,6 +169,9 @@ footer{padding:0 0 18px}
   .toptools button{padding:5px}
   footer>small{flex-basis:100%}
   .help{font-size:11px}
+  #crop{max-width:280px;margin:10px auto}
+  .sample{grid-template-columns:repeat(8,1fr)}
+  .sample span{height:16px}
 }
 </style>
 </head>
@@ -135,16 +180,39 @@ footer{padding:0 0 18px}
   <div class="row heading"><span class="brand"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h3v2h3v2h8V4h3V2h3v16h-2v2h-4v2H8v-2H4v-2H2z"/><path fill="#242336" d="M6 10h3v4H6zm9 0h3v4h-3zm-5 5h4v2h-4z"/></svg></span>
     <div><span><h1>像素工坊</h1><b class="badge">一起看</b></span><small>放映厅 · 形象制作工具</small></div>
   </div>
-  <nav class="row"><button id="new" title="创建空白角色">新建</button>
-    <button id="open" data-icon="open">打开作品</button>
+  <nav class="row"><button id="new" class="edit-only" title="创建空白角色">新建</button>
+    <button id="open" class="edit-only" data-icon="open" title="打开 PNG 行走图或形象插件">打开作品</button>
     <input id="file" type="file" accept=".png,.json,image/png" hidden>
-    <button id="png" data-icon="image">导出 PNG</button>
-    <button id="pack" class="primary" data-icon="download">导出插件</button>
+    <input id="source-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif" hidden>
+    <button id="picture" data-icon="image" title="离线裁切本机图片，生成可编辑的像素底图"><span>图片转像素</span></button>
+    <button id="cancel-photo" class="import-only">取消导入</button>
+    <button id="png" class="edit-only" data-icon="download">导出 PNG</button>
+    <button id="pack" class="primary edit-only" data-icon="download">导出插件</button>
   </nav>
 </div></header>
 <main>
  <aside class="left">
-  <section class="block">
+  <section class="block import-only">
+    <div class="row between"><h2>裁切图片</h2><button id="restore-photo" class="small ghost" data-icon="undo">重置</button></div>
+    <canvas id="crop" width="576" height="576" tabindex="0" aria-label="裁切区域，拖动或按方向键移动图片，滚轮缩放"></canvas>
+    <p class="quiet">拖动构图，滚轮缩放，方向键微调。</p>
+    <div class="tune">
+      <label><span>缩放</span><input type="range" id="zoom" min="10" max="500" value="100"><output id="zoom-val"></output></label>
+      <label><span>亮度</span><input type="range" id="brightness" min="-100" max="100" value="0"><output id="brightness-val"></output></label>
+      <label><span>对比度</span><input type="range" id="contrast" min="-100" max="100" value="0"><output id="contrast-val"></output></label>
+      <label><span>轮廓</span><select id="mask">
+        <option value="source">保留原图轮廓</option><option value="circle">圆形头像</option>
+      </select></label>
+      <label><span>调色板</span><select id="scheme">
+        <option value="8">原图取色 · 8 色</option><option value="16" selected>原图取色 · 16 色</option>
+        <option value="32">原图取色 · 32 色</option><option value="48">原图取色 · 48 色</option>
+        <option value="64">原图取色 · 64 色</option><option value="current">当前作品色板</option>
+        <option value="sunset">海边落日 · 12 色</option><option value="mint">薄荷汽水 · 8 色</option>
+      </select></label>
+    </div>
+    <p class="note">图片在本机处理，不上传。原图、文件名和路径都不会写入插件。</p>
+  </section>
+  <section class="block edit-only">
     <h2>工具</h2>
     <div class="tools" role="group" aria-label="画图工具">
      <button data-tool="pen" data-icon="pen">画笔<kbd>B</kbd></button>
@@ -172,7 +240,7 @@ footer{padding:0 0 18px}
   </section>
  </aside>
  <section class="block artboard">
-  <div class="row between wrap">
+  <div class="row between wrap edit-only">
     <div class="row"><h2 id="label">正面</h2><span id="size" class="badge"></span></div>
     <div class="row toptools">
       <button class="small ghost" id="undo" aria-label="撤销" title="撤销 · Ctrl Z" data-icon="undo"></button>
@@ -180,25 +248,49 @@ footer{padding:0 0 18px}
       <button class="small" id="grid" aria-pressed="false" data-icon="grid">网格</button>
     </div>
   </div>
-  <div id="editor"><div id="tile"><canvas id="paint" aria-label="形象像素画布" tabindex="0"></canvas></div></div>
-  <div class="row between wrap">
+  <div class="row between import-only"><div class="row"><h2>像素底图预览</h2><span class="badge" id="draft-size"></span></div><small id="source-size"></small></div>
+  <div id="editor"><div id="tile"><canvas id="paint" aria-label="形象像素画布" tabindex="0"></canvas><canvas id="guide" hidden></canvas></div></div>
+  <div class="import-only">
+    <div class="row between"><h2>底图用色</h2><small id="draft-count"></small></div>
+    <div id="draft-palette" class="sample"></div>
+  </div>
+  <div class="row between wrap edit-only">
     <div class="row"><select id="choose" aria-label="动作分组"><option value="0">基础四向</option><option value="1">动作 1–4</option><option value="2">动作 5–8</option></select>
       <button id="copy" class="small" data-icon="copy">复制</button><button id="paste" class="small" disabled>粘贴</button>
     </div>
     <small id="position"></small>
   </div>
   <div id="frames" role="group" aria-label="帧列表"></div>
+  <div id="guide-tools" class="row edit-only" hidden>
+    <label for="opacity" class="quiet">参考图</label><input id="opacity" type="range" min="0" max="100" value="35"><output class="quiet">35%</output>
+    <button class="small" id="trace">写入当前帧</button><button class="small ghost" id="remove-guide">移除</button>
+  </div>
  </section>
  <aside class="right">
   <section class="block">
     <div class="row between"><h2>放映厅预览</h2><small id="preview-label">前排座位</small></div>
-    <div class="scene"><div class="ground"></div><canvas id="stage" aria-label="形象预览"></canvas></div>
-    <div class="row">
+    <div class="scene" id="scene" title="按住揉头，或点激光逗猫后移动鼠标"><div class="ground"></div><canvas id="stage" aria-label="形象预览"></canvas><canvas id="fx" width="252" height="192" hidden aria-label="互动试播"></canvas></div>
+    <div class="row pose edit-only">
       <select id="pose" aria-label="试播姿态"></select>
       <button id="play" data-icon="play">试播</button>
     </div>
+    <div class="react">
+      <button id="pat" data-icon="heart" aria-pressed="false">摸摸头</button>
+      <button id="laser" data-icon="spark" aria-pressed="false">激光逗猫</button>
+    </div>
   </section>
-  <section class="block">
+  <section class="block import-only">
+    <h2>使用底图</h2>
+    <div class="actions">
+      <button class="primary" id="base" data-icon="spark">生成四向底稿</button>
+      <p class="help">用同一张底图铺好四个方向的站姿，清空其余帧。之后可逐帧修改，也可撤销。</p>
+      <button id="single" data-icon="pen">替换当前帧</button>
+      <p class="help" id="apply-error"></p>
+      <button id="reference" data-icon="copy">叠加为参考图</button>
+      <p class="help">隔着半透明底图描画。参考图可调透明度，不会随作品导出。</p>
+    </div>
+  </section>
+  <section class="block edit-only">
    <h2>插件信息</h2>
    <div class="fields">
     <label>形象名<input type="text" id="name" value="我的夜班站长" maxlength="40"></label>
@@ -210,13 +302,19 @@ footer{padding:0 0 18px}
   </section>
  </aside>
 </main>
-<footer class="row between wrap"><small>离线制作 · 可打开 PNG 和形象插件 · 从播放器衣柜复制后，在这里按 Ctrl+V</small><button class="small ghost" id="example">重置为列车猫</button></footer>
+<footer class="row between wrap">
+  <small class="edit-only">离线制作 · 打开 PNG 行走图和形象插件 · 从播放器衣柜复制后，在这里按 Ctrl+V</small>
+  <small class="import-only">底图沿用当前帧尺寸 · 按 Esc 返回原作品</small>
+  <button class="small ghost edit-only" id="example">重置为列车猫</button>
+</footer>
 <div role="status" aria-live="polite" id="message" hidden></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const demo = "iVBORw0KGgoAAAANSUhEUgAAAJAAAADACAMAAADcFhp9AAAALVBMVEUAAAAiHTj/9dvrw5Hthzf/wmjAP0D/aVH/m5UkQGAoaYpQt7z/21n//6////9Nf3QQAAAAAXRSTlMAQObYZgAABR1JREFUeNrtnNt64jAMhJO2wMIC7/+4RZ9Q5YNki90qzEV8Uwj/JFMTQuzBWpamrU1bJi2bxzJEwN9HuzwbPR6Jsnk0QwQLen00ldmSbB7LEJ9gDJzP1+vt0a7X85m39KdfNo9o6OtrXc8/jbpUn/GrW/KIhg6HddDo1S15TEN1p9Ydah0gk8c09PFoVnfSdusAmTyuIa95B8ji0QzRafUxaeWlS3jp8LLJNouP7h/RUL0z71HP3+8tdb+P+Nj+MQ39eTTtwM9H02f8Wn0A2qY7U562eXx0/5iG6hOTBP3WrXg8QySpO7FuLF825PEM8W34p9OswVw2j2eIJKdnOz6bPPcGfrk8miEeiqzrsWm0rRukBPhWMefNkRmEIb2VpMGuDG9l2EsDXf5CaAfGY76+5YrwPwowQ+tKw1r+ULKAIJ4u4cf8SvlFwIoxX17qSDHnnwpIQ7cbPaSD8tBNUBnI1ae1KMa8rfD4QgFoSAeyKtAuJUF7MyEKj/cUPl8o4AzxW2VPantT3PJsXV9TeJxcGFEN9QNe/pjzDZVMNNlflz5vKca8eU8EZ2jW9dvyeIb2tOy1tEwm/d/Foxnim4qL0byPfC6Paeh20y88upzPDpDJ4xnSmwkWaBTgCbJ5LENWYMQS7w3I5dEM1bER33AfDsVYcmMez1DdpTzRzyL/BM3l8Qz1U7d0yo06NZtHM9THTCQZnaZ9PDXn4/tHM9RHRSqxhzNtPBXlY/vHM6QRUaxLJYKKvmWv7h/PkHXKGZHRZjyeIYmPygjJjIw24/EMydffNDLajMczVMZHEhrNDpHLIxqSwEjCNXpcT4vGeFsx4k0FoCGeDJAgiUQ8mWtf4j3eU/i8owA0xIGICHR63L6Iebyn8HlHAWiIfzDLgZpOArRh04z3FD7vKAAN6XCXu7Yc2tlvmc3bihFvKgAN9bERd6Q9ye3xnsLnHQWgIYmONEIahQBj3voHxrzx1QFn6LUoJZvHM7RnZtHMrAxGIgu0Mnk0QzVcLr3yhsi5PK6hcmnR5UILr8YHyOIRDZVLY8owYHkLj2eIP5YyoR25gGXzeIZkyEYT/+3yK/8nO5k8piG+rWyXXy1v4dEMSTjbLr4a7T6TRzVkLU4bn6L9cq4oP53ThzRkLWCzJT1vLef69/2jGmq7VKKl6Fsm0dX/7x/P0J6dxbOzMkaKRE95PJ6hdunVfMCbzaMZopfbIGl5I49hqIwFJDqSIKkMkayFAjFeFwqEeDBDZThE3Xk8aohEkwHWBKYoYrwqQjygofLSxJNKLJAQYBkoInypCPCAhtrlVxoiUeEZe8mkKuZ8rZjygIbaQZsuR7MHua1ixreKCQ9oyI6XRkGKFWCNo5py6V8wdoEx1E/38w2U/p0FBHO+Vkx5OEN7cravMNvrMS4b12OsQ7Z5OcMMHstQWZ7QWpI2KmeYwSMa8grLxcoZ/jaPaGivxxipx6jLrLTZy4qyeXRDcisbPcDv84iGaKN0aCngrdbHOJNHMyTR9ai15QwzeURDh0ArD5DLoxqSBVYSH5XPrAPk8YiGPgLNL2f42zyeob0e416Pca/HuGxcj/F0op+DSoQ0L39o8aPyhzY/qMcIYkjKE57PjJ5OUnyvLX8Y4fub2BnfFc2GM8TlCUmiAp4KsD6YM966NI75RgFnSII1+VGxPvJP6xFvLefyeWc5F5ihtqSKTpb48YLNRxaA1byjADQUK2YY4yMLwKblD+EM7fUY93qML/PfkDgMjOA72aQAAAAASUVORK5CYII=";
 const icons = {
+  heart:"M20 5a5 5 0 0 0-8 2 5 5 0 0 0-8-2c-5 5 1 10 8 16 7-6 13-11 8-16Z",
+  spark:"m11 4 2.3 6.7L20 13l-6.7 2.3L11 22l-2.3-6.7L2 13l6.7-2.3zM19 2v6m-3-3h6",
   pen:"M4 16 16 4l4 4L8 20H4zm10-10 4 4",
   rubber:"M3 14 14 3l7 7-10 10H8zM8 9l7 7M10 20h11",
   fill:"M4 4l8 8M2 13 12 3l8 8-10 10ZM4 14h12M20 15q-5 6 0 6t0-6Z",
@@ -239,6 +337,8 @@ directions.forEach((name, n) => $("pose").add(new Option(name, String(n))));
 let width = 48, height = 48, selected = 1, cells = [], copied, ink = 0xed8737ff, replace = ink;
 let tool = "pen", editing, mirrored = false, changed = false, playId = 0, messageId, lastColor = "";
 let undo = [], redo = [], preview = 0;
+let photo = null, reference = null, fileRequest = 0, revision = 0;
+const projectFields = ["name","author","version","pid"];
 const swatches = ["241c36","ffffff","ffb19e","e75745","ffcb43","915238","2f756e","56bfc3","4b79cb","9e7ed1","665170","fcf1cc"];
 const rgba = x => [x >>> 24, x >>> 16 & 255, x >>> 8 & 255, x & 255];
 const hex = x => "#" + x.toString(16).padStart(8,"0").slice(0,(x & 255) === 255 ? 6 : 8).toUpperCase();
@@ -253,30 +353,37 @@ function uid() {
   return "mine.cat-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,6);
 }
 function ask() { return !changed || confirm("当前还有未导出的修改。要放弃修改并打开新作品吗？"); }
-function mark() { changed = true; }
-function remember() {
+function mark() { changed = true; ++revision; }
+function remember(project=false, guide=false) {
   const item = { selected, cells: cells.map(c => c.slice()) };
+  // Only generating a new four-view project changes its identity. Undoing a
+  // pen stroke must leave any subsequently typed metadata alone.
+  if (project) item.project = projectFields.map(key => $(key).value);
+  if (guide) item.guide = reference;
   return item;
 }
 function commit(previous) {
-  if (previous.cells.every((old,n) => old.every((v,i) => v === cells[n][i]))) return;
+  if (!previous.project && previous.cells.every((old,n) => old.every((v,i) => v === cells[n][i]))) return;
   undo.push(previous);
   if (undo.length > Math.min(42, Math.max(6, Math.floor(24e6 / (width * height * 4 * 36))))) undo.shift();
   redo = [];
   mark();
   refresh();
 }
-function operation(fn) {
-  if (editing) return;
-  const old = remember();
+function operation(fn, guide=false) {
+  if (editing || photo) return;
+  const old = remember(false,guide);
   fn(cells[selected]);
   commit(old);
 }
 function moveHistory(from, to) {
-  if (!from.length || editing) return;
+  if (!from.length || editing || photo) return;
   const state = from.pop();
-  to.push(remember());
+  to.push(remember(!!state.project,"guide" in state));
+  if (state.project) projectFields.forEach((key,i) => $(key).value = state.project[i]);
+  if ("guide" in state) setGuide(state.guide);
   cells = state.cells;
+  $("message").hidden = true;
   mark();
   select(state.selected);
 }
@@ -294,9 +401,9 @@ function chooseColor(color, original=true) {
   $("recolor").disabled = ink === replace || !cells.some(c => c.includes(replace));
   if (tool === "pick" || tool === "rubber") chooseTool("pen");
 }
-function colors() {
+function colors(except=-1) {
   const used = new Set();
-  for (const cell of cells) for (const value of cell) if (value) used.add(value);
+  for (const [i,cell] of cells.entries()) if (i!==except) for (const value of cell) if (value) used.add(value);
   return [...used];
 }
 function syncPalette() {
@@ -332,10 +439,14 @@ function draw(canvas, data) {
   }
   ctx.putImageData(image,0,0);
 }
-function show(index) {
+function frameAt(index) {
   const use = i => cells[i]?.some(Boolean) ? cells[i] : null;
-  draw($("stage"),use(index) || use(Math.floor(index/3)*3+1) || cells[1]);
-  $("preview-label").textContent = directions[Math.floor(index/3)] + (use(index) ? "" : " · 替补");
+  return photo?.draft || use(index) || use(Math.floor(index/3)*3+1) || use(1) || cells.find(c=>c.some(Boolean)) || cells[1];
+}
+function show(index) {
+  stopReaction();
+  draw($("stage"),frameAt(index));
+  $("preview-label").textContent = photo ? "底图试穿" : directions[Math.floor(index/3)] + (cells[index].some(Boolean) ? "" : " · 替补");
 }
 function select(index) {
   ++playId;
@@ -388,6 +499,9 @@ function scale() {
   $("size").textContent = width+" × "+height;
 }
 function reset(w, h, data, meta) {
+  ++fileRequest; ++revision;
+  closePhoto();
+  setGuide(null);
   width = w; height = h;
   undo = []; redo = []; copied = null; editing = null;
   cells = Array.from({length:36},(_,i) => data?.[i] || new Uint32Array(w*h));
@@ -414,6 +528,7 @@ const POSES = [
   t => swing(t,5)
 ];
 function play() {
+  stopReaction();
   const seq = ++playId, row = Number($("pose").value), from = performance.now();
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return show(row*3+1);
   // 朝向：左右步都画了就先走几步，再转一圈
@@ -428,6 +543,114 @@ function play() {
   };
   step();
 }
+// Mirror the theatre's five pat phases and the crouch / aim / swat timing.
+// The floating hand, pads and red light are painted only on the effects canvas.
+const PAT = [[0,0],[4,3],[6,5],[4,3],[1,1]];
+const sprites = {
+  pat:["...........LLLL..",".........LLcccCL.","........LwcccccCL","....LLLLLwwcccCL.","..LLsssssssswwL..",".LshhssssssssL...","LshhssssssssSL...","LsssssssssssSL...","LssSssSssSssSL...","LssSssSssSssL....",".LsSLsSLsSLsL....","..LL.LL.LL.LL...."],
+  paw:["....LLLLL....","..LLssLssLL..",".LsppLLLppsL.","LssppsssppssL","LppssspsssppL","LppsspppssppL","LssspppppsssL","LssspppppsssL",".LssspppssSL.",".LssssssssSL.","..LLssssSLL..","....LLLLL...."],
+  heart:[".pp.pp.","phppppp","ppppppp",".ppppp.","..ppp..","...p..."]
+};
+const spriteInk = {L:"#493345",s:"#ffe3d3",h:"#fff6ed",S:"#dfaa9a",w:"#fff8e9",c:"#f58a6b",C:"#bd574e",p:"#ff94aa"};
+const fx = $("fx").getContext("2d");
+function stamp(name,x,y) {
+  sprites[name].forEach((row,j)=>[...row].forEach((ch,i)=>{
+    if (ch===".") return;
+    fx.fillStyle = spriteInk[ch];
+    fx.fillRect(Math.round(x)+i,Math.round(y)+j,1,1);
+  }));
+}
+let reaction;
+function stopReaction() {
+  if (!reaction) return;
+  $("fx").hidden = true;
+  $("stage").hidden = false;
+  $(reaction.kind).setAttribute("aria-pressed","false");
+  reaction = null;
+}
+function interact(kind,hold=false) {
+  const active = reaction?.kind===kind;
+  ++playId;
+  show(photo ? 1 : selected);
+  if (active && !hold) return;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const start = performance.now();
+  const state = reaction = {kind,hold,end:start+(kind==="pat" ? 2400 : 5200)};
+  $(kind).setAttribute("aria-pressed","true");
+  $("fx").hidden = false;
+  $("stage").hidden = true;
+  fx.setTransform(3,0,0,3,0,0);
+  fx.imageSmoothingEnabled = false;
+  const q = 44/Math.max(width,height), w = Math.round(width*q), h = Math.round(height*q);
+  let last,top,aim,previous,hit;
+  const body = (index,x,y,squash) => {
+    if (index!==last) {
+      const data = frameAt(index);
+      draw($("stage"),data);
+      top = Math.max(0,Math.floor(data.findIndex(Boolean)/width));
+      last = index;
+    }
+    const high = h-Math.round(squash*h/44);
+    fx.drawImage($("stage"),Math.round(x-w/2),Math.round(y-high),w,high);
+    return y-high+top*high/height;
+  };
+  const step = now => {
+    if (reaction!==state) return;
+    if (!state.hold && now>=state.end) return show(photo ? 1 : selected);
+    const t = calm ? .5 : (now-start)/1000;
+    fx.clearRect(0,0,84,64);
+    if (kind==="pat") {
+      const [drop,squash] = PAT[Math.floor(t*12)%PAT.length];
+      const head = body(13,42,57,squash);
+      const slip = state.hold ? clamp((state.x||42)-42,-6,6) : 2*Math.sin(t*9);
+      stamp("pat",35+slip,head-12+drop-squash);
+      stamp("heart",58,Math.max(3,head-6-(t*12)%9));
+      $("preview-label").textContent = state.hold ? "揉揉头" : "摸摸头";
+    } else {
+      const x = state.x ?? 42+Math.sin(t*2.5)*23;
+      const y = state.y ?? 26+6*Math.sin(t*4.3+1);
+      const cycle = t%1.3;
+      if (cycle<.28 || cycle<previous) { aim=null; hit=false; }
+      previous=cycle;
+      // Lock in the aim before the paw lands. A quick pointer can evade it.
+      if (cycle>=.28 && !aim) aim = {x:clamp(x,17,67),y:clamp(y,12,51)};
+      const out = clamp(Math.min((cycle-.28)/.12,(.84-cycle)/.2),0,1);
+      const dx = (aim?.x??x)-42, dir = Math.sign(dx);
+      const crouch = cycle<.28 ? 5 : 0;
+      body(Math.abs(dx)<8 ? 1 : dx>0 ? 7 : 4,
+        42+dir*(2+out*5)+(crouch ? Math.sin(t*45)*2 : 0),57-out*4,crouch);
+      if (aim && cycle>=.42 && hit===false) hit = Math.hypot(x-aim.x,y-aim.y)<=9 ? "抓到啦" : "扑空了";
+      if (out) stamp("paw",36+dir*9+((aim.x-42)-dir*9)*out,44+(aim.y-49)*out);
+      const halo = fx.createRadialGradient(x,y,0,x,y,10);
+      halo.addColorStop(0,"#ff403bda"); halo.addColorStop(1,"#ff403b00");
+      fx.fillStyle = halo; fx.fillRect(x-10,y-10,20,20);
+      fx.fillStyle = "#ff3439"; fx.fillRect(Math.round(x)-2,Math.round(y)-2,4,4);
+      fx.fillStyle = "#fff1de"; fx.fillRect(Math.round(x)-1,Math.round(y)-1,2,2);
+      $("preview-label").textContent = hit || (crouch ? "蓄力中" : "追光点");
+    }
+    if (calm) setTimeout(()=>{ if (reaction===state) show(photo ? 1 : selected); },2400);
+    else requestAnimationFrame(step);
+  };
+  step(start);
+}
+$("pat").onclick = () => interact("pat");
+$("laser").onclick = () => interact("laser");
+$("scene").onpointermove = e => {
+  if (!reaction) return;
+  const box = $("fx").getBoundingClientRect();
+  reaction.x = clamp((e.clientX-box.x)/3,3,81);
+  reaction.y = clamp((e.clientY-box.y)/3,3,61);
+};
+$("scene").onpointerdown = e => {
+  if (!e.isPrimary || e.button) return;
+  if (reaction?.kind!=="laser") interact("pat",true);
+  $("scene").setPointerCapture(e.pointerId);
+  $("scene").onpointermove(e);
+};
+$("scene").onlostpointercapture = () => {
+  if (!reaction?.hold) return;
+  reaction.hold=false; reaction.end=performance.now()+650;
+};
 function bucket(start, color) {
   const pixels = cells[selected], target = pixels[start];
   if (color === target) return;
@@ -466,7 +689,7 @@ function stroke(x,y) {
   show(selected);
 }
 $("paint").onpointerdown = e => {
-  if (!e.isPrimary || editing || ![0,2].includes(e.button)) return;
+  if (photo || !e.isPrimary || editing || ![0,2].includes(e.button)) return;
   ++playId;
   const [x,y] = at(e);
   if(tool === "pick" || e.altKey) {
@@ -549,6 +772,245 @@ async function load(file) {
 function initial() {
   return readSheet(Uint8Array.from(atob(demo), c=>c.charCodeAt(0)),{ name:"我的夜班站长" },true);
 }
+// Local raster to draft. The bitmap never enters history, clipboard, project
+// data or download URLs. Crop first, then sample a small, bounded pixel grid.
+const clamp = (n, lo, hi) => Math.min(hi,Math.max(lo,n));
+const packRGB = ([r,g,b]) => (r<<24 | g<<16 | b<<8 | 255) >>> 0;
+const schemes = {
+  sunset: ["242042","50416a","865c78","b45360","f28062","ffa268","ffd374","ffefd1","fcf6ee","a2dfdb","4b98b5","315b83"],
+  mint: ["172d42","244967","2a777a","42aea2","98d99d","dcf6ba","ffefa1","fffcdf"]
+};
+// Median cut along the widest channel. Split at an actual colour boundary
+// so large solid regions (flat artwork) do not consume several swatches.
+function autoPalette(pixels, limit) {
+  function box(values) {
+    const lo = [255,255,255], hi = [0,0,0];
+    for (const v of values) for (let k=0;k<3;k++) {
+      lo[k] = Math.min(lo[k],v[k]); hi[k] = Math.max(hi[k],v[k]);
+    }
+    const ranges = hi.map((v,k)=>v-lo[k]), range = Math.max(...ranges);
+    return {values, channel:ranges.indexOf(range), score:range*Math.sqrt(values.length)};
+  }
+  const queue = [box(pixels)];
+  while (queue.length<limit) {
+    queue.sort((a,b)=>b.score-a.score);
+    if (!queue[0].score) break;
+    const {values, channel:k} = queue.shift();
+    values.sort((a,b)=>a[k]-b[k]);
+    const mid = values.length>>1;
+    let a=mid, b=mid;
+    while (a>0 && values[a-1][k]===values[mid][k]) --a;
+    while (b<values.length && values[b][k]===values[mid][k]) ++b;
+    const cut = !a || b<values.length && b-mid<mid-a ? b : a;
+    queue.push(box(values.slice(0,cut)),box(values.slice(cut)));
+  }
+  return queue.map(({values})=>packRGB([0,1,2].map(k=>Math.round(values.reduce((n,v)=>n+v[k],0)/values.length))));
+}
+function quantize(data) {
+  const brightness = Number($("brightness").value)*1.6;
+  const contrast = 2**(Number($("contrast").value)/50);
+  const tone = v => clamp(Math.round((v-128)*contrast+128+brightness),0,255);
+  const samples = [], draft = new Uint32Array(width*height);
+  for (let i=0;i<data.length;i+=4) {
+    if (data[i+3]<128) continue;
+    const n = i/4, x = n%width+.5-width/2, y = Math.floor(n/width)+.5-height/2;
+    if ($("mask").value==="circle" && Math.hypot(x,y)>Math.min(width,height)/2-1) continue;
+    samples.push([tone(data[i]),tone(data[i+1]),tone(data[i+2]),n]);
+  }
+  if (!samples.length) return draft;
+  const scheme = $("scheme").value;
+  const palette = scheme==="current" ? photo.palette : schemes[scheme] ?
+    schemes[scheme].map(v=>parseInt(v+"ff",16)) : autoPalette(samples,Number(scheme));
+  const entries = palette.map(rgba);
+  for (const [r,g,b,n] of samples) {
+    let best = Infinity;
+    for (let i=0;i<entries.length;i++) {
+      const [x,y,z] = entries[i];
+      const d = 3*(r-x)**2 + 4*(g-y)**2 + 2*(b-z)**2;
+      if (d<best) { best=d; draft[n]=palette[i]; }
+    }
+  }
+  return draft;
+}
+const crop = $("crop"), cropCtx = crop.getContext("2d");
+const sample = document.createElement("canvas").getContext("2d",{willReadFrequently:true});
+function cropBox() {
+  const unit = 480/Math.max(width-2,height-2);
+  const w = (width-2)*unit, h = (height-2)*unit;
+  const scale = Math.max(w/photo.image.width,h/photo.image.height)*Number($("zoom").value)/100;
+  return {x:288-w/2, y:288-h/2, w, h, scale};
+}
+function rangeFill(input) {
+  const pct = (input.value-input.min)/(input.max-input.min)*100;
+  input.style.setProperty("--progress",pct+"%");
+}
+function updateDraft() {
+  const {x,y,w,h,scale} = cropBox(), {image,cx,cy} = photo;
+  cropCtx.clearRect(0,0,576,576);
+  cropCtx.drawImage(image,288-cx*scale,288-cy*scale,image.width*scale,image.height*scale);
+  // Always leave a one-pixel transparent border, even for a fully opaque JPEG.
+  sample.canvas.width = width; sample.canvas.height = height;
+  sample.imageSmoothingQuality = "high";
+  sample.drawImage(crop,x,y,w,h,1,1,width-2,height-2);
+  photo.draft = quantize(sample.getImageData(0,0,width,height).data);
+  // Draw the guides only after sampling, so they cannot leak into output.
+  const ctx = cropCtx;
+  ctx.beginPath(); ctx.rect(0,0,576,576);
+  if ($("mask").value==="circle") {
+    ctx.moveTo(288+Math.min(w,h)/2,288);
+    ctx.arc(288,288,Math.min(w,h)/2,0,2*Math.PI);
+  } else ctx.rect(x,y,w,h);
+  ctx.fillStyle = "rgba(26,22,37,.55)"; ctx.fill("evenodd");
+  ctx.lineWidth = 2; ctx.strokeStyle = "#fff9"; ctx.stroke();
+  ctx.beginPath();
+  for (const i of [1,2]) {
+    ctx.moveTo(x+w*i/3,y); ctx.lineTo(x+w*i/3,y+h);
+    ctx.moveTo(x,y+h*i/3); ctx.lineTo(x+w,y+h*i/3);
+  }
+  ctx.strokeStyle = "#ffffff65"; ctx.stroke();
+  ctx.beginPath();
+  for (const a of [0,1]) for (const b of [0,1]) {
+    const u=x+w*a,v=y+h*b;
+    ctx.moveTo(u+(a?-32:32),v); ctx.lineTo(u,v); ctx.lineTo(u,v+(b?-32:32));
+  }
+  ctx.lineWidth=7; ctx.strokeStyle="#fff"; ctx.stroke();
+  for (const id of ["zoom","brightness","contrast"]) {
+    rangeFill($(id));
+    const v = $(id).value;
+    $(id+"-val").textContent = id==="zoom" ? v+"%" : (v>0 ? "+" : "")+v;
+  }
+  const actual = [...new Set(photo.draft)].filter(Boolean).sort((a,b)=>a-b);
+  $("draft-count").textContent = actual.length+" 种可见色";
+  $("draft-palette").replaceChildren(...actual.map(v=>{
+    const chip = document.createElement("span");
+    chip.title = chip.style.background = hex(v);
+    return chip;
+  }));
+  const overflow = new Set([...photo.others,...actual]).size>64;
+  $("reference").disabled = $("base").disabled = !actual.length;
+  $("single").disabled = overflow || !actual.length;
+  $("apply-error").textContent = !actual.length ? "裁切范围内没有可见像素，请移动或放大图片。" :
+    overflow ? "替换后会超过 64 色，请减少取色或选择当前作品色板。" : "只修改「"+$("label").textContent+"」，保留其他帧。";
+  draw($("paint"),photo.draft);
+  show(1);
+}
+function resetPhoto() {
+  photo.cx = photo.image.width/2; photo.cy = photo.image.height/2;
+  $("brightness").value = $("contrast").value = "0";
+  $("zoom").value = "100"; $("scheme").value = "16"; $("mask").value = "source";
+  updateDraft();
+}
+function closePhoto() {
+  if (!photo) return;
+  ++fileRequest;
+  photo.image.close(); photo = null;
+  cropCtx.clearRect(0,0,crop.width,crop.height);
+  sample.clearRect(0,0,width,height);
+  document.body.classList.remove("importing");
+  $("picture").querySelector("span").textContent = "图片转像素";
+}
+$("picture").onclick = () => $("source-file").click();
+$("source-file").onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file || editing) return;
+  const request = ++fileRequest;
+  if (!/^image\/(png|jpeg|webp|gif|bmp|avif)$/i.test(file.type))
+    return msg("请选择本机的 PNG、JPEG、WebP、GIF、BMP 或 AVIF 图片",true);
+  if (file.size>20*1024*1024) return msg("图片超过 20 MiB，请先缩小原图",true);
+  let image;
+  try { image = await createImageBitmap(file); }
+  catch { if (request===fileRequest) msg("图片损坏或格式不受支持，请换一张图片",true); return; }
+  if (request!==fileRequest || editing) return image.close();
+  if (image.width*image.height>32e6 || Math.max(image.width,image.height)>16384) {
+    image.close();
+    return msg("图片过大，请缩至 3200 万像素以内，单边不超过 16384 像素",true);
+  }
+  ++playId;
+  closePhoto();
+  photo = {image, palette:colors(), others:colors(selected)};
+  $("message").hidden = true;
+  $("scheme").querySelector('[value="current"]').disabled = !photo.palette.length || photo.palette.length>64;
+  $("picture").querySelector("span").textContent = "换一张图";
+  $("draft-size").textContent = width+" × "+height;
+  $("source-size").textContent = "原图 "+image.width+" × "+image.height;
+  document.body.classList.add("importing");
+  resetPhoto();
+  scale();
+};
+$("cancel-photo").onclick = () => { closePhoto(); scale(); refresh(); };
+$("restore-photo").onclick = resetPhoto;
+for (const el of document.querySelectorAll(".tune input,.tune select")) el.oninput = updateDraft;
+function pan(dx,dy) {
+  const {scale} = cropBox();
+  photo.cx = clamp(photo.cx-dx/scale,0,photo.image.width);
+  photo.cy = clamp(photo.cy-dy/scale,0,photo.image.height);
+  updateDraft();
+}
+crop.onpointerdown = e => {
+  if (!photo || e.button || !e.isPrimary) return;
+  crop.setPointerCapture(e.pointerId);
+  photo.drag = {x:e.clientX,y:e.clientY,id:e.pointerId};
+};
+crop.onpointermove = e => {
+  const d = photo?.drag;
+  if (d?.id!==e.pointerId) return;
+  const ratio = crop.width/crop.getBoundingClientRect().width;
+  pan((e.clientX-d.x)*ratio,(e.clientY-d.y)*ratio);
+  d.x=e.clientX; d.y=e.clientY;
+};
+crop.onlostpointercapture = () => { if (photo) photo.drag=null; };
+crop.onkeydown = e => {
+  const delta = {ArrowLeft:[-4,0],ArrowRight:[4,0],ArrowUp:[0,-4],ArrowDown:[0,4]}[e.key];
+  if (delta) { e.preventDefault(); pan(...delta); }
+};
+crop.onwheel = e => {
+  e.preventDefault();
+  $("zoom").value = Number($("zoom").value)-Math.sign(e.deltaY)*5;
+  updateDraft();
+};
+function setGuide(draft) {
+  reference = draft;
+  $("guide-tools").hidden = $("guide").hidden = !draft;
+  if (draft) {
+    draw($("guide"),draft);
+    $("opacity").value = "35";
+    $("opacity").oninput();
+  } else $("guide").width = 0;
+}
+function replaceFrame(draft) {
+  const all = new Set(colors(selected));
+  for (const v of draft) if (v) all.add(v);
+  if (all.size>64) return msg("写入后会超过 64 色，请先合并颜色",true);
+  operation(frame=>frame.set(draft),true);
+  setGuide(null);
+  chooseTool("pen"); chooseColor(draft.find(Boolean));
+  msg("已替换当前帧，按 Ctrl+Z 撤销");
+}
+$("opacity").oninput = () => {
+  rangeFill($("opacity"));
+  $("guide").style.opacity = $("opacity").value/100;
+  $("opacity").nextElementSibling.textContent = $("opacity").value+"%";
+};
+$("trace").onclick = () => { if (!editing) replaceFrame(reference); };
+$("remove-guide").onclick = () => setGuide(null);
+for (const mode of ["base","single","reference"]) $(mode).onclick = () => {
+  const {draft} = photo;
+  closePhoto();
+  scale(); refresh();
+  if (mode==="reference") return setGuide(draft);
+  if (mode==="single") return replaceFrame(draft);
+  const before = remember(true,true);
+  for (const frame of cells) frame.fill(0);
+  for (const i of [1,4,7,10]) cells[i].set(draft);
+  $("name").value = "我的像素伙伴";
+  $("pid").value = uid(); $("version").value = "1.0.0";
+  setGuide(null);
+  select(1);
+  commit(before);
+  chooseTool("pen"); chooseColor(draft.find(Boolean));
+  msg("四个站姿已铺好，可逐帧修改。按 Ctrl+Z 恢复原作品");
+};
 // A palette PNG avoids color-management chunks and keeps identical pixels
 // identical across the kit, desktop importer and room.
 function word(n) { return [n>>>24,n>>>16&255,n>>>8&255,n&255]; }
@@ -601,6 +1063,7 @@ function download(data,type,name) {
 function details() {
   const name = $("name").value.trim(), author = $("author").value.trim();
   const id = $("pid").value.trim(), version = $("version").value.trim();
+  if ([...name].length>40 || [...author].length>48) throw Error("作品名最多 40 字，作者名最多 48 字");
   if (!name || !author || /[<>\p{C}\u2028\u2029]/u.test(name+author)) throw Error("请用普通文字填写作品和作者名");
   if (!/^[a-z][a-z0-9-]{1,23}\.[a-z][a-z0-9-]{1,30}$/.test(id) || id.startsWith("yiqikan."))
     throw Error("请使用自己的英文标识，如 studio.mimi。两段各至少两个字符，小写字母开头");
@@ -608,6 +1071,8 @@ function details() {
   return {schema:1,id,version,name,author,description:"放映厅像素形象，可在衣柜里换上。",changes:"更新像素形象。",api:{min:1,max:1},kind:"avatar",permissions:["hall.avatar"],defaults:{}};
 }
 async function save(plugin) {
+  if (photo || editing) return;
+  const savedRevision = revision;
   try {
     const meta = plugin ? details() : null;
     if (plugin) {
@@ -623,7 +1088,7 @@ async function save(plugin) {
     }
     const data = JSON.stringify({...meta,png:toBase64(png)},null,2)+"\n";
     download(data,"application/json",meta.id+"-"+meta.version+".yqk.json");
-    changed = false;
+    if (revision === savedRevision) changed = false;
     msg("已导出形象插件，到插件市场选择「离线导入」");
   } catch(err) { msg(err.message,true); }
 }
@@ -684,7 +1149,7 @@ for (const el of document.querySelectorAll(".fields input")) el.oninput=mark;
 // Only a deliberate paste outside the metadata form may open a costume.
 // Ignore other clipboard data, including links and ordinary screenshots.
 document.addEventListener("paste",async e=>{
-  if (editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (photo || editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   const prefix="YQK-AVATAR-1/", text=e.clipboardData?.getData("text/plain");
   if (!text?.startsWith(prefix)) return;
   e.preventDefault();
@@ -695,6 +1160,11 @@ document.addEventListener("paste",async e=>{
   } catch(err) { msg("无法打开这张形象图",true); }
 });
 document.addEventListener("keydown",e=>{
+  if (photo) {
+    if (e.key === "Escape") $("cancel-photo").click();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s") e.preventDefault();
+    return;
+  }
   if (editing || e.isComposing || e.altKey || /INPUT|SELECT/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
   const map = {b:"pen",e:"rubber",g:"fill",i:"pick"};

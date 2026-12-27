@@ -157,13 +157,33 @@ def prepare_online(folder, text):
 def stage_tools(folder):
     # Deliberately exclude development assets, local profiles and build artifacts.
     dest = folder / "tools"
-    copy(ROOT / "tools/backup_profile.py", dest / "backup_profile.py")
-    (dest / "备份个人资料.cmd").write_text((HERE / "backup_profile.cmd").read_text(encoding="ascii"),
-                                       encoding="ascii", newline="\r\n")
-    copy(ROOT / "docs/PROFILE_BACKUP.md", dest / "PROFILE_BACKUP.md")
+    for module, title, guide_name in (("backup_profile", "备份个人资料", "PROFILE_BACKUP.md"),
+                                      ("doctor", "诊断与修复", "DOCTOR.md")):
+        copy(ROOT / "tools" / (module + ".py"), dest / (module + ".py"))
+        launcher = (HERE / (module + ".cmd")).read_text(encoding="ascii")
+        (dest / (title + ".cmd")).write_text(launcher, encoding="ascii", newline="\r\n")
+        copy(ROOT / "docs" / guide_name, dest / guide_name)
+    copy(ROOT / "tools/avatar_studio.html", folder / "像素工坊.html")
+    copy(ROOT / "tools/replay_studio.html", folder / "安利票根工坊.html")
     for name in ("manifest.json", "background.js", "protocol.js", "pages.js", "sidepanel.html",
                  "sidepanel.js", "sidepanel.css", "README.md"):
         copy(ROOT / "extension" / name, dest / "extension" / name)
+
+
+def write_manifest(folder):
+    """Inventory the staged tree only, before optional media binaries are stripped."""
+    manifest = folder / "tools/managed.json"
+    hashes = {}
+    for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder)
+        if path == manifest or rel.parts[0].casefold() in {"data", "media", "backups"}:
+            continue
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("构建目录含链接")
+        if path.is_file():
+            hashes[rel.as_posix()] = digest(path)
+    manifest.write_text(json.dumps({"version": 1, "sha256": hashes}, sort_keys=True,
+                                   ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def stage_backend(scripts, dest):
@@ -220,6 +240,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
                     "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink', 'yiqikan.wilds',\n"
                     "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora',\n"
+                    "            'yiqikan.capybara', 'yiqikan.astronaut',\n"
                     "            'yiqikan.quiet', 'yiqikan.dialogue', 'yiqikan.cinema', 'yiqikan.captions', 'yiqikan.large-text',\n"
                     "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
@@ -249,11 +270,11 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
         copy(ROOT / "LICENSE", folder / "LICENSE")
     (folder / "选择播放器.cmd").write_text(
         '@echo off\nstart "" "%~dp0Yiqikan.exe" --choose-player\n', encoding="ascii", newline="\r\n")
-    copy(ROOT / "tools/replay_studio.html", folder / "安利票根工坊.html")
     text = guide(HERE / "desktop-network-guide.txt", desktop=True)
     if online:
         text = prepare_online(folder, text)
     (folder / "先读我.txt").write_text(text, encoding="utf-8-sig", newline="\r\n")
+    write_manifest(folder)
     # Only synthetic frames. No personal media or configuration is read.
     clip = folder / "media/SyncCheck.mkv"
     clip.parent.mkdir()

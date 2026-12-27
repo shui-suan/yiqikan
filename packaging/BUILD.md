@@ -11,7 +11,7 @@
 
 ## 单独构建插件开发包
 
-在仓库根目录运行 `python -B packaging/build_market_kit.py --out dist`。只需 Python 3.10 及以上版本。产物为 `Yiqikan-Plugin-Kit-API1.zip` 和校验文件。解压后参阅 `docs/MARKET.md` 与 `market/README.md`。构建时在临时目录单独验证六种模板生成、单包检查、重建和历史对照，测试文件不会装入开发包。
+在仓库根目录运行 `python -B packaging/build_market_kit.py --out dist`。只需 Python 3.10 及以上版本。产物为 `Yiqikan-Plugin-Kit-API1.zip` 和校验文件。解压后参阅 `docs/MARKET.md` 与 `market/README.md`。构建时在临时目录单独验证九种模板生成、单包检查、重建和历史对照，测试文件不会装入开发包。
 
 ## 只构建房间服务端
 
@@ -48,6 +48,8 @@ python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --out dist/du
 ~~~
 
 `--dual` 启用独立面板和放映窗。构建器会在便携包的 `desktop.json` 中设置 `"windows": "dual"`。两个版本的文件名相同，使用不同输出目录可同时保留单窗口版和双窗口版。
+
+根目录包含离线像素工坊和安利票根工坊。`tools/managed.json` 记录打包暂存区程序与资源的相对路径和 SHA-256，排除清单自身、媒体、用户数据和备份。联网版在移除两个可下载组件之前生成清单，以便安装后检查。此清单用于发现缺件或文件变化，不能证明发布者身份。参阅[诊断与修复](../docs/DOCTOR.md)。
 
 Test18 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-flatten-editions)暴露多个清晰度，并配置 [libcurl](https://mpv.io/manual/master/#options-curl-enabled) 的连接超时、传输重试和按范围读取。这些配置只写入新便携包。早期 mpv 可能不支持这些选项，请避免只替换 exe 或直接覆盖旧配置。保留原版，解压到独立目录，退出旧客户端后复制所需的本机数据。测试时使用全新的临时目录。
 

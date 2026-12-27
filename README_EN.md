@@ -99,7 +99,7 @@ The [network guide](docs/GUIDE.md#联机方式) also covers virtual networks, TC
 
 ## Plugin settings
 
-Click the puzzle icon at the bottom of the panel. **发现** (Discover) offers 14 plugins, including five avatars, you can install offline. Pick one of four colors on the **内置主题** (Themes) card and pair it with one of three timeline styles. Plugins use a restricted JSON format and cannot run third-party scripts.
+Click the puzzle icon at the bottom of the panel. The public v0.12.0 package includes 14 offline plugins with five avatars. The development build includes 24 plugins with seven avatars, including a capybara and an astronaut. Open `像素工坊.html` in the portable folder to crop and pixelate a local image. The [diagnostics tool](docs/DOCTOR.md) checks the installation and can help prepare plugin data for an older player. Plugins use a restricted JSON format and cannot run third-party scripts.
 
 - **荒野血条** (Wave timeline) reacts as you approach it. Hover to preview the target time. Try **试跳转** in the plugin details before installing.
 

@@ -1,6 +1,7 @@
 """Offline packaging checks without any user configuration, binary downloads or registry access."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -137,7 +138,12 @@ class BuildInputs(unittest.TestCase):
         self.assertNotIn("--confirm", launcher)
         self.assertTrue((tools / "backup_profile.py").is_file())
         self.assertTrue((tools / "PROFILE_BACKUP.md").is_file())
-        import json
+        cmd = (tools / "诊断与修复.cmd").read_text("ascii")
+        self.assertIn('doctor.py" interactive', cmd)
+        self.assertNotIn("--confirm", cmd)
+        self.assertNotIn("%*", cmd)
+        for rel in ("tools/doctor.py", "tools/DOCTOR.md", "安利票根工坊.html", "像素工坊.html"):
+            self.assertTrue((self.work / rel).is_file(), rel)
         import re
         config = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))
         self.assertTrue((extension / config["background"]["service_worker"]).is_file())
@@ -148,6 +154,21 @@ class BuildInputs(unittest.TestCase):
             for rel in re.findall(r"""(?:from\s+|src=|href=)["'](?:\./)?([\w.-]+\.(?:js|css))["']""",
                                   path.read_text(encoding="utf-8")):
                 self.assertTrue((extension / rel).is_file(), (path, rel))
+
+    def test_managed_inventory_is_relative_and_excludes_user_content(self):
+        for name in ("tools/doctor.py", "app/mpv.exe", "像素工坊.html", "media/SyncCheck.mkv",
+                     "data/queue.json", "backups/old.py"):
+            target = self.work / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(b"fixture")
+        manifest = self.work / "tools/managed.json"
+        build.write_manifest(self.work)
+        initial = manifest.read_bytes()
+        expected = dict.fromkeys(("tools/doctor.py", "app/mpv.exe", "像素工坊.html"),
+                                 hashlib.sha256(b"fixture").hexdigest())
+        self.assertEqual(json.loads(initial), {"version": 1, "sha256": expected})
+        build.write_manifest(self.work)
+        self.assertEqual(initial, manifest.read_bytes())
 
     def test_backend_sources(self):
         folder = ROOT / "scripts/yiqikan"
