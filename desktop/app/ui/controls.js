@@ -788,6 +788,7 @@
       layout();
     }
     function notice(text, ms = 1400) {
+      if (co()) return showToast("ok", text);              // 小面板里没有画面可以贴
       meter.dataset.side = "center";
       meter.textContent = text;
       flashMeter(ms);

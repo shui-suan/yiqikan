@@ -52,7 +52,7 @@ async def check_page(panel, engine, fallback):
         assert using == [own] and rows[0][2] and "Setup.cmd" in note, (rows, note)      # 这份包里没有内置 mpv
         assert [row[0] for row in rows if row[1]] == [own], rows
     assert "\\" not in note and ":/" not in note, "the page shows a program path"
-    shot(panel, "设置-" + ("回退" if fallback else engine))
+    await shot(panel, "设置-" + ("回退" if fallback else engine))
     await click(panel, "#yqk-drawer [data-act=drawer-close]")
     assert await panel.js("!!q('.yqk-co-seek')") == (engine != "mpv")
     if engine == "mpv":
@@ -65,16 +65,18 @@ async def check_page(panel, engine, fallback):
     await click(panel, ".yqk-co-tools [data-tool=marks]")
     await click(panel, ".mark-form .primary")
     await panel.until("document.querySelectorAll('.mark-row').length===1", 5)
+    assert await panel.js("q('#yqk-meter').hidden"), "the on-picture notice has no picture to sit on"
     assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('#yqk-tools').getBoundingClientRect())")
-    shot(panel, "遥控-" + engine)
+    await shot(panel, "遥控-" + engine)
     await click(panel, "#yqk-tools [data-action=close]")
     await panel.js("{const s=q('.yqk-co-seek');s.value=30;s.dispatchEvent(new Event('change'))}")
     await panel.until("Math.abs(last.pos-30)<4", 8)
     print("通过  小面板当遥控：能插书签、拖进度，没有放映窗和链接入口")
 
 
-def shot(page, name):
+async def shot(page, name):
     if os.environ.get("YQK_SHOTS"):
+        await asyncio.sleep(.5)
         page.shot().save(str(Path(os.environ["YQK_SHOTS"]) / ("engine-" + name + ".png")))
 
 
@@ -156,6 +158,7 @@ async def run(panel, choice, fallback=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, help="Only use a trusted local player executable")
+    parser.add_argument("--quiet", action="store_true", help="Real VLC without a picture or sound, patched in the temporary copy only")
     args = parser.parse_args()
     selected = local_player(args.player) if args.player else None
     with tempfile.TemporaryDirectory(prefix="yiqikan-engine-", ignore_cleanup_errors=True) as tmp:
@@ -164,6 +167,11 @@ def main():
         external.parent.mkdir()
         (Path(custom.config).parent / "app/mpv.exe").rename(external)
         choice = selected or local_player(external)
+        if args.quiet:
+            launcher = Path(custom.config).parent / "app/portable_config/scripts/yiqikan/yqk/remote_players.py"
+            source, last = launcher.read_text(encoding="utf-8"), '"--no-video-title-show", "--quiet")'
+            assert choice["engine"] == "vlc" and source.count(last) == 1
+            launcher.write_text(source.replace(last, '"--no-video-title-show", "--vout=vdummy", "--aout=adummy", "--quiet")'), encoding="utf-8")
         asyncio.run(run(custom, choice))
         if choice["engine"] == "mpv":
             absent = Path(tmp) / "moved" / "mpv.exe"

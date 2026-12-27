@@ -221,6 +221,8 @@ python -B acceptance/test_desktop_engine.py --player "$env:YQK_TEST_VLC"
 python -B desktop/host/tests/test_engine_session.py --player "$env:YQK_TEST_VLC"
 ~~~
 
+外部播放器的检查也会打开偏好设置，核对「正在用」，再从小面板插书签、拖进度。有人在用电脑时，给 VLC 加 `--quiet`：只在临时解压的副本里关掉画面和声音，程序和控制协议仍是真的。
+
 `test_engine_room.py` 在本机生成测试片，逐个让外部播放器加入 mpv 房主的房间，检查播放、暂停、跳转、私人校准、书签和睡前暂停。附加 `--previous <v0.12.0 源码目录>` 可用旧房主和旧服务端复测。时间差采样来自播放器进度接口，不能据此判断公网延迟或逐帧误差。最后两条分别通过实际 WebView2 页面和独立宿主入口验证，改用其他引擎时给 `--player` 指定相应主程序。
 
 ## 幽灵票根复测

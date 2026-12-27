@@ -1678,6 +1678,7 @@ check("进度条外观可换可还原，展开和双轨都不改变播控栏高�
 
 check("跳转才留残影，正常走时、换片和减少动态效果时没有", async (p, act, choose) => {
   await choose("solo");
+  await p.evaluate(() => YqkPreview.mock.request("control.pause", {}));      // 演示数据自己走时会把进度推回去，也算一次跳转
   const trail = patch => p.evaluate(patch => {
     const { mock, app } = YqkPreview, bar = document.querySelector("#yqk-seek");
     bar.getAnimations().forEach(a => a.cancel());
@@ -4158,6 +4159,7 @@ check("用外部播放器时小面板当遥控：拖进度、书签、校准、�
   assert.doesNotMatch(await p.innerText(".marks-box"), /按 B/);
   await p.click(".mark-form .primary");
   await p.waitForSelector(".mark-row");
+  assert.deepEqual([await p.locator("#yqk-meter").isVisible(), /00:\d\d/.test(await p.evaluate(() => toastText()))], [false, true], "没有画面，提示不能贴到角落里");
   await open("sleep");
   assert.equal(await p.locator(".sleep-fade").count(), 0);
   await p.locator(".sleep-picks button").first().click();
