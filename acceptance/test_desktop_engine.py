@@ -3,12 +3,13 @@ import argparse
 import asyncio
 import ctypes as c
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 
 from measure_desktop import Process, k, w
-from test_desktop_dual import pages, released, rig
+from test_desktop_dual import click, pages, released, rig
 from test_desktop_upgrade import call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
@@ -34,6 +35,47 @@ def children(root):
         if not new:
             return {pid: table[pid][1] for pid in family - {root}}
         family.update(new)
+
+
+async def check_page(panel, engine, fallback):
+    """偏好设置写明正在用哪个。外部播放器时小面板当遥控，mpv 才有的入口收起。"""
+    await click(panel, "[data-act=drawer-settings]")
+    await panel.until("!!q('.yqk-engine')", 6)
+    rows = await panel.js("Array.from(document.querySelectorAll('.yqk-engine button'),b=>[b.querySelector('strong').textContent,"
+                          "b.getAttribute('aria-checked')==='true',b.disabled,b.querySelector('em')?.textContent||''])")
+    using = [row[0] for row in rows if row[3] == "正在用"]
+    note = await panel.js("q('.yqk-engine').parentElement.innerText")
+    if fallback:
+        assert using == ["内置 mpv"] and "上次选的没能打开" in note, (rows, note)
+    else:
+        own = {"mpv": "电脑里的 mpv", "vlc": "VLC", "mpc-hc": "MPC-HC", "mpc-be": "MPC-BE"}[engine]
+        assert using == [own] and rows[0][2] and "Setup.cmd" in note, (rows, note)      # 这份包里没有内置 mpv
+        assert [row[0] for row in rows if row[1]] == [own], rows
+    assert "\\" not in note and ":/" not in note, "the page shows a program path"
+    shot(panel, "设置-" + ("回退" if fallback else engine))
+    await click(panel, "#yqk-drawer [data-act=drawer-close]")
+    assert await panel.js("!!q('.yqk-co-seek')") == (engine != "mpv")
+    if engine == "mpv":
+        return
+    name = {"vlc": "VLC", "mpc-hc": "MPC-HC", "mpc-be": "MPC-BE"}[engine]
+    assert (await panel.js("q('.yqk-mini-bar .yqk-kicker').textContent")).endswith(" · " + name)
+    hidden = await panel.js("['[data-act=go-player]','[data-act=go-home]','[data-act=drawer-url]'].map(s=>document.querySelectorAll(s).length).join()+q('#yqk-dock-ear').hidden")
+    assert hidden == "0,0,0true", hidden
+    await panel.until("!!q('.yqk-co-tools [data-tool=marks]')", 6)
+    await click(panel, ".yqk-co-tools [data-tool=marks]")
+    await click(panel, ".mark-form .primary")
+    await panel.until("document.querySelectorAll('.mark-row').length===1", 5)
+    assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('#yqk-tools').getBoundingClientRect())")
+    shot(panel, "遥控-" + engine)
+    await click(panel, "#yqk-tools [data-action=close]")
+    await panel.js("{const s=q('.yqk-co-seek');s.value=30;s.dispatchEvent(new Event('change'))}")
+    await panel.until("Math.abs(last.pos-30)<4", 8)
+    print("通过  小面板当遥控：能插书签、拖进度，没有放映窗和链接入口")
+
+
+def shot(page, name):
+    if os.environ.get("YQK_SHOTS"):
+        page.shot().save(str(Path(os.environ["YQK_SHOTS"]) / ("engine-" + name + ".png")))
 
 
 async def run(panel, choice, fallback=False):
@@ -77,6 +119,7 @@ async def run(panel, choice, fallback=False):
             assert player.mpv_window()
         else:
             assert not rig.u.IsWindowVisible(player.hwnd)
+        await check_page(panel, engine, fallback)
         table = children(panel.proc.pid)
         executable = Path(choice["path"]).name.lower()
         assert list(table.values()).count(executable) == 1, table

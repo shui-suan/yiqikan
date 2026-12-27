@@ -148,6 +148,16 @@ async def verify(host, player, guest, viewer):
     await viewer.until("hallEvents.at(-1).pts?.[1]?.[0]===.6")
     await player.js("gesture('point',{on:false})")
     await viewer.until("hallEvents.at(-1).on===false")
+    # 逗朋友：对方两扇窗口都收到，放映窗转给舞台，自己这边不再演一遍
+    for p in (player, viewer):
+        await p.js("""window.teased=[];window.teaseLine=new BroadcastChannel('yqk.hall');
+            teaseLine.onmessage=({data})=>{if(data.t==='tease')teased.push([data.from,data.to])}""")
+    assert (await player.js("gesture('tease',{to:'阿蓝'})"))["sent"]
+    for p in all_pages:
+        await p.until("hallEvents.at(-1).a==='tease' && hallEvents.at(-1).to==='阿蓝'", 4)
+    await viewer.until("teased.join('|')==='小橘,阿蓝'", 4)
+    assert await player.js("teased.length") == 0
+    print("PASS teasing a friend reaches the other stage once and never echoes")
     pos = await positions(player, viewer)
     elapsed = min(pos) - start
     gap = abs(pos[0] - pos[1])

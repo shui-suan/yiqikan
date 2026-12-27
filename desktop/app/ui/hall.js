@@ -95,7 +95,7 @@
     // ---------------------------------------------------------------- 现在该是什么样
     const inRoom = () => st.room.active && st.room.members.length > 0;
     const choice = () => prefs[st.room.active ? "room" : "solo"];
-    const available = () => !!(st.plugins.find(p => p.plugin_id === "hall")?.enabled ?? (client.hall === "page"));
+    const available = () => st.player?.capabilities?.hall !== false && !!(st.plugins.find(p => p.plugin_id === "hall")?.enabled ?? (client.hall === "page"));
     const closet = global.YqkCloset.mount({
       st, client, call, tell, openMarket, enabled: available, choice, setSeat: setView,
       base: () => prefs.look || null, notify: showToast, signal: abort.signal,
@@ -633,6 +633,7 @@
       tell({ t: "point", from: myName(), pts: [p], on: true, mine: true });
     }
     function flush() {
+      if (pen?.low && pen.near != null) return tease(pen.near);              // 停着不动也隔一会儿报一声
       if (!pen || !pen.last) return;
       const t = now(), some = pen.wait;
       if (!some.length && t - pen.sent < 420) return;      // 停着不动也隔一会儿报一次，那边才不会当作松手
@@ -655,14 +656,17 @@
     /** 坐后排时，光点滑到座位那边就不算指画面了：变成逗猫的红点，停在头上变成手，按住左键就能揉。
      *  贴近看时小人就在画面角上，指那里还是激光笔。 */
     function lure(at) {
-      const x = at.x - box.x, y = at.y - box.y, who = hit(at), low = applied === "room" && y > pic.y + pic.h;
+      const x = at.x - box.x, y = at.y - box.y, who = hit(at);
+      // 做动作时会站起来，头顶越过画面底边一点，停在头上仍算手，不来回跳
+      const over = who && who.name !== myName() && Math.abs(x - who.x) < who.r * .55 && y < who.y + who.r * .2 ? who.name : "";
+      const low = applied === "room" && (y > pic.y + pic.h || !!over);
       if (low !== !!pen.low) {
         if (low) lift(); else tell({ t: "lure", from: myName(), on: false });
         pen.low = low;
       }
       if (!low) return false;
-      const over = who && who.name !== myName() && Math.abs(x - who.x) < who.r * .55 && y < who.y + who.r * .2 ? who.name : "";
       tell({ t: "lure", from: myName(), on: true, x: Math.round(x), y: Math.round(y), over });
+      pen.near = over ? null : x;
       if (!over) tease(x);
       return true;
     }

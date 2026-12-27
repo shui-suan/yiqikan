@@ -270,6 +270,20 @@
       });
     }
 
+    function abilities(engine) {
+      const own = engine === "mpv", out = {};
+      for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "sub_delay", "subtitles", "audio_tracks", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
+      for (const key of ["room", "seek", "rate", "source_offset", "bookmarks", "replay", "sleep_timer", "volume"]) out[key] = true;
+      return out;
+    }
+    /** 预览用哪个播放器。传空的就是没有这项功能的旧宿主。 */
+    function setEngine(engine) {
+      sim.engine = engine;
+      sim.players = engine && { active: engine, builtin_active: engine === "mpv", fallback: false, bundled: true, saved: engine === "mpv" ? "bundled" : engine, candidates: [
+        ["a1", "mpv", "mpv"], ["b2", "vlc", "VLC"], ["c3", "mpc-hc", "MPC-HC"], ["d4", "mpv.net", "mpv.net"]].map(([id, kind, label]) =>
+        ({ id: id.repeat(16), engine: kind, label, source: "common", supported: kind !== "mpv.net", selected: engine !== "mpv" && kind === engine })) };
+      emit("state.snapshot", makeSnapshot());
+    }
     function makeSnapshot() {
       return {
         mode: sim.playback.loaded ? "live" : "standby",
@@ -279,7 +293,8 @@
         queue: queuePage(0, 50),
         history: { enabled: true, items: sim.history.map(function (x) { return Object.assign({}, x); }) },
         current_id: sim.currentId,
-        driver: "mpv",
+        driver: sim.engine || "mpv",
+        ...(sim.engine ? { player: { engine: sim.engine, capabilities: abilities(sim.engine) } } : {}),
         plugins: sim.plugins.concat(api.hall ? [{ plugin_id: "hall", name: "放映厅", enabled: true }] : []).map(function (p) {
           return Object.assign({}, p, p.plugin_id === "sync" ? { ui: makeRoomPayload() } : {});
         }),
@@ -491,6 +506,17 @@
         pushRoom();
         pushPlayback();
         return { substitute: true };
+      }
+      if (type === "window.players") {
+        if (!sim.players) throw { code: "BAD_REQUEST", message: "不认识的请求：window.players" };
+        return JSON.parse(JSON.stringify(sim.players));
+      }
+      if (type === "window.choose_player") {
+        if (p.choice === "browse") return { saved: false, cancelled: true, restart_required: false };
+        const to = sim.players.candidates.find(c => c.id === p.choice);
+        for (const c of sim.players.candidates) c.selected = c === to;
+        sim.players.saved = to ? to.engine : "bundled";
+        return { saved: true, cancelled: false, restart_required: true, engine: to ? to.engine : "mpv" };
       }
       if (type === "window.save_text") return { saved: false, cancelled: true };      // 预览页没有保存窗口
 
@@ -1491,6 +1517,7 @@
     }
 
     const api = {
+      setEngine,
       hall: "",               // 由预览页打开放映厅
       request: request,
       onEvent: onEvent,

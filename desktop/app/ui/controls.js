@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, fmtTime, hall = () => null }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, redrawMini = () => {}, fmtTime, hall = () => null }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -72,6 +72,7 @@
     const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() {
       flag.hidden = !marks.on();
       if (flag.hidden && menu === "marks") close();
+      mini();
     } });
     const align = window.YqkAlign?.create({ st, client, notice, showToast });
     let audio = { entry: null, tracks: [] }, alone = false;
@@ -233,6 +234,7 @@
       }
       paintSleep();
       marks?.watch();
+      mini();
       if (menu === "align" && !align.on() && !align.busy()) close();
       else align?.paint();
       if (menu === "align" && alone !== st.room.replay) { alone = st.room.replay; requestAnimationFrame(place); }      // 「回到房间」出现了，让开它
@@ -348,8 +350,9 @@
         panel.style.top = Math.round(s.top + Math.max(12, (high - panel.offsetHeight) / 2)) + "px";
         return layout();
       }
+      if (co() && !focusButton.isConnected && !(focusButton = anchor(menu))) return close();      // 小面板重画过，按钮换了新的
       const r = focusButton.getBoundingClientRect();
-      const below = shell.classList.contains("hall-room") && deck.classList.contains("raised");
+      const below = co() || shell.classList.contains("hall-room") && deck.classList.contains("raised");
       let above = r.top;
       if (menu === "align" && !below) {      // 校准时要拖进度条、看小标，弹层让到播控栏上面。窗口矮就只让开进度条
         const top = Math.min(...[deck, ...deck.querySelectorAll("#yqk-deck-right")].map(el => el.getBoundingClientRect()).filter(b => b.height).map(b => b.top));
@@ -645,18 +648,28 @@
           '<button class="yqk-btn primary sm" data-action="apply">应用并保存</button></div>' :
           '<small>开启后可调整字号、透明度、显示区域和速度。</small>');
     }
+    /** 小面板上的书签、校准按钮该不该在，变了才请它重画。 */
+    let miniKey = "";
+    function mini() {
+      const key = co() ? [!!marks?.on(), !!align?.on(), align?.chip()].join() : "";
+      if (key === miniKey) return;
+      miniKey = key;
+      if (key) redrawMini();
+    }
+    // 外部播放器没有放映窗，这三样从小面板的按钮下面打开
+    const co = () => st.companion && st.role === "panel", anchor = kind => shell.querySelector('.yqk-co-tools [data-tool="' + kind + '"]');
     function show(kind, fresh = false) {
-      if (st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
+      if (co() ? !anchor(kind) : st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
       const same = kind === menu;
       close();
       if (same && !fresh || kind === "align" && !align?.on()) return;
       menu = kind;
       const textTracks = kind === "danmaku" || kind === "subtitles" || kind === "audio" || kind === "align";
-      focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
+      focusButton = co() ? anchor(kind) : textTracks ? sub : $("#yqk-btn-" + kind);
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
       panel.classList.toggle("is-marks", kind === "marks");
-      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
+      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅", align: "片源校准" };
       let body;
       if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
       else if (kind === "marks") body = '<div class="marks-box" tabindex="-1"></div>';
@@ -689,7 +702,7 @@
       } else if (kind === "align") body = '<div class="align-box" tabindex="-1"></div>';
       else if (kind === "hall") body = hall().menu();
       else body = danmaku();
-      const title = textTracks ? '<div class="tool-seg tool-caption-tabs">' +
+      const title = textTracks && !co() ? '<div class="tool-seg tool-caption-tabs">' +
         option('data-action="danmaku"', "弹幕", kind === "danmaku") +
         option('data-action="subtitles"', "字幕", kind === "subtitles") +
         option('data-action="audio"' + (voices().length ? "" : " hidden"), "音轨", kind === "audio") +
@@ -1078,7 +1091,7 @@
     }, { capture: true });
     on(document, "pointerdown", e => {
       if (menu && !panel.contains(e.target) && !focusButton.contains(e.target) &&
-          !(menu === "align" && e.target.closest('.yqk-seek-stack, [data-tool="align"]'))) close();      // 打板要边拖边对，别一碰进度条就收
+          !(menu === "align" && e.target.closest('.yqk-seek-stack, .yqk-co-seek, [data-tool="align"]'))) close();      // 打板要边拖边对，别一碰进度条就收
       dragging = e.target.matches("input[type=range]");
       wake();
     }, { capture: true });
