@@ -34,7 +34,10 @@ async def pick(app, page, sel, path):
 
 
 async def ticket(host, player, viewer, folder):
-    source, receipt = folder / "朋友的票.yqk-replay.json", folder / "回执.yqk-replay.json"
+    source, receipt = Path(os.environ.get("YQK_TEST_OPEN") or folder / "朋友的票.yqk-replay.json"), folder / "回执.yqk-replay.json"
+    if not source.exists():
+        source.write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": TICKET}, ensure_ascii=False), encoding="utf-8")
+    count = len(json.loads(source.read_text(encoding="utf-8"))["events"])
     await player.js("hallRequest('control.pause',{scope:'room'})")
     await player.until("last.paused", 5)
     await player.js("""window.stage=[];window.stageLine=new BroadcastChannel('yqk.hall');
@@ -42,7 +45,7 @@ async def ticket(host, player, viewer, folder):
     await open_tool(player, "#yqk-btn-marks")
     await click(player, "#yqk-tools [data-action=replay]")
     await pick(host, player, "[data-replay=open]", source)
-    await player.until("!!q('[data-replay=save]') && q('.replay-box').innerText.includes('共 3 条')", 8)
+    await player.until("!!q('[data-replay=save]') && q('.replay-box').innerText.includes('共 %d 条')" % count, 8)
     await player.until("stage.some(m=>m.t==='seats'&&m.list.some(s=>s.name==='陪看'&&s.ghost))", 4)
     await click(player, "#yqk-tools [data-action=close]")
     await player.js("hallRequest('control.seek',{pos:.2,mode:'absolute',scope:'room'})")
@@ -71,6 +74,12 @@ async def ticket(host, player, viewer, folder):
     assert "我选了 B · 高能来了" in words and "这题我会" in words, words
     assert await viewer.js("document.querySelectorAll('.cue').length") == 0
     assert not await viewer.js("hallRequest('replay.get',{entry:last.entry}).then(r=>r.loaded)")
+    await click(player, '[data-replay="1"]')
+    await player.until("q('.replay-box output').textContent==='+1 秒'", 4)
+    assert await player.js("hallRequest('replay.get',{entry:last.entry}).then(r=>r.offset)") == 1
+    assert await player.js("room.source_offset") == 0, "the ticket offset leaked into the room alignment"
+    await click(player, "[data-replay=zero]")
+    await player.until("q('.replay-box output').textContent==='0 秒'", 4)
     await click(player, "[data-replay=unload]")
     await player.until("!!q('[data-replay=open]')", 4)
     print("通过  从文件打开朋友的票，小人到点说话，猜题按时揭晓，回执带着选择和吐槽，对方没有")
@@ -145,7 +154,6 @@ async def verify(host, player, guest, viewer):
     try:
         await asyncio.gather(*(p.connect(timeout=3) for p in pipes))
         folder = Path(os.environ["YQK_TEST_OPEN"]).parent if os.environ.get("YQK_TEST_OPEN") else Path(host.config).parent
-        (folder / "朋友的票.yqk-replay.json").write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": TICKET}, ensure_ascii=False), encoding="utf-8")
         await ticket(host, player, viewer, folder)
         await nitro(player, viewer, pipes)
         await undo(player, viewer, pipes)

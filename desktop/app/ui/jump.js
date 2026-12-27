@@ -32,13 +32,13 @@
       timer = setInterval(count, 250);
       root.hidden = false;
       count();
-      laid();
     }
     function count() {
       const left = until - performance.now();
       if (left <= 0) return hide();
       const label = "撤销 " + Math.ceil(left / 1000);
       if (button.textContent !== label) button.textContent = label;
+      laid();                                              // 顺便看看要不要给进度条的预览让位
     }
     /** 刚跳完，问一下还能不能撤。大家一起跳的要等房间确认，先把提示摆出来。 */
     async function ask(to, first) {

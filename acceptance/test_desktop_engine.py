@@ -71,7 +71,24 @@ async def check_page(panel, engine, fallback):
     await click(panel, "#yqk-tools [data-action=close]")
     await panel.js("{const s=q('.yqk-co-seek');s.value=30;s.dispatchEvent(new Event('change'))}")
     await panel.until("Math.abs(last.pos-30)<4", 8)
-    print("通过  小面板当遥控：能插书签、拖进度，没有放映窗和链接入口")
+    ticket = Path(os.environ.get("YQK_TEST_OPEN") or Path(panel.config).parent / "票.yqk-replay.json")
+    ticket.write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": [{"kind": "note", "at": 31, "text": "朋友在这里说"},
+        {"kind": "quiz", "at": 33, "text": "猜一猜", "options": ["甲", "乙"], "answer": 0, "reveal_at": 50}]}, ensure_ascii=False), encoding="utf-8")
+    await asyncio.sleep(1.5)                               # 刚跳转完位置还没确认，后端会先拒绝
+    await click(panel, ".yqk-co-tools [data-tool=marks]")
+    await click(panel, "#yqk-tools [data-action=replay]")
+    await click(panel, "[data-replay=open]")
+    if not os.environ.get("YQK_TEST_OPEN"):
+        await rig.file_dialog(panel, ticket)
+    await panel.until("!!q('[data-replay=save]')", 8)
+    await click(panel, "#yqk-tools [data-action=close]")
+    await panel.js("{const s=q('.yqk-co-seek');s.value=34;s.dispatchEvent(new Event('change'))}")
+    await panel.until("!!q('.cue.is-quiz')", 8)
+    assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('.cue.is-quiz').getBoundingClientRect())")
+    await click(panel, '[data-cue-pick="0"]')
+    await panel.until("q('.cue small').textContent.startsWith('选好了')", 5)
+    await shot(panel, "陪看-" + engine)
+    print("通过  小面板当遥控：能插书签、拖进度、陪看猜题，没有放映窗和链接入口")
 
 
 async def shot(page, name):

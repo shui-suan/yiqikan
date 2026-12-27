@@ -80,6 +80,7 @@
       mini();
     }, jumped: (from, to) => jump?.seeked(from, to) });
     const align = window.YqkAlign?.create({ st, client, notice, showToast });
+    let low = false;                                       // 横幅是默契加速的那条
     const cues = $("#yqk-cues"), undoBar = $("#yqk-undo"), intro = $("#yqk-btn-intro");
     const replay = window.YqkReplay?.create({ st, client, fmt: fmtTime, icon, root: cues, notice, showToast, placed: () => place(), laid: placeCues,
       shown() { st.ghost = Boolean(replay?.loaded()); flag.classList.toggle("riding", st.ghost); hall()?.update(); },
@@ -87,7 +88,7 @@
       speak: (kind, text) => Boolean(hall()?.ghost?.(kind, text)) });
     const jump = window.YqkJump?.create({ st, client, fmt: fmtTime, root: undoBar, notice, showToast, laid: placeUndo });
     const nitro = window.YqkNitro?.create({ st, client, icon, shell, showToast, party: () => hall()?.party?.(),
-      banner(text) { if (holding) return; boost.textContent = text; boost.hidden = !text; placeBoost(); layout(); } });
+      banner(text) { if (holding) return; low = Boolean(text); boost.textContent = text; boost.hidden = !text; placeBoost(); layout(); } });
     const net = window.YqkNetcheck?.create({ st, client, icon, showToast });
     let audio = { entry: null, tracks: [] }, alone = false;
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
@@ -907,9 +908,16 @@
     /** 撤销跳转的提示：播控栏上面靠左，不压中间的字幕。 */
     function placeUndo() {
       if (!undoBar.hidden) {
-        const s = $("#yqk-stage").getBoundingClientRect(), d = deck.getBoundingClientRect(), raised = deck.classList.contains("raised"), flat = co() || !d.height;
-        const style = flat ? "left:12px;bottom:64px" : "left:" + Math.round(s.left + 14) + "px;" + (raised ? "top:" + Math.round(d.bottom + 10) + "px" : "bottom:" + Math.round(innerHeight - s.bottom + d.height + 12) + "px");
-        if (undoBar.style.cssText !== style) undoBar.style.cssText = style;
+        const s = $("#yqk-stage").getBoundingClientRect(), d = deck.getBoundingClientRect(), raised = d.height && deck.classList.contains("raised");
+        const bar = d.height ? d : deck.querySelector(".yqk-play-group").getBoundingClientRect();      // 放映厅里播控栏拆成两块牌子，自己没有高度
+        const high = raised ? "top:" + Math.round(d.bottom + 10) + "px" : "bottom:" + Math.round(innerHeight - s.bottom + (bar.height && bar.top < s.bottom ? s.bottom - bar.top : 52) + 12) + "px";
+        const at = side => co() ? "left:12px;bottom:64px" : (side ? "right:" + Math.round(innerWidth - s.right + 14) : "left:" + Math.round(s.left + 14)) + "px;" + high;
+        const put = style => { if (undoBar.dataset.at !== style) { undoBar.dataset.at = style; undoBar.style.cssText = style; } };
+        put(at(false));
+        // 鼠标还停在进度条左边时，那里正显示画面预览，挪到右边去。预览的画面伸在文字框外面，要一起算
+        const tip = shell.querySelector(".yqk-seek-tip"), a = undoBar.getBoundingClientRect();
+        if (tip?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && [tip, ...tip.querySelectorAll("*")].map(el => el.getBoundingClientRect())
+          .some(t => t.width && t.left < a.right + 8 && t.right > a.left - 8 && t.top < a.bottom + 8 && t.bottom > a.top - 8)) put(at(true));
       }
       layout();
     }
@@ -918,7 +926,7 @@
       if (boost.hidden) return;
       const r = slot.getBoundingClientRect();
       const banner = $("#yqk-stage-banner"), b = banner && !banner.hidden ? banner.getBoundingClientRect() : null;
-      const top = b && b.height && b.bottom > r.top && b.top < r.top + r.height / 2 ? b.bottom : r.top;
+      const top = Math.max(b && b.height && b.bottom > r.top && b.top < r.top + r.height / 2 ? b.bottom : r.top, low && activeMode ? $("#yqk-header").offsetHeight : 0);      // 手还在按钮上，顶栏也露着
       const left = Math.round(r.left + (r.width - boost.offsetWidth) / 2) + "px";
       const y = Math.round(top + Math.min(20, r.height / 12)) + "px";
       if (boost.style.left === left && boost.style.top === y) return;

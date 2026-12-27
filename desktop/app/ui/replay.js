@@ -220,7 +220,7 @@
     // ------------------------------------------------ 动作
     function failed(err) {
       const code = err?.code;
-      showToast(/^(STALE|BUSY)/.test(code) ? "warn" : "error", code === "BAD_REQUEST" ? "这个版本还用不了陪看票，请更新一起看" : code === "INVALID_REPLAY" && !err.message ? "这个文件不是陪看票，或者已经损坏" : err?.message || "没有成功，请再试一次");
+      showToast(/^(STALE|BUSY)/.test(code) ? "warn" : "error", code === "BAD_REQUEST" ? "这个版本还用不了陪看票，请更新一起看" : code === "STALE_MEDIA" ? "影片还没停稳，等一下再试一次" : code === "INVALID_REPLAY" && !err.message ? "这个文件不是陪看票，或者已经损坏" : err?.message || "没有成功，请再试一次");
       if (/^STALE/.test(code)) load();
     }
     async function run(work) {
