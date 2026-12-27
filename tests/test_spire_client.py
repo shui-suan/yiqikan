@@ -4,13 +4,14 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
 from yqk.bridge import Bridge
 from yqk.common import BridgeError
+from yqk.config import Config
 from yqk.control import ControlServer
-from yqk.queue_store import QueueStore, make_item
+from yqk.queue_store import make_item
 from yqk.spire_client import plan
 from yqk.spire_map import validate
 
@@ -20,26 +21,90 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory(prefix="yqk-spire-")
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
-        self.store = QueueStore(tmp.name)
+        self.bridge = Bridge("yiqikan-desktop-test", Config({}), data_dir=tmp.name)
+        self.bridge.emit_entry = Mock()
+        self.store = self.bridge.store
         self.video = self.folder / "not-for-export.mkv"
         self.video.write_bytes(b"clip")
         self.store.add([make_item({"input": str(self.video)})] + [
             make_item({"input": f"https://www.bilibili.com/video/BV1qW4y1a7fU/?p={i}",
                        "title": f"放映第{i}集"}) for i in range(1, 12)])
         self.ids = [i["id"] for i in self.store.load()["items"]]
-        self.bridge = SimpleNamespace(mpv=SimpleNamespace(path="yiqikan-desktop-test"), _spire=None,
-                                      store=self.store, emit_entry=Mock())
 
     async def call(self, op, **extra):
         args = {"op": op, **extra}
         if op not in ("get", "plan", "report"):
             args.setdefault("round", self.bridge._spire.state()["round"])
-        return await Bridge.command(self.bridge, "spire.session", args, "entry:desktop")
+        return await self.bridge.command("spire.session", args, "entry:desktop")
 
     async def fails(self, code, op, **extra):
         with self.assertRaises(BridgeError) as catch:
             await self.call(op, **extra)
         self.assertEqual(catch.exception.code, code)
+
+    async def test_active_route_keeps_eof_for_the_desktop_until_cancelled(self):
+        b = self.bridge
+        b.item_id = self.ids[0]
+        b.m.update(path=str(self.video))
+        b.play, b._history = AsyncMock(), Mock()
+        eof = dict(event="property-change", name="eof-reached", data=True)
+        draft = await self.call("plan", ids=self.ids[:3])
+        await self.call("start", **draft)
+        for op, phase in (("get", "choosing"), ("resolve", "watching")):
+            state = await self.call(op)
+            self.assertEqual(phase, state["phase"])
+            self.store.update(b.item_id, start_pos=15.)
+            b._history.reset_mock()
+            await b._on_mpv(dict(eof, data=False))
+            await b._on_mpv(eof)
+            b.play.assert_not_awaited()
+            b._history.assert_called_once_with(ended=True)
+            self.assertEqual(0., self.store.get(b.item_id)["start_pos"])
+            self.assertTrue(b.playback_state()["ended"])
+            self.assertEqual(state, await self.call("get"))
+        await b.command("queue.next", {}, "entry:desktop")
+        self.assertEqual(self.ids[1], b.play.await_args.args[0]["id"])
+        b.play.reset_mock()
+        await self.call("cancel")
+        await b._on_mpv(eof)  # a duplicate notification cannot advance the old film
+        b.play.assert_not_awaited()
+        await b._on_mpv(dict(eof, data=False))
+        await b._on_mpv(eof)
+        b.play.assert_awaited_once()
+
+    async def test_fresh_and_finished_routes_respect_end_preference(self):
+        b = self.bridge
+        b.item_id = self.ids[0]
+        b._step = AsyncMock()
+        await b._on_eof()
+        b._step.assert_awaited_once_with(1, auto=True)
+        b._step.reset_mock()
+        draft = await self.call("plan", ids=self.ids[:3])
+        await self.call("start", **draft)
+        for _ in draft["layers"]:
+            await self.call("resolve")
+            state = await self.call("complete")
+        self.assertEqual("finished", state["phase"])
+        b.end_pref = "stay"
+        await b._on_eof()
+        b._step.assert_not_awaited()
+        b.end_pref = "next"
+        await b._on_eof()
+        b._step.assert_awaited_once_with(1, auto=True)
+
+    async def test_room_still_receives_eof_during_a_solo_route(self):
+        b = self.bridge
+        draft = await self.call("plan", ids=self.ids[:3])
+        await self.call("start", **draft)
+        b.item_id = self.ids[0]
+        b.store.update, b._step = Mock(), AsyncMock()
+        sync = SimpleNamespace(owns_playback=lambda: True, on_event=AsyncMock())
+        b.plugins["sync"] = sync
+        eof = dict(event="property-change", name="eof-reached", data=True)
+        await b._on_mpv(eof)
+        sync.on_event.assert_awaited_once_with("mpv.event", dict(eof, old=None))
+        b.store.update.assert_not_called()
+        b._step.assert_not_awaited()
 
     async def test_plans_preserve_every_entry_and_do_not_commit(self):
         before = await self.call("get")

@@ -1,6 +1,6 @@
 # 一起看 v0.13.0（Test18）预览版 · 放映路线、选集与自选播放器
 
-> **历史归档 · Test18**　本文保留当时的版本与操作。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
+> **历史归档 · Test18**　本文保留当时的版本与操作。升级请看 [v0.14.0 手动迁移步骤](TEST18_014.md#升级与兼容)。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
 
 [下载 Windows x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-v0.13.0-Win64-Online.zip) · [全部附件与校验文件](https://github.com/shui-suan/yiqikan/releases/tag/v0.13.0) · [使用指南](https://github.com/shui-suan/yiqikan/blob/v0.13.0/docs/GUIDE.md) · [与 v0.12.0 比较](https://github.com/shui-suan/yiqikan/compare/v0.12.0...v0.13.0)
 

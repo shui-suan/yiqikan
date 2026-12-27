@@ -1,6 +1,6 @@
 """在正式包的 WebView2 中重放网页拖放，所有数据均在临时目录。
 
---parts 只检查入队与房间分 P，可用于双窗口包。默认再测单窗口立即播放。
+--parts 只检查入队与房间分 P。默认再测立即播放，兼容单、双窗口包。
 """
 import asyncio
 import json
@@ -67,9 +67,10 @@ async def check(app, tmp):
     dual = app.settings.get("windows") == "dual"
     if dual:
         await app.start()
-        await pages(app)
+        player = await pages(app)
     else:
         await launch(app)
+        player = app
     await app.js("""window.queueItems = []; window.dropRoom = {};
         chrome.webview.addEventListener("message", ({data:m}) => {
             if (m.type === "queue.updated") queueItems = m.payload.items;
@@ -114,7 +115,7 @@ async def check(app, tmp):
         assert not hits
         await action(app, "trust-confirm")
         await app.until("last.ready && last.pos>0.3 && last.dur>20 && !last.paused", 10)
-        await fit(app)
+        await fit(player)
         assert hits and set(hits) == {SIGNED}
         await app.until("queueItems.length===6")
         await saved(app, 5, base + SIGNED)

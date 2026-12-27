@@ -1042,6 +1042,9 @@ class Bridge:
             return
         # watched to the end: the next time it starts at the beginning
         self.store.update(self.item_id, start_pos=0.0)
+        # Leave EOF visible to the desktop until the solo route picks its next film.
+        if self._spire is not None and self._spire.phase in ("choosing", "watching"):
+            return
         if not stopping and self.end_pref == "next" and not self._short_open:
             await self._step(+1, auto=True)
 

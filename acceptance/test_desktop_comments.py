@@ -3,14 +3,15 @@ import asyncio
 import sys
 import tempfile
 
-from test_desktop_url import BILI, click, fit, launch, open_url, released
+from test_desktop_url import BILI, click, fit, launch, open_url, released, wake_controls
 
 
-async def check(app, url, platform):
-    app.args = []
+async def check(panel, url, platform):
+    panel.args = []
     try:
-        await launch(app)
-        assert await open_url(app, url, trusted=(url == BILI))
+        app = await launch(panel)
+        assert await open_url(panel, app, url, trusted=(url == BILI))
+        await wake_controls(app)
         await app.until("!!document.querySelector('#yqk-btn-comments')?.offsetWidth", 5)
         assert await app.js("last.comments.platform") == platform
         assert await app.js("document.querySelector('#yqk-comments').hidden")
@@ -33,8 +34,8 @@ async def check(app, url, platform):
         assert await app.js("document.querySelector('#yqk-comments').hidden")
         print("通过", platform, "读取公开评论", length, "条，画面位置保持不变", before)
     finally:
-        if hasattr(app, "hwnd"):
-            await app.close()
+        if hasattr(panel, "hwnd"):
+            await panel.close()
 
 
 async def main():

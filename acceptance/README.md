@@ -91,7 +91,7 @@ python -B acceptance/test_player.py Player.test_queue_request_limit
 
 ## 桌面界面
 
-在仓库根目录运行。按[构建说明](../packaging/BUILD.md)打包后，`test_desktop_room.py --zip` 和 `test_desktop_url.py` 默认从 `dist/` 读取完整包与同名的 `.sha256` 文件。若按分组生成了包，先用下面的命令指定单窗口产物目录。两者使用解压后的窗口程序、播放器和测试视频，无需另外准备 `desktop/host/bin` 或外部测试视频。仍需 Windows、WebView2 Runtime 和仓库内的测试代码。
+在仓库根目录运行。按[构建说明](../packaging/BUILD.md)打包后，`test_desktop_room.py --zip` 和 `test_desktop_url.py` 默认从 `dist/` 读取完整包与同名的 `.sha256` 文件。若按分组生成了包，先用下面的命令指定单窗口产物目录。链接测试也可指向双窗口包，表单在面板操作，视频与播控在放映窗核验。两者使用解压后的窗口程序、播放器和测试视频，无需另外准备 `desktop/host/bin` 或外部测试视频。仍需 Windows、WebView2 Runtime 和仓库内的测试代码。
 
 ~~~powershell
 $env:YQK_RELEASES = (Resolve-Path "dist/single").Path
@@ -154,7 +154,7 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --quality --cycles
 python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 ~~~
 
-- 双窗口使用 `python -B acceptance/test_desktop_drop.py --parts`，单窗口省略 `--parts`。在 WebView2 里模拟浏览器同时交付预览流、封面、主页和带分 P 的链接，验证个人与房间片单的分 P 编号和提示，核对实际片单内容，验证图片提示、链接拖放以及立即播放时的域名确认。无需使用系统鼠标。
+- 单窗口和双窗口都运行 `python -B acceptance/test_desktop_drop.py`。加 `--parts` 可只测入队与房间分 P。在 WebView2 里模拟浏览器同时交付预览流、封面、主页和带分 P 的链接，验证个人与房间片单的分 P 编号和提示，核对实际片单内容，验证图片提示、链接拖放以及立即播放时的域名确认。无需使用系统鼠标。
 - `--actions` 检查房间投放、拖到房间回收站后两端同步删除与撤销、等待加入、聊天草稿、交叉快进、已播放标记、房主锁定与解锁，以及房间副轨和个人进度独立操作。`--catchup` 同时验证切到「自己看」后立刻跳转不会改动房间进度。
 - `test_desktop_dual.py` 在两份临时解压的客户端中启用双窗口，检查面板点播、放映窗显隐、左右挂载、分离、等候、主动加入和退房。用放映窗侧边的三角按钮收放侧栏时，核对两个页面收到的状态和系统窗口可见性，检查播放与聊天草稿是否保留，以及关闭放映窗能否找回隐藏的面板。它使用同目录的服务器包在本机建房，投放事件通过 WebView2 调试接口发送。
 - `--cycles` 在同一影片反复切换清晰度，核对每次切换后继续播放且画面位置和尺寸保持不变。

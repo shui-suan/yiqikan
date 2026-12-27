@@ -5095,13 +5095,21 @@ async function realPage(t) {
 test("正式页面：更新和组件的命令原样交给宿主，进度照收，播放器没连上也一样", async t => {
   const { p } = await realPage(t);
   await p.evaluate(() => {
-    host.state = { ...host.state, components: true, updates: { current: "v0.13.0", enabled: true, available: "v0.14.0", version: null, phase: "idle", received: 0, total: 0, cancellable: false, error: null } };
+    host.state = { ...host.state, components: true, updates: { current: "v0.13.0", enabled: true, available: null, version: null, phase: "idle", received: 0, total: 0, cancellable: false, error: null } };
     host.event("window.state", host.state);
   });
   await p.clock.runFor(300);
   await p.locator('[data-act="drawer-settings"]:visible').first().click();
   await p.clock.runFor(300);
-  await p.locator('#yqk-drawer [data-act="open-update"], .yqk-drawer [data-act="open-update"]').first().click();
+  const offer = p.locator('#yqk-drawer [data-act="open-update"], .yqk-drawer [data-act="open-update"]');
+  assert.equal(await offer.count(), 0);
+  await p.evaluate(() => {
+    host.state.updates = { ...host.state.updates, available: "v0.14.0" };
+    host.event("window.state", host.state);
+  });
+  await p.clock.runFor(300);
+  assert.equal(await offer.count(), 1, "检查结果晚于设置页打开时，应当就地显示新版入口");
+  await offer.first().click();
   await p.click("[data-up=later]");
   await p.clock.runFor(100);
   assert.deepEqual(await p.evaluate(() => sent("window.update_start")), [{ version: "v0.14.0" }]);

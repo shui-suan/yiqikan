@@ -4,7 +4,7 @@
 2. 双击 Yiqikan.exe。首次启动没有播放器时，点击「下载内置播放器」即可安装 mpv。想看在线影片，请保留同时安装 yt-dlp 的勾选。也可以点「选择已有播放器…」直接选用电脑上的程序，跳过下载。请只选择信任的程序。
    · 想用内嵌画面或播放网址，请选内置 mpv 或已安装的 mpv.exe。确认后会运行所选本机 mpv 检查兼容性。检测失败可重新运行 Setup.cmd，输入 0 改用内置版。
    · VLC、MPC-HC、MPC-BE 在独立窗口播放本机文件。同看时，参与者各自需要匹配的本机文件，播放进度可能略有偏差。
-3. 进入一起看后，用 media 里的 SyncCheck.mkv 试播。缺少解析组件时也可双击 Setup.cmd 选择播放器并补齐 yt-dlp。脚本会从 GitHub 下载所缺的指定版本并校验。无需另装 Python。
+3. 进入一起看后，用 media 里的 SyncCheck.mkv 试播。缺少解析组件可到插件市场的「组件」页补齐，也可双击 Setup.cmd 选择播放器并补齐 yt-dlp。脚本会从 GitHub 下载所缺的指定版本并校验。无需另装 Python。
 
 离线准备或下载失败
 
@@ -13,4 +13,4 @@
 
 可选组件 Deno
 
-部分 YouTube 视频需要 Deno。首次启动和 Setup.cmd 都不会下载它。若播放时提示缺少 Deno，可按 licenses\THIRD_PARTY.md 的说明下载 Windows x64 版，分别核对压缩包和程序的 SHA-256。两项都通过后，退出一起看，将程序复制到 app\deno.exe，再启动一起看，用 mpv 和 yt-dlp 重新打开链接。
+部分 YouTube 视频需要 Deno。首次启动和 Setup.cmd 都不会下载它。若播放时提示缺少 Deno，可在插件市场「组件」页安装。要离线准备，请按 licenses\THIRD_PARTY.md 的说明下载 Windows x64 版，分别核对压缩包和程序的 SHA-256。两项都通过后，退出一起看，将程序复制到 app\deno.exe，再启动一起看，用 mpv 和 yt-dlp 重新打开链接。

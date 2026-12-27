@@ -135,6 +135,10 @@ async def chapters(panel, player, pipe):
     spots = await player.js("Array.from(document.querySelectorAll('.yqk-chaps i'),i=>+getComputedStyle(i).getPropertyValue('--at'))")
     dur = await pipe.get("duration")
     assert all(abs(k - start / dur) < .002 for k, (start, _) in zip(spots, CHAPTERS[1:])), spots
+    # 双窗初始化和切解码方式耗时不定，先确认本轮从序章起步。
+    await seek(player, 1)
+    await value(pipe, "time-pos", near(1))
+    await value(pipe, "chapter", 0)
     for start, _ in CHAPTERS[1:4]:                           # 停着连按三下「下一章」，一章都不少
         await press(player, "PageDown", "PageDown")
         await value(pipe, "time-pos", near(start))
@@ -244,6 +248,11 @@ async def frames(panel, player, pipe):
     await value(pipe, "time-pos", lambda v: v > second + .3, 6)
     assert not await player.js("q('.yqk-loop') && !q('.yqk-loop').hidden")
     print("通过  三秒里绕了", wraps, "圈，取消后接着往下放")
+    # Restore the paused fixture after observing real playback beyond B.
+    # The next check verifies that importing a season preserves that state.
+    await press(player, "Space", " ")
+    await value(pipe, "pause", True)
+    await player.until("last.paused", 3)
 
 
 async def share(panel, player):

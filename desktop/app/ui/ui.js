@@ -1881,7 +1881,8 @@
           updater?.changed();
           if (old?.available !== st.updates?.available || old?.enabled !== st.updates?.enabled) {
             renderHeader();
-            if (st.drawer?.type === "settings" && old?.enabled !== st.updates?.enabled) renderDrawer(true);
+            // The release check may finish after the settings drawer opens.
+            if (st.drawer?.type === "settings") renderDrawer(true);
           }
         }
         placeSeam(payload);

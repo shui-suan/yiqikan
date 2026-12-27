@@ -102,7 +102,8 @@ def programs(group, env):
         for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "preview", "hall", "library", "capacity", "share"):
             yield desktop(name)
         yield desktop("engine")
-        yield desktop("drop", "--parts")
+        yield desktop("drop")
+        yield desktop("url", "--formats")
         yield desktop("recovery", "--limit")
         yield accept("hall_peers")
         yield accept("desktop_wardrobe")

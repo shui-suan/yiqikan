@@ -16,10 +16,11 @@ async def check(app):
     await app.start()
     await app.until("document.querySelector('#yqk-seek')?.max > 30")
     await fit(app)
-    await app.js("""window.last={}; window.gestures=[];
+    await app.js("""window.last={}; window.gestures=[]; window.zones=[];
       chrome.webview.addEventListener('message',({data:m})=>{
         if (m.type==='playback.updated') last=m.payload;
         if (m.type==='window.gesture') gestures.push(m.payload);
+        if (m.type==='window.pointer' && m.payload.active) zones.push(m.payload);
       });""")
     await app.until("last.pos>0 && last.height>0")
     mpv = app.mpv_window()
@@ -75,7 +76,11 @@ async def check(app):
     no_bars = "!document.querySelector('#yqk-deck').offsetWidth && !document.querySelector('#yqk-header').offsetWidth"
     before_lock = await fit(app)
     await app.until("![...%s].some(el=>el.offsetWidth)" % locks, 5)
-    send(0x200, .24)
+    await app.js("zones.length=0")
+    # The ordinary single window keeps its deck visible. Exercise the explicit
+    # edge signal, independent of the immersive player's bottom-only policy.
+    send(0x200, .02)
+    await app.until("zones.some(p=>p.left)", 3)
     await app.until("[...%s].filter(el=>el.offsetWidth).length===2" % locks, 3)
     await buttons(3)
     await click(app, "#yqk-btn-lock-right")
@@ -84,7 +89,11 @@ async def check(app):
     await app.until("![...%s].some(el=>el.offsetWidth)" % locks, 5)
     await buttons(0)
     assert rig.region(view) == 0
+    # The side panel occupies the right edge of this single window. With the
+    # screen locked, even an interior move must bring back just the locks.
+    await app.js("zones.length=0")
     send(0x200, .72)
+    await app.until("zones.some(p=>p.inside && !p.left && !p.right && !p.bottom && !p.top)", 3)
     await app.until("[...%s].filter(el=>el.offsetWidth).length===2" % locks, 3)
     assert await fit(app) == locked_size and await app.js(no_bars)
     assert rig.region(view) == 0        # 锁是贴在画面上的，不再挖洞

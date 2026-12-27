@@ -12,6 +12,7 @@ from pathlib import Path
 
 from test_desktop_room import released, action, rig, fit
 from test_desktop import click
+from test_desktop_dual import pages
 
 SIGNED = "/stream?id=1&timestamp=123&id=2&si=abc&token=a%20b%2fc%3D&list=4,5"
 BILI = "https://www.bilibili.com/video/BV1GJ411x7h7/"
@@ -98,16 +99,36 @@ async def launch(app):
     with cfg.open("a", encoding="utf8") as f:
         f.write("\nao=null\nlog-file=./url-test.log\n")
     await app.start()
+    # 双窗的表单和回复在面板，mpv、视频占位和播控在放映窗。pages 同时绑定各自的 HWND 和 WebView。
+    player = await pages(app) if app.settings.get("windows") == "dual" else app
     await app.until("!!document.querySelector('#yqk-landing')")
-    await app.js("""window.result=[];window.last={};window.room={};
+    if player is app:
+        await app.js("""window.last={};window.room={};
+          chrome.webview.addEventListener("message", ({data:m})=>{
+            if(m.type==='playback.updated') last=m.payload;
+            if(m.type==='plugin.event' && m.payload.name==='room_updated')room=m.payload.data;
+          })""")
+    await app.js("""window.result=[];
       chrome.webview.addEventListener("message", ({data:m})=>{
         if(!m.event && (m.error || m.data?.status)) result.push(m.error?.code||m.data.status);
-        if(m.type==='playback.updated') last=m.payload;
-        if(m.type==='plugin.event' && m.payload.name==='room_updated')room=m.payload.data;
       })""")
+    return player
 
 
-async def open_url(app, url, trusted=False):
+async def wake_controls(player):
+    """模拟宿主报告指针进入画面下沿，不移动系统鼠标。"""
+    await player.js("""chrome.webview.dispatchEvent(new MessageEvent('message', {
+        data:{event:true, type:'window.pointer', payload:{active:true, inside:true, bottom:true}}
+    }))""")
+    await player.until("!document.querySelector('#yqk-shell:is(.idle,.tucking)')", 3)
+
+
+async def tool(player, name):
+    await wake_controls(player)
+    await click(player, "#yqk-deck #yqk-btn-" + name)
+
+
+async def open_url(app, player, url, trusted=False):
     if not await app.js("!!document.querySelector('#yqk-quick [data-act=drawer-url]')?.offsetWidth"):
         await action(app, "drawer-open")
     await action(app, "drawer-url")
@@ -123,16 +144,16 @@ async def open_url(app, url, trusted=False):
     if status != "loaded":
         return False
     await app.until("last.pos>0.3 && last.dur>20 && !last.paused", 10)
-    await fit(app)
+    await fit(player)
     return True
 
 
 async def sharing(a, b, base, hits, late=False):
     a.args = []
-    await launch(a)
-    await launch(b)
+    player = await launch(a)
+    viewer = await launch(b)
     bili = "--bili" in sys.argv
-    assert await open_url(a, BILI if bili else base + SIGNED, bili)
+    assert await open_url(a, player, BILI if bili else base + SIGNED, bili)
     await action(a, "drawer-create")
     await a.js("""{const f=document.querySelector('#yqk-form-create');
         f.querySelector('#yqk-create-nick').value='甲';f.requestSubmit()}""")
@@ -158,10 +179,12 @@ async def sharing(a, b, base, hits, late=False):
     if "--test05" not in sys.argv:
         await b.until("room.waiting && !!document.querySelector('[data-act=room-back]')?.offsetWidth", 6)
         assert await b.js("innerWidth===360 && !room.untrusted && !room.loading && !last.dur")
+        if viewer is not b:
+            assert not rig.u.IsWindowVisible(viewer.hwnd)
         await action(b, "room-back")
     if bili:
         await b.until("last.dur>30 && last.paused && !room.failed && !room.untrusted", 35)
-        await fit(b)
+        await fit(viewer)
         print("通过  B站视频两端分别解析")
         await action(a, "drawer-leave")
         await action(a, "confirm-leave")
@@ -188,10 +211,10 @@ async def sharing(a, b, base, hits, late=False):
         print("通过  403 失败提示与重试前重新确认")
     await action(b, "room-trust")
     await b.until("!room.untrusted && last.dur>30 && last.paused", 10)
-    await fit(b)
+    await fit(viewer)
     assert hits and all(x == SIGNED for x in hits)
     print("通过  房间直链，先拒绝再回房单次确认，原始签名保留", "后加入" if late else "先加入")
-    assert await open_url(a, base + "/video")
+    assert await open_url(a, player, base + "/video")
     await a.until("room.private", 5)
     await action(a, "drawer-share-current")
     await action(a, "share-now")
@@ -216,10 +239,10 @@ async def main():
             if "--room" in sys.argv:
                 await sharing(*apps, base, hits, "--late" in sys.argv)
                 return
-            await launch(app)
+            player = await launch(app)
             if "--personal-retry" in sys.argv:
                 hits.blocked = True
-                assert not await open_url(app, base + SIGNED)
+                assert not await open_url(app, player, base + SIGNED)
                 assert await app.js("result.at(-1)==='LOAD_FAILED'")
                 await app.until("!!document.querySelector('[data-act=retry-open]')?.offsetWidth", 4)
                 assert not await app.js("document.body.innerText.includes('token=')")
@@ -232,75 +255,79 @@ async def main():
                 await app.until("last.pos>.3 && last.dur>20 && !last.paused && last.ready", 12)
                 assert hits and all(x == SIGNED for x in hits)
                 assert not await app.js("!!document.querySelector('[data-act=retry-open]')?.offsetWidth")
-                await fit(app)
+                await fit(player)
                 print("通过  个人链接遇到 403 后手动重试，重新确认域名，签名完整且未出现在提示中")
                 return
             if "--interrupted" in sys.argv:
-                assert await open_url(app, base + "/interrupted.mkv")
+                assert await open_url(app, player, base + "/interrupted.mkv")
                 await app.until("last.pos>3 && !last.buffering && last.ready", 12)
                 assert hits.cut_at == 16384 and hits.resumed, "未从断流处继续传输"
                 print("通过  实际 HTTP 响应中断后从第 16384 字节续传并继续播放")
                 return
             if "--bili" in sys.argv:
-                assert await open_url(app, BILI, True)
+                assert await open_url(app, player, BILI, True)
                 print("通过  B站页面")
                 if "--quality" in sys.argv:
-                    await app.js("""window.loadedComments=false;
+                    await player.js("""window.loadedComments=false;
                       chrome.webview.addEventListener("message", ({data:m})=>{
                         if(m.type==="plugin.event" && m.payload.plugin_id==="danmaku" &&
                             m.payload.name==="loaded") loadedComments=true;
                       })""")
-                    await click(app, "#yqk-btn-quality")
-                    await app.until("!!document.querySelector('#quality-rows [data-height]')", 6)
-                    heights = await app.js("""Array.from(document.querySelectorAll(
+                    await tool(player, "quality")
+                    await player.until("!!document.querySelector('#quality-rows [data-height]')", 6)
+                    heights = await player.js("""Array.from(document.querySelectorAll(
                         '#quality-rows [data-height]'), e=>Number(e.dataset.height))""")
-                    current = await app.js("last.height")
+                    current = await player.js("last.height")
                     other = next(h for h in heights if h and h != current)
                     print("可选分辨率", heights)
-                    bounds = await fit(app)
+                    bounds = await fit(player)
                     targets = [other]
                     if "--cycles" in sys.argv or "--stress" in sys.argv:
                         times = 5 if "--stress" in sys.argv else 2
                         targets += [h for h in heights if h and h != other] + [h for h in heights if h] * times
                     for index, target in enumerate(targets):
                         if index:
-                            await click(app, "#yqk-btn-quality")
-                            await app.until("!!document.querySelector('#quality-rows [data-height]')", 6)
-                        await click(app, '#quality-rows [data-height="%d"]' % target)
-                        await app.until("last.height===%d && !last.paused && !last.buffering" % target, 16)
-                        start = await app.js("last.pos")
+                            await tool(player, "quality")
+                            await player.until("!!document.querySelector('#quality-rows [data-height]')", 6)
+                        await click(player, '#quality-rows [data-height="%d"]' % target)
+                        await player.until("last.height===%d && !last.paused && !last.buffering" % target, 16)
+                        start = await player.js("last.pos")
                         if index:
                             assert start >= previous - .5, "切画质后进度倒退"
-                        await app.until("last.pos>%f" % (start + .6), 12)
-                        previous = await app.js("last.pos")
-                        assert await fit(app) == bounds, "换画质不应改变视频区的尺寸或位置"
+                        await player.until("last.pos>%f" % (start + .6), 12)
+                        previous = await player.js("last.pos")
+                        assert await fit(player) == bounds, "换画质不应改变视频区的尺寸或位置"
                         print("通过  在线切换分辨率并继续播放", current, target, bounds,
-                              "播放条目", await app.js("last.comments?.entry"))
+                              "播放条目", await player.js("last.comments?.entry"))
                         current = target
-                    await click(app, "#yqk-btn-sub")
-                    await click(app, "#yqk-tools [data-action=plugin]")
-                    await app.until("!!document.querySelector('#adjust-size')", 6)
-                    await app.js("document.querySelector('#adjust-size').value=36")
-                    await click(app, "#yqk-tools [data-action=apply]")
-                    await app.until("loadedComments", 25)
+                    await tool(player, "sub")
+                    await click(player, "#yqk-tools [data-action=plugin]")
+                    await player.until("!!document.querySelector('#adjust-size')", 6)
+                    await player.js("document.querySelector('#adjust-size').value=36")
+                    await click(player, "#yqk-tools [data-action=apply]")
+                    await player.until("loadedComments", 25)
                     print("通过  B站视频开启弹幕、修改字号并加载")
                     if "--preset" in sys.argv:
-                        await app.js("window.loadedComments=false")
+                        await player.js("window.loadedComments=false")
                         await action(app, "drawer-plugins")
-                        sel = '[data-market-id="yiqikan.danmaku"] [data-mk="quick"]'
+                        style = '[data-market-id="yiqikan.danmaku"]'
+                        await app.until("!!document.querySelector(%s)" % json.dumps(style), 6)
+                        if await app.js("!!document.querySelector(%s)" % json.dumps(style + " .mk-pick")):
+                            await click(app, style + " .mk-pick")
+                        sel = style + ' [data-mk="quick"]'
                         await app.until("!!document.querySelector(%s)" % json.dumps(sel), 5)
                         await click(app, sel)
-                        await app.until("loadedComments", 20)
+                        await player.until("loadedComments", 20)
                         await action(app, "drawer-close")
-                        await click(app, "#yqk-btn-sub")
-                        await app.until("!!document.querySelector('#yqk-tools [data-action=market]')", 6)
+                        await tool(player, "sub")
+                        await player.until("!!document.querySelector('#yqk-tools [data-action=market]')", 6)
                         rendered = list((folder / "app/portable_config").rglob("*.ass"))
                         assert any(",38," in p.read_text(encoding="utf-8-sig") for p in rendered)
                         print("通过  真实弹幕重新渲染为预设的 38 号字，播控可管理预设")
                 return
             for target in ["/test.mkv", "/video", SIGNED] + (["/movie.mp4", "/watch.m3u8"] if encoder else []):
                 hits.clear()
-                ok = await open_url(app, base + target)
+                ok = await open_url(app, player, base + target)
                 print("请求",hits[:3])
                 assert ok and target in hits
             if encoder:
