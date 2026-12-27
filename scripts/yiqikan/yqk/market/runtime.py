@@ -170,8 +170,8 @@ class Runtime:
             self.clock_id = clock_id
             self.clock = WatchClock(reminder["minutes"])
         self.revision = state["revision"]
-        if self.presets or self.adopting or "audio" in effects or "subtitle" in effects:
-            self._player_presets().update(effects.get("audio"), effects.get("subtitle"))
+        if self.presets or self.adopting or effects.keys() & {"audio", "subtitle", "video"}:
+            self._player_presets().update(effects.get("audio"), effects.get("subtitle"), effects.get("video"))
             if self.adopting:
                 self.presets.schedule("recover")
                 self.adopting = False

@@ -1,0 +1,58 @@
+# 一起看本机资料备份与恢复
+
+升级、换电脑或重装前，先关闭所有一起看窗口、关联播放器和浏览器侧边栏。操作结束前不要重开。备份和回滚包都是**未加密的私密 ZIP 文件**，可能包含完整本机路径、带签名参数的播放网址、观看记录、昵称和书签备注。请存到自己控制的加密磁盘，勿公开分享、上传工单或提交到仓库。
+
+## 便携版
+
+双击 `tools\备份个人资料.cmd` 即可备份。默认使用本安装目录的 `data`，不读取其他安装目录。也可在便携版根目录打开 PowerShell，执行下面的命令。
+
+```powershell
+.\app\python\python.exe -I -B .\tools\backup_profile.py backup
+```
+
+成功时 `ok` 为 `true`，`archive` 指向 `data\backups\yiqikan-profile-日期-时间-随机值.zip`。也可直接指定一个**尚不存在**的输出文件。重装前请把备份保存在安装目录之外。
+
+```powershell
+.\app\python\python.exe -I -B .\tools\backup_profile.py backup "$HOME\一起看备份.zip"
+```
+
+在目标安装目录先预览同一份备份。预览不创建目录、锁文件或回滚包，不运行播放器，不读取媒体文件。
+
+```powershell
+.\app\python\python.exe -I -B .\tools\backup_profile.py preview "$HOME\一起看备份.zip"
+```
+
+核对 `data_dir` 和 `actions`。其中 `create` 表示新建，`replace` 表示整份替换，`unchanged` 表示跳过，`remove` 仅在回滚时表示移除上次新建的文件。片单、书签和历史按文件替换，**不会逐条合并**。普通备份中未列出的文件保持原样。
+
+确认后执行恢复。缺少完整的 `--confirm` 参数时拒绝写入。可追加 `--sha256` 和预览返回的 64 个十六进制字符组成的摘要，防止预览后选错或换掉备份。
+
+```powershell
+.\app\python\python.exe -I -B .\tools\backup_profile.py restore "$HOME\一起看备份.zip" --confirm
+```
+
+如有改动，工具会先在目标 `data\backups` 写入并校验 `yiqikan-rollback-*.zip`。输出中的 `rollback` 是完整路径，没有改动时为 `null`。要撤销恢复，先用 `preview` 核对该回滚包，再对同一回滚包执行 `restore --confirm`。如果上次写入的文件已有变化，回滚会中止以保护后续修改。每次写入使用同目录临时文件逐份替换，异常时尝试撤销已完成的写入。断电或进程被强行终止仍可能留下部分更新，请保留备份和回滚包，先检查恢复结果。
+
+## 源码版与自定义目录
+
+源码版在项目根目录用 `python -I -B tools/backup_profile.py`，子命令相同。源码版默认使用 `YQK_RUNTIME_DIR` 指定的目录，未设时 Windows 默认使用 `%LOCALAPPDATA%\yiqikan`。两种版本均可在子命令后加 `--data-dir` 明确指定数据目录。修改过 `desktop.json` 的数据位置时，请手动指定。下面的命令只会预览。
+
+```powershell
+python -I -B tools/backup_profile.py preview "$HOME\一起看备份.zip" --data-dir ".\data"
+```
+
+## 范围与校验
+
+| 数据 | 备份范围 |
+|---|---|
+| 个人片单 | `queue.json`，含分组、标签、当前条目和回收站。原有回收站过期规则仍生效 |
+| 观看历史和书签 | `history.json`、`bookmarks.json`，含进度、备注和高能标记 |
+| 市场 | `market/installed.json`，含本机已安装的声明式插件、形象、授权、开关、覆盖设置和旧版本记录 |
+| 内置插件和昵称 | `plugins.json`、`plugins/sync/profile.json`、`plugins/danmaku/settings.json` |
+| 窗口与轨道 | `window.json`、`track-preferences.json`，含布局、更新检查偏好、语言和单片轨道记忆 |
+| 播放器选择 | 从 `player.json` 只读取引擎名称写入清单。无配置时记作 `bundled`。恢复保留目标机当前选择，不导入或执行程序路径。需要切换时请在目标机运行“选择播放器.cmd”重新确认 |
+
+不打包登录文件、Cookie、WebView 浏览数据、运行令牌、日志、缓存、市场索引、配置脚本、程序、视频或字幕文件。片单和历史保留原地址，换机后若路径或网址失效，需要重新定位媒体。仅存于浏览器内的偏好不会随本机资料迁移。
+
+工具只接受自身生成的第 1 版存储型 ZIP。请勿解压再压缩。总文件上限 24 MiB，片单和历史各 16 MiB，书签 2 MiB，市场设置 1 MiB，其他可恢复设置每份 64 KiB。拒绝额外条目、重复条目、路径穿越、压缩或加密条目、链接、目录重解析点、超限数据、不兼容版本、未知设置字段及校验失败的记录。校验包含每份 JSON 的结构、ZIP 的 CRC 和清单中的 SHA-256。摘要只能发现损坏或变化，无法证明来源。**仅恢复自己保管的可信备份。**
+
+运行登记仍有实例、其他进程持有写锁、源文件或待替换文件损坏时，命令会停止并返回非零退出码。请核对目录、退出所有实例、检查剩余磁盘空间，保留原文件后再处理。不要直接删除正在使用的锁或运行登记。

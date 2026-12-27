@@ -18,6 +18,7 @@ import {
   validateFrameBudget,
   validateUrlInput,
 } from "./protocol.js";
+import { publicPage, tabKey } from "./pages.js";
 
 const MENU_PLAY_LINK = "yqk_play_link";
 const MENU_QUEUE_LINK = "yqk_queue_link";
@@ -35,7 +36,7 @@ let migratePromise = null;   // 并发离线迁移单飞
 let offlineLockChain = Promise.resolve(); // 浏览器本地暂存串行互斥
 
 let hostStatus = "idle"; // "idle" | "connecting" | "standby" | "connected" | "missing" | "error"
-let hostMessage = "桥核心待机（打开侧边栏不启动 mpv）";
+let hostMessage = "播放器待机 · 可先整理片单";
 let snapshot = defaultSnapshot();
 let pendingTrust = null; // { kind: "open"|"select", host, ... }
 let lastToast = null;
@@ -115,10 +116,23 @@ function applySnapshotPayload(payload) {
   };
   if (snapshot.mpv_running || snapshot.mode === "live") {
     hostStatus = "connected";
-    hostMessage = "已连接本机桥（mpv 运行中）";
+    hostMessage = "已连接本机播放器";
   } else if (bridgeReady) {
     hostStatus = "standby";
-    hostMessage = "本机桥待机（mpv 未启动，可先整理片单）";
+    hostMessage = "播放器待机 · 可先整理片单";
+  }
+}
+
+function activeRoom() {
+  if (!bridgeReady || !nativePort || !snapshot.mpv_running) return null;
+  const ui = snapshot.plugins.find((p) => p.plugin_id === "sync" && p.enabled)?.ui;
+  if (!ui?.connected || typeof ui.room_session !== "string" || !ui.room_session) return null;
+  return { name: ui.room || "当前房间", session: ui.room_session };
+}
+
+function checkRoom(session) {
+  if (!session || activeRoom()?.session !== session) {
+    throw { code: "STALE_ROOM", message: "房间连接已改变，请确认当前房间后重试" };
   }
 }
 
@@ -127,7 +141,7 @@ function registerContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_PLAY_LINK,
-      title: "用桥立即播放（mpv）",
+      title: "用一起看立即播放",
       contexts: ["link"],
       targetUrlPatterns: ["http://*/*", "https://*/*"],
     });
@@ -139,7 +153,7 @@ function registerContextMenus() {
     });
     chrome.contextMenus.create({
       id: MENU_PLAY_PAGE,
-      title: "从当前秒用桥播放（mpv）",
+      title: "用一起看从当前进度播放",
       contexts: ["page", "video"],
       documentUrlPatterns: ["http://*/*", "https://*/*"],
     });
@@ -247,6 +261,7 @@ async function buildUiState() {
     hostStatus,
     hostMessage,
     bridgeReady,
+    room: activeRoom(),
     snapshot,
     offlineQueue,
     pendingTrust: pendingTrust
@@ -322,7 +337,7 @@ function handleNativeMessage(msg) {
       };
       if (bridgeReady) {
         hostStatus = "connected";
-        hostMessage = "已连接本机桥（mpv 运行中）";
+        hostMessage = "已连接本机播放器";
       }
       broadcastState();
     } else if (msg.type === "queue.updated") {
@@ -334,7 +349,11 @@ function handleNativeMessage(msg) {
       };
       broadcastState();
     } else if (msg.type === "plugin.event") {
-      chrome.runtime.sendMessage({ kind: "ui.plugin_event", payload }).catch(() => {});
+      if (payload.plugin_id === "sync" && payload.name === "room_updated") {
+        snapshot = { ...snapshot, plugins: snapshot.plugins.map((p) =>
+          p.plugin_id === "sync" ? { ...p, ui: payload.data } : p) };
+        broadcastState();
+      }
     } else if (msg.type === "ui.toast") {
       pushToast(payload.level || "info", payload.text || "");
     }
@@ -349,8 +368,11 @@ function openNativePort() {
   const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
   nativePort = port;
 
-  port.onMessage.addListener(handleNativeMessage);
+  port.onMessage.addListener((msg) => {
+    if (nativePort === port) handleNativeMessage(msg);
+  });
   port.onDisconnect.addListener(() => {
+    if (nativePort !== port) return;
     const errText = chrome.runtime.lastError ? chrome.runtime.lastError.message : "";
     const info = classifyDisconnectError(errText);
     nativePort = null;
@@ -581,8 +603,8 @@ function ensureBridgeHandshake() {
     const mpvRunning = Boolean(data.mpv_running || data.mode === "live");
     hostStatus = mpvRunning ? "connected" : "standby";
     hostMessage = mpvRunning
-      ? (data.instance_id ? `已连接本机桥（${data.instance_id}）` : "已连接本机桥（mpv 运行中）")
-      : "本机桥待机（mpv 未启动，可先整理片单）";
+      ? "已连接本机播放器"
+      : "播放器待机 · 可先整理片单";
     if (data.snapshot && typeof data.snapshot === "object") {
       applySnapshotPayload({
         ...data.snapshot,
@@ -725,7 +747,7 @@ async function actionOpenMedia({
     if (data && data.status === "loaded") {
       snapshot = { ...snapshot, mode: "live", mpv_running: true };
       hostStatus = "connected";
-      hostMessage = "已连接本机桥（mpv 运行中）";
+      hostMessage = "已连接本机播放器";
       if (tabIdToPause !== null && probeId) {
         await pauseProbedVideo(tabIdToPause, probeId);
       }
@@ -772,7 +794,7 @@ async function actionQueueSelect({ id, trustOnce = false, trustHost = "" }) {
     if (data && data.status === "loaded") {
       snapshot = { ...snapshot, mode: "live", mpv_running: true };
       hostStatus = "connected";
-      hostMessage = "已连接本机桥（mpv 运行中）";
+      hostMessage = "已连接本机播放器";
       pushToast("info", "已切换并加载到 mpv");
       await broadcastState();
       return { ok: true };
@@ -801,9 +823,14 @@ async function actionQueueAdd({ url, title = "", startPos = 0, insertNext = fals
     pushToast("error", urlCheck.message);
     return { ok: false, code: urlCheck.code, message: urlCheck.message };
   }
-  const cleanUrl = urlCheck.url;
-  const finalPos = startPos > 0 ? startPos : extractStartPosFromUrl(cleanUrl);
-  const cleanTitle = String(title || "").slice(0, MAX_TITLE_LEN);
+  const page = publicPage(urlCheck.url);
+  if (page && !page.video) {
+    pushToast("warn", "请在侧边栏打开「选集」，勾选要加入的视频");
+    return { ok: false, code: "SERIES_ONLY" };
+  }
+  const cleanUrl = page?.video || urlCheck.url;
+  const finalPos = page?.live ? 0 : (startPos > 0 ? startPos : extractStartPosFromUrl(urlCheck.url));
+  const cleanTitle = String(page?.label || title || "").slice(0, MAX_TITLE_LEN);
   const clientItemId = nextClientItemId("q");
   const reqPayload = {
     items: [
@@ -833,7 +860,7 @@ async function actionQueueAdd({ url, title = "", startPos = 0, insertNext = fals
     } else {
       await sendOneShotNative("queue.add", reqPayload, REQUEST_TIMEOUT_MS, SAFE_BATCH_BYTES);
     }
-    pushToast("info", `已加入个人稍后看：${cleanTitle || cleanUrl}`);
+    pushToast("info", "已加入我的片单");
     return { ok: true, mode: "bridge" };
   } catch (err) {
     if (err && err.code === "HOST_MISSING") {
@@ -892,28 +919,85 @@ async function getActiveTab() {
   return tabs && tabs[0] ? tabs[0] : null;
 }
 
-async function handleCurrentTabAction(mode) {
-  const tab = await getActiveTab();
+async function handleCurrentTabAction(mode, msg = {}, tab = null) {
+  tab = tab || await getActiveTab();
   if (!tab || !isSupportedHttpUrl(tab.url || "")) {
     pushToast("warn", "当前标签页不是可识别的网页视频");
     return { ok: false, message: "当前标签页不是有效网页" };
   }
-  const probed = await probeTabVideo(tab.id);
-  const startPos = probed.pos > 0 ? probed.pos : extractStartPosFromUrl(tab.url);
+  const page = publicPage(tab.url);
+  if ((mode === "room" || mode === "series" || msg.tabKey !== undefined) &&
+      (!page || tabKey(tab) !== msg.tabKey)) {
+    throw { code: "STALE_TAB", message: "网页已改变，请核对当前页后重试" };
+  }
+  if (mode === "series") {
+    if (!page.series) throw { code: "SERIES_URL", message: "请打开支持选集的网页" };
+    return resolveSeries(page.series);
+  }
+  if (mode === "room") {
+    if (!page.video) throw { code: "INVALID_MEDIA", message: "请选择一个公开播放页" };
+    checkRoom(msg.room_session);
+    await sendRawRequest("browser.room.add", { url: page.video, room_session: msg.room_session });
+    pushToast("info", "已提交到房间片单，结果以房间片单为准");
+    return { ok: true };
+  }
+  if (mode === "queue" && !page?.video) {
+    const message = page?.series ? "请在侧边栏打开「选集」" : "请打开 B 站或 YouTube 公开播放页，其他网址可手动粘贴";
+    pushToast("warn", message);
+    return { ok: false, code: "INVALID_MEDIA", message };
+  }
+  const probed = page?.live ? {} : await probeTabVideo(tab.id);
+  const startPos = page?.live ? 0 : (probed.pos > 0 ? probed.pos : extractStartPosFromUrl(tab.url));
   if (mode === "open") {
     return actionOpenMedia({
-      url: tab.url,
-      title: tab.title || "",
+      url: page?.video || tab.url,
+      title: page?.label || tab.title || "",
       startPos,
       tabIdToPause: probed.hasVideo && !probed.paused ? tab.id : null,
       probeId: probed.hasVideo && !probed.paused ? probed.probeId : null,
     });
   }
-  return actionQueueAdd({
-    url: tab.url,
-    title: tab.title || "",
-    startPos,
-  });
+  return actionQueueAdd({ url: page.video, title: page.label, startPos });
+}
+
+async function resolveSeries(url) {
+  // The native preview is paginated by bytes as well as by row count.
+  let page = await callBridge("browser.series.resolve", { url }, 20000);
+  const { token, count, room_session } = page;
+  const invalid = { code: "INVALID_LIST", message: "分集预览不完整，请重新选集" };
+  if (!token || !Number.isInteger(count) || count < 1 || count > 200) throw invalid;
+  const items = [];
+  while (true) {
+    if (page.token !== token || page.count !== count || page.room_session !== room_session ||
+        page.offset !== items.length || !Array.isArray(page.items) || !page.items.length ||
+        page.items.length > QUEUE_PAGE_LIMIT || items.length + page.items.length > count) throw invalid;
+    for (const { index, title, duration } of page.items) {
+      if (index !== items.length + 1) throw invalid;
+      items.push({ index, title, duration });
+    }
+    if (!page.has_more) break;
+    page = await sendRawRequest("browser.series.page", { token, offset: items.length });
+  }
+  if (items.length !== count) throw invalid;
+  return { ok: true, token, room_session, items };
+}
+
+async function addSeries({ token, indices, target, room_session }) {
+  if (!["room", "personal"].includes(target) || !Array.isArray(indices) || !indices.length ||
+      indices.length > 200 || new Set(indices).size !== indices.length ||
+      indices.some((x) => !Number.isInteger(x) || x < 1 || x > 200)) {
+    throw { code: "BAD_REQUEST", message: "请勾选要加入的分集" };
+  }
+  const payload = { token, indices, target };
+  if (target === "room") {
+    checkRoom(room_session);
+    payload.room_session = room_session;
+  }
+  const result = await sendRawRequest("browser.series.add", payload);
+  pushToast("info", target === "room"
+    ? "已向房间提交 " + result.submitted + " 集，结果以房间片单为准"
+    : "我的片单新增 " + result.added + " 集，已跳过重复项");
+  return { ok: true };
 }
 
 // ------------------------------------------------------------ 右键菜单 & 快捷键
@@ -941,13 +1025,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       probeId: probed.hasVideo && !probed.paused ? probed.probeId : null,
     });
   } else if (info.menuItemId === MENU_QUEUE_PAGE && tab && tab.url) {
-    const probed = await probeTabVideo(tab.id);
-    const startPos = probed.pos > 0 ? probed.pos : extractStartPosFromUrl(tab.url);
-    await actionQueueAdd({
-      url: tab.url,
-      title: tab.title || "",
-      startPos,
-    });
+    await handleCurrentTabAction("queue", {}, tab);
   }
 });
 
@@ -976,6 +1054,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         }
         case "ui.reconnect": {
           if (nativePort) {
+            rejectAllPending("DISCONNECTED", "已断开，请核对片单后重试");
             try { nativePort.disconnect(); } catch {}
             nativePort = null;
             bridgeReady = false;
@@ -990,7 +1069,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "ui.queue_current_tab": {
-          sendResponse(await handleCurrentTabAction("queue"));
+          sendResponse(await handleCurrentTabAction("queue", msg));
+          return;
+        }
+        case "ui.room_current_tab": {
+          sendResponse(await handleCurrentTabAction("room", msg));
+          return;
+        }
+        case "ui.series_resolve": {
+          sendResponse(await handleCurrentTabAction("series", msg));
+          return;
+        }
+        case "ui.series_add": {
+          sendResponse(await addSeries(msg));
           return;
         }
         case "ui.open_url": {
@@ -1100,7 +1191,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const text = err && err.message ? err.message : String(err);
       pushToast("error", text);
       await broadcastState();
-      sendResponse({ ok: false, message: text });
+      sendResponse({ ok: false, code: err?.code, message: text });
     }
   })();
 

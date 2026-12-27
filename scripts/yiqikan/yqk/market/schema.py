@@ -33,11 +33,13 @@ PERMISSIONS = {
     "wavebar": ("ui.seekbar",),
     "theme": ("ui.theme",),
     "avatar": ("hall.avatar",),
+    "video": ("video.color",),
     "audio": ("audio.filter",),
     "subtitle": ("subtitle.style",),
 }
 LIMITS = {
     "avatar": {},
+    "video": {k: (-30, 30) for k in ("brightness", "contrast", "saturation", "gamma")},
     "break": {"minutes": (1, 180)},
     "audio": {"compression": (0, 1), "voice": (-4, 4), "bass": (-6, 6), "ceiling": (-12, 0)},
     "subtitle": {"size": (24, 72), "outline": (0, 5), "position": (75, 100), "background": (0, 1)},
@@ -62,6 +64,7 @@ PLACEMENT = {
     "wavebar": ("appearance", "slot", "seekbar"),
     "theme": ("appearance", "slot", "theme"),
     "avatar": ("avatars", "collection", None),
+    "video": ("appearance", "slot", "video"),
     "audio": ("appearance", "slot", "audio"),
     "subtitle": ("appearance", "slot", "subtitle"),
 }
@@ -208,7 +211,7 @@ def settings(kind, options):
     for key, value in options.items():
         lo, hi = bounds[key]
         if (type(value) not in (int, float) or not lo <= value <= hi or not math.isfinite(value)
-                or (key in ("minutes", "size") and type(value) is not int)):
+                or ((kind == "video" or key in ("minutes", "size")) and type(value) is not int)):
             invalid("设置的类型或范围不正确")
     return dict(options)
 

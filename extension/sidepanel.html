@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>yiqikan 桥</title>
+  <title>一起看 · 浏览器助手</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
@@ -11,7 +11,7 @@
     <div class="status-wrap">
       <span id="status-dot" class="dot idle" aria-hidden="true"></span>
       <div class="status-text">
-        <div class="brand">yiqikan 桥</div>
+        <div class="brand">一起看 · 浏览器助手</div>
         <div id="status-msg" class="sub">正在检查本机桥…</div>
       </div>
     </div>
@@ -35,11 +35,27 @@
     <section class="card">
       <div class="section-head">
         <span class="label">当前网页</span>
+        <button id="btn-tab-open" class="quiet small" type="button" disabled>▶ 立即播放</button>
       </div>
-      <div id="tab-title" class="tab-title">未检测到可过桥网页</div>
-      <div class="row-actions">
-        <button id="btn-tab-open" class="primary grow" type="button">▶ 在 mpv 播放</button>
-        <button id="btn-tab-queue" type="button">＋ 稍后看</button>
+      <div id="tab-title" class="tab-title">正在读取当前页…</div>
+      <div id="tab-source" class="source"></div>
+      <div class="row-actions" id="tab-actions">
+        <button id="btn-tab-queue" class="primary grow" type="button" disabled>加入我的片单</button>
+        <button id="btn-tab-room" class="grow" type="button" disabled>加入房间片单</button>
+      </div>
+      <div id="room-hint" class="hint" aria-live="polite"></div>
+      <button id="btn-series" class="small wide" type="button" aria-expanded="false" aria-controls="series-preview" hidden>选集</button>
+      <div id="series-preview" hidden>
+        <div class="section-head">
+          <label><input id="series-all" type="checkbox" />全选</label>
+          <span id="series-count" class="label" aria-live="polite"></span>
+        </div>
+        <div id="series-list" class="series-list"></div>
+        <div class="row-actions">
+          <button id="btn-series-queue" class="small primary grow" type="button" disabled>加入我的片单</button>
+          <button id="btn-series-room" class="small grow" type="button" disabled>加入房间片单</button>
+        </div>
+        <div id="series-hint" class="hint"></div>
       </div>
     </section>
 
@@ -62,7 +78,7 @@
     <!-- 个人待播队列（QUEUE，独立于房间） -->
     <section class="card queue-card">
       <div class="section-head">
-        <span class="label">个人待播队列 <span id="queue-count" class="tc">(0)</span></span>
+        <span class="label">我的片单 <span id="queue-count" class="tc">(0)</span></span>
         <button id="btn-queue-clear" class="small quiet danger" type="button" hidden>清空</button>
       </div>
       <div id="offline-banner" class="banner" hidden>
@@ -87,7 +103,7 @@
     </section>
   </main>
 
-  <footer id="toast" class="toast" hidden></footer>
+  <footer id="toast" role="status" class="toast" hidden></footer>
   <script type="module" src="sidepanel.js"></script>
 </body>
 </html>

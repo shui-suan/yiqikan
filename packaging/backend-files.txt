@@ -11,12 +11,15 @@ yiqikan_companion.py
 yiqikan_server.py
 yqk/__init__.py
 yqk/bridge.py
+yqk/browser_series.py
+yqk/profile_backup.py
 yqk/sleep_timer.py
 yqk/seek_undo.py
 yqk/diagnostics.py
 yqk/watch_cache.py
 yqk/cdp.py
 yqk/avatar.py
+yqk/ballot.py
 yqk/common.py
 yqk/comments.py
 yqk/collections_api.py
@@ -62,4 +65,6 @@ yqk/room_transport.py
 yqk/runtime.py
 yqk/server.py
 yqk/subtitles.py
+yqk/subtitle_encoding.py
+yqk/track_preferences.py
 yqk/winapi.py

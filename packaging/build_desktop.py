@@ -104,7 +104,7 @@ def make_server(tmp, scripts):
     pyz = tmp / "yiqikan-room.pyz"
     with ZipFile(pyz, "w", ZIP_DEFLATED) as z:
         z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
-        for name in ("__init__.py", "avatar.py", "common.py", "room_transport.py", "server.py"):
+        for name in ("__init__.py", "avatar.py", "ballot.py", "common.py", "room_transport.py", "server.py"):
             z.write(scripts / "yqk" / name, "yqk/" + name)
     subprocess.run([sys.executable, "-I", "-B", str(pyz), "--help"], check=True, stdout=subprocess.DEVNULL)
     with ZipFile(tmp / (SERVER + ".zip"), "w", ZIP_DEFLATED) as z:
@@ -153,6 +153,18 @@ def prepare_online(folder, text):
     return "".join(lines)
 
 
+def stage_tools(folder):
+    # Deliberately exclude development assets, local profiles and build artifacts.
+    dest = folder / "tools"
+    copy(ROOT / "tools/backup_profile.py", dest / "backup_profile.py")
+    (dest / "备份个人资料.cmd").write_text((HERE / "backup_profile.cmd").read_text(encoding="ascii"),
+                                       encoding="ascii", newline="\r\n")
+    copy(ROOT / "docs/PROFILE_BACKUP.md", dest / "PROFILE_BACKUP.md")
+    for name in ("manifest.json", "background.js", "protocol.js", "pages.js", "sidepanel.html",
+                 "sidepanel.js", "sidepanel.css", "README.md"):
+        copy(ROOT / "extension" / name, dest / "extension" / name)
+
+
 def stage_backend(scripts, dest):
     for name in (HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines():
         rel = Path(name)
@@ -183,6 +195,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
         copy(DESKTOP / "app" / name, folder / "interface" / name)
     check_pages(folder / "interface")
     stage_backend(scripts, dest)
+    stage_tools(folder)
     subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
     copy(ROOT / "market/index.v3.json", dest / "yqk/market/index.v3.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",
@@ -205,7 +218,9 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
                     "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
                     "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink', 'yiqikan.wilds',\n"
-                    "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora'):\n"
+                    "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora',\n"
+                    "            'yiqikan.quiet', 'yiqikan.dialogue', 'yiqikan.cinema', 'yiqikan.captions', 'yiqikan.large-text',\n"
+                    "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)

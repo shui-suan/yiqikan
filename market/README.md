@@ -8,7 +8,7 @@
 
 上一版 v0.11.0（Test18）随包提供 **9 款插件**，包括 4 款主题、3 款进度条、观影休息提醒和弹幕舒适预设。v0.9.0 有 8 款，刷新时会跳过「荒野血条」，体验波浪效果请升级到 v0.12.0。v0.8.0 仅支持休息提醒和弹幕预设。
 
-**开发版预设**包括深夜轻音、人声清晰、影院低音、清晰描边和大字衬底。当前提供[开发模板和参数说明](../docs/MARKET.md)，正式发布版尚未开放这些预设。退回 v0.12.0 前，请在新版卸载所有音效和字幕预设，仅停用仍会保留新版存档格式。
+**开发版预设**包括深夜轻音、人声清晰、影院低音、清晰描边和大字衬底。另有三款画面色彩预设已接入本机 mpv 后端，界面待接入。当前提供[开发模板和参数说明](../docs/MARKET.md)，正式发布版尚未开放这些预设。退回 v0.12.0 前，请在新版卸载所有音效、字幕和画面色彩预设，仅停用仍会保留新版存档格式。
 
 ## 安装和使用
 
@@ -26,6 +26,7 @@
 | 斜切进度条 | 跟随主题主色，展开高度 7 像素，跳转残影 0.5 秒。 | 恢复默认进度条。 |
 | [荒野血条](packages/yiqikan.wilds/1.0.0.yqk.json) | 两股绿色波浪随播放起伏，个人回看时下方显示金色飘带。跳转残影 1 秒，缓冲时泛红，暂停后逐渐静止。 | 恢复默认进度条。 |
 | [深夜轻音](packages/yiqikan.quiet/1.0.0.yqk.json)、[人声清晰](packages/yiqikan.dialogue/1.0.0.yqk.json)、[影院低音](packages/yiqikan.cinema/1.0.0.yqk.json)（开发版） | 压低突然的响声、抬高对白或抬高低频，并限制最响能到多少。只处理本机播放的声音，不改音量和系统设置。格子里的频段图是按参数画的示意图。 | 恢复影片原声。 |
+| [深夜柔光](packages/yiqikan.low-light/1.0.0.yqk.json)、[鲜明动漫](packages/yiqikan.vivid/1.0.0.yqk.json)、[影院胶片](packages/yiqikan.film/1.0.0.yqk.json)（开发版后端） | 调整本机 mpv 的亮度、对比度、饱和度和伽马。安装后插件存档升至格式 8。 | 还原基础值。退回只支持格式 7 的版本前先备份并卸载全部画面预设。 |
 | [清晰描边](packages/yiqikan.captions/1.0.0.yqk.json)、[大字衬底](packages/yiqikan.large-text/1.0.0.yqk.json)（开发版） | 调整普通文字字幕的大小、描边、上下位置和黑底。ASS 特效字幕、图形字幕和弹幕保持原样。 | 恢复播放器原来的字幕样式。 |
 | [夜航](packages/yiqikan.night/1.0.0.yqk.json)、[抹茶](packages/yiqikan.matcha/1.0.0.yqk.json)、[樱粉](packages/yiqikan.sakura/1.0.0.yqk.json)、[墨白](packages/yiqikan.ink/1.0.0.yqk.json) | 四款主题分别以深蓝、茶绿、樱花粉、浅淡蓝灰为主色，沿用原有的自动、浅色或深色模式。 | 恢复默认配色，保留已启用的进度条样式。 |
 
@@ -60,4 +61,4 @@
 
 ## 开发
 
-参见[开发与静态索引指南](../docs/MARKET.md)。可从[休息提醒模板](templates/break.yqk.json)、[弹幕模板](templates/danmaku.yqk.json)、[斜切进度条模板](templates/seekbar.yqk.json)、[波浪进度条模板](templates/wavebar.yqk.json)、[主题模板](templates/theme.yqk.json)、[形象模板](templates/avatar.yqk.json)、[音效模板](templates/audio.yqk.json)或[字幕模板](templates/subtitle.yqk.json)起步。[示例包](packages/)中保留了休息提醒和弹幕预设的 1.0.0 和 1.1.0 版本，可离线验证更新和回退。
+参见[开发与静态索引指南](../docs/MARKET.md)。可从[休息提醒模板](templates/break.yqk.json)、[弹幕模板](templates/danmaku.yqk.json)、[斜切进度条模板](templates/seekbar.yqk.json)、[波浪进度条模板](templates/wavebar.yqk.json)、[主题模板](templates/theme.yqk.json)、[形象模板](templates/avatar.yqk.json)、[音效模板](templates/audio.yqk.json)、[字幕模板](templates/subtitle.yqk.json)或[画面模板](templates/video.yqk.json)起步。[示例包](packages/)中保留了休息提醒和弹幕预设的 1.0.0 和 1.1.0 版本，可离线验证更新和回退。

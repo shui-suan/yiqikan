@@ -3,7 +3,7 @@
 on stdin / stdout. Part two starts a real mpv (no window, no sound) from a
 temporary portable folder.
 
-Run:  python tests/test_native_host.py [path to mpv.exe]
+Run:  python tests/test_native_host.py [path to mpv.exe | --standby-only]
 """
 import asyncio
 import json
@@ -112,6 +112,10 @@ async def standby(tmp):
           == "UNTRUSTED_DOMAIN", "... also when the user said yes to another one")
     check(code(await b.ask("open", input="C:\\nope\\x.mkv")) == "FILE_NOT_FOUND", "missing file refused before mpv starts")
     check(code(await b.ask("queue.select", id="it_x")) == "BAD_REQUEST", "unknown entry refused")
+    check(code(await b.ask("browser.room.add", url=BV, room_session="old")) == "NOT_IN_ROOM",
+          "room send in standby cannot start a player or fall back to the personal list")
+    check(code(await b.ask("browser.series.resolve", url="https://localhost/private")) == "SERIES_URL",
+          "standby only resolves canonical public lists")
     check(code(await b.ask("queue.add", items=[{"input": BV + "x" * 70000}])) == "BAD_REQUEST", "oversized message refused")
     r = await b.ask("plugin.toggle", plugin_id="danmaku", enabled=False)
     check([p["enabled"] for p in r["data"]["plugins"]] == [True, False, False], "plugins can be switched in standby")
@@ -248,7 +252,9 @@ async def live(tmp):
 async def main():
     tmp = tempfile.mkdtemp(prefix="yqkh")
     await standby(tmp)
-    if os.name == "nt" and os.path.isfile(MPV):
+    if MPV == "--standby-only":
+        print("(standby-only requested)")
+    elif os.name == "nt" and os.path.isfile(MPV):
         await live(tmp)
     else:
         print("(mpv not found, second part skipped)")

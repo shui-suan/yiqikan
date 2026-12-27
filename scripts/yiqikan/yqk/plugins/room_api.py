@@ -29,7 +29,7 @@ from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLim
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
 from .hall import RoomArt
-from .. import preferences
+from .. import ballot, preferences
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
 log = logging.getLogger("yiqikan.sync")
@@ -126,6 +126,7 @@ class RoomApi:
         self._osd_chat = True
         self._nitro = None
         self._nitro_limit = RateLimit(4, 3)
+        self._ballot = None
         self._hall_writer = self._my_look = self._room_art = None
         self._art_supported = False
         self.owner, self.control_mode = None, "free"
@@ -175,8 +176,8 @@ class RoomApi:
             return await fn(args)
         if "room_session" in args:
             self._check_session(args)
-        if action == "diagnostics":
-            return await fn(args)  # read-only inspection must not publish a room update
+        if action in ("diagnostics", "ballot"):
+            return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
         return res if res is not None else {}
@@ -371,6 +372,18 @@ class RoomApi:
         self._need_room()
         if not self._can_control() or owner_only and self.owner != self.my_name:
             raise BridgeError("FORBIDDEN", "此操作仅限房主")
+
+    async def _do_ballot(self, args):
+        self._check_session(args)
+        if not self._desktop or not self._ballot:
+            raise BridgeError("NO_BALLOT", "本房间不支持投票选片，请更新客户端与房间服务器")
+        command = dict(args)
+        del command["room_session"]
+        if command == {"op": "get"}:
+            return self._ballot
+        ballot.check(command, self._ballot, self.owner == self.my_name, (self._current_item() or {}).get("uri"))
+        self._tell({"t": "ballot", **command})
+        return {"submitted": True}
 
     def _take_nitro(self, data):
         """Accept only public counts and the base rate, never peer-supplied labels."""
@@ -972,6 +985,7 @@ class RoomApi:
                 "catchup": dict(self._review) if self._review and self.private and self._in_room() else None,
                 "replay": bool(self.private and self._in_room() and self._same_video()),
                 "boost": self._hold is not None, "nitro": self._nitro_status(),
+                "ballot": self._ballot if self._in_room() else None,
                 "private": self.private and self._in_room(), "members": members,
                 "waiting": bool(self.waiting and it and self._in_room()),
                 "loading": self.loading is not None or self.lookup.play is not None,

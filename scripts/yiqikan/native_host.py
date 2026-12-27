@@ -10,26 +10,49 @@ import json
 import logging
 import logging.handlers
 import os
+from pathlib import Path
 import shutil
 import struct
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from yqk import plugin, queue_store, runtime, winapi  # noqa: E402
+from yqk.browser_series import browser_series  # noqa: E402
 from yqk.common import APP_VERSION, MAX_LINE, BridgeError, now  # noqa: E402
 from yqk.config import Config  # noqa: E402
 from yqk.control import answer, check, frame  # noqa: E402
 from yqk.media import confirmed_host, host_of, is_short_link, is_trusted  # noqa: E402
 from yqk.mpvipc import open_pipe  # noqa: E402
+from yqk.public_list import public_url  # noqa: E402
 from yqk.queue_store import QueueStore, make_item, public_label  # noqa: E402
 
 log = logging.getLogger("yiqikan.host")
 START_TIMEOUT = 20.0          # mpv and the bridge, cold start
 LOCAL = ("queue.list", "queue.add", "queue.remove", "queue.move", "queue.clear")
+
+
+def room_add(payload):
+    """Build a queue-only call. No tab titles, credentials or local positions."""
+    url = public_url(payload.get("url"))
+    session = payload.get("room_session")
+    if payload.keys() != {"url", "room_session"} or not url or url != payload["url"]:
+        raise BridgeError("INVALID_MEDIA", "仅支持规范化的公开播放页")
+    if not isinstance(session, str) or not 1 <= len(session) <= 128:
+        raise BridgeError("STALE_ROOM", "请重新确认当前房间")
+    if "youtube.com/" in url:
+        title = "YouTube · " + url.rsplit("=", 1)[1]
+    elif "live.bilibili.com/" in url:
+        title = "B站直播 · " + url.rsplit("/", 1)[1]
+    else:
+        path, _, part = url.partition("?p=")
+        title = "B站 · " + path.rstrip("/").rsplit("/", 1)[1] + (" P" + part if part else "")
+    return dict(plugin_id="sync", action="room.add",
+                args=dict(input=url, title=title, room_session=session, play=False))
 
 
 class Link:
@@ -96,6 +119,8 @@ class Host:
         self.stamp = None
         self.seq = 0
         self._connecting = asyncio.Lock()
+        self.standby_lists = SimpleNamespace(store=self.store, capabilities={"series": True},
+                                             plugins={}, _queue_changed=self._queue_changed, _browser_lists=None)
 
     # ------------------------------------------------------------- browser
     def send(self, msg):
@@ -153,22 +178,30 @@ class Host:
         return near if os.path.isfile(near) else shutil.which("mpv")
 
     async def _start(self):
-        exe = self.mpv_path()
-        if not exe:
-            raise BridgeError("PLAYER_UNAVAILABLE", "找不到 mpv：在 yiqikan.conf 里写 mpv_path = mpv.exe 的完整路径")
-        log.info("starting %s", exe)
+        if os.environ.get("YQK_BROWSER_PORTABLE") == "1":
+            # <root>/app/portable_config/scripts/yiqikan/native_host.py
+            exe = Path(HERE).resolve().parents[3] / "Yiqikan.exe"
+            if not exe.is_file():
+                raise BridgeError("PLAYER_UNAVAILABLE", "未找到一起看，请先手动启动已登记的桌面版")
+            args = [str(exe)]
+        else:
+            exe = self.mpv_path()
+            if not exe:
+                raise BridgeError("PLAYER_UNAVAILABLE", "找不到 mpv：在 yiqikan.conf 里写 mpv_path = mpv.exe 的完整路径")
+            args = [exe, "--player-operation-mode=pseudo-gui"]
+        log.info("starting player")
         try:
-            winapi.spawn_detached([exe, "--player-operation-mode=pseudo-gui"])
+            winapi.spawn_detached(args)
         except OSError as e:
-            log.error("could not start mpv: %s", e)
-            raise BridgeError("PLAYER_UNAVAILABLE", "启动不了 mpv：%s" % (e.strerror or "未知错误"))
+            log.error("could not start player: %s", type(e).__name__)
+            raise BridgeError("PLAYER_UNAVAILABLE", "无法启动播放器，请先手动打开")
         deadline = now() + START_TIMEOUT
         while now() < deadline:
             await asyncio.sleep(0.15)
             snapshot = await self.connect()
             if snapshot is not None or self.link is not None:
                 return snapshot
-        raise BridgeError("PLAYER_UNAVAILABLE", "mpv 打开了，但插件没有启动（详情见 yiqikan.log）")
+        raise BridgeError("PLAYER_UNAVAILABLE", "暂时无法连接播放器，请先手动打开并检查一起看插件")
 
     async def need_bridge(self):
         """Start mpv; several requests at the same time share one start."""
@@ -228,6 +261,11 @@ class Host:
                 and not is_trusted(item["uri"], self.cfg.list("trusted_domains", ",;")):
             raise BridgeError("UNTRUSTED_DOMAIN", "网站 %s 不在信任列表里，需要你确认后再播放" % host, host=host)
 
+    def _queue_changed(self):
+        self.stamp = self.store.stamp()
+        if self.topics and "queue" in self.topics:
+            self.event("queue.updated", dict(self.store.page(), current_id=None))
+
     def standby(self, kind, payload):
         if kind == "hello":
             return {"mode": "standby", "mpv_running": False, "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
@@ -242,9 +280,7 @@ class Host:
         if kind in LOCAL:
             res = queue_store.handle(self.store, kind, payload)
             if kind != "queue.list":
-                self.stamp = self.store.stamp()
-                if self.topics and "queue" in self.topics:
-                    self.event("queue.updated", dict(self.store.page(), current_id=None))
+                self._queue_changed()
             return res
         if kind.startswith("control.") or kind == "plugin.call":
             raise BridgeError("PLAYER_UNAVAILABLE", "mpv 没有打开")
@@ -270,6 +306,23 @@ class Host:
                 self.stamp = self.store.stamp()
             if self.link is None:
                 await self.connect()
+            if kind.startswith("browser."):
+                if msg.get("origin") != "entry:browser-ext":
+                    raise BridgeError("FORBIDDEN", "请使用一起看扩展")
+                if kind == "browser.room.add":
+                    action = room_add(payload)
+                    if self.link is None:
+                        raise BridgeError("NOT_IN_ROOM", "请先在一起看中加入房间")
+                    self.link.send(dict(msg, type="plugin.call", payload=action))
+                    return
+                if self.link is None and kind.startswith("browser.series."):
+                    result = browser_series(self.standby_lists, kind, payload)
+                    if asyncio.isfuture(result):
+                        result = await result
+                    if isinstance(result, BridgeError):
+                        raise result
+                    self.send(answer(rid, result))
+                    return
             if self.link is None and (kind in ("open", "queue.select", "queue.next", "queue.prev")
                                       or kind == "queue.add" and payload.get("select")):
                 if kind in ("open", "queue.select"):
@@ -335,6 +388,8 @@ async def amain(stdin, stdout):
     if running:
         await asyncio.wait(running, timeout=START_TIMEOUT)
     watcher.cancel()
+    if host.standby_lists._browser_lists:
+        host.standby_lists._browser_lists.close()
     if host.link is not None:
         await asyncio.sleep(0.3)      # let the last request leave
 

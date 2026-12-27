@@ -227,9 +227,9 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
 | `control.audio_tracks` | Windows 桌面 | `{}` | 返回 `{entry,tracks}`，每条含 `id,selected,language,codec`。 |
 | `control.audio_track` | Windows 桌面 | `{"entry":7,"id":2}` | 按整数轨号切换本片音轨。返回同上，以 `selected` 为准。 |
-| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks}`。每条在音轨的四个字段外另含 `secondary,external`，列表排除托管的弹幕轨。 |
-| `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | `entry` 外每次只传一项。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
-| `control.subtitle_file` | 仅宿主 | `{entry,path}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
+| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks,encoding,converted}`。每条在音轨的四个字段外另含 `secondary,external,can_recode,encoding,converted`，列表排除托管的弹幕轨。 |
+| `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | 除 `entry` 外每次只传一项，仅 `id` 可同时附带 `encoding` 重读字幕。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
+| `control.subtitle_file` | 仅宿主 | `{entry,path,encoding?}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
 
 音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只对本片生效，不改房间或音效预设。
 
@@ -541,7 +541,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `room`、`seek`、`rate`、`volume`、`source_offset`、`bookmarks`、`sleep_timer` | 支持 | 支持本机文件 |
 | `embedded_video`、`hall`、`brightness`、`preview_frames` | 支持 | 仅面板和外部窗口 |
 | `online_video`、`live`、`quality` | 支持 | 不支持 |
-| `audio_tracks`、`audio_filter`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
+| `audio_tracks`、`audio_filter`、`video_color`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
 
 外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
 
@@ -673,3 +673,65 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 `undo` 为空或 `{undo_id,remaining_ms,scope,pending}`。仅保留最近一次，最多 10 秒。`pending:true` 表示尚未取得公共跳转确认，可短暂等待后重查状态，提前撤回返回 `BUSY`。过期、被取代或已使用返回 `STALE_SEEK`，影片变化返回 `STALE_MEDIA`。切片、会话或校准变化后不可沿用旧凭据。
 
 新服务器快照带 `seek_undo:true`。服务端仅为发起者临时保留其上次公共跳转前的位置，收到 `undo_seek` 时重新检查条目、权限、版本和期限。期间有人改变公共时间线就拒绝，不能用撤回覆盖朋友的新操作。旧服务器仍可正常跳转及个人撤回，公共撤回不可用。私人回看位置、校准偏移和本地凭据不参与公共撤回。
+
+## 本机轨道记忆与字幕编码
+
+按快照 `player.capabilities.track_preferences` 和 `player.capabilities.subtitle_encoding` 分别判断支持情况。旧桥或能力缺失时隐藏对应设置，保留原来的选轨操作。以下设置只保存在本机，不修改房间协议。
+
+- `control.track_preferences {}` 返回 `{audio,subtitle}`。写入时传一项或两项，如 `{"audio":"jpn","subtitle":"zh-Hans"}`，返回更新后的两项。语言码允许 2–3 个字母和可选的 2–4 字母子标签，统一为小写，`_` 转成 `-`。空串表示跟随播放器。下次加载生效，优先使用该片能匹配的选择，其次首选语种，最后跟随播放器。
+- `control.track_preferences {"clear":true}` 清空单片记忆，保留首选语种。清空语种另传 `{"audio":"","subtitle":""}`。`track-preferences.json` 最多记录 100 部的标识摘要、轨道选择、主字幕显隐、延迟与编码偏好。关闭观看记录、直播和临时替代片源不使用单片记忆。不会按历史路径打开字幕，无法自动发现的外挂需再次选择。
+- `encoding` 为空串表示无识别结果，`converted` 表示在使用临时副本。只有 `can_recode === true` 的本机外挂轨可发送 `control.subtitle {"entry":7,"id":3,"encoding":"Big5"}`，成功后以完整返回值替换列表，轨道 ID 可能变化。保持原有 `window.open_subtitle {entry}`，网页不得直接指定路径。
+- 支持 `auto`、`UTF-8`、`UTF-16LE`、`UTF-16BE`、`GB18030`（含 `GBK`）、`Big5`、`Shift-JIS`。仅处理不超过 16 MiB 的本地 SRT、ASS、SSA、VTT 和 LRC。旧编码推断可能有歧义，允许手动纠正。播放器按需读取临时 UTF-8 文件，不改原件、全局编码或托管弹幕。
+
+## 浏览器侧栏投送
+
+仅由已登记的本机 Native Messaging 主机处理，来源为 `entry:browser-ext`。扩展从用户选中的网页提取公开链接，不转发 Cookie、请求头、播放器直链或跟踪参数。手填链接与原有右键个人收藏仍按个人数据对待。详见 [扩展安装及登记](../extension/README.md)。
+
+| 请求 | 参数 | 约束 |
+| --- | --- | --- |
+| `queue.add` | 沿用原参数并设 `select:false` | 加入个人片单，保持当前播放 |
+| `browser.room.add` | `{url,room_session}` | 只接受规范化公开链接。明确选择当前房间才可调用，以 `play:false` 入队，断开或房间已变时拒绝，不跨房重试 |
+| `browser.series.resolve` | `{url}` | 用户点击选集后才解析 B 站视频、合集或 YouTube 公开播放列表 |
+| `browser.series.page` | `{token,offset}` | 从 0 起，按实返条数翻页，单页最多 50 条并受大小限制 |
+| `browser.series.add` | `{token,indices,target,room_session?}` | `indices` 为从 1 起的序号。`target` 为 `personal` 或 `room`，仅后者必须带当前房间会话。不可提交任意分集地址 |
+
+选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。
+
+## 画面色彩预设
+
+`player.capabilities.video_color === true` 时可对本机 mpv 生效。旧桥无此字段时隐藏入口。VLC 和 MPC 保留本机安装记录，切回 mpv 后生效。画面设置和个人片单均不经选片协议上报。
+
+- 查询 `market.list {"section":"appearance","category":"video","settings":true}`。列表项的 `kind` 为 `video`、`activation` 为 `slot`，`slots.video` 为当前生效项的 `{id,kind,name}`，未选中时省略。切换沿用市场安装或启用流程，同组自动互斥。收到市场变更事件后重新查询。
+- `video.color` 权限只允许 `brightness`、`contrast`、`saturation` 和 `gamma` 四个整数，各为 −30 至 30。滑条修改时提交完整四项。基础亮度 +4 配合深夜柔光 −10，mpv 收到 −6。普通亮度滑条仍显示和修改基础值。撤权、停用、卸载恢复最新基础值。
+- `yiqikan.low-light` 深夜柔光、`yiqikan.vivid` 鲜明动漫、`yiqikan.film` 影院胶片均为 1.0.0。新包仅进 v3 目录。安装后插件存档升级至格式 8，回退旧版前先在新版卸载全部画面插件，仅停用无效。详见[画面参数](MARKET.md#画面色彩预设开发版后端)。
+
+## 房间投票选片
+
+本机桌面通过 `plugin.call` 调用同步插件，房间房主和成员均可读取自己那份快照。初始状态和 `room_updated` 的 `ballot` 缺失或为 `null` 时隐藏整个入口。新服务器在 `welcome` 提供 `ballot:true`，支持的客户端通过 `hello.ballot:true` 和非空 `sid` 加入。未协商的客户端照常使用原有同步和房间片单，收不到候选或投票消息。
+
+```json
+{"plugin_id":"sync","action":"room.ballot","args":{"op":"get","room_session":"0123456789abcdef01234567"}}
+```
+
+`get` 直接返回本机最新的对象。每次写操作都要携带当时的 `room_session`、`round` 和 `op`。`round` 是服务端给出的 16 位小写十六进制令牌。开始、取消、开牌均会轮换令牌，切房或重连会更新本机会话。写请求返回 `{"submitted":true}` 仅表示已发出，请等待 `room_updated`。不根据本地点击先加票，也不对过期请求自动重试。
+
+| `op` | 额外字段 | 规则 |
+| --- | --- | --- |
+| `get` | 无，不传 `round` | 获取当前状态 |
+| `start` | 无 | 房主从空闲或已开牌状态开始下一轮。固定参与席位，迟到者旁观 |
+| `submit` | `url`，可选 `title`、`anonymous` | 每席一部，最多 12 部，`anonymous` 默认 `true`，显式传 `false` 即时署名 |
+| `pick` | `id` | 投一票，可改投。重复选择同一项不累加 |
+| `ban` | `id` | 每席每轮一次，否决后清掉该候选已有的票，其他人可改投 |
+| `reveal` | 无 | 房主开牌，显示所有投稿者。未否决的正票最高者胜出，同票按投稿先后 |
+| `cancel` | 无 | 房主清空本轮，不撤回已排入片单的影片 |
+
+候选仅接受公开点播页。B 站支持 `https://www.bilibili.com/video/BV1qW4y1a7fU/`、av 视频、番剧 ep/ss。分 P 在视频斜杠后加 `?p=3`，第 1 P 省略参数。YouTube 只接受 `https://www.youtube.com/watch?v=` 后接 11 位视频 ID。不接受直播、短链、路径、签名直链或额外参数。可省略标题，手填限 60 字，避免网址、邀请码、隐私和特殊标点。必须由用户明确选择并确认投稿，不从个人片单自动提交。
+
+```json
+{"phase":"open","round":"0123456789abcdef","eligible":true,"submitted":null,"picked":1,"banned":null,"winner":null,"items":[{"id":1,"url":"https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3","title":"","by":null,"votes":1,"banned":false}]}
+```
+
+- `phase` 取 `idle`、`open`、`revealed`。成员操作要同时满足 `phase === "open"` 和 `eligible`。房主席位通过房间的房主字段识别。`submitted`、`picked`、`banned` 分别是本人投稿、当前选择、已否决的候选 ID，`winner` 为胜者 ID。均为从 1 开始的整数或 `null`，与房间片单 ID 无关。`items[].banned` 为布尔值。
+- 候选名称、链接和票数在投票期间公开，`by:null` 表示暂时不显示投稿人。服务器知道投稿者。显示文本使用 `textContent`。投票期间重连沿用同名、同客户端会话的席位。房主离开时终止该轮，不提前揭晓。席位限制不能证明现实身份。
+- 空票或全部被否决时不改片单。胜者排在当前影片之后，无当前影片则排首位，已存在则移动，正在播放则保持。不会切换当前片、开播或跳转。片单放不下时本轮保持开放。以常规 `playlist_updated` 为准。
+- 桥接拒绝可能返回 `NO_BALLOT`、`STALE_ROOM`、`STALE_BALLOT`、`FORBIDDEN`、`BAD_REQUEST`、`BALLOT_OPEN`、`BALLOT_SPECTATOR`、`BALLOT_FULL`、`BALLOT_DUPLICATE`、`BALLOT_UNAVAILABLE` 或 `BALLOT_BAN_USED`。服务器还会再次校验，并用原有房间错误通道提示操作过快或片单已满。发生并发变化时重新读取状态。

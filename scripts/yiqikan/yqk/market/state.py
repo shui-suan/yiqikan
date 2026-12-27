@@ -14,7 +14,7 @@ from . import schema as s
 SOURCES = ("catalog", "local")
 # Earliest reader that understands each installed kind, including disabled ones.
 STATE_FORMAT = {"break": 1, "danmaku": 1, "seekbar": 2, "theme": 3, "wavebar": 4, "avatar": 5,
-                "audio": 7, "subtitle": 7}
+                "audio": 7, "subtitle": 7, "video": 8}
 # v0.12.0 and older treat more than 32 rows as damage unless explicitly
 # signalled to leave the entire file read-only. The size ceiling is unchanged.
 SPLIT_FORMAT = 6

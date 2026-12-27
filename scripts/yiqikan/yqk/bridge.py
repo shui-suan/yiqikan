@@ -183,6 +183,7 @@ class Bridge:
         self._hold = {}
         self._saved_open = None
         self._overlays = {}
+        self._caption_files = {}
         self._danmaku_visible = None
         self._deno_warned = False
         self._queue_stamp = None
@@ -212,6 +213,8 @@ class Bridge:
         self.sleep_timer.close()
         if self._lists:
             self._lists.close()
+        if getattr(self, "_browser_lists", None):
+            self._browser_lists.close()
         if self.replay:
             self.replay.clear()
         self._quality.reset()
@@ -219,6 +222,7 @@ class Bridge:
         self._history(end=True)
         ticker.cancel()
         consumer.cancel()
+        subtitles.clear(self)
         self._clear_buffer()
         if self._previews:
             await self._previews.close()
@@ -618,6 +622,7 @@ class Bridge:
                     await self._on_lua(payload)
             return
         if name == "start-file":
+            subtitles.clear(self)
             self.seek_undo.clear()
             if not self.loading:
                 self._cancel_short("换成了别的视频")
@@ -748,6 +753,7 @@ class Bridge:
             await self._mark_live()
         elif ld and ld.get("resume_after_probe"):
             await self._resume_after_probe(ld["resume_after_probe"], path)
+        await subtitles.restore(self)
         await self.emit("media.loaded", {"path": path, "origin": origin})
         if ld is not None:
             self._remember_item(ld)
@@ -869,6 +875,7 @@ class Bridge:
             self.live_window = LiveWindow()
             self._quality.reset()
             self._comment_feed = None
+            subtitles.clear(self)
             self._overlays.clear()
             self._danmaku_visible = None
         if e.get("reason") == "redirect" and e.get("playlist_insert_id") is not None:
@@ -972,6 +979,7 @@ class Bridge:
         self._needs_title = self.frame_ready = False
         self._clear_buffer()
         self._quality.reset()
+        subtitles.clear(self)
         self._overlays.clear()
         self._danmaku_visible = None
         self.m.update(IDLE_MEDIA)
@@ -1374,6 +1382,9 @@ class Bridge:
             title = self.public_label({"kind": "file", "name": os.path.basename(path)})
         elif not isinstance(title, str) or not title:
             title = os.path.basename(path)
+        brightness = num(self.m.get("brightness"))
+        if self.market and self.market.presets:
+            brightness = self.market.presets.baseline("brightness", brightness)
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "comments": {"platform": src[0], "entry": self.entry} if src else None,
                 "live": bool(path and self.live_window.live),
@@ -1381,7 +1392,7 @@ class Bridge:
                 "rate": num(self.m.get("speed")) or 1.0,
                 "buffered_until": num(self._buffered_until) if buffered else None,
                 "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
-                "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
+                "brightness": brightness, "height": num(self.m.get("height")),
                 "vid": num(self.m.get("vid")), "sub_visible": self.m.get(self.overlay_visibility()) is not False,
                 "entry": self.entry if path else None, "danmaku_track": "danmaku/danmaku" in self._overlays,
                 "buffering": bool(self.m.get("paused-for-cache")) or self.seek_stalled,
@@ -1468,9 +1479,17 @@ class Bridge:
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
+        if kind.startswith("browser.series.") and origin == "entry:browser-ext":
+            from .browser_series import browser_series
+            return browser_series(self, kind, payload)
         if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith(("control.audio_", "control.sub")) or kind in (
-                "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
+                "control.track_preferences", "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
             raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器不提供这项功能，请在播放器中操作或切回 mpv")
+        if kind == "control.track_preferences":
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            from .track_preferences import command
+            return await command(self, payload)
         if kind in ("control.skip_intro", "control.undo_seek", "control.seek_state"):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
@@ -1509,6 +1528,8 @@ class Bridge:
         if kind in ("control.subtitles", "control.subtitle", "control.subtitle_file"):
             if origin != "entry:desktop":
                 raise BridgeError("BAD_REQUEST", "请在桌面播放器中设置字幕")
+            if "encoding" in payload and "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             return await subtitles.control(self, kind, payload)
         if kind == "plugin.toggle":
             pid = payload.get("plugin_id")
@@ -1522,7 +1543,7 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
-            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro"):
+            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro", "ballot"):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)
@@ -1963,7 +1984,10 @@ class Bridge:
                 low = 0 if what == "volume" else -100
                 if type(value) not in (int, float) or not low <= value <= 100:
                     raise BridgeError("BAD_REQUEST", "调节值超出范围")
-                await self.mpv.command("set_property", what, round(value))
+                if what == "brightness" and self.market and self.market.presets:
+                    await self.market.presets.set_brightness(round(value))
+                else:
+                    await self.mpv.command("set_property", what, round(value))
                 if what == "volume" and value > 0 and self.m.get("mute"):
                     await self.mpv.command("set_property", "mute", False)
             elif what == "mute":

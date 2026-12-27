@@ -43,6 +43,7 @@
 | `seekbar` | `ui.seekbar` | 必须同时提供「斜切进度条」中的六个有限数字 |
 | `wavebar` | `ui.seekbar` | 必须同时提供「波浪进度条」中的七个有限数字 |
 | `theme` | `ui.theme` | 仅调整本机界面配色，必须同时提供「主题配色」中的四个有限数字 |
+| `video` | `video.color` | `brightness`、`contrast`、`saturation`、`gamma` 均为 −30 至 30 的整数 |
 | `audio` | `audio.filter` | `compression` 0–1，`voice` −4–4 dB，`bass` −6–6 dB，`ceiling` −12–0 dBFS |
 | `subtitle` | `subtitle.style` | `size` 为 24–72 的整数，`outline` 0–5，`position` 75–100，`background` 0–1 |
 | `avatar` | `hall.avatar` | `defaults` 为空对象，`png` 为规范化透明 PNG 的 Base64。可同时启用多套，须在本机确认穿上才用于放映厅。见[形象规范](AVATAR.md)和 [JSON Schema](../market/avatar.schema.json) |
@@ -100,6 +101,20 @@
 - 保留 ASS、SSA、图形字幕及未知格式的原样式。弹幕占用主轨时不套用字幕预设，作为副轨时保留弹幕样式。用户另开独立副字幕时暂停两轨的美化，避免误改第二路字幕。
 - 参数只能是有限数字。播放器在本机生成固定格式的滤镜和颜色，拒绝脚本、路径、任意滤镜命令和额外字段。停用或卸载音效只移除本插件的滤镜。字幕设置只对当前影片生效，停用时还原该片之前的样式，保留期间手动改动的选项。后台控制进程重连同一个 mpv 时，使用该进程内暂存的滤镜标识和样式记录恢复，不写入影片或 mpv 配置文件。
 
+### 画面色彩预设（开发版后端）
+
+[画面模板](../market/templates/video.yqk.json)提供四个必填偏移量，依次控制亮度、对比度、饱和度和伽马。清单只能提交这四个整数。拒绝滤镜字符串、着色器、额外参数和命令。仅支持 `player.capabilities.video_color === true` 的本机 mpv，在 VLC 和 MPC 伴侣模式下保留已安装的设置，不改变画面。新版市场界面需单独接入这一组。
+
+| 预设 | 亮度 | 对比度 | 饱和度 | 伽马 |
+| --- | ---: | ---: | ---: | ---: |
+| [深夜柔光](../market/packages/yiqikan.low-light/1.0.0.yqk.json) | −10 | −8 | −6 | +3 |
+| [鲜明动漫](../market/packages/yiqikan.vivid/1.0.0.yqk.json) | +1 | +8 | +16 | 0 |
+| [影院胶片](../market/packages/yiqikan.film/1.0.0.yqk.json) | −2 | +6 | −10 | +5 |
+
+- 使用 `market.list {"section":"appearance","category":"video","settings":true}` 查询，`slots.video` 表示当前选择。沿用通用安装、设置、授权、停用和切换接口。只在 `index.v3.json` 发布，API 仍为 1。
+- mpv 原值加上偏移后限制在 −100 至 100。切换时重新按原值计算，避免多次叠加。亮度滑条和滚轮调整基础值，如基础亮度 +4、深夜柔光 −10，实际为 −6。停用、撤权或卸载后恢复最新基础值。用户通过其他控制端改过的值也会保留。
+- 只设置原生视频颜色属性，不写入 mpv 配置，不修改字幕或弹幕轨，不校正屏幕色温。某项写入失败时尝试恢复整组并提示用户。若播放器暂时无响应，未能还原的项目会在下一次加载影片时重试。
+
 ### 调整已安装的插件
 
 正在用的外观点标题右边的「调整」，功能插件点开关旁的滑杆图标，可以直接调整参数。点格子右下角的「…」或插件名会从详情顶部打开，方便查看版本和更新记录。休息提醒提供 25、45、60、90 分钟四个常用间隔，也能用滑条选择 1–180 分钟。点「保存设置」后生效，修改间隔会重新计时。列表在开始播放前显示间隔，开始后显示本轮剩余时间。暂停和缓冲期间不扣时间。
@@ -114,6 +129,7 @@
 
 ```powershell
 python -B tools/build_market.py --validate market/templates/danmaku.yqk.json
+python -B tools/build_market.py --validate market/templates/video.yqk.json
 python -B tools/build_market.py --validate market/templates/audio.yqk.json
 python -B tools/build_market.py --validate market/templates/subtitle.yqk.json
 python -B tools/build_market.py --validate market/templates/seekbar.yqk.json
@@ -133,6 +149,7 @@ python -B tools/build_market.py --root my-market --new danmaku --id studio.upper
 python -B tools/build_market.py --root my-market --new seekbar --id studio.mint --name "薄荷进度条" --author "Studio"
 python -B tools/build_market.py --root my-market --new wavebar --id studio.wave --name "林间流光" --author "Studio"
 python -B tools/build_market.py --root my-market --new theme --id studio.ocean --name "海蓝主题" --author "Studio"
+python -B tools/build_market.py --root my-market --new video --id studio.soft --name "轻柔画面" --author "Studio"
 python -B tools/build_market.py --root my-market --new audio --id studio.night --name "夜间对白" --author "Studio"
 python -B tools/build_market.py --root my-market --new subtitle --id studio.letters --name "高对比字幕" --author "Studio"
 python -B tools/build_market.py --root my-market --new avatar --id studio.pilot --name "夜航员" --author "Studio"
@@ -196,8 +213,9 @@ python -B acceptance/test_player.py
 | 装有任意形象插件，包括已停用的形象 | 5 |
 | 安装总量超过 32 项，含已停用项 | 6 |
 | 安装了音效或字幕预设，含已停用项 | 7 |
+| 安装了画面色彩预设，含已停用项 | 8 |
 
-功能和外观合计最多 32 项，形象另有 32 个名额。存档仍须小于 1 MiB，含图片、设置和上一个版本。较大的形象可能提前达到字节上限，安装失败时保留原存档。退回 v0.12.0 前先备份，再在新版中卸载所有音效和字幕预设，并将安装总数减至 32 项以内。
+功能和外观合计最多 32 项，形象另有 32 个名额。存档仍须小于 1 MiB，含图片、设置和上一个版本。较大的形象可能提前达到字节上限，安装失败时保留原存档。退回只支持格式 7 的版本前先备份，再在新版中卸载所有画面色彩预设。退回 v0.12.0 前，还需卸载全部音效和字幕预设，并将安装总数减至 32 项以内。
 
 旧客户端遇到超出自身支持范围的格式会保留原件并暂停市场插件。需要共用同一份存档时，请先备份。退回 v0.11.0 前，在新版中先卸载所有形象插件。退回 v0.9.0 前，再卸载所有波浪插件。退回只支持斜切进度条的内部版还需卸载所有主题。退回 v0.8.0 还需卸载全部斜切进度条插件。也可使用升级前的独立备份。
 
@@ -218,7 +236,7 @@ python -B acceptance/test_player.py
 | --- | --- | --- | --- |
 | `features` 功能 | `break` | `feature` 开关 | `break` |
 | `appearance` 外观 | `danmaku`、`theme` | `slot` 单选 | 分别是 `danmaku`、`theme` |
-| `appearance` 外观 | `audio`、`subtitle` | `slot` 单选 | 分别是 `audio`、`subtitle` |
+| `appearance` 外观 | `audio`、`subtitle`、`video` | `slot` 单选 | 分别是 `audio`、`subtitle`、`video` |
 | `appearance` 外观 | `seekbar`、`wavebar` | `slot` 单选 | 共用 `seekbar` |
 | `avatars` 形象 | `avatar` | `collection` 多选 | `null` |
 
@@ -244,7 +262,7 @@ python -B acceptance/test_player.py
 
 `revision` 由读取结果返回。界面写操作应携带该值，发生 `STALE` 时先重新读取，禁止自动重放。
 
-音效和字幕属于「外观」分区，分别从 `slots.audio` 和 `slots.subtitle` 获取当前启用项。二者由本机宿主直接应用，变更时按现有 `plugin.event` 的 `market / changed` 通知重新拉取对应列表，不会把滤镜、轨道或设置加入房间状态。旧进度条和主题仍使用原有三项外观事件。
+音效、字幕和画面色彩属于「外观」分区，分别从 `slots.audio`、`slots.subtitle` 和 `slots.video` 获取当前启用项。三者由本机宿主直接应用，变更时按现有 `plugin.event` 的 `market / changed` 通知重新拉取对应列表，不会把滤镜、轨道或设置加入房间状态。旧进度条和主题仍使用原有三项外观事件。
 
 `hello.snapshot.appearance` 和 `state.snapshot.appearance` 都包含 `seekbar`、`wavebar` 和 `theme`。任一进度条或主题变化时，订阅 `plugins` 的本机窗口收到 `appearance.updated`，载荷同样包含三项的完整状态。未启用的项为 `null`。两种进度条最多一项有值。例如只停用进度条时，仍要带上当前主题的四个数字。
 
@@ -256,7 +274,7 @@ python -B acceptance/test_player.py
 
 | 请求 | 载荷和效果 |
 | --- | --- |
-| `market.list` | 可选 `section`、`thumbnails`、`settings`、`query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme、audio、subtitle 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
+| `market.list` | 可选 `section`、`thumbnails`、`settings`、`query`、`category`、`filter`、`offset`、`group_themes`。搜索最多 128 字符，按 NFKC 和大小写折叠后用空白分词。默认按标识、作者、名称、简介匹配。分类为 all、break、danmaku、seekbar、wavebar、theme、audio、subtitle、video 或 avatar。`category=seekbar` 返回两类进度条，`category=wavebar` 只返回波浪进度条。筛选为 all、installed、enabled、disabled 或 updates。每页 12 项。 |
 | `market.detail` | `id` 和可选 `version`，返回清单、兼容性、摘要、各版本号、授权、上次版本号。`settings` 为所选版本的预期生效值，`installed_settings`、`previous_settings` 分别为当前及可回退版本保存的生效值，无对应版本时为 `null`。 |
 | `market.avatars` | 不传参数。只列已授权且启用的形象。`items` 按图像摘要去重，各项含 `id`、`name`、`author`、`art`。 |
 | `market.avatar` | 通过 `id` 读取当前可用形象的 `png`、`name` 和 `art`。停用、撤权或卸载后不可再读取。两项也返回 `revision` 和 `issue`。 |

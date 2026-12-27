@@ -37,7 +37,7 @@ class CatalogToolTests(unittest.TestCase):
         offline = Market(self.folder / "offline")
         templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观",
                      "wavebar": "波浪外观", "theme": "本地配色", "avatar": "列车猫",
-                     "audio": "音效", "subtitle": "字幕样式"}
+                     "audio": "音效", "subtitle": "字幕样式", "video": "画面色彩"}
         self.assertEqual(set(templates), set(tool.schema.PERMISSIONS))
         for kind, name in templates.items():
             pid = "studio." + kind

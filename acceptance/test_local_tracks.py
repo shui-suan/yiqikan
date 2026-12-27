@@ -1,0 +1,182 @@
+"""Headless mpv. Check decoded cues, track defaults and per-file recall across a restart."""
+import asyncio
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from test_room_stall import client, Server, submit, until
+from test_tracks import bilingual, CHECK_VIDEO
+from yqk import danmaku, track_preferences
+from yqk.bridge import Bridge
+from yqk.common import BridgeError
+
+
+def srt(text):
+    return "1\n00:00:00,500 --> 00:00:06,000\n" + text + "\n"
+
+
+async def open_paused(b, path):
+    await submit(b, "open", input=str(path))
+    await until(lambda: b.frame_ready)
+    await b.mpv.set("pause", True)
+
+
+async def cue(b, expected, overlay=False):
+    m = b.mpv
+    await m.command("seek", 2, "absolute+exact")
+    for _ in range(40):
+        await asyncio.sleep(.05)
+        actual = await m.get("sub-text")
+        if actual == expected and (not overlay or "Moving" in (await m.get("secondary-sub-text") or "")):
+            break
+    else:
+        raise AssertionError((expected, actual))
+    if overlay:
+        assert await m.get("secondary-sub-delay") == 0
+
+
+async def add(b, path, **extra):
+    state = await submit(b, "control.subtitle_file", entry=b.entry, path=str(path), **extra)
+    assert path.name not in str(state) and str(path.parent) not in str(state)
+    return state
+
+
+async def check_captions(b, root):
+    ass = root / "overlay.ass"
+    ass.write_text(danmaku.to_ass([(0, 1, 25, 0xff00ff, "Moving")], size=60, opacity=1)[0], encoding="utf-8-sig")
+    await b.set_overlay("danmaku/danmaku", str(ass), "弹幕")
+    secondary = await b.mpv.get("secondary-sid")
+    for i, (codec, encoding, text, suffix) in enumerate([
+            ("gbk", "GB18030", "简体中文旧字幕", "srt"), ("gb18030", "GB18030", "四字节𠀀测试", "srt"),
+            ("cp950", "Big5", "繁體中文測試", "vtt"), ("cp932", "Shift-JIS", "日本語の字幕です", "ass"),
+            ("gbk", "GB18030", "歌词测试", "lrc"), ("cp950", "Big5", "繁體字幕", "ssa"),
+            ("utf-16-le", "UTF-16LE", "你好世界", "srt"), ("utf-16-be", "UTF-16BE", "中文字幕", "srt"),
+            ("utf-8-sig", "UTF-8", "UTF-8 原件", "srt")]):
+        path = root / ("私人字幕%d." % i + suffix)
+        if suffix == "vtt":
+            data = "WEBVTT\n\n00:00:00.500 --> 00:00:06.000\n" + text + "\n"
+        elif suffix == "ass":
+            data = danmaku.to_ass([(0, 1, 25, 0xffffff, text)], size=60, opacity=1)[0]
+        elif suffix == "ssa":
+            data = ("[Script Info]\nScriptType: v4.00\n\n[Events]\n"
+                    "Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: Marked=0,0:00:00.50,0:00:06.00,Default,,0,0,0,," + text + "\n")
+        elif suffix == "lrc":
+            data = "[00:00.50]" + text + "\n[00:06.00]End\n"
+        else:
+            data = srt(text)
+        raw = data.encode(codec)
+        path.write_bytes(raw)
+        result = await add(b, path)
+        assert result["encoding"] == encoding and result["converted"] == (encoding != "UTF-8")
+        assert len(result["tracks"]) == i + 3
+        assert (await add(b, path))["tracks"] == result["tracks"]
+        assert await b.mpv.get("secondary-sid") == secondary
+        await cue(b, text, overlay=True)
+        assert path.read_bytes() == raw
+        print("ok  %s %s -> %s, cue %s, original intact, secondary unchanged" % (suffix, codec, encoding, text))
+
+    # This particular Big5 byte sequence can also be decoded as GB18030.
+    ambiguous = root / "private-ambiguous.srt"
+    ambiguous.write_bytes(srt("繁體中文").encode("big5"))
+    wrong = await add(b, ambiguous, encoding="GB18030")
+    assert wrong["encoding"] == "GB18030"
+    old = await b.mpv.get("sid")
+    tmp = Path(b._caption_files[old].path)
+    assert tmp.exists()
+    right = await submit(b, "control.subtitle", entry=b.entry, id=old, encoding="Big5")
+    assert right["encoding"] == "Big5" and len(right["tracks"]) == len(wrong["tracks"])
+    assert not tmp.exists()
+    await cue(b, "繁體中文", overlay=True)
+    for options in ({"id": secondary, "encoding": "Big5"}, {"id": await b.mpv.get("sid"), "encoding": "UTF-8"}):
+        try:
+            await submit(b, "control.subtitle", entry=b.entry, **options)
+        except BridgeError as exc:
+            assert exc.code in ("BAD_REQUEST", "INVALID_SUBTITLE")
+        else:
+            raise AssertionError("a bad encoding or the overlay was accepted")
+    await cue(b, "繁體中文", overlay=True)
+    print("ok  explicit encoding correction replaced one track and removed its previous copy")
+
+
+async def exercise(root, server):
+    class LocalBridge(Bridge):
+        def __init__(self, *args, **kw):
+            super().__init__(*args, **dict(kw, data_dir=str(root / "profile")))
+
+    def player(name):
+        return client(root, name, server.port, bridge=LocalBridge, extra=("--aid=auto", "--ao=null"))
+
+    movie, other = root / "片源甲.mkv", root / "片源乙.mkv"
+    async with player("first") as (b, _):
+        await open_paused(b, CHECK_VIDEO)
+        frame = root / "frame.jpg"
+        await b.mpv.command("screenshot-to-file", str(frame), "video")
+        clip = bilingual(frame.read_bytes())
+        for path in (movie, other):
+            path.write_bytes(clip)
+            path.with_suffix(".en.srt").write_text(srt("English"), encoding="utf-8")
+            path.with_suffix(".zh.srt").write_bytes(srt("中文外挂字幕").encode("gbk"))
+        await open_paused(b, movie)
+        await check_captions(b, root)
+        await submit(b, "control.audio_track", entry=b.entry, id=2)
+        state = await submit(b, "control.subtitles")
+        sid = next(t["id"] for t in state["tracks"] if t["language"] == "en")
+        await submit(b, "control.subtitle", entry=b.entry, id=sid)
+        await submit(b, "control.subtitle", entry=b.entry, delay=.35)
+        await submit(b, "control.subtitle", entry=b.entry, visible=False)
+        await submit(b, "control.track_preferences", audio="ja", subtitle="zho")
+        assert await b.mpv.get("aid") == 2 and await b.mpv.get("sub-delay") == .35
+        copies = [Path(c.path) for c in b._caption_files.values() if c.folder]
+        assert copies and all(p.exists() for p in copies)
+        await open_paused(b, other)
+        assert not any(p.exists() for p in copies)
+        assert await b.mpv.get("aid") == 1 and await b.mpv.get("sub-delay") == 0
+        assert await b.mpv.get("sub-visibility") is True
+        await cue(b, "中文外挂字幕")
+        state = await submit(b, "control.subtitles")
+        assert state["encoding"] == "GB18030" and state["converted"] and len(state["tracks"]) == 2
+        print("ok  next episode used preferred languages, converted auto-loaded GBK, reset delay and cleaned copies")
+        auto = Path(b._caption_files[await b.mpv.get("sid")].path)
+        assert auto.exists()
+    assert not auto.exists()
+    async with player("restart") as (b, _):
+        assert await submit(b, "control.track_preferences") == {"audio": "ja", "subtitle": "zho"}
+        await open_paused(b, movie)
+        assert await b.mpv.get("aid") == 2 and await b.mpv.get("sub-delay") == .35
+        assert await b.mpv.get("sub-visibility") is False
+        await submit(b, "control.subtitle", entry=b.entry, visible=True)
+        await cue(b, "English")
+        print("ok  same movie after process restart restored specific audio, caption, visibility and 350 ms")
+        external = root / "private-ambiguous.srt"
+        await add(b, external, encoding="Big5")
+        await submit(b, "control.subtitle", entry=b.entry, delay=-.2)
+        await open_paused(b, other)
+        await open_paused(b, movie)
+        assert await b.mpv.get("sub-delay") == 0
+        state = await add(b, external)
+        assert state["delay"] == -.2 and state["encoding"] == "Big5"
+        await cue(b, "繁體中文")
+        data = (root / "profile" / track_preferences.FILENAME).read_text(encoding="utf-8")
+        assert track_preferences.valid_settings(json.loads(data))
+        for marker in ("private", "sensitive", "片源", "字幕", "UTF-16", "yqk-sub-", ".mkv", ".srt"):
+            assert marker not in data
+        await submit(b, "control.track_preferences", clear=True)
+        await open_paused(b, movie)
+        assert await b.mpv.get("aid") == 1 and await b.mpv.get("sub-delay") == 0
+        await cue(b, "中文外挂字幕")
+        print("ok  manual re-add restored -200 ms, opaque profile, clear kept language defaults")
+
+
+async def main(root):
+    server = Server()
+    await server.start(host="127.0.0.1", port=0)
+    try:
+        await exercise(root, server)
+    finally:
+        await server.stop()
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory(prefix="yqk-local-tracks-") as temp:
+        asyncio.run(main(Path(temp)))

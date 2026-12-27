@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 1;
 export const NATIVE_HOST_NAME = "com.yiqikan.bridge";
-export const CLIENT_NAME = "yiqikan-ext/0.1.0";
+export const CLIENT_NAME = "yiqikan-ext/0.2.0";
 export const ORIGIN_ENTRY = "entry:browser-ext";
 export const QUEUE_PAGE_LIMIT = 50;
 export const MAX_URI_LEN = 2000;
@@ -52,7 +52,7 @@ export function isSupportedHttpUrl(raw) {
   const trimmed = raw.trim();
   try {
     const u = new URL(trimmed);
-    return u.protocol === "http:" || u.protocol === "https:";
+    return !u.username && !u.password && (u.protocol === "http:" || u.protocol === "https:");
   } catch {
     return false;
   }

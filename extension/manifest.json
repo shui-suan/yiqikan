@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8Mo64vExitspaxig8ZXF6GVU/L9dgVoXmF3LXJ3z6SIxxRUgqr3fumE2S4rcHzrBnjvKFFce93Z5wZ4IYBvpTHP4XFV9s3CNiJQ1naMezp8QBVV4WHcGRDgr04DSNoDuH6+gkQPzvmMV94fWwLBy8IwqJn+RNMfnIPQq9YeQMEwuk04hTclIMoTqed68rCRBVU+zXUPd14MFLysJgrpGNDKmb1BKzqXWUBuYULKqk6V4c0IwHSY9byrqhwmqQdfxkM93gqePcHPOEZIxLgluvf+oq8G/P2PlZmLSky1U5ZjpKBx6lo2aEMhbJ06Z3IOmQTj3vBJytnTDhFGCDgj2IQIDAQAB",
-  "name": "yiqikan 桥",
-  "version": "0.1.0",
-  "description": "在日常浏览器中随手收片并桥接到 mpv 播放（不篡改原网页，不拦截左键/中键）",
+  "name": "一起看 · 浏览器助手",
+  "version": "0.2.0",
+  "description": "把公开播放页或手动勾选的分集加入我的片单、当前房间片单。只入队，不打断正在播放的内容。",
   "permissions": [
     "contextMenus",
     "sidePanel",
@@ -18,7 +18,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "yiqikan 桥（打开侧边栏）"
+    "default_title": "一起看 · 打开片单"
   },
   "side_panel": {
     "default_path": "sidepanel.html"

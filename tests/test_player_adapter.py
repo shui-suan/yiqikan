@@ -72,12 +72,15 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(b.snapshot()["player"]["capabilities"].values()))
         for name in ("vlc", "mpc-hc", "mpc-be"):
             self.assertFalse(capabilities(name)["online_video"])
+            self.assertFalse(capabilities(name)["track_preferences"])
+            self.assertFalse(capabilities(name)["subtitle_encoding"])
+            self.assertFalse(capabilities(name)["video_color"])
             self.assertTrue(capabilities(name)["source_offset"])
         b = Bridge(self.p.path, cfg, data_dir=str(self.root), adapter=self.p)
         self.assertEqual(list(b._available_plugins()), ["sync"])
         self.assertEqual(b.snapshot()["player"], {"engine": "vlc", "capabilities": capabilities("vlc")})
         self.assertNotIn(str(self.root), json.dumps(b.snapshot()))
-        for kind in ("control.quality", "control.live_edge", "control.audio_tracks",
+        for kind in ("control.quality", "control.live_edge", "control.audio_tracks", "control.track_preferences",
                      "control.subtitle_file", "control.brightness", "playback.preview"):
             with self.assertRaises(BridgeError) as err:
                 await b.command(kind, {}, "entry:desktop")

@@ -134,6 +134,16 @@ input[type="url"]:focus { border-color: var(--beam); }
   word-break: break-all;
 }
 .row-actions { display: flex; gap: 8px; }
+.source { color: var(--mint); font-size: 12px; margin-bottom: 8px; word-break: break-word; }
+.hint { color: var(--dim); font-size: 12px; margin-top: 7px; overflow-wrap: anywhere; }
+#tab-actions button { padding-inline: 5px; }
+#series-preview { margin-top: 10px; }
+#series-preview input { accent-color: var(--beam); vertical-align: middle; }
+.series-list { max-height: min(35vh, 250px); overflow-y: auto; margin-bottom: 10px; }
+.series-list label { display: flex; gap: 6px; align-items: center; font-size: 12px; padding: 6px 3px; cursor: pointer; }
+.series-list label:hover, .series-list label:focus-within { background: var(--seam); }
+.series-list label span { min-width: 0; overflow-wrap: anywhere; }
+.series-list label small { margin-left: auto; color: var(--dim); }
 
 /* 正在播放 */
 .play-title {

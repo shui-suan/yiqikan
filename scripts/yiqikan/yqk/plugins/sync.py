@@ -23,6 +23,7 @@ from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_number, as_pos, f
                       live_page, report_label, room_title)
 from ..config import parse_hostport
 from ..diagnostics import SyncDiagnostics
+from ..ballot import read_state as read_ballot
 from ..live import probe_before_start
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
@@ -1330,6 +1331,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.joined = True
         elif t == "room":
             await self._on_snapshot(msg)
+        elif t == "ballot" and self._ballot and self._in_room():
+            state = read_ballot(msg.get("ballot"))
+            if state:
+                self._ballot = state
         elif t == "trash":
             self._set_trash([it for it in msg.get("items", []) if isinstance(it, dict)])
             self._changed()
@@ -1414,6 +1419,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self._forget_calibration()
         self.joined = True
         self._room_session = secrets.token_hex(12)
+        self._ballot = read_ballot(msg.get("ballot")) if self._desktop else None
         self.seek_undo = msg.get("seek_undo") is True
         self._start_hall(msg)
         again, self.entered = self.entered, True
@@ -1612,6 +1618,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.pending_ctl = self.user_seeking = self.own_seek = None
             self._room_clock_at = None
             self.joined = False
+            self._ballot = None
             self._reset_hall(reconnect=True)
             self.lua("state", {"connected": False})
             if self._was_connected:
@@ -1756,6 +1763,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                         on_status=lambda k, t: post(self._from_net, net, self._on_net_status, k, t), tls=tls)
         net.hall = self._hall_enabled()
         net.nitro = self._desktop
+        net.ballot = self._desktop
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
@@ -1799,6 +1807,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._follow_selection = False
         self._chat_log.clear()
         self._reset_hall()
+        self._ballot = None
         self.net.stop()
         self.net = None
         self.joined = False
