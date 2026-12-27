@@ -443,7 +443,7 @@
 
     let hall = null;
     const tools = global.YqkControls
-      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, hall: () => hall })
+      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, fmtTime, hall: () => hall })
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
     // 悬停时说清楚松手会跳到哪、影响谁。
@@ -465,7 +465,8 @@
         if (!st.room.active) return fmtTime(sec);
         const mine = el === elSeek && (isPrivateInRoom() || !canControlRoom() || (st.draggingSeek ? seekGesture?.personal : e.shiftKey));
         return fmtTime(sec) + (mine ? " · 仅自己" : " · 全房间");
-      }
+      },
+      note: (el, at, width) => tools.marks?.near(at, width) || ""
     }) : { follow() {}, hold() {}, drag() {}, release() {}, state() {}, hide() {}, apply() {}, destroy() {} };
 
     // 后排把片名和同步信号搬到顶栏。复用原控件（包括评论入口），离座时原样放回。
@@ -1728,6 +1729,8 @@
         hall?.update();
       } else if (type === "sleep.updated") {
         if (st.sleep && typeof payload?.active === "boolean") { st.sleep = payload; tools.sleepChanged(); }
+      } else if (type === "bookmark.updated") {
+        tools.marks?.updated(payload?.entry);
       } else if (type === "appearance.updated") {
         applyAppearance(payload || {});
       } else if (type === "queue.updated") {
@@ -2211,7 +2214,7 @@
       // 面板就在旁边时，房间、邀请和退出都在它上面，放映窗不重复摆
       const beside = st.role === "player" && st.panelVisible !== false && !st.fullscreen;
       const leaveHtml = beside ? "" :
-        '<button type="button" class="yqk-btn sm" data-act="drawer-leave" title="退出房间">退出房间</button>';
+        '<button type="button" class="yqk-btn sm" data-act="drawer-leave" title="退出房间">' + (inPlayer ? "退出房间" : "退出") + '</button>';
       let rightRoomHtml = "";
       if (inRoom && st.room.connecting) {
         rightRoomHtml = '<span class="yqk-connecting" role="status">重连中</span>' + leaveHtml;
@@ -2234,8 +2237,10 @@
 
       quick.hidden = inPlayer;
       if (!inPlayer) {
-        const top = '<div class="panel-grip" title="按住拖动窗口">' + icon("grip", 13) + logo(19) +
-          '<span>' + esc(inRoom ? st.room.name || "放映室" : "一起看") + '</span></div>' +
+        // 面板只有三百多像素宽。进了房，地方都让给房间名，标志先收起来。
+        const name = esc(st.room.name || "放映室");
+        const top = '<div class="panel-grip" title="按住拖动窗口">' + icon("grip", 13) +
+          (inRoom ? '<span title="' + name + '">' + name + '</span></div>' : logo(19) + '<span>一起看</span></div>') +
           '<div class="panel-room">' + rightRoomHtml + '</div>' +
           (client.panelCommand ? '<div class="panel-caption">' +
             '<button type="button" class="yqk-btn icon sm" data-act="win-pin" title="' + (panelPinned ? '取消面板置顶' : '面板置顶') + '" aria-label="面板置顶" aria-pressed="' + panelPinned + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3l8 8-3 1-4 4-1 4-9-9 4-1 4-4zM9 15l-6 6"/></svg></button>' +
@@ -4292,6 +4297,11 @@
           return;
         case "trash-restore":
           await restoreTrashItem(scopeAttr || st.trash.scope, id, false);
+          return;
+        case "undo-mark":
+          st.toast = null;
+          renderToast();
+          tools.marks?.undo();
           return;
         case "undo-trash":
           st.toast = null;

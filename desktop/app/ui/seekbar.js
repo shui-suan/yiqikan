@@ -126,7 +126,8 @@
     };
   }
 
-  function mount({ shell, stack, tracks, time, preview, notifyLayout }) {
+  // note(el, at, 滑块能走的宽度) 可选，返回要写在时间后面的一句话，比如附近那个书签的备注。
+  function mount({ shell, stack, tracks, time, preview, notifyLayout, note = () => "" }) {
     let skin = null, wavy = false, quiet = 0, stalled = false;
     const waves = global.YqkWave?.create(stack, tracks, el => el === tracks[0] && Boolean(el.closest(".is-personal-scope")));
     const seen = new Map(), held = new Map();
@@ -136,8 +137,9 @@
     tip.setAttribute("aria-hidden", "true");
     tip.setAttribute("data-hall-hole", "");
     tip.hidden = true;
-    const stamp = document.createElement("span");
-    tip.append(stamp);
+    const stamp = document.createElement("span"), aside = document.createElement("em");
+    aside.hidden = true;
+    tip.append(stamp, aside);
     const frames = thumbnails(tip, preview, point, notifyLayout);
     // 松手会跳到哪：一根竖线，加上从现在到那里的一段。
     const aim = document.createElement("i"), span = document.createElement("i");
@@ -157,10 +159,14 @@
       const { el, at } = aimed, box = el.getBoundingClientRect(), base = stack.getBoundingClientRect(), thumb = thumbOf(el);
       if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
       const x = k => box.left - base.left + thumb / 2 + k * (box.width - thumb);
-      const second = Math.round(at * Number(el.max)), text = time(el, second, aimed);
+      const second = Math.round(at * Number(el.max)), text = time(el, second, aimed), more = note(el, at, box.width - thumb);
       const rear = shell.classList.contains("hall-room");
-      const changed = tip.hidden || stamp.textContent !== text;
-      if (changed) stamp.textContent = text;
+      const changed = tip.hidden || stamp.textContent !== text || aside.textContent !== more;
+      if (changed) {
+        stamp.textContent = text;
+        aside.textContent = more;
+        aside.hidden = !more;
+      }
       if (rear) lookAt(at);
       frames.aim(second);
       if (rear && !tip.hasAttribute("data-video-hole")) tip.setAttribute("data-video-hole", "");

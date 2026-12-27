@@ -30,6 +30,12 @@
   margin-bottom: 3px;
   border-radius: 6px;
 }
+/* 附近有书签时，时间后面跟着写它的备注。有预览图就单独一行，太长的截断。 */
+.yqk-seek-tip em { display: inline-block; max-width: 15em; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; font-style: normal; color: var(--yqk-accent); }
+.yqk-seek-tip em[hidden] { display: none; }
+.yqk-seek-tip:has(img) em { display: block; max-width: none; margin: 0 5px; }
+.yqk-seek-tip:has(img) em[hidden] { display: none; }
+.hall-room .yqk-seek-tip em { color: #ffcf6b; }
 /* 画中画没有标题行，提示会伸出播控栏，被视频盖住一半。 */
 .cinema.mini .yqk-seek-tip { display: none; }
 

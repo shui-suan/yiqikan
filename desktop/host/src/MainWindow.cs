@@ -821,6 +821,7 @@ namespace Yiqikan
                         if (d.ShowDialog(DialogOwner(fromPanel)) != DialogResult.OK) return Json.Obj("cancelled", true);
                         return await OpenSubtitle(d.FileNames, Json.Get(p, "entry"));
                     }
+                case "window.save_text": return SaveText(p, fromPanel);
                 case "window.open_files":
                     using (var d = new OpenFileDialog())
                     {
@@ -831,6 +832,29 @@ namespace Yiqikan
                         return await Open(d.FileNames, Json.Str(p, "mode") != "queue");
                     }
                 default: throw new AppError("BAD_REQUEST", "不认识的请求：" + type);
+            }
+        }
+
+        /// <summary>把网页给的一段文字存成 Markdown 文档。存到哪由用户在保存窗口里选，网页看不到路径。</summary>
+        object SaveText(Dictionary<string, object> p, bool fromPanel)
+        {
+            string text = Json.Str(p, "text") ?? "";
+            if (text.Length == 0 || text.Length > 65536) throw new AppError("INVALID_TEXT", "没有可以保存的内容");
+            using (var d = new SaveFileDialog())
+            {
+                d.Title = "保存观影票根";
+                d.FileName = "Yiqikan.md";
+                d.Filter = "Markdown 文档|*.md";
+                d.DefaultExt = "md";
+                d.RestoreDirectory = true;
+                if (d.ShowDialog(DialogOwner(fromPanel)) != DialogResult.OK) return Json.Obj("cancelled", true);
+                try { File.WriteAllText(d.FileName, text, new System.Text.UTF8Encoding(false)); }
+                catch (Exception e)
+                {
+                    if (!(e is IOException || e is UnauthorizedAccessException)) throw;
+                    throw new AppError("SAVE_FAILED", "没能写进这个位置，请换一个文件夹再试");
+                }
+                return Json.Obj("saved", true);
             }
         }
 

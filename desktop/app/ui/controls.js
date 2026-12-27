@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, hall = () => null }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, fmtTime, hall = () => null }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -35,6 +35,7 @@
       button("brightness", "sun", "亮度 · 画面左半边滚轮") +
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
     rate.insertAdjacentHTML("afterend", button("sleep", "sleep", "睡前定时"));
+    $("#yqk-btn-live").insertAdjacentHTML("afterend", button("marks", "flag", "书签 · 按 B 直接插眼"));      // 挨着时间放，记的就是这个时间
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
     // Keep overlays beside the slot. A child of the slot would hide the entire native video.
     // data-float：宿主照着样子贴在画面上，见 floats.js。
@@ -66,6 +67,13 @@
     const bed = $("#yqk-btn-sleep");
     const timer = window.YqkSleep?.create({ st, client, got(state) { st.sleep = state; sleepChanged(); }, redraw() { bedShape = ""; paintSleep(); } });
     let bedShape = "", bedText = null;
+    const flag = $("#yqk-btn-marks");
+    flag.hidden = true;
+    const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() {
+      flag.hidden = !marks.on();
+      if (flag.hidden && menu === "marks") close();
+    } });
+    let audio = { entry: null, tracks: [] };
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
     const fail = err => showToast("error", err?.message || "暂时无法调节");
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
@@ -184,7 +192,7 @@
       }
       wide.hidden = own && !!st.fullscreen;                 // 全屏时上下栏本来就会收起
       if (pb.loaded && !hadPlayback) wake();
-      if (menu === "subtitles" && subtitleEntry !== pb.entry) close();
+      if ((menu === "subtitles" || menu === "audio") && subtitleEntry !== pb.entry) close();
       if (menu === "danmaku") {
         const visible = panel.querySelector("[data-action=overlay]");
         if (visible) {
@@ -223,6 +231,7 @@
         if (seat.hidden && menu === "hall") close();
       }
       paintSleep();
+      marks?.watch();
       if (menu === "volume" || menu === "brightness") refreshSlider();
       if (menu === "rate") {
         const c = st.room.catchup;
@@ -349,6 +358,7 @@
       panel.classList.remove("is-keys");
       panel.hidden = true;
       panel.replaceChildren();
+      marks?.close();
       menu = "";
       wake();
       layout();
@@ -444,13 +454,71 @@
         place();
       } catch (err) { if (seq === qualityRequest) { close(); fail(err); } }
     }
+    // 片源里写的是语言代码，两位三位的都有，换成中文名字。压制组常写的 chs、cht 不是标准代码，中文也只分简繁，单独认。
+    const tongues = new Intl.DisplayNames(["zh-CN"], { type: "language", fallback: "none" });
+    function tongue(code) {
+      const lang = (code || "").toLowerCase().replace(/_/g, "-");
+      if (!lang || lang === "und") return "";
+      if (/^(cht|tc)$|^(zh|chi|zho)-(.*-)?(hant|tw|hk|mo)\b/.test(lang)) return "繁体中文";
+      if (/^(chs|sc)$|^(zh|chi|zho)-/.test(lang)) return "简体中文";
+      try { return { cn: "中文", jp: "日语", kr: "韩语" }[lang] || tongues.of(lang) || code; }
+      catch { return code; }
+    }
     function trackLabel(t) {
-      const lang = (t.language || "").toLowerCase();
-      const language = { zh: "中文", chi: "中文", zho: "中文", ja: "日语", jpn: "日语",
-        eng: "英语", en: "英语", ko: "韩语", kor: "韩语" }[lang] || t.language;
-      const label = [language, (t.codec || "").toUpperCase(), t.external ? "外接" : ""].filter(Boolean);
+      const label = [tongue(t.language), (t.codec || "").toUpperCase(), t.external ? "外接" : ""].filter(Boolean);
       return t.id + " · " + (label.join(" · ") || "字幕轨");
     }
+    // 音轨：打开字幕这组菜单时才问一次，不到两条就不占位置。
+    async function readAudio(data) {
+      const asked = st.playback.entry;
+      try {
+        const info = data || await client.request("control.audio_tracks", {});
+        if (info?.entry !== st.playback.entry || !Array.isArray(info.tracks)) return;
+        audio = info;
+      } catch (err) {                                      // 旧版后端不认识这个请求，当作没有
+        if (asked === st.playback.entry && err?.code !== "BAD_REQUEST" && menu === "audio") fail(err);
+      }
+      paintAudio();
+    }
+    const voices = () => audio.entry === st.playback.entry && audio.tracks.length > 1 ? audio.tracks : [];
+    function paintAudio() {
+      const tab = panel.querySelector("[data-action=audio]"), host = panel.querySelector("#audio-list"), list = voices();
+      if (tab && tab.hidden === !!list.length) tab.hidden = !list.length;
+      if (!host) return;
+      if (!list.length) { host.textContent = "这部片子只有一条音轨"; return place(); }
+      const names = list.map((t, i) => tongue(t.language) || "音轨 " + (i + 1));
+      const at = host.contains(document.activeElement) && document.activeElement.dataset.voice;
+      host.innerHTML = '<div class="tool-sub-tracks" role="group" aria-label="音轨"></div><small>' + (st.room.active ? "只换自己这边的声音，" : "") + '换片后恢复默认。</small>';
+      list.forEach((t, i) => {
+        const b = document.createElement("button"), same = names.slice(0, i).filter(n => n === names[i]).length;      // 同一种语言有好几条时编上号
+        b.type = "button";
+        b.className = "yqk-btn sm";
+        b.dataset.voice = String(t.id);
+        b.dataset.name = names[i] + (same ? " " + (same + 1) : "");
+        b.setAttribute("aria-pressed", String(t.selected));
+        b.append(Object.assign(document.createElement("span"), { textContent: b.dataset.name }), Object.assign(document.createElement("small"), { textContent: (t.codec || "").toUpperCase() }));
+        host.firstElementChild.append(b);
+      });
+      if (at) host.querySelector('[data-voice="' + at + '"]')?.focus({ preventScroll: true });
+      place();
+    }
+    let voicing = false;
+    async function pickAudio(target) {
+      const entry = subtitleEntry, { voice, name } = target.dataset;
+      if (voicing || target.getAttribute("aria-pressed") === "true") return;
+      voicing = true;
+      try {
+        const info = await client.request("control.audio_track", { entry, id: Number(voice) });
+        if (entry !== st.playback.entry) return;
+        await readAudio(info);
+        notice("音轨 · " + name);
+      } catch (err) { fail(err); if (entry === st.playback.entry) await readAudio(); }
+      finally { voicing = false; }
+    }
+    const nudge = n => {
+      const hint = "字幕" + (n < 0 ? "提前 " : "延后 ") + Math.abs(n) + " 秒";
+      return '<button type="button" class="yqk-btn sm plain" data-shift="' + n + '" title="' + hint + '" aria-label="' + hint + '">' + (n < 0 ? "−" : "+") + Math.abs(n) + '</button>';
+    };
     async function readSubtitles(data, focusSelector) {
       const host = panel.querySelector("#subtitle-list");
       if (!host) return;
@@ -465,10 +533,9 @@
             '<small>也可直接拖入 SRT、ASS、SSA、VTT 或 LRC 字幕，仅自己可见。</small>') +
           (selected ? '<div class="tool-row"><span>显示字幕</span>' +
             option('data-action="subtitle-toggle"', info.visible ? "已显示" : "已隐藏", info.visible) + '</div>' +
-            '<div class="tool-row"><span>字幕时间</span><output></output></div>' +
-            '<div class="tool-sub-shift"><button class="yqk-btn sm" data-shift="-0.1">提前 0.1</button>' +
-            '<button class="yqk-btn sm quiet" data-shift="0">重置</button>' +
-            '<button class="yqk-btn sm" data-shift="0.1">延后 0.1</button></div>' : "");
+            (info.can_delay ? '<div class="tool-row"><span>字幕时间</span><button type="button" class="yqk-btn sm plain" data-shift="0">归零</button></div>' +
+              '<div class="tool-sub-shift" role="group" aria-label="字幕时间">' + nudge(-.5) + nudge(-.1) + '<output></output>' + nudge(.1) + nudge(.5) + '</div>' +
+              '<small>加是晚一点出现，不影响弹幕。</small>' : "") : "");
         for (const track of info.tracks) {
           const button = document.createElement("button");
           button.type = "button";
@@ -479,18 +546,32 @@
           button.disabled = track.secondary;
           host.querySelector(".tool-sub-tracks").append(button);
         }
-        if (selected) {
-          host.dataset.delay = String(info.delay);
-          host.querySelector("output").textContent = (info.delay > 0 ? "+" : "") + Number(info.delay.toFixed(3)) + " 秒";
-          for (const b of host.querySelectorAll("[data-shift]")) {
-            b.disabled = b.dataset.shift === "0" ? !info.delay : Math.abs(info.delay + Number(b.dataset.shift)) > 30;
-          }
-        }
+        paintShift(host, info);
         place();
         if (focusSelector) host.querySelector(focusSelector)?.focus({preventScroll: true});
       } catch (err) {
         if (current()) { host.textContent = err.message || "无法读取字幕"; place(); }
       }
+    }
+    function paintShift(host, info) {
+      const out = host.querySelector("output");
+      if (!out) return;
+      host.dataset.delay = String(info.delay);
+      out.textContent = info.delay ? (info.delay > 0 ? "晚 " : "早 ") + Number(Math.abs(info.delay).toFixed(3)) + " 秒" : "0 秒";
+      for (const b of host.querySelectorAll("[data-shift]")) {
+        const spent = b.dataset.shift === "0" ? !info.delay : Math.abs(info.delay + Number(b.dataset.shift)) > 30;
+        b.setAttribute("aria-disabled", String(spent));      // 不用 disabled，刚按过的那颗一禁用，键盘焦点就掉了
+      }
+    }
+    // 连着按几下，每一下都算数。按顺序发给后端，由它在实际的值上加减，这里只改数字，不重画列表。
+    let shifting = Promise.resolve();
+    function shift(host, step) {
+      const entry = subtitleEntry;
+      return shifting = shifting.then(async () => {
+        if (!host.isConnected || entry !== st.playback.entry) return;
+        try { paintShift(host, await client.request("control.subtitle", step ? { entry, step } : { entry, reset: true })); }
+        catch (err) { fail(err); if (host.isConnected) await readSubtitles(); }
+      });
     }
     async function editSubtitles(target) {
       const host = target.closest("#subtitle-list");
@@ -504,9 +585,8 @@
         args = {visible: target.getAttribute("aria-pressed") !== "true"};
         focus = "[data-action=subtitle-toggle]";
       } else if ("shift" in target.dataset) {
-        const step = Number(target.dataset.shift);
-        args = {delay: step ? Number((Number(host.dataset.delay) + step).toFixed(3)) : 0};
-        focus = '[data-shift="' + step + '"]';
+        if (target.getAttribute("aria-disabled") !== "true") await shift(host, Number(target.dataset.shift));
+        return;
       }
       host.setAttribute("aria-busy", "true");
       try {
@@ -559,13 +639,15 @@
       close();
       if (same && !fresh) return;
       menu = kind;
-      const textTracks = kind === "danmaku" || kind === "subtitles";
+      const textTracks = kind === "danmaku" || kind === "subtitles" || kind === "audio";
       focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
-      const titles = { keys: "快捷键和手势", sleep: "睡前定时", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
+      panel.classList.toggle("is-marks", kind === "marks");
+      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
       let body;
       if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
+      else if (kind === "marks") body = '<div class="marks-box" tabindex="-1"></div>';
       else if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
       else if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
@@ -589,25 +671,32 @@
       else if (kind === "subtitles") {
         subtitleEntry = st.playback.entry;
         body = '<div id="subtitle-list">正在读取字幕…</div>';
+      } else if (kind === "audio") {
+        subtitleEntry = st.playback.entry;
+        body = '<div id="audio-list"></div>';
       }
       else if (kind === "hall") body = hall().menu();
       else body = danmaku();
       const title = textTracks ? '<div class="tool-seg tool-caption-tabs">' +
         option('data-action="danmaku"', "弹幕", kind === "danmaku") +
-        option('data-action="subtitles"', "字幕", kind === "subtitles") + '</div>' : '<strong>' + titles[kind] + '</strong>';
+        option('data-action="subtitles"', "字幕", kind === "subtitles") +
+        option('data-action="audio"' + (voices().length ? "" : " hidden"), "音轨", kind === "audio") + '</div>' : '<strong>' + titles[kind] + '</strong>';
       panel.innerHTML = '<div class="tool-row">' + title +
-        '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">×</button></div>' + body;
-      panel.setAttribute("aria-label", textTracks ? "字幕与弹幕" : titles[kind]);
+        '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">' + icon("close", 14) + '</button></div>' + body;
+      panel.setAttribute("aria-label", textTracks ? "弹幕、字幕和音轨" : titles[kind]);
       panel.hidden = false;
       if (kind === "hall") hall().bind(panel);
-      else if (kind !== "sleep") for (const input of panel.querySelectorAll("input")) {
+      else for (const input of panel.querySelectorAll("input[type=range]")) {
         input.dataset.initial = input.value;
         paint(input);
       }
+      if (kind === "marks") marks.open(panel.querySelector(".marks-box"));
       update();
       place();
       if (kind === "quality") qualities();
       if (kind === "subtitles") readSubtitles();
+      if (kind === "audio") paintAudio();
+      if (textTracks && st.playback.loaded) readAudio();
       wake();
     }
 
@@ -795,7 +884,7 @@
       const k = e.key.toLowerCase();
       if (k === "l") {
         if (!e.repeat) setLocked(!st.locked);
-      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "end", "f", "w", "p", "m", "j", "v"].includes(k)) {
+      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "end", "b", "f", "w", "p", "m", "j", "v"].includes(k)) {
         if (!e.repeat) lockedHint();
       } else if (st.playback.live && (k === "arrowleft" || k === "arrowright" || k === "end")) {
         if (e.repeat) { /* 按着不放也只说一次 */ }
@@ -823,6 +912,8 @@
         if (!e.repeat) show("subtitles");
       } else if (k === "v" && st.playback.loaded) {
         if (!e.repeat) toggleVisibility().catch(fail);
+      } else if (k === "b" && st.playback.loaded) {
+        if (!e.repeat) marks?.quick(e.shiftKey);
       } else if (k === "arrowup" || k === "arrowdown") {
         step(e.shiftKey ? "brightness" : "volume", k === "arrowup" ? 1 : -1);
       } else return false;
@@ -861,6 +952,7 @@
     on(panel, "input", e => {
       const input = e.target;
       if (menu === "sleep") return timer.typing(input.value);
+      if (menu === "marks") return marks.typing(input.value);
       if (input.type !== "range" || menu === "hall") return;
       paint(input);
       if (menu === "brightness" || menu === "volume") adjust(menu, +input.value);
@@ -869,6 +961,8 @@
       const target = e.target.closest("button");
       if (!target) return;
       if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
+      if (menu === "marks" && (target.dataset.mark || target.dataset.markAct)) { marks.click(target); return; }
+      if (target.dataset.voice) { await pickAudio(target); return; }
       if (target.dataset.rateScope) {
         rateScope = target.dataset.rateScope === "room" ? "room" : "personal";
         update();
@@ -886,7 +980,7 @@
       try {
         if (target.closest("#subtitle-list")) { await editSubtitles(target); return; }
         switch (target.dataset.action) {
-          case "danmaku": case "subtitles":
+          case "danmaku": case "subtitles": case "audio":
             if (menu !== target.dataset.action) show(target.dataset.action);
             break;
           case "overlay": await toggleVisibility(); break;
@@ -1020,12 +1114,14 @@
     }
     paintLock();
     on(panel, "submit", e => {
-      if (!e.target.matches(".sleep-own")) return;
       e.preventDefault();
+      if (e.target.matches(".mark-form")) return marks.submit();
+      if (!e.target.matches(".sleep-own")) return;
       document.activeElement?.blur();
       timer.own(e.target);
     });
-    return { event, update, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", destroy() {
+    return { event, update, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, destroy() {
+      marks?.destroy();
       letGo();
       size.disconnect();
       abort.abort();

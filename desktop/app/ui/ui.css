@@ -1530,7 +1530,7 @@ h1, h2, h3, p { margin: 0; }
 .panel-grip span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .panel-room { padding: 2px; border: 1px solid var(--yqk-line); border-radius: 9px; background: var(--yqk-surface-input); }
 .panel-room .yqk-peers { display: none; }
-.panel-room .yqk-btn.sm { background: transparent; border: none; padding: 0 8px; height: 24px; font-size: 12px; }
+.panel-room .yqk-btn.sm { background: transparent; border: none; padding: 0 7px; height: 24px; font-size: 12px; }
 .panel-room [data-act="drawer-leave"] {
   color: var(--yqk-text);
   background: var(--yqk-surface-pill-active);

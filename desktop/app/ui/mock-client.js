@@ -69,6 +69,9 @@
       panelVisible: true,
       prefs: { end: "stay", follow: "ready" },
       sleep: { rev: 0, active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false },
+      voice: 1,
+      captions: { visible: true, delay: 0, id: 1 },
+      marks: {}, markSeq: 0,                    // 书签按影片分开放
       queueRev: 1,
       queue: [],
       trash: [],
@@ -473,6 +476,8 @@
         return { copied: true };
       }
 
+      if (type === "window.save_text") return { cancelled: true };      // 预览页没有保存窗口
+
       if (type === "window.copy_image") {
         const raw = Uint8Array.from(atob(p.png), c => c.charCodeAt(0));
         await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([raw], { type: "image/png" }) })]);
@@ -783,6 +788,55 @@
           set({ active: true, mode: "episode", entry: p.entry });
         } else if (type === "sleep.set") set({ active: true, mode: "countdown", seconds: p.seconds, remaining_seconds: p.seconds, fade_seconds: p.fade_seconds });
         return Object.assign({}, sim.sleep);
+      }
+      if (type === "control.audio_tracks" || type === "control.audio_track") {
+        if (!sim.playback.loaded) throw { code: "PLAYER_UNAVAILABLE", message: "还没有正在播放的影片" };
+        if (type === "control.audio_track") {
+          if (p.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "影片已切换或尚未就绪" };
+          sim.voice = p.id;
+        }
+        return { entry: sim.playback.entry, tracks: [["jpn", "flac"], ["chi", "aac"]].map(function (t, i) { return { id: i + 1, selected: sim.voice === i + 1, language: t[0], codec: t[1] }; }) };
+      }
+      if (type === "control.subtitles" || type === "control.subtitle") {
+        const c = sim.captions;
+        if (type === "control.subtitle") {
+          if (p.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "影片已切换或尚未就绪" };
+          if ("id" in p) Object.assign(c, { id: p.id, delay: 0 });
+          else if ("visible" in p) c.visible = p.visible;
+          else c.delay = p.reset ? 0 : Number(("step" in p ? c.delay + p.step : p.delay).toFixed(3));
+        }
+        return { entry: sim.playback.entry, visible: c.visible, can_delay: true, delay: c.delay, tracks: [["chi", "ass"], ["jpn", "subrip"]].map(function (t, i) {
+          return { id: i + 1, selected: c.id === i + 1, secondary: false, language: t[0], codec: t[1], external: false }; }) };
+      }
+      if (type.startsWith("bookmark.")) {
+        const pb = sim.playback, entry = pb.entry;
+        if (p.entry !== entry) throw { code: "STALE_MEDIA", message: "影片已切换或尚未就绪" };
+        if (pb.live) throw { code: "LIVE_STREAM", message: "直播没有固定时间轴，不能加书签" };
+        const all = sim.marks[pb.item_id] = sim.marks[pb.item_id] || [], page = function () { return { entry: entry, items: all.map(function (m) { return Object.assign({}, m); }), limit: 80 }; };
+        const at = all.findIndex(function (m) { return m.id === p.id; });
+        if (type === "bookmark.list") return page();
+        if (type === "bookmark.add") {
+          if (all.length >= 80) throw { code: "BOOKMARK_FULL", message: "这部影片的书签已满，请先删掉几个" };
+          const item = { id: "bm_" + ++sim.markSeq, pos: Number((p.pos == null ? pb.pos : p.pos).toFixed(3)), note: p.note || "", highlight: Boolean(p.highlight) };
+          all.push(item);
+          all.sort(function (a, b) { return a.pos - b.pos; });
+          emit("bookmark.updated", { entry: entry });
+          return { entry: entry, item: Object.assign({}, item) };
+        }
+        if (type === "bookmark.export") return { entry: entry, filename: "Yiqikan.md", markdown: "# 一起看 · 观影票根\n\n**影片** " + (pb.kind === "url" ? "在线影片" : "本机影片") + "\n\n## 书签（" + all.length + "）\n\n" +
+          all.map(function (m, i) { return "- " + new Date(m.pos * 1000).toISOString().slice(11, 23) + " · " + (m.highlight ? "高能 " : "书签 ") + String(i + 1).padStart(2, "0") + "\n"; }).join("") };
+        if (at < 0) throw { code: "BOOKMARK_NOT_FOUND", message: "这个书签已不在了" };
+        if (type === "bookmark.remove") {
+          all.splice(at, 1);
+          emit("bookmark.updated", { entry: entry });
+          return page();
+        }
+        if (type === "bookmark.jump") {
+          pb.pos = all[at].pos;
+          if (sim.room.active && sim.room.following) { sim.room.following = false; pushRoom(); }
+          pushPlayback();
+          return { entry: entry, pos: pb.pos };
+        }
       }
       if (type === "control.toggle_pause") {
         sim.playback.paused = !sim.playback.paused;
