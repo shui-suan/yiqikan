@@ -62,7 +62,11 @@ class BrowserBridge(unittest.IsolatedAsyncioTestCase):
 
     async def test_single_is_queue_only_and_session_bound(self):
         ask = self.browser.ask
-        for url in (LIVE, BV + "?p=7", "https://www.youtube.com/watch?v=abcdefghijk"):
+        pages = (LIVE, BV + "?p=7", "https://www.bilibili.com/bangumi/play/ep123",
+                 "https://www.youtube.com/watch?v=abcdefghijk", "https://www.youtube.com/@%E7%8C%AB/live",
+                 "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv/live",
+                 "https://www.twitch.tv/sample_channel", "https://www.twitch.tv/videos/123456")
+        for url in pages:
             result = await ask("browser.room.add", url=url, room_session=SESSION)
             self.assertTrue(result["ok"], result)
             msg = self.room.net.send.call_args.args[0]
@@ -71,7 +75,7 @@ class BrowserBridge(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(SESSION, str(msg))
         self.room._room_session = "b" * 24
         self.assertEqual(code(await ask("browser.room.add", url=LIVE, room_session=SESSION)), "STALE_ROOM")
-        self.assertEqual(self.room.net.send.call_count, 3)
+        self.assertEqual(self.room.net.send.call_count, len(pages))
         self.assertEqual(self.bridge.store.page()["total"], 0)
         self.room.net.send.return_value = False
         self.assertEqual(code(await ask("browser.room.add", url=BV, room_session="b" * 24)), "NOT_IN_ROOM")
@@ -79,6 +83,13 @@ class BrowserBridge(unittest.IsolatedAsyncioTestCase):
 
     async def test_rejects_extra_fields_and_private_urls_before_room_send(self):
         ask = self.browser.ask
+        for url in ("https://www.twitch.tv/settings", "https://www.twitch.tv/user/clip/secret",
+                    "https://www.twitch.tv/channel?token=secret", "https://www.twitch.tv/videos/123#secret",
+                    "https://www.twitch.tv/Sample", "https://m.twitch.tv/sample", "https://b23.tv/abc",
+                    "https://www.youtube.com/@name/live?auth=secret", "https://www.youtube.com/@name%2Flive",
+                    "https://www.youtube.com/user/../live", "https://www.youtube.com/@name/%6Cive",
+                    "https://www.youtube.com/@name/live/", "https://www.youtube.com/@name/live#private"):
+            self.assertEqual(code(await ask("browser.room.add", url=url, room_session=SESSION)), "INVALID_MEDIA", url)
         for payload in [dict(url=BV + "?token=secret"), dict(url="https://u:p@live.bilibili.com/123"),
                         dict(url="file:///C:/secret"), dict(url="https://127.0.0.1/a.m3u8"),
                         dict(url=LIVE, play=True), dict(url=LIVE, title="private"), dict(url=LIVE, headers={})]:
@@ -137,6 +148,12 @@ class Standby(unittest.IsolatedAsyncioTestCase):
     async def ask(self, kind, **payload):
         await self.host.handle(dict(v=1, kind="req", type=kind, origin="entry:browser-ext", id="ext", payload=payload))
         return self.host.send.call_args.args[0]
+
+    async def test_channel_recognition_does_not_grant_playback_trust(self):
+        with patch.object(self.host, "_start", new=AsyncMock()) as start:
+            result = await self.ask("open", input="https://www.twitch.tv/sample_channel", trust_once=False)
+            self.assertEqual(code(result), "UNTRUSTED_DOMAIN")
+            start.assert_not_awaited()
 
     async def test_standby_preview_and_personal_only_never_launch(self):
         with patch.object(self.host, "_start", new=AsyncMock()) as start, \

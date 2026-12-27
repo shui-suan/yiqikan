@@ -1,7 +1,7 @@
 // yiqikan 桥侧边栏逻辑（仅通过 background.js 通信；所有文本走 textContent 防 XSS）
 
 import { fmtTime, isSupportedHttpUrl } from "./protocol.js";
-import { publicPage, tabKey } from "./pages.js";
+import { mediaInput, publicPage, tabKey } from "./pages.js";
 
 const elStatusDot = document.getElementById("status-dot");
 const elStatusMsg = document.getElementById("status-msg");
@@ -85,7 +85,7 @@ function renderSendControls() {
   const room = currentState?.room;
   const busy = Boolean(pendingAction);
   elTabTitle.textContent = activeTab?.title || page?.label || "暂未识别到视频";
-  document.getElementById("tab-source").textContent = page?.label || "支持 B 站或 YouTube 公开播放页，其他网址可在下方粘贴";
+  document.getElementById("tab-source").textContent = page?.label || "支持 B 站、YouTube 和 Twitch 公开播放页，也可在下方粘贴分享文案";
   const snap = currentState?.snapshot;
   const caps = currentState?.bridgeReady && snap?.mpv_running ? snap.player?.capabilities : null;
   const localOnly = caps?.online_video === false;
@@ -103,7 +103,7 @@ function renderSendControls() {
   btnSeries.hidden = !page?.series || caps?.series === false;
   btnSeries.disabled = busy;
   btnSeries.textContent = pendingAction === "ui.series_resolve" ? "正在读取公开分集…"
-    : preview ? "收起选集" : (page?.series?.startsWith("https://www.youtube.com/") ? "选集 · YouTube 播放列表" : "选集 · B站分P / 合集");
+    : preview ? "收起选集" : (page?.series?.startsWith("https://www.youtube.com/") ? "选集 · YouTube 播放列表" : "选集 · B站分 P / 番剧 / 合集");
   btnSeries.setAttribute("aria-expanded", String(Boolean(preview)));
   seriesPreview.hidden = !preview;
   if (preview) {
@@ -201,12 +201,14 @@ function renderState(state) {
     ? (pb.title || "播放器空闲中")
     : "播放器未启动，可先整理片单";
 
-  const hasDur = mpvRunning && typeof pb.dur === "number" && pb.dur > 0;
+  const live = mpvRunning && pb.live === true;
+  const hasDur = mpvRunning && !live && typeof pb.dur === "number" && pb.dur > 0;
   const hasPos = mpvRunning && typeof pb.pos === "number" && pb.pos >= 0;
   btnTogglePause.disabled = !mpvRunning || (!pb.title && !hasPos);
   btnTogglePause.textContent = pb.paused ? "播放" : "暂停";
 
-  elSeekBar.disabled = !mpvRunning || !hasDur;
+  elSeekBar.hidden = live;
+  elSeekBar.disabled = !hasDur;
   if (hasDur && !seekingDrag) {
     elSeekBar.max = String(Math.floor(pb.dur));
     elSeekBar.value = String(Math.min(Math.floor(pb.dur), Math.floor(pb.pos || 0)));
@@ -214,7 +216,7 @@ function renderState(state) {
     elSeekBar.max = "100";
     elSeekBar.value = "0";
   }
-  elPlayTime.textContent = mpvRunning ? `${fmtTime(pb.pos)} / ${fmtTime(pb.dur)}` : "--:-- / --:--";
+  elPlayTime.textContent = live ? "直播中" : mpvRunning ? `${fmtTime(pb.pos)} / ${fmtTime(pb.dur)}` : "--:-- / --:--";
 
   // 个人待播队列（装桥后只认本机分页队列；若存在迁移失败保留的离线异常项，一并保留提示）
   const qPage = snap.queue && typeof snap.queue === "object" && Array.isArray(snap.queue.items)
@@ -350,6 +352,7 @@ btnQueueMore.addEventListener("click", () => {
 });
 
 btnTabOpen.addEventListener("click", () => {
+  if (tabKey(activeTab)) return sendFromTab("ui.open_current_tab");
   sendBg({ cmd: "ui.open_current_tab" });
 });
 
@@ -394,20 +397,42 @@ elSeekBar.addEventListener("change", () => {
   sendBg({ cmd: "ui.seek", pos: Number(elSeekBar.value) });
 });
 
-manualForm.addEventListener("submit", async (e) => {
+function previewManual() {
+  const hint = document.getElementById("manual-hint");
+  const item = mediaInput(inputManualUrl.value);
+  hint.hidden = !inputManualUrl.value.trim();
+  hint.textContent = !item.ok ? item.message : item.label
+    ? item.label + (item.startPos ? " · 从 " + fmtTime(item.startPos) : "")
+    : "通用网址将完整保存到个人片单，请先核对是否含私密参数";
+  return item;
+}
+
+inputManualUrl.addEventListener("input", previewManual);
+inputManualUrl.addEventListener("paste", (e) => {
+  // A single-line input otherwise joins the title, URL and trailing prose.
+  const text = e.clipboardData?.getData("text/plain");
+  if (!text || !/[\r\n]/.test(text)) return;
   e.preventDefault();
-  const url = inputManualUrl.value.trim();
-  if (!url) return;
-  const res = await sendBg({ cmd: "ui.queue_add_url", url });
-  if (res && res.ok) inputManualUrl.value = "";
+  inputManualUrl.setRangeText(text.replace(/[\r\n]/g, " "), inputManualUrl.selectionStart, inputManualUrl.selectionEnd, "end");
+  previewManual();
 });
 
-btnManualPlay.addEventListener("click", async () => {
-  const url = inputManualUrl.value.trim();
-  if (!url) return;
-  const res = await sendBg({ cmd: "ui.open_url", url });
-  if (res && res.ok) inputManualUrl.value = "";
+async function sendManual(cmd) {
+  const original = inputManualUrl.value;
+  const item = previewManual();
+  if (!item.ok) return;
+  const res = await sendBg({ cmd, url: item.url, start_pos: item.startPos });
+  if (res?.ok && original === inputManualUrl.value) {
+    inputManualUrl.value = "";
+    previewManual();
+  }
+}
+
+manualForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  return sendManual("ui.queue_add_url");
 });
+btnManualPlay.addEventListener("click", () => sendManual("ui.open_url"));
 
 btnQueueClear.addEventListener("click", () => {
   sendBg({ cmd: "ui.queue_clear" });

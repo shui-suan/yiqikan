@@ -20,12 +20,12 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 
 | 组名 | 范围 |
 | --- | --- |
-| `core` | 桥、日志和数据隐私、片单与历史、媒体加载、聊天、弹幕、存储异常及打包输入 |
-| `market` | 双版本静态索引、插件生命周期、外观事件、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
+| `core` | 桥、日志和数据隐私、片单与历史、媒体加载、组件刷新、浏览器投送、聊天、弹幕、存储异常及打包输入 |
+| `market` | 三版静态索引、插件生命周期、`market.activate` 授权与启用、外观事件、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
 | `room` | 本机房间传输、正常及双向各 120ms 延迟的集成测试、严格多端场景。播放器为模拟实例 |
 | `web` | 浏览器扩展桥和桌面页面。使用 Node.js 24、Edge 和本地 `playwright-core` |
 | `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含双端 HTTP 断流恢复、多轨切换、回放票根的双端隔离和一分钟提醒 |
-| `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控、回放票根导入导出与文件框 |
+| `host` | 窗口、缩放、手势、播控、票根与文件框，以及应用更新、播放器选择、组件校验和本机桥登记 |
 | `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、主题与进度条外观切换、列表容量、分享和子进程异常退出 |
 | `single` | 单窗口成品的拖放、同看、回收站、独立服务、端口映射及本机 HTTP 播放、失败重试 |
 | `upgrade` | 加 `--dual dist/dual --previous 旧包目录`，读取 Test15 或 Test14 Dock4 原始 ZIP 和校验文件，只使用临时生成的旧数据 |
@@ -43,27 +43,36 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 
 单独复查 WebView2 启动失败时，在隔离的非输入桌面上按宿主测试方式设置 `YQK_TEST_BIN` 和 `YQK_MPV`，执行 `python -B -X utf8 desktop/host/tests/test_startup_failure.py`。测试在临时副本中放置空加载器，检查两种窗口模式下错误对话框未关闭时播放器已经退出。脚本会拒绝在当前输入桌面上运行。
 
+## 组件与首次启动
+
+- `core` 中的 `tests/test_components.py` 模拟 mpv，检查解析器和 Deno 的校验、刷新与失败回退。`host` 中的 `desktop/host/tests/test_component_files.py` 离线检查组件安装，单独运行加 `--live` 才会下载三个固定版本的程序。
+- `host` 中的 `desktop/host/tests/test_browser_link.py` 在当前用户的临时注册表子键测试本机桥登记和移除。单独加 `--package dist/dual/Yiqikan-Win64-UI-Test18.zip` 可用带校验文件的本地完整包测试握手。浏览器内加载[可选扩展](../extension/README.md)需另测。
+- 首次启动对话框单独验收。在 Windows 隔离的非输入桌面上，将 `YQK_TEST_BIN` 指向含 WebView2 DLL 的宿主目录，`YQK_MPV` 指向可信 mpv，再运行 `python -B -X utf8 desktop/host/tests/test_first_player.py`。加 `--live` 会从 GitHub 下载 mpv 和 yt-dlp。
+
 ## 双窗性能复测
 
 在 Windows 上设置 `YQK_RELEASES` 指向双窗口 ZIP 及校验文件所在目录，运行 `python -B -X utf8 acceptance/measure_desktop.py --runs 5 --seconds 8 --out dist/perf.json`。每轮使用全新临时配置，计时从创建客户端进程到面板操作入口挂载，及本地投放事件到播放页收到首帧就绪。两段静置 1.5 秒后分别采样 8 秒。内存为本次测试进程树的私有提交总量，CPU 为相对一个逻辑核的使用率。调试接口和计时探针仅作用于临时副本。
 
-在仓库根目录用 PowerShell 运行以下命令。三组测试可独立执行。本机使用 Node.js 24 和 Python 3.15，无需安装第三方包。
+## 单项复测
+
+在仓库根目录用 PowerShell 按需运行。扩展测试使用 Node.js 24 和 Python，无需实际登记扩展。真实播放测试请先设置 `YQK_MPV` 和 `YQK_CHECK_VIDEO`，分别指向完整包中的 `app/mpv.exe` 和 `media/SyncCheck.mkv`。
 
 ~~~powershell
-node --test --test-reporter=spec acceptance/bridge.test.mjs
+node --test --test-reporter=spec acceptance/bridge.test.mjs acceptance/browser-send.test.mjs
 python -B acceptance/test_player.py
 python -B acceptance/test_room_stall.py
 python -B acceptance/test_preview.py
 python -B acceptance/test_privacy.py
 ~~~
 
-默认从本仓库导入后端，依次从 YQK_MPV、PATH 和 packaging/deps/mpv.exe 查找播放器。可通过环境变量 YQK_SOURCE 和 YQK_MPV 指定其他位置。Node 默认调用 PATH 中的 python，如需指定解释器可设 YQK_PYTHON。YQK_EXTENSION 可指定解压后的 extension 目录。短链接测试分别模拟直接点播和片单点播，在两次确认之间更换目标域名，并检查取消操作会清除待确认请求。
+默认从本仓库导入后端，可通过 `YQK_SOURCE` 指定其他源码目录。`bridge.test.mjs` 默认调用 PATH 中的 Python，可用 `YQK_PYTHON` 指定解释器，`YQK_EXTENSION` 指定解压后的扩展目录。短链接测试分别模拟直接点播和片单点播，在两次确认之间更换目标域名，并检查取消操作会清除待确认请求。
 
 ## 覆盖范围
 
 - bridge.test.mjs 加载扩展实际后台代码，模拟 Chrome 接口和本机宿主，通过 queue_adapter.py 调用真实 Python 片单。覆盖待机、重试、分批迁移、翻页、陌生域名确认和网页暂停时机。切换播放器的响应由测试提供。
 - test_player.py 启动独立、无窗口、静音的 mpv 实例。测试使用临时目录、合成音频、本机回环服务器和真实桥控制通道。覆盖单机点播、静默入队、退房、主动分享、直接打开文件、加载中切片和客户端断开。不读取个人配置，不向外部房间发送内容。
-- test_privacy.py 按协议第 3.2 节验证桌面与浏览器同时订阅时个人片名仅在桌面显示，并核对搜索、回收站与显式隐藏设置，并模拟 mpv 拒绝加载，检查返回入口的错误内容。只操作合成记录，无需注册浏览器宿主。
+- `browser-send.test.mjs` 检查个人与房间片单投送、选集和换房后的取消行为。
+- `test_privacy.py` 按[个人文件名约定](../docs/BRIDGE_PROTOCOL.md#个人文件名)验证桌面与浏览器同时订阅时个人片名仅在桌面显示，核对搜索、回收站与显式隐藏设置，并模拟 mpv 拒绝加载，检查返回入口的错误内容。只操作合成记录，无需注册浏览器宿主。
 
 真实浏览器扩展安装、Native Messaging 宿主注册、浏览器退出后的进程生命周期，以及视频网站本身的解析能力仍需另行联调。
 
@@ -76,17 +85,16 @@ python -B acceptance/test_player.py Player.test_other_media_cannot_confirm_pendi
 python -B acceptance/test_player.py Player.test_queue_request_limit
 ~~~
 
-协议 v1.4 规定单批最多 50 条。测试核对 50 条可入队、51 条整批拒绝并返回 BAD_REQUEST。内容错误应返回从零开始的下标，扩展只隔离错误条目。另测缺少下标时的逐条重试，以及片单已满后腾出空间并重连的情况。
+[本机桥](../docs/BRIDGE_PROTOCOL.md)的 `queue.add` 单批最多 50 条。测试核对 50 条可入队、51 条整批拒绝并返回 BAD_REQUEST。内容错误应返回从零开始的下标，扩展只隔离错误条目。另测缺少下标时的逐条重试，以及片单已满后腾出空间并重连的情况。
 
 清空测试单独检查扩展的操作范围。用户看到本机片单后，测试模拟一条新写入、尚未显示的浏览器暂存记录。清空本机片单应保留该记录。
 
 ## 桌面界面
 
-在仓库根目录运行。以下桌面测试与原有三组验收相互独立。
-
-按 [构建说明](../packaging/BUILD.md) 打包后，`test_desktop_room.py --zip` 和 `test_desktop_url.py` 默认从 `dist/` 读取压缩包与同名的 `.sha256` 文件。也可用环境变量 `YQK_RELEASES` 指定产物目录。两者使用解压后的窗口程序、播放器和测试视频，无需另外准备 `desktop/host/bin` 或外部测试视频。仍需 Windows、WebView2 Runtime 和仓库内的测试代码。
+在仓库根目录运行。按[构建说明](../packaging/BUILD.md)打包后，`test_desktop_room.py --zip` 和 `test_desktop_url.py` 默认从 `dist/` 读取完整包与同名的 `.sha256` 文件。若按分组生成了包，先用下面的命令指定单窗口产物目录。两者使用解压后的窗口程序、播放器和测试视频，无需另外准备 `desktop/host/bin` 或外部测试视频。仍需 Windows、WebView2 Runtime 和仓库内的测试代码。
 
 ~~~powershell
+$env:YQK_RELEASES = (Resolve-Path "dist/single").Path
 node --test --test-reporter=spec acceptance/desktop-ui.cjs
 python -B -X utf8 acceptance/test_desktop.py
 python -B -X utf8 acceptance/test_desktop_browse.py
@@ -105,26 +113,25 @@ python -B -X utf8 acceptance/test_desktop_room.py --zip --direct --hold --catchu
 python -B -X utf8 acceptance/test_room_transport.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --map --direct
 python -B -X utf8 acceptance/test_desktop_room.py --zip --map --deferred --direct
-python -B -X utf8 acceptance/test_desktop_room.py --zip --map --deferred --guest04
 python -B -X utf8 acceptance/test_desktop_room.py --zip --vpn --direct
 python -B -X utf8 acceptance/test_desktop_room.py --zip --server --wrong-key
 ~~~
 
-- 浏览器回归测试使用 Edge 和 `playwright-core`。优先查找本地 Node 依赖，也支持本机临时目录下已有的 `yiqikan-ui-gpt-playwright` 环境。检查正式入口和独立预览，覆盖九种场景、观看历史、选片小窗、聊天、个人片单隔离、输入焦点、持续拖动进度条、窗口变窄和授权框清理。模拟预览不能证明真实联机已通过。
+- 浏览器回归测试使用 Edge 和本地 `playwright-core`。检查正式入口和独立预览，覆盖直播等十种场景、观看历史、选片小窗、聊天、个人片单隔离、输入焦点、持续拖动进度条、窗口变窄和授权框清理。模拟预览不能证明真实联机已通过。
 - 从源码启动的 `test_desktop.py` 和不带 `--zip` 的 `test_desktop_room.py` 另需已构建的 `desktop/host/bin`、mpv 和 `packaging/deps/SyncCheck.mkv`。可以从便携包的 `media/` 复制这段无声测试片。测试借用 `desktop/host/tests/rig.py`，用临时副本启动正式页面。单窗口测试会短暂显示测试窗口及文件选择框，仅操作其所属进程。测试读取画面区域、真实播放推送和片单状态，验证本机文件名可见且无目录、静默入队、取消、全屏、暂停、跳转及关闭同步后的单机播放。
 - `test_desktop_browse.py` 使用临时生成的 90 秒影片。检查实际窗口宽度、置顶、右上角位置、贴左边回位、一级静音、片尾默认保持和按设置自动收回、首页续播、清除记录和粘贴分流。通过测试窗口的调试接口向 WebView2 投放链接和本地文件，不移动桌面鼠标。加 `--zip` 后改用解压版。
 - `test_surface_input.py` 只对测试进程的视频窗口投递 Win32 鼠标消息，验证左右分区、长按复原、双击全屏和统一锁定。不移动系统鼠标。硬件命中与焦点路由另用 `desktop/host/tests/test_window.py --input` 验证。
 - `test_desktop_controls.py` 会生成第二条无声视频轨，验证暂停时切换清晰度、倍速、亮度、静音、音量、弹幕设置及画中画。闲置测试把测试窗口暂移至屏幕外，以宿主指针消息模拟唤醒，避免干扰正在使用的键鼠。
 - 100%、125%、150% 通过 WebView2 测试启动参数模拟。三档均检查真实播放画面与网页占位区域的对齐，完整操作流程在 100% 下执行。跨屏拖动、真实多机同看和系统鼠标拖文件仍须独立实测。
 - 双窗口验收使用本机局域网或虚拟局域网地址和随机端口临时建房，只把邀请转给第二个测试窗口，不读写剪贴板。默认从源码启动，加 `--zip` 则核对包的 SHA-256 并分别解压两份桌面程序。加 `--direct` 验证直接一起播放，默认验证先加入房间片单再选片。加 `--hold` 检查房间播放中长按 → 只让本机临时 2× 并离开房间进度，朋友保持 1×，松开后恢复原倍速，再回到房间进度。两种方式都检查聊天、暂停、跳转、个人播放、回到房间和散场。
-- Test05 的 `test_room_transport.py` 验证地址与邀请格式、密钥文件复用、旧邀请限制、TLS 1.3 协商、错误密钥、明文拒绝，以及重连时的连接重置。需要支持 TLS-PSK 的 Python 3.13+。
+- `test_room_transport.py` 验证地址与邀请格式、密钥文件复用、旧邀请限制、TLS 1.3 协商、错误密钥、明文拒绝，以及重连时的连接重置。需要支持 TLS-PSK 的 Python 3.13+。
 - `--map` 在本机回环地址临时开启不同端口的 TCP 转发，检查邀请只含指定外部入口和转发内容中没有测试聊天明文。`--vpn` 测选卡流程，使用第一块可用网卡，不代替真实虚拟网络测试。
 - `--server` 从服务端压缩包解压 zipapp，在临时目录启动独立服务。可加 `--wrong-key` 先尝试错误连接码，再检查表单保留、原地重新加入和创建者退房后服务继续运行。均不需要真实穿透配置或云端访问。
-- Test05 加上 `--map --deferred` 后，先让应用监听，在未开始转发时连接两次本地端口并断开，再开启转发。随后验证重新打开邀请面板、填写和更换外部地址、朋友通过新入口加入、退房释放端口。加 `--guest04` 时第二个窗口使用旧版 Test04。测试在本机模拟检测流程，不依赖樱花客户端。
+- 加上 `--map --deferred` 后，先让应用监听，在未开始转发时连接两次本地端口并断开，再开启转发。随后验证重新打开邀请面板、填写和更换外部地址、朋友通过新入口加入、退房释放端口。另测 `--guest04` 时，需在同目录准备旧版 Test04 桌面包和校验文件。
 
 ## 桌面网址验收
 
-使用正式 Test14 压缩包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。带 `--bili` 或 `--online` 的命令会请求公开网站，其余测试只需本机服务。
+使用本地构建的完整包和真实桌面窗口。解压到中文临时目录，测试时关闭声音，临时配置和日志随目录清理。带 `--bili` 或 `--online` 的命令会请求公开网站，其余测试只需本机服务。
 
 ~~~powershell
 python -B -X utf8 tests/test_room_actions.py
@@ -132,9 +139,11 @@ python -B -X utf8 tests/test_seek_burst.py
 python -B -X utf8 tests/test_multi.py --strict
 python -B -X utf8 tests/test_comments.py
 python -B -X utf8 tests/test_quality.py
+$env:YQK_RELEASES = (Resolve-Path "dist/dual").Path
+python -B -X utf8 acceptance/test_desktop_dual.py
+$env:YQK_RELEASES = (Resolve-Path "dist/single").Path
 python -B -X utf8 acceptance/test_desktop_room.py --zip --actions --catchup --hold
 python -B -X utf8 acceptance/test_desktop_room.py --zip --server --actions --catchup --hold
-python -B -X utf8 acceptance/test_desktop_dual.py
 python -B -X utf8 acceptance/test_desktop_drop.py
 python -B -X utf8 acceptance/test_desktop_comments.py --online
 python -B -X utf8 acceptance/test_desktop_url.py --formats
@@ -151,7 +160,7 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 - `--cycles` 在同一影片反复切换清晰度，核对每次切换后继续播放且画面位置和尺寸保持不变。
 - 正常用例只连接本机临时 HTTP 视频服务，普通 MKV、无扩展名 URL 和带重复参数及特殊编码的测试网址都要通过。服务端按原始请求目标比对签名样例。加 `--formats` 时用包中 mpv 生成临时 MP4、TS 和 m3u8，检查实际分片读取及画面。
 - `--room` 检查先加入后分享，`--late` 改为先分享后加入。拒绝后回房、授权前不请求、确认后取流、换同域新片再次确认均需通过。`--retry` 还会模拟 403 后恢复。
-- `--bili` 使用项目中已有的公开 B 站测试网址。该命令依赖网站网络条件，叠加 `--room` 时确认两端均完成独立解析。可以加 `--test05` 复现上一版故障。
+- `--bili` 使用项目中已有的公开 B 站测试网址。该命令依赖网站网络条件，叠加 `--room` 时确认两端均完成独立解析。
 
 ## Test18 缓冲和同步复测
 
@@ -179,7 +188,7 @@ python -B -X utf8 acceptance/test_desktop_url.py --bili --room
 `core` 包含 `tests/test_room_hall.py`，覆盖限速、隐私、混合版本、同名房间重连和定向动作。`player` 包含 `acceptance/test_hall_playback.py`，用两个隐藏的 mpv、实际本机桥、加密房间和实时生成的测试片验证坐标收发、暂停画面、独看和回房。可单独增加网络延迟，单位是毫秒，双向各加入给定值及 0～25% 随机抖动。输出时间从发起本机调用算到对端本机桥收到事件，不包含动画绘制。
 
 ~~~powershell
-$env:YQK_MPV = (Resolve-Path packaging/deps/mpv.exe).Path
+$env:YQK_MPV = (Resolve-Path "..\yiqikan-deps\mpv.exe").Path
 python -B acceptance/test_hall_playback.py --delay-ms 120
 python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candidate dist/dual
 ~~~
@@ -197,7 +206,7 @@ python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candida
 `core` 运行 `tests/test_live.py`。`player` 运行 `acceptance/test_room_live.py`，用附带的 mpv 在临时目录生成带时间戳的测试图样，不访问外部直播站点。两个无窗口播放器通过 TLS 邀请进入同一房间，各自从本机 HTTP 服务器读取动态 HLS 清单。测试用分片时间戳比较画面，播放器协议不会交换这些时间戳。
 
 ~~~powershell
-$env:YQK_MPV = (Resolve-Path packaging/deps/mpv.exe).Path
+$env:YQK_MPV = (Resolve-Path "..\yiqikan-deps\mpv.exe").Path
 python -B acceptance/test_room_live.py
 python -B acceptance/test_room_live.py --window 3
 python -B acceptance/test_room_live.py --segment-seconds 4 --media-delay-ms 80
@@ -237,7 +246,7 @@ python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-se
 常规 `core` 覆盖适配器状态，`host` 覆盖本机路径、原生确认、版本检测和安装器，`dual` 覆盖移出内置 mpv 后的真实播放与失效回退。外部播放器须另行准备，测试只启动显式指定的可信程序。请在测试机用绝对路径设置以下变量，执行时会打开外部视频窗口。
 
 ~~~powershell
-$env:YQK_MPV = (Resolve-Path "packaging/deps/mpv.exe").Path
+$env:YQK_MPV = (Resolve-Path "..\yiqikan-deps\mpv.exe").Path
 $env:YQK_RELEASES = (Resolve-Path "dist/dual").Path
 $env:YQK_TEST_VLC = "C:\Program Files\VideoLAN\VLC\vlc.exe"
 # 如需测试 MPC-HC、MPC-BE，分别设置 YQK_TEST_MPC_HC、YQK_TEST_MPC_BE。

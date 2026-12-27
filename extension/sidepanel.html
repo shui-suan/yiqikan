@@ -85,10 +85,11 @@
         未检测到本机桥：以下条目暂存于浏览器，装桥后自动同步到本机单一队列。
       </div>
       <form id="manual-form" class="manual-row">
-        <input id="manual-url" type="url" placeholder="粘贴视频网址，回车加入稍后看…" autocomplete="off" />
+        <input id="manual-url" type="text" placeholder="粘贴网址、分享文案或 BV 号" aria-label="视频网址、分享文案或 BV 号" aria-describedby="manual-hint" autocomplete="off" spellcheck="false" />
         <button id="btn-manual-add" class="small" type="submit">入队</button>
         <button id="btn-manual-play" class="small primary" type="button">即播</button>
       </form>
+      <div id="manual-hint" class="hint" aria-live="polite" hidden></div>
       <ul id="queue-list" class="queue-list"></ul>
       <button id="btn-queue-more" class="small quiet wide" type="button" hidden>加载更多</button>
       <div id="queue-empty" class="empty">队列为空：在视频网站右键封面选「静默加入稍后看」即可收集。</div>

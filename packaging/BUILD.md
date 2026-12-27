@@ -57,7 +57,7 @@ Test18 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-fl
 
 ## 联网便携版
 
-准备和上面相同的输入。运行以下命令生成 GitHub 预览版的四份附件和对应的 SHA-256 文件。请使用新的输出目录，以免混入本地完整包。
+准备和上面相同的输入。以下命令生成四份附件和对应的 SHA-256 文件。`--online` 的标签只用于命名，示例沿用 v0.13.0。复现已发布版本请使用对应标签的源码。请使用新的输出目录，以免混入本地完整包。
 
 ~~~powershell
 python -B tools/build_market.py --check
@@ -68,11 +68,16 @@ python -B packaging/build_danmaku_studio.py --out dist/public
 
 `--online` 只更改桌面压缩包的打包方式，构建时仍然离线。编译时使用本机校验过的 mpv 生成测试片，归档时排除 `mpv.exe` 和 `yt-dlp.exe`。安装脚本、脚本所用的哈希及离线准备方法见 [online](online/)。两个固定版本必须与 `runtime.sha256` 一致。
 
-将联网包解压到全新目录，双击 `Setup.cmd` 选择播放器。首次按回车使用内置 mpv。也可按编号选择常见安装目录或 PATH 中的程序，或按 P 粘贴主程序的完整路径。发现候选时只检查文件，确认信任后才运行所选 mpv 的兼容性检测。使用本机播放器时跳过 mpv 下载，所有模式仍须准备固定版本的 `app/yt-dlp.exe`。脚本先校验已有组件，再下载缺项，哈希不符会停止并保留原件。
+将联网包解压到全新可写目录，确认已安装 WebView2 Runtime。
 
-本机播放器支持 `mpv.exe`、`vlc.exe`、`mpc-hc.exe`、`mpc-hc64.exe`、`mpc-be.exe` 与 `mpc-be64.exe`。内嵌播放和在线片源需要 mpv。自选 mpv 需为 0.38 或更高版本，安装时检查版本和命令行选项，桌面启动时还会验证 JSON IPC 通信。其他程序在独立窗口播放本机文件，同看时各方需有匹配的本机文件，进度可能略有偏差。请选本机普通文件，网络路径、链接与重解析点不可用。选项保存在 `data/player.json`，包含 `engine` 和本机绝对路径 `path`，请勿转发运行后的目录。
+- **当前源码构建的联网包**可直接双击 `Yiqikan.exe`。缺少播放器时，点「下载内置播放器」安装 mpv，可取消勾选 yt-dlp。点「选择已有播放器…」会跳过下载。mpv 播放本机文件和直链无需解析器。启动 mpv 时，宿主先校验 `app/yt-dlp.exe`，找不到匹配版本时再检查所选本机 mpv 旁的同名文件。
+- **已发布的 v0.13.0 联网包**先运行 `Setup.cmd`。当前源码也保留此脚本。首次按回车选内置 mpv，按编号选本机程序，或按 P 粘贴完整路径。选择本机播放器可跳过 mpv 下载。脚本在所有模式下都会准备 `app/yt-dlp.exe`，先校验已有文件，再下载缺项，哈希不符会停止并保留原件。
 
-### 离线验收
+[宿主组件管理](../desktop/host/README.md#组件管理)另支持可选的 Deno，固定下载地址和摘要见 [ComponentFiles.cs](../desktop/host/src/ComponentFiles.cs)。浏览器投送按需启用，须在浏览器加载 `tools/extension/` 并登记本机桥，详见[扩展指南](../extension/README.md)。
+
+本机播放器支持 `mpv.exe`、`vlc.exe`、`mpc-hc.exe`、`mpc-hc64.exe`、`mpc-be.exe` 与 `mpc-be64.exe`。内嵌播放和在线片源需要 mpv。自选 mpv 需为 0.38 或更高版本。确认信任后会运行所选 mpv，`Setup.cmd` 检查版本和命令行选项，桌面宿主检查版本和 JSON IPC 通信。其他程序在独立窗口播放本机文件，同看时各方需有匹配的本机文件，进度可能略有偏差。请选本机普通文件，网络路径、链接与重解析点不可用。选项保存在 `data/player.json`，包含 `engine` 和本机绝对路径 `path`，请勿转发运行后的目录。
+
+### Setup.cmd 离线验收
 
 从校验过的构建输入复制 `yt-dlp.exe` 到解压目录的 `app`。退出客户端，在解压目录运行以下命令，检查每步退出码为 0。
 

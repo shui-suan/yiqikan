@@ -10,15 +10,13 @@ import {
   QUEUE_PAGE_LIMIT,
   SAFE_BATCH_BYTES,
   extractHost,
-  extractStartPosFromUrl,
   isSupportedHttpUrl,
   makeRequest,
   nextClientItemId,
   takeQueueAddBatch,
   validateFrameBudget,
-  validateUrlInput,
 } from "./protocol.js";
-import { publicPage, tabKey } from "./pages.js";
+import { mediaInput, publicPage, tabKey } from "./pages.js";
 
 const MENU_PLAY_LINK = "yqk_play_link";
 const MENU_QUEUE_LINK = "yqk_queue_link";
@@ -720,16 +718,17 @@ async function actionOpenMedia({
   trustOnce = false,
   trustHost = "",
 }) {
-  const urlCheck = validateUrlInput(url);
+  const urlCheck = mediaInput(url);
   if (!urlCheck.ok) {
     pushToast("error", urlCheck.message);
     return { ok: false, code: urlCheck.code, message: urlCheck.message };
   }
   const cleanUrl = urlCheck.url;
-  const finalPos = startPos > 0 ? startPos : extractStartPosFromUrl(cleanUrl);
+  const finalPos = urlCheck.live ? 0 : (startPos > 0 ? startPos : urlCheck.startPos);
+  const cleanTitle = String(urlCheck.label || title || "").slice(0, MAX_TITLE_LEN);
   const openPayload = {
     input: cleanUrl,
-    title: String(title || "").slice(0, MAX_TITLE_LEN),
+    title: cleanTitle,
     start_pos: finalPos,
     driver: "auto",
     add_to_queue: true,
@@ -766,7 +765,7 @@ async function actionOpenMedia({
         kind: "open",
         host,
         url: cleanUrl,
-        title: String(title || "").slice(0, 200),
+        title: cleanTitle,
         startPos: finalPos,
         tabIdToPause,
         probeId,
@@ -818,19 +817,14 @@ async function actionQueueSelect({ id, trustOnce = false, trustHost = "" }) {
 }
 
 async function actionQueueAdd({ url, title = "", startPos = 0, insertNext = false }) {
-  const urlCheck = validateUrlInput(url);
+  const urlCheck = mediaInput(url);
   if (!urlCheck.ok) {
     pushToast("error", urlCheck.message);
     return { ok: false, code: urlCheck.code, message: urlCheck.message };
   }
-  const page = publicPage(urlCheck.url);
-  if (page && !page.video) {
-    pushToast("warn", "请在侧边栏打开「选集」，勾选要加入的视频");
-    return { ok: false, code: "SERIES_ONLY" };
-  }
-  const cleanUrl = page?.video || urlCheck.url;
-  const finalPos = page?.live ? 0 : (startPos > 0 ? startPos : extractStartPosFromUrl(urlCheck.url));
-  const cleanTitle = String(page?.label || title || "").slice(0, MAX_TITLE_LEN);
+  const cleanUrl = urlCheck.url;
+  const finalPos = urlCheck.live ? 0 : (startPos > 0 ? startPos : urlCheck.startPos);
+  const cleanTitle = String(urlCheck.label || title || "").slice(0, MAX_TITLE_LEN);
   const clientItemId = nextClientItemId("q");
   const reqPayload = {
     items: [
@@ -942,22 +936,21 @@ async function handleCurrentTabAction(mode, msg = {}, tab = null) {
     return { ok: true };
   }
   if (mode === "queue" && !page?.video) {
-    const message = page?.series ? "请在侧边栏打开「选集」" : "请打开 B 站或 YouTube 公开播放页，其他网址可手动粘贴";
+    const message = page?.series ? "请在侧边栏打开「选集」" : "请打开 B 站、YouTube 或 Twitch 公开播放页，其他网址可手动粘贴";
     pushToast("warn", message);
     return { ok: false, code: "INVALID_MEDIA", message };
   }
   const probed = page?.live ? {} : await probeTabVideo(tab.id);
-  const startPos = page?.live ? 0 : (probed.pos > 0 ? probed.pos : extractStartPosFromUrl(tab.url));
+  const startPos = probed.pos || 0;
   if (mode === "open") {
     return actionOpenMedia({
-      url: page?.video || tab.url,
-      title: page?.label || tab.title || "",
+      url: tab.url,
       startPos,
       tabIdToPause: probed.hasVideo && !probed.paused ? tab.id : null,
       probeId: probed.hasVideo && !probed.paused ? probed.probeId : null,
     });
   }
-  return actionQueueAdd({ url: page.video, title: page.label, startPos });
+  return actionQueueAdd({ url: tab.url, startPos });
 }
 
 async function resolveSeries(url) {
@@ -1003,27 +996,11 @@ async function addSeries({ token, indices, target, room_session }) {
 // ------------------------------------------------------------ 右键菜单 & 快捷键
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === MENU_PLAY_LINK && info.linkUrl) {
-    await actionOpenMedia({
-      url: info.linkUrl,
-      title: info.selectionText || "",
-      startPos: extractStartPosFromUrl(info.linkUrl),
-    });
+    await actionOpenMedia({ url: info.linkUrl });
   } else if (info.menuItemId === MENU_QUEUE_LINK && info.linkUrl) {
-    await actionQueueAdd({
-      url: info.linkUrl,
-      title: info.selectionText || "",
-      startPos: extractStartPosFromUrl(info.linkUrl),
-    });
+    await actionQueueAdd({ url: info.linkUrl });
   } else if (info.menuItemId === MENU_PLAY_PAGE && tab && tab.url) {
-    const probed = await probeTabVideo(tab.id);
-    const startPos = probed.pos > 0 ? probed.pos : extractStartPosFromUrl(tab.url);
-    await actionOpenMedia({
-      url: tab.url,
-      title: tab.title || "",
-      startPos,
-      tabIdToPause: probed.hasVideo && !probed.paused ? tab.id : null,
-      probeId: probed.hasVideo && !probed.paused ? probed.probeId : null,
-    });
+    await handleCurrentTabAction("open", {}, tab);
   } else if (info.menuItemId === MENU_QUEUE_PAGE && tab && tab.url) {
     await handleCurrentTabAction("queue", {}, tab);
   }
@@ -1065,7 +1042,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "ui.open_current_tab": {
-          sendResponse(await handleCurrentTabAction("open"));
+          sendResponse(await handleCurrentTabAction("open", msg));
           return;
         }
         case "ui.queue_current_tab": {

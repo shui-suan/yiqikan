@@ -1,0 +1,46 @@
+name: Windows checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '>=3.13 <3.16'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check links, section anchors and accidental disclosures
+        run: python -B -X utf8 tools/check_repo.py
+      - name: Test repository checks
+        run: python -B -X utf8 tests/test_check_repo.py
+      - name: Test extension and native messaging with simulated browser APIs
+        run: node --test acceptance/bridge.test.mjs acceptance/browser-send.test.mjs
+      - name: Exercise the native host without a player or browser registration
+        run: python -B -X utf8 tests/test_native_host.py --standby-only
+      - name: Validate market templates in the extracted plugin kit
+        run: python -B -X utf8 packaging/build_market_kit.py --out "$env:RUNNER_TEMP/plugin-kit"
+      - name: Run core tests, privacy checks and market validation
+        run: python -B -X utf8 acceptance/verify.py core market

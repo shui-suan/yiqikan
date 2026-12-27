@@ -7,10 +7,14 @@ import test from "node:test";
 
 const ext = process.env.YQK_EXTENSION ? pathToFileURL(resolve(process.env.YQK_EXTENSION) + "/")
   : new URL("../extension/", import.meta.url);
-const { publicPage, tabKey } = await import(new URL("pages.js", ext));
+const { mediaInput, publicPage, tabKey } = await import(new URL("pages.js", ext));
 const bv = "https://www.bilibili.com/video/BV17Ky6zqETA/";
 const live = "https://live.bilibili.com/123";
 const yt = "https://www.youtube.com/watch?v=abcdefghijk";
+const episode = "https://www.bilibili.com/bangumi/play/ep123";
+const ytLive = "https://www.youtube.com/@%E7%8C%AB/live";
+const twitch = "https://www.twitch.tv/sample_channel";
+const replay = "https://www.twitch.tv/videos/123456";
 const list = "PLabcdefghijklmnop";
 const playlist = "https://www.youtube.com/playlist?list=" + list;
 const collection = "https://space.bilibili.com/12/lists/34?type=season";
@@ -21,6 +25,9 @@ test("公开播放页只保留站点、视频标识与分 P，合集独立识别
   for (const [url, video, series] of [
     [bv + "?spm=private&p=004&t=89#private", bv + "?p=4", bv + "?p=4"],
     [bv + "index_4.html?token=private", bv + "?p=4", bv + "?p=4"],
+    [bv + "p4", bv + "?p=4", bv + "?p=4"],
+    ["https://m.bilibili.com/bangumi/play/EP123/?token=private", episode, episode],
+    ["https://live.bilibili.com/h5/123?token=private", live],
     ["https://player.bilibili.com/player.html?bvid=BV17Ky6zqETA&page=4", bv + "?p=4", bv + "?p=4"],
     ["https://live.bilibili.com/blanc/123/?token=private", live],
     [collection + "&auth=private", undefined, collection],
@@ -29,6 +36,10 @@ test("公开播放页只保留站点、视频标识与分 P，合集独立识别
     ["https://www.bilibili.com/medialist/play/12?business=space_collection&business_id=34", undefined, collection],
     [yt + "&list=" + list + "&index=3&token=private", yt, playlist],
     ["https://youtu.be/abcdefghijk?list=" + list, yt, playlist],
+    ["https://m.youtube.com/shorts/abcdefghijk?si=private", yt, ""],
+    ["https://m.youtube.com/@猫/live/?si=private", ytLive],
+    ["https://m.twitch.tv/Sample_Channel/?token=private", twitch],
+    [replay + "/?token=private", replay],
     [playlist, undefined, playlist],
   ]) {
     const page = publicPage(url);
@@ -38,12 +49,48 @@ test("公开播放页只保留站点、视频标识与分 P，合集独立识别
   }
   assert.equal(publicPage(yt + "&list=WL").series, "");
   assert.equal(publicPage("https://www.youtube.com/live/abcdefghijk").live, true);
+  for (const channel of [ytLive, twitch, "https://youtube.com/channel/UCabcdefghijklmnopqrstuv/live",
+    "https://youtube.com/c/MyChannel/live", "https://youtube.com/user/channel/live"]) {
+    assert.equal(publicPage(channel).live, true, channel);
+  }
   for (const url of [bv + "?p=2&p=9", bv + "?p=0", playlist + "&list=WL",
+    bv + "?p=2&page=3", "https://www.twitch.tv/Directory", "https://www.twitch.tv/settings",
+    "https://www.twitch.tv/videos/0", "https://www.twitch.tv/user/clip/private", "https://b23.tv/abcd",
+    "https://www.twitch.tv.evil/sample", "https://youtube.com/@name%2flive", "https://youtube.com/user/../live",
+    "https://www.twitch.tv/%2E%2E/sample", "https://www.twitch.tv:443/sample",
     "https://www.youtube.com/playlist?list=WL", "file:///secret", "https://127.0.0.1/v.m3u8",
     "https://user:pw@live.bilibili.com/123", "https://live.bilibili.com.evil.com/123",
     "https://live.bilibili.com:8080/123", "https://live.bilibili.com/record/123",
     "https://www.youtube.com/watch?v=abcdefghijk&v=anotherFilm", bv.padEnd(2001, "x")]) {
     assert.equal(publicPage(url), null, url.slice(0, 90));
+  }
+});
+
+test("分享文案只取一条公开标识，拒绝嵌套、多链接和私密文案，独立直链原样保留", () => {
+  for (const [raw, url, pos] of [
+    ["private BV17Ky6zqETA?p=004。", bv + "?p=4", 0],
+    ["private\n" + bv + "?x=private&amp;page=3&amp;t=20\nprivate", bv + "?p=3", 20],
+    ["【private】b23.tv/FAke7?share=private，快来看", "https://b23.tv/FAke7", 0],
+    ["private https://youtu.be/abcdefghijk?t=1m5s&si=private", yt, 65],
+    ["private https://youtube.com/@猫/live#t=45", ytLive, 0],
+    ["private twitch.tv/Sample_Channel?t=9", twitch, 0],
+    ["private twitch.tv/videos/123456?t=2m3s", replay, 123],
+  ]) {
+    const item = mediaInput(raw);
+    assert.deepEqual([item.ok, item.url, item.startPos], [true, url, pos]);
+    assert.doesNotMatch(JSON.stringify(item), /private/);
+  }
+  const signed = "https://example.org/v.m3u8?x=%2f123&x=2&sign=abc%2B";
+  assert.equal(mediaInput(signed).url, signed);
+  for (const text of ["private " + signed, "private https://127.0.0.1/file", "private https://u:p@twitch.tv/foo",
+    "https://example.org/?next=https://b23.tv/abc", "https://u:p@twitch.tv/foo", "private https://b23.tv.evil/abc",
+    "private https://example.org/?next=https://b23.tv/abc", "private https://b23.tv/../abc",
+    "private " + bv + " " + twitch, "private BV17Ky6zqETA BV17Ky6zqETB", "private " + bv + "?p=2&p=4",
+    "private " + twitch + "\u202e", "private " + twitch + "?x=" + "a".repeat(2000),
+    "private " + "a".repeat(8192) + " " + twitch, "file:///private/BV17Ky6zqETA"]) {
+    const item = mediaInput(text);
+    assert.equal(item.ok, false, text.slice(0, 80));
+    assert.doesNotMatch(JSON.stringify(item), /private/);
   }
 });
 
@@ -78,7 +125,8 @@ test("侧边栏能连续切换空白页、无合集直播、无视频合集、�
   for (const [url, video, series] of [
     [null, false, false], ["about:blank", false, false], [live, true, false],
     [playlist, false, true], [collection, false, true], [yt, true, false], [bv, true, true],
-    ["https://www.youtube.com/live/abcdefghijk", true, false], [live, true, false],
+    ["https://www.youtube.com/live/abcdefghijk", true, false], [episode, true, true],
+    [ytLive, true, false], [twitch, true, false], [replay, true, false], [live, true, false],
   ]) {
     tab.url = url;
     await onActivated.fire();
@@ -88,6 +136,16 @@ test("侧边栏能连续切换空白页、无合集直播、无视频合集、�
   }
   await field("btn-tab-room").click();
   assert.deepEqual(calls, [{ cmd: "ui.get_state" }, { cmd: "ui.room_current_tab", tabKey: tabKey(tab), room_session: session }]);
+  const input = field("manual-url");
+  input.setRangeText = text => { input.value = text; };
+  input.paste({ preventDefault() {}, clipboardData: { getData: () => "private\n" + replay + "?t=23&token=private\nprivate" } });
+  assert.match(field("manual-hint").textContent, /Twitch 回放.*0:23/);
+  assert.equal(calls.length, 2);
+  await field("manual-form").submit({ preventDefault() {} });
+  assert.deepEqual(calls.at(-1), { cmd: "ui.queue_add_url", url: replay, start_pos: 23 });
+  input.value = "private " + bv + " " + twitch;
+  await field("btn-manual-play").click();
+  assert.equal(calls.length, 3);
   tab.url = bv;
   await onActivated.fire();
   onMessage.fire({ kind: "ui.state", state: {
@@ -98,7 +156,13 @@ test("侧边栏能连续切换空白页、无合集直播、无视频合集、�
   assert.equal(field("btn-manual-play").disabled, true);
   assert.equal(field("btn-series").hidden, true);
   assert.equal(field("btn-tab-queue").disabled, false);
+  onMessage.fire({ kind: "ui.state", state: {
+    bridgeReady: true, snapshot: { mpv_running: true, playback: { live: true, title: "频道" } },
+  } });
+  assert.equal(field("seek-bar").hidden, true);
+  assert.equal(field("play-time").textContent, "直播中");
   onMessage.fire({ kind: "ui.state", state: { room: null } });
+  assert.equal(field("seek-bar").hidden, false);
   assert.equal(field("btn-series").hidden, false);
   assert.equal(field("btn-tab-room").disabled, true);
   assert.equal(field("btn-tab-queue").disabled, false);
@@ -120,6 +184,7 @@ async function worker(t, url) {
         data = { mode: "live", snapshot: { plugins: [{ plugin_id: "sync", enabled: true, ui: room(session) }] } };
         break;
       case "subscribe": case "queue.add": break;
+      case "open": data = { status: "loaded" }; break;
       case "browser.room.add": error = options.error; break;
       case "browser.series.resolve": case "browser.series.page": {
         const offset = payload.offset || 0;
@@ -170,6 +235,24 @@ test("点击我的片单只发 queue.add，保留点播进度，直播不注入�
   assert.doesNotMatch(JSON.stringify(requests), /private|cookie|headers/i);
 });
 
+test("站点直播、回放与右键即播只交给本机规范链接，投送不授权播放", async t => {
+  const { call, requests, tab, options } = await worker(t, twitch + "?token=private&t=123");
+  await call("ui.get_state");
+  for (const page of [twitch, ytLive, replay]) {
+    tab.url = page + "?token=private&t=123";
+    await call("ui.queue_current_tab");
+    const item = requests.at(-1).payload.items[0];
+    assert.deepEqual([item.input, item.start_pos], [page, page === replay ? 31 : 0]);
+    assert.equal((await call("ui.room_current_tab", { room_session: session })).ok, true);
+    assert.deepEqual(requests.at(-1).payload, { room_session: session, url: page });
+  }
+  assert.equal(options.probes, 1);
+  await chrome.contextMenus.onClicked.fire({ menuItemId: "yqk_play_link", linkUrl: twitch + "?token=private&t=2", selectionText: "private" });
+  const open = requests.at(-1).payload;
+  assert.deepEqual([open.input, open.start_pos, open.trust_once], [twitch, 0, false]);
+  assert.doesNotMatch(JSON.stringify(requests), /private|cookie|headers/i);
+});
+
 test("当前房间只收到所见页面的公开链接，切换标签、换房、掉线或拒绝均不补发", async t => {
   const { call, changeRoom, requests, tab, options, onDisconnect } = await worker(t, yt + "&list=" + list + "&t=55");
   const { state } = await call("ui.get_state");
@@ -180,6 +263,7 @@ test("当前房间只收到所见页面的公开链接，切换标签、换房�
   assert.deepEqual(requests.at(-1).payload, { room_session: session, url: yt });
   tab.url = live;
   assert.equal((await send(session, { tabKey: previousTab })).code, "STALE_TAB");
+  assert.equal((await call("ui.open_current_tab", { tabKey: previousTab })).code, "STALE_TAB");
   changeRoom("new");
   assert.equal((await send(session)).code, "STALE_ROOM");
   options.error = { code: "NOT_IN_ROOM", message: "已掉线" };

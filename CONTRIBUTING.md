@@ -42,6 +42,21 @@ python -B -X utf8 acceptance/test_privacy.py
 | 插件与离线工坊 | 从[九类模板](market/templates/)和[市场校验器](scripts/yiqikan/yqk/market/schema.py)开始。参见[像素工坊](tools/avatar_studio.html)和[安利票根工坊](tools/replay_studio.html)。 |
 | 诊断与迁移 | [只读诊断及降级](docs/DOCTOR.md)、[资料备份及还原](docs/PROFILE_BACKUP.md)。 |
 
+## 提交前的离线检查
+
+[Windows CI](.github/workflows/ci.yml) 在拉取请求、推送到 main 或手动触发时运行。准备好 Git、Python 3.13 至 3.15 和 Node.js 24 后，可以在本地 PowerShell 里执行相同的检查。检查只使用标准库、仓库文件和本机回环通信，无需播放器、浏览器配置、npm 安装或在线片源。
+
+```powershell
+python -B -X utf8 tools/check_repo.py
+python -B -X utf8 tests/test_check_repo.py
+node --test acceptance/bridge.test.mjs acceptance/browser-send.test.mjs
+python -B -X utf8 tests/test_native_host.py --standby-only
+python -B -X utf8 packaging/build_market_kit.py --out "$env:TEMP/yiqikan-plugin-kit"
+python -B -X utf8 acceptance/verify.py core market
+```
+
+[仓库检查](tools/check_repo.py)默认检查 Git 跟踪文件中的站内链接、章节锚点和常见敏感内容。新增文件尚未暂存时可加 `--include-untracked`。报错只给文件、位置和类别。外部链接的可用性、截图内容和误入提交历史的敏感信息仍需人工复核。
+
 ## 按改动选择检查
 
 以下命令均从仓库根目录运行。

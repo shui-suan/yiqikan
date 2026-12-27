@@ -50,6 +50,7 @@ export function extractHost(raw) {
 export function isSupportedHttpUrl(raw) {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
+  if (!/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(trimmed) || /[\s\\\p{Cc}\p{Cf}\p{Cs}]/u.test(trimmed)) return false;
   try {
     const u = new URL(trimmed);
     return !u.username && !u.password && (u.protocol === "http:" || u.protocol === "https:");
