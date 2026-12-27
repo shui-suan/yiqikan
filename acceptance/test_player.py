@@ -64,6 +64,10 @@ class Player(unittest.IsolatedAsyncioTestCase):
             self.task.result()
         self.assertIsNone(self.proc.poll(), "隔离 mpv 启动失败")
         self.assertFalse(self.bridge.plugins)
+        self.addAsyncCleanup(self.drop_client)
+        await self._connect_client()
+
+    async def _connect_client(self):
         info = runtime.instances(str(self.root))[0]
         if os.name == "nt":
             loop = asyncio.get_running_loop()
@@ -73,7 +77,6 @@ class Player(unittest.IsolatedAsyncioTestCase):
             self.writer = asyncio.StreamWriter(transport, proto, self.reader, loop)
         else:
             self.reader, self.writer = await asyncio.open_unix_connection(info["endpoint"])
-        self.addAsyncCleanup(self.drop_client)
         hello = await self.command("hello", token=info["token"], client="acceptance")
         self.assertEqual(hello["mode"], "live")
 
@@ -253,6 +256,177 @@ else:
         lines = [(0, 1, 25, 0xff00ff, "滚动弹幕 · MOVING")]
         ass.write_text(danmaku.to_ass(lines, size=60, opacity=1)[0], encoding="utf-8-sig")
         return m, str(ass)
+
+    async def _property(self, name, expected):
+        async def wait():
+            while await self.bridge.mpv.get(name) != expected:
+                await asyncio.sleep(.02)
+        await asyncio.wait_for(wait(), 3)
+
+    async def test_audio_presets(self):
+        from yqk.market.playback import LABEL, audio_graph
+        from preset_samples import signal_levels
+        m = self.bridge.mpv
+        await self.command("open", input=self.a)
+        await m.command("af", "add", "@other:lavfi=[volume=0.9]")
+        original = await m.get("af")
+        volume = await m.get("volume")
+        base, peak = await asyncio.to_thread(signal_levels, self.proc.args[0], self.root)
+        measured = {}
+        for name in ("quiet", "dialogue", "cinema"):
+            pid = "yiqikan." + name
+            await self.install(pid)
+            settings = (await self.market("detail", id=pid))["settings"]
+            graph = audio_graph(settings)
+            expected = original + [dict(name="lavfi", label=LABEL, enabled=True, params={"graph": graph})]
+            await self._property("af", expected)
+            if name == "quiet":
+                quiet_chain = expected
+            measured[name] = await asyncio.to_thread(signal_levels, self.proc.args[0], self.root, graph)
+            self.assertLessEqual(measured[name][1], settings["ceiling"] + .1)
+            self.assertEqual(await m.get("volume"), volume)
+            self.assertFalse(await m.get("pause"))
+        quiet, quiet_peak = measured["quiet"]
+        self.assertGreater(peak - quiet_peak, 4)
+        self.assertLess(quiet[3] - quiet[2], base[3] - base[2] - 8)
+        self.assertGreater(measured["dialogue"][0][1] - base[1], 2.5)
+        self.assertGreater(measured["cinema"][0][0] - base[0], 1)
+        print("PCM dBFS", [round(x, 2) for x in base], "->",
+              {k: [round(x, 2) for x in (*v, p)] for k, (v, p) in measured.items()})
+        await self.command("open", input=self.b)
+        await self._property("af", expected)
+        await self.market("permissions", id="yiqikan.cinema", grants=[])
+        await self._property("af", original)
+        await self.market("toggle", id="yiqikan.quiet", enabled=True)
+        await self._property("af", quiet_chain)
+        await self.market("uninstall", id="yiqikan.quiet")
+        await self._property("af", original)
+
+    async def _reattach_presets(self, revoke=False):
+        m = self.bridge.mpv
+        original_pid, old_entry = self.proc.pid, self.bridge.entry
+        await self.drop_client()
+        m.close()
+        await asyncio.wait_for(self.task, 4)
+        if revoke:
+            from yqk.market.service import Market
+            other = Market(self.root)
+            for pid in ("yiqikan.quiet", "yiqikan.large-text"):
+                other.dispatch("permissions", {"id": pid, "grants": []})
+        self.bridge = Bridge(m.path, self.bridge.cfg, script_dir=str(self.root),
+                             data_dir=str(self.root), control=True)
+        self.task = asyncio.create_task(self.bridge.run())
+        await until(lambda: runtime.instances(str(self.root)) or self.task.done())
+        await self._connect_client()
+        await until(lambda: self.bridge.frame_ready)
+        self.assertEqual((self.proc.pid, self.bridge.entry), (original_pid, old_entry))
+
+    async def test_presets_revoked_during_bridge_restart(self):
+        from yqk.market.playback import SESSION
+        m, _ = await self._subtitles()
+        original_size, original_chain = await m.get("sub-font-size"), await m.get("af")
+        await self.install("yiqikan.quiet")
+        await self.install("yiqikan.large-text")
+        await self._property("sub-font-size", 54)
+        self.assertNotEqual(await m.get("af"), original_chain)
+        await self._reattach_presets(revoke=True)
+        await self._property("sub-font-size", original_size)
+        await self._property("af", original_chain)
+        await self._property(SESSION, {})
+        self.assertFalse((await self.market("list"))["slots"])
+
+    async def test_presets_survive_bridge_restart(self):
+        # The host can restart the controller without restarting mpv. Old
+        # presets must still be reversible, including manual per-file edits.
+        m, _ = await self._subtitles()
+        await m.set("file-local-options/sub-font-size", 39)
+        before = await m.get("af")
+        await self.install("yiqikan.quiet")
+        await self.install("yiqikan.large-text")
+        await self._property("sub-font-size", 54)
+        await m.set("file-local-options/sub-pos", 83)
+        await self._reattach_presets()
+        self.assertEqual(await self.bridge.mpv.get("sub-font-size"), 54)
+        await self.market("permissions", id="yiqikan.large-text", grants=[])
+        await self.market("uninstall", id="yiqikan.quiet")
+        await self._property("af", before)
+        await self._property("sub-font-size", 39)
+        await self._property("sub-pos", 83)
+        self.assertTrue(await self.bridge.mpv.get("pause"))
+
+    async def test_subtitle_presets_with_danmaku(self):
+        m, ass = await self._subtitles()
+        layer = "danmaku/danmaku"
+        await self.bridge.set_overlay(layer, ass, "弹幕")
+        await m.command("seek", 4, "absolute+exact")
+        await asyncio.sleep(.2)
+        primary, overlay = await m.get("sid"), await m.get("secondary-sid")
+        size = await m.get("sub-font-size")
+
+        async def image(name, mode="subtitles"):
+            output = self.root / (name + ".png")
+            await m.command("screenshot-to-file", str(output), mode)
+            return output.read_bytes()
+
+        video = await image("video", "video")
+        both = await image("before")
+        await m.set("sub-visibility", False)
+        alone = await image("danmaku")
+        self.assertTrue(alone != video and both != alone)
+        await self.install("yiqikan.large-text")
+        await self._property("sub-font-size", 54)
+        await self._property("sub-back-color", "#99000000")
+        self.assertTrue(alone == await image("danmaku-after"), "changed the ASS overlay")
+        await m.set("sub-visibility", True)
+        self.assertTrue(both != await image("styled"))
+        self.assertEqual((await m.get("sid"), await m.get("secondary-sid")), (primary, overlay))
+        self.assertIn("中文字幕", await m.get("sub-text"))
+        self.assertIn("滚动弹幕", await m.get("secondary-sub-text"))
+        await self.market("toggle", id="yiqikan.large-text", enabled=False)
+        await self._property("sub-font-size", size)
+        self.assertTrue(both == await image("restored"))
+        await self.market("toggle", id="yiqikan.large-text", enabled=True)
+        await self._property("sub-font-size", 54)
+        await self.bridge.clear_overlay(layer)
+        # Some mpv versions use the primary slot for an ASS overlay.
+        await m.command("sub-add", ass, "select", "弹幕")
+        await self._property("current-tracks/sub/codec", "ass")
+        await self._property("sub-font-size", size)
+        await m.set("sid", primary)
+        await self._property("sub-font-size", 54)
+        await m.set("file-local-options/sub-font-size", 46)
+        await self.market("permissions", id="yiqikan.large-text", grants=[])
+        await self._property("sub-border-style", "outline-and-shadow")
+        self.assertEqual(await m.get("sub-font-size"), 46)
+
+    async def test_preset_follows_embedded_text_only(self):
+        from preset_samples import embedded_sample
+        m = self.bridge.mpv
+        await self.command("open", input=str(CHECK_VIDEO))
+        await until(lambda: self.bridge.frame_ready)
+        start = await m.get("sub-font-size")
+        await self.install("yiqikan.captions")
+        await self.market("detail", id="yiqikan.captions")
+        self.assertEqual(await m.get("sub-font-size"), start)
+        jpeg = self.root / "frame.jpg"
+        await m.command("screenshot-to-file", str(jpeg), "video")
+        movie = self.root / "embedded.mkv"
+        movie.write_bytes(embedded_sample(jpeg.read_bytes()))
+        await self.command("open", input=str(movie))
+        await until(lambda: self.bridge.frame_ready)
+        await m.set("pause", True)
+        await self.command("control.subtitle", _origin="entry:desktop", entry=self.bridge.entry, id=1)
+        await m.command("seek", 1, "absolute+exact")
+        await self._property("sub-text", "Embedded text")
+        await self._property("sub-font-size", 42)
+        self.assertFalse(await m.get("track-list/1/external"))
+        await self.market("settings", id="yiqikan.captions",
+                          settings={"size": 50, "outline": 2, "position": 91, "background": .4})
+        await self._property("sub-font-size", 50)
+        await self._property("sub-pos", 91)
+        await self.command("open", input=str(CHECK_VIDEO))
+        await self._property("sub-font-size", start)
+        self.assertFalse(await m.get("sid"))
 
     async def test_subtitle_coexist(self):
         m, ass = await self._subtitles()

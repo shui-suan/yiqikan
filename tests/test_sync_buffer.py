@@ -203,6 +203,17 @@ class CacheSync(unittest.IsolatedAsyncioTestCase):
         self.set.assert_awaited_with("speed", 1.0)
         self.command.assert_not_called()
 
+    async def test_resume_rechecks_native_pause_without_polling_on_sync(self):
+        # A previous keep-open EOF acknowledged unpause, but the new file
+        # stayed paused without a property change. The local mirror is stale.
+        self.get.side_effect = {"pause": True, "time-pos": 10.}.get
+        await self.s._apply_desktop("load", 10.)
+        self.get.assert_awaited_once_with("pause")
+        self.set.assert_awaited_once_with("pause", False)
+        await self.s._apply_desktop("sync", 10.)
+        self.assertEqual(self.get.await_count, 1)
+        self.s.net.send.assert_not_called()
+
     async def test_failed_pause_retried_by_heartbeat(self):
         await self.cache(True)
         self.set.side_effect = [False, True]

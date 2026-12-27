@@ -77,6 +77,58 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "首版。支持调整参数、停用和恢复原设置。",
+        "defaults": {
+          "background": 0,
+          "outline": 2.6,
+          "position": 97,
+          "size": 42
+        },
+        "description": "给普通文字主字幕加粗描边，略微抬高位置。保留特效字幕和弹幕的原样式。",
+        "id": "yiqikan.captions",
+        "kind": "subtitle",
+        "name": "清晰描边",
+        "permissions": [
+          "subtitle.style"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "fe0c6cd6b4ce2c8ebab67c1b65e273fddbee71bedda42e307b4ec90747ed1718"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版。支持调整参数、停用和恢复原设置。",
+        "defaults": {
+          "bass": 3,
+          "ceiling": -2,
+          "compression": 0,
+          "voice": 0
+        },
+        "description": "轻抬低频，限制输出峰值。适合有独立音箱的观影环境。",
+        "id": "yiqikan.cinema",
+        "kind": "audio",
+        "name": "影院低音",
+        "permissions": [
+          "audio.filter"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "35e4d2f5d346cbc7691f47590fb0dee228173b47eaf3434f9ca4ae3c57b938d0"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "四向像素形象，含眨眼和摇尾动作。",
         "defaults": {},
         "description": "暖橙配色，蓝制服，带一盏小灯的列车猫。安装后在放映厅换上。",
@@ -151,6 +203,32 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "首版。支持调整参数、停用和恢复原设置。",
+        "defaults": {
+          "bass": -1,
+          "ceiling": -2,
+          "compression": 0.28,
+          "voice": 3
+        },
+        "description": "适当提升对白所在的中频，轻度压缩响度差。适用于访谈和对白较多的影片。",
+        "id": "yiqikan.dialogue",
+        "kind": "audio",
+        "name": "人声清晰",
+        "permissions": [
+          "audio.filter"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "c0a6bc3a555fac29f25e37b8e07bd6b037881ac59c1e729605b7d7def6341da8"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "首版提供双色进度条和 0.7 秒跳转残影。",
         "defaults": {
           "height": 9,
@@ -197,6 +275,32 @@
         "version": "1.0.0"
       },
       "sha256": "f101110f4725822c48876e9a4dadb1ce6ffbdb21dbbc06198a35060bb662f49d"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版。支持调整参数、停用和恢复原设置。",
+        "defaults": {
+          "background": 0.6,
+          "outline": 1.8,
+          "position": 94,
+          "size": 54
+        },
+        "description": "放大普通文字主字幕，配半透明黑底，便于在明亮画面上阅读。保留特效字幕和弹幕的原样式。",
+        "id": "yiqikan.large-text",
+        "kind": "subtitle",
+        "name": "大字衬底",
+        "permissions": [
+          "subtitle.style"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "364df0783653d68fcce7d421d8e67edfa4de87a2c09ada486dc205551fcd6858"
     },
     {
       "manifest": {
@@ -271,6 +375,32 @@
         "version": "1.0.0"
       },
       "sha256": "6055e12147e9e185cbdfc58ad82ef1bc1a47d32684ced3ec2c7ac934d76990ca"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版。支持调整参数、停用和恢复原设置。",
+        "defaults": {
+          "bass": -2,
+          "ceiling": -6,
+          "compression": 0.9,
+          "voice": 1
+        },
+        "description": "压低突发响声，略减低频，适合夜间低音量观影。只调整本机播放，不改变系统音量。",
+        "id": "yiqikan.quiet",
+        "kind": "audio",
+        "name": "深夜轻音",
+        "permissions": [
+          "audio.filter"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "d046e791f6b658021433d416e36865f2b68209d5ac6c7f13e236acfb3f208dc7"
     },
     {
       "manifest": {

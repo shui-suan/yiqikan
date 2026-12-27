@@ -33,6 +33,24 @@ async def until(cond, seconds=6):
     await asyncio.wait_for(poll(), seconds)
 
 
+async def submit(b, kind, **args):
+    result = asyncio.get_running_loop().create_future()
+
+    async def work():
+        try:
+            result.set_result(await b.command(kind, args, "entry:desktop"))
+        except Exception as error:
+            result.set_exception(error)
+
+    b.post(work)
+    answer = await asyncio.wait_for(result, 4)
+    if asyncio.isfuture(answer):
+        answer = await asyncio.wait_for(answer, 12)
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
+
+
 def make_clip(root):
     video = root / "test.mkv"
     subprocess.run([MPV, "--no-config", "--no-audio", "--load-scripts=no", "--frames=600", "--ovc=libx264",
@@ -75,7 +93,7 @@ class Stream:
 
 
 @asynccontextmanager
-async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge):
+async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge, extra=(), control=False):
     root = root / name
     root.mkdir()
     pipe = (r"\\.\pipe\yiqikan-desktop-" + secrets.token_hex(12) if os.name == "nt"
@@ -88,8 +106,8 @@ async def client(root, name, port, *, invitation=None, hall=False, bridge=Bridge
                              "--keep-open=yes", "--network-timeout=10", "--curl-buffer-size=1MiB",
                              "--curl-max-request-size=4MiB", "--cache-secs=15", "--demuxer-max-bytes=" + CACHE,
                              "--demuxer-max-back-bytes=8MiB", "--user-agent=" + name,
-                             "--input-ipc-server=" + pipe], cwd=root, creationflags=FLAGS)
-    b = bridge(pipe, config, script_dir=str(root), data_dir=str(root), control=bool(invitation))
+                             "--input-ipc-server=" + pipe, *extra], cwd=root, creationflags=FLAGS)
+    b = bridge(pipe, config, script_dir=str(root), data_dir=str(root), control=bool(invitation or control))
 
     # Count commands sent by the bridge, not mpv's internal decoder events.
     seeks = []

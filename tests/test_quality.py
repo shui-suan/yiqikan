@@ -21,7 +21,9 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
         b.toast = Mock()
         b.entry = 29
         b.loading = None
-        b.m = {"path": "https://www.bilibili.com/video/BV1GJ411x7h7/"}
+        b.m = {"path": "test.mkv"}
+        b._seek_started = None
+        b.post = Mock()
         self.tracks = [
             {"type": "video", "id": 7, "demux-h": 1080, "demux-w": 1920, "demux-fps": 30,
              "hls-bitrate": 5000000, "selected": True, "title": "private title"},
@@ -37,6 +39,7 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
         b.mpv = SimpleNamespace(get=AsyncMock(side_effect=values.get), command=AsyncMock())
 
     async def test_priority_and_redaction(self):
+        self.bridge.m["path"] = "https://www.bilibili.com/video/BV1GJ411x7h7/"
         data = await self.bridge._qualities()
         self.assertTrue(data["bilibili"])
         self.assertEqual([r["id"] for r in data["tracks"]], [10, 8, 7, 9])
@@ -200,6 +203,102 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
         with patch("yqk.quality.IPC_TIMEOUT", .04), self.assertRaises(BridgeError):
             await asyncio.wait_for(self.choose(8), 1)
         self.assertIsNone(b._quality.active)
+
+    def online(self):
+        b = self.bridge
+        b.m.update(path="https://example.org/watch", pause=False, duration=60)
+        self.select(7)
+        return b, b._quality
+
+    async def flush_network_choice(self):
+        await asyncio.sleep(.025)
+        await self.bridge.post.call_args.args[0]()
+
+    async def test_network_burst_validates_all_and_applies_only_last(self):
+        b, q = self.online()
+        with patch("yqk.quality.NETWORK_DELAY", .005):
+            for vid in (8, 10, 8, 9):
+                self.assertTrue((await self.choose(vid))["queued"])
+            with self.assertRaises(BridgeError):
+                await self.choose(1)
+            b.mpv.command.assert_not_called()
+            await self.flush_network_choice()
+        b.mpv.command.assert_awaited_once_with("set_property", "vid", 9)
+        self.assertEqual((q.active, q.good), (9, 7))
+
+    async def test_scheduled_write_cannot_cross_entries_or_survive_a_new_choice(self):
+        b, q = self.online()
+        with patch("yqk.quality.NETWORK_DELAY", .005):
+            await self.choose(8)
+            await asyncio.sleep(.025)
+            old = b.post.call_args.args[0]
+            self.assertFalse((await self.choose(7))["queued"])
+            await self.choose(9)
+            await old()
+            self.assertEqual(q.queued, 9)
+            self.values["playlist/0/id"] = 30
+            await self.flush_network_choice()
+        self.assertIsNone(q.entry)
+        b.mpv.command.assert_not_called()
+
+    async def test_unacknowledged_network_write_is_observed_not_resent(self):
+        b, q = self.online()
+        async def hung(*_):
+            await asyncio.sleep(60)
+        b.mpv.command.side_effect = hung
+        with patch("yqk.quality.IPC_TIMEOUT", .04), patch("yqk.quality.NETWORK_DELAY", 0):
+            await self.choose(8)
+        self.assertEqual(q.active, 8)
+        self.select(8)
+        for _ in range(3):
+            b.pos += .8
+            q.since -= 1
+            await q.tick()
+        self.assertIsNone(q.entry)
+        self.assertEqual(b.mpv.command.await_count, 1)
+
+    async def test_network_stall_while_paused_keeps_last_request(self):
+        b, q = self.online()
+        b.recover_quality = AsyncMock(return_value=True)
+        with patch("yqk.quality.NETWORK_DELAY", 0):
+            await self.choose(8)
+            self.select(8)
+            await self.choose(10)
+            await self.choose(9)
+        b.m.update({"pause": True, "paused-for-cache": True})
+        q.since -= 20
+        await q.tick()
+        b.recover_quality.assert_not_awaited()
+        b.m["pause"] = False
+        q.since -= 9
+        await q.tick()
+        await q.tick()
+        b.recover_quality.assert_awaited_once_with(29, 9)
+        self.assertIsNone(q.entry)
+
+    async def test_reconnect_respects_consent_pause_entry_and_cooldown(self):
+        b, _ = self.online()
+        url = b.m["path"]
+        b._quality_reopen_after = 0
+        b._share_source = (29, url, url)
+        b._short_open = b.pending_trust = None
+        b.live_window = SimpleNamespace(live=False)
+        b._owned, b.emit = Mock(return_value=True), AsyncMock()
+        b.trusted = Mock(return_value=False)
+        self.values.update(path=url, pause=False)
+        self.assertFalse(await b.recover_quality(29, 7))
+        b.trusted.return_value = True
+        for key, value in (("pause", True), ("playlist/0/id", 30), ("path", "other")):
+            with patch.dict(self.values, {key: value}):
+                self.assertFalse(await b.recover_quality(29, 7))
+        self.assertFalse(await b.recover_quality(29, 5))
+        b.pos = 59.8
+        self.assertFalse(await b.recover_quality(29, 7))
+        b.emit.assert_not_awaited()
+        b.pos = 7
+        self.assertTrue(await b.recover_quality(29, 7))
+        self.assertFalse(await b.recover_quality(29, 7))
+        b.emit.assert_awaited_once_with("media.quality_stalled", {"entry": 29, "vid": 7})
 
     async def test_failed_and_cancelled_writes_are_not_retained(self):
         ipc = MpvIpc("unused")

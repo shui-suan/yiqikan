@@ -83,6 +83,11 @@ end
 -- 不接管地址、账户、清晰度选择或房间操作。外置的早期 mpv 不依赖新选项。
 if in_desktop and is_yes(mp.get_opt('yiqikan-bili-tune')) and
    mp.get_property_native('option-info/curl-http-version') then
+    local ok = pcall(function()
+        local path = utils.join_path(mp.get_script_directory(), 'watch_cache.lua')
+        dofile(path).install(mp)
+    end)
+    if not ok then msg.warn('watch cache unavailable, using normal extraction') end
     mp.add_hook('on_load', 5, function()
         local host = mp.get_property('path', ''):lower():match('^https?://([^/:?#]+)')
         if not host or not (host == 'bilibili.com' or host:match('%.bilibili%.com$')

@@ -1,4 +1,5 @@
 main.lua
+watch_cache.lua
 native_host.py
 panel/blank.html
 panel/index.html
@@ -10,6 +11,8 @@ yiqikan_companion.py
 yiqikan_server.py
 yqk/__init__.py
 yqk/bridge.py
+yqk/sleep_timer.py
+yqk/watch_cache.py
 yqk/cdp.py
 yqk/avatar.py
 yqk/common.py
@@ -21,6 +24,7 @@ yqk/history.py
 yqk/live.py
 yqk/market/__init__.py
 yqk/market/catalog.py
+yqk/market/playback.py
 yqk/market/runtime.py
 yqk/market/schema.py
 yqk/market/service.py

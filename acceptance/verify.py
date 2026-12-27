@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar bili_parts bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library live loading netclient packaging panel_events personal_trash preferences preview
-quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks slow_media start_alignment verify"""
+quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks sleep_timer slow_media start_alignment verify"""
 
 
 def programs(group, env):
@@ -42,7 +42,7 @@ def programs(group, env):
         yield accept("privacy")
     if group == "market":
         yield "index", [*PY, "tools/build_market.py", "--check"], {}
-        for name in ("market", "market_avatar", "market_tools", "market_transport", "market_seekbar"):
+        for name in ("market", "market_avatar", "market_tools", "market_transport", "market_seekbar", "market_presets"):
             yield test(name)
     if group == "room":
         yield accept("room_transport")
@@ -57,6 +57,9 @@ def programs(group, env):
                       "--script=tests/run_lua_in_mpv.lua"], {}
         yield test("native_host")
         yield accept("room_stall")
+        yield accept("quality_network")
+        yield accept("watch_cache")
+        yield accept("sleep_timer")
         yield accept("room_live")
         yield accept("market_playback")
         yield accept("hall_playback")
@@ -110,7 +113,7 @@ def stage(folder, mode, work, hashes, tools=False):
             raise ValueError(f"{mode} 目录中的单双窗口配置不匹配")
         if tools:
             files = ("Yiqikan.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
-                     "WebView2Loader.dll", "app/mpv.exe", "media/SyncCheck.mkv")
+                     "WebView2Loader.dll", "app/mpv.exe", "app/yt-dlp.exe", "media/SyncCheck.mkv")
             for rel in files:
                 dest = work / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)

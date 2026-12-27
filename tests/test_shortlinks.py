@@ -66,6 +66,18 @@ async def test(tmp):
         a, b = await join("Local"), await join("Peer")
         item = (await a.e.ask("queue.add", items=[{"input": SHORT}]))["data"]["ids"][0]
         assert a.comp._room_session and b.comp._room_session
+        with ExitStack() as stack:
+            hold = stalled(stack)
+            stack.enter_context(patch("yqk.bridge.LINK_WORKERS", 1))
+            first = a.e.start("open", input=SHORT)
+            assert await until(hold.called.is_set)
+            second = a.e.start("open", input=SHORT)
+            assert code(await first) == "LOAD_FAILED"
+            assert len(a.bridge._short_reads) == 1
+            hold.wait.set()
+            assert (await second)["ok"]
+            assert a.mpv.loads[-1] == normalize_url(hold.target)
+        print("通过  相同短链共用在途解析，取消旧播放不影响新请求")
         for kind in ("open", "add", "share"):
             samples = []
             for n in range(3):

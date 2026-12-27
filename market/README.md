@@ -8,6 +8,8 @@
 
 上一版 v0.11.0（Test18）随包提供 **9 款插件**，包括 4 款主题、3 款进度条、观影休息提醒和弹幕舒适预设。v0.9.0 有 8 款，刷新时会跳过「荒野血条」，体验波浪效果请升级到 v0.12.0。v0.8.0 仅支持休息提醒和弹幕预设。
 
+**开发版预设**包括深夜轻音、人声清晰、影院低音、清晰描边和大字衬底。当前提供[开发模板和参数说明](../docs/MARKET.md)，正式发布版尚未开放这些预设。退回 v0.12.0 前，请在新版卸载所有音效和字幕预设，仅停用仍会保留新版存档格式。
+
 ## 安装和使用
 
 1. 在「外观」页，主题、进度条、弹幕各占一组，每组同时只用一款。每格画的就是装上后的样子，打勾的正在用。装过的点一下就换，没装过的点一下先看说明和权限，点「安装并使用」即同意这些权限并启用，同组原来那款自动停用、设置保留。点「默认」恢复播放器原来的样子。「形象」页一格一套，点开是试衣镜。
@@ -56,4 +58,4 @@
 
 ## 开发
 
-参见[开发与静态索引指南](../docs/MARKET.md)。可从[休息提醒模板](templates/break.yqk.json)、[弹幕模板](templates/danmaku.yqk.json)、[斜切进度条模板](templates/seekbar.yqk.json)、[波浪进度条模板](templates/wavebar.yqk.json)、[主题模板](templates/theme.yqk.json)或[形象模板](templates/avatar.yqk.json)起步。[示例包](packages/)中保留了休息提醒和弹幕预设的 1.0.0 和 1.1.0 版本，可离线验证更新和回退。
+参见[开发与静态索引指南](../docs/MARKET.md)。可从[休息提醒模板](templates/break.yqk.json)、[弹幕模板](templates/danmaku.yqk.json)、[斜切进度条模板](templates/seekbar.yqk.json)、[波浪进度条模板](templates/wavebar.yqk.json)、[主题模板](templates/theme.yqk.json)、[形象模板](templates/avatar.yqk.json)、[音效模板](templates/audio.yqk.json)或[字幕模板](templates/subtitle.yqk.json)起步。[示例包](packages/)中保留了休息提醒和弹幕预设的 1.0.0 和 1.1.0 版本，可离线验证更新和回退。
