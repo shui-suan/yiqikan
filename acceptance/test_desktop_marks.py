@@ -151,6 +151,8 @@ async def tracks(host, player, viewer):
         await player.until("q('#yqk-tools [data-action=audio]')?.hidden===false", 4)
         await click(player, "#yqk-tools [data-action=audio]")
         names = "Array.from(document.querySelectorAll('#audio-list [data-voice]'),b=>b.dataset.name)"
+        # Audio delay alone exposes this tab before the track query has returned.
+        await player.until("!!q('#audio-list [data-voice]')", 4)
         assert await player.js(names) == ["日语", "中文"]
         assert await pipe.get("aid") == 1
         await click(player, '#audio-list [data-voice="2"]')

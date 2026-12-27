@@ -532,7 +532,7 @@
           mode: sim.playback.loaded ? "live" : "standby",
           mpv_running: sim.playback.loaded,
           instance_id: "yqk-preview",
-          bridge_version: "0.12.0-preview",
+          bridge_version: "0.13.0-preview",
           snapshot: makeSnapshot(),
         };
       }

@@ -15,7 +15,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 PROTO_VERSION = 1
-APP_VERSION = "0.12.0"
+APP_VERSION = "0.13.0"
 MAX_LINE = 64 * 1024          # longest accepted protocol line (bytes)
 DEFAULT_PORT = 8999
 MAX_NAME = 32
