@@ -79,6 +79,114 @@ namespace Yiqikan
         }
     }
 
+    /// <summary>网页只提供观影票根，目标文件始终由用户在原生对话框内选择。</summary>
+    static class TicketFile
+    {
+        const string Name = "Yiqikan.md";
+        const string Header = "# 一起看 · 观影票根";
+        const int Limit = 64 * 1024;
+
+        public static object Save(IWin32Window owner, Dictionary<string, object> p)
+        {
+            return SaveWith(p, delegate
+            {
+                using (var d = new SaveFileDialog {
+                    Title = "保存观影票根", FileName = Name, Filter = "Markdown 文档 (*.md)|*.md",
+                    DefaultExt = "md", RestoreDirectory = true, DereferenceLinks = false,
+                    // 检查扩展名、目录和目标文件后再确认覆盖，避免重复询问。
+                    OverwritePrompt = false
+                })
+                    return d.ShowDialog(owner) == DialogResult.OK ? d.FileName : null;
+            }, delegate
+            {
+                return MessageBox.Show(owner, "所选文档已存在，要用这张观影票根替换它吗？", "保存观影票根",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            });
+        }
+
+        static byte[] Encode(Dictionary<string, object> p)
+        {
+            var invalid = new AppError("INVALID_TEXT", "只能保存不超过 64 KB 的观影票根");
+            string text = Json.Str(p, "text");
+            if (p.Count != (p.ContainsKey("name") ? 2 : 1) ||
+                (p.ContainsKey("name") && Json.Str(p, "name") != Name) ||
+                text == null || text.Length > Limit ||
+                !(text.StartsWith(Header + "\n", StringComparison.Ordinal) ||
+                  text.StartsWith(Header + "\r\n", StringComparison.Ordinal))) throw invalid;
+            foreach (char c in text)
+                if (char.IsControl(c) && c != '\n' && c != '\r' && c != '\t') throw invalid;
+            byte[] bytes;
+            try { bytes = new UTF8Encoding(false, true).GetBytes(text); }
+            catch (EncoderFallbackException) { throw invalid; }
+            if (bytes.Length > Limit) throw invalid;
+            return bytes;
+        }
+
+        static bool CheckDestination(string path)
+        {
+            var invalid = new AppError("INVALID_PATH", "请选择本机文件夹中的普通 .md 文档");
+            if (!Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
+                path.Length < 4 || path[1] != ':' || path[2] != '\\' || path.IndexOf(':', 2) >= 0 ||
+                path != Path.GetFullPath(path)) throw invalid;
+            DriveType drive = new DriveInfo(path.Substring(0, 3)).DriveType;
+            if (drive != DriveType.Fixed && drive != DriveType.Removable && drive != DriveType.Ram) throw invalid;
+            string dir = path.Substring(0, 3), folder = Path.GetDirectoryName(path);
+            foreach (string part in path.Substring(3).Split('\\'))
+            {
+                if (part.Length == 0 || part[0] == '.' || part != part.TrimEnd(' ', '.') ||
+                    part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    System.Text.RegularExpressions.Regex.IsMatch(part.Split('.')[0].TrimEnd(),
+                        @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                    throw invalid;
+                dir = Path.Combine(dir, part);
+                if (dir == path) break;
+                var flags = File.GetAttributes(dir);
+                if ((flags & FileAttributes.ReparsePoint) != 0 ||
+                    (dir == folder && (flags & (FileAttributes.Hidden | FileAttributes.System)) != 0)) throw invalid;
+            }
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return false; }
+            if ((attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly |
+                FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) throw invalid;
+            return true;
+        }
+
+        internal static object SaveWith(Dictionary<string, object> p, Func<string> choose, Func<bool> confirm)
+        {
+            byte[] bytes = Encode(p);
+            var cancelled = Json.Obj("saved", false, "cancelled", true);
+            try
+            {
+                string path = choose();
+                if (path == null) return cancelled;
+                bool replace = CheckDestination(path);
+                if (replace && !confirm()) return cancelled;
+                if (replace && !CheckDestination(path)) throw new IOException();
+                // 同目录写完再替换。取消或写入失败时保留原文档，不截断硬链接指向的文件。
+                string temp = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
+                bool created = false;
+                try
+                {
+                    using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        created = true;
+                        file.Write(bytes, 0, bytes.Length);
+                    }
+                    if (replace) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                    created = false;
+                }
+                finally { if (created) File.Delete(temp); }
+                return Json.Obj("saved", true, "cancelled", false);
+            }
+            catch (AppError) { throw; }
+            // 系统错误常带完整路径，不能回传给网页或落进宿主日志。
+            catch (Exception) { throw new AppError("SAVE_FAILED", "票根保存失败，请换一个文件夹再试"); }
+        }
+    }
+
     static class Log
     {
         static string path;

@@ -56,7 +56,7 @@
       const entry = { resolve, reject, type };
       pending.set(id, entry);
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
-      if (type !== "window.open_files" && type !== "window.open_subtitle") {
+      if (!["window.open_files", "window.open_subtitle", "window.open_substitute", "window.save_text"].includes(type)) {
         entry.timer = setTimeout(() => settle(id, null,
           failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")),
           { "window.snapshot": 80, "window.light": 2000, "window.track": 2000 }[type] || 50000);

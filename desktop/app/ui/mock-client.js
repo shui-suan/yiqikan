@@ -476,7 +476,7 @@
         return { copied: true };
       }
 
-      if (type === "window.save_text") return { cancelled: true };      // 预览页没有保存窗口
+      if (type === "window.save_text") return { saved: false, cancelled: true };      // 预览页没有保存窗口
 
       if (type === "window.copy_image") {
         const raw = Uint8Array.from(atob(p.png), c => c.charCodeAt(0));

@@ -17,7 +17,7 @@
   /** st 是主界面的状态。notice(字) 在画面上闪一句，placed() 弹层高矮变了，shown() 入口该不该露面变了。 */
   function create({ st, client, track, fmt, icon, notice, showToast, placed, shown }) {
     let entry = null, items = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
-    let loading = false, again = false, tries = 0, timer = 0, saving = false, dropped = null;
+    let loading = false, again = false, tries = 0, timer = 0, saving = false, choosing = false, dropped = null;
     let text = "", hot = false, at = null, editing = null;                       // 表单：备注、高能、停住的时刻、正在改哪一条
     let ticket = null, box = null;                                               // 票根的 Markdown，box 是开着的弹层
     let flags = null, drawn = 0, shape = "", known = null;                        // known 是上次画过的，新插的才弹一下
@@ -251,8 +251,13 @@
     }
     const keep = {
       copy: () => client.request("window.copy_text", { text: ticket.markdown }).then(() => showToast("ok", "票根已复制，可以粘贴到别处"), () => showToast("warn", "没能复制，请再试一次")),
-      save: () => client.request("window.save_text", { text: ticket.markdown }).then(r => { if (!r?.cancelled) showToast("ok", "票根已保存"); }, err =>
-        showToast("warn", err?.code === "BAD_REQUEST" ? "这个版本还不能直接保存，请先用「复制」" : err?.message || "没能保存，请换个位置再试"))
+      // 保存窗口开着的时候不再发第二次，取消了就安静回来
+      save: () => {
+        if (choosing) return;
+        choosing = true;
+        client.request("window.save_text", { text: ticket.markdown }).then(r => { if (r?.saved) showToast("ok", "票根已保存"); }, err =>
+          showToast("warn", err?.code === "BAD_REQUEST" ? "这个版本还不能直接保存，请先用「复制」" : err?.message || "没能保存，请换个位置再试")).finally(() => { choosing = false; });
+      }
     };
     function click(target) {
       const what = target.dataset.markAct, m = items.find(m => m.id === target.dataset.id);

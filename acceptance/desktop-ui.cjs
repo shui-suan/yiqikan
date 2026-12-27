@@ -3699,7 +3699,7 @@ check("票根照着后端给的画，复制和保存的是原文，不发到聊�
     window.md = md;
     stub["bookmark.export"] = d => ({ entry: d.entry, filename: "Yiqikan.md", markdown: md });
     stub["window.copy_text"] = () => ({});
-    stub["window.save_text"] = () => ({ saved: true });
+    stub["window.save_text"] = () => new Promise(done => { window.pick = done; });       // 保存窗口一直开着
   });
   await p.click("#yqk-btn-marks");
   await p.click('[data-mark-act="ticket"]');
@@ -3709,7 +3709,14 @@ check("票根照着后端给的画，复制和保存的是原文，不发到聊�
   assert.match(await p.innerText(".mark-body"), /仅本机，已脱敏/);
   await p.click('[data-mark-act="copy"]');
   await p.waitForFunction(() => /票根已复制/.test(document.body.innerText));
+  // 取消了什么也不说。窗口开着时再点不会开第二个
   await p.click('[data-mark-act="save"]');
+  await p.click('[data-mark-act="save"]');
+  await p.evaluate(() => { const first = pick; first({ saved: false, cancelled: true }); });
+  assert.deepEqual(await p.evaluate(() => [sent("window.save_text").length, /票根已保存|没能保存/.test(document.body.innerText)]), [1, false]);
+  await p.evaluate(() => { asked.pop(); });
+  await p.click('[data-mark-act="save"]');
+  await p.evaluate(() => pick({ saved: true, cancelled: false }));
   await p.waitForFunction(() => /票根已保存/.test(document.body.innerText));
   assert.deepEqual(await p.evaluate(() => asked.filter(([t]) => /^(window|room|chat)/.test(t)).map(([t, d]) => [t, d.text === md])), [["window.copy_text", true], ["window.save_text", true]]);
   await p.evaluate(() => { stub["window.save_text"] = () => { throw { code: "BAD_REQUEST", message: "不认识的请求：window.save_text" }; }; });
