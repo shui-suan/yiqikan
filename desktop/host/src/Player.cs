@@ -368,8 +368,8 @@ namespace Yiqikan
             string id = "d" + (++seq);
             var msg = Json.Obj("v", 1, "kind", "req", "id", id, "type", type, "origin", "entry:desktop", "payload", payload);
             // The 64 KiB document can expand up to six-fold inside a JSON string.
-            bool replay = type == "replay.import" || type == "replay.export";
-            byte[] frame = LinePipe.Encode(msg, replay ? 512 * 1024 : MaxFrame);
+            bool file = type == "replay.import" || type == "replay.export" || type == "queue.public.import";
+            byte[] frame = LinePipe.Encode(msg, file ? 512 * 1024 : MaxFrame);
             var done = waiting[id] = new TaskCompletionSource<object>();
             if (!await p.Write(frame))
             {

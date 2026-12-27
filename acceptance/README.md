@@ -230,3 +230,9 @@ python -B desktop/host/tests/test_engine_session.py --player "$env:YQK_TEST_VLC"
 `core` 包含 `test_replay_format.py`、`test_replay.py` 和 `test_replay_session.py`。`player` 中的 `test_replay_playback.py` 在临时目录生成测试片，运行真实 mpv、本地桥、两个桌面会话和浏览器会话，再用两个独立 mpv 检查同房隐私。`host` 中的 `desktop/host/tests/test_replay_files.py` 使用真文件框，单跑时加 `--dual` 还可测双窗互斥。
 
 另测外部伴侣时，把 `YQK_MPV` 设为可信 mpv 的绝对路径以生成测试片，按需设置 `YQK_TEST_VLC`、`YQK_TEST_MPC_HC`、`YQK_TEST_MPC_BE` 指向相应受信任的程序，再运行 `python -B -X utf8 acceptance/test_replay_playback.py --external`。只测试有路径的引擎。验证时会打开独立窗口并执行暂停拖动，不使用用户的媒体和存档。用例会检查揭晓前的两端消息、未完成回执、跨窗作答、偏移、重放、长消息与换片。
+
+## 同步增强与宿主过渡
+
+- `python -B acceptance/test_sync_jitter.py` 使用固定种子与模拟解码器重放抖动、连续缓冲和权限变更。`python -B acceptance/test_nitro.py` 与 `python -B acceptance/test_seek_undo.py` 用本机房间和两个真实 mpv，沿用上面的播放器测试环境。
+- `python -B desktop/host/tests/test_window.py --transition` 专测遮挡、恢复显示和截帧时序。会创建真实窗口，请在隔离测试桌面运行。
+- `python -B tools/clean_test_dirs.py` 默认只列临时目录，等同 `--dry-run`。确认后可用 `--delete NAME` 指定单个目录名。只接受至少 48 小时未改动、带本仓验收标记且内容全在白名单内的 `yqk-check-xxxxxxxx` 目录。不能传路径。老目录、链接、含未知文件的目录均不自动清理。

@@ -58,6 +58,7 @@ class Conn:
         self.last_seen = now()
         self.hall = False
         self.live = False
+        self.nitro = False
         self.art = False
         self._limit = RateLimit(30, 60)
 
@@ -120,7 +121,9 @@ class Member:
         self.gestures = RateLimit(2, 3)
         self.pointers = RateLimit(16, 4)
         self.pointing = False
+        self.holds = RateLimit(4, 3)
         self.popcorn = None  # (expiry, passes), belongs to this seat only
+        self.last_seek = None  # one public position, bound to this connection and revision
         self.room = None
         self.ready = False
         self.noslow = False
@@ -172,6 +175,45 @@ class SeekBurst:
         return target > current
 
 
+class Nitro:
+    """Temporary, unanimous rate overlay. Never write the owner's chosen rate."""
+    LEASE = 1.8
+    STEPS = 4
+
+    def __init__(self):
+        self.votes = {}
+        self.turn = self.step = 0
+        self.next_at = 0.0
+
+    def clear(self):
+        # Delayed heartbeats from a released key may not restart a new round.
+        self.turn += 1
+        self.votes.clear()
+        self.step = 0
+
+    @staticmethod
+    def supported(room):
+        return len(room.members) >= 2 and all(getattr(m.conn, "nitro", False) is True
+                                              for m in room.members.values())
+
+    @staticmethod
+    def watching(room, member, t):
+        r = member.report
+        return (r and r["item"] == room.current and r["rev"] == room.rev
+                and r["pos"] is not None and r["synced"] and not r["paused"] and not r["buffering"]
+                and t - r["at"] <= REPORT_FRESH)
+
+    def public(self, room):
+        if not self.supported(room):
+            return None
+        return {"round": self.turn, "count": len(self.votes), "needed": len(room.members),
+                "active": self.step > 0, "base": room.rate}
+
+    def check(self, room, t):
+        return all(exp > t and self.watching(room, member, t)
+                   for member, exp in self.votes.items())
+
+
 class Room:
     def __init__(self, name):
         self.name = name
@@ -185,6 +227,7 @@ class Room:
         self.owner = None
         self.control_mode = "free"
         self.rate = 1.0
+        self.nitro = Nitro()
         self.ended = False
         self.burst = None
         self.trash = []
@@ -203,16 +246,19 @@ class Room:
         self.pointers = RateLimit(60, 16)
         self.members_dirty = False
 
+    def effective_rate(self):
+        return self.rate + (2.0 - self.rate) * self.nitro.step / Nitro.STEPS
+
     def pos_now(self, t):
         if self.live:
             return 0.0  # different playback windows have different PTS origins
-        return self.pos if self.paused else self.pos + (t - self.at) * self.rate
+        return self.pos if self.paused else self.pos + (t - self.at) * self.effective_rate()
 
     def state_msg(self, t, cause):
         return {"t": "state", "rev": self.rev, "paused": self.paused,
                 "ended": self.ended, "pos": round(self.pos_now(t), 3), "at": t, "by": self.by,
-                "cause": cause, "ref": self.ref, "rate": 1.0 if self.live else self.rate,
-                "live": self.live}
+                "cause": cause, "ref": self.ref, "rate": 1.0 if self.live else self.effective_rate(),
+                "live": self.live, "nitro": self.nitro.public(self)}
 
     def playlist_msg(self, by, cause):
         return {"t": "playlist", "items": self.items, "current": self.current,
@@ -250,7 +296,7 @@ class Room:
 
     def members_msg(self, event=None):
         return {"t": "members", "members": [m.public() for m in self.members.values()],
-                "event": event, **self.policy()}
+                "event": event, "nitro": self.nitro.public(self), **self.policy()}
 
     def snapshot(self, t):
         return {"t": "room", "room": self.name, "hall": True, "art": True, **self.policy(),
@@ -284,7 +330,7 @@ class Server:
         self._verifiers = asyncio.Semaphore(2)
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
-            "policy": self._on_policy, "trash": self._on_trash,
+            "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
             "hall_sub": self._on_hall_sub, "art_get": self._on_art_get,
             "ctl": self._on_ctl, "chat": self._on_chat, "join": self._on_join,
@@ -339,7 +385,7 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            conn.send({"t": "welcome", "v": PROTO_VERSION, "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
+            conn.send({"t": "welcome", "v": PROTO_VERSION, "nitro": True, "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
             if not line:
@@ -393,6 +439,7 @@ class Server:
         sid = clean_text(msg.get("sid"), 64)
         conn.hall = msg.get("hall") is True
         conn.live = msg.get("live") is True
+        conn.nitro = msg.get("nitro") is True
         conn.art = msg.get("art") is True
         return self._join(conn, name, room, sid)
 
@@ -430,11 +477,15 @@ class Server:
             room.owner = m
         if old is not None and event is None and old is room.selected_by:
             room.selected_by = m
+        t = now()
+        # Restore the base clock before the newcomer sees the first snapshot.
+        # This includes SID replacement when the old socket never sent key-up.
+        self._stop_nitro(room, t)
         room.members[name] = m
         room.empty_since = None
-        t = now()
         conn.send({"t": "joined", "name": name, "room": room.name})
         snapshot = room.snapshot(t)
+        snapshot["seek_undo"] = True
         if room.live and getattr(conn, "live", False) is not True:
             snapshot["state"]["pos"] = room.legacy_offset
         conn.send(snapshot)
@@ -452,6 +503,7 @@ class Server:
         room = m.room
         if room.members.get(m.name) is m:
             del room.members[m.name]
+            self._stop_nitro(room, now())
             if room.selected_by is m:
                 room.selected_by = None
             if room.owner is m:
@@ -534,6 +586,7 @@ class Server:
                 room.legacy_offset = round(offset, 3)
             if not room.live:
                 room.live = True
+                room.nitro.clear()
                 room.ended, room.burst, room.ref = False, None, None
                 room.pos, room.at = 0.0, t
                 room.rev += 1
@@ -566,6 +619,8 @@ class Server:
         }
         old = m.public()
         m.report = r
+        if m in room.nitro.votes and not room.nitro.watching(room, m, t):
+            self._stop_nitro(room, t)
         m.noslow = bool(msg.get("noslow", False))
         if m.public() != old:
             m.room.members_dirty = True
@@ -599,6 +654,7 @@ class Server:
         else:
             room.pos, room.paused, room.ended = length, True, True
             cause = "pause"
+        room.nitro.clear()
         room.at, room.by, room.burst = t, None, None
         room.rev += 1
         self._broadcast(room, room.state_msg(t, cause))
@@ -619,8 +675,62 @@ class Server:
     def _on_policy(self, m, msg):
         if not self._allow(m, owner_only=True) or msg.get("mode") not in ("free", "host"):
             return
+        if m.room.control_mode != msg["mode"]:
+            self._stop_nitro(m.room, now())
         m.room.control_mode = msg["mode"]
         self._broadcast(m.room, m.room.members_msg({"kind": "policy", "name": m.name}))
+
+    def _stop_nitro(self, room, t):
+        nitro = room.nitro
+        active = nitro.step > 0
+        if active:
+            room.pos, room.at = room.pos_now(t), t
+        if nitro.votes:
+            room.members_dirty = True
+        nitro.clear()
+        if active:
+            self._broadcast(room, room.state_msg(t, "nitro"))
+
+    def _on_nitro(self, m, msg):
+        room = m.room
+        nitro = room.nitro
+        if (not getattr(m.conn, "nitro", False) or type(msg.get("held")) is not bool
+                or as_int(msg.get("item")) != room.current or as_int(msg.get("round")) != nitro.turn
+                or as_int(msg.get("rev")) != room.rev):
+            return
+        t = now()
+        if not msg["held"]:
+            if m in nitro.votes:
+                self._stop_nitro(room, t)
+            return
+        # This is consent for one member only, including under host-only
+        # controls. A guest cannot accelerate without the owner's held vote.
+        at = as_number(msg.get("at"))
+        if (room.current is None or room.live or room.paused or room.ended or room.rate >= 2
+                or at is None or not -1 <= t - at < Nitro.LEASE or not m.holds.allow(t)
+                or not nitro.supported(room) or not nitro.watching(room, m, t)):
+            return
+        if not nitro.check(room, t):
+            self._stop_nitro(room, t)
+            return
+        if m not in nitro.votes:
+            room.members_dirty = True
+        nitro.votes[m] = min(t, at) + Nitro.LEASE
+        if len(nitro.votes) == len(room.members) and not nitro.step:
+            self._advance_nitro(room, t)
+
+    def _advance_nitro(self, room, t):
+        nitro = room.nitro
+        if not nitro.check(room, t):
+            self._stop_nitro(room, t)
+        elif (len(nitro.votes) == len(room.members) and nitro.step < Nitro.STEPS
+              and (not nitro.step or t >= nitro.next_at)):
+            # Integrate the previous rate first. Steps don't invalidate
+            # reports or race with a controller's in-flight seek.
+            room.pos, room.at = room.pos_now(t), t
+            nitro.step += 1
+            nitro.next_at = t + 0.2
+            self._broadcast(room, room.state_msg(t, "nitro"))
 
     def _on_ctl(self, m, msg):
         if not self._allow(m):
@@ -637,14 +747,25 @@ class Server:
             return
         op = msg.get("op")
         pos = as_pos(msg.get("pos"))
-        if op not in ("pause", "play", "seek", "rate") or pos is None:
+        undo = op == "undo_seek"
+        if op not in ("pause", "play", "seek", "rate", "undo_seek") or pos is None:
             return
         if room.live:
             if op not in ("play", "pause"):
                 return self._error(m.conn, "live_control", "直播不支持跳转和倍速，请使用回到最新")
             pos = 0.0
         t = now()
-        if op == "seek" and "delta" in msg:
+        if undo:
+            # Only restore the previous public clock stored here. A delayed
+            # undo must not override an intervening command from a friend.
+            saved = m.last_seek
+            if (not saved or saved[0] != base or room.rev != base or t >= saved[1]
+                    or as_int(msg.get("item")) != room.current or "delta" in msg):
+                return self._error(m.conn, "stale_seek", "房间进度已变化或撤回已过期")
+            op, pos = "seek", saved[2]
+            m.last_seek = None
+            room.burst = None
+        elif op == "seek" and "delta" in msg:
             # A low-latency client can receive a revision between two taps.
             # Track the target revision of each member instead of resetting
             # everyone's count whenever one acknowledgement arrives.
@@ -681,8 +802,11 @@ class Server:
             if index >= 0 and not room.items[index].get("played"):
                 room.items[index]["played"] = True
                 self._publish_playlist(room, m.name, "played", False)
+        if op == "seek" and not undo:
+            m.last_seek = (room.rev + 1, t + 10, room.pos_now(t))
         if op in ("seek", "play"):
             room.ended = False
+        room.nitro.clear()
         room.pos = pos
         room.at = t
         room.rev += 1
@@ -824,6 +948,7 @@ class Server:
         t = now()
         room.burst = None
         room.ended = False
+        room.nitro.clear()
         room.current = item_id
         room.selected_by = room.members.get(by)
         room.legacy_offset = 0.0
@@ -1030,6 +1155,8 @@ class Server:
             t = now()
             try:
                 for room in list(self.rooms.values()):
+                    if room.nitro.votes:
+                        self._advance_nitro(room, t)
                     if room.members_dirty and room.members:
                         room.members_dirty = False
                         self._broadcast(room, room.members_msg())
@@ -1056,7 +1183,7 @@ class Server:
             if (not room.live and not room.paused and r["item"] is not None and r["item"] == room.current
                     and r["rev"] == room.rev and r["pos"] is not None
                     and not r["paused"] and not r["buffering"]):
-                ext = r["pos"] + max(0.0, t - r["at"]) * room.rate
+                ext = r["pos"] + max(0.0, t - r["at"]) * room.effective_rate()
                 lags[m.name] = round(ext - ref_pos, 2)
         msg = room.state_msg(t, "sync")
         msg["t"] = "sync"

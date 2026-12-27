@@ -1,32 +1,17 @@
-// 本机票根只经过原生文件框与受信任的本机桥。网页不接收路径、原文或未公开的答案。
+// 两类 JSON 文件共用原生文件框和边界检查。网页只接收明确允许展示的字段。
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace Yiqikan
 {
-    static class ReplayFile
+    sealed class ReplayFile : LocalDocument
     {
-        const string Suffix = ".yqk-replay.json";
-        const string Filter = "一起看回放票根 (*.yqk-replay.json)|*.yqk-replay.json";
-        const int MaxBytes = 65536, MaxEvents = 200;
-        static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
-
-        public static bool Private(string type, string plugin = null)
-        {
-            switch ((type ?? "").Trim().ToLowerInvariant())
-            {
-                // The hall plugin has an unrelated "import" action for PNG avatars.
-                case "import": case "export":
-                    return string.IsNullOrWhiteSpace(plugin) || plugin.Trim().Equals("replay", StringComparison.OrdinalIgnoreCase);
-                case "replay.import": case "replay.export":
-                case "replay_import": case "replay_export": return true;
-                default: return false;
-            }
-        }
+        public ReplayFile() : base(".yqk-replay.json", "回放票根", "replay", "INVALID_REPLAY", "STALE_MEDIA") { }
 
         static void Require(bool ok)
         {
@@ -39,7 +24,7 @@ namespace Yiqikan
         }
 
         // 只验证请求信封。事件的字段、内容与时间线由本机桥的同一解析器校验。
-        public static void Validate(string type, Dictionary<string, object> p)
+        public override void Validate(string type, Dictionary<string, object> p)
         {
             Require(Index(Json.Get(p, "entry")));
             if (type == "window.open_replay")
@@ -59,52 +44,160 @@ namespace Yiqikan
                 if (name != "entry" && name != "mode" && name != "events")
                     Require((name == "include_bookmarks" || name == "include_notes") && p[name] is bool);
             object[] events = Json.Get(p, "events") as object[];
-            Require(!p.ContainsKey("events") || (events != null && events.Length <= MaxEvents));
+            Require(!p.ContainsKey("events") || (events != null && events.Length <= MaxItems));
             Require(Json.Bool(p, "include_bookmarks") ||
                 (events != null && events.Length != 0 && !Json.Bool(p, "include_notes")));
         }
 
-        public static Task<object> Dialog(IWin32Window owner, string type, Dictionary<string, object> p,
+        protected override object Summary(bool save, Dictionary<string, object> p,
+            Dictionary<string, object> reply, int count)
+        {
+            CheckSession(object.Equals(Json.Get(reply, "entry"), Json.Get(p, "entry")));
+            if (save) return Json.Obj("saved", true, "cancelled", false, "count", count);
+            if (!Json.Bool(reply, "loaded")) throw Invalid();
+            // Only the bridge knows which quizzes may already be shown.
+            var summary = Json.Obj("cancelled", false);
+            foreach (string name in new[] { "entry", "rev", "loaded", "offset", "count", "quizzes", "reactions" })
+                if (reply.ContainsKey(name)) summary[name] = reply[name];
+            return summary;
+        }
+    }
+
+    sealed class PublicListFile : LocalDocument
+    {
+        public PublicListFile() : base(".yqk-list.json", "公开片单", "queue.public", "INVALID_LIST", "STALE_LIST") { }
+
+        public override void Validate(string type, Dictionary<string, object> p)
+        {
+            if (p.Count == 0) return;
+            var invalid = new AppError("BAD_REQUEST", "请仅选择个人片单中的 1 至 200 项");
+            var ids = Json.Get(p, "ids") as object[];
+            if (type != "window.save_list" || p.Count != 1 || ids == null ||
+                ids.Length == 0 || ids.Length > MaxItems) throw invalid;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object value in ids)
+            {
+                string id = value as string;
+                if (id == null || !Regex.IsMatch(id, @"\A[a-zA-Z0-9_.-]{1,128}\z") || !seen.Add(id))
+                    throw invalid;
+            }
+        }
+
+        protected override object Summary(bool save, Dictionary<string, object> p,
+            Dictionary<string, object> reply, int count)
+        {
+            if (save)
+            {
+                object skipped = Json.Get(reply, "skipped");
+                if (!(skipped is int) || (int)skipped < 0) throw Invalid();
+                return Json.Obj("saved", true, "cancelled", false, "count", count, "skipped", skipped);
+            }
+            string token = Json.Str(reply, "token");
+            object[] items = Json.Get(reply, "items") as object[];
+            if (string.IsNullOrWhiteSpace(token) || items == null || items.Length != count) throw Invalid();
+            // The bridge validates all public URLs. Keep internal metadata out of the preview.
+            var rows = new object[count];
+            for (int i = 0; i < items.Length; ++i)
+            {
+                var row = Json.Dict(items[i]);
+                string url = Json.Str(row, "url"), title = Json.Str(row, "title");
+                if (!object.Equals(Json.Get(row, "index"), i + 1) || title == null || string.IsNullOrEmpty(url))
+                    throw Invalid();
+                rows[i] = Json.Obj("index", i + 1, "url", url, "title", title);
+            }
+            return Json.Obj("cancelled", false, "token", token, "count", count, "items", rows);
+        }
+    }
+
+    abstract class LocalDocument
+    {
+        const int MaxBytes = 65536;
+        protected const int MaxItems = 200;
+        static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+        static readonly LocalDocument Replay = new ReplayFile(), PublicList = new PublicListFile();
+        readonly string suffix, label, prefix, invalidCode, staleCode;
+
+        protected LocalDocument(string suffix, string label, string prefix, string invalidCode, string staleCode)
+        {
+            this.suffix = suffix;
+            this.label = label;
+            this.prefix = prefix;
+            this.invalidCode = invalidCode;
+            this.staleCode = staleCode;
+        }
+
+        public static LocalDocument For(string type)
+        {
+            switch (type)
+            {
+                case "window.open_replay": case "window.save_replay": return Replay;
+                case "window.open_list": case "window.save_list": return PublicList;
+                default: return null;
+            }
+        }
+
+        public static bool Private(string type, string plugin = null)
+        {
+            switch ((type ?? "").Trim().ToLowerInvariant().Replace('_', '.'))
+            {
+                // The hall plugin has an unrelated "import" action for PNG avatars.
+                case "import": case "export":
+                    return string.IsNullOrWhiteSpace(plugin) ||
+                        plugin.Trim().Equals("replay", StringComparison.OrdinalIgnoreCase) ||
+                        plugin.Trim().Equals("queue.public", StringComparison.OrdinalIgnoreCase);
+                case "replay.import": case "replay.export":
+                case "queue.public.import": case "queue.public.export":
+                case "public.import": case "public.export": return true;
+                default: return false;
+            }
+        }
+
+        public abstract void Validate(string type, Dictionary<string, object> p);
+        protected abstract object Summary(bool save, Dictionary<string, object> p,
+            Dictionary<string, object> reply, int count);
+
+        protected AppError Invalid()
+        {
+            return new AppError(invalidCode, "请选择不超过 64 KiB、含 1 至 200 项的 UTF-8 " + label);
+        }
+
+        public Task<object> Dialog(IWin32Window owner, string type, Dictionary<string, object> p,
             Func<string, Dictionary<string, object>, Task<object>> request, Func<bool> current)
         {
-            bool save = type == "window.save_replay";
+            bool save = type == "window.save_replay" || type == "window.save_list";
             return Transfer(save, p, request, current, delegate
             {
                 using (FileDialog box = save
-                    ? (FileDialog)new SaveFileDialog { FileName = "Yiqikan" + Suffix, DefaultExt = Suffix.Substring(1),
-                        OverwritePrompt = false, Title = "导出回放票根" }
-                    : new OpenFileDialog { CheckFileExists = true, Multiselect = false, Title = "打开回放票根" })
+                    ? (FileDialog)new SaveFileDialog { FileName = "Yiqikan" + suffix, DefaultExt = suffix.Substring(1),
+                        OverwritePrompt = false, Title = "导出" + label }
+                    : new OpenFileDialog { CheckFileExists = true, Multiselect = false, Title = "打开" + label })
                 {
                     box.DereferenceLinks = false;
+                    box.SupportMultiDottedExtensions = true;
                     box.RestoreDirectory = true;
-                    box.Filter = Filter;
+                    box.Filter = "一起看" + label + " (*" + suffix + ")|*" + suffix;
                     return box.ShowDialog(owner) == DialogResult.OK ? box.FileName : null;
                 }
             }, delegate
             {
-                return MessageBox.Show(owner, "已经存在同名回放票根，确定替换吗？", "导出回放票根",
+                return MessageBox.Show(owner, "已经存在同名" + label + "，确定替换吗？", "导出" + label,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
             });
         }
 
-        static AppError Invalid()
+        protected void CheckSession(bool current)
         {
-            return new AppError("INVALID_REPLAY", "请选择不超过 64 KiB、含 1 至 200 条事件的 UTF-8 回放票根");
-        }
-
-        static void CheckSession(bool current)
-        {
-            if (!current) throw new AppError("STALE_MEDIA", "播放器已切换，请重新选择票根");
+            if (!current) throw new AppError(staleCode, "播放器已切换，请重新选择" + label);
         }
 
         static void CheckLink(FileStream file)
         {
-            if (!Native.SingleLink(file)) throw new AppError("INVALID_PATH", "请选择未链接的本机票根");
+            if (!Native.SingleLink(file)) throw new AppError("INVALID_PATH", "请选择未链接的本机文件");
         }
 
-        static string Read(string path)
+        string Read(string path)
         {
-            if (!TicketFile.CheckDestination(path, Suffix, true)) throw Invalid();
+            if (!TicketFile.CheckDestination(path, suffix, true)) throw Invalid();
             using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var input = new BinaryReader(file))
             {
@@ -117,14 +210,14 @@ namespace Yiqikan
             }
         }
 
-        static bool Exists(string path)
+        bool Exists(string path)
         {
-            if (!TicketFile.CheckDestination(path, Suffix)) return false;
+            if (!TicketFile.CheckDestination(path, suffix)) return false;
             using (var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)) CheckLink(file);
             return true;
         }
 
-        internal static async Task<object> Transfer(bool save, Dictionary<string, object> p,
+        internal async Task<object> Transfer(bool save, Dictionary<string, object> p,
             Func<string, Dictionary<string, object>, Task<object>> request, Func<bool> current,
             Func<string> choose, Func<bool> confirm)
         {
@@ -139,33 +232,25 @@ namespace Yiqikan
                 var args = new Dictionary<string, object>(p);
                 if (!save) args["text"] = Read(path);
                 CheckSession(current());
-                var reply = Json.Dict(await request(save ? "replay.export" : "replay.import", args));
+                var reply = Json.Dict(await request(prefix + (save ? ".export" : ".import"), args));
                 CheckSession(current());
-                CheckSession(object.Equals(Json.Get(reply, "entry"), Json.Get(p, "entry")));
                 object count = Json.Get(reply, "count");
-                if (!(count is int) || (int)count < 1 || (int)count > MaxEvents) throw Invalid();
-                if (!save)
-                {
-                    if (!Json.Bool(reply, "loaded")) throw Invalid();
-                    // Only the bridge knows which quizzes may already be shown.
-                    var summary = Json.Obj("cancelled", false);
-                    foreach (string name in new[] { "entry", "rev", "loaded", "offset", "count", "quizzes", "reactions" })
-                        if (reply.ContainsKey(name)) summary[name] = reply[name];
-                    return summary;
-                }
+                if (!(count is int) || (int)count < 1 || (int)count > MaxItems) throw Invalid();
+                object result = Summary(save, p, reply, (int)count);
+                if (!save) return result;
                 string text = Json.Str(reply, "text");
                 if (string.IsNullOrEmpty(text) || text.Length > MaxBytes || Utf8.GetByteCount(text) > MaxBytes) throw Invalid();
                 if (Exists(path) != replace) throw new IOException();
                 TicketFile.WriteAtomic(path, replace, Utf8.GetBytes(text));
-                return Json.Obj("saved", true, "cancelled", false, "count", count);
+                return result;
             }
             catch (AppError) { throw; }
             catch (BridgeFailure) { throw; }
             catch (Exception)
             {
                 // File, encoding, and dialog exceptions can include paths or parts of the payload.
-                if (save) throw new AppError("SAVE_FAILED", "保存回放票根失败，请换一个文件夹再试");
-                throw new AppError("OPEN_FAILED", "无法读取回放票根，请检查文件");
+                if (save) throw new AppError("SAVE_FAILED", "保存文件失败，请换一个文件夹再试");
+                throw new AppError("OPEN_FAILED", "无法读取文件，请检查文件");
             }
         }
     }

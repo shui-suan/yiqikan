@@ -19,6 +19,7 @@ import re
 import secrets
 import tempfile
 import time
+import unicodedata
 
 from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
                      web_label, without_paths)
@@ -187,6 +188,12 @@ def make_item(raw, allow_path=True):
         item = validate_item({"kind": "url", "uri": uri, "dur": raw.get("dur")})
         if item is None:
             raise BridgeError("INVALID_MEDIA", "看不懂这个网址")
+        if text != uri:
+            # Canonicalization can discard userinfo and private query strings.
+            # Never retain the original URL just to protect a future export.
+            from .public_list import allow_original
+            if not allow_original(text, uri):
+                item["local_no_export"] = True
     elif allow_path:
         path = os.path.abspath(text)
         if not os.path.isfile(path):
@@ -252,6 +259,73 @@ def public_item(item, privacy="raw"):
 
 def public_label(item, privacy="raw"):
     return item_label(public_item(item, privacy))
+
+
+def _fold(value):
+    return unicodedata.normalize("NFKC", value).casefold()
+
+
+def _label(value, group=False):
+    if not isinstance(value, str) or len(value) > (32 if group else 16):
+        raise BridgeError("BAD_REQUEST", "组名最多 32 字，每个标签最多 16 字")
+    if group and not value:
+        return ""
+    folded = _fold(value)
+    if (not re.sub("[\u200d\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", folded).strip()
+            or any(ch in folded for ch in "/\\<>")
+            or any(unicodedata.category(c) in ("Cc", "Cs", "Cf", "Zl", "Zp")
+                   and c != "\u200d" for c in value)):
+        raise BridgeError("BAD_REQUEST", "请用单行文字填写组名或标签，不含路径或标记")
+    return value.strip()
+
+
+def _tags(tags):
+    if not isinstance(tags, (list, tuple)) or len(tags) > 8:
+        raise BridgeError("BAD_REQUEST", "每项最多 8 个标签")
+    unique = {}
+    for tag in tags:
+        value = _label(tag)
+        unique.setdefault(_fold(value), value)
+    return list(unique.values())
+
+
+def _labels(item):
+    # v1 readers preserve unknown scalar item fields (even in trash) but
+    # reject nested lists. A newline cannot appear inside a validated tag.
+    encoded = item.get("local_tags", "")
+    if not isinstance(encoded, str) or len(encoded) > 8 * 17 - 1:
+        raise BridgeError("BAD_REQUEST", "标签格式不正确")
+    return dict(group=_label(item.get("local_group", ""), group=True),
+                tags=_tags(encoded.split("\n") if encoded else []))
+
+
+def _repair_labels(item):
+    if isinstance(item, dict) and ("local_tags" in item or "local_group" in item):
+        try:
+            _labels(item)
+        except BridgeError:
+            # Preserve the media row itself. _edit backs up the damaged bytes.
+            item.pop("local_tags", None)
+            item.pop("local_group", None)
+            return True
+    return False
+
+
+def _set_labels(item, fields):
+    for name, value in fields.items():
+        key = "local_" + name
+        if value:
+            item[key] = "\n".join(value) if name == "tags" else value
+        else:
+            item.pop(key, None)
+
+
+def checked_ids(ids, maximum):
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= maximum
+            or any(not isinstance(key, str) or not _ID.fullmatch(key) for key in ids)
+            or len(set(ids)) != len(ids)):
+        raise BridgeError("BAD_REQUEST", "请选 1 至 %d 个不同的片单条目" % maximum)
+    return ids
 
 
 def _valid_item(item):
@@ -363,18 +437,22 @@ class QueueStore:
         if not original:
             return _empty(), raw
         seen, items, trash = set(), [], []
+        repaired = False
         for it in original["items"]:
+            repaired |= _repair_labels(it)
             if _valid_item(it) and it["id"] not in seen:
                 seen.add(it["id"])
                 items.append(it)
         previous = original.get("trash", [])
         if isinstance(previous, list):
             for record in previous:
+                if isinstance(record, dict):
+                    repaired |= _repair_labels(record.get("item"))
                 if _valid_record(record):
                     trash.append({k: record[k] for k in ("slot", "deleted_at", "item")})
         current = original.get("current_id")
         rev = as_int(original.get("rev", 0))
-        rejected = (len(items) != len(original["items"]) or not isinstance(previous, list)
+        rejected = (repaired or len(items) != len(original["items"]) or not isinstance(previous, list)
                     or len(trash) != len(previous) or rev is None)
         data = dict(v=1, items=items, trash=trash, rev=rev or 0,
                     current_id=current if isinstance(current, str) and current in seen else None)
@@ -451,19 +529,17 @@ class QueueStore:
         Never infer a match from a private filename, local path, signed URL,
         client token, or credentials. Filter the whole snapshot before paging.
         """
-        import unicodedata
-
+        show_labels = payload.get("labels", False)
+        group = _fold(_label(payload["group"], group=True)) if "group" in payload else None
+        tag = _fold(_label(payload["tag"])) if "tag" in payload else None
         query, trash = payload.get("query", ""), payload.get("trash", False)
         kind, status = payload.get("kind", "all"), payload.get("status", "all")
         order = payload.get("sort", "manual")
-        if (not isinstance(query, str) or len(query) > 128 or type(trash) is not bool
+        if (not isinstance(query, str) or len(query) > 128 or type(trash) is not bool or type(show_labels) is not bool
                 or kind not in ("all", "url", "file")
                 or status not in ("all", "played", "unplayed")
                 or order not in ("manual", "newest", "oldest", "title")):
             raise BridgeError("BAD_REQUEST", "请检查搜索词或筛选条件")
-
-        def fold(value):
-            return unicodedata.normalize("NFKC", value).casefold()
 
         def label(item):
             public = public_item(item, self.privacy)
@@ -476,7 +552,7 @@ class QueueStore:
                 title = desktop_label(public, title)
             return title, site
 
-        terms = fold(query).split()
+        terms = _fold(query).split()
         need_label = bool(terms) or order == "title"
         data = self._snapshot()
         items = data["trash" if trash else "items"]
@@ -491,19 +567,28 @@ class QueueStore:
                 continue
             if source not in ("url", "file") or not isinstance(item.get("id"), str):
                 continue
+            fields = _labels(item) if show_labels or group is not None or tag is not None else {}
+            if group is not None and group != _fold(fields["group"]):
+                continue
+            if tag is not None and tag not in map(_fold, fields["tags"]):
+                continue
             # Browsing, status filters and date sorts do not need the text
             # of off-page items. Keep the same privacy filter for every path.
             title, site = label(item) if need_label else (None, None)
             if terms:
-                text = fold(title + " " + site)
+                text = _fold(title + " " + site)
+                if show_labels:
+                    text += " " + _fold(" ".join([fields["group"], *fields["tags"]]))
                 if not all(word in text for word in terms):
                     continue
             when = record["deleted_at"] if trash else item.get("added_at")
             rows.append({"id": item["id"], "kind": source, "title": title, "host": site,
                          "played": played, "time": as_int(when) or 0, "index": i})
+            if show_labels:
+                rows[-1].update(fields)
 
         if order == "title":
-            rows.sort(key=lambda r: fold(r["title"]))
+            rows.sort(key=lambda r: _fold(r["title"]))
         elif order != "manual":
             rows.sort(key=lambda r: r["time"], reverse=order == "newest")
         offset = min(max(0, as_int(payload.get("offset")) or 0), len(rows))
@@ -571,6 +656,74 @@ class QueueStore:
                 if cid:
                     known[cid] = new["id"]
         return {"ids": ids, "deduped": deduped, "total": len(data["items"]), "rev": data["rev"]}
+
+    @contextlib.contextmanager
+    def _batch_edit(self):
+        try:
+            with self._edit() as data:
+                yield data
+        except OSError:
+            raise BridgeError("STORAGE_ERROR", "无法写入片单，请检查本机存储空间和权限") from None
+
+    def labels(self, payload):
+        """Desktop only. Omitted fields are untouched, including on batch edits."""
+        if not isinstance(payload, dict) or payload.keys() - {"ids", "group", "tags", "rev"}:
+            raise BridgeError("BAD_REQUEST", "请检查分组或标签参数")
+        ids = checked_ids(payload.get("ids"), PAGE_ITEMS)
+        fields = {}
+        if "group" in payload:
+            fields["group"] = _label(payload["group"], group=True)
+        if "tags" in payload:
+            fields["tags"] = _tags(payload["tags"])
+        with self._batch_edit() if fields else contextlib.nullcontext(self._snapshot()) as data:
+            if data.get("warning"):
+                raise BridgeError("STORAGE_ERROR", data["warning"])
+            if "rev" in payload and as_int(payload["rev"]) != data["rev"]:
+                raise BridgeError("STALE_QUEUE", "片单已变更，请刷新后再试")
+            index = {row["id"]: row for row in data["items"]}
+            if any(key not in index for key in ids):
+                raise BridgeError("STALE_QUEUE", "片单中已没有所选条目，请刷新后再试")
+            rows = []
+            for key in ids:
+                item = index[key]
+                _set_labels(item, fields)
+                rows.append(dict(id=key, **_labels(item)))
+        return dict(rev=data["rev"], items=rows)
+
+    def add_batch(self, rows, *, group="", tags=()):
+        """Append selected public videos once, atomically, without changing playback."""
+        from .public_list import MAX_ITEMS as BATCH_LIMIT, public_url, safe_title
+        fields = dict(group=_label(group, group=True), tags=_tags(tags))
+        if not isinstance(rows, list) or not 1 <= len(rows) <= BATCH_LIMIT:
+            raise BridgeError("BAD_REQUEST", "请选择 1 至 %d 集" % BATCH_LIMIT)
+        prepared = []
+        for row in rows:
+            url = public_url(row.get("url")) if isinstance(row, dict) else None
+            if not url:
+                raise BridgeError("INVALID_LIST", "片单中有不支持的公开网址")
+            item = make_item(dict(input=url, title=safe_title(row.get("title"), None),
+                                  dur=row.get("duration")), allow_path=False)
+            _set_labels(item, fields)
+            prepared.append(item)
+        ids, deduped = [], []
+        with self._batch_edit() as data:
+            items = data["items"]
+            known = {}
+            for old in items:
+                if old.get("kind") == "url":
+                    known.setdefault(public_url(old["uri"]), old["id"])
+            for item in prepared:
+                key = item["uri"]
+                if key in known:
+                    deduped.append(known[key])
+                else:
+                    if len(items) >= MAX_ITEMS:
+                        raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
+                    items.append(item)
+                    known[key] = item["id"]
+                ids.append(known[key])
+        return dict(ids=ids, deduped=deduped, added=len(ids) - len(deduped),
+                    total=len(items), rev=data["rev"])
 
     def add_playing(self, item, selected=None):
         """A video that has just been opened becomes the current entry. It goes

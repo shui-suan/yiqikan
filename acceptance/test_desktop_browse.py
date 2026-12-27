@@ -95,7 +95,8 @@ async def check(app, clip):
     print("通过  窄窗置顶、表单、开播左展、暂停保持，右上角与宽高", idle, expanded)
     print("通过  重启后显示续播，粘贴邀请和网址，输入框保留原生粘贴，从上次位置前约 2 秒继续")
     await action(app, "go-home")
-    await app.until("!!q('.has-mini-video') && !q('.yqk-flip-ghost')")
+    # The DOM can switch before the host finishes resizing the native window.
+    await app.until("innerWidth===360 && !!q('.has-mini-video') && !q('.yqk-flip-ghost')")
     assert bounds(app)[:3] == idle[:3], bounds(app)
     x, y, r, b = await fit(app)
     assert app.shot().colors(x+4, y+4, r-x-8, b-y-8) > 6

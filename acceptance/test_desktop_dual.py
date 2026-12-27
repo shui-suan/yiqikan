@@ -465,7 +465,8 @@ async def local_subtitle(host, player, guest, viewer):
     await click(viewer, "#yqk-tools [data-action=close]")
     for page in [host, player, guest, viewer]:
         assert await page.js("!leaked && room.connected && !room.private && !last.paused")
-    assert await player.js("last.pos>%.3f" % initial)
+    # A quick toggle can complete between two playback.updated snapshots.
+    await player.until("last.ready && !last.paused && last.pos>%.3f" % initial, 2)
     assert await fit(player) == before
     print("通过  拖入房间落点的字幕仅本机加载，调节延迟及显隐不改变同看或画面尺寸")
 

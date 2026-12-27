@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
-history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
-quality recovery replay replay_format replay_session room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
+flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
+public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
 
 
 def programs(group, env):
@@ -57,11 +57,15 @@ def programs(group, env):
                       "--script=tests/run_lua_in_mpv.lua"], {}
         yield test("native_host")
         yield accept("room_stall")
+        yield accept("sync_jitter")
+        yield accept("seek_undo")
+        yield accept("nitro")
         yield accept("quality_network")
         yield accept("watch_cache")
         yield accept("sleep_timer")
         yield accept("bookmarks")
         yield accept("replay_playback")
+        yield accept("series_room")
         yield accept("source_alignment")
         yield accept("tracks")
         yield accept("room_live")
@@ -70,6 +74,7 @@ def programs(group, env):
         yield accept("preview")
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
     if group == "host":
+        yield "public_lists", [*PY, "desktop/host/tests/test_public_lists.py"], {}
         yield "replay_files", [*PY, "desktop/host/tests/test_replay_files.py"], {}
         yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
         yield "setup_engines", [*PY, "tests/test_setup_engines.py"], {"YIQIKAN_TEST_MPV": env["YQK_MPV"]}
@@ -215,6 +220,9 @@ def main():
             args.report.touch(exist_ok=False)
             record(args.report, report)
         with tempfile.TemporaryDirectory(prefix="yqk-check-") as work:
+            # Make abandoned test fixtures distinguishable from user files.
+            marker = Path(work) / ".yiqikan-verify-v1"
+            marker.write_text(Path(work).name, encoding="ascii")
             success = run(args, Path(work), report)
     except (OSError, KeyError, ValueError, BadZipFile) as err:
         parser.error(str(err))

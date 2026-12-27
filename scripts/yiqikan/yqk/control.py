@@ -25,9 +25,11 @@ TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event
          "state.snapshot": "plugins", "appearance.updated": "plugins", "sleep.updated": "playback",
          "ui.toast": "toast", "history.updated": "history", "bookmark.updated": "playback",
          "replay.updated": "playback", "replay.cue": "playback"}
-# A 64 KiB local JSON ticket can grow when encoded inside another JSON
+# A 64 KiB local JSON file can grow when encoded inside another JSON
 # message. This exception is never available to a room or a browser entry.
 REPLAY_FRAME = 512 * 1024
+FILE_REQUESTS = ("replay.import", "replay.export", "queue.public.import")
+FILE_RESPONSES = ("replay.export", "queue.public.export", "queue.public.import")
 MAX_PENDING_BYTES = 1024 * 1024
 
 
@@ -146,7 +148,7 @@ class Session:
                 data = dict(data, snapshot=_display_snapshot(data["snapshot"]))
             elif kind == "queue.list" or kind.startswith("queue.trash."):
                 data = _display_page(data)
-        limit = REPLAY_FRAME if self.desktop and kind == "replay.export" else MAX_LINE
+        limit = REPLAY_FRAME if self.desktop and kind in FILE_RESPONSES else MAX_LINE
         self.send(answer(rid, data), limit=limit)
 
     def event(self, kind, payload):
@@ -243,7 +245,7 @@ class ControlServer:
                 raise BridgeError("BAD_REQUEST", "消息太长了")
             msg = parse(line)
             if len(line) > MAX_LINE and (msg.get("origin") != "entry:desktop" or
-                                         msg.get("type") not in ("replay.import", "replay.export")):
+                                         msg.get("type") not in FILE_REQUESTS):
                 raise BridgeError("BAD_REQUEST", "消息太长了")
             rid = msg.get("id")
             if not s.known:

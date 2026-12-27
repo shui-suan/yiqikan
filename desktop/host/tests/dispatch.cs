@@ -192,7 +192,7 @@ class DispatchChecks
             return Task.FromResult<object>(Json.Obj("entry", 6, "count", count, "text", document));
         };
         Func<bool, string, bool, Dictionary<string, object>> transfer = (writing, filename, confirm) =>
-            Json.Dict(ReplayFile.Transfer(writing, writing ? save : open, backend, () => active,
+            Json.Dict(LocalDocument.For("window.open_replay").Transfer(writing, writing ? save : open, backend, () => active,
                 () => filename, () => confirm).GetAwaiter().GetResult());
         foreach (bool writing in new[] { true, false })
         {
@@ -253,12 +253,115 @@ class DispatchChecks
         Console.WriteLine("PASS replay file gate, frame limit, import privacy, overwrite, cancellation and reconnect");
     }
 
+    static void PublicLists(string dir)
+    {
+        const string open = "window.open_list", save = "window.save_list";
+        foreach (string method in new[] { "queue.public.import", " QUEUE.PUBLIC.EXPORT ",
+                                          "queue_public_export", "public.import", "public_export" })
+        {
+            Reject(() => MainWindow.CheckWebRequest(method, Json.Obj()), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("plugin_id", "queue",
+                "action", method)), "BAD_REQUEST");
+        }
+        Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("plugin_id", "queue.public",
+            "action", "import")), "BAD_REQUEST");
+        MainWindow.CheckWebRequest("queue.public.add", Json.Obj("token", "123", "indices", new object[] {1}));
+        MainWindow.CheckWebRequest(open, Json.Obj());
+        MainWindow.CheckWebRequest(save, Json.Obj());
+        var selection = Json.Dict(Json.Parse("{\"ids\":[\"a_B.1\",\"b-2\"]}"));
+        MainWindow.CheckWebRequest(save, selection);
+        Reject(() => MainWindow.CheckWebRequest(open, selection), "BAD_REQUEST");
+        foreach (var invalid in new[] { Json.Obj("text", "{}"), Json.Obj("path", @"C:\doc"),
+            Json.Obj("room_session", "room"), Json.Obj("ids", "not-a-list"), Json.Obj("ids", null),
+            Json.Obj("ids", new object[0]), Json.Obj("ids", new object[201]), Json.Obj("ids", new object[] { false }),
+            Json.Obj("ids", new object[] { "" }), Json.Obj("ids", new object[] { @"D:\file" }),
+            Json.Obj("ids", new object[] { "1", "1" }), Json.Obj("ids", new object[] { new string('x', 129) }),
+            Json.Obj("ids", new object[] { "ok" }, "path", "x") })
+        {
+            Reject(() => MainWindow.CheckWebRequest(open, invalid), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest(save, invalid), "BAD_REQUEST");
+        }
+        string path = Path.Combine(dir, "客厅 🎬.yqk-list.json");
+        string doc = "{\"format\":\"yiqikan.list\",\"version\":1,\"items\":[{\"url\":\"https://www.bilibili.com/video/BV17Ky6zqETA/\",\"title\":\"🎬\"}]}";
+        int count = 1, calls = 0;
+        bool connected = true, reconnect = false;
+        Func<string, Dictionary<string, object>, Task<object>> backend = (kind, args) => {
+            ++calls;
+            if (reconnect) connected = false;
+            Check(!Json.Text(args).Contains(dir), "local list path sent to bridge");
+            if (kind == "queue.public.import")
+            {
+                Check(args.Count == 1 && Json.Str(args, "text") == doc, "list import payload");
+                var row = Json.Obj("index", 1, "url", "https://www.bilibili.com/video/BV17Ky6zqETA/",
+                                   "title", "🎬", "path", "private");
+                return Task.FromResult<object>(Json.Obj("token", "123", "count", count, "items", new object[] { row },
+                    "text", doc, "metadata", "private"));
+            }
+            Check(kind == "queue.public.export" && Json.Text(args) == Json.Text(selection), "list selection");
+            return Task.FromResult<object>(Json.Obj("text", doc, "count", count, "skipped", 1, "path", path));
+        };
+        Func<bool, string, bool, Dictionary<string, object>> transfer = (writing, filename, confirm) =>
+            Json.Dict(LocalDocument.For(writing ? save : open).Transfer(writing, writing ? selection : Json.Obj(),
+                backend, () => connected, () => filename, () => confirm).GetAwaiter().GetResult());
+        foreach (bool writing in new[] { false, true })
+        {
+            Check(Json.Bool(transfer(writing, null, false), "cancelled"), "cancelled list picker");
+            foreach (string bad in new[] { @"\\server\share\doc.yqk-list.json", @"\\?\C:\doc.yqk-list.json",
+                @"C:\CON.yqk-list.json", @"C:\doc.yqk-list.json:x.yqk-list.json", path + ".yqk-replay.json",
+                path + ".exe", "doc.yqk-list.json" })
+                Reject(() => transfer(writing, bad, false), "INVALID_PATH");
+        }
+        Check(calls == 0, "invalid list selection called bridge");
+        reconnect = true;
+        Reject(() => transfer(true, path, false), "STALE_LIST");
+        Check(!File.Exists(path), "wrote list after reconnect");
+        reconnect = false;
+        connected = true;
+        var saved = transfer(true, path, false);
+        Check(saved.Count == 4 && Json.Bool(saved, "saved") && Json.Num(saved, "skipped", -1) == 1 &&
+              Json.Num(saved, "count", -1) == 1 && Encoding.UTF8.GetString(File.ReadAllBytes(path)) == doc, "save result");
+        int before = calls;
+        Check(Json.Bool(transfer(true, path, false), "cancelled") && before == calls, "declined replacement");
+        var preview = transfer(false, path, true);
+        Check(preview.Count == 4 && Json.Str(preview, "token") == "123" &&
+              !Json.Text(preview).Contains("private") && !preview.ContainsKey("text"), "list preview leaked metadata");
+        count = 2;
+        Reject(() => transfer(false, path, false), "INVALID_LIST");
+        count = 201;
+        Reject(() => transfer(true, path, true), "INVALID_LIST");
+        count = 1;
+        doc += new string(' ', 65536 - Encoding.UTF8.GetByteCount(doc));
+        transfer(true, path, true);
+        Check(new FileInfo(path).Length == 65536 && Json.Str(transfer(false, path, false), "token") == "123",
+              "64 KiB public list");
+        doc += "a";
+        Reject(() => transfer(true, path, true), "INVALID_LIST");
+        Check(new FileInfo(path).Length == 65536, "failed export replaced list");
+        before = calls;
+        File.AppendAllText(path, "a");
+        Reject(() => transfer(false, path, false), "INVALID_LIST");
+        File.WriteAllBytes(path, new byte[] { 255, 254, 123 });
+        Reject(() => transfer(false, path, false), "INVALID_LIST");
+        string link = Path.Combine(dir, "link.yqk-list.json");
+        if (CreateHardLink(link, path, IntPtr.Zero))
+        {
+            try
+            {
+                Reject(() => transfer(false, link, false), "INVALID_PATH");
+                Reject(() => transfer(true, link, true), "INVALID_PATH");
+            }
+            finally { File.Delete(link); }
+        }
+        Check(before == calls, "unreadable or linked list reached bridge");
+        Console.WriteLine("PASS list dialog limits, selection, isolation, redaction and atomic overwrite");
+    }
+
     static void Main()
     {
         SubstituteRequests();
         string dir = Path.Combine(Path.GetTempPath(), "yqk-dispatch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        try { Tickets(dir); Replays(dir); }
+        try { Tickets(dir); Replays(dir); PublicLists(dir); }
         finally
         {
             foreach (string file in Directory.GetFiles(dir)) File.Delete(file);

@@ -3,6 +3,7 @@
 
     python tests/test_window.py            全部自动项目
     python tests/test_window.py --dual     只测双窗口（不控制鼠标键盘）
+    python tests/test_window.py --transition  只测过渡、并发截图与还原（连续 50 次）
     python tests/test_window.py --placement  只测多显示器布局计算
     python tests/test_window.py --updates    只测更新提醒，可加 --live 实测 GitHub
     python tests/test_window.py --dispatch   只测双窗口消息分发和管道编码
@@ -253,6 +254,26 @@ async def transition(tmp):
         mx, my, mw, mh = client(app.mpv_window())
         check("换回大画面也等画好才返回", abs(mw - round(slot["width"] * k)) <= 1 and ms < 300, (mw, ms))
         await app.js(place % json.dumps(slot))
+        # 进房重排可能先藏再显示，显示请求等 mpv 重绘期间又要截图。不等回执就并发发起，
+        # 验证首帧不会错报 NO_VIDEO，同时仍验证无画面时必须给 NO_VIDEO。
+        repeat = 50 if "--transition" in sys.argv else 1
+        for gap in (False, True):
+            for _ in range(repeat):
+                hidden = dict(slot, visible=False)
+                if gap:
+                    hidden["width"] = 0
+                await app.js(place % json.dumps(hidden))
+                shot = await app.js("""(async (p,gap)=>{
+                    const capture = () => %s({max_width:960});
+                    const img = gap && capture();  // 零宽时先请求截图，模拟进房时的布局间隙
+                    const show = demo.client.request('window.video',{...p, cover:false});
+                    const result = await (img || capture());
+                    await show;
+                    return result;
+                })(%s,%s)""" % (snap, json.dumps(slot), json.dumps(gap)))
+                assert shot["jpeg"] and shot["width"] == 960 and shot["size"] > 20000, shot
+                assert region(surface) == 0
+            check(("零宽排版间隙" if gap else "首次露出时") + "并发截图仍能得到本片画面（%d 次）" % repeat, True)
         await app.js("document.getElementById('home').click()")
         await asyncio.sleep(0.3)
         code = await app.js("demo.client.request('window.snapshot',{}).then(()=>'ok',e=>e.code)")
@@ -954,6 +975,8 @@ async def main():
             await real_input(tmp)
         elif "--dual" in sys.argv:
             await dual(tmp)
+        elif "--transition" in sys.argv:
+            await transition(tmp)
         elif "--updates" in sys.argv:
             updates(tmp)
         elif "--dispatch" in sys.argv:

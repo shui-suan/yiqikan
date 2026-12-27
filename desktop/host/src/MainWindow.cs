@@ -677,11 +677,11 @@ namespace Yiqikan
         // 只检查网页入口。带本机路径的调用只能由原生文件框构建，不能经网页转发。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
-            if (ReplayFile.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
-                ReplayFile.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
-                throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出票根");
-            if (type == "window.open_replay" || type == "window.save_replay")
-                ReplayFile.Validate(type, payload);
+            if (LocalDocument.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
+                LocalDocument.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
+                throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出");
+            var document = LocalDocument.For(type);
+            if (document != null) document.Validate(type, payload);
             if (type == "control.subtitle_file")
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
             if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
@@ -720,6 +720,9 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
+                if (LocalDocument.For(type) != null && msg.ContainsKey("payload") &&
+                    !(msg["payload"] is Dictionary<string, object>))
+                    throw new AppError("BAD_REQUEST", "文件选择参数必须是对象");
                 CheckWebRequest(type, payload);
                 if (type == "window.drop" && (HasSubtitle(dropped) || Json.Str(payload, "mode") == "subtitle"))
                     data = await OpenSubtitle(dropped, Json.Get(payload, "entry"));
@@ -879,6 +882,7 @@ namespace Yiqikan
                     players["fallback"] = settings.Fallback;
                     return players;
                 case "window.open_replay": case "window.save_replay":
+                case "window.open_list": case "window.save_list":
                 case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
@@ -900,13 +904,14 @@ namespace Yiqikan
             {
                 await Task.Yield();
                 if (closing || IsDisposed)
-                    return type == "window.save_text" || type == "window.save_replay"
+                    return type == "window.save_text" || type == "window.save_replay" || type == "window.save_list"
                         ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);
                 var owner = DialogOwner(fromPanel);
-                if (type == "window.open_replay" || type == "window.save_replay")
+                var document = LocalDocument.For(type);
+                if (document != null)
                 {
                     if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
-                    return await ReplayFile.Dialog(owner, type, p, bridge.Request,
+                    return await document.Dialog(owner, type, p, bridge.Request,
                         () => !closing && !IsDisposed && bridge != null && session == bridge.Session);
                 }
                 if (type == "window.choose_player")
@@ -1022,6 +1027,9 @@ namespace Yiqikan
             if (k < 0.5 || k > 8) k = Scale96;
             Rectangle r = ToPixels(p, k);
             bool show = Json.Bool(p, "visible") && r.Width > 1 && r.Height > 1;
+            // 窄面板和放映页互换时，布局可能短暂把正在播放的占位挤到零宽。
+            // 这段时间不截隐藏的画面，只允许截图请求等下一次真正显示。
+            layoutGap = (video.Visible || layoutGap) && (r.Width <= 1 || r.Height <= 1);
             if (show) r.Intersect(new Rectangle(Point.Empty, ClientSize));
             object cover = Json.Get(p, "cover");
             bool coverNow = show && cover is bool && (bool)cover;
@@ -1029,6 +1037,7 @@ namespace Yiqikan
             // 页面收到返回再撤截图。不带 cover 的普通摆放（跟着网页布局走）照旧马上返回。
             bool reveal = show && cover is bool && !coverNow;
             bool settle = reveal && (!video.Visible || video.Size != r.Size);
+            bool waitForMask = coverNow && !dragging && (!covered || video.Bounds != r);
             if (coverNow || settle) SetCovered(true);       // 先在原处挖空（顺便留下这一帧）再挪，画面不会先跳到终点闪一下
             if (show)
             {
@@ -1046,6 +1055,13 @@ namespace Yiqikan
             if (!show && video.Visible) Log.Write("video hidden: " + (Json.Str(p, "reason") ?? "页面布局"));
             if (video.Visible != show) video.Visible = show;
             video.KeepPlayerOutOfInput();
+            // 挪动后等合成器接收空区域再回执。否则跨进程在子窗重排中读取区域会遇到
+            // ERROR_INVALID_HANDLE，即使 SetWindowRgn 已经成功。新布局仍能立即打断本次请求。
+            if (waitForMask)
+            {
+                await Task.Run(delegate { Native.DwmFlush(); });
+                return;
+            }
             if (settle)
             {
                 await Redrawn();
@@ -1055,12 +1071,20 @@ namespace Yiqikan
             if (reveal && !dragging) await Task.Run(delegate { Native.DwmFlush(); });   // 露出来的这一下也上屏了再返回
         }
         int placing;
+        bool layoutGap;
+        TaskCompletionSource<bool> waitingForFrame;
 
         void SetCovered(bool on)
         {
             if (on && !covered) Hold();
             covered = on;
             ApplyRegion();
+            if (!on && !layoutGap && waitingForFrame != null)
+            {
+                var pending = waitingForFrame;
+                waitingForFrame = null;
+                pending.TrySetResult(!closing && video.Visible);
+            }
         }
 
         void ApplyRegion()
@@ -1068,8 +1092,19 @@ namespace Yiqikan
             foreach (var one in floats.Values) one.Muted = covered || dragging;
             if (covered || dragging)
             {
-                Native.SetWindowRgn(video.Handle, Native.CreateRectRgn(0, 0, 0, 0), true);
-                cut = true;
+                // 只有设置成功时系统才接管句柄。失败时释放并重试，避免把空句柄当作取消裁剪。
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    IntPtr empty = Native.CreateRectRgn(0, 0, 0, 0);
+                    if (empty == IntPtr.Zero) continue;
+                    if (Native.SetWindowRgn(video.Handle, empty, true) != 0)
+                    {
+                        cut = true;
+                        return;
+                    }
+                    Native.DeleteObject(empty);
+                }
+                Log.Write("video cover: failed to set empty region");
                 return;
             }
             ReleaseHeld();
@@ -1223,6 +1258,18 @@ namespace Yiqikan
         async Task<object> Snapshot(Dictionary<string, object> p)
         {
             int max = (int)Math.Max(64, Math.Min(1920, Json.Num(p, "max_width", 960)));
+            // 隐藏后首次露出时 Redrawn 先遮住新画面，Hold 没有旧帧可留。
+            // 并发到达的截图等这次显示收尾，最多等 60ms，余下的页面预算用于采集和编码。
+            // 如果布局又隐藏了画面或切换了宿主，就让页面按原有方式降级，不跨片缓存截图。
+            if ((layoutGap || (covered && held == null && video.Visible)) && !dragging && !closing && playerRunning)
+            {
+                var session = bridge == null ? null : bridge.Session;
+                if (waitingForFrame == null) waitingForFrame = new TaskCompletionSource<bool>();
+                var pending = waitingForFrame.Task;
+                if (await Task.WhenAny(pending, Task.Delay(60)) != pending || !pending.Result ||
+                    closing || !playerRunning || bridge == null || session != bridge.Session)
+                    throw new AppError("NO_VIDEO", "现在没有画面");
+            }
             Bitmap source = (covered || dragging) ? held : GrabPicture();
             if (source == null) throw new AppError("NO_VIDEO", "现在没有画面");
             Bitmap small;

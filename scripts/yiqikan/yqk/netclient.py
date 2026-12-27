@@ -7,13 +7,24 @@ import asyncio
 import logging
 import ssl
 
-from .common import APP_VERSION, MAX_LINE, PROTO_VERSION, as_number, auth_digest, decode, encode, now
+from .common import APP_VERSION, MAX_LINE, PROTO_VERSION, as_number, as_pos, auth_digest, decode, encode, now
 
 log = logging.getLogger("yiqikan.net")
 
 # Rooms send sync every second. Allow two missed 5-second pings as well
 # before reconnecting a socket which has stopped delivering any data.
 SILENCE_TIMEOUT = 12
+
+
+def clock_stamp(msg):
+    """Reject invalid clock frames before they can reset the room watchdog."""
+    if not isinstance(msg, dict):
+        return None
+    at, rev = as_number(msg.get("at")), msg.get("rev")
+    if (at is None or abs(at) > 1e12 or type(rev) is not int or not 0 <= rev < 2**63
+            or type(msg.get("paused")) is not bool or as_pos(msg.get("pos")) is None):
+        return None
+    return rev, at
 
 
 class AuthError(Exception):
@@ -30,6 +41,7 @@ class NetClient:
         self.port = port
         self.name = name
         self.hall = True
+        self.nitro = False
         self.live_capable = False
         self.room = room
         self.password = password or ""
@@ -42,6 +54,10 @@ class NetClient:
         self._samples = []
         self.offset = None                # server_time - local_time
         self.rtt = None
+
+    @property
+    def round_trips(self):
+        return tuple(rtt for rtt, _ in self._samples)
 
     def server_now(self):
         return None if self.offset is None else now() + self.offset
@@ -139,6 +155,8 @@ class NetClient:
                 raise AuthError("服务器协议版本 v%s 与插件 v%d 不兼容" % (welcome.get("v"), PROTO_VERSION))
             hello = {"t": "hello", "v": PROTO_VERSION, "client": "yiqikan/" + APP_VERSION,
                      "name": self.name, "room": self.room, "sid": self.sid}
+            if self.nitro and welcome.get("nitro") is True:
+                hello["nitro"] = True
             if welcome.get("live") is True:
                 hello["live"] = True
             if welcome.get("art") is True:
@@ -181,11 +199,27 @@ class NetClient:
             self.on_message(first)
             self.on_message(snapshot)
             ping_task = asyncio.ensure_future(self._pinger())
+            # A room emits its clock every second, including when paused.
+            # Chat and pong traffic can survive a stalled room ticker.
+            deadline = now() + SILENCE_TIMEOUT
+            last = clock_stamp(snapshot.get("state"))
             while not self.stopped:
-                line = await asyncio.wait_for(reader.readline(), SILENCE_TIMEOUT)
+                remaining = deadline - now()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError("等待房间时钟超时")
+                line = await asyncio.wait_for(reader.readline(), remaining)
                 if not line:
                     raise ConnectionError("服务器关闭了连接")
                 msg = decode(line)
+                if msg["t"] in ("sync", "state", "room"):
+                    stamp = clock_stamp(msg.get("state") if msg["t"] == "room" else msg)
+                    # A fresh snapshot can replace the room and reset its revision.
+                    if stamp is None or (msg["t"] != "room" and last and stamp < last):
+                        continue
+                    if msg["t"] != "room" and stamp == last and not msg["paused"]:
+                        continue
+                    deadline = now() + SILENCE_TIMEOUT
+                    last = stamp
                 if msg["t"] == "pong":
                     self._on_pong(msg)
                 else:
