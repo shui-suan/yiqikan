@@ -990,12 +990,12 @@
     on(shell, "yqk-layout", later);
     // 指着进度条的哪儿，大家就往哪儿看。
     on(shell, "yqk-aim", e => { if (applied === "room") tell({ t: "aim", at: e.detail == null ? null : +e.detail.toFixed(3) }); });
-    on(shell, "transitionend", e => { if (e.target.hasAttribute("data-video-hole")) later(); });
+    on(shell, "transitionend", e => { if (e.target.closest("[data-video-hole], [data-float]")) later(); });      // 拉耳是里面的字在伸缩
     on(global, "resize", later);
     on(document, "visibilitychange", later);
     on(quiet, "change", later);
     const sizes = new ResizeObserver(later);
-    for (const el of [stage, deck, ...shell.querySelectorAll("#yqk-header,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner")]) sizes.observe(el);
+    for (const el of [stage, deck, ...shell.querySelectorAll("#yqk-header,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner,[data-float]")]) sizes.observe(el);      // 拉耳指过去会伸出来，墙上的洞要一帧一帧跟着
 
     return {
       event, key, update, menu, bind, act, setView, ghost, party,

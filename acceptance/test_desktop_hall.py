@@ -39,6 +39,23 @@ async def layer(app):
     return page
 
 
+async def ear(player, hall):
+    """侧边拉耳伸出来又缩回去，墙上的洞也要跟着收，不能留一块黑。两层是两张网页，在舞台那张上看。"""
+    await player.js("q('.yqk-shell').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))")
+    await player.until("(w=>w>0&&w<26)(q('#yqk-side-ear').getBoundingClientRect().width)", 4)
+    spot = await player.js("(()=>{const e=q('#yqk-side-ear').getBoundingClientRect(),s=q('#yqk-stage').getBoundingClientRect();return [e.left-s.left-8,e.top+e.height/2-s.top]})()")
+    solid = """(()=>{const c=document.querySelector('.hall-back'),k=c.width/parseFloat(c.style.width);
+        return c.getContext('2d').getImageData(Math.round(%f*k),Math.round(%f*k),1,1).data[3]>200})()""" % tuple(spot)
+    await hall.until(solid, 4)
+    await player.js("q('#yqk-side-ear').focus({focusVisible:true})")
+    await player.until("q('#yqk-side-ear').offsetWidth>60", 4)
+    await hall.until("!" + solid, 4)
+    await player.js("document.activeElement.blur()")
+    await player.until("q('#yqk-side-ear').offsetWidth<26", 4)
+    await hall.until(solid, 2)
+    print("通过  侧边拉耳伸出来再缩回去，幕布跟着补上，不留黑块")
+
+
 async def play_with_cat(player, hall):
     """按住 Q 移到座位上：红点逗团子，停在头上变成手，按住左键揉。座位在网页上，用页面事件移动。"""
     await player.js("""window.told=[];window.heads=[];window.line=new BroadcastChannel('yqk.hall');
@@ -245,6 +262,7 @@ async def exercise(panel):
     await press(player, "q", "keyup")
     await hall.until("!" + tip, 4)
     print("通过  按住 Q 出激光，松开就灭")
+    await ear(player, hall)
     await play_with_cat(player, hall)
 
     await press(player, "h")

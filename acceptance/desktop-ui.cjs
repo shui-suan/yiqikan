@@ -5256,6 +5256,30 @@ hallCheck("放映厅里撤销条贴在播控牌上面，不压小人，进度条
   assert.deepEqual(await spots(), { above: true, inside: true, free: true, apart: true, left: false });
 });
 
+hallCheck("指一下侧边拉耳再移开，墙上的洞跟着伸缩，不留一块黑", async p => {
+  await p.setViewportSize({ width: 1300, height: 820 });
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "player", docked: "right", wide: true, player_visible: true, panel_visible: true }));
+  await p.waitForFunction(() => { const e = document.querySelector("#yqk-side-ear").getBoundingClientRect(); return e.width && e.width < 24; });
+  await p.waitForTimeout(500);
+  // 拉耳左边 8 像素处：是墙就不透明，露出来就是洞
+  const wall = () => p.evaluate(() => { const e = document.querySelector("#yqk-side-ear").getBoundingClientRect(), h = document.querySelector(".hall").getBoundingClientRect(), c = document.querySelector(".hall-back"), k = c.width / parseFloat(c.style.width); return [Math.round(e.width), c.getContext("2d").getImageData(Math.round((e.left - h.left - 8) * k), Math.round((e.top + e.height / 2 - h.top) * k), 1, 1).data[3] > 200]; });
+  const [thin, solid] = await wall();
+  assert.equal(solid, true);
+  const ear = await p.locator("#yqk-side-ear").boundingBox();
+  await p.mouse.move(ear.x + ear.width / 2, ear.y + ear.height / 2);
+  await p.waitForFunction(() => document.querySelector("#yqk-side-ear").offsetWidth > 60);
+  await p.mouse.move(ear.x - 320, ear.y - 170, { steps: 3 });
+  await p.waitForFunction(thin => document.querySelector("#yqk-side-ear").getBoundingClientRect().width <= thin + 1, thin);
+  await p.waitForTimeout(120);
+  assert.deepEqual(await wall(), [thin, true], "移开后墙要补上");
+  await p.evaluate(() => document.querySelector("#yqk-side-ear").focus({ focusVisible: true }));      // 键盘走到它上面也一样
+  await p.waitForFunction(() => document.querySelector("#yqk-side-ear").offsetWidth > 60);
+  await p.evaluate(() => document.activeElement.blur());
+  await p.waitForFunction(thin => document.querySelector("#yqk-side-ear").getBoundingClientRect().width <= thin + 1, thin);
+  await p.waitForTimeout(120);
+  assert.deepEqual(await wall(), [thin, true]);
+});
+
 hallCheck("画面留给影片：做动作、丢东西、摸头、喊话最多碰到画面底边的 4%", async p => {
   await benchOf(p, "甲乙丙");
   await p.evaluate(() => {
