@@ -193,7 +193,7 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `type` | 阶段 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
 | `open` | 【第一批】 | `{ "input": "<url或本地路径>", "title?", "start_pos?": 0.0, "driver?": "auto\|mpv\|browser", "add_to_queue?": true, "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 校验域名白名单（陌生域名且 `trust_once` 非真，或短链接展开后最终域名与 `trust_host` 不一致时，直接返回 `UNTRUSTED_DOMAIN` + `host`，不启 `mpv`）。校验通过后按需拉起桥与 `mpv` 加载，**必须等待本次请求所对应的具体媒体触发 `mpv` `file-loaded` 确认加载成功后才返回 `{ "ok": true, "data": { "status": "loaded", "item_id", "driver": "mpv" } }`**（后端须使用异步挂起 Future 并绑定具体播放请求，被新切片顶替时旧请求必须失败不得误确认，且**严禁在串行 `_dispatch` 中同步阻塞 `Companion.queue`**）；若加载失败或超时（建议 25 秒），返回 `LOAD_FAILED` / `LOAD_TIMEOUT`，**入口据此决定是否暂停原网页视频**。 |
-| `queue.library` | 仅限桌面 | `query` 最多 128 字，`kind`（all/file/url）、`status`（all/played/unplayed）、`sort`（manual/newest/oldest/title）、`trash`、`offset`、`limit` 均可选 | 只读取本机个人片单或回收站。返回 `rev, total, count, offset, has_more, items`。total 是匹配数，count 是原列表大小。筛选和排序在分页前完成。结果仅含 id、kind、title、host、played、time、index，使用原始 ID 操作。time 为添加或移出时的 Unix 秒数。查询不会匹配隐藏文件名、请求参数、本机路径或调用方令牌。 |
+| `queue.library` | 仅限桌面 | `query` 最多 128 字，`kind`（all/file/url）、`status`（all/played/unplayed）、`sort`（manual/newest/oldest/title）、`trash`、`offset`、`limit`、`labels`、`group`、`tag` 均可选 | 只读取本机个人片单或回收站。返回 `rev, total, count, offset, has_more, items`。total 是匹配数，count 是原列表大小。筛选和排序在分页前完成。默认返回 id、kind、title、host、played、time、index，使用原始 ID 操作。分组和标签见[桌面多集与个人片单](#桌面多集与个人片单)。time 为添加或移出时的 Unix 秒数。查询不会匹配隐藏文件名、请求参数、本机路径或调用方令牌。 |
 | `queue.list` | 【第一批】 | `{ "offset?": 0, "limit?": 50 }` | 动态分页读取个人待播队列（单页条数上限 **50**，且后端须按实际 UTF-8 序列化字节数动态截断，确保整帧 ≤ **48 KB** 安全线、绝对不超过 64 KB）；返回 `{ "rev", "total", "offset", "limit", "has_more", "items": [...] }`，实际返回 `len(items)` 允许小于 `limit`，客户端以 `offset + len(items)` 继续翻页。 |
 | `queue.add` | 【第一批】 | `{ "items": [{ "input", "client_item_id?", "title?", "start_pos?", "driver?" }], "select?": false, "insert_next?": false }` | 静默加入个人待播队列（**不打断当前正在播放的视频，不启 `mpv`**）。**收发双端单批上限均为 50 条**，发送方须按实际 UTF-8 字节数动态分批（单帧 ≤ **48 KB**），后端收到超过 50 条必须拒绝返回 `BAD_REQUEST`。若某条校验失败，本批不写入并在 `error.index` 返回出错条目下标（0-based），**入口必须仅隔离该错误条目，继续迁移同批其余合法条目**。**去重规则统一按 `client_item_id` 幂等去重**（相同 `client_item_id` 跳过插入并返回原 `id`）；**不得仅按 `uri` 覆写合并**，同一视频的不同 `start_pos` 须保留为独立条目。返回 `{ "ids": [...], "deduped": [...], "total", "rev" }`。 |
 | `queue.select` | 【第一批】 | `{ "id": "it_001", "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 切换并加载个人队列中的指定项（若 `mpv` 未运行则按需拉起，同样遵循域名白名单与 `trust_host` 最终域名校验、异步等待 `file-loaded` 及返回 `status: "loaded"` 语义；未收到 `loaded` 视为失败）。 |
@@ -250,7 +250,7 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 
 ### 3.4 核心推送事件与队列动态分页结构（Bridge → Client）
 
-快照和变更事件中的个人片单以及 `queue.list` 响应均采用动态分页，**每页最多 50 条**。分页安全预算为 48 KB，桥按 40 KB 的条目预算提前分页，为其他字段预留空间。整帧上限为 64 KB（65,536 字节）。
+快照和变更事件中的个人片单以及 `queue.list` 响应均采用动态分页，**每页最多 50 条**。分页安全预算为 48 KB，桥按 40 KB 的条目预算提前分页，为其他字段预留空间。普通消息整帧上限为 64 KB（65,536 字节）。宿主与本机桥之间的专用文件消息另有转义空间，房间帧上限不变。
 
 ```json
 {
@@ -582,3 +582,53 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - 每项必填 `kind`、`at` 和单行纯文本 `text`（1 至 120 字）。时间用 0 至 604800 秒，按毫秒取整，按 `at` 稳定排序后从 1 分配 `id`。
 - `highlight`、`pause_prompt` 无附加字段。`note` 可加晚于 `at` 的 `unlock_at`。
 - `quiz` 还须提供 2 至 6 个各 1 至 60 字的单行选项 `options`、整数 `answer` 和晚于 `at` 的 `reveal_at`。答案和作答均用零基选项序号。同一时刻最多 4 道题处于 `[at, reveal_at)`。
+
+## 桌面多集与个人片单
+
+按 `player.capabilities` 的 `queue_labels`、`public_lists`、`series` 分别显示分组、公开片单和在线分集入口。缺少能力时隐藏对应入口。前两项也支持外部播放器，在线分集仅限 mpv（`PLAYER_UNSUPPORTED`）。桥要求本机桌面连接，其他入口返回 `FORBIDDEN`。
+
+### 分组和标签
+
+- `queue.labels {ids, rev?, group?, tags?}` 选择 1 至 50 个互异的个人片单 ID，按提交顺序返回 `{rev, items:[{id, group, tags}]}`。省略分组和标签时只读。提供任一字段时整批替换该字段，保留另一个字段。指定的 `rev` 过期或有条目已移出时返回 `STALE_QUEUE`，请刷新后重新选择。
+- `group` 最多 32 字，空串清除分组。`tags` 最多 8 个，每个 1 至 16 字，空数组清除标签。使用单行纯文本，不含路径分隔符或尖括号。标签按 Unicode NFKC 和大小写折叠去重，保留首个写法。
+- `queue.library` 加 `labels:true` 才会在每项返回 `group, tags` 并让 `query` 搜索它们。可独立传 `group` 和单个 `tag` 按上述规则精确匹配，空组名筛未分组。先筛选再分页，回收站同样适用。恢复条目保留分组和标签。
+- 分组和标签只存本机。`queue.list`、`queue.trash.list`、`queue.updated`、房间消息和导出文件均不带这两个字段。收到变更事件后按需重查。
+
+### 公开片单文件
+
+| 桌面宿主请求 | 结果 |
+| --- | --- |
+| `window.save_list {ids?}` | 指定 1 至 200 个互异的个人片单 ID，按给定顺序导出。省略 `ids` 则按片单顺序取全部。保存返回 `{saved:true, cancelled:false, count, skipped}`，取消返回 `{saved:false, cancelled:true}`。 |
+| `window.open_list {}` | 一次返回整份预览 `{cancelled:false, token, count, items:[{index, url, title}]}`，取消返回 `{cancelled:true}`。读取文件不联网、不入队、不播放。 |
+
+两个窗口共用一个[系统文件框](../desktop/host/README.md)，等待用户操作时不设固定超时，不自动重试。网页不能传路径、文件原文或直接调用内部的 `queue.public.import`、`queue.public.export`。
+
+`.yqk-list.json` 使用 UTF-8，原文和规范化结果均不超过 64 KiB。含 1 至 200 条，每条仅有网址与 1 至 200 字单行纯文本标题。示例文件如下。
+
+```json
+{"format":"yiqikan.list","version":1,"items":[{"url":"https://www.bilibili.com/video/BV17Ky6zqETA/?p=3","title":"第 3 集"}]}
+```
+
+只接受 B 站 BV/av 播放页（可带 `?p=N`）、番剧 ep/ss、数字直播间及 YouTube 单视频页，统一为 HTTPS。导入遇到额外参数、私密链接、不安全标题、重复键或未知字段时整份拒绝。导出跳过本地文件、不合规链接与规范化后的重复项，`skipped` 为跳过数。敏感标题改用通用站名。超限、无可导出项或文件格式错误返回 `INVALID_LIST`，不截断片单。
+
+### 在线分集预览
+
+`series.resolve {url}` 按用户请求读取 B 站多 P、番剧、合集、系列或 YouTube 公开播放列表。仅按站点和标识符解析，不回传请求头、凭据或播放流地址。每次最多 200 集、2 MiB 元数据，超时 12 秒。同一标识符共用进行中的解析，最多并行 2 个解析，最多缓存 8 份结果各 60 秒。
+
+- 首次返回 `{token, count, offset, has_more, room_session, items:[{index, url, title, duration}]}`。`count` 是总集数，`duration` 为秒数或 `null`。`room_session` 固定为开始解析时的房间会话，未入房则为 `null`。
+- 后续用 `series.page {token, offset}`，`offset` 从 0 开始，最多等于 `count`。每页最多 50 条，条目预算 40 KiB。`has_more` 为真时下一页取 `offset + items.length`。
+- `SERIES_URL` 表示入口不支持，`SERIES_TOOL` 表示随包工具缺失或不匹配，`SERIES_LIMIT` 表示超限。`SERIES_BUSY`、`BUSY`、`SERIES_TIMEOUT` 或 `SERIES_UNAVAILABLE` 时可稍后重试，失败不会写片单。
+
+### 勾选后入队
+
+两窗共用最多 8 份内存预览，文件和在线分集共计。每份生成后有效 600 秒，超量淘汰最早的一份。重启桥、过期或混用两类令牌返回 `STALE_LIST`，需重新预览。`indices` 必须是非空、互异的整数数组，使用全表从 1 开始的 `index`，按预览顺序加入。不能提交原始条目或网址。参数错误返回 `BAD_REQUEST`。
+
+| 请求 | 目标 |
+| --- | --- |
+| `queue.public.add {token, indices, group?, tags?}` | 文件预览只能加入个人片单。 |
+| `series.add {token, indices, target:"personal", group?, tags?}` | 在线分集加入个人片单。 |
+| `series.add {token, indices, target:"room", room_session}` | 明确选择房间时传预览中的非空会话。换房或重连后返回 `STALE_ROOM`，发送失败返回 `NOT_IN_ROOM`。请在当前房间重新预览，禁止自动转发。 |
+
+个人入队一次写入，按规范化网址与已有项和同批条目去重，分组和标签仅用于新增项。返回 `{ids, deduped, added, total, rev}`，`ids` 逐项对应预览顺序，`deduped` 为复用的 ID 列表，`added` 为新增数。个人片单超过 1000 项时整批返回 `BAD_REQUEST`。锁忙或读写失败返回 `STORAGE_BUSY` 或 `STORAGE_ERROR`。
+
+房间仅发送一条 `pl_add`（`queue_only:true`、`select:false`），包含所选公开播放页及安全标题，帧空间不足时缩短或省略标题。链接仍超限返回 `SERIES_LIMIT`。返回的 `{submitted}` 仅表示提交数，实际去重结果以 `playlist_updated` 为准。房间超过 1000 项或总长度超限时服务端返回 `playlist_full`，整批不加入。以上操作都不自动切片或播放。

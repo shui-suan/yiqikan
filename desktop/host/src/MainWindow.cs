@@ -677,11 +677,11 @@ namespace Yiqikan
         // 只检查网页入口。带本机路径的调用只能由原生文件框构建，不能经网页转发。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
-            if (ReplayFile.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
-                ReplayFile.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
-                throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出票根");
-            if (type == "window.open_replay" || type == "window.save_replay")
-                ReplayFile.Validate(type, payload);
+            if (LocalDocument.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
+                LocalDocument.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
+                throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出");
+            var document = LocalDocument.For(type);
+            if (document != null) document.Validate(type, payload);
             if (type == "control.subtitle_file")
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
             if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
@@ -720,6 +720,9 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
+                if (LocalDocument.For(type) != null && msg.ContainsKey("payload") &&
+                    !(msg["payload"] is Dictionary<string, object>))
+                    throw new AppError("BAD_REQUEST", "文件选择参数必须是对象");
                 CheckWebRequest(type, payload);
                 if (type == "window.drop" && (HasSubtitle(dropped) || Json.Str(payload, "mode") == "subtitle"))
                     data = await OpenSubtitle(dropped, Json.Get(payload, "entry"));
@@ -879,6 +882,7 @@ namespace Yiqikan
                     players["fallback"] = settings.Fallback;
                     return players;
                 case "window.open_replay": case "window.save_replay":
+                case "window.open_list": case "window.save_list":
                 case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
@@ -900,13 +904,14 @@ namespace Yiqikan
             {
                 await Task.Yield();
                 if (closing || IsDisposed)
-                    return type == "window.save_text" || type == "window.save_replay"
+                    return type == "window.save_text" || type == "window.save_replay" || type == "window.save_list"
                         ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);
                 var owner = DialogOwner(fromPanel);
-                if (type == "window.open_replay" || type == "window.save_replay")
+                var document = LocalDocument.For(type);
+                if (document != null)
                 {
                     if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
-                    return await ReplayFile.Dialog(owner, type, p, bridge.Request,
+                    return await document.Dialog(owner, type, p, bridge.Request,
                         () => !closing && !IsDisposed && bridge != null && session == bridge.Session);
                 }
                 if (type == "window.choose_player")

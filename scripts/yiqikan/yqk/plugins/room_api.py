@@ -24,7 +24,7 @@ import sys
 import time
 
 from urllib.parse import quote, unquote
-from ..common import (MAX_NAME, MAX_ROOM, BridgeError, RateLimit, as_int, as_number, bare_filename, clean_text,
+from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLimit, as_int, as_number, bare_filename, clean_text,
                       hall_act, hall_look, now, room_title)
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
@@ -695,6 +695,32 @@ class RoomApi:
                                  queue_only=not play and "play_now" in args, to=as_int(args.get("to")))
 
     _do_share_item = _do_share
+
+    def publish_series(self, session, rows):
+        """One atomic, queue-only submission. This is not a plugin.call action.
+
+        Rows are from a confirmed local preview. Send no source link, selection
+        token, private label or per-viewer state. The room owns deduplication.
+        """
+        self._check_session({"room_session": session})
+        items = [{"kind": "url", "uri": row["url"]} for row in rows]
+        msg = {"t": "pl_add", "items": items, "select": False, "queue_only": True}
+        # Retain every URL even for 200 long Chinese titles in a 64 KiB frame.
+        # Budget the JSON-escaped title bytes fairly and never split a batch.
+        available = MAX_LINE - len(encode(msg))
+        if available < 0:
+            raise BridgeError("SERIES_LIMIT", "链接总长度超限，请少选几集")
+        budget = available // len(items) - len(b',"title":""')
+        for row, item in zip(rows, items):
+            title = room_title(row["title"], row["url"])
+            if title and budget >= 4:
+                # Clean display text uses at most four UTF-8 bytes per
+                # codepoint. Quotes and backslashes each cost two bytes.
+                item["title"] = title if len(encode(title)) - 3 <= budget else title[:budget // 4]
+        if len(encode(msg)) > MAX_LINE:
+            raise BridgeError("SERIES_LIMIT", "片单总长度超限，请少选几集")
+        self._tell(msg)
+        return {"submitted": len(items)}
 
     async def _do_add_files(self, args):
         """A deliberate drop onto the room queue. Never select, open or upload."""

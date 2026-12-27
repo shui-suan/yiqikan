@@ -160,6 +160,7 @@ class Bridge:
         self._previews = None
         self._comment_feed = None
         self._library_reads = set()
+        self._lists = None  # optional local collection previews
         self._short_reads = {}       # exact URL -> worker, deadline, number of callbacks
         self._short_open = None
         self._short_item_id = None
@@ -207,6 +208,8 @@ class Bridge:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
         self.sleep_timer.close()
+        if self._lists:
+            self._lists.close()
         if self.replay:
             self.replay.clear()
         self._quality.reset()
@@ -1041,6 +1044,8 @@ class Bridge:
             except MpvError:
                 pass
             await self._load_failed("LOAD_TIMEOUT", "加载超时：%s")
+        if self._lists:
+            self._lists.expire()
         if self.store.stamp() != self._queue_stamp:
             self._queue_changed()                    # another process changed the list
         self.tick_sample_at = None
@@ -1191,7 +1196,10 @@ class Bridge:
                     current = self.store.get(item["id"])
                     if not current or target_of(current) != selected:
                         raise BridgeError("STALE_MEDIA", "片单条目已更改，这次播放已取消")
-                return await self._play_target(dict(item, uri=full), origin, confirmed, keep, selected)
+                # A redirect target can contain a private query that canonical
+                # playback no longer needs. Do not infer permission to export it.
+                return await self._play_target(dict(item, uri=full, local_no_export=True),
+                                               origin, confirmed, keep, selected)
 
             request = self.defer_link(item["uri"], resolved, report=origin == IN_MPV)
             self._short_open = request
@@ -1523,6 +1531,13 @@ class Bridge:
             if "sync" in self.plugins:
                 self.plugins["sync"].follow_pref = follow
             return {"end": end, "follow": follow}
+        if kind == "queue.labels" or kind.startswith(("series.", "queue.public.")):
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            if self._lists is None:
+                from .collections_api import Collections
+                self._lists = Collections(self)
+            return self._lists.command(kind, payload)
         if kind == "queue.library":
             if origin != "entry:desktop":
                 raise BridgeError("FORBIDDEN", "只能在本机桌面端检索片单")

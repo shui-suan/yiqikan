@@ -65,6 +65,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.save_text` | `{text}`，来自 `bookmark.export` 的 `markdown` | 用系统保存框另存 UTF-8 票根，默认文件名 `Yiqikan.md`，上限 64 KiB。只允许本机普通 `.md` 文档，替换已有文档前需确认。只返回 `{saved, cancelled}` |
 | `window.open_replay` | `{entry, offset?}` | 选择一份 `.yqk-replay.json` 票根。`offset` 按秒计，范围为 ±600。成功时返回 `{entry, rev, loaded, offset, count, quizzes, reactions, cancelled: false}`，取消只返回 `{cancelled: true}`。 |
 | `window.save_replay` | `{entry, mode: "create", events?, include_bookmarks?, include_notes?}` 或 `{entry, mode: "receipt", rev}` | 另存分享票根或自己的回执，默认文件名 `Yiqikan.yqk-replay.json`。成功返回 `{saved: true, cancelled: false, count}`，取消返回 `{saved: false, cancelled: true}`。 |
+| `window.open_list` | `{}` | 从系统文件框打开一份 `.yqk-list.json`，仅返回预览 `{cancelled: false, token, count, items: [{index, title, url}]}`。取消返回 `{cancelled: true}`。 |
+| `window.save_list` | `{ids?: string[]}` | 将个人片单中选定的公开视频另存为 UTF-8 文档，默认文件名 `Yiqikan.yqk-list.json`。成功返回 `{saved: true, cancelled: false, count, skipped}`，取消返回 `{saved: false, cancelled: true}`。 |
 | `window.drop` | `{mode, to?}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取；`to` 是片单里的零基插入位置。画面因拖放挖空的话顺便恢复 |
 | `window.compact` | `{on, height?}` | 收成面板或展开播放器。`height` 只是面板默认高度，用户拖过面板边框后不再生效 |
 | `window.panel_move` / `window.panel_resize` | `{edge?: "bottom" 或 "top"}` | 按住页面上的标题区或拖动条时调用，交给系统移动窗口或拖边框 |
@@ -83,6 +85,14 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 画面上的鼠标：mpv 的子窗口会被禁用，系统把鼠标交给承载画面的控件，由窗口程序识别手势后推给页面，mpv 自己不再响应鼠标。光标停 2.5 秒自动隐藏，一动就出来。
 
 最小示例在 `demo/`：`host-client.js` 包装成 `client.request(type, payload)` 和 `client.onEvent(fn)`，`demo.js` 演示画面跟随占位元素。
+
+## 公开片单
+
+个人片单中选定 1 至 200 个不重复的条目 ID，或省略 `ids` 请求整份片单。只导出本机桥验证通过的公开播放页网址和标题。`skipped` 是跳过的条目数，包括本地文件、敏感链接和重复视频。提交空 ID 列表会报错，不会改为导出全部。结果须为 1 至 200 项、最多 64 KiB 的 UTF-8 JSON。请在分享前核对文件内容。
+
+打开片单只生成预览，不入队、不播放。界面用纯文本呈现标题，用户确认后以 `queue.public.add {token, indices}` 把预览中选中的条目加入个人片单。序号从 1 开始，按预览顺序加入。`STALE_LIST` 表示连接或预览已失效，须重新选择。`INVALID_LIST` 表示文件不合规范或没有可导出项。
+
+片单和回放票根共用原生文件框及写入保护。网页不得指定路径或直接调用 `queue.public.import`、`queue.public.export`。两个窗口只允许同时打开一个文件框，在用户完成操作前不设置固定超时、不自动重试。
 
 ## 本机回放票根
 
@@ -109,6 +119,8 @@ mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或�
 选片和保存都要等待用户在系统窗口中确认。不要给这两个请求设固定的页面超时，也不要自动重试。选片开始时保存当前的 `room_session` 和 `String(current.id)`。确认时若已换片或重连，丢弃旧选择，重新读取房间状态。替代片源仅供当前成员临时跟播。`window.drop` 的 `room` 模式会加入公共片单，不能用于选择替代片源。
 
 在仓库根目录运行 `python -B desktop/host/tests/test_local_files.py`，使用临时目录、回环房间和两个真实 mpv 验证缺片替代及票根保存。加 `--dual` 可从小面板选片，再从放映窗保存票根。测试会短暂打开系统文件框，只向本次测试进程的窗口发送消息。可单独运行 `python -B desktop/host/tests/test_window.py --dispatch` 检查参数和写入保护。
+
+在仓库根目录运行 `python -B desktop/host/tests/test_public_lists.py`，使用隔离存档与系统文件框验证公开片单的筛选、预览、勾选、取消、重复确认和 200 项往返。加 `--dual` 还会检查跨窗互斥和确认。
 
 在仓库根目录运行 `python -B desktop/host/tests/test_replay_files.py`，用临时数据和真实播放器检查导入、创建、回执、取消、剧透保护及文件上限。加 `--dual` 可验证双窗互斥。测试会打开系统文件框，请在空闲桌面上运行。
 

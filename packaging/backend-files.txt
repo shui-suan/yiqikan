@@ -17,6 +17,10 @@ yqk/cdp.py
 yqk/avatar.py
 yqk/common.py
 yqk/comments.py
+yqk/collections_api.py
+yqk/flat_series.py
+yqk/public_list.py
+yqk/series.py
 yqk/config.py
 yqk/control.py
 yqk/danmaku.py

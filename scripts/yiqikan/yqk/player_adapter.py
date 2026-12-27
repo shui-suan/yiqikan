@@ -20,7 +20,8 @@ def capabilities(engine):
                 quality=embedded, brightness=embedded, danmaku=embedded,
                 online_video=embedded, sleep_fade=embedded,
                 room=True, seek=True, rate=True, source_offset=True,
-                bookmarks=True, replay=True, sleep_timer=True, volume=True)
+                bookmarks=True, replay=True, sleep_timer=True, volume=True,
+                series=embedded, public_lists=True, queue_labels=True)
 
 
 class MpvAdapter(MpvIpc):
