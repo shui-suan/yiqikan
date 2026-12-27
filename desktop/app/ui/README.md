@@ -27,6 +27,7 @@
 - `align.js`：片源校准页。`YqkAlign.create({ st, client, notice, showToast })` 由 `controls.js` 放进弹幕、字幕、音轨、校准这组页签。偏移只认后端的 `source_offset`，操作都走 `room.source_offset`。连点的加减合成一次发。`BUSY` 出现在偏移生效之前，所以加减会等一等再发，最多三次，其他错误不重发。`chip()` 是同步状态旁的小标，放映厅里同看时跟着状态移到顶栏。缺片选片在 `ui.js` 的 `pickSubstitute()`，只传会话和条目编号。
 - `engine.js`：选播放器。`YqkEngine.create({ st, client, icon, esc, showToast, redraw })`。`can(能力名)` 按快照里的 `player.capabilities` 判断，旧宿主没有这份信息就都算有。偏好设置打开时查一次 `window.players`，选择走 `window.choose_player`，只传列表里的编号，网页拿不到程序路径。`st.companion` 为真表示画面在外部播放器的窗口里：没有放映窗，进度条和书签、校准、定时的弹层都在小面板里，见 `ui.js` 的 `coSeek` 和 `controls.js` 的 `co()`。
 - `series.js`：选集页，也用来挑公开片单文件里的影片。点了「选集」才发 `series.resolve`，换链接或关掉后晚到的结果不要。加入房间用的是读目录那一刻的 `room_session`，房间变了就收起按钮。
+- `ballot.js`：投票选片。`st.room.ballot` 为空就没有入口。点了只发一次请求，票数等房间状态回来，2.5 秒没动静就恢复按钮。塞片前把 B 站和 YouTube 链接收拾成后端认的标准网址。
 - `library.js`：片单搜索。`labels` 和 `lists` 分别按 `queue_labels`、`public_lists` 两项能力打开，旧宿主保持原样。整理时一次最多 200 部，标签每 50 部发一批，片单变了就停下重读。
 - `langs.js`：偏好设置里的默认语言。读写都走 `control.track_preferences`，页面不记每部片子的选择。
 - `replay.js`：陪看票。到没到点、答案是什么都由后端按进度送来，页面只画 `replay.cue` 和 `replay.updated`，文字一律用 `textContent`。旧的 `rev` 丢掉，倒回去会重新出现。换片前 `hold()` 提醒一次。放映厅里由 `hall.js` 的 `ghost()` 多摆一位半透明的小人，说得完就不出卡片。

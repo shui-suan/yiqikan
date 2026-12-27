@@ -4737,6 +4737,53 @@ check("默认语言存在本机，别处设过的也认得，能忘掉每部片�
   assert.equal(await p.inputValue('[data-lang="subtitle"]'), "zh-hans");
 });
 
+check("投票选片：默认匿名，票数等房间发回来，否决要点两下，开牌翻出是谁塞的，旧房间没有入口", async (p, act, choose) => {
+  await asPanel(p, choose, "room", "mpv");
+  assert.equal(await p.locator('[data-act="drawer-ballot"]').count(), 0);
+  await p.evaluate(() => { YqkPreview.app.getState().room.isHost = true; YqkPreview.mock.setBallot({ phase: "idle", round: "r1", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [] }); });
+  await p.click('[data-act="drawer-ballot"]');
+  const ops = () => p.evaluate(() => sent("plugin.call").filter(d => d.action === "room.ballot").map(d => d.args));
+  await pushRoomState(p, { is_host: true });
+  await p.click('[data-bal="start"]');
+  await p.waitForSelector(".bal-form");
+  assert.match(await p.innerText(".bal-card"), /线性代数访谈\s+不知道谁塞的\s+1 票/);
+  await p.fill(".bal-form [name=url]", "https://www.bilibili.com/video/BV1qW4y1a7fU/?spm_id_from=333.337&p=3&vd_source=abc");
+  await p.fill(".bal-form [name=title]", "<b>入门</b>");
+  await p.locator(".bal-form .primary").click();
+  await p.waitForFunction(() => document.querySelectorAll(".bal-card").length === 2);
+  const mine = (await ops()).at(-1);
+  assert.deepEqual([mine.op, mine.url, mine.title, mine.anonymous, mine.round], ["submit", "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3", "<b>入门</b>", true, "r2"], "带追踪参数的链接先收拾干净");
+  const card = n => p.locator(".bal-card").nth(n);
+  assert.deepEqual([await card(1).locator("strong").innerText(), await card(1).locator("strong b").count(), /你塞的，别人看不出来/.test(await card(1).innerText())], ["<b>入门</b>", 0, true]);
+  // 点了先不自己加票，等房间说
+  await p.evaluate(() => { stub["plugin.call"] = () => ({ submitted: true }); });
+  await card(1).locator('[data-bal="pick"]').click();
+  assert.deepEqual([await card(1).locator(".bal-votes").innerText(), await card(1).locator('[data-bal="pick"]').isDisabled()], ["0 票", true]);
+  await p.evaluate(() => { delete stub["plugin.call"]; YqkPreview.app.getState(); });
+  await p.waitForFunction(() => !document.querySelector('[data-bal="pick"]').disabled, null, { timeout: 3500 });
+  await card(1).locator('[data-bal="pick"]').click();
+  await p.waitForFunction(() => /1 票/.test(document.querySelectorAll(".bal-votes")[1].textContent));
+  const n = (await ops()).length;
+  await card(0).locator('[data-bal="ban"]').click();
+  assert.deepEqual([(await ops()).length, await card(0).locator('[data-bal="ban"]').innerText()], [n, "确定否决？只有一次"]);
+  await card(0).locator('[data-bal="ban"]').click();
+  await p.waitForFunction(() => document.querySelector(".bal-card.out"));
+  assert.equal(await p.locator('[data-bal="ban"]').count(), 0, "否决只有一次");
+  await p.click('[data-bal="reveal"]');
+  await p.waitForSelector(".bal-win");
+  assert.match(await p.innerText(".bal-win"), /接下来看\s+<b>入门<\/b>\s+小明 塞的，1 票。已经排到当前影片后面/);
+  assert.match(await card(0).innerText(), /阿屿 塞的/);
+  // 成员：没有开牌的按钮；晚进来的只能看；新一轮开始叫一声
+  await pushRoomState(p, { is_host: false, hosting: false });
+  await p.evaluate(() => { YqkPreview.app.getState().room.isHost = YqkPreview.app.getState().room.hosting = false; YqkPreview.mock.setBallot({ phase: "open", round: "r9", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [{ id: 1, url: "https://www.youtube.com/watch?v=7UJ4CFRGd-U", title: "", by: null, votes: 0, banned: false }] }); });
+  await p.waitForFunction(() => /先看着，下一轮就能参加/.test(document.querySelector(".yqk-ballot").innerText));
+  assert.equal(await p.locator('.yqk-ballot :is(.bal-ops, .bal-form)').count(), 0);
+  await act("drawer-close");
+  await p.evaluate(() => { YqkPreview.mock.setBallot({ phase: "idle", round: "ra", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [] }); YqkPreview.mock.setBallot({ phase: "open", round: "rb", eligible: true, submitted: null, picked: null, banned: null, winner: null, items: [] }); });
+  await p.waitForFunction(() => /房主开了一轮投票选片/.test(toastText()));
+  assert.match(await p.innerText('.yqk-list-head-ops [data-act="drawer-ballot"]'), /投票中/);
+});
+
 const HALL = "ui/preview.html#hall";
 const hallCheck = (name, body) => check("放映厅：" + name, async (p, act, preset) => {
   await p.waitForFunction(() => YqkPreview.app.hall?.view === "room" && YqkPreview.app.hall.stage.actors.size > 1);

@@ -296,7 +296,7 @@
     let navHtml = "";
     const trashSeen = {};
     let marketView = null;
-    let libraryView = null, seriesView = null, groupNames = [];
+    let libraryView = null, seriesView = null, ballotView = null, groupNames = [];
     const ability = name => st.player?.capabilities?.[name] === true;            // 旧宿主没写的当作没有
     const findButton = global.YqkLibrary ?
       '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
@@ -565,7 +565,7 @@
     // -------------------------------------------------------- 中键拆解：主要界面悬成卡片，点一张切过去
     // 抽屉各属于哪个界面。双窗口时这些界面都开在面板里。
     const PAGE_OF = { plugins: "market", settings: "settings", trash: "trash", open: "add", url: "link",
-      join: "room", create: "room", invite: "invite", library: "search", series: "link" };
+      join: "room", create: "room", invite: "invite", library: "search", series: "link", ballot: "room" };
     const WITHIN = { link: "add", invite: "room", search: "list" };
 
     function screenNow() {
@@ -1305,6 +1305,18 @@
       notifyLayout();
     }
 
+    /** 投票选片的状态换了：开新的一轮叫一声，开牌时放映厅里一起打 call。 */
+    function takeBallot(next) {
+      const old = st.room.ballot;
+      if (JSON.stringify(old || null) === JSON.stringify(next)) return;
+      st.room.ballot = next;
+      ballotView?.changed();
+      if (!old || !next || old.round === next.round && old.phase === next.phase) return;
+      if (next.phase === "open" && old.phase !== "open" && next.eligible && !ballotView && st.role !== "player")
+        showToast("info", "房主开了一轮投票选片", { act: "drawer-ballot", label: "去塞一部" });
+      if (next.phase === "revealed" && next.winner != null) hall?.party();
+    }
+
     /** 打开朋友给的片单文件。先摆出来挑，确认了才加进自己的片单。 */
     async function openList() {
       try {
@@ -1401,6 +1413,7 @@
       // 旧版后端没有这两个字段，入口就不出现
       if ("substitute" in data) { r.canPick = true; r.substitute = !!data.substitute; }
       if ("nitro" in data) r.nitro = data.nitro || null;
+      if ("ballot" in data) takeBallot(data.ballot || null);
       if ("source_offset" in data) { r.canAlign = true; r.sourceOffset = Number(data.source_offset) || 0; }
       if ("untrusted" in data) r.untrusted = data.untrusted;
       if ("failed" in data) r.failed = data.failed;
@@ -1442,6 +1455,7 @@
         r.missingId = null;
         r.canPick = r.substitute = r.canAlign = false;
         r.nitro = null;
+        if (r.ballot) takeBallot(null);
         r.sourceOffset = 0;
         r.untrusted = r.failed = null;
         r.catchup = null;
@@ -2705,6 +2719,7 @@
               tabsHtml +
               '<div class="yqk-list-head-ops">' +
                 (scope === "personal" ? findButton : "") +
+                (scope === "room" && st.room.ballot ? '<button type="button" class="yqk-btn sm ' + (st.room.ballot.phase === "open" ? "lit" : "quiet") + '" data-act="drawer-ballot" title="每人塞一部，一起投票选下一部">' + icon("vote", 14) + (st.room.ballot.phase === "open" ? "投票中" : "投票选片") + '</button>' : "") +
                 (hasHistory
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history" aria-expanded="' + st.historyExpanded + '">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
                   : "") +
@@ -3344,6 +3359,7 @@
       }
 
       if (d.type === "library") return '<section class="yqk-library" aria-label="检索个人影片"></section>';
+      if (d.type === "ballot") return '<section class="yqk-library yqk-ballot" aria-label="投票选片"></section>';
       if (d.type === "series") return '<section class="yqk-library yqk-series" aria-label="选集"></section>';
 
       if (d.type === "plugins") {
@@ -3510,6 +3526,12 @@
     }
 
     function renderDrawer(force) {
+      if (ballotView) {
+        if (st.drawer?.type === "ballot") return;
+        ballotView.destroy();
+        ballotView = null;
+        elDrawer.classList.remove("library-drawer");
+      }
       if (seriesView) {
         if (st.drawer?.type === "series" && st.drawer === seriesView.of) return;
         seriesView.destroy();
@@ -3572,6 +3594,11 @@
       if (turned) {
         elDrawer.scrollTop = 0;                            // 换了一页，从头看起
         motion.enter(elDrawer, { y: -6 });
+      }
+      if (st.drawer.type === "ballot" && global.YqkBallot) {
+        elDrawer.classList.add("library-drawer");
+        ballotView = global.YqkBallot.mount(elDrawer.querySelector(".yqk-ballot"), { st, icon, call: syncCall, notify: showToast });
+        return;
       }
       if (st.drawer.type === "series" && global.YqkSeries) {
         elDrawer.classList.add("library-drawer");
@@ -4388,6 +4415,9 @@
         case "drawer-settings":
           if (st.drawer && st.drawer.type === "settings") { closeDrawer(); return; }
           openDrawer({ type: "settings" });
+          return;
+        case "drawer-ballot":
+          if (global.YqkBallot && st.room.ballot) openDrawer({ type: "ballot" });
           return;
         case "drawer-library":
           if (global.YqkLibrary) openDrawer({ type: "library", trash: scopeAttr === "trash" });
@@ -5349,6 +5379,7 @@
         if (marketView) marketView.destroy();
         if (libraryView) libraryView.destroy();
         if (seriesView) seriesView.destroy();
+        if (ballotView) ballotView.destroy();
         clearTimeout(endTimer);
         retryOpen = null;
         clearTimeout(toastTimer);

@@ -244,6 +244,7 @@
         missing: sim.room.missing_file ? { id: sim.room.current_id, label: sim.room.missing_file } : null,
         source_offset: sim.offset,
         ...(sim.nitro !== undefined ? { nitro: sim.nitro } : {}),
+        ...(sim.ballot !== undefined ? { ballot: sim.ballot && JSON.parse(JSON.stringify(sim.ballot)) } : {}),
         substitute: sim.substitute,
         members: sim.room.members.map(function (m) {
           return Object.assign({}, m, m.me ? { ready: sim.room.ready, private_viewing: !sim.room.following } : {});
@@ -311,6 +312,7 @@
     const freshReplay = () => { sim.replay = { rev: (sim.replay?.rev || 0) + 1, events: null, offset: 0, replies: [], choices: {}, mark: null }; };
     /** 换一张票来演，测试用。 */
     function setReplay(events) { freshReplay(); sim.replay.events = events; sim.replay.mark = null; replayTick(); emit("replay.updated", replayState()); }
+    function setBallot(b) { sim.ballot = b; pushRoom(); }
     /** 房间里有没有默契加速，count 是别人按着几个。 */
     function setNitro(n) { sim.nitro = n; pushRoom(); }
     /** 预览用哪个播放器。传空的就是没有这项功能的旧宿主。 */
@@ -1416,6 +1418,19 @@
           pushRoomTrash();
           return { total: 0 };
         }
+        if (act === "room.ballot") {
+          const b = sim.ballot, it = b?.items.find(x => x.id === a.id);
+          if (!b) throw { code: "NO_BALLOT", message: "这个房间还不能投票选片" };
+          if (a.round !== b.round) throw { code: "STALE_BALLOT", message: "这一轮已经结束" };
+          if (a.op === "start") sim.ballot = { phase: "open", round: "r" + (sim.rounds = (sim.rounds || 1) + 1), eligible: true, submitted: null, picked: null, banned: null, winner: null, items: [{ id: 1, url: "https://www.youtube.com/watch?v=7UJ4CFRGd-U", title: "线性代数访谈", by: null, votes: 1, banned: false }] };
+          else if (a.op === "submit") { b.submitted = b.items.length + 1; b.items.push({ id: b.submitted, url: a.url, title: a.title || "", by: a.anonymous ? null : sim.room.me, votes: 0, banned: false }); }
+          else if (a.op === "pick") { const old = b.items.find(x => x.id === b.picked); if (old) old.votes--; it.votes++; b.picked = a.id; }
+          else if (a.op === "ban") { it.banned = true; it.votes = 0; b.banned = a.id; if (b.picked === a.id) b.picked = null; }
+          else if (a.op === "reveal") { b.phase = "revealed"; b.items.forEach(x => { x.by = x.by || (x.id === b.submitted ? sim.room.me : "阿屿"); }); const top = b.items.filter(x => !x.banned && x.votes).sort((x, y) => y.votes - x.votes)[0]; b.winner = top ? top.id : null; b.round += "e"; }
+          else if (a.op === "cancel") sim.ballot = { phase: "idle", round: b.round + "c", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [] };
+          pushRoom();
+          return { submitted: true };
+        }
         if (act === "room.nitro") {
           const n = sim.nitro;
           if (!n) throw { code: "NO_NITRO", message: "这个房间还不支持默契加速" };
@@ -1642,6 +1657,7 @@
       setEngine,
       setReplay,
       setNitro,
+      setBallot,
       hall: "",               // 由预览页打开放映厅
       request: request,
       onEvent: onEvent,

@@ -22,7 +22,7 @@ VERSION = "Test18"
 APP = "Yiqikan-Win64-UI-" + VERSION
 SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
-         "ui/market.js", "ui/market.css", "ui/library.js", "ui/series.js", "ui/library.css",
+         "ui/market.js", "ui/market.css", "ui/library.js", "ui/series.js", "ui/ballot.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/motion.js", "ui/controls.js", "ui/controls.css",
          "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/keys.js", "ui/marks.js", "ui/align.js", "ui/engine.js", "ui/langs.js", "ui/replay.js", "ui/jump.js", "ui/nitro.js", "ui/netcheck.js", "ui/sleep.js", "ui/ui.js",
          "hall.html", "ui/hall.css", "ui/hall-cast.js", "ui/hall-doll.js", "ui/hall-sprites.js", "ui/hall-pixel.js",

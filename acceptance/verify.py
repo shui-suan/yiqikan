@@ -100,6 +100,7 @@ def programs(group, env):
         yield desktop("align")
         yield desktop("replay")
         yield desktop("series")
+        yield desktop("ballot")
     if group == "single":
         yield accept("server_package")
         yield desktop("browse", "--zip")
