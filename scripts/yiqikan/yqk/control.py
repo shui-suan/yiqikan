@@ -23,7 +23,7 @@ log = logging.getLogger("yiqikan.control")
 PROTOCOL = 1
 TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event": "plugins",
          "state.snapshot": "plugins", "appearance.updated": "plugins", "sleep.updated": "playback",
-         "ui.toast": "toast", "history.updated": "history"}
+         "ui.toast": "toast", "history.updated": "history", "bookmark.updated": "playback"}
 MAX_PENDING_BYTES = 1024 * 1024
 
 
@@ -113,6 +113,7 @@ class Session:
     def __init__(self, writer):
         self.writer = writer
         self.known = False
+        self.desktop = False
         self.display_queue = False
         self.topics = set()
         self.seq = 0
@@ -204,7 +205,7 @@ class ControlServer:
     def broadcast(self, kind, payload):
         topic = TOPIC.get(kind)
         for s in self.sessions:
-            if topic in s.topics:
+            if topic in s.topics and (kind != "bookmark.updated" or s.desktop):
                 s.event(kind, payload)
 
     async def _client(self, reader, writer):
@@ -242,6 +243,10 @@ class ControlServer:
                         not hmac.compare_digest(token.encode("utf-8"), self.token.encode("utf-8")):
                     s.send(answer(rid, error=BridgeError("UNAUTHORIZED", "没有通过验证")))
                     return False
+                # The native browser host forwards later requests verbatim.
+                # Only the original authenticated handshake can opt a session
+                # into desktop-only APIs. A second hello cannot promote it.
+                s.desktop = msg.get("origin") == "entry:desktop"
                 s.known = True
                 s.display_queue = payload.get("queue_view") == "display"
             if msg.get("kind") != "req":
@@ -267,6 +272,8 @@ class ControlServer:
             origin = "entry:unknown"
         rid = msg.get("id")
         try:
+            if origin == "entry:desktop" and not s.desktop:
+                raise BridgeError("FORBIDDEN", "请在桌面播放器中操作")
             res = await self.bridge.command(msg["type"], payload, origin)
         except BridgeError as e:
             s.send(answer(rid, error=e))

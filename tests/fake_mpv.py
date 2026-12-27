@@ -32,7 +32,7 @@ class FakeMpv:
             "pause": False, "path": None, "duration": None, "file-size": None,
             "eof-reached": False, "paused-for-cache": False, "speed": 1.0,
             "media-title": None, "idle": "yes", "keep-open": "no", "start": "none",
-            "playlist": [], "track-list": [], "pid": 4242, "sub-visibility": True,
+            "playlist": [], "track-list": [], "pid": 4242, "sub-visibility": True, "sub-delay": 0.0,
         }
         self.waiting = []               # rest of mpv's own playlist
         self.broken = set()             # addresses that fail to load

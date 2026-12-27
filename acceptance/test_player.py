@@ -77,7 +77,7 @@ class Player(unittest.IsolatedAsyncioTestCase):
             self.writer = asyncio.StreamWriter(transport, proto, self.reader, loop)
         else:
             self.reader, self.writer = await asyncio.open_unix_connection(info["endpoint"])
-        hello = await self.command("hello", token=info["token"], client="acceptance")
+        hello = await self.command("hello", _origin="entry:desktop", token=info["token"], client="acceptance")
         self.assertEqual(hello["mode"], "live")
 
     async def drop_client(self):

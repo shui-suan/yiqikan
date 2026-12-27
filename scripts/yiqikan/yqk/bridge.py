@@ -29,7 +29,7 @@ from .common import (APP_VERSION, BridgeError, as_number, as_pos, fmt_time, item
 from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
                     same_target)
 from .history import PAGE as HISTORY_PAGE
-from .history import History, id_of, item_for, key_of
+from .history import Bookmarks, History, id_of, item_for, key_of, media_id
 from .live import LiveWindow, RECOVERY_INTERVAL, probe_before_start
 from .mpvipc import MpvError, MpvIpc, sample_position
 from .quality import QualitySwitch
@@ -1393,10 +1393,14 @@ class Bridge:
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
-        if kind.startswith("sleep."):
+        if kind.startswith(("bookmark.", "sleep.")) or kind in ("control.audio_tracks", "control.audio_track"):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
-                raise BridgeError("FORBIDDEN", "只能从本机桌面播放器设置睡前定时")
-            return await self.sleep_timer.command(kind[6:], payload)
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            if kind.startswith("bookmark."):
+                return await self._bookmark(kind[9:], payload)
+            if kind.startswith("sleep."):
+                return await self.sleep_timer.command(kind[6:], payload)
+            return await subtitles.control(self, kind, payload)
         if kind == "plugin.list":
             return {"plugins": self.plugin_states()}
         if kind.startswith("market."):
@@ -1579,6 +1583,105 @@ class Bridge:
         return (type(index) is int and index >= 0
                 and await self.mpv.get("playlist/%d/id" % index) == entry
                 and await self.mpv.get("path") == path)
+
+    async def _bookmark(self, action, args):
+        """Only the current VOD can be addressed. Never accept a path or room ID."""
+        fields = {"list": (), "add": ("pos", "note", "highlight"), "remove": ("id",),
+                  "jump": ("id",), "export": ()}
+        if action not in fields or set(args) - {"entry", *fields[action]}:
+            raise BridgeError("BAD_REQUEST", "无效的书签操作或参数")
+        if action in ("jump", "remove") and not isinstance(args.get("id"), str):
+            raise BridgeError("BAD_REQUEST", "请选择当前影片的书签")
+        entry = args.get("entry")
+        if (type(entry) is not int or entry != self.entry or not self.frame_ready
+                or self.loading or self._short_open):
+            raise BridgeError("STALE_MEDIA", "影片已切换或尚未就绪，请刷新书签")
+        if self.live_window.live:
+            raise BridgeError("LIVE_STREAM", "直播没有固定时间轴，无法使用书签")
+        duration = as_pos(self.m.get("duration"))
+        if not duration:
+            raise BridgeError("PLAYER_UNAVAILABLE", "影片时长未知，暂时无法使用书签")
+        source = self.share_source(entry)
+        path = self.m.get("path")
+        if not source or not (os.path.isabs(source) or is_url(source)):
+            raise BridgeError("PLAYER_UNAVAILABLE", "无法识别这部影片")
+        if action == "add":
+            if "pos" in args:
+                point = as_pos(args["pos"])
+            else:
+                point = as_pos(await sample_position(self.mpv))
+                if point is None:
+                    raise BridgeError("PLAYER_UNAVAILABLE", "当前播放位置未知，请稍后重试")
+            if point is None or point >= duration or round(point * 1000) / 1000 >= duration:
+                raise BridgeError("BAD_REQUEST", "书签位置超出当前影片范围")
+
+        # mpv may already be playing the next file while start-file is still queued.
+        try:
+            valid = await asyncio.wait_for(self._native_entry_matches(entry, path), .5)
+        except (asyncio.TimeoutError, MpvError):
+            valid = False
+        if not valid:
+            raise BridgeError("STALE_MEDIA", "播放器未确认当前影片，请稍后重试")
+
+        key = media_id(key_of(item_for(source)))
+        loop = asyncio.get_running_loop()
+        store = Bookmarks(self.store.dir, lock_timeout=.04)
+        if action == "export":
+            title = self.m.get("media-title")
+            if is_url(source):
+                # Demuxers can copy a fragment of a signed link into the title.
+                # Only plain addresses and numeric part selectors are eligible.
+                if (not isinstance(title, str) or title in source or title in path
+                        or any(re.search(r"[@#]|\?(?!p=[0-9]{1,6}$)", url)
+                               for url in (source, path))):
+                    title = ""
+            elif self.store.privacy == "hash":
+                title = ""
+            else:
+                title = os.path.splitext(os.path.basename(source))[0]
+            text = await loop.run_in_executor(None, store.ticket, key, title)
+            return {"entry": entry, "filename": "Yiqikan.md", "markdown": text}
+        if action == "jump":
+            mark = await loop.run_in_executor(None, store.get, key, args["id"])
+            if mark["pos"] >= duration:
+                raise BridgeError("BAD_REQUEST", "该书签已超出当前影片长度")
+            try:
+                await self._jump_bookmark(entry, path, mark["pos"])
+            except (MpvError, asyncio.TimeoutError):
+                raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认跳转，请稍后重试") from None
+            return {"entry": entry, "pos": mark["pos"]}
+        if action == "list":
+            return dict(entry=entry, **await loop.run_in_executor(None, store.page, key))
+        if action == "add":
+            item = await loop.run_in_executor(None, store.add, key, point, args.get("note", ""),
+                                              args.get("highlight", False))
+            result = {"item": item}
+        else:
+            result = await loop.run_in_executor(None, store.remove, key, args["id"])
+        self.emit_entry("bookmark.updated", {"entry": entry})
+        return dict(entry=entry, **result)
+
+    async def _jump_bookmark(self, entry, path, seconds):
+        # The bridge is serialized. Commit private playback only after mpv
+        # accepts the seek, before pending position events can be reported.
+        # Never forward a bookmark, note or timestamp to the room.
+        sync = self.plugins.get("sync")
+        if self._owned() and (not sync or not sync.can_jump_privately()):
+            raise BridgeError("STALE_ROOM", "房间正在同步，请稍后再跳转")
+        if await asyncio.wait_for(self.mpv.get("seekable"), .5) is not True:
+            raise BridgeError("NOT_SEEKABLE", "当前片源不支持跳转")
+        if not await asyncio.wait_for(self._native_entry_matches(entry, path), .5):
+            raise BridgeError("STALE_MEDIA", "影片已切换，未执行跳转")
+        try:
+            await self.mpv.command("seek", seconds, "absolute+exact", timeout=1.5)
+        except MpvError as error:
+            # A lost acknowledgement leaves the result unknown. Do not report
+            # a potentially private position even in this case.
+            if error.reason == "timeout" and sync and sync.owns_playback():
+                await sync.stay_private()
+            raise
+        if sync and sync.owns_playback():
+            await sync.stay_private()
 
     async def _resume_after_probe(self, start, path):
         entry = self.entry

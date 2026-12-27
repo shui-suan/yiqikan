@@ -175,7 +175,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._on_private_open()
         elif event == "media.sleep":
             if self._desktop and self.net is not None:
-                await self._sleep_private()
+                await self.stay_private()
         elif event == "media.quality_stalled":
             item = self._current_item()
             if (self._desktop and self._can_recover() and not self._room_live()
@@ -507,7 +507,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif name == "media-title":
             self._maybe_title()
 
-    async def _sleep_private(self):
+    def can_jump_privately(self):
+        return (self._desktop and not self._between_files and self.loading is None
+                and (self._on_current() or self.private and self._chase is not None))
+
+    async def stay_private(self):
         # Reuse personal viewing, including its reconnect and chase rules.
         # No room pause, seek, playlist operation or change of end preference.
         await self._on_private_open()
@@ -1034,7 +1038,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if getattr(self, "_desktop", False):
             if (self.rs.get("ended") or cause == "seek" and self.rs.get("by") is None
                     and self.rs["pos"] == 0) and self._finish_here():
-                await self._sleep_private()
+                await self.stay_private()
                 return
             await self._apply_desktop(cause)
             return
@@ -1214,7 +1218,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             # film. Never bind an old playback session to a new public item.
             if (before is not None and selected and not self.private
                     and self.loaded_item == before and self._finish_here()):
-                await self._sleep_private()
+                await self.stay_private()
             if before is not None and self.current is None:
                 await self._stop_removed(before)
                 if self._desktop and not self.private:
@@ -1277,7 +1281,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     and self.loaded_item == old and self._finish_here()):
                 # The server or a friend can advance before our last frame.
                 # Finish locally; a manual selection or removal still wins.
-                await self._sleep_private()
+                await self.stay_private()
             if removed and self.private and not self._chase and self._review_source != (old, self.bridge.entry):
                 self._review = None  # preserve a long press on an unrelated private film
             else:
