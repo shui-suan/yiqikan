@@ -109,11 +109,21 @@ async def exercise(panel):
     player = await pages(panel)
     await player.until("last.ready && !last.paused && last.pos > 0", 9)
     full = await steady(player)
+    # The real compositor deliberately sleeps when every Hall.InSight sample
+    # is covered. Only raise this temporary player and never give it focus.
+    x, y, width, height = rig.client(player.hwnd)
+    if not any(rig.u.GetAncestor(rig.u.WindowFromPoint(wintypes.POINT(
+            x + width * i // 12, y + height * j // 8)), 2) == player.hwnd
+            for i in range(1, 12, 2) for j in range(1, 8, 2)):
+        assert rig.pid_of(player.hwnd) == player.proc.pid
+        assert rig.u.SetWindowPos(player.hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x13)  # no activate, move or resize
+        print("测试放映窗被完全遮挡，临时置顶以唤醒放映厅")
     assert not tabs(player), "自己看时不该打开透明层"
     size = await player.js("[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]")
 
     await press(player, "h")
     hall = await layer(player)
+    await hall.until("!document.hidden", 4)
     small = await steady(player, full, hall)
     await asyncio.sleep(.6)
     assert small[2] < full[2] and small[3] < full[3] - 60, (full, small)
