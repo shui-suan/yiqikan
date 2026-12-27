@@ -1,7 +1,5 @@
 """正式桌面页面 + WebView2 + 真实 mpv。仅在临时目录读写测试配置和片单。"""
 import asyncio
-import ctypes
-import ctypes.wintypes as w
 import os
 import shutil
 import sys
@@ -32,31 +30,10 @@ async def click(app, selector):
 async def pick(app, selector, file=None):
     """只向本次启动进程的文件对话框发送消息，不占用系统鼠标、键盘或剪贴板。"""
     await click(app, selector)
-    for _ in range(50):
-        await asyncio.sleep(.08)
-        dialog = next((h for h in rig.windows() if rig.pid_of(h) == app.proc.pid
-                       and rig.class_of(h) == "#32770" and rig.u.IsWindowVisible(h)), None)
-        if not dialog:
-            continue
-        edit = next((h for h in rig.windows(dialog) if rig.class_of(h) == "Edit"
-                     and rig.u.GetDlgCtrlID(w.HWND(h)) == 1148), None)
-        if not edit:
-            continue
-        if file:
-            # WM_SETTEXT takes a pointer-sized LPARAM. Keep the UTF-16 buffer
-            # alive until the synchronous send to this test process returns.
-            text = ctypes.create_unicode_buffer(str(file))
-            assert rig.u.SendMessageW(w.HWND(edit), 0x000C, 0, ctypes.addressof(text))
-        rig.u.PostMessageW(dialog, 0x111, 1 if file else 2, 0)
-        for _ in range(30):
-            await asyncio.sleep(.08)
-            if not rig.u.IsWindowVisible(dialog):
-                return
-        break
-    raise AssertionError("没有完成本进程的文件选择")
+    await rig.file_dialog(app, file)
 
 
-async def fit(app):
+async def fit(app, expected=None):
     """比较宿主客户区内的真实 mpv 窗口和网页占位区域，按设备像素计算。"""
     real = rect = None
     for _ in range(40):
@@ -73,8 +50,10 @@ async def fit(app):
             x, y, w, h = rig.client(surface)
             real = [x - ox, y - oy, x - ox + w, y - oy + h]
             if w > 1 and h > 1 and max(abs(a - b) for a, b in zip(real, rect)) <= 1:
-                return real
-    raise AssertionError("播放器位置和视频区域不一致：播放器 %s，网页 %s" % (real, rect))
+                # Native and web rectangles can agree for one frame mid-transition.
+                if expected is None or real == expected:
+                    return real
+    raise AssertionError("播放器 %s，网页 %s，预期还原位置 %s" % (real, rect, expected))
 
 
 async def run(app, scale):
@@ -131,12 +110,12 @@ async def run(app, scale):
     expanded = await fit(app)
     assert expanded[2] > initial[2]
     await act("toggle-fold")
-    assert await fit(app) == initial
+    await fit(app, expected=initial)
     await act("ctrl-fullscreen")
     await app.until("document.querySelector('[data-act=ctrl-fullscreen]').title.includes('退出')")
     await fit(app)
     await act("ctrl-fullscreen")
-    assert await fit(app) == initial
+    await fit(app, expected=initial)
     print("通过  收放侧栏、进出全屏、还原画面")
 
     await act("drawer-open")
@@ -164,7 +143,8 @@ async def run(app, scale):
     if await app.js("document.getElementById('yqk-shell').classList.contains('folded')"):
         await act("toggle-fold")
     await act("drawer-plugins")
-    await click(app, '[data-tab="builtin"]')
+    await click(app, '[data-tab="features"]')
+    await app.until("!!document.querySelector('[data-act=toggle-plugin][data-id=sync]')?.offsetWidth")
     await click(app, '[data-act=toggle-plugin][data-id=sync]')
     await app.until("document.querySelector('[data-act=toggle-plugin][data-id=sync]')?.getAttribute('aria-pressed')==='false'")
     await act("drawer-close")

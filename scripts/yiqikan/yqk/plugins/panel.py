@@ -174,6 +174,8 @@ class PanelPlugin(BridgePlugin):
         path = self.m.get("path")
         if it is not None:
             title = item_label(it)
+        elif path and self.bridge.is_substitute():
+            title = "本机替代片源"
         elif path:
             title = web_label(path, self.m.get("media-title")) if is_url(path) else self.bridge.public_label(
                 {"kind": "file", "name": os.path.basename(path)})

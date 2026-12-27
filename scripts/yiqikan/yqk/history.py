@@ -371,6 +371,26 @@ def _ticket_stamp(ms):
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{fraction:03d}"
 
 
+_SENSITIVE_NOTE = re.compile(
+    r"\\|(?<!<)/|[\u2044\u2215]|%[0-9a-f]{2}"              # local paths and encoded URLs
+    r"|\w[.。][a-z]|[a-z][.。]\w|\d+[.。]\d+[.。]\d+"     # domains and network addresses
+    r"|yqk\d+[-:]|[a-z0-9_-]{32,}|[a-z_-]+[=:]\S"       # invitations and URL schemes
+    r"|(?:token|auth(?:orization)?|pass(?:word)?|pwd|secret|cookie|key|code)\s*[:=]"
+    r"|bearer\s+\S|邀请码|连接码|密码", re.I)
+
+
+def _ticket_note(note):
+    """Keep deliberate annotations as inline text, never export a suspect fragment."""
+    from html import escape
+
+    normalized = unicodedata.normalize("NFKC", note).replace("\u200d", "")
+    # Check before escaping. A path, URL, endpoint or invitation can include
+    # spaces, so suppress the complete note rather than a token-sized match.
+    if _SENSITIVE_NOTE.search(normalized):
+        return "（已隐藏可能的私密信息）"
+    return escape(re.sub(r"([\\*_\[\]()!#~|$@^]|\x60)", r"\\\1", note))
+
+
 class Bookmarks:
     def __init__(self, data_dir, *, lock_timeout=3.0):
         self.path = os.path.join(data_dir, "bookmarks.json")
@@ -448,9 +468,11 @@ class Bookmarks:
             items.remove(_find_mark(items, media, bid))
         return self._page(items, media)
 
-    def ticket(self, media, title):
-        """Notes, identities and source fields are never interpolated here."""
+    def ticket(self, media, title, *, include_notes=False):
+        """Only an explicit opt-in can include screened notes in the ticket."""
         _check_media(media)
+        if type(include_notes) is not bool:
+            raise BridgeError("BAD_REQUEST", "导出备注须为开关值")
         items, rejected = self._read()
         if rejected is not None:
             raise BridgeError("STORAGE_ERROR", "有书签损坏，请先检查本机书签再导出票根")
@@ -458,7 +480,8 @@ class Bookmarks:
         lines = ["# 一起看 · 观影票根", "", f"**影片** {_ticket_title(title)}", "", f"## 书签（{len(marks)}）", ""]
         for n, item in enumerate(marks, 1):
             label = "高能" if item.get("highlight") else "书签"
-            lines.append(f"- {_ticket_stamp(item['ms'])} · {label} {n:02d}")
+            note = " · " + _ticket_note(item["note"]) if include_notes and item["note"] else ""
+            lines.append(f"- {_ticket_stamp(item['ms'])} · {label} {n:02d}{note}")
         if not marks:
             lines.append("暂未添加书签。")
         return "\n".join(lines) + "\n"

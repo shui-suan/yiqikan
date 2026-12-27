@@ -57,6 +57,38 @@ class BookmarksControl(unittest.IsolatedAsyncioTestCase):
         await self.rejected("list", "FORBIDDEN")
         self.assertFalse((self.root / "bookmarks.json").exists())
 
+    async def test_alignment_and_substitution_require_the_desktop(self):
+        sync = self.b.plugins["sync"] = Mock()
+        sync.on_call = AsyncMock(return_value={"local": True})
+        for action in ("source_offset", "substitute", "room.source_offset", "room.substitute"):
+            payload = {"plugin_id": "sync", "action": action, "args": {}}
+            for origin in ("entry:mpv", "entry:browser", "plugin:sync", ""):
+                with self.assertRaises(BridgeError) as exc:
+                    await self.b.command("plugin.call", payload, origin)
+                self.assertEqual(exc.exception.code, "FORBIDDEN")
+            await self.b.command("plugin.call", payload, LOCAL)
+        self.assertEqual(sync.on_call.await_count, 4)
+
+    async def test_notes_require_explicit_boolean_and_substitute_hides_name(self):
+        self.play(str(self.root / "private-directory" / "SecretEpisode.mkv"))
+        self.b.mark_substitute(self.b.entry, self.b.m["path"])
+        self.assertTrue(self.b.is_substitute())
+        self.assertNotIn("SecretEpisode", self.b.playback_state()["title"])
+        await self.request("add", note="回头看这里")
+        await self.request("add", note="https://example.invalid/watch?ticket=PrivateToken")
+        for invalid in ("false", "true", 1, 0, None, {}, []):
+            await self.rejected("export", "BAD_REQUEST", include_notes=invalid)
+        await self.rejected("list", "BAD_REQUEST", include_notes=True)
+        plain = await self.request("export")
+        self.assertEqual(plain, await self.request("export", include_notes=False))
+        self.assertNotIn("回头看这里", plain["markdown"])
+        rich = await self.request("export", include_notes=True)
+        self.assertIn("回头看这里", rich["markdown"])
+        for value in ("PrivateToken", "SecretEpisode", "private-directory"):
+            self.assertNotIn(value, rich["markdown"])
+        self.b.entry += 1
+        self.assertFalse(self.b.is_substitute())
+
     async def test_native_switch_or_loading_rejects_delayed_click(self):
         b = self.b
         self.native["playlist/0/id"] += 1

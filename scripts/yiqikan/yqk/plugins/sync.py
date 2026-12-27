@@ -19,7 +19,7 @@ import secrets
 import socket
 from typing import NamedTuple
 
-from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_pos, fmt_time, item_key, item_label, now,
+from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_number, as_pos, fmt_time, item_key, item_label, now,
                       live_page, report_label, room_title)
 from ..config import parse_hostport
 from ..live import probe_before_start
@@ -103,6 +103,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     def __init__(self):
         self.lookup = RoomLookup(self)
         self._last_index = 0
+        self._substitute = None
+        self.source_offset = 0.0
 
     async def on_enable(self, ctx):
         self.ctx = ctx
@@ -172,6 +174,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._on_file_loaded(data["path"], data["origin"])
             self._changed()
         elif event == "media.opening":
+            self._clear_substitute()
             await self._on_private_open()
         elif event == "media.sleep":
             if self._desktop and self.net is not None:
@@ -239,10 +242,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 elif kind == "control.rate":
                     if not self.owner:
                         raise BridgeError("BAD_REQUEST", "请先升级房间服务器")
-                    self._send_ctl("rate", self._expected(), rate=rate)
+                    self._send_ctl("rate", self._room_position(), rate=rate)
                 else:
                     play = kind == "control.play" or kind == "control.toggle_pause" and self.rs["paused"]
-                    if not self._send_ctl("play" if play else "pause", self._expected()):
+                    if not self._send_ctl("play" if play else "pause", self._room_position()):
                         raise BridgeError("NOT_IN_ROOM", "连接已断开")
                 return True
             if (self._chase or self._hold is not None) and (kind in ("control.rate", "control.seek")
@@ -316,13 +319,110 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         # the room is reconnecting or the previous item is still unloading.
         return bool(self.rs.get("live") or self._local_live() and self._on_current())
 
-    def _expected(self):
+    def _room_position(self):
+        """Public clock. Network controls and pending_ctl always use this axis."""
         rs = self.rs
         if self._room_live():
             return 0.0
         if rs["paused"]:
             return rs["pos"]
         return rs["pos"] + max(0.0, now() - rs["at_local"]) * rs.get("rate", 1.0)
+
+    def _expected(self):
+        """Where this copy should be, including personal replay and catch-up."""
+        return max(0.0, self._projected())
+
+    def _projected(self):
+        """Unclipped target, retaining the wait before this cut's first frame."""
+        return self._room_position() + self.source_offset
+
+    def _to_room(self, pos):
+        return min(1e7, max(0.0, pos - self.source_offset))
+
+    def _reset_source_offset(self):
+        self.source_offset = 0.0
+
+    async def _forget_calibration(self):
+        """Do not let a reconnect with a reused id silently adopt a private cut."""
+        if self._substitute:
+            self.loaded_item = self._review_source = None
+            self.synced = self.after_load = False
+            if self.loading and self.loading.get("substitute"):
+                self.loading = None
+                await self.mpv.set("start", "none")
+        self._clear_substitute()
+
+    async def _do_source_offset(self, args):
+        """Align this local file only. A slate samples the same instant on both clocks."""
+        self._check_session(args)
+        if not self._current_item() or args.get("room_item_id") != str(self.current):
+            raise BridgeError("STALE_ROOM", "房间放映内容已变更")
+        if self._room_live() or self._local_live():
+            raise BridgeError("LIVE_STREAM", "直播不支持片源校准")
+        entry = args.get("entry")
+        if (not self._desktop or type(entry) is not int or entry != self.bridge.entry
+                or self._between_files or self.after_load or not self.bridge.frame_ready
+                or self.loading or self.bridge.loading or self.waiting or self.lookup.play is not None
+                or self.bridge.is_substitute() is True and not same_target(
+                    self.m.get("path"), self._substitute_path(self._current_item()))
+                or not (self._on_current() or self.private and self._review_source == (self.current, entry))):
+            raise BridgeError("STALE_MEDIA", "请先加载当前房间影片，再进行本机校准")
+        if (self._room_clock_at is None or now() - self._room_clock_at > 5
+                or self.pending_ctl and self.pending_ctl[1] > now()
+                or self.m.get("paused-for-cache") or self.bridge.seek_stalled is True
+                or self.bridge._quality.active is not None):
+            raise BridgeError("BUSY", "房间或影片正在同步，请稍后重试")
+        keys = set(args) - {"room_session", "room_item_id", "entry"}
+        if len(keys) != 1 or not keys <= {"offset", "step", "reset", "calibrate"}:
+            raise BridgeError("BAD_REQUEST", "请指定一种片源校准方式")
+        mode = keys.pop()
+        delta = 0.0
+        if mode in ("offset", "step"):
+            delta = as_number(args[mode])
+            if delta is None or not -600 <= delta <= 600 or (mode == "step" and abs(delta) < .001):
+                raise BridgeError("BAD_REQUEST", "请使用有效的秒数，最小步进 1 毫秒")
+            if mode == "step":
+                delta += self.source_offset
+        elif args[mode] is not True:
+            raise BridgeError("BAD_REQUEST", "请明确确认片源校准操作")
+        duration = as_pos(self.m.get("duration"))
+        if not duration:
+            raise BridgeError("PLAYER_UNAVAILABLE", "当前影片时长未知，无法校准")
+        issued = False
+        try:
+            if await asyncio.wait_for(self.mpv.get("seekable"), .5) is not True:
+                raise BridgeError("NOT_SEEKABLE", "当前片源不支持跳转")
+            if not await asyncio.wait_for(self.bridge._native_entry_matches(entry, self.m.get("path")), .5):
+                raise BridgeError("STALE_MEDIA", "影片已切换，请重新校准")
+            if mode == "calibrate":
+                if await asyncio.wait_for(self.mpv.get("seeking"), .5) is not False:
+                    raise BridgeError("BUSY", "请等画面稳定后再打板")
+                pos = as_pos(await sample_position(self.mpv))
+                if pos is None or pos >= duration:
+                    raise BridgeError("PLAYER_UNAVAILABLE", "无法读取当前画面，请稍后重试")
+                delta = pos - self._room_position()
+            delta = round(delta, 3)
+            if abs(delta) > 600:
+                raise BridgeError("BAD_REQUEST", "片源偏移范围为正负 600 秒")
+            self._check_session(args)
+            if mode != "calibrate":
+                target = round(min(max(0.0, duration - .001), max(0.0, self._room_position() + delta)), 3)
+                # The normal sync deadband would otherwise swallow 10–100 ms adjustments.
+                issued = True
+                await self.mpv.command("seek", target, "absolute+exact", timeout=1.5)
+                self.own_seek = PendingSeek(target, now() + 6.0, True)
+        except (asyncio.TimeoutError, MpvError) as error:
+            if issued and (isinstance(error, asyncio.TimeoutError) or error.reason == "timeout"):
+                # mpv may already have jumped. Never report an unconfirmed local PTS.
+                await self.stay_private()
+            raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认片源校准，请稍后重试") from None
+        await self._end_chase(joining=True)
+        self.source_offset = delta
+        self.private = self.synced = self._follow_selection = False
+        self.loaded_item = self.current
+        self._review_source = None
+        await self._apply_desktop("resume")
+        return self.get_ui_state()
 
     def _take_state(self, st):
         try:
@@ -338,6 +438,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         except (TypeError, ValueError):
             return
         self._room_clock_at = now()
+        if live:
+            self._reset_source_offset()
 
     def _key_for_path(self, path):
         if not path:
@@ -347,6 +449,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         return ("file", privacy_name(os.path.basename(path), self.privacy).lower())
 
     def _playing_item_matches(self, it, key):
+        substitute = self._substitute_path(it)
+        if substitute:
+            return same_target(self.m.get("path"), substitute)
+        if getattr(self.bridge, "is_substitute", lambda: False)() is True:
+            return False  # a detached alternate file can never match by basename
         if key != item_key(it):
             return False
         size = self.m.get("file-size")
@@ -420,7 +527,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         """Send the intent once. Only the ordered server reply seeks mpv."""
         pos = payload.get("pos")
         extra = {}
-        duration = as_pos(self.m.get("duration"))
+        # Private file length must neither cap the shared clock nor cross the wire.
+        duration = (as_pos((self._current_item() or {}).get("dur"))
+                    if self.source_offset or self._substitute_path(self._current_item())
+                    else as_pos(self.m.get("duration")))
         if payload.get("mode") == "relative":
             if type(pos) not in (int, float) or not -1e7 <= pos <= 1e7:
                 raise BridgeError("BAD_REQUEST", "跳转的位置不对")
@@ -428,10 +538,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if duration:
                 extra["duration"] = duration
             pending = self.pending_ctl
-            base = pending[2] if pending and pending[1] > now() else self._expected()
+            base = pending[2] if pending and pending[1] > now() else self._room_position()
             pos = max(0.0, base + pos)
         elif as_pos(pos) is None:
             raise BridgeError("BAD_REQUEST", "跳转的位置不对")
+        else:
+            pos = self._to_room(pos)
         if not self._send_ctl("seek", min(duration or 1e7, pos), **extra):
             raise BridgeError("NOT_IN_ROOM", "连接已断开，未改变房间进度")
 
@@ -502,6 +614,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if value:
                 await self._on_eof()
         elif name == "duration" and self._local_live() and self._on_current() and not self.rs.get("live"):
+            self._reset_source_offset()
             if not self._between_files and not self.after_load:
                 self._changed()
         elif name == "media-title":
@@ -547,6 +660,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._between_files = False
         await self._end_chase()
         if origin is not None:
+            self._clear_substitute()
             it = self._current_item()
             if (not self._desktop and it is not None and self._in_room()
                     and self._playing_item_matches(it, self._key_for_path(path))):
@@ -559,6 +673,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         ld = self.loading
         if ld is not None and self.bridge.is_load(ld, path):
+            if ld.get("substitute") and not same_target(path, self._substitute_path(self._current_item())):
+                await self._room_load_failed("替代片源已改变")
+                return
             self.loading = None
             await self.mpv.set("start", "none")
             self.loaded_item = ld["id"] if ld["id"] == self.current else None
@@ -566,7 +683,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.after_load = True
             self._maybe_title()
             return
-        if self._was_issued(path):
+        if self._was_issued(path) or self.bridge.is_substitute() is True:
             # a file we asked for earlier finished loading after the room had
             # already moved on: not a user action
             if ld is None:
@@ -590,6 +707,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         failed, self.loading = self.loading, None
         await self.mpv.set("start", "none")
         if failed and failed["id"] == self.current and not self.private:
+            if failed.get("substitute"):
+                self._clear_substitute()
+                self.missing = self.current
+                reason = "本机替代片源不可用，请重新选择"
             self._failed = {"id": self.current}
             self._changed()
             self.sys("房间影片加载失败（%s）" % reason, "error")
@@ -626,11 +747,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         if abs(pos - self._expected()) < 0.5:
             return
-        self._send_ctl("seek", max(0.0, pos))
+        self._send_ctl("seek", self._to_room(pos))
 
     async def _on_eof(self):
         if not self._on_current() or self._room_live() or self.rs["paused"]:
             return
+        if self.source_offset or self._substitute_path(self._current_item()):
+            return  # the end of a different cut cannot finish the room
         if self._desktop:
             if self.owner:
                 # Test14 servers serialize endings and use the owner's policy,
@@ -638,7 +761,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self._report(await self.mpv.get("time-pos"))
                 return
             if self.bridge.end_pref != "next":
-                self._send_ctl("pause", self._expected())
+                self._send_ctl("pause", self._room_position())
                 return
         if self.cfg.bool("loop_single"):
             self._send_ctl("seek", 0.0)
@@ -648,11 +771,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if idx < len(self.items) - 1 or loop:
             self.net.send({"t": "pl_next", "from": self.current, "loop": loop, "autoplay": self._desktop})
         elif self._desktop:
-            self._send_ctl("pause", self._expected())
+            self._send_ctl("pause", self._room_position())
 
     def _maybe_title(self):
         it = self._current_item()
         if (not it or it.get("title") or it.get("kind") != "url" or self._between_files
+                or self._substitute_path(it)
                 or not self._on_current() or not same_target(self.m.get("path"), it.get("uri"))):
             return
         title = room_title(self.m.get("media-title"), it["uri"])
@@ -673,7 +797,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if self.m.get("eof-reached") or (isinstance(dur, (int, float)) and pos >= dur - 0.6):
                 return      # keep-open pauses at the end of a file; not a user pause
             self._set_ready(False)
-            self._send_ctl("pause", pos)
+            self._send_ctl("pause", self._to_room(pos))
             return
         was_ready = self.ready
         self._set_ready(True)
@@ -693,7 +817,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         else:   # if_others_ready (Syncplay default): already ready, or everyone else is
             ok = was_ready or not waiting
         if ok:
-            self._send_ctl("play", pos)
+            self._send_ctl("play", self._to_room(pos))
             return
         await self._set_pause(True)
         if waiting and action != "if_already_ready":
@@ -703,8 +827,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _user_load(self, path):
         self.lookup.cancel_play()
+        self._clear_substitute()
         self.synced = False
         self.loaded_item = None
+        if self.bridge.is_substitute() is True:
+            self.private = True
+            return
         if not path:
             return
         if not self._in_room():
@@ -755,6 +883,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         """Put one personal entry, or what is playing right now, into the room."""
         if not self._in_room():
             raise BridgeError("REJECTED_BY_PLUGIN", "还没加入房间：按 Alt+j 或输入 /connect")
+        if item_id is None and self.bridge.is_substitute() is True:
+            raise BridgeError("FORBIDDEN", "替代片源仅供本机同看，不可直接分享")
         if item_id is not None:
             it = self.bridge.store.get(item_id)
             if it is None:
@@ -874,6 +1004,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.private = False
             await self._apply("load")
             return
+        substitute = self._substitute_path(item)
+        if substitute:
+            await self._load_room_target(item, substitute)
+            return
         if item["kind"] == "url":
             uri = item["uri"]
             if confirmed_uri != uri and not self.bridge.trusted(uri):
@@ -911,7 +1045,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self._set_pause(self.rs["paused"])
         await self.mpv.set("start", ("%.3f" % exp) if exp > 0.5 else "none")
         self.loading = {"target": target, "id": item["id"], "deadline": now() + 120}
-        self._issued.append((target, now()))
+        substitute = same_target(target, self._substitute_path(item))
+        if substitute:
+            self.loading["substitute"] = True
+        else:
+            self._issued.append((target, now()))
         self.private = False
         self.bridge.cancel_open("房间换了视频")
         self.loaded_item = None
@@ -923,8 +1061,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self.loading["entry"] = res.get("playlist_entry_id")
                 if recover_vid is not None and self._finish_here():
                     self.bridge.sleep_timer.media_changed(self.loading["entry"])
+            if substitute:
+                self.bridge.mark_substitute(self.loading.get("entry"), target)
         except MpvError as e:
-            log.error("loadfile: %s", e.reason)
+            if substitute and e.reason == "timeout":
+                self.bridge.mark_substitute(None, target)
+            log.error("loadfile: %s", "substitute unavailable" if substitute else e.reason)
             await self._room_load_failed(e.reason)
 
     async def _live_edge(self):
@@ -942,6 +1084,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _apply_live(self, cause):
         # Only transport controls are shared. Each demuxer chooses its own
         # live edge. Keep the room paused across late joins and reconnects.
+        self._reset_source_offset()
         if self._between_files:
             return
         if not self.bridge.live_window.live:
@@ -979,7 +1122,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         # Pause is an explicit mpv property, independent of paused-for-cache.
         # A decoder waiting for bytes may have no time-pos yet.
-        paused = self.rs["paused"]
+        # A cut may omit the studio logo or the credits. Wait locally at
+        # that boundary instead of repeatedly playing and seeking back.
+        paused = self.rs["paused"] or self._outside_cut()
         if paused or not self.m.get("eof-reached"):
             await self._set_pause(paused, verify=cause in ("load", "resume", "snapshot"))
         buffering = self.m.get("paused-for-cache") or self.bridge.seek_stalled is True
@@ -1024,9 +1169,18 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif cause == "recovered":
             self._report_recovery(pos)
 
+    def _outside_cut(self):
+        if not self.source_offset and not self._substitute:
+            return False
+        local = self._projected()
+        duration = as_pos(self.m.get("duration"))
+        return local < 0.0 or bool(duration and local >= duration)
+
     def _desktop_target(self):
         exp = self._expected()
         duration = as_pos(self.m.get("duration"))
+        if duration and (self.source_offset or self._substitute):
+            return min(max(0.0, duration - .001), exp)
         return min(duration, exp) if duration else exp
 
     async def _apply(self, cause):
@@ -1192,6 +1346,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _on_snapshot(self, msg):
         self.lookup.disconnect()
+        await self._forget_calibration()
         self.joined = True
         self._room_session = secrets.token_hex(12)
         self._start_hall(msg)
@@ -1261,6 +1416,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _on_playlist(self, msg):
         old = self.current
+        previous = self._current_item()
         played = {it["id"] for it in self.items if it.get("played") and "id" in it}
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
         for item in self.items:
@@ -1274,9 +1430,16 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                   and self._follow_selection in (self.current, item_key(selected)))
         if by == self.my_name and cause in ("add", "select", "next", "prev"):
             self._follow_selection = False
-        if self.current != old:
+        replaced = (old is not None and self.current == old and previous and selected
+                    and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")))
+        if self.current != old or replaced:
+            self._clear_substitute()
             self.lookup.cancel_play()
             removed = old is not None and (self.current is None or cause in ("remove", "clear"))
+            # _stop_removed still needs the pending load to identify its entry.
+            if not removed and self.loading and (replaced or self.loading.get("substitute")):
+                self.loading = None
+                await self.mpv.set("start", "none")
             if (not removed and not follow and not self.private and old is not None
                     and self.loaded_item == old and self._finish_here()):
                 # The server or a friend can advance before our last frame.
@@ -1300,7 +1463,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 if self._follow_selection == old:
                     self._follow_selection = False
                 await self._stop_removed(old)
-            if self.loaded_item != self.current:
+            self._review_source = None
+            if self.loaded_item != self.current or replaced:
                 self.loaded_item = None
             if self._desktop and self.waiting and selected and self.follow_pref == "ready" and self.ready:
                 follow = True
@@ -1353,7 +1517,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif kind == "leave":
             self.notify("%s 离开了房间" % name)
             if not self._desktop and self.cfg.bool("pause_on_leave") and not self.rs["paused"] and self._on_current():
-                self._send_ctl("pause", self._expected())
+                self._send_ctl("pause", self._room_position())
         elif kind == "ready":
             self.notify("%s %s" % (name, "准备好了" if ev.get("ready") else "取消了准备"))
 
@@ -1363,6 +1527,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
             self.lookup.disconnect()
+            await self._forget_calibration()
             await self._end_chase("连接断开，已停止追赶")
             await self._set_slow(False)
             self.pending_ctl = self.user_seeking = self.own_seek = None
@@ -1417,8 +1582,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     def _report(self, pos, sampled_at=None):
         item = self._current_item()
+        substitute = self._substitute_path(item)
         on_cur = bool(item and self._on_current() and not self._between_files and not self.waiting
                       and not self._missing_now() and self.pending_untrusted is None)
+        if on_cur and self._desktop and self.bridge.is_substitute() is True and not same_target(
+                self.m.get("path"), substitute):
+            on_cur = False
         live = on_cur and self._room_live()
         buffering = on_cur and (bool(self.m.get("paused-for-cache")) or self.bridge.seek_stalled is True)
         self._reported_stall = (self._room_session, self.current, self.bridge.entry) if buffering and self._desktop else None
@@ -1428,16 +1597,30 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if live or abs(pos - self._expected()) < 1.0:
                 self.synced = True
         f = None
+        ended = False
         # During a slow room.back mpv still exposes the previous *private*
         # path until file-loaded. Never build reports from the local path.
         if not on_cur:
             pos = None
         else:
             f = {"name": report_label(item)}
-            if not live and isinstance(self.m.get("file-size"), int):
+            if not live and not substitute and isinstance(self.m.get("file-size"), int):
                 f["size"] = self.m["file-size"]
-            if not live and isinstance(self.m.get("duration"), (int, float)):
+            if not live and not substitute and isinstance(self.m.get("duration"), (int, float)):
                 f["dur"] = self.m["duration"]
+            if not live and (substitute or self.source_offset):
+                pos = None if pos is None or self._outside_cut() else self._to_room(pos)
+            if self._desktop and not live and not substitute:
+                if self.source_offset:
+                    # The owner of the original cut still drives auto-next,
+                    # even if their local credits end before/after the room's.
+                    duration = as_pos(f.get("dur"))
+                    if (self.owner == self.my_name and duration and not self.rs["paused"]
+                            and self._room_position() >= duration and not buffering
+                            and not (self.pending_ctl and now() < self.pending_ctl[1])):
+                        pos, ended = duration, True
+                else:
+                    ended = bool(self.m.get("eof-reached"))
         at = self.net.server_now()
         if pos is not None and at is not None and sampled_at is not None:
             at -= max(0, now() - sampled_at)
@@ -1445,7 +1628,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             "t": "report", "rev": self.rs["rev"], "pos": None if live else pos,
             **({"live_offset": self.bridge.live_window.opening_offset}
                if live and self._local_live() and self.bridge.live_window.opening_offset else {}),
-            "live": live, "ended": bool(not live and self._desktop and on_cur and self.m.get("eof-reached")),
+            "live": live, "ended": ended,
             "auto_next": self.bridge.end_pref == "next",
             "repeat": "single" if self.cfg.bool("loop_single") else "all" if self.cfg.bool("loop_playlist") else None,
             "view": "waiting" if self.waiting else "catching_up" if self._chase else "away" if self.private else None,
@@ -1518,6 +1701,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     async def _disconnect(self, quiet=False):
         self.lookup.disconnect()
+        await self._forget_calibration()
         await self._end_chase()
         self.waiting = False
         self.pending_ctl = self.user_seeking = self.own_seek = None

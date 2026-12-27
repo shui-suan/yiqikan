@@ -19,11 +19,12 @@ import json
 import logging
 import os
 import secrets
+import stat
 import sys
 import time
 
 from urllib.parse import quote, unquote
-from ..common import (MAX_NAME, MAX_ROOM, BridgeError, RateLimit, as_int, as_number, clean_text,
+from ..common import (MAX_NAME, MAX_ROOM, BridgeError, RateLimit, as_int, as_number, bare_filename, clean_text,
                       hall_act, hall_look, now, room_title)
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
@@ -36,10 +37,43 @@ log = logging.getLogger("yiqikan.sync")
 ROOM = "main"                   # a window opens one room per server
 ENTER_TIMEOUT = 15.0
 CHAT_LOG = 200
+SUBSTITUTE_TIMEOUT = 4.0
+VIDEO_EXTENSIONS = frozenset((".mkv", ".mp4", ".webm", ".avi", ".mov", ".flv", ".ts", ".m2ts",
+                              ".wmv", ".m4v", ".mpg", ".mpeg", ".rmvb", ".ogv"))
 OTHER_NETS = [ipaddress.ip_network(n) for n in
               ("100.64.0.0/10",             # Tailscale
                "25.0.0.0/8", "26.0.0.0/8")]  # Hamachi, Radmin VPN
 PROXY_NET = ipaddress.ip_network("198.18.0.0/15")   # Clash and the like, leads nowhere
+
+
+def _local_video(path):
+    """Validate a desktop choice without resolving URLs, playlists, UNC or linked paths."""
+    if (not isinstance(path, str) or not 1 <= len(path) <= 4096 or not os.path.isabs(path)
+            or path.replace("\\", "/").startswith("//")
+            or os.path.splitext(path)[1].lower() not in VIDEO_EXTENSIONS):
+        return None
+    drive, tail = os.path.splitdrive(path)
+    parts = tail.replace("/", os.sep).split(os.sep)[1:]
+    if not parts or not all(bare_filename(p) for p in parts):
+        return None
+    root = drive + os.sep
+    if os.name == "nt":
+        import ctypes
+        # Drive letters can also point at network shares. Don't stat those.
+        if (len(drive) != 2 or not drive[0].isascii() or not drive[0].isalpha() or drive[1] != ":"
+                or os.path.isreserved(path)
+                or ctypes.windll.kernel32.GetDriveTypeW(root) not in (2, 3, 5, 6)):
+            return None
+    try:
+        for part in parts:
+            root = os.path.join(root, part)
+            info = os.lstat(root)
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return None
+    except (OSError, ValueError):
+        return None
+    return root if stat.S_ISREG(info.st_mode) and info.st_size else None
 
 
 def usable(addr):
@@ -83,6 +117,8 @@ class RoomApi:
         self._transport = None
         self._ended = None              # why we are out of the room, if we did not leave
         self._failed = None             # the room's video that would not load
+        self._file_checks = set()
+        self._pending_substitute = None
         self._chat_log = []
         self._sent_state = None
         self._named = False
@@ -334,7 +370,7 @@ class RoomApi:
     async def _do_pause_wait(self, args):
         self._require_control()
         if self.current is not None and not self.rs["paused"]:
-            self._send_ctl("pause", self._expected())
+            self._send_ctl("pause", self._room_position())
 
     async def _do_ready(self, args):
         self._need_room()
@@ -553,6 +589,94 @@ class RoomApi:
                 return pending
         return {"found": self.missing is None}
 
+    def _clear_substitute(self):
+        self._substitute = None
+        self._pending_substitute = None  # even switching away and back invalidates the pending choice
+        self._reset_source_offset()
+
+    def _substitute_key(self, item):
+        if (self._in_room() and self._room_session and item and item.get("kind") == "file"
+                and item.get("id") == self.current and self.current is not None):
+            return self._room_session, self.current, item.get("name"), item.get("size")
+        return None
+
+    def _substitute_path(self, item):
+        if self._substitute and self._substitute[0] == self._substitute_key(item):
+            return self._substitute[1]
+        return None
+
+    def _missing_key(self, args):
+        if not self._desktop:
+            raise BridgeError("FORBIDDEN", "请在本机桌面播放器中选择影片")
+        self._check_session(args)
+        key = self._substitute_key(self._current_item())
+        if (not key or args.get("room_item_id") != str(self.current) or not self._missing_now()
+                or self.waiting or self.loading is not None or self.lookup.play is not None or self._room_live()):
+            raise BridgeError("STALE_MEDIA", "只可为当前缺少的房间影片选择本机文件")
+        return key
+
+    async def _do_substitute(self, args):
+        """Only bind the missing selection. No queue, finder or room playlist writes."""
+        key = self._missing_key(args)
+        if set(args) != {"room_session", "room_item_id", "path"}:
+            raise BridgeError("BAD_REQUEST", "请选择一个本地视频文件")
+        if (self._pending_substitute is not None and not self._pending_substitute.done()
+                or len(self._file_checks) >= 2):
+            raise BridgeError("BUSY", "上次磁盘检查仍未完成，请检查磁盘连接后重试")
+        # Even a removable local drive can hang. Keep the room command queue free
+        # and re-check the selection on it when the result arrives.
+        loop = asyncio.get_running_loop()
+        reply = self._pending_substitute = loop.create_future()
+        job = loop.run_in_executor(None, _local_video, args["path"])
+        self._file_checks.add(job)  # one retry can proceed even if a timed-out drive is still busy
+
+        def finish(value):
+            if self._pending_substitute is reply:
+                self._pending_substitute = None
+            if not reply.done():
+                reply.set_result(value)
+
+        async def commit(path):
+            if reply.done():
+                return
+            binding = None
+            try:
+                if (self.bridge.plugins.get("sync") is not self or self._missing_key(args) != key
+                        or self._pending_substitute is not reply):
+                    raise BridgeError("STALE_MEDIA", "房间影片已更改，请重新选择")
+                if not path:
+                    raise BridgeError("INVALID_MEDIA", "请选择本机磁盘上的有效视频文件")
+                self._clear_substitute()
+                binding = self._substitute = key, path
+                self._failed = None
+                await self._load_room_target(self._current_item(), path)
+                if self._substitute is not binding:
+                    raise BridgeError("LOAD_FAILED", "无法加载所选本机影片")
+                self._changed()
+                answer = self.get_ui_state()
+            except Exception as exc:
+                if binding and self._substitute is binding:
+                    self._clear_substitute()
+                    self.missing, self.loading = self.current, None
+                if not binding and isinstance(exc, BridgeError):
+                    answer = exc
+                else:
+                    log.warning("local substitute failed: %s", type(exc).__name__)
+                    answer = BridgeError("LOAD_FAILED", "无法加载所选本机影片")
+            finish(answer)
+
+        def ready(done):
+            self._file_checks.discard(done)
+            timer.cancel()
+            path = None if done.cancelled() or done.exception() else done.result()
+            if not reply.done():
+                self.bridge.post(commit, path)
+
+        timer = loop.call_later(SUBSTITUTE_TIMEOUT, finish,
+                                BridgeError("LOAD_TIMEOUT", "检查本机影片超时，请检查磁盘后重试"))
+        job.add_done_callback(ready)
+        return reply
+
     # --------------------------------------------------------- the room's list
     async def _do_share(self, args):
         """Bind a desktop confirmation to exactly one selection and one room."""
@@ -744,6 +868,7 @@ class RoomApi:
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
                 "room_session": self._room_session if self._in_room() else None,
+                "source_offset": self.source_offset, "substitute": bool(self._substitute_path(it)),
                 "hall": self._has_hall(), "art": self._has_hall() and self._room_art is not None,
                 "owner": self.owner, "control_mode": self.control_mode,
                 "is_host": self.owner == self.my_name, "can_control": self._can_control(),
@@ -761,6 +886,7 @@ class RoomApi:
                 "current": None if it is None else {"id": it["id"], "kind": it.get("kind"), "label": title,
                                                     "uri": it.get("uri")},
                 "playback": None if it is None else {"live": live,
+                                                     "room_pos": round(self._room_position(), 3),
                                                      "paused": self.rs["paused"], "pos": round(self._expected(), 3),
                                                      "ended": bool(not live and self.rs.get("ended") and self._on_current()
                                                                    and not self.waiting),

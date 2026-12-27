@@ -85,6 +85,36 @@ def pid_of(h):
     return p.value
 
 
+async def file_dialog(app, path=None, while_open=None):
+    """只向测试进程的文件框发送消息。打开和另存为的文件名控件编号可能不同。"""
+    for _ in range(120):
+        await asyncio.sleep(.08)
+        dialog = next((h for h in windows() if pid_of(h) == app.proc.pid
+                       and class_of(h) == "#32770" and u.IsWindowVisible(h)), None)
+        if not dialog:
+            continue
+        edit = next((h for h in windows(dialog) if class_of(h) == "Edit"
+                     and u.GetDlgCtrlID(w.HWND(h)) in (1148, 1001) and u.IsWindowVisible(h)), None)
+        if not edit:
+            continue
+        if while_open:
+            await while_open()
+        assert pid_of(edit) == pid_of(dialog) == app.proc.pid
+        if path is not None:
+            text = ctypes.create_unicode_buffer(str(path))
+            assert u.SendMessageW(edit, 0x000C, 0, ctypes.addressof(text))  # WM_SETTEXT
+            value = ctypes.create_unicode_buffer(len(text) + 1)
+            u.SendMessageW(edit, 0x000D, len(value), ctypes.addressof(value))
+            assert value.value == str(path)
+        assert u.PostMessageW(dialog, 0x111, 1 if path is not None else 2, 0)
+        for _ in range(75):
+            await asyncio.sleep(.08)
+            if not u.IsWindowVisible(dialog):
+                return
+        raise AssertionError("本进程的文件框收到选择后没有关闭")
+    raise AssertionError("没有找到测试进程的文件名输入框")
+
+
 def client(h):
     """窗口内容区在屏幕上的位置：(x, y, 宽, 高)。"""
     r, p = w.RECT(), w.POINT(0, 0)
