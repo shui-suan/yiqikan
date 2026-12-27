@@ -51,13 +51,18 @@ async def play_with_cat(player, hall):
     await press(player, "h")
     await player.until("heads.some(h=>h.name==='团子')", 5)
     await asyncio.sleep(3.6)                                # 团子刚才跟着打 call，等它坐下
-    await press(player, "q")
-    await player.js("dot(17,0)")
+    # 同一帧按 Q 并移到团子身旁。晚到的宿主初始坐标不能覆盖新落点。
+    await player.js("""document.dispatchEvent(new KeyboardEvent('keydown',{key:'q',bubbles:true}));dot(17,0)""")
     await player.until("told.some(m=>m.t==='lure'&&m.on&&!m.over)", 3)
     red = """(()=>{const c=document.querySelector('.hall-air');if(c.hidden)return false;
         const d=c.getContext('2d').getImageData(0,Math.round(c.height*.6),c.width,Math.round(c.height*.4)).data;let n=0;
         for(let i=0;i<d.length;i+=4)if(d[i]>235&&d[i+1]<95&&d[i+2]<95&&d[i+3]>230)n++;return n>6})()"""
-    await hall.until(red, 4)
+    try:
+        await hall.until(red, 4)
+        await player.until("told.filter(m=>m.t==='lure').at(-1)?.on === true", 2)
+    except AssertionError:
+        print("红点时序", await player.js("told.slice(-6)"))
+        raise
     for i in range(5 if os.environ.get("YQK_SHOTS") else 0):       # 扑的那一下很快，多拍几张
         await asyncio.sleep(.13)
         keep(player, "逗猫%d" % (i + 1))

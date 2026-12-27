@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
-CORE = """avatar ballot server_ops browser_send register_host local_tracks profile_backup bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
+CORE = """avatar ballot spire_map spire_client server_ops browser_send register_host local_tracks profile_backup bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
 
@@ -50,7 +50,7 @@ def programs(group, env):
         yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
         yield test("multi", "--strict")
     if group == "web":
-        for name in ("bridge.test.mjs", "browser-send.test.mjs", "desktop-ui.cjs", "avatar-market.cjs", "wardrobe.cjs", "hall-deck.cjs"):
+        for name in ("bridge.test.mjs", "browser-send.test.mjs", "desktop-ui.cjs", "avatar-market.cjs", "wardrobe.cjs", "hall-deck.cjs", "replay-studio.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",
@@ -62,6 +62,7 @@ def programs(group, env):
         yield accept("seek_undo")
         yield accept("nitro")
         yield accept("ballot")
+        yield accept("spire")
         yield accept("quality_network")
         yield accept("watch_cache")
         yield accept("sleep_timer")

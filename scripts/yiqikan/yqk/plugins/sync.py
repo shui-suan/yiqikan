@@ -24,6 +24,7 @@ from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_number, as_pos, f
 from ..config import parse_hostport
 from ..diagnostics import SyncDiagnostics
 from ..ballot import read_state as read_ballot
+from ..spire_map import read_state as read_spire
 from ..live import probe_before_start
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
@@ -1335,6 +1336,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             state = read_ballot(msg.get("ballot"))
             if state:
                 self._ballot = state
+        elif t == "spire" and self._spire and self._in_room():
+            state = read_spire(msg.get("spire"))
+            if state:
+                self._spire = state
         elif t == "trash":
             self._set_trash([it for it in msg.get("items", []) if isinstance(it, dict)])
             self._changed()
@@ -1420,6 +1425,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.joined = True
         self._room_session = secrets.token_hex(12)
         self._ballot = read_ballot(msg.get("ballot")) if self._desktop else None
+        self._spire = read_spire(msg.get("spire")) if self._desktop else None
         self.seek_undo = msg.get("seek_undo") is True
         self._start_hall(msg)
         again, self.entered = self.entered, True
@@ -1619,6 +1625,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._room_clock_at = None
             self.joined = False
             self._ballot = None
+            self._spire = None
             self._reset_hall(reconnect=True)
             self.lua("state", {"connected": False})
             if self._was_connected:
@@ -1764,6 +1771,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.hall = self._hall_enabled()
         net.nitro = self._desktop
         net.ballot = self._desktop
+        net.spire = self._desktop
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
@@ -1808,6 +1816,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._chat_log.clear()
         self._reset_hall()
         self._ballot = None
+        self._spire = None
         self.net.stop()
         self.net = None
         self.joined = False

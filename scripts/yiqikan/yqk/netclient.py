@@ -43,6 +43,7 @@ class NetClient:
         self.hall = True
         self.nitro = False
         self.ballot = False
+        self.spire = False
         self.live_capable = False
         self.room = room
         self.password = password or ""
@@ -158,6 +159,8 @@ class NetClient:
                      "name": self.name, "room": self.room, "sid": self.sid}
             if self.ballot and welcome.get("ballot") is True:
                 hello["ballot"] = True
+            if self.spire and self.sid and welcome.get("spire") is True:
+                hello["spire"] = True
             if self.nitro and welcome.get("nitro") is True:
                 hello["nitro"] = True
             if welcome.get("live") is True:

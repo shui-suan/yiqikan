@@ -24,13 +24,14 @@ PROTOCOL = 1
 TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event": "plugins",
          "state.snapshot": "plugins", "appearance.updated": "plugins", "sleep.updated": "playback",
          "ui.toast": "toast", "history.updated": "history", "bookmark.updated": "playback",
-         "replay.updated": "playback", "replay.cue": "playback"}
+         "replay.updated": "playback", "replay.cue": "playback", "spire.updated": "playback"}
 # A 64 KiB local JSON file can grow when encoded inside another JSON
 # message. This exception is never available to a room or a browser entry.
 REPLAY_FRAME = 512 * 1024
 FILE_REQUESTS = ("replay.import", "replay.export", "queue.public.import")
 FILE_RESPONSES = ("replay.export", "queue.public.export", "queue.public.import")
 MAX_PENDING_BYTES = 1024 * 1024
+DESKTOP_EVENTS = ("bookmark.updated", "replay.updated", "replay.cue", "spire.updated")
 
 
 def frame(obj):
@@ -212,7 +213,7 @@ class ControlServer:
     def broadcast(self, kind, payload):
         topic = TOPIC.get(kind)
         for s in self.sessions:
-            if topic in s.topics and (s.desktop or kind not in ("bookmark.updated", "replay.updated", "replay.cue")):
+            if topic in s.topics and (s.desktop or kind not in DESKTOP_EVENTS):
                 s.event(kind, payload)
 
     async def _client(self, reader, writer):

@@ -29,7 +29,7 @@ from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLim
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
 from .hall import RoomArt
-from .. import ballot, preferences
+from .. import ballot, preferences, spire_map
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
 log = logging.getLogger("yiqikan.sync")
@@ -127,6 +127,7 @@ class RoomApi:
         self._nitro = None
         self._nitro_limit = RateLimit(4, 3)
         self._ballot = None
+        self._spire = None
         self._hall_writer = self._my_look = self._room_art = None
         self._art_supported = False
         self.owner, self.control_mode = None, "free"
@@ -176,7 +177,7 @@ class RoomApi:
             return await fn(args)
         if "room_session" in args:
             self._check_session(args)
-        if action in ("diagnostics", "ballot"):
+        if action in ("diagnostics", "ballot", "spire"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -382,7 +383,25 @@ class RoomApi:
         if command == {"op": "get"}:
             return self._ballot
         ballot.check(command, self._ballot, self.owner == self.my_name, (self._current_item() or {}).get("uri"))
+        if command["op"] == "start" and self._spire and self._spire["phase"] in ("choosing", "watching"):
+            raise BridgeError("SPIRE_ACTIVE", "请先完成或取消放映路线")
         self._tell({"t": "ballot", **command})
+        return {"submitted": True}
+
+    async def _do_spire(self, args):
+        from ..spire_client import query
+        self._check_session(args)
+        if not self._desktop or not self._spire:
+            raise BridgeError("NO_SPIRE", "本房间不支持放映路线，请更新客户端与房间服务器")
+        command = dict(args)
+        del command["room_session"]
+        answer = query(command, self._spire, self.items, local=False)
+        if answer is not None:
+            return answer
+        spire_map.check(command, self._spire, self.owner == self.my_name)
+        if command["op"] == "start" and self._ballot and self._ballot["phase"] == "open":
+            raise BridgeError("BALLOT_OPEN", "请先揭晓或取消选片投票")
+        self._tell({"t": "spire", **command})
         return {"submitted": True}
 
     def _take_nitro(self, data):
@@ -986,6 +1005,7 @@ class RoomApi:
                 "replay": bool(self.private and self._in_room() and self._same_video()),
                 "boost": self._hold is not None, "nitro": self._nitro_status(),
                 "ballot": self._ballot if self._in_room() else None,
+                "spire": self._spire if self._in_room() else None,
                 "private": self.private and self._in_room(), "members": members,
                 "waiting": bool(self.waiting and it and self._in_room()),
                 "loading": self.loading is not None or self.lookup.play is not None,

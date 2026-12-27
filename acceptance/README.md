@@ -242,3 +242,8 @@ python -B desktop/host/tests/test_engine_session.py --player "$env:YQK_TEST_VLC"
 - `python -B acceptance/test_sync_jitter.py` 使用固定种子与模拟解码器重放抖动、连续缓冲和权限变更。`python -B acceptance/test_nitro.py` 与 `python -B acceptance/test_seek_undo.py` 用本机房间和两个真实 mpv，沿用上面的播放器测试环境。
 - `python -B desktop/host/tests/test_window.py --transition` 专测遮挡、恢复显示和截帧时序。会创建真实窗口，请在隔离测试桌面运行。
 - `python -B tools/clean_test_dirs.py` 默认只列临时目录，等同 `--dry-run`。确认后可用 `--delete NAME` 指定单个目录名。只接受至少 48 小时未改动、带本仓验收标记且内容全在白名单内的 `yqk-check-xxxxxxxx` 目录。不能传路径。老目录、链接、含未知文件的目录均不自动清理。
+
+## 离线票根工坊与放映路线
+
+- `web` 包含 `acceptance/replay-studio.cjs`。用无头 Edge 打开本地工坊，导出下载文件并交给后端 `replay_format.py` 和 `Replay`。覆盖时间锁定、延后揭晓、回执配对、恶意文本、大小和重叠题数限制。单独运行可设置 `YQK_STUDIO_SAMPLE_DIR` 留下合成样票。
+- `core` 覆盖本机路线草案、桌面权限、房间投票与盲盒、满员与旧版混连、失效请求、战报脱敏。`player` 的 `acceptance/test_spire.py` 在两个真实 mpv 实例中跑完三层，核对桌面事件、队列位置、匿名性、双端报告和本机隔离。视频来自本机模拟服务，投稿仅作为片单数据，不打开外部链接。

@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'; object-src 'none'">
+<title>安利票根工坊 · 一起看</title>
+<style>
+:root{color-scheme:dark;--bg:#161619;--surface:#202024;--inset:#19191c;--ink:#f7f5f0;--mute:#aaa9b1;--line:#39393e;--pressed:#39302b;--accent:#ffab73;--hot:#ff934d;--error:#ff938a;--ok:#8ddcc3;--hover:#303035;--note:#ffad73;--highlight:#ffda70;--quiz:#b5a4ff;--pause_prompt:#7fd9c6}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f4f2ee;--surface:#fffefa;--inset:#f7f6f2;--ink:#2b2724;--mute:#746f6a;--line:#e4ded7;--pressed:#ffeddc;--accent:#ae480b;--error:#bd3839;--ok:#007357;--hover:#f0efeb;--note:#b64f17;--highlight:#965e03;--quiz:#7255c8;--pause_prompt:#13765c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif}
+main{max-width:1272px;margin:auto;padding:0 28px 24px}
+[hidden]{display:none!important}
+button,input,select,textarea{font:inherit;color:inherit}
+button,input:not([type=checkbox],[type=radio],[type=range]),textarea,select{border:1px solid var(--line);border-radius:9px;background:var(--inset);padding:8px 12px;min-width:0}
+button{background:var(--surface);display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;white-space:nowrap;transition:color .13s,background .13s}
+button:disabled{opacity:.45;cursor:default}
+button:not(:disabled):hover{background:var(--hover);border-color:var(--mute)}
+button:not(:disabled):active{transform:translateY(1px)}
+button.primary{color:#281607;background:var(--hot);border-color:transparent;font-weight:650}
+button.primary:not(:disabled):hover{background:#ffae76}
+button.flat{background:transparent;border-color:transparent;padding:7px}
+button small{color:inherit;opacity:.77}
+input,textarea{width:100%;accent-color:var(--hot)}
+input[type=checkbox],input[type=radio]{width:16px;height:16px;margin:0;cursor:pointer}
+input[type=range]{cursor:pointer}
+input::placeholder,textarea::placeholder{color:var(--mute)}
+textarea{resize:vertical;min-height:64px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg.icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+h1,h2,p{margin:0}
+h1{font-size:18px;letter-spacing:.5px}
+h2{font-size:16px;font-weight:620}
+small,.minor{font-size:12px;color:var(--mute)}
+.flex,header{display:flex;align-items:center;gap:9px}
+header{min-height:81px;gap:12px;flex-wrap:wrap;padding-block:15px}
+.push{margin-left:auto}
+.grow{flex:1;min-width:0}
+.wrap{flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:18px}
+.divider{height:17px;width:1px;background:var(--line);margin-inline:4px}
+.tag{color:var(--mute);font-size:12px;display:flex;align-items:center;gap:6px}
+.tag:before{display:block;content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.workspace{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(336px,1fr);gap:20px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;min-width:0;overflow:hidden}
+#deck{background:#131316;color:#f4f2ef;--line:#333337;--inset:#1f1f23;--surface:#232327;--hover:#35353b;--mute:#b2b1bb;--accent:#ffaf79}
+#stage{aspect-ratio:16/9;position:relative;background:#08080a;display:grid;place-items:center;overflow:hidden;isolation:isolate}
+#stage video,#poster{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#stage.dropping{outline:3px dashed var(--hot);outline-offset:-6px}
+#stage video{cursor:pointer}
+#empty{position:absolute;inset:auto 0 11%;display:flex;flex-direction:column;align-items:center;gap:9px}
+#empty small{color:#f5e4d7;text-shadow:0 1px 3px #101018}
+#openVideo{background:#151518e6;border-color:#fff6;color:#fff;padding:10px 18px}
+#openVideo:hover{background:#37302b}
+#filmTag{position:absolute;left:16px;top:14px;padding:4px 9px;background:#18181cc9;border:1px solid #fff2;border-radius:6px;color:#fff;font-size:12px;letter-spacing:.4px}
+#ticker{position:absolute;bottom:7%;inset-inline:8%;text-align:center;pointer-events:none}
+#ticker span{display:inline-block;border:1px solid #fff3;color:white;background:#15151deb;border-radius:12px;padding:9px 15px;max-width:100%;overflow-wrap:anywhere}
+#transport{padding:10px 18px 13px}
+#seekbar{position:relative;height:33px;display:flex;align-items:center;margin:0 3px;--pos:0%}
+#seek{position:relative;z-index:1;margin:0;appearance:none;background:transparent;height:20px;display:block}
+#seek::-webkit-slider-runnable-track{height:4px;border-radius:5px;background:linear-gradient(to right,#ff9f60 var(--pos),#48484f var(--pos))}
+#seek::-webkit-slider-thumb{appearance:none;border-radius:50%;background:#ff9f60;width:12px;height:12px;margin-top:-4px}
+#pins{position:absolute;inset:0 6px auto;height:9px;pointer-events:none}
+#pins i{position:absolute;width:6px;height:6px;border-radius:1px;transform:translateX(-50%) rotate(45deg);background:#ffa566}
+#pins i.highlight{background:#ffda70}
+#pins i.quiz{background:#bcabff}
+#pins i.pause_prompt{background:#7fd9c6}
+#pins i.deferred{background:transparent!important;outline:1px solid #ffffff90}
+.mono,#at,#revealAt,#unlockAt{font-variant-numeric:tabular-nums;font-family:Consolas,"SFMono-Regular",monospace}
+#play{width:36px;height:36px;background:#f7f3ed;border-radius:50%;color:#18181c;padding:0;flex:none}
+#play svg{fill:currentColor;stroke-width:1.2}
+#play:hover{background:#ffd7b8}
+#transport .flex{gap:8px}
+#mute:not([hidden])~#replace{margin-left:0}
+#preview{margin-left:auto}
+#mute:not([hidden])~#preview{margin-left:0}
+#transport time{font-size:14px}
+#transport button:not(#play){font-size:13px}
+#preview[aria-pressed=true],#types [aria-pressed=true]{background:var(--pressed);border-color:var(--accent);color:var(--accent)}
+#preview[aria-pressed=true]{background:#41312b}
+#composer,#monitor{padding:20px}
+#composer>*,#monitor>*{margin-bottom:15px}
+#composer>:last-child,#monitor>:last-child{margin-bottom:0}
+#types{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+#types button{font-size:13px;gap:5px;padding:11px 2px;flex-direction:column}
+#types svg{width:20px;height:20px}
+#types button[aria-pressed=true]{font-weight:650}
+[data-kind=highlight],[data-color=highlight]{--tone:var(--highlight)}
+[data-kind=quiz],[data-color=quiz]{--tone:var(--quiz)}
+[data-kind=pause_prompt],[data-color=pause_prompt]{--tone:var(--pause_prompt)}
+[data-kind=note],[data-color=note]{--tone:var(--note)}
+[data-kind] svg{color:var(--tone)}
+.desc{display:flex;align-items:center;font-size:13px;font-weight:530;gap:8px;margin-bottom:6px}
+#options .flex{margin:6px 0}
+#options label{display:flex;align-items:center;gap:5px}
+#addOption{padding:4px 7px;font-size:13px;margin-bottom:14px}
+#unlockFields{margin-top:12px}
+#clockFields{display:grid;grid-template-columns:1fr auto;gap:7px}
+#stamp{font-size:13px}
+#save{min-height:42px}
+#status{line-height:1.6;min-height:22px;font-size:13px;color:var(--mute);margin-top:14px;overflow-wrap:anywhere}
+#status[data-state=error]{color:var(--error)}
+#status[data-state=ok]{color:var(--ok)}
+#meter{height:3px;background:var(--line);overflow:hidden;border-radius:3px;margin-top:6px}
+#meter div{height:100%;background:var(--hot);width:0}
+#timeline,#compare{margin-top:16px}
+.panelbar{padding:16px 20px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
+.emptyList{padding:30px 16px;text-align:center;color:var(--mute)}
+.emptyList svg{display:block;width:26px;height:26px;margin:auto auto 8px}
+.emptyList button{display:flex;margin:14px auto 0;padding:6px 12px;font-size:13px;color:var(--accent)}
+#events{max-height:50vh;overflow:auto}
+.row{display:grid;align-items:center;grid-template-columns:130px 80px 1fr auto auto;gap:8px;border-bottom:1px solid var(--line);padding:11px 16px}
+.row:last-child{border:none}
+.row.selected{background:var(--pressed)}
+.row .mono{justify-content:flex-start;color:var(--accent)}
+.row small{display:block}
+.row .words,.compareCell,.bubble{overflow-wrap:anywhere;white-space:pre-wrap}
+.label{display:inline-flex;align-items:center;gap:5px;color:var(--tone);font-size:13px;font-weight:600}
+#overlay{display:flex;flex-direction:column;gap:10px;min-height:235px;max-height:52vh;overflow:auto}
+.bubble{background:var(--inset);border-radius:10px;padding:12px}
+.bubble p{margin-top:6px}
+.bubble button{display:block;width:100%;text-align:left;white-space:normal;margin-top:6px;overflow-wrap:anywhere}
+.bubble button.chosen{color:var(--accent);border-color:var(--accent);opacity:1}
+.answer{color:var(--ok)}
+.compareRow{display:grid;grid-template-columns:110px 1fr 1fr;border-bottom:1px solid var(--line)}
+.compareRow>*{padding:12px 18px;min-width:0}
+.compareRow>:last-child{border-left:1px solid var(--line)}
+.compareRow:first-child{background:var(--inset);font-weight:600}
+.compareRow:last-child{border:none}
+footer{padding:17px 0;color:var(--mute);font-size:12px}
+kbd{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:2px 5px}
+@media(max-width:990px){
+main{padding-inline:18px}.workspace{gap:14px;grid-template-columns:minmax(0,1.5fr) minmax(310px,1fr)}
+#composer,#monitor{padding:15px}#transport{padding:8px 11px 11px}#transport .flex{gap:5px}#transport time{font-size:13px}
+#transport button:not(#play){padding:7px}.hideMid{display:none}
+}
+@media(max-width:820px){.workspace{display:flex;flex-direction:column}.workspace>.panel{width:100%}#types button{flex-direction:row}.tag{display:none}#empty{bottom:6%}#empty small{font-size:11px}}
+@media(max-width:600px){
+main{padding:0 11px}header{gap:7px;min-height:0}.brand{font-size:14px}h1{font-size:16px}
+header .actions{width:100%;margin:0;justify-content:flex-end}header .actions button{flex:auto}
+.panelbar{padding:12px;gap:7px}#types button{flex-direction:column}
+.row{grid-template-columns:1fr 70px auto auto;padding:8px;gap:4px}.row .words{grid-column:1/-1;grid-row:2;padding:0 7px}
+.compareRow{grid-template-columns:1fr 1fr}.compareRow>*{padding:8px}.compareRow>:first-child{grid-column:1/-1;font-size:12px}
+#transport .flex{flex-wrap:wrap}#timeBox{font-size:12px}#empty small,#filmTag,.narrowHide{display:none}
+#empty{bottom:7%}#openVideo{padding:7px 12px}.panelbar button{font-size:12px;padding:7px 8px}
+#transport time{font-size:12px}#transport #play{width:30px;height:30px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#ff974f"/><path d="M6 10H30V15Q25 18 30 21V26H6V21Q11 18 6 15Z" stroke="#302119" fill="none" stroke-width="1.8" stroke-linejoin="round"/><path d="M15 14L22 18L15 22Z" fill="#302119"/></svg>一起看</div>
+<div class="divider"></div><h1>安利票根工坊</h1><span class="tag">离线编辑</span>
+<div class="actions flex push"><button id="new" class="flat">新建</button><button id="import" data-icon="open">打开票根</button><button id="export" class="primary" data-icon="download">导出票根</button></div>
+</header>
+<input id="ticketFile" type="file" accept=".json,.yqk-replay.json" hidden>
+<input id="receiptFile" type="file" accept=".json,.yqk-replay.json" hidden>
+<input id="videoFile" type="file" accept="video/*,.mp4,.webm,.mkv,.mov" hidden>
+<div class="workspace">
+<section class="panel" id="deck" aria-label="放映区">
+<div id="stage">
+<video id="video" playsinline hidden></video>
+<svg id="poster" viewBox="0 0 800 450" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#262438"/><stop offset=".39" stop-color="#9c5a61"/><stop offset=".71" stop-color="#f8925d"/><stop offset="1" stop-color="#ffc87b"/></linearGradient>
+<linearGradient id="rail" x2="0" y2="1"><stop stop-color="#211d31"/><stop offset="1" stop-color="#11121a"/></linearGradient>
+<radialGradient id="sun"><stop stop-color="#fff6b6"/><stop offset=".29" stop-color="#ffd58e"/><stop offset=".3" stop-color="#ff994c" stop-opacity=".4"/><stop offset="1" stop-color="#ff8446" stop-opacity="0"/></radialGradient>
+<pattern id="windows" width="34" height="42" patternUnits="userSpaceOnUse"><rect x="3" y="4" width="23" height="18" rx="2" fill="#ffb768"/><path d="M3 12H26M13 4V22" stroke="#493146" stroke-width="1.7"/></pattern>
+<g id="pole" stroke="#231f32" fill="none"><path d="M0 0V236" stroke-width="8"/><path d="M-27 18H27M-27 34H27M-19 12V19M20 12V19M0 7V-13" stroke-width="4"/><path d="M-20 34L0 55L20 34M0 76L-49 196" stroke-width="2"/></g>
+<path id="spark" d="M0 -6 Q0 0 -5 0 Q0 0 0 6 Q0 0 5 0 Q0 0 0 -6" fill="#ffead1"/>
+</defs>
+<path fill="url(#sky)" d="M0 0H800V450H0z"/>
+<circle cx="469" cy="217" r="198" fill="url(#sun)"/>
+<path fill="#ffa879" opacity=".4" d="M0 158L78 145L125 147L159 152L232 154L128 163L87 161L0 169ZM800 182L719 176L675 161L649 160L590 174L538 174L514 180L709 184L800 191ZM160 196L251 188L327 198L352 200L301 203L193 201ZM440 227L609 222L531 229Z"/>
+<use href="#spark" x="241" y="58"/><use href="#spark" x="388" y="83"/><use href="#spark" x="594" y="52"/><use href="#spark" x="727" y="115"/>
+<path d="M0 220L100 207L204 244L245 237L301 256L344 249L402 262L450 246L509 247L589 224L615 228L717 186L800 202V449H0Z" fill="#874853"/>
+<path d="M0 181L77 200L97 220L134 227L165 240L232 248L285 278L321 282L435 329L512 297L605 255L622 259L674 232L735 209L800 201V450H0Z" fill="#503044"/>
+<path d="M0 258L45 242H112L183 277L249 296L320 310L441 324L576 308L668 272L711 284L800 251V450H0Z" fill="#2e2337"/>
+<g fill="#2a2031"><path d="M209 291V283H226V269H241V304H269V281H291V294H318V272H343V293H353V281H379V320H402V291H417V264H430V288H460V276H474V297H511V284H535V238H547V267H565V298H631V400H209Z"/><path d="M540 238L542 210L544 238H540"/></g>
+<path d="M222 275H227M264 307H275M324 280H335M325 284H331M356 287H362M417 275H424M542 212H544M463 282H471M463 287H468M538 254H542M516 291H519M559 282H562M537 258H540" stroke="#ffb161" stroke-width="2"/>
+<path d="M0 279H94Q116 279 120 297V325H0ZM135 300Q137 279 152 279H246Q263 279 267 304V325H135Z" fill="#1e1a2a"/>
+<path d="M0 287H111V315H0ZM146 287H243L253 312H146Z" fill="url(#windows)" transform="translate(0,3)"/>
+<path d="M0 317H120M136 317H266" stroke="#c26349" stroke-width="3"/>
+<circle cx="261" cy="310" r="3" fill="#ffe29a"/>
+<path fill="url(#rail)" d="M0 325H800V450H0Z"/>
+<path stroke="#17141e" stroke-width="4" d="M0 328H800M463 325V300H800M490 303V328M529 303V328M568 303V328M607 303V328M646 303V328M685 303V328M724 303V328M763 303V328"/>
+<use href="#pole" x="74" y="97"/><use href="#pole" x="694" y="101"/>
+<path d="M-1 140L54 116Q363 235 674 119L802 151M-1 139L94 116Q398 265 714 119L802 145M-1 158L94 131Q431 232 714 135L802 163M-1 108L74 84Q367 176 694 88L803 103" fill="none" stroke="#201e2e" stroke-width="1.7"/>
+<path d="M269 100Q278 102 282 108Q283 101 293 97M302 111Q307 113 310 117Q314 111 318 111" stroke="#292439" stroke-linecap="round" fill="none" stroke-width="2.7"/>
+</svg>
+<span id="filmTag">模拟放映</span>
+<div id="empty"><button id="openVideo" data-icon="film">选择本机视频</button><small>或拖入影片 · 视频只在本机播放</small></div>
+<div id="ticker" hidden><span></span></div>
+</div>
+<div id="transport">
+<div id="seekbar"><div id="pins"></div><input id="seek" type="range" min="0" max="60" value="0" step=".001" aria-label="预览进度"></div>
+<div class="flex">
+<button id="play" aria-label="播放" title="播放或暂停（空格）"></button><div id="timeBox"><time class="mono" id="current">00:00.000</time><small class="mono" id="duration"> / 01:00</small></div>
+<button class="push flat" id="mute" data-icon="sound" aria-label="静音" hidden></button>
+<button class="flat push" id="replace" data-icon="film" title="更换本机视频" aria-label="更换本机视频" hidden><span class="hideMid">换片</span></button>
+<button class="flat" id="detach" data-icon="remove" title="移除视频，保留时间轴" aria-label="移除视频" hidden></button>
+<button id="preview" aria-pressed="false" data-icon="play">预演</button>
+</div></div></section>
+<section class="panel" id="composer" aria-label="事件编辑">
+<div class="flex"><h2 id="editTitle">添加事件</h2><span class="tag push" id="lockInfo">跟随播放</span></div>
+<div id="types" role="group" aria-label="事件类型">
+<button data-kind="note" data-icon="note" aria-pressed="true">吐槽</button>
+<button data-kind="highlight" data-icon="highlight" aria-pressed="false">高能</button>
+<button data-kind="quiz" data-icon="quiz" aria-pressed="false">猜题</button>
+<button data-kind="pause_prompt" data-icon="pause_prompt" aria-pressed="false">提示</button>
+</div>
+<div>
+<label class="desc" for="at">时间点<small class="push">分:秒 或 秒数</small></label>
+<div id="clockFields"><input id="at" value="00:00.000" spellcheck="false" autocomplete="off"><button id="stamp" data-icon="stamp" title="锁定当前画面时间（M）">打点</button></div>
+</div>
+<div><label class="desc" for="text"><span id="textLabel">想跟朋友说什么？</span><small id="length" class="push">0 / 120</small></label>
+<textarea id="text" rows="3" placeholder="比如，注意右上角那只猫…" autocomplete="off"></textarea></div>
+<div id="delayFields">
+<label class="flex"><input type="checkbox" id="unlockToggle">晚一点再显示<small class="push">防剧透</small></label>
+<div id="unlockFields" hidden><label class="desc" for="unlockAt">解锁时间</label><input id="unlockAt" placeholder="例如 01:24.500"></div>
+</div>
+<div id="quizFields" hidden>
+<div class="desc">选项<small class="push">勾出正确答案</small></div>
+<div id="options"></div>
+<button id="addOption" data-icon="plus">加一个选项</button>
+<label for="revealAt" class="desc">公布答案的时间</label>
+<input id="revealAt" placeholder="例如 01:24.500">
+</div>
+<div class="flex"><button id="cancel" class="flat" title="清空输入，回到跟随播放">重置</button><button class="primary grow" id="save" data-icon="plus">加入时间轴</button></div>
+</section>
+<section class="panel" id="monitor" hidden>
+<div class="flex"><h2>朋友视角</h2><small class="push" id="liveCount"></small></div>
+<div id="overlay" aria-live="polite"></div>
+<div class="flex"><button id="fromZero" class="grow">从头预演</button><button class="grow" id="back">回到编辑</button></div>
+<small>预演中的作答不会写入票根。提示只展示文字，影片照常播放。</small>
+</section>
+</div>
+<div id="status" role="status" aria-live="polite" data-seq="0">按 M 记下这一秒，写完再加到时间轴。没有影片也可以模拟播放。</div>
+<section class="panel" id="timeline">
+<div class="flex panelbar"><h2>时间轴</h2><div class="grow"><small id="count">0 / 200</small><div id="meter" style="max-width:100px"><div></div></div></div>
+<button id="undo" hidden>撤销删除</button>
+<button id="readReceipt" data-icon="receipt">对照回执</button></div>
+<div id="events"></div>
+</section>
+<section id="compare" class="panel" hidden>
+<div class="flex panelbar"><h2>回执对照</h2><small id="matchInfo"></small><button id="closeCompare" class="push">收起</button></div>
+<div id="pairs"></div>
+</section>
+<footer class="flex wrap"><span>导出仅包含事件和时间。答案在播放时按时揭晓，直接查看 JSON 可以读到。</span><span class="push"><kbd>Space</kbd> 播放　<kbd>M</kbd> 打点　<kbd>Ctrl ↵</kbd> 保存事件</span></footer>
+</main>
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+const node = (tag, text='', cls='') => {
+  const n=document.createElement(tag);
+  n.textContent=text;
+  if (cls) n.className=cls;
+  return n;
+};
+const glyphs={
+  film:'M3 4H21V20H3ZM7 4V20M17 4V20M3 9H7M3 15H7M17 9H21M17 15H21',
+  open:'M3 19V5H9L12 8H20V11M3 19L6 11H22L19 19Z',
+  download:'M12 3V15M7 10L12 15L17 10M4 14V20H20V14',
+  sound:'M3 9H7L12 5V19L7 15H3ZM16 9Q19 12 16 15M19 6Q24 12 19 18',
+  mute:'M3 9H7L12 5V19L7 15H3ZM16 10L21 15M21 10L16 15',
+  play:'M6 4L20 12L6 20Z',pause:'M6 5H10V19H6ZM14 5H18V19H14Z',
+  note:'M5 4H19Q21 4 21 6V16Q21 18 19 18H11L6 21V18H5Q3 18 3 16V6Q3 4 5 4M7 10H17M7 14H12',
+  highlight:'M14 2L4 14H11L10 22L20 10H13Z',
+  quiz:'M12 22A10 10 0 1 1 12 2A10 10 0 1 1 12 22M9 9A3 3 0 1 1 13 12Q12 12 12 14M12 17V17.5',
+  pause_prompt:'M12 22A10 10 0 1 1 12 2A10 10 0 1 1 12 22M10 9V15M14 9V15',
+  stamp:'M5 21V3Q9 1 13 4Q17 6 20 4V14Q17 16 13 14Q9 11 5 13',
+  plus:'M12 4V20M4 12H20',remove:'M6 6L18 18M6 18L18 6',
+  edit:'M4 20L5 15L17 3L21 7L9 19ZM14 6L18 10',
+  delete:'M3 6H21M9 6V3H15V6M6 6L7 21H17L18 6M10 11V16M14 11V16',
+  receipt:'M4 3H20V21L16 19L12 21L8 19L4 21ZM8 8H16M8 13H13'
+};
+function icon(id){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const path=document.createElementNS(svg.namespaceURI,'path');
+  svg.setAttribute('viewBox','0 0 24 24'); svg.setAttribute('class','icon');
+  svg.setAttribute('aria-hidden','true'); path.setAttribute('d',glyphs[id]);
+  svg.append(path);
+  return svg;
+}
+document.querySelectorAll('[data-icon]').forEach(el=>el.prepend(icon(el.dataset.icon)));
+function button(label,action,symbol){
+  const el=node('button',symbol?'':label,'flat');
+  if(symbol){ el.append(icon(symbol)); el.title=label; el.setAttribute('aria-label',label); }
+  el.onclick=action;
+  return el;
+}
+function report(text,state='ok'){
+  const n=$('status');
+  n.textContent=text;
+  n.dataset.state=state;
+  n.dataset.seq=String(Number(n.dataset.seq)+1);
+  if(state==='error')n.scrollIntoView({block:'nearest'});
+}
+class TicketError extends Error {}
+function requireThat(test,msg){ if(!test)throw new TicketError(msg); }
+function failed(err){
+  report(err instanceof TicketError?err.message:'无法读取，请检查票根是否是有效的 UTF-8 JSON 文件。','error');
+}
+
+// Mirrors replay_format.py. Validate before any data is shown, and again at export.
+const types={note:'吐槽',highlight:'高能',quiz:'猜题',pause_prompt:'提示'};
+const letters='ABCDEF', limit=65536;
+function checkText(text,max=120){
+  requireThat(typeof text==='string'&&[...text].length<=max&&
+    !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Cf}]/u.test(text.replace(/\u200d/g,'')),
+    '请使用不超过 '+max+' 字的单行纯文本。');
+  const code=text.normalize('NFKC').replace(/[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu,'').replace(/[İı]/g,'i');
+  requireThat(code.trim(),'请填好文字和选项。');
+  const blocked=/[<>/\\=\u2044\u2215]|&(?:#|[a-z0-9]+;)|\]\s*\(|(?:java|vb)script\s*:|(?:data|file|blob)\s*:|\b(?:https?|ftp|mailto|yqk)\s*:|yqk\s*\p{Nd}+\s*[-‐‑‒–—−:]|%[0-9a-f]{2}|[\p{L}\p{N}_][.。][a-z]|[a-z][.。][\p{L}\p{N}_]|\p{Nd}+[.。]\p{Nd}+[.。]\p{Nd}+|[a-z0-9_-]{32,}|[a-z_-]+[=:]\S|(?:token|auth(?:orization)?|pass(?:word)?|pwd|secret|cookie|key|code)\s*[:=]|bearer\s+\S|邀请码|连接码|密码/iu;
+  requireThat(!blocked.test(code),'请移除链接、路径、标记或私密信息。');
+  return text.trim();
+}
+function seconds(n){
+  requireThat(Number.isFinite(n)&&n>=0&&n<=604800,'时间须为 0 至 604800 秒。');
+  const ms=n*1000, before=Math.floor(ms);
+  return (ms-before===.5&&before%2===0?before:Math.round(ms))/1000;
+}
+function fields(obj,names){
+  requireThat(obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===names.length&&
+    names.every(k=>Object.hasOwn(obj,k)),'票根中有缺失或不支持的字段。');
+}
+function checkedEvent(e){
+  const kind=e?.kind;
+  requireThat(typeof kind==='string'&&Object.hasOwn(types,kind),'不支持此事件类型。');
+  const names=['kind','at','text'];
+  if(kind==='quiz')names.push('options','answer','reveal_at');
+  if(kind==='note'&&Object.hasOwn(e,'unlock_at'))names.push('unlock_at');
+  fields(e,names);
+  const out={kind,at:seconds(e.at),text:checkText(e.text)};
+  for(const k of ['unlock_at','reveal_at'])if(names.includes(k)){
+    out[k]=seconds(e[k]);
+    requireThat(out[k]>out.at,'揭晓或解锁时间须晚于事件时间。');
+  }
+  if(kind==='quiz'){
+    requireThat(Array.isArray(e.options)&&e.options.length>=2&&e.options.length<=6&&
+      Number.isInteger(e.answer)&&e.answer>=0&&e.answer<e.options.length,'请提供 2 至 6 个选项并指定正确答案。');
+    out.options=e.options.map(s=>checkText(s,60)); out.answer=e.answer;
+  }
+  return out;
+}
+function ticket(list){
+  requireThat(Array.isArray(list)&&list.length>0&&list.length<=200,'每张票根应包含 1 至 200 个事件。');
+  const events=list.map(checkedEvent).sort((a,b)=>a.at-b.at);
+  let active=[];
+  for(const e of events)if(e.kind==='quiz'){
+    active=active.filter(end=>end>e.at);
+    requireThat(active.length<4,'同一时间最多可有 4 道尚未揭晓的猜题。');
+    active.push(e.reveal_at);
+  }
+  // The desktop validator serializes whole seconds as floats when enforcing the byte limit.
+  const json=JSON.stringify({format:'yiqikan.replay',version:1,events})
+    .replace(/("(?:at|unlock_at|reveal_at)":)(\d+)(?=[,}])/g,'$1$2.0');
+  requireThat(new TextEncoder().encode(json).length<=limit,'票根超过 64 KiB，请删减文字或事件。');
+  return {events,json};
+}
+function parseTicket(raw){
+  const doc=JSON.parse(raw);
+  // JSON.parse silently accepts duplicate keys and loses integer token information.
+  const tokens=raw.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g);
+  const stack=[];
+  for(let i=0;i<tokens.length;i++){
+    const part=tokens[i];
+    if(part==='{'||part==='[')stack.push(new Set());
+    if(part==='}'||part===']')stack.pop();
+    requireThat(stack.length<=4,'票根结构不正确。');
+    if(tokens[i+1]!==':')continue;
+    const key=JSON.parse(part),seen=stack.at(-1);
+    requireThat(!seen.has(key),'票根含有重复字段。');
+    seen.add(key);
+    if(key==='answer'||key==='version')requireThat(/^-?\d+$/.test(tokens[i+2]),'版本与选项编号必须为整数。');
+  }
+  fields(doc,['format','version','events']);
+  requireThat(doc.format==='yiqikan.replay'&&doc.version===1,'票根格式或版本不支持。');
+  return ticket(doc.events).events;
+}
+function parseTime(input){
+  const text=input.trim().replace(/：/g,':');
+  requireThat(/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(text),'请输入秒数，或使用 01:23.500 这样的时间。');
+  const parts=text.split(':').map(Number);
+  requireThat(parts.slice(1).every(v=>v<60),'冒号后的秒或分钟不能超过 59。');
+  return seconds(parts.reduce((t,v)=>t*60+v,0));
+}
+const pad=(n,d=2)=>String(n).padStart(d,'0');
+function stamp(t,ms=true){
+  const n=Math.round(t*1000),s=Math.floor(n/1000),h=Math.floor(s/3600);
+  return (h?pad(h)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)+(ms?'.'+pad(n%1000,3):'');
+}
+
+let events=[],receipt=null,removed=null,dirty=false,formEdited=false;
+let kind='note',editing=-1,locked=false;
+let time=0,playing=false,preview=false,mediaURL='',lastTick=0;
+const video=$('video'), answers=new Map();
+function setKind(k){
+  kind=k;
+  for(const b of $('types').children)b.setAttribute('aria-pressed',String(b.dataset.kind===k));
+  $('delayFields').hidden=k!=='note'; $('quizFields').hidden=k!=='quiz';
+  $('textLabel').textContent={note:'想跟朋友说什么？',highlight:'这个瞬间有什么看点？',quiz:'出一道题',pause_prompt:'想给朋友什么提示？'}[k];
+  $('text').placeholder={note:'比如，注意右上角那只猫…',highlight:'比如，接下来的转场超精彩',quiz:'比如，猜猜下一秒会发生什么？',pause_prompt:'比如，可以暂停仔细看看这张图'}[k];
+}
+for(const b of $('types').children)b.onclick=()=>setKind(b.dataset.kind);
+function setLock(value=true){
+  locked=value;
+  $('lockInfo').textContent=locked?'已定点':'跟随播放';
+  if(!locked)$('at').value=stamp(time);
+}
+function setOptions(texts=['',''],answer=0){
+  $('options').replaceChildren();
+  texts.forEach((value,i)=>{
+    const row=node('div','','flex'),label=node('label'),radio=node('input'),text=node('input');
+    radio.type='radio'; radio.name='answer'; radio.checked=i===answer;
+    radio.setAttribute('aria-label','选项 '+letters[i]+' 正确');
+    label.append(radio,letters[i]); text.type='text'; text.value=value;
+    text.placeholder='选项 '+letters[i]+'，最多 60 字';
+    const remove=button('移除选项 '+letters[i],()=>{
+      const opts=options(),current=selected();
+      opts.splice(i,1);
+      setOptions(opts,current===i?0:current-(current>i?1:0));
+    },'remove');
+    remove.disabled=texts.length<=2;
+    row.append(label,text,remove); $('options').append(row);
+  });
+  $('addOption').disabled=texts.length>=6;
+}
+const options=()=>Array.from($('options').querySelectorAll('[type=text]'),el=>el.value);
+const selected=()=>Array.from($('options').querySelectorAll('[type=radio]')).findIndex(el=>el.checked);
+$('addOption').onclick=()=>{ setOptions([...options(),''],selected()); $('options').lastChild.querySelector('[type=text]').focus(); };
+$('composer').oninput=()=>{
+  formEdited=true;
+  setLock();
+  $('length').textContent=[...$('text').value].length+' / 120';
+  $('unlockFields').hidden=!$('unlockToggle').checked;
+};
+$('stamp').onclick=()=>{
+  if(mediaURL&&video.readyState)time=video.currentTime;
+  setLock(); $('at').value=stamp(time); $('text').focus();
+};
+function fill(index=-1){
+  formEdited=false;
+  editing=index;
+  const e=events[index];
+  setKind(e?.kind||'note');
+  setLock(!!e);
+  $('at').value=stamp(e?.at??time); $('text').value=e?.text||'';
+  $('length').textContent=[...$('text').value].length+' / 120';
+  $('unlockToggle').checked=e?.unlock_at!=null;
+  $('unlockFields').hidden=!$('unlockToggle').checked;
+  $('unlockAt').value=e?.unlock_at!=null?stamp(e.unlock_at):'';
+  $('revealAt').value=e?.reveal_at!=null?stamp(e.reveal_at):'';
+  setOptions(e?.options,e?.answer);
+  $('editTitle').textContent=e?'编辑事件':'添加事件';
+  $('save').replaceChildren(icon(e?'edit':'plus'),e?'保存修改':'加入时间轴');
+  $('cancel').textContent=e?'取消编辑':'重置';
+}
+$('cancel').onclick=()=>{fill(); renderList();};
+$('save').onclick=()=>{
+  try{
+    const e={kind,at:parseTime($('at').value),text:$('text').value};
+    if(kind==='quiz')Object.assign(e,{options:options(),answer:selected(),reveal_at:parseTime($('revealAt').value)});
+    if(kind==='note'&&$('unlockToggle').checked)e.unlock_at=parseTime($('unlockAt').value);
+    const list=events.slice(),updated=editing!==-1;
+    list.splice(updated?editing:list.length,updated?1:0,e);
+    events=ticket(list).events;
+    dirty=true;removed=null;
+    fill(); renderList();
+    report((updated?'已更新':'已加入')+' · '+stamp(e.at)+' · '+types[e.kind]+'。');
+  }catch(err){failed(err);}
+};
+function badge(k){
+  const b=node('span','','label');
+  b.dataset.color=k; b.append(icon(k),types[k]); return b;
+}
+function renderList(){
+  $('events').replaceChildren(); $('pins').replaceChildren();
+  $('undo').hidden=!removed;
+  $('count').textContent=events.length+' / 200';
+  $('meter').firstElementChild.style.width=events.length/2+'%';
+  if(!events.length){
+    const n=node('div','还没有事件。先挑一个时间点，写下第一句吧。','emptyList');
+    n.prepend(icon('stamp'));
+    const sample=button('放一张示例票根',()=>{
+      if(formEdited&&!confirm('打开示例将清空尚未添加的内容，继续吗？'))return;
+      events=ticket([
+        {kind:'note',at:0,text:'给你留了靠窗的座位。'},
+        {kind:'quiz',at:2,text:'猜猜列车下一站停在哪儿？',options:['海边','山顶','云上'],answer:0,reveal_at:8},
+        {kind:'note',at:3,unlock_at:8,text:'我好像听见了海浪的声音！'},
+        {kind:'highlight',at:9,text:'看窗外，日落正好。'}
+      ]).events;
+      stop();removed=receipt=null;fill();renderList();setPreview(true);seek(0);start();
+      $('deck').scrollIntoView({block:'start'});
+    });
+    n.append(sample);$('events').append(n);
+  }
+  const end=duration();
+  for(const [index,e] of events.entries()){
+    const row=node('div','','row'+(editing===index?' selected':''));
+    row.dataset.index=index;
+    const when=button(stamp(e.at),()=>{ seek(e.at); $('deck').scrollIntoView({block:'nearest'}); });
+    when.classList.add('mono'); when.title='跳到这个时间点';
+    const words=node('div',e.text,'words');
+    if(e.kind==='quiz')words.append(node('small',e.options.length+' 个选项 · '+stamp(e.reveal_at)+' 揭晓'));
+    if(e.unlock_at!=null)words.append(node('small',stamp(e.unlock_at)+' 解锁'));
+    const edit=button('编辑',()=>{
+      if(formEdited&&!confirm('编辑这条事件将替换尚未保存的输入内容，继续吗？'))return;
+      fill(index);renderList();$('composer').scrollIntoView({block:'nearest'});$('text').focus();
+    },'edit');
+    edit.dataset.edit=index;
+    const del=button('删除',()=>{
+      removed={e,index}; events.splice(index,1);dirty=true;
+      if(editing===index)fill();
+      if(editing>index)editing--;
+      renderList();report('事件已删除，可以撤销。');
+    },'delete');
+    del.dataset.delete=index;
+    row.append(when,badge(e.kind),words,edit,del); $('events').append(row);
+    for(const pos of [e.at,e.unlock_at??e.reveal_at])if(pos!=null&&pos<=end){
+      const mark=node('i','',e.kind+(pos!==e.at?' deferred':'')); mark.style.left=pos/end*100+'%'; $('pins').append(mark);
+    }
+  }
+  $('seek').max=end; $('duration').textContent=' / '+stamp(end,false);
+  if(time>end)seek(end); else update();
+  renderCompare();
+}
+$('undo').onclick=()=>{
+  if(!removed)return;
+  if(editing>=removed.index)editing++;
+  events.splice(removed.index,0,removed.e);
+  removed=null;dirty=true;renderList();report('已恢复删除的事件。');
+};
+
+// Local video with a synthetic clock for working without the source.
+function duration(){
+  if(mediaURL&&Number.isFinite(video.duration)&&video.duration>0)return video.duration;
+  return Math.max(60,...events.map(e=>(e.reveal_at??e.unlock_at??e.at)+6));
+}
+function update(){
+  $('current').textContent=stamp(time);
+  $('seek').value=time;
+  $('seekbar').style.setProperty('--pos',(time/Number($('seek').max))*100+'%');
+  if(!locked)$('at').value=stamp(time);
+  if(preview)renderPreview();
+}
+function seek(t){
+  time=Math.min(t,duration());
+  if(mediaURL&&video.readyState)video.currentTime=time;
+  lastTick=performance.now();update();
+}
+$('seek').oninput=()=>seek(Number($('seek').value));
+let animation;
+function tick(){
+  if(!playing)return;
+  const now=performance.now();
+  time=mediaURL?video.currentTime:Math.min(Number($('seek').max),time+(now-lastTick)/1000);
+  lastTick=now;update();
+  if(!mediaURL&&time>=Number($('seek').max))stop();
+  else animation=requestAnimationFrame(tick);
+}
+function stop(){
+  playing=false; cancelAnimationFrame(animation);video.pause();
+  $('play').replaceChildren(icon('play'));
+  $('play').setAttribute('aria-label','播放');
+}
+function start(){
+  if(playing)return;
+  if(time>=duration())seek(0);
+  playing=true;lastTick=performance.now();
+  $('play').replaceChildren(icon('pause')); $('play').setAttribute('aria-label','暂停');
+  if(mediaURL)video.play().catch(err=>{
+    if(err.name!=='AbortError'&&playing){stop();report('无法播放这段视频，请另选浏览器支持的文件。','error');}
+  });
+  tick();
+}
+$('play').onclick=video.onclick=()=>playing?stop():start();
+video.onpause=()=>{
+  if(playing&&video.paused&&video.readyState){time=video.currentTime;stop();update();}
+};
+video.onended=()=>{time=video.currentTime;stop();update();};
+$('mute').onclick=()=>{
+  video.muted=!video.muted; $('mute').replaceChildren(icon(video.muted?'mute':'sound'));
+  $('mute').setAttribute('aria-label',video.muted?'取消静音':'静音');
+};
+function showVideo(available){
+  video.hidden=$('mute').hidden=$('replace').hidden=$('detach').hidden=!available;
+  $('empty').hidden=available||preview;
+  $('poster').style.display=available?'none':'';
+  $('filmTag').textContent=available?'本机视频':'模拟放映';
+  time=0;renderList();
+}
+video.onloadedmetadata=()=>{
+  if(!mediaURL)return;
+  showVideo(true);report('已载入本机视频。播放时按 M 记下这一秒。');
+};
+video.onerror=()=>{
+  if(!mediaURL)return;
+  stop(); URL.revokeObjectURL(mediaURL);mediaURL='';
+  showVideo(false);report('浏览器无法播放该视频。可换一个 MP4 或 WebM，或继续模拟播放。','error');
+};
+function openVideo(file){
+  if(!file)return;
+  stop();if(mediaURL)URL.revokeObjectURL(mediaURL);
+  mediaURL=URL.createObjectURL(file);video.src=mediaURL;video.load();
+}
+$('detach').onclick=()=>{
+  stop();URL.revokeObjectURL(mediaURL);mediaURL='';
+  video.removeAttribute('src');video.load();
+  showVideo(false);report('已移除视频，时间轴保留。');
+};
+$('openVideo').onclick=$('replace').onclick=()=>$('videoFile').click();
+$('videoFile').onchange=event=>{openVideo(event.target.files[0]);event.target.value='';};
+$('stage').ondragover=e=>{e.preventDefault(); $('stage').classList.add('dropping');};
+$('stage').ondragleave=()=>$('stage').classList.remove('dropping');
+$('stage').ondrop=e=>{
+  e.preventDefault();$('stage').classList.remove('dropping');
+  openVideo(e.dataTransfer.files[0]);
+};
+for(const event of ['dragover','drop'])document.addEventListener(event,e=>e.preventDefault());
+
+let previous='';
+function renderPreview(){
+  const visible=[];
+  events.forEach((e,i)=>{
+    const at=e.unlock_at??e.at, end=e.reveal_at??at;
+    if(time>=at&&time<end+5)visible.push({e,i,at,shown:time>=end});
+  });
+  const key=visible.map(v=>v.i+'-'+v.shown+'-'+answers.get(v.i)).join(',');
+  if(previous===key)return;
+  previous=key;
+  $('liveCount').textContent=visible.length?'正在展示 '+visible.length+' 条':'等待触发';
+  const target=$('overlay'); target.replaceChildren();
+  $('ticker').hidden=!visible.length;
+  if(visible.length)$('ticker').firstElementChild.textContent=visible.at(-1).e.text;
+  if(!visible.length)target.append(node('p','到点后，吐槽和猜题会在这里出现。','emptyList'));
+  for(const {e,i,shown} of visible){
+    const card=node('div','','bubble');
+    card.append(badge(e.kind),node('p',e.text));
+    if(e.kind==='quiz'){
+      const pick=answers.get(i);
+      e.options.forEach((opt,j)=>{
+        const b=button(letters[j]+' · '+opt,()=>{answers.set(i,j);renderPreview();});
+        b.className=pick===j?'chosen':'';b.dataset.choice=j;
+        b.disabled=shown||pick!=null;card.append(b);
+      });
+      if(shown)card.append(node('p',(pick==null?'':pick===e.answer?'答对了 · ':'未答对 · ')+'答案 '+letters[e.answer]+' · '+e.options[e.answer],'answer'));
+      else card.append(node('small',stamp(e.reveal_at)+' 揭晓'));
+    }
+    target.append(card);
+  }
+}
+function setPreview(active){
+  preview=active;
+  $('monitor').hidden=!active;
+  $('timeline').hidden=$('composer').hidden=active;
+  $('preview').setAttribute('aria-pressed',String(active));
+  $('preview').replaceChildren(icon(active?'edit':'play'),active?'结束预演':'预演');
+  $('empty').hidden=!!mediaURL||active;
+  $('ticker').hidden=true;
+  $('compare').hidden=active||!receipt;
+  if(active){answers.clear();previous=null;update();}
+  report(active?'按播放键或拖动时间轴，体验朋友打开票根的效果。':'已回到编辑。');
+}
+$('preview').onclick=()=>setPreview(!preview);
+$('back').onclick=()=>setPreview(false);
+$('fromZero').onclick=()=>{answers.clear();seek(0);start();};
+
+// Responses are copies of the original events plus new reaction events.
+function renderCompare(){
+  $('compare').hidden=!receipt||preview;
+  const grid=$('pairs');grid.replaceChildren();
+  if(!receipt)return;
+  const rows=events.map(e=>({at:e.at,left:e,matched:false,right:[]}));
+  const extra=[];
+  for(const r of receipt){
+    const match=rows.find(a=>!a.matched&&JSON.stringify(a.left)===JSON.stringify(r));
+    if(match)match.matched=true;
+    else extra.push(r);
+  }
+  const matched=rows.filter(a=>a.matched).length;
+  $('matchInfo').textContent='匹配 '+matched+' 条 · 新反应 '+extra.length+' 条';
+  for(const r of extra){
+    let row,result='';
+    if(r.kind==='note'&&r.unlock_at){
+      const candidates=rows.filter(a=>a.matched&&a.left?.kind==='quiz'&&r.at>=a.at&&a.left.reveal_at===r.unlock_at&&
+        a.left.options.some((text,j)=>r.text==='我选了 '+letters[j]+' · '+text));
+      if(candidates.length===1){
+        row=candidates[0];
+        result=r.text.startsWith('我选了 '+letters[row.left.answer]+' · ')?'答对了':'未答对';
+      }
+    }
+    if(!row)row=rows.find(a=>a.at===r.at);
+    if(!row){row={at:r.at,right:[]};rows.push(row);}
+    row.right.push({r,result});
+  }
+  const head=node('div','','compareRow');
+  for(const title of ['时间','我的票根','朋友的反应'])head.append(node('span',title));
+  grid.append(head);
+  for(const row of rows.sort((a,b)=>a.at-b.at)){
+    const line=node('div','','compareRow');
+    const left=node('div','','compareCell'),right=node('div','','compareCell');
+    line.append(node('span',stamp(row.at,false),'mono'),left,right);
+    if(row.left)left.append(badge(row.left.kind),node('p',row.left.text));
+    if(row.left?.kind==='quiz')left.append(node('small','答案 '+letters[row.left.answer]+' · '+row.left.options[row.left.answer]));
+    for(const {r,result} of row.right){
+      right.append(node('p',r.text));
+      if(result)right.append(node('small',result,'answer'));
+    }
+    if(!row.right.length)right.append(node('small',row.matched?'—':'未匹配'));
+    grid.append(line);
+  }
+}
+$('closeCompare').onclick=()=>{receipt=null;renderCompare();};
+$('new').onclick=()=>{
+  if((events.length||formEdited)&&!confirm('新建会清空当前时间轴和输入内容，保留视频。继续吗？'))return;
+  stop();
+  if(preview)setPreview(false);
+  events=[];receipt=removed=null;dirty=false;fill();renderList();seek(0);
+  report('已新建空白票根。');
+};
+$('import').onclick=()=>$('ticketFile').click();
+$('readReceipt').onclick=()=>$('receiptFile').click();
+let readID=0;
+async function readTicket(input,isReceipt){
+  const file=input.files[0];input.value='';
+  if(!file)return;
+  const serial=++readID;
+  report('正在校验票根…','loading');
+  try{
+    requireThat(file.size<=limit,'票根须为不超过 64 KiB 的 UTF-8 文本。');
+    const bytes=await file.arrayBuffer();
+    if(serial!==readID)return;
+    const list=parseTicket(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+    if(isReceipt){
+      receipt=list;renderCompare();report('回执已载入，原票根和导出内容不变。');
+      $('compare').scrollIntoView({block:'nearest'});
+    }else{
+      if((events.length||formEdited)&&!confirm('打开新票根会替换当前时间轴和输入内容。继续吗？')){
+        report('已保留当前时间轴。');return;
+      }
+      stop();if(preview)setPreview(false);
+      events=list;receipt=removed=null;dirty=false;fill();renderList();seek(0);
+      report('已打开票根，共 '+events.length+' 个事件。');
+    }
+  }catch(err){failed(err);}
+}
+$('ticketFile').onchange=e=>readTicket(e.target,false);
+$('receiptFile').onchange=e=>readTicket(e.target,true);
+$('export').onclick=()=>{
+  try{
+    const {json}=ticket(events);
+    if(formEdited&&!confirm('表单中还有未保存的修改。只导出已加入时间轴的事件吗？'))return;
+    const link=node('a');link.download='Yiqikan.yqk-replay.json';
+    const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+    link.href=url;link.click(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+    dirty=false;report('已生成 '+events.length+' 条时间轴事件。分享前请核对内容。');
+  }catch(err){failed(err);}
+};
+document.addEventListener('keydown',e=>{
+  if(e.isComposing||e.repeat)return;
+  if(e.key==='Escape'&&preview)setPreview(false);
+  if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!preview){e.preventDefault();$('save').click();return;}
+  if(e.target.matches('input:not([type=range]), textarea')||e.altKey||e.metaKey||e.ctrlKey)return;
+  if(e.code==='Space'&&!e.target.matches('button')){e.preventDefault();$('play').click();}
+  if(e.code==='KeyM'&&!preview){e.preventDefault();$('stamp').click();}
+});
+window.addEventListener('beforeunload',e=>{
+  if(!dirty&&!formEdited)return;
+  e.preventDefault();e.returnValue=true;
+});
+$('play').append(icon('play'));
+fill();
+renderList();
+</script>
+</body>
+</html>

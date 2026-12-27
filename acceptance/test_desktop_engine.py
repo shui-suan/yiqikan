@@ -86,7 +86,9 @@ async def check_page(panel, engine, fallback):
     await panel.until("!!q('.cue.is-quiz')", 8)
     assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('.cue.is-quiz').getBoundingClientRect())")
     await click(panel, '[data-cue-pick="0"]')
-    await panel.until("q('.cue small').textContent.startsWith('选好了')", 5)
+    await panel.until("q('.cue.is-quiz small')?.textContent.startsWith('选好了')", 5)
+    confirmed = await call(panel, "replay.get", entry=await panel.js("last.entry"))
+    assert [q["choice"] for q in confirmed["quizzes"]] == [0], confirmed
     await shot(panel, "陪看-" + engine)
     print("通过  小面板当遥控：能插书签、拖进度、陪看猜题，没有放映窗和链接入口")
 

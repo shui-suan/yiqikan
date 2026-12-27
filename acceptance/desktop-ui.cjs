@@ -4416,6 +4416,45 @@ const asPanel = async (p, choose, preset, engine) => {
   }, engine);
 };
 
+check("伴侣跳转未确认时等播放器回报，答题只补交一次，换票后不沿用上次的选择", async (p, act, choose) => {
+  await asPanel(p, choose, "solo", "mpc-hc");
+  await p.waitForSelector(".yqk-co-seek");
+  await p.evaluate(async () => {
+    const mock = YqkPreview.mock;
+    await mock.request("control.pause", {});
+    await mock.request("control.seek", { pos: 3, mode: "absolute" });
+    await mock.request("window.open_replay", {});
+    asked.length = 0;
+    stub["replay.answer"] = () => { delete stub["replay.answer"]; throw { code: "STALE_MEDIA" }; };
+    stub["replay.get"] = () => new Promise(resolve => { window.probe = resolve; });
+  });
+  await p.click('[data-cue-pick="1"]');
+  await p.waitForFunction(() => !!window.probe);
+  assert.match(await p.innerText(".cue.is-quiz small"), /正在提交/);
+  await p.evaluate(async () => {
+    document.querySelector("[data-cue-pick]").click();
+    delete stub["replay.get"];
+    probe(await YqkPreview.mock.request("replay.get", { entry: YqkPreview.app.getState().playback.entry }));
+  });
+  await p.waitForFunction(() => document.querySelector(".cue.is-quiz small")?.textContent.startsWith("选好了"));
+  assert.deepEqual(await p.evaluate(() => sent("replay.answer").map(d => d.choice)), [1, 1]);
+  await p.evaluate(async () => {
+    await YqkPreview.mock.request("window.open_replay", {});
+    window.probe = null;
+    stub["replay.answer"] = () => { throw { code: "STALE_MEDIA" }; };
+    stub["replay.get"] = () => new Promise(resolve => { window.probe = resolve; });
+  });
+  await p.click('[data-cue-pick="0"]');
+  await p.waitForFunction(() => !!window.probe);
+  await p.evaluate(async () => {
+    delete stub["replay.get"];
+    const next = await YqkPreview.mock.request("window.open_replay", {});
+    probe(next);
+  });
+  assert.equal(await p.evaluate(() => sent("replay.answer").length), 3);
+  assert.doesNotMatch(await p.innerText(".cue.is-quiz small"), /选好了|正在提交/);
+});
+
 check("偏好设置里能换播放器：写明正在用哪个、重启后用哪个，取消当没点，出错留着原来的，旧宿主没有这一节", async (p, act, choose) => {
   await asPanel(p, choose, "empty");
   await act("drawer-settings");
