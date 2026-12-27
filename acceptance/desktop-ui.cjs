@@ -5736,9 +5736,20 @@ check("放映路线：片子不够留着灰的入口说差几部，自己挑和�
   assert.deepEqual([await p.evaluate(() => YqkPreview.app.getState().drawer.type), await p.innerText('.yqk-toast [data-act="drawer-route"], [class*=toast] [data-act="drawer-route"]')], ["settings", "选下一部"]);
   await p.click('.yqk-toast [data-act="drawer-route"], [class*=toast] [data-act="drawer-route"]');
   await reads(p, "第 2 / 5 层");
-  // 换了别的片子以后再放到头，不算这条路线的
+  // 路上片单换了顺序，再走一步，同名的两条还叫原来的编号
+  const shuffle = list => p.evaluate(({ ids, list }) => { const s = YqkPreview.app.getState(); YqkPreview.mock.hostEvent("queue.updated", { items: list.map(id => old.find(i => i.id === id)).map(i => ids.includes(i.id) ? { ...i, title: "", name: "", label: "", host: "www.bilibili.com" } : i), current_id: s.currentId, rev: s.queue.rev + 1 }); }, { ids: [rows[0].id, rows[2].id], list });
+  const twins = () => p.$$eval(".sp-node b", all => all.map(b => b.textContent).filter(t => t.startsWith("www.bilibili.com")));
+  await shuffle(rows.map(r => r.id));
+  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node b")].filter(b => b.textContent.startsWith("www.bilibili.com")).length === 2);
+  const called = await twins();
+  assert.deepEqual([...called].sort(), ["www.bilibili.com（第 1 条）", "www.bilibili.com（第 3 条）"]);
+  await shuffle(rows.map(r => r.id).reverse());
   await p.click('[data-sp="take"][data-value="1"]');
+  await p.waitForSelector(".sp-layer.now .sp-node.on");
+  assert.deepEqual(await twins(), called, "片单倒过来了，编号不跟着变");
   await shut(p);
+  await p.evaluate(() => { const s = YqkPreview.app.getState(); YqkPreview.mock.hostEvent("queue.updated", { items: old, current_id: s.currentId, rev: s.queue.rev + 1 }); });
+  // 换了别的片子以后再放到头，不算这条路线的
   const done = async () => (await ops()).filter(d => d.op === "complete").length, was = await done();
   await p.evaluate(() => { YqkPreview.app.getState().currentId = "别的片子"; film({ ended: false }); film({ ended: true, paused: true }); });
   await p.waitForTimeout(150);

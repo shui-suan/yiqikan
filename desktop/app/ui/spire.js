@@ -42,7 +42,7 @@
   function create({ st, client, call, icon, label, notify, play, changed, due }) {
     let mine = null, asking = false, view = null;            // mine 是一个人走的路线。没问到就是 null，入口不出现
     let busy = "", warn = null, told = "";                   // 一次只做一件事，地图关了也接着做完；told 是片尾已经报过的那一层
-    const names = new Map(), waits = new Set(), last = {};   // 排过的片名先记着，片单翻页或者移走以后还写得出来；last 是上回画的样子，看哪些是刚变的
+    const names = new Map(), rows = {}, waits = new Set(), last = {};   // 排过的片名先记着，片单翻页或者移走以后还写得出来；last 是上回画的样子，看哪些是刚变的
     const inRoom = scope => scope === "room";
     const state = scope => inRoom(scope) ? st.room.active && st.room.spire || null : mine;
     const idOf = (scope, it) => inRoom(scope) ? Number(it.id) : String(it.id);
@@ -58,7 +58,14 @@
     const airing = (scope, id) => String(id) !== current(scope) || !inRoom(scope) && !st.playback.loaded ? "" : free(scope) ? "end" : "on";
     const key = (scope, id) => (inRoom(scope) ? st.room.session : "me") + ":" + id;
     const title = (scope, id) => names.get(key(scope, id)) || "片单里没有这部了";
-    const learn = scope => { for (const it of items(scope)) names.set(key(scope, it.id), label(it)); };
+    /** 记下片名和在片单里排第几。离开第一层以后编号就不动了，片单怎么挪，同名的几条都不改口，新来的往后接着编。 */
+    const learn = scope => {
+      const s = state(scope), home = key(scope, ""), set = rows[scope]?.home === home && (s?.level > 1 || s?.phase === "watching" || s?.phase === "finished");
+      const no = set ? rows[scope].no : new Map();
+      let top = Math.max(0, ...no.values());
+      for (const it of items(scope)) { const id = idOf(scope, it); names.set(key(scope, id), label(it)); if (!no.has(id)) no.set(id, ++top); }
+      rows[scope] = { home, no };
+    };
     const ask = (scope, op, more = {}) => inRoom(scope) ? call("room.spire", { op, room_session: st.room.session, ...more }) : client.request("spire.session", { op, ...more });
 
     function took(next) {
@@ -173,7 +180,7 @@
       function chart(layers, s) {
         const map = make("div", "sp-map"), n = layers.length, run = boss(scope), choosing = s?.phase === "choosing", was = last[scope];
         const ids = [...new Set([...layers.flatMap(l => l.ids), ...(s?.path || []).map(x => x.selected)])], twin = (id, of) => ids.some(x => x !== id && of(x) === of(id));
-        const full = id => title(scope, id), cut = id => brief(full(id)), row = id => items(scope).findIndex(it => idOf(scope, it) === id) + 1;
+        const full = id => title(scope, id), cut = id => brief(full(id)), row = id => s ? rows[scope].no.get(id) : items(scope).findIndex(it => idOf(scope, it) === id) + 1;
         // 截短以后撞名的写全名；全名也一样的（没有片名的链接），写上是片单里第几条
         const film = (id, more) => ({ text: !twin(id, cut) ? cut(id) : !twin(id, full) || !row(id) ? full(id) : `${full(id)}（第 ${row(id)} 条）`, full: full(id), ...more });
         map.innerHTML = '<svg class="sp-wires" aria-hidden="true"></svg>';
@@ -410,7 +417,7 @@
       return view;
     }
     return { strip, mount, refresh, took, ended, live: scope => walking(state(scope)),
-      changed(where) { for (const look of [...waits]) look(); view?.changed(where); } };
+      changed(where) { if (state("room")) learn("room"); for (const look of [...waits]) look(); view?.changed(where); } };
   }
   global.YqkSpire = { create, pixel, brief };
 })(window);

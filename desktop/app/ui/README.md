@@ -4,7 +4,7 @@
 
 ## 文件清单
 - `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
-  - 按用途分三页，不按「装没装」分。外观一个位置一组（`SHELVES`），格子就是单选，点一下发一次 `market.toggle`，同组原来那款由服务端停用。没装过的先在组下面摆出说明和权限（`offer`），点了「安装并使用」才写入。形象是头像网格，用一次 `thumbnails:true` 的列表画完。功能页上面是主界面给的内置开关，下面是装上的功能插件。搜索是第四种视图，列出全部插件。
+  - 按用途分三页，不按「装没装」分。外观一个位置一组（`SHELVES`），格子就是单选，点一下发一次 `market.toggle`，同组原来那款由服务端停用。没装过的先在组下面摆出说明和权限（`offer`），点了「允许并使用」才写入，只发一次 `market.activate`，旧桥没有 `can_activate` 时走 `market.install`。形象是头像网格，用一次 `thumbnails:true` 的列表画完。功能页上面是主界面给的内置开关，下面是装上的功能插件。搜索是第四种视图，列出全部插件。
   - `pull()` 把一个查询的各页取齐再排，正在用的那款才不会落在后面看不见。几次查询的 `revision` 不一致就整页重取。
   - 重画走 `repaint()`：带 `data-keep` 的格子只要包没变就留着原来的节点，只抄新的状态，所以样张不闪、开关会滑过去、焦点不丢。以后加会动的东西，状态写在 `data-state`、`aria-*` 和 `title` 上，别写进格子里面。
   - 每格都用播放器自己的绘制：主题是 `YqkAppearance.theme(格子, 参数)`，进度条是 `YqkSeekbar.sample(格子, true)`，平时只有一张静图，鼠标指着才动。
@@ -34,6 +34,9 @@
 - `jump.js`：跳片头和撤销。跳转成功后叫 `seeked(from, to)`，不到 15 秒的不提示。能不能撤、剩几秒都问 `control.seek_state`，页面不自己记位置。
 - `nitro.js`：默契加速。按下时记住会话、条目和轮次，每 500 毫秒续一次，松手、失焦、换轮次只发一次 `false`，出错不重试。
 - `netcheck.js`：连接诊断。弹层开着才每秒问一次，复制的只有后端给的 `text`。
+- `updater.js`：应用内更新的弹层，右下角的更新按钮也从这里取进度。只发 `window.update_start`、`window.update_install`、`window.update_cancel`，进度听 `window.update_progress`。失败只说原因，重试由用户点。`st.updates` 里没有 `phase` 是旧宿主，照旧打开发布页。
+- `parts.js`：插件市场的「组件」页，`window.state.components` 为真才有。打开时查一次 `window.components`，之后只听 `window.component_progress`，不轮询。要替换已有文件时先在原地问一句，确认了才带 `replace: true`。
+- `spire.js` 和 `spire.css`：放映路线。`YqkSpire.create({ st, client, call, icon, label, notify, play, changed, due })` 返回 `{ strip, mount, refresh, took, ended, live, changed }`。打开就向后端要一条排好的，层数、票数、抽中谁都以后端为准。一个人看时点哪部放哪部，片子放到头自己上一层；房间里只有房主推进，正在放的不打断。写操作发一次就等房间状态，2.5 秒没动静恢复按钮，不重发。没有片名的几条链接按出发时的片单编号，路上不改口。真窗口验收用 `acceptance/test_desktop_route.py` 和 `test_desktop_tools.py --only season`。
 - 每秒一次的进度更新只走 `controls.js` 的 `tick()`，跟着进度变的字要放在那里，`update()` 不会每秒都跑。
 - 音轨和字幕时间在 `controls.js` 的弹层里。打开弹幕、字幕、音轨这组菜单时才查 `control.audio_tracks`，不到两条不显示。字幕时间只在 `can_delay` 为真时出现，每按一下按顺序发一次 `step`，以后端返回的 `delay` 为准。
 - `keys.js`：快捷键和手势速查，只有一张表和小图，不监听按键。`YqkKeys.html({ seats, single })` 给出内容，放映窗里由 `controls.js` 的弹层显示（`tools.show("keys")`，摆在画面正中并挖孔），面板里是抽屉 `keys`。改了快捷键要同时改这张表。
@@ -62,7 +65,7 @@
 ## 放映窗的上下栏和功能页
 
 - 面板页同样收到放映窗的 `wide`、`fullscreen`、`pip`，但不加 `.cinema`，排版始终不变。
-- 双窗口的放映窗默认自动收起上下栏：画面铺满窗口，停 2.5 秒后上下栏和侧边按钮一起收走。按 `W` 或点图钉改为固定，选择记在 `window.json` 的 `bars`（`auto` / `fixed`）。单窗口的宽屏行为不变。
+- 双窗口的放映窗默认自动收起上下栏：画面铺满窗口，停 2.5 秒后上下栏和侧边按钮一起收走。收着的时候，鼠标靠近下沿才露出整排播控，碰到上沿只露标题栏，靠到两边只露锁和拉耳，在画面中间动什么都不出来。位置由宿主的 `window.pointer` 给出，没有四边标记的旧宿主照旧整排唤醒。按 `W` 或点图钉改为固定，选择记在 `window.json` 的 `bars`（`auto` / `fixed`）。单窗口的宽屏行为不变。
 - 收放动画由宿主裁切窗口完成。`client.js` 给上下栏的洞标上 `edge: "top" | "bottom"`，收起时页面先加 `.tucking` 并保留 190 毫秒，再换成 `.idle` 或 `.locked`。上下栏本身不要写位移动画。
 - 插件、设置、回收站等功能页只在面板里打开。放映窗请求时通过 `window.go` 转给面板，不再自己开一份侧栏。全屏或需要携带内容时，才在画面右侧用浮动卡片显示。
 
