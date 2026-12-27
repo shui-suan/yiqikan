@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import threading
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts", "yiqikan"))
@@ -638,7 +639,8 @@ async def rooms(tmp):
 async def watch_history(tmp):
     print("\n--- watch history")
     from yqk.history import History
-    History.SAVE_EVERY = 1000.0                   # only the first save, pauses, ends and shutdown
+    # Keep the real cadence for first writes. A 1000 s interval can suppress
+    # even the first notification on a just-booted CI runner.
     A = Client("hist", tmp, 1, None, {"long.mkv": 600.0, "other.mkv": 300.0, "clip.mkv": 30.0},
                control=True, plugins="", auto_connect="no")
     await A.start()
@@ -654,9 +656,10 @@ async def watch_history(tmp):
     A.mpv.load_delay = 0.15
     check(await until(lambda: any(p.get("ready") and p.get("has_video") for p in e.seen("playback.updated")), 3),
           "playback.updated says when the first picture is there")
-    A.mpv.user_seek(30.0)
+    A.mpv.user_seek(3.0)  # stay below MIN_WATCHED until the position under test
     await asyncio.sleep(0.2)
     check(A.bridge.playback_state()["ready"], "a seek does not make it wait again")
+    check(not e.seen("history.updated"), "no history entry before ten seconds")
     A.mpv.user_seek(120.0)
     check(await until(lambda: e.seen("history.updated"), 4), "after ten seconds it is remembered, and the page is told")
     first = e.seen("history.updated")[-1]["items"]
@@ -692,12 +695,11 @@ async def watch_history(tmp):
     r = await e.ask("history.resume", id=hid)
     check(r["ok"] and (A.pos() or 0) < 3, "a seen video starts from the beginning")
 
-    History.SAVE_EVERY = 0.5
-    check((await e.ask("history.clear"))["data"] == {"enabled": True, "items": []}, "history.clear empties it")
-    A.mpv.user_seek(200.0)
-    await asyncio.sleep(2.0)
-    check(A.bridge.history.load() == [], "the video that keeps playing does not put itself back")
-    History.SAVE_EVERY = 1000.0
+    with patch.object(A.bridge.history, "SAVE_EVERY", 0.5):
+        check((await e.ask("history.clear"))["data"] == {"enabled": True, "items": []}, "history.clear empties it")
+        A.mpv.user_seek(200.0)
+        await asyncio.sleep(2.0)
+        check(A.bridge.history.load() == [], "the video that keeps playing does not put itself back")
 
     A.mpv._set("vid", False)
     check((await e.ask("open", input=A.path("clip.mkv")))["ok"], "a 30 s clip")
@@ -729,13 +731,13 @@ async def watch_history(tmp):
     h.enabled = True
 
     check((await e.ask("open", input=A.path("other.mkv")))["ok"], "back to the other video")
-    A.mpv.user_seek(200.0)
-    await asyncio.sleep(1.5)
-    e.close()
-    await A.stop()
+    with patch.object(A.bridge.history, "SAVE_EVERY", float("inf")):
+        A.mpv.user_seek(200.0)
+        await asyncio.sleep(1.5)
+        e.close()
+        await A.stop()
     saved = [x for x in History(A.bridge.store.dir).load() if x.get("local_path") == A.path("other.mkv")]
     check(saved and abs(saved[0]["pos"] - 200) < 3, "closing the player saves where it was")
-    History.SAVE_EVERY = 15.0
 
 
 async def main():
