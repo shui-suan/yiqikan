@@ -8,10 +8,15 @@ video and the times. See docs/TEST10_HOST_API.md.
 """
 from __future__ import annotations
 
+from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import logging
 import os
+import re
+import secrets
 import time
+import unicodedata
 
 from .common import BridgeError, as_number, as_pos, room_title, without_paths
 from .media import host_of, is_url, normalize_url
@@ -287,3 +292,173 @@ class History:
         changed = self.note(ended)
         self.session = None
         return changed
+
+
+# Explicit bookmarks are independent of automatic history, even when the latter
+# is disabled. Keep only a media digest, never the filename or playback URL.
+BOOKMARKS_PER_MEDIA = 80
+BOOKMARK_LIMIT = 2000
+BOOKMARK_BYTES = 2 * 1024 * 1024
+_MEDIA_HASH = re.compile("[0-9a-f]{64}")
+_BOOKMARK_ID = re.compile("b_[0-9a-f]{24}")
+
+
+def media_id(key):
+    """Only the digest of the bridge's canonical identity belongs on disk."""
+    if not isinstance(key, str) or not key or re.search(r"[\ud800-\udfff]", key):
+        raise BridgeError("BAD_REQUEST", "无法识别当前影片")
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def _check_media(media):
+    if not isinstance(media, str) or not _MEDIA_HASH.fullmatch(media):
+        raise BridgeError("BAD_REQUEST", "无法识别当前影片")
+
+
+def _valid_note(value):
+    return (isinstance(value, str) and len(value) <= 80
+            and all(unicodedata.category(c) not in ("Cc", "Cs", "Zl", "Zp", "Cf")
+                    or c == "\u200d" for c in value)
+            and len(value.encode("utf-8")) <= 240)
+
+
+def _valid_bookmark(item):
+    return (isinstance(item, dict) and item.keys() - {"highlight"} == {"id", "media", "ms", "note"}
+            and type(item.get("highlight", False)) is bool
+            and isinstance(item["id"], str) and _BOOKMARK_ID.fullmatch(item["id"])
+            and isinstance(item["media"], str) and _MEDIA_HASH.fullmatch(item["media"])
+            and type(item["ms"]) is int and 0 <= item["ms"] <= 10_000_000_000
+            and _valid_note(item["note"]))
+
+
+def _public_bookmark(item):
+    return {"id": item["id"], "pos": item["ms"] / 1000, "note": item["note"],
+            "highlight": item.get("highlight", False)}
+
+
+def _for_media(items, media):
+    return sorted((i for i in items if i["media"] == media), key=lambda i: i["ms"])
+
+
+def _find_mark(items, media, bid):
+    if not isinstance(bid, str) or not _BOOKMARK_ID.fullmatch(bid):
+        raise BridgeError("BAD_REQUEST", "无效的书签编号")
+    for item in items:
+        if item["media"] == media and item["id"] == bid:
+            return item
+    raise BridgeError("BOOKMARK_NOT_FOUND", "当前影片没有这条书签，请刷新后重试")
+
+
+def _ticket_title(value):
+    # Never truncate suspicious metadata to a seemingly safe prefix. Restrict
+    # the whole normalized label, including Markdown punctuation and URL tokens.
+    fallback = "本机影片"
+    if not isinstance(value, str) or not 1 <= len(value) <= 120:
+        return fallback
+    value = unicodedata.normalize("NFKC", value).strip(" ")
+    value = re.sub(r"\.(?:mkv|mp4|webm|avi|mov|flv|m4v|ts|wmv)\Z", "", value, flags=re.I)
+    if (not value or len(value) > 120 or "yqk4-" in value.lower()
+            or re.search(r"[A-Za-z0-9_-]{32,}", value)
+            or not all(c.isalnum() or c in " ·—–-、,《》「」()!?'’" for c in value)):
+        return fallback
+    return value
+
+
+def _ticket_stamp(ms):
+    seconds, fraction = divmod(ms, 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{fraction:03d}"
+
+
+class Bookmarks:
+    def __init__(self, data_dir, *, lock_timeout=3.0):
+        self.path = os.path.join(data_dir, "bookmarks.json")
+        self.lock = os.path.join(data_dir, "bookmarks.lock")
+        self.lock_timeout = lock_timeout
+
+    def _read(self):
+        raw = read_personal(self.path, BOOKMARK_BYTES)
+        if raw is None:
+            return [], None
+        data = personal_json(raw)
+        if data is None:
+            return [], raw
+        valid, seen, counts = [], set(), Counter()
+        for item in data["items"]:
+            if not _valid_bookmark(item) or item["id"] in seen:
+                continue
+            counts[item["media"]] += 1
+            if len(valid) >= BOOKMARK_LIMIT or counts[item["media"]] > BOOKMARKS_PER_MEDIA:
+                raise BridgeError("STORAGE_ERROR", "书签数量超限，已保留原文件")
+            seen.add(item["id"])
+            valid.append(item)
+        return valid, raw if len(valid) != len(data["items"]) else None
+
+    @contextmanager
+    def _edit(self):
+        try:
+            with file_lock(self.lock, self.lock_timeout):
+                items, rejected = self._read()
+                yield items
+                if rejected is not None:
+                    preserve_damaged(self.path, rejected)
+                write_json(self.path, {"v": 1, "items": items})
+        except OSError:
+            raise BridgeError("STORAGE_ERROR", "无法保存书签，请检查本机存储空间和写入权限") from None
+
+    @staticmethod
+    def _page(items, media):
+        return {"items": [_public_bookmark(i) for i in _for_media(items, media)], "limit": BOOKMARKS_PER_MEDIA}
+
+    def page(self, media):
+        _check_media(media)
+        items, rejected = self._read()
+        page = self._page(items, media)
+        if rejected is not None:
+            page["warning"] = "已跳过损坏的书签，下次保存前会备份原文件。"
+        return page
+
+    def get(self, media, bid):
+        _check_media(media)
+        return _public_bookmark(_find_mark(self._read()[0], media, bid))
+
+    def add(self, media, pos, note="", highlight=False):
+        _check_media(media)
+        pos = as_pos(pos)
+        if pos is None:
+            raise BridgeError("BAD_REQUEST", "无效的书签时间")
+        if type(highlight) is not bool:
+            raise BridgeError("BAD_REQUEST", "高能标记须为开关值")
+        if not _valid_note(note):
+            raise BridgeError("BAD_REQUEST", "备注请用单行文字，最多 80 个字符且不超过 240 字节")
+        with self._edit() as items:
+            if len(items) >= BOOKMARK_LIMIT:
+                raise BridgeError("BOOKMARK_FULL", "本机书签已满，请先删除不需要的书签")
+            if sum(i["media"] == media for i in items) >= BOOKMARKS_PER_MEDIA:
+                raise BridgeError("BOOKMARK_FULL", "当前影片书签已满，请先删除不需要的书签")
+            item = {"id": "b_" + secrets.token_hex(12), "media": media,
+                    "ms": round(pos * 1000), "note": note.strip(), "highlight": highlight}
+            items.append(item)
+        return _public_bookmark(item)
+
+    def remove(self, media, bid):
+        _check_media(media)
+        with self._edit() as items:
+            items.remove(_find_mark(items, media, bid))
+        return self._page(items, media)
+
+    def ticket(self, media, title):
+        """Notes, identities and source fields are never interpolated here."""
+        _check_media(media)
+        items, rejected = self._read()
+        if rejected is not None:
+            raise BridgeError("STORAGE_ERROR", "有书签损坏，请先检查本机书签再导出票根")
+        marks = _for_media(items, media)
+        lines = ["# 一起看 · 观影票根", "", f"**影片** {_ticket_title(title)}", "", f"## 书签（{len(marks)}）", ""]
+        for n, item in enumerate(marks, 1):
+            label = "高能" if item.get("highlight") else "书签"
+            lines.append(f"- {_ticket_stamp(item['ms'])} · {label} {n:02d}")
+        if not marks:
+            lines.append("暂未添加书签。")
+        return "\n".join(lines) + "\n"
