@@ -5033,7 +5033,24 @@ check("选了 IPv6 说清楚谁连得上，没加方括号当场拦住，网络�
   await p.waitForFunction(() => /系统拒绝了 IPv6 连接/.test(document.querySelector("#yqk-form-join .yqk-form-alert").textContent));
 });
 
-test("正式页面：粘贴分享文案先开链接窗口，拖文件夹给出选择按钮，选文件夹不限时", async t => {
+check("小面板只在本机展示播放文件名，换片后文字和悬停提示都清掉", async (p, act, choose) => {
+  await asPanel(p, choose, "solo", "mpv");
+  await p.evaluate(async () => {
+    const { mock, app } = YqkPreview;
+    await mock.request("control.pause", {});
+    const pb = { ...app.getState().playback, loaded: true, entry: 11, kind: "file", title: "（隐藏的文件名）" };
+    window.nextFilm = more => mock.hostEvent("playback.updated", { ...pb, ...more });
+    nextFilm({ local_title: "私人片名 & 01.mkv" });
+  });
+  const title = () => p.locator(".yqk-mini-bar .yqk-hero-title").evaluate(el => [el.textContent, el.title]);
+  assert.deepEqual(await title(), ["私人片名 & 01.mkv", "私人片名 & 01.mkv"]);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().playback.title), "（隐藏的文件名）");
+  await p.evaluate(() => nextFilm({ entry: 12, kind: "url", title: "新影片" }));
+  assert.deepEqual(await title(), ["新影片", "新影片"]);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().playback.local_title), "");
+});
+
+test("正式页面：粘贴分享文案先开链接窗口，单个文件夹直接加入我的片单，缺少文件对象时仍可手选", async t => {
   const app = path.resolve(__dirname, "../desktop/app"), errors = [];
   const c = await browser.newContext({ viewport: { width: 1180, height: 720 }, locale: "zh-CN" });
   t.after(async () => { await c.close(); assert.deepEqual(errors, []); });
@@ -5050,8 +5067,12 @@ test("正式页面：粘贴分享文案先开链接窗口，拖文件夹给出�
     mock.setEngine("mpv");
     window.host = { state: { bridge: true, player: true, role: "combined", player_visible: true, panel_visible: true }, asked: [], event: (type, payload) => post({ event: true, type, payload }) };
     mock.onEvent(e => e.type.startsWith("window.") || host.event(e.type, e.payload));
-    const reply = async ({ id, type, payload }) => {
+    const reply = async ({ id, type, payload }, files) => {
       host.asked.push([type, payload]);
+      if (type === "window.drop") {
+        host.dropped = files.map(f => f.name);
+        return post({ id, ok: true, data: { folder: true, added: 5, duplicates: 2, total: 8, rev: 3 } });
+      }
       if (type === "window.open_folder") { host.answer = data => post({ id, ok: true, data }); return; }
       const mine = { "window.state": host.state, "window.compact": host.state, "window.video": null };
       try { post({ id, ok: true, data: type in mine ? mine[type] : await mock.request(type, payload) }); }
@@ -5079,17 +5100,33 @@ test("正式页面：粘贴分享文案先开链接窗口，拖文件夹给出�
   // 拖来的：文案和文件夹都读不到第二次，当场就要记下
   const drop = (text, folder) => p.evaluate(([text, folder]) => {
     const r = document.querySelector("#video-slot").getBoundingClientRect(), e = new DragEvent("drop", { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
-    Object.defineProperty(e, "dataTransfer", { value: { types: folder ? ["Files"] : ["text/plain"], files: folder ? [new File([], "第一季")] : [], items: folder ? [{ webkitGetAsEntry: () => ({ isDirectory: true }) }] : [], getData: type => type === "text/plain" ? text : "", effectAllowed: "all", dropEffect: "none" } });
+    const entries = folder ? [{ kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }) }] : [];
+    const files = folder && folder !== "missing" ? [new File([], "第一季")] : [];
+    if (folder === "mixed") {
+      entries.push({ kind: "file", webkitGetAsEntry: () => ({ isDirectory: false }) });
+      files.push(new File([], "EP1.mkv"));
+    }
+    Object.defineProperty(e, "dataTransfer", { value: { types: folder ? ["Files"] : ["text/plain"], files, items: entries,
+      getData: type => type === "text/plain" ? text : "", effectAllowed: "all", dropEffect: "none" } });
     document.querySelector("#video-slot").dispatchEvent(e);
   }, [text, folder]);
   await drop("推荐 BV1xx411c7mD 这个", false);
   await p.clock.runFor(200);
   await p.waitForFunction(() => document.querySelector("#yqk-url-input")?.value === "https://www.bilibili.com/video/BV1xx411c7mD/");
   await p.click('[data-act="drawer-close"]');
+  await drop("", "mixed");
+  await p.clock.runFor(200);
+  assert.match(await p.innerText("#yqk-toast"), /单独拖入一个视频文件夹/);
+  assert.equal(await p.evaluate(() => sent("window.drop").length), 0);
   await drop("", true);
   await p.clock.runFor(200);
+  assert.deepEqual(await p.evaluate(() => [sent("window.drop"), host.dropped]), [[{ mode: "folder" }], ["第一季"]]);
+  assert.match(await p.innerText("#yqk-toast"), /我的片单加了 5 部，另外 2 部本来就在里面/);
+  assert.deepEqual(await p.evaluate(() => ["window.open_folder", "open", "queue.add", "plugin.call"].map(t => sent(t).length)), [0, 0, 0, 0]);
+  await drop("", "missing");
+  await p.clock.runFor(200);
   await p.click('#yqk-toast [data-act="pick-folder"]');
-  assert.equal(await p.evaluate(() => sent("window.drop").length), 0, "文件夹不当影片打开");
+  assert.equal(await p.evaluate(() => sent("window.drop").length), 1, "没有 File 时不发送空投放");
   await p.clock.runFor(180000);                            // 选了三分钟
   await p.evaluate(() => host.answer({ cancelled: false, added: 12, duplicates: 0, total: 15, rev: 4 }));
   await p.clock.runFor(200);
@@ -5308,6 +5345,233 @@ check("投票选片：默认匿名，票数等房间发回来，否决要点两�
   await p.evaluate(() => { YqkPreview.mock.setBallot({ phase: "idle", round: "ra", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [] }); YqkPreview.mock.setBallot({ phase: "open", round: "rb", eligible: true, submitted: null, picked: null, banned: null, winner: null, items: [] }); });
   await p.waitForFunction(() => /房主开了一轮投票选片/.test(toastText()));
   assert.match(await p.innerText('.yqk-list-head-ops [data-act="drawer-ballot"]'), /投票中/);
+});
+
+// ---------------------------------------------------------------- 放映路线
+const openRoute = async (p, scope) => { await p.locator(`.sp-strip[data-scope="${scope}"]`).first().click(); await p.waitForSelector(".sp-body > *"); };
+const nodes = (p, sel = ".sp-node") => p.$$eval(sel, all => all.map(n => n.querySelector("b").textContent));
+const press = (p, op) => p.locator(`[data-sp="${op}"]:not(:disabled)`).first().click();
+const reads = (p, text) => p.waitForFunction(text => document.querySelector(".yqk-route").innerText.includes(text), text);
+
+check("放映路线：一个人挑片排线，点两部换位置，从下往上爬，没走的岔路划掉，徽章一层一格，战报只当文字", async (p, act, choose) => {
+  await asPanel(p, choose, "solo", "mpv");
+  await p.evaluate(async () => {
+    window.film = more => YqkPreview.mock.hostEvent("playback.updated", { ...YqkPreview.app.getState().playback, ...more });
+    await YqkPreview.mock.request("queue.add", { items: ["<b>雨夜</b>", "列车", "老电视", "散场以后"].map((title, i) => ({ input: `https://www.bilibili.com/video/BV1xx411c7m${i}/`, title })) });
+  });
+  const ops = () => p.evaluate(() => sent("spire.session").filter(d => d.op !== "get"));
+  await openRoute(p, "personal");
+  assert.deepEqual([await p.innerText('[data-sp="plan"]'), await p.locator('[data-sp="plan"]').isDisabled()], ["挑了 0 部，至少 3 部", true]);
+  const list = await p.$$eval(".sp-pick", all => all.map(b => ({ id: b.dataset.value, name: b.querySelector("span").textContent })));
+  assert.equal(list.length, 7);
+  for (const i of [3, 0, 2, 1, 4, 5, 6]) await p.locator(".sp-pick").nth(i).click();
+  assert.deepEqual(await p.$$eval(".sp-pick i", all => all.map(i => i.textContent)), ["2", "4", "3", "1", "5", "6", "7"], "按点的顺序编号");
+  await press(p, "plan");
+  await p.waitForSelector(".sp-map");
+  assert.deepEqual((await ops()).at(-1), { op: "plan", ids: [3, 0, 2, 1, 4, 5, 6].map(i => list[i].id) });
+  const name = i => list[i].name;
+  assert.deepEqual(await nodes(p), [name(3), name(0), name(2), name(1), name(4), "盲盒", name(6)]);
+  assert.equal((await p.innerText(".sp-map")).includes(name(5)), false, "盲盒里是哪部，排的时候也不写在图上");
+  const tops = await p.$$eval(".sp-layer", all => all.map(l => l.querySelector(".sp-node").getBoundingClientRect().top));
+  assert.deepEqual(tops, [...tops].sort((a, b) => b - a), "开场在最下面，压轴在最上面");
+  assert.equal(await p.locator(".sp-node b b").count(), 0, "片名只当文字");
+  // 点两部换位置，不用再问后端
+  const n = (await ops()).length;
+  await p.locator(".sp-node").nth(0).click();
+  await p.locator(".sp-node").nth(2).click();
+  assert.deepEqual([(await nodes(p)).slice(0, 3), (await ops()).length], [[name(2), name(0), name(3)], n]);
+  await press(p, "start");
+  await reads(p, "第 1 层，共 5 层");
+  const begun = (await ops()).at(-1);
+  assert.match(begun.round, /^[0-9a-f]{16}$/);
+  assert.deepEqual(begun.layers, [{ kind: "watch", ids: [list[2].id] }, { kind: "fork", ids: [list[0].id, list[3].id] }, { kind: "fork", ids: [list[1].id, list[4].id] }, { kind: "blind", ids: [list[5].id] }, { kind: "watch", ids: [list[6].id] }]);
+  assert.deepEqual([await p.locator(".sp-shelf span").count(), await p.locator(".sp-shelf .own").count(), await p.locator(".sp-node.hot").count()], [5, 0, 1]);
+  // 定下这部不等于开播，现在放才去放；放着的时候主按钮换成往下走
+  await press(p, "resolve");
+  await reads(p, "什么时候放由你");
+  assert.equal(await p.evaluate(() => sent("queue.select").length), 0);
+  await press(p, "play");
+  await p.waitForFunction(id => String(YqkPreview.app.getState().currentId) === id && !document.querySelector(".yqk-route"), list[2].id);
+  assert.match(await p.innerText('.sp-strip[data-scope="personal"]'), /第 1 层，共 5 层\s*正在看这一层/);
+  await openRoute(p, "personal");
+  await reads(p, "正在放这部");
+  assert.deepEqual([await p.locator('[data-sp="play"]').count(), await p.locator('[data-sp="complete"].primary').count()], [0, 1]);
+  await press(p, "complete");
+  await reads(p, "第 2 层，共 5 层");
+  assert.deepEqual([await p.locator(".sp-shelf .own").count(), await p.locator('[data-sp="resolve"]').isDisabled()], [1, true], "没选哪边就走不了");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector(".sp-node.hot > i"), "::after").animationName), "none");
+  await p.emulateMedia({ reducedMotion: "no-preference" });
+  await p.click('[data-sp="pick"][data-value="2"]');
+  await p.waitForFunction(() => document.querySelector('[data-sp="pick"][data-value="2"]').getAttribute("aria-pressed") === "true");
+  await press(p, "resolve");
+  await p.waitForSelector(".sp-node.miss");
+  assert.deepEqual([await nodes(p, ".sp-node.miss"), await nodes(p, ".sp-node.on")], [[name(0)], [name(2), name(3)]]);
+  assert.match(await p.locator(".sp-node.miss").innerText(), /没走的岔路/);
+  for (const width of [300, 440]) {
+    await p.setViewportSize({ width, height: 640 });
+    await p.waitForTimeout(80);
+    assert.equal(await p.evaluate(() => [".sp-body", ".sp-map", ".sp-foot"].some(s => { const el = document.querySelector(s); return el.scrollWidth > el.clientWidth + 1; })), false, width + " 宽时不横着溢出");
+  }
+  await press(p, "complete");
+  await reads(p, "第 3 层，共 5 层");
+  await p.click('[data-sp="pick"][data-value="1"]');
+  await press(p, "resolve");
+  await press(p, "complete");
+  await reads(p, "盒里有 1 部");
+  assert.equal((await p.innerText(".yqk-route")).includes(name(5)), false, "没开之前不说是哪部");
+  await press(p, "resolve");
+  await p.waitForFunction(name => [...document.querySelectorAll(".sp-node.on b")].some(b => b.textContent === name), name(5));
+  await press(p, "complete");
+  await reads(p, "第 5 层，共 5 层");
+  await press(p, "resolve");
+  await press(p, "complete");
+  await p.waitForSelector(".sp-report");
+  assert.deepEqual([await p.locator(".sp-shelf .own").count(), await p.innerText(".sp-seal"), await p.locator(".sp-node.miss").count()], [5, "登顶", 2]);
+  assert.match(await p.innerText(".sp-report"), /遗憾岔路\s+第 2 层 · 左路[\s\S]*星章 × 2 · 罗盘 × 2 · 月石 × 1/);
+  assert.deepEqual([(await p.innerText(".sp-report")).includes("<b>雨夜</b>"), await p.locator(".sp-report b").count()], [true, 0], "战报不当网页解析");
+  await press(p, "copy");
+  await p.waitForFunction(() => /战报已复制/.test(toastText()));
+  assert.match(await p.evaluate(() => sent("window.copy_text").at(-1).text), /^# 今晚的放映路线\n/);
+  await p.waitForTimeout(400);
+  assert.deepEqual(await redrawn(p), [], "心跳没变化就不重画");
+  await press(p, "again");
+  await reads(p, "按想看的顺序点");
+});
+
+check("放映路线：房间里点了先等房间回话，票可以改，票数一样走左边，盲盒匿名塞一部，晚来的旁观，定哪部由房主点", async (p, act, choose) => {
+  await asPanel(p, choose, "room", "mpv");
+  assert.equal(await p.locator('.sp-strip[data-scope="room"]').count(), 0, "旧房间没有这一项");
+  const host = on => p.evaluate(on => YqkPreview.mock.setRoute({ host: on }), on);
+  await p.evaluate(() => YqkPreview.mock.setRoute(true));
+  await host(true);
+  const ops = () => p.evaluate(() => sent("plugin.call").filter(d => d.action === "room.spire").map(d => d.args));
+  const spire = more => p.evaluate(more => YqkPreview.mock.setRoute(more), more);
+  await openRoute(p, "room");
+  const usable = await p.$$eval(".sp-pick", all => all.map(b => b.dataset.value));
+  assert.ok(usable.length === 6 && usable.every(id => /^\d+$/.test(id)), "房间里只排有数字编号的");
+  for (let i = 0; i < 6; i++) await p.locator(".sp-pick").nth(i).click();
+  await press(p, "plan");
+  await p.waitForSelector(".sp-map");
+  assert.match(await p.innerText(".sp-map"), /2 部里抽一部/);
+  await p.click('[data-sp="open"]');
+  assert.match(await p.innerText(".sp-map"), /大家投，开了才知道/);
+  await press(p, "start");
+  await reads(p, "第 1 层，共 4 层");
+  const begun = (await ops()).at(-1);
+  assert.deepEqual([begun.op, begun.layers.map(l => [l.kind, l.ids.length]), begun.layers.flatMap(l => l.ids).every(Number.isSafeInteger)], ["start", [["watch", 1], ["fork", 2], ["blind", 0], ["watch", 1]], true]);
+  assert.ok(begun.room_session && /^[0-9a-f]{16}$/.test(begun.round));
+  await press(p, "resolve");
+  await press(p, "complete");
+  await reads(p, "第 2 层，共 4 层");
+  // 点了不自己加票；房间一直没回话，过一会儿能再点
+  await p.evaluate(() => { stub["plugin.call"] = () => ({ submitted: true }); });
+  const side = n => p.locator(`[data-sp="pick"][data-value="${n}"]`);
+  await side(2).click();
+  assert.deepEqual([await side(2).locator("small").innerText(), await side(2).isDisabled()], ["0 票", true]);
+  await p.evaluate(() => { delete stub["plugin.call"]; });
+  await p.waitForFunction(() => !document.querySelector('[data-sp="pick"]').disabled, null, { timeout: 3500 });
+  await side(2).click();
+  await reads(p, "1 票，你投的");
+  await side(1).click();
+  await p.waitForFunction(() => /1 票，你投的/.test(document.querySelector('[data-sp="pick"][data-value="1"]').innerText) && /0 票/.test(document.querySelector('[data-sp="pick"][data-value="2"]').innerText));
+  await spire({ votes: [1, 1] });
+  const both = await nodes(p, ".now .sp-node");
+  await host(false);
+  assert.equal(await p.locator('[data-sp="resolve"], [data-sp="cancel"]').count(), 0, "定哪边、收掉都只有房主有");
+  await reads(p, "由房主来定");
+  await host(true);
+  await press(p, "resolve");
+  await p.waitForSelector(".sp-node.miss");
+  assert.deepEqual(await nodes(p, ".sp-node.miss"), [both[1]], "票数一样走左边");
+  await reads(p, "已经排到下一位");
+  await press(p, "complete");
+  await reads(p, "盒子还空着");
+  assert.equal(await p.locator('[data-sp="resolve"]').isDisabled(), true, "空盒子开不了");
+  // 晚进来的只能看
+  await spire({ eligible: false });
+  await reads(p, "这一轮先旁观");
+  assert.equal(await p.locator(".sp-foot form").count(), 0);
+  await spire({ eligible: true });
+  await host(false);
+  assert.equal(await p.locator(".sp-foot [name=title]").isVisible(), false, "填了链接才问叫什么");
+  await pasteInto(p, ".sp-foot [name=url]", "【线性代数】 https://b23.tv/Abc012 复制打开");
+  await p.waitForFunction(() => document.querySelector(".sp-foot [name=url]").value === "https://b23.tv/Abc012");
+  assert.equal((await ops()).some(d => d.op === "submit"), false, "分享文案只取出链接，塞不塞自己点");
+  await p.fill(".sp-foot [name=url]", "https://www.bilibili.com/video/BV1qW4y1a7fU/?spm_id_from=333.337&p=3&vd_source=abc");
+  await p.fill(".sp-foot [name=title]", "<i>秘密</i>");
+  await spire({ pool: 1 });
+  assert.deepEqual([await p.inputValue(".sp-foot [name=title]"), await p.evaluate(() => document.activeElement.name)], ["<i>秘密</i>", "title"], "别人塞的时候，我填到一半的还在");
+  await p.click(".sp-foot form .primary");
+  await reads(p, "你的已经塞进去了");
+  const mine = (await ops()).at(-1);
+  assert.deepEqual([mine.op, mine.url, mine.title], ["submit", "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3", "<i>秘密</i>"]);
+  assert.equal((await p.innerText("body")).includes("秘密"), false, "没开盒之前谁都看不到");
+  await host(true);
+  await press(p, "resolve");
+  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node.on b")].some(b => b.textContent === "<i>秘密</i>"));
+  // 路线换了一步，没开着地图的成员收到一声
+  await act("drawer-close");
+  await host(false);
+  await p.evaluate(() => { const s = YqkPreview.app.getState().room.spire; YqkPreview.mock.setRoute({ phase: "choosing", level: 2, round: "e".repeat(16), path: s.path.slice(0, 1) }); });
+  await p.waitForFunction(() => /到岔路了/.test(toastText()));
+  assert.match(await p.innerText('.sp-strip[data-scope="room"]'), /第 2 层，共 4 层\s*二选一/);
+});
+
+check("放映路线：旧后端和片子不够没有入口，过期只重读不重发，和投票接龙撞上给出去处，收掉要点两下，换房间草稿作废", async (p, act, choose) => {
+  await asPanel(p, choose, "solo");
+  assert.equal(await p.locator(".sp-strip").count(), 0, "旧后端不认识就不出现");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await p.waitForSelector('.sp-strip[data-scope="personal"]');
+  await p.evaluate(() => { const { mock, app } = YqkPreview; mock.hostEvent("queue.updated", { items: app.getState().queue.items.slice(0, 2), current_id: null, rev: 9999 }); });
+  await p.waitForFunction(() => !document.querySelector(".sp-strip"));
+  await choose("room");
+  await p.evaluate(() => { const { mock, app } = YqkPreview; mock.setEngine("mpv"); app.getState().room.isHost = app.getState().room.hosting = true; mock.setRoute(true); mock.setBallot({ phase: "open", round: "r1", eligible: true, submitted: null, picked: null, banned: null, winner: null, items: [] }); });
+  await pushRoomState(p, { is_host: true, hosting: true });
+  const ops = op => p.evaluate(op => sent("plugin.call").filter(d => d.action === "room.spire" && d.args.op === op).length, op);
+  const laid = async () => { await openRoute(p, "room"); for (let i = 0; i < 3; i++) await p.locator(".sp-pick").nth(i).click(); await press(p, "plan"); await p.waitForSelector(".sp-map"); };
+  await laid();
+  await press(p, "start");
+  await p.waitForSelector(".sp-warn");
+  assert.match(await p.innerText(".sp-warn"), /投票选片还开着/);
+  await p.click('.sp-warn [data-act="drawer-ballot"]');
+  await p.waitForSelector(".yqk-ballot");
+  await act("drawer-close");
+  // 反过来，走着路线去开投票，也指得到地图
+  await p.evaluate(() => { YqkPreview.mock.setBallot({ phase: "idle", round: "r2", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [] }); stub["plugin.call"] = () => Promise.reject({ code: "SPIRE_ACTIVE", message: "放映路线正在走" }); });
+  await p.click('[data-act="drawer-ballot"]');
+  await p.click('[data-bal="start"]');
+  await p.waitForSelector('.yqk-toast [data-act="drawer-route"], [class*=toast] [data-act="drawer-route"]');
+  await p.evaluate(() => { delete stub["plugin.call"]; });
+  await act("drawer-close");
+  // 接龙占着，房主可以就地结束
+  await laid();
+  await pushRoomState(p, { chain: { phase: "open", round: "c".repeat(16) } });
+  await p.evaluate(() => { window.chained = []; stub["plugin.call"] = d => { if (d.action === "room.chain") { chained.push(d.args); return { submitted: true }; } return Promise.reject({ code: "CHAIN_ACTIVE", message: "正在接龙" }); }; });
+  await press(p, "start");
+  await p.waitForFunction(() => /正在接龙/.test(document.querySelector(".sp-warn")?.innerText));
+  await press(p, "unchain");
+  await p.waitForFunction(() => !document.querySelector(".sp-warn"));
+  assert.deepEqual(await p.evaluate(() => chained.map(({ op, round, room_session }) => [op, round, Boolean(room_session)])), [["cancel", "c".repeat(16), true]]);
+  await p.evaluate(() => { delete stub["plugin.call"]; });
+  await press(p, "start");
+  await reads(p, "第 1 层，共 3 层");
+  // 过期：重读一次，绝不自己再发
+  await p.evaluate(() => { const old = structuredClone(YqkPreview.app.getState().room.spire); stub["plugin.call"] = d => d.args.op === "get" ? { ...old, round: "f".repeat(16) } : Promise.reject({ code: "STALE_SPIRE", message: "这一层已经变更" }); });
+  const read = await ops("get"), did = await ops("resolve");
+  await press(p, "resolve");
+  await reads(p, "这一层刚变过");
+  assert.deepEqual([await ops("get"), await ops("resolve"), await p.evaluate(() => YqkPreview.app.getState().room.spire.round)], [read + 1, did + 1, "f".repeat(16)]);
+  await p.evaluate(() => { delete stub["plugin.call"]; YqkPreview.mock.setRoute({}); });
+  // 收掉要点两下
+  await press(p, "cancel");
+  assert.deepEqual([await p.innerText('[data-sp="cancel"]'), await ops("cancel")], ["确定不走了？", 0]);
+  await press(p, "cancel");
+  await reads(p, "按想看的顺序点");
+  assert.equal(await ops("cancel"), 1);
+  for (let i = 0; i < 3; i++) await p.locator(".sp-pick").nth(i).click();
+  await p.evaluate(() => { const { app, mock } = YqkPreview; app.getState().room.session = "another"; mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.state", data: { spire: { ...app.getState().room.spire, round: "a".repeat(16) } } }); });
+  await reads(p, "挑了 0 部");
 });
 
 const HALL = "ui/preview.html#hall";
@@ -5972,13 +6236,25 @@ hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上
     Object.defineProperty(navigator, "clipboard", { value: { write: async items => { copied.push(await items[0].getType("image/png")); } } });
   });
   await p.evaluate(() => YqkPreview.mock.request("control.pause"));
-  await p.evaluate(() => film({ ended: true, paused: true }));
+  await p.evaluate(() => film({ ended: true, paused: true, title: "（隐藏的文件名）", local_title: "私人片名.mkv" }));
   await p.waitForSelector(".hall-ticket.in canvas");
+  assert.equal(await p.textContent("#yqk-deck-title"), "私人片名.mkv");
+  assert.doesNotMatch(await p.innerText(".hall-ticket"), /私人片名|隐藏的文件名/);
   const seen = await p.evaluate(() => { const c = document.querySelector(".hall-ticket canvas"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; return { ratio: c.width / parseFloat(c.style.width) / devicePixelRatio, colors: new Set(new Uint32Array(d.buffer)).size }; });
   assert(Math.abs(seen.ratio - 1) < .01, "合影按屏幕像素画，不放大糊掉");
   assert(seen.colors > 24, "合影里有人，颜色 " + seen.colors);
+  await p.evaluate(() => {
+    const pen = CanvasRenderingContext2D.prototype;
+    window.beforeCopy = pen.fillText;
+    window.printed = [];
+    pen.fillText = function (word, ...at) { printed.push(word); return beforeCopy.call(this, word, ...at); };
+  });
   await p.keyboard.press("c");
   await p.waitForFunction(() => copied.length === 1);
+  const printed = await p.evaluate(() => { CanvasRenderingContext2D.prototype.fillText = beforeCopy; return window.printed.join("|"); });
+  const flat = text => text.replace(/[|\s]/g, "");
+  assert(flat(printed).includes(flat(await p.innerText(".hall-ticket strong"))), printed);
+  assert.doesNotMatch(flat(printed), /私人片名|隐藏的文件名/);
   const pic = await p.evaluate(async () => { const b = await createImageBitmap(copied[0]), t = document.querySelector(".hall-ticket"); return { type: copied[0].type, size: copied[0].size, w: b.width / t.offsetWidth, h: b.height / t.offsetHeight }; });
   assert.equal(pic.type, "image/png");
   assert(pic.w === 2 && pic.h > 1.8 && pic.h < 2 && pic.size < 600000, JSON.stringify(pic));

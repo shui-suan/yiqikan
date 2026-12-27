@@ -151,7 +151,7 @@
 .bal-form .mark-more { flex: 1; }
 .bal-said { font-size: var(--yqk-fs-xs); color: var(--yqk-text-secondary); }
 .bal-said:empty { display: none; }
-.yqk-ballot .mark-more { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--yqk-text); font: inherit; font-size: var(--yqk-fs-sm); cursor: pointer; }
+:is(.yqk-ballot, .yqk-route) .mark-more { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--yqk-text); font: inherit; font-size: var(--yqk-fs-sm); cursor: pointer; }
 .bal-list { display: grid; gap: 6px; }
 .bal-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px 10px; padding: 9px 11px; border: 1px solid var(--yqk-line-subtle); border-radius: 9px; background: var(--yqk-surface-card); font-size: var(--yqk-fs-sm); }
 .bal-card.mine, .bal-card.win { border-color: var(--yqk-accent); }

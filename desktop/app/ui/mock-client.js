@@ -244,6 +244,7 @@
         missing: sim.room.missing_file ? { id: sim.room.current_id, label: sim.room.missing_file } : null,
         source_offset: sim.offset,
         ...(sim.nitro !== undefined ? { nitro: sim.nitro } : {}),
+        ...(sim.route !== undefined ? { spire: sim.route && copyOf(sim.route.s) } : {}),
         ...(sim.ballot !== undefined ? { ballot: sim.ballot && JSON.parse(JSON.stringify(sim.ballot)) } : {}),
         substitute: sim.substitute,
         members: sim.room.members.map(function (m) {
@@ -317,6 +318,72 @@
     /** 换一张票来演，测试用。 */
     function setReplay(events) { freshReplay(); sim.replay.events = events; sim.replay.mark = null; replayTick(); emit("replay.updated", replayState()); }
     function setBallot(b) { sim.ballot = b; pushRoom(); }
+    // 放映路线照后端的规矩走一遍。盲盒里是哪几部只留在这边，页面上只知道有几部
+    const copyOf = v => JSON.parse(JSON.stringify(v)), turnOf = () => (sim.turns = (sim.turns || 0) + 1).toString(16).padStart(16, "0");
+    const newRoute = () => ({ box: [], drops: [], s: { phase: "idle", round: turnOf(), level: 0, eligible: false, layers: [], votes: [0, 0], picked: null, submitted: false, pool: 0, path: [], relics: { star: 0, compass: 0, moon: 0 } } });
+    function routePlan(ids) {
+      const layers = [{ kind: "watch", ids: ids.slice(0, 1) }], n = ids.length, last = n === 3 || n >= 6;
+      let at = 1;
+      for (const need of [4, 7]) if (n >= need) { layers.push({ kind: "fork", ids: ids.slice(at, at + 2) }); at += 2; }
+      layers.push({ kind: "blind", ids: ids.slice(at, last ? -1 : undefined) });
+      if (last) layers.push({ kind: "watch", ids: ids.slice(-1) });
+      return { layers };
+    }
+    function routeDo(r, a, room) {
+      const s = r.s, layer = s.layers[s.level - 1], list = room ? sim.room.playlist : sim.queue, bad = (code, message) => { throw { code, message }; };
+      const named = id => list.find(x => String(x.id) === String(id))?.title || "影片已隐藏";
+      if (a.op === "get") return s;
+      if (a.op === "plan") return routePlan(a.ids);
+      if (a.op === "report") {
+        const cn = { watch: "放映", fork: "岔路", blind: "盲盒" }, got = { star: "星章", compass: "罗盘", moon: "月石" };
+        const miss = s.path.filter(x => x.skipped != null).map(x => `- 第 ${x.level} 层 · ${s.layers[x.level - 1].ids[0] === x.skipped ? "左" : "右"}路 · ${named(x.skipped)}`);
+        return { markdown: ["# 今晚的放映路线", "", "## 走过的路线", "", ...s.path.map(x => `- 第 ${x.level} 层 · ${cn[x.kind]} · ${named(x.selected)} · 获得${got[x.reward]}`), "", "## 遗憾岔路", "", ...(miss.length ? miss : ["本次没有错过的岔路。"]), "", "## 今晚的收藏", "", Object.keys(got).map(k => `${got[k]} × ${s.relics[k]}`).join(" · "), ""].join("\n") };
+      }
+      if (a.round !== s.round) bad("STALE_SPIRE", "这一层已经变更，请重新确认");
+      if (a.op === "cancel") return Object.assign(r, newRoute()).s;
+      if (a.op === "start") {
+        if (room && sim.ballot?.phase === "open") bad("BALLOT_OPEN", "请先结束投票选片");
+        Object.assign(r, newRoute());
+        r.box = a.layers.map(l => l.kind === "blind" ? l.ids : []);
+        Object.assign(r.s, { phase: "choosing", level: 1, eligible: true, layers: a.layers.map(l => ({ kind: l.kind, ids: l.kind === "blind" ? [] : l.ids })) });
+      } else if (a.op === "pick") { if (s.picked) s.votes[s.picked - 1]--; s.picked = a.choice; s.votes[a.choice - 1]++; }
+      else if (a.op === "submit") { r.drops.push(a); s.submitted = true; }
+      else if (a.op === "resolve") {
+        const right = s.votes[1] > s.votes[0], step = { level: s.level, kind: layer.kind, selected: layer.ids[right ? 1 : 0], skipped: null, reward: null };
+        if (layer.kind === "fork") step.skipped = layer.ids[right ? 0 : 1];
+        if (layer.kind === "blind") {
+          step.selected = r.box[s.level - 1][0];
+          if (step.selected == null) { step.selected = 900 + ++seq; list.push({ id: String(step.selected), kind: "url", uri: r.drops[0].url, title: r.drops[0].title || "盲盒里的片子", by: "盲盒", host: hostOf(r.drops[0].url) }); setTimeout(pushRoomList, 60); }
+        }
+        s.path.push(step);
+        r.drops = [];
+        Object.assign(s, { phase: "watching", round: turnOf(), votes: [0, 0], picked: null, submitted: false });
+      } else if (a.op === "complete") {
+        const step = s.path.at(-1);
+        step.reward = { watch: "star", fork: "compass", blind: "moon" }[step.kind];
+        s.relics[step.reward]++;
+        s.round = turnOf();
+        if (s.level === s.layers.length) s.phase = "finished"; else { s.level++; s.phase = "choosing"; }
+      }
+      r.s.pool = r.s.phase === "choosing" && r.s.layers[r.s.level - 1].kind === "blind" ? r.box[r.s.level - 1].length + r.drops.length : 0;
+      return r.s;
+    }
+    /** 房间路线：开了才有入口。片单换成带数字编号的几部。more 直接改状态，比如别人投了票、我是半路进来的。 */
+    const pushRoomList = () => emit("plugin.event", { plugin_id: "sync", name: "room.playlist", data: { items: sim.room.playlist.slice(), total: sim.room.playlist.length, offset: 0, limit: 100, has_more: false, rev: ++sim.queueRev } });
+    function setRoute(more) {
+      if (!more) sim.route = null;
+      else if (!sim.route) {
+        sim.route = newRoute();
+        sim.room.playlist = [...sim.room.playlist.slice(0, 1), ...["海边的录像厅", "雨夜便利店", "列车不靠站", "老电视与猫", "第七个夏天", "散场以后"].map((title, i) => ({ id: String(11 + i), kind: "url", title, host: "www.bilibili.com", uri: "https://www.bilibili.com/video/BV1xx411c7m" + i + "/", by: i % 2 ? "阿屿" : "小明" }))];
+        pushRoomList();
+      }
+      if (more && more !== true) {
+        const { host, ...rest } = more;                      // host 换不换我当房主
+        if (host !== undefined) sim.room.is_host = sim.room.hosting = host;
+        Object.assign(sim.route.s, rest);
+      }
+      pushRoom();
+    }
     /** 影片自带的章节：[[秒, 标题], …]。换片或传空的就没有。 */
     function setChapters(list) { sim.chapters = list; sim.tune = DEFAULTS(); sim.playback.entry = ++mediaSeq; pushPlayback(); }
     function chapterPage() {
@@ -950,6 +1017,12 @@
         return { status: "loaded", item_id: item.id, driver: "mpv" };
       }
 
+      if (type === "spire.session") {
+        if (!sim.engine) throw { code: "BAD_REQUEST", message: "不认识的请求" };             // 旧后端没有路线
+        const mine = sim.solo ||= newRoute(), old = JSON.stringify(mine.s), got = copyOf(routeDo(mine, p, false));
+        if (old !== JSON.stringify(mine.s)) emit("spire.updated", copyOf(mine.s));
+        return got;
+      }
       if (type === "queue.select") {
         const item = sim.queue.find(function (x) { return x.id === p.id; });
         if (!item) throw { code: "BAD_REQUEST", message: "待播列表里没有这一项" };
@@ -1483,6 +1556,13 @@
           pushRoomTrash();
           return { total: 0 };
         }
+        if (act === "room.spire") {
+          if (!sim.route) throw { code: "NO_SPIRE", message: "这个房间不支持放映路线" };
+          const got = copyOf(routeDo(sim.route, a, true));
+          if (["get", "plan", "report"].includes(a.op)) return got;
+          setTimeout(pushRoom, 30);
+          return { submitted: true };
+        }
         if (act === "room.ballot") {
           const b = sim.ballot, it = b?.items.find(x => x.id === a.id);
           if (!b) throw { code: "NO_BALLOT", message: "这个房间还不能投票选片" };
@@ -1723,6 +1803,7 @@
       setReplay,
       setNitro,
       setBallot,
+      setRoute,
       setChapters,
       hall: "",               // 由预览页打开放映厅
       request: request,

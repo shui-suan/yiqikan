@@ -448,8 +448,11 @@
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
       const state = ui.getState();
-      const result = await send("window.drop", { mode, to, entry: state.playback.entry,
+      const result = await send("window.drop", mode === "folder" ? { mode } : { mode, to, entry: state.playback.entry,
         room_session: mode === "room" ? state.room.session ?? null : undefined }, files);
+      // 目录一律由宿主追加到我的片单。即使网页没认出目录，也先按宿主确认的结果提示。
+      if (result.folder === true) return ui.folderImported(result);
+      if (mode === "folder") return toast("无法确认导入结果，请检查我的片单", "warn");
       if (result.subtitle) return toast("已加载本地字幕，仅自己可见");
       if (mode === "room") return toast("已加入房间片单");
       if (mode === "queue") {
@@ -525,10 +528,17 @@
     if (!ui || !online || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
     const {mode, index: to} = dropTarget(e);
     // 过了这一刻就读不到拖来的内容了，先记下来
-    const text = e.dataTransfer.getData("text/plain").trim(), folder = [...e.dataTransfer.items].some(it => it.webkitGetAsEntry?.()?.isDirectory);
+    const text = e.dataTransfer.getData("text/plain").trim();
+    const entries = Array.from(e.dataTransfer.items || []).filter(it => it.kind !== "string");
+    const folder = entries.some(it => it.webkitGetAsEntry?.()?.isDirectory);
     endDrop();
     if (mode === "none") return;
-    if (folder && able("folder_import")) return ui.askFolder();
+    if (folder) {
+      if (!able("folder_import")) return toast("当前版本不能导入文件夹", "warn");
+      if (files.length > 1 || entries.length > 1) return toast("请单独拖入一个视频文件夹", "warn");
+      if (!files.length) return ui.askFolder();
+      return dropFiles(files, "folder");
+    }
     if (files.some(f => /\.(srt|ssa|ass|vtt|lrc)$/i.test(f.name))) return dropFiles(files, "subtitle");
     if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
     const { url, cover, preview } = readDropLink(e.dataTransfer);

@@ -87,7 +87,7 @@
       clearTimeout(timer);
       timer = setTimeout(() => { waiting = ""; paint(); }, 2500);
       try { await call("room.ballot", { op, room_session: st.room.session, round: b.round, ...more }); if (op === "submit") { url = title = ""; const f = body.querySelector("form"); if (f) f.reset(); } }
-      catch (err) { waiting = ""; notify("warn", /^STALE/.test(err?.code) ? "这一轮刚变过，看看新的再点" : err?.message || "没有成功，请再试一次"); paint(); }
+      catch (err) { waiting = ""; const busy = err?.code === "SPIRE_ACTIVE"; notify("warn", busy ? "正在走放映路线，走完或取消了再投票" : /^STALE/.test(err?.code) ? "这一轮刚变过，看看新的再点" : err?.message || "没有成功，请再试一次", busy ? { act: "drawer-route", scope: "room", label: "去看路线" } : undefined); paint(); }
     }
     function click(e) {
       const t = e.target.closest("[data-bal]"), op = t?.dataset.bal, id = Number(t?.dataset.id);

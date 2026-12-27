@@ -273,10 +273,14 @@ async def season(panel, player, folder):
         await rig.file_dialog(panel, folder)
     await panel.until("personal.length===%d" % (count + 4), 12)
     said = await panel.js("q('#yqk-toast')?.innerText.replace(/\\s+/g,' ')")
-    want = ["#" + hashlib.sha256(b"ep%d.mkv" % n).hexdigest()[:16] for n in (1, 2, 3, 10)]      # 发行包默认只给代号，不给真文件名
-    assert await panel.js("personal.slice(-4).map(i=>i.name)") == want
+    titles = ["EP%d.mkv" % n for n in (1, 2, 3, 10)]
+    aliases = ["#" + hashlib.sha256(name.lower().encode()).hexdigest()[:16] for name in titles]
+    assert await panel.js("personal.slice(-4).map(i=>i.name)") == aliases
+    assert await panel.js("personal.slice(-4).map(i=>i.title)") == titles
     rows = await panel.js("Array.from(document.querySelectorAll('.yqk-row-title'),e=>e.textContent).slice(-4)")
-    assert rows == ["本机影片 " + name[:5] for name in want], rows
+    assert rows == titles, rows
+    assert await player.js("[last.title, last.local_title]") == ["（隐藏的文件名）", "带章节.mkv"]
+    assert await player.js("q('#yqk-deck-title').textContent") == "带章节.mkv"
     assert await player.js("[last.entry, last.paused]") == before, "导入不该打断正在放的"
     assert folder.name not in await panel.js(TEXT), "文件夹的名字和路径都不该出现"
     await both(panel, panel, "整季导入")
