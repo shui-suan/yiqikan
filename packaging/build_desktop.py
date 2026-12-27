@@ -104,7 +104,7 @@ def make_server(tmp, scripts):
     pyz = tmp / "yiqikan-room.pyz"
     with ZipFile(pyz, "w", ZIP_DEFLATED) as z:
         z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
-        for name in ("__init__.py", "avatar.py", "common.py", "room_transport.py", "server.py"):
+        for name in ("__init__.py", "avatar.py", "ballot.py", "common.py", "room_transport.py", "server.py"):
             z.write(scripts / "yqk" / name, "yqk/" + name)
     subprocess.run([sys.executable, "-I", "-B", str(pyz), "--help"], check=True, stdout=subprocess.DEVNULL)
     with ZipFile(tmp / (SERVER + ".zip"), "w", ZIP_DEFLATED) as z:
@@ -218,7 +218,9 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "index = schema.parse_index(catalog.bundled_index().read_bytes())\n"
                     "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
                     "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink', 'yiqikan.wilds',\n"
-                    "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora'):\n"
+                    "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora',\n"
+                    "            'yiqikan.quiet', 'yiqikan.dialogue', 'yiqikan.cinema', 'yiqikan.captions', 'yiqikan.large-text',\n"
+                    "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)

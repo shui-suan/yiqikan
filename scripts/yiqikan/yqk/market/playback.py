@@ -43,6 +43,22 @@ def subtitle_style(values):
             "sub-back-color": "#%02X000000" % alpha}
 
 
+VIDEO_OPTIONS = ("brightness", "contrast", "saturation", "gamma")
+
+
+def _level(value):
+    return type(value) in (int, float) and -100 <= value <= 100
+
+
+def _adjust(base, offset):
+    return min(100, max(-100, base + offset))
+
+
+def video_colors(values, base):
+    offsets = settings("video", values)
+    return {k: _adjust(base[k], offsets[k]) for k in VIDEO_OPTIONS}
+
+
 def _same(a, b):
     if type(a) in (int, float) and type(b) in (int, float):
         return math.isclose(a, b, abs_tol=1e-5)
@@ -65,7 +81,8 @@ class PlaybackPresets:
     def __init__(self, bridge):
         self.bridge = bridge
         self.mpv = bridge.mpv
-        self.audio = self.subtitle = None
+        self.audio = self.subtitle = self.video = None
+        self.color = {}  # native option -> [unmodified baseline, last value we wrote]
         self.graph = self.entry = None
         self.original = {}
         self.applied = {}
@@ -74,13 +91,16 @@ class PlaybackPresets:
         self.warned = set()
         self.recovered = False
 
-    def update(self, audio, subtitle):
+    def update(self, audio, subtitle, video=None):
         if audio != self.audio:
             self.audio = audio
             self.schedule("audio")
         if subtitle != self.subtitle:
             self.subtitle = subtitle
             self.schedule("subtitle")
+        if video != self.video:
+            self.video = video
+            self.schedule("video")
 
     def schedule(self, kind):
         if not self.pending:
@@ -90,6 +110,8 @@ class PlaybackPresets:
     def media_changed(self, *, tracks_only=False):
         if not tracks_only and (self.audio or self.graph):
             self.schedule("audio")
+        if not tracks_only and (self.video or self.color):
+            self.schedule("video")
         if self.subtitle or self.applied:
             self.schedule("subtitle")
 
@@ -97,6 +119,8 @@ class PlaybackPresets:
         # Named, volatile mpv memory survives a bridge restart, never a player
         # restart. Do not store an IPC endpoint, path, title or track name.
         record = {}
+        if self.color:
+            record["color"] = self.color
         if self.graph:
             record["graph"] = self.graph
         if self.applied:
@@ -108,6 +132,11 @@ class PlaybackPresets:
         self.recovered = True
         if not isinstance(record, dict):
             return
+        color = record.get("color")
+        if (isinstance(color, dict) and color and color.keys() <= set(VIDEO_OPTIONS)
+                and all(isinstance(v, list) and len(v) == 2 and all(map(_level, v)) for v in color.values())):
+            self.color = color
+            pending.add("video")
         graph = record.get("graph")
         if isinstance(graph, str) and 0 < len(graph) <= 1024:
             self.graph = graph  # comparison only, never used to construct an af command
@@ -127,7 +156,8 @@ class PlaybackPresets:
                 log.warning("preset recovery unavailable (%s)", type(exc).__name__)
                 return
         before = self._record()
-        for kind, apply, title in (("audio", self._audio, "音效"), ("subtitle", self._subtitle, "字幕")):
+        for kind, apply, title in (("audio", self._audio, "音效"), ("subtitle", self._subtitle, "字幕"),
+                                   ("video", self._video, "画面")):
             if kind not in pending:
                 continue
             try:
@@ -139,12 +169,66 @@ class PlaybackPresets:
                 if kind not in self.warned:
                     self.warned.add(kind)
                     self.bridge.toast("error", title + "预设未能应用，请检查播放器设置或切换预设")
-        after = self._record()
-        if before != after:
-            try:
-                await self.mpv.command("set_property", SESSION, after, timeout=.5)
-            except Exception as exc:
-                log.warning("preset recovery record unavailable (%s)", type(exc).__name__)
+        if before != self._record():
+            await self._remember()
+
+    async def _remember(self):
+        try:
+            await self.mpv.command("set_property", SESSION, self._record(), timeout=.5)
+        except Exception as exc:
+            log.warning("preset recovery record unavailable (%s)", type(exc).__name__)
+
+    def baseline(self, key, actual):
+        # An external control may have changed an option. Never undo a newer edit.
+        pair = self.color.get(key)
+        return pair[0] if pair and _same(actual, pair[1]) else actual
+
+    async def set_brightness(self, base):
+        # The player's slider owns the baseline, including at either clamp.
+        shift = self.video["brightness"] if self.video and "brightness" in self.color else 0
+        effective = _adjust(base, shift)
+        await self.mpv.command("set_property", "brightness", effective)
+        if "brightness" in self.color:
+            self.color["brightness"] = [base, effective]
+            await self._remember()
+
+    async def _write_color(self, values):
+        # No untrusted string becomes a property name or a native command.
+        names = [k for k in VIDEO_OPTIONS if k in values]
+        replies = await asyncio.gather(*(self.mpv.command("set_property", k, values[k], timeout=.5)
+                                         for k in names), return_exceptions=True)
+        return {k for k, result in zip(names, replies) if isinstance(result, BaseException)}
+
+    async def _video(self):
+        wanted = self.video
+        if wanted is None and not self.color:
+            return
+        current = dict(zip(VIDEO_OPTIONS, await self._read(*VIDEO_OPTIONS)))
+        if self.video != wanted:
+            return
+        if not all(map(_level, current.values())):
+            raise ValueError("invalid native color levels")
+        base = {k: self.baseline(k, v) for k, v in current.items()}
+        target = video_colors(wanted, base) if wanted is not None else base
+        changes = {k: v for k, v in target.items() if not _same(v, current[k])}
+        if changes and await self._write_color(changes):
+            # A timed out IPC write may have succeeded. Restore the entire owned
+            # subset, retaining a record only for properties still unconfirmed.
+            restore = {k: base[k] for k in base if k in changes or not _same(base[k], current[k])}
+            failed = await self._write_color(restore)
+            self.color = {}
+            for k in failed:
+                # A failed revocation must not lose the pre-preset value. Keep
+                # ownership if a later load/reconnect needs to retry the undo.
+                try:
+                    actual, = await self._read(k)
+                except Exception:
+                    actual = current[k] if wanted is None else target[k]
+                if (not _same(actual, base[k]) and _level(actual)
+                        and (_same(actual, current[k]) or _same(actual, target[k]))):
+                    self.color[k] = [base[k], actual]
+            raise ValueError("video write failed")
+        self.color = {k: [base[k], v] for k, v in target.items()} if wanted is not None else {}
 
     async def _audio(self):
         wanted = self.audio

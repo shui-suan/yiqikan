@@ -1382,6 +1382,9 @@ class Bridge:
             title = self.public_label({"kind": "file", "name": os.path.basename(path)})
         elif not isinstance(title, str) or not title:
             title = os.path.basename(path)
+        brightness = num(self.m.get("brightness"))
+        if self.market and self.market.presets:
+            brightness = self.market.presets.baseline("brightness", brightness)
         return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "comments": {"platform": src[0], "entry": self.entry} if src else None,
                 "live": bool(path and self.live_window.live),
@@ -1389,7 +1392,7 @@ class Bridge:
                 "rate": num(self.m.get("speed")) or 1.0,
                 "buffered_until": num(self._buffered_until) if buffered else None,
                 "volume": num(self.m.get("volume")), "muted": bool(self.m.get("mute")),
-                "brightness": num(self.m.get("brightness")), "height": num(self.m.get("height")),
+                "brightness": brightness, "height": num(self.m.get("height")),
                 "vid": num(self.m.get("vid")), "sub_visible": self.m.get(self.overlay_visibility()) is not False,
                 "entry": self.entry if path else None, "danmaku_track": "danmaku/danmaku" in self._overlays,
                 "buffering": bool(self.m.get("paused-for-cache")) or self.seek_stalled,
@@ -1540,7 +1543,7 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
-            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro"):
+            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro", "ballot"):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)
@@ -1981,7 +1984,10 @@ class Bridge:
                 low = 0 if what == "volume" else -100
                 if type(value) not in (int, float) or not low <= value <= 100:
                     raise BridgeError("BAD_REQUEST", "调节值超出范围")
-                await self.mpv.command("set_property", what, round(value))
+                if what == "brightness" and self.market and self.market.presets:
+                    await self.market.presets.set_brightness(round(value))
+                else:
+                    await self.mpv.command("set_property", what, round(value))
                 if what == "volume" and value > 0 and self.m.get("mute"):
                     await self.mpv.command("set_property", "mute", False)
             elif what == "mute":

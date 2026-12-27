@@ -42,6 +42,7 @@ class NetClient:
         self.name = name
         self.hall = True
         self.nitro = False
+        self.ballot = False
         self.live_capable = False
         self.room = room
         self.password = password or ""
@@ -155,6 +156,8 @@ class NetClient:
                 raise AuthError("服务器协议版本 v%s 与插件 v%d 不兼容" % (welcome.get("v"), PROTO_VERSION))
             hello = {"t": "hello", "v": PROTO_VERSION, "client": "yiqikan/" + APP_VERSION,
                      "name": self.name, "room": self.room, "sid": self.sid}
+            if self.ballot and welcome.get("ballot") is True:
+                hello["ballot"] = True
             if self.nitro and welcome.get("nitro") is True:
                 hello["nitro"] = True
             if welcome.get("live") is True:

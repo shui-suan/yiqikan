@@ -15,7 +15,7 @@ from .mpvipc import MpvError, MpvIpc
 def capabilities(engine):
     embedded = engine == "mpv"
     return dict(embedded_video=embedded, hall=embedded, audio_filter=embedded,
-                subtitle_style=embedded, sub_delay=embedded, subtitles=embedded,
+                video_color=embedded, subtitle_style=embedded, sub_delay=embedded, subtitles=embedded,
                 audio_tracks=embedded, track_preferences=embedded, subtitle_encoding=embedded,
                 preview_frames=embedded, live=embedded,
                 quality=embedded, brightness=embedded, danmaku=embedded,

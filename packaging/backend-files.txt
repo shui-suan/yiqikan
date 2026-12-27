@@ -19,6 +19,7 @@ yqk/diagnostics.py
 yqk/watch_cache.py
 yqk/cdp.py
 yqk/avatar.py
+yqk/ballot.py
 yqk/common.py
 yqk/comments.py
 yqk/collections_api.py

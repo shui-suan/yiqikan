@@ -74,6 +74,7 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(capabilities(name)["online_video"])
             self.assertFalse(capabilities(name)["track_preferences"])
             self.assertFalse(capabilities(name)["subtitle_encoding"])
+            self.assertFalse(capabilities(name)["video_color"])
             self.assertTrue(capabilities(name)["source_offset"])
         b = Bridge(self.p.path, cfg, data_dir=str(self.root), adapter=self.p)
         self.assertEqual(list(b._available_plugins()), ["sync"])

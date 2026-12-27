@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.film",
+  "version": "1.0.0",
+  "name": "影院胶片",
+  "author": "一起看",
+  "description": "略降饱和度，轻提对比度和中间调，呈现柔和的胶片感。",
+  "changes": "首版。支持四项画面调节，停用可恢复原值。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "video",
+  "permissions": [
+    "video.color"
+  ],
+  "defaults": {
+    "brightness": -2,
+    "contrast": 6,
+    "saturation": -10,
+    "gamma": 5
+  }
+}

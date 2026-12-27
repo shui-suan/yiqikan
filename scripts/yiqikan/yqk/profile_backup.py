@@ -167,6 +167,9 @@ def _market(obj):
     avatars = 0
     for pid, row in entries.items():
         kind = state.validate_row(pid, row)["kind"]
+        # A disabled preset still needs a reader that understands its type.
+        # Don't let a restored archive invite an old client to repair it away.
+        _check(obj["schema"] >= state.STATE_FORMAT[kind])
         slot = schema.slot(kind)
         if slot is None:
             avatars += 1

@@ -229,6 +229,32 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "首版。支持四项画面调节，停用可恢复原值。",
+        "defaults": {
+          "brightness": -2,
+          "contrast": 6,
+          "gamma": 5,
+          "saturation": -10
+        },
+        "description": "略降饱和度，轻提对比度和中间调，呈现柔和的胶片感。",
+        "id": "yiqikan.film",
+        "kind": "video",
+        "name": "影院胶片",
+        "permissions": [
+          "video.color"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "dfab199981c6e8c43ab0426e04db0fca8766c282a85f28ba81076405807ac5d1"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "首版提供双色进度条和 0.7 秒跳转残影。",
         "defaults": {
           "height": 9,
@@ -301,6 +327,32 @@
         "version": "1.0.0"
       },
       "sha256": "364df0783653d68fcce7d421d8e67edfa4de87a2c09ada486dc205551fcd6858"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版。支持四项画面调节，停用可恢复原值。",
+        "defaults": {
+          "brightness": -10,
+          "contrast": -8,
+          "gamma": 3,
+          "saturation": -6
+        },
+        "description": "降低亮度、对比度与饱和度，保留暗部层次。适合关灯后观看明亮画面。",
+        "id": "yiqikan.low-light",
+        "kind": "video",
+        "name": "深夜柔光",
+        "permissions": [
+          "video.color"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "6d76b9725aebd073f5cf35478312b4fe306c0a113a085538ce747e8c89a51804"
     },
     {
       "manifest": {
@@ -499,6 +551,32 @@
         "version": "1.0.0"
       },
       "sha256": "abdcbc036129ac663480584f1a480bb06014b807ce90a543bae23abdad288e71"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "首版。支持四项画面调节，停用可恢复原值。",
+        "defaults": {
+          "brightness": 1,
+          "contrast": 8,
+          "gamma": 0,
+          "saturation": 16
+        },
+        "description": "提高饱和度和对比度，让动画的色块与轮廓更鲜明。",
+        "id": "yiqikan.vivid",
+        "kind": "video",
+        "name": "鲜明动漫",
+        "permissions": [
+          "video.color"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "26ebad08d3965fb7409281f24a68e71c4cd114b170e7368e0216d8da4a7606bb"
     },
     {
       "manifest": {

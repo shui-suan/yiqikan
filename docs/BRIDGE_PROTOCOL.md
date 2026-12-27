@@ -541,7 +541,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `room`、`seek`、`rate`、`volume`、`source_offset`、`bookmarks`、`sleep_timer` | 支持 | 支持本机文件 |
 | `embedded_video`、`hall`、`brightness`、`preview_frames` | 支持 | 仅面板和外部窗口 |
 | `online_video`、`live`、`quality` | 支持 | 不支持 |
-| `audio_tracks`、`audio_filter`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
+| `audio_tracks`、`audio_filter`、`video_color`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
 
 外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
 
@@ -696,3 +696,42 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `browser.series.add` | `{token,indices,target,room_session?}` | `indices` 为从 1 起的序号。`target` 为 `personal` 或 `room`，仅后者必须带当前房间会话。不可提交任意分集地址 |
 
 选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。
+
+## 画面色彩预设
+
+`player.capabilities.video_color === true` 时可对本机 mpv 生效。旧桥无此字段时隐藏入口。VLC 和 MPC 保留本机安装记录，切回 mpv 后生效。画面设置和个人片单均不经选片协议上报。
+
+- 查询 `market.list {"section":"appearance","category":"video","settings":true}`。列表项的 `kind` 为 `video`、`activation` 为 `slot`，`slots.video` 为当前生效项的 `{id,kind,name}`，未选中时省略。切换沿用市场安装或启用流程，同组自动互斥。收到市场变更事件后重新查询。
+- `video.color` 权限只允许 `brightness`、`contrast`、`saturation` 和 `gamma` 四个整数，各为 −30 至 30。滑条修改时提交完整四项。基础亮度 +4 配合深夜柔光 −10，mpv 收到 −6。普通亮度滑条仍显示和修改基础值。撤权、停用、卸载恢复最新基础值。
+- `yiqikan.low-light` 深夜柔光、`yiqikan.vivid` 鲜明动漫、`yiqikan.film` 影院胶片均为 1.0.0。新包仅进 v3 目录。安装后插件存档升级至格式 8，回退旧版前先在新版卸载全部画面插件，仅停用无效。详见[画面参数](MARKET.md#画面色彩预设开发版后端)。
+
+## 房间投票选片
+
+本机桌面通过 `plugin.call` 调用同步插件，房间房主和成员均可读取自己那份快照。初始状态和 `room_updated` 的 `ballot` 缺失或为 `null` 时隐藏整个入口。新服务器在 `welcome` 提供 `ballot:true`，支持的客户端通过 `hello.ballot:true` 和非空 `sid` 加入。未协商的客户端照常使用原有同步和房间片单，收不到候选或投票消息。
+
+```json
+{"plugin_id":"sync","action":"room.ballot","args":{"op":"get","room_session":"0123456789abcdef01234567"}}
+```
+
+`get` 直接返回本机最新的对象。每次写操作都要携带当时的 `room_session`、`round` 和 `op`。`round` 是服务端给出的 16 位小写十六进制令牌。开始、取消、开牌均会轮换令牌，切房或重连会更新本机会话。写请求返回 `{"submitted":true}` 仅表示已发出，请等待 `room_updated`。不根据本地点击先加票，也不对过期请求自动重试。
+
+| `op` | 额外字段 | 规则 |
+| --- | --- | --- |
+| `get` | 无，不传 `round` | 获取当前状态 |
+| `start` | 无 | 房主从空闲或已开牌状态开始下一轮。固定参与席位，迟到者旁观 |
+| `submit` | `url`，可选 `title`、`anonymous` | 每席一部，最多 12 部，`anonymous` 默认 `true`，显式传 `false` 即时署名 |
+| `pick` | `id` | 投一票，可改投。重复选择同一项不累加 |
+| `ban` | `id` | 每席每轮一次，否决后清掉该候选已有的票，其他人可改投 |
+| `reveal` | 无 | 房主开牌，显示所有投稿者。未否决的正票最高者胜出，同票按投稿先后 |
+| `cancel` | 无 | 房主清空本轮，不撤回已排入片单的影片 |
+
+候选仅接受公开点播页。B 站支持 `https://www.bilibili.com/video/BV1qW4y1a7fU/`、av 视频、番剧 ep/ss。分 P 在视频斜杠后加 `?p=3`，第 1 P 省略参数。YouTube 只接受 `https://www.youtube.com/watch?v=` 后接 11 位视频 ID。不接受直播、短链、路径、签名直链或额外参数。可省略标题，手填限 60 字，避免网址、邀请码、隐私和特殊标点。必须由用户明确选择并确认投稿，不从个人片单自动提交。
+
+```json
+{"phase":"open","round":"0123456789abcdef","eligible":true,"submitted":null,"picked":1,"banned":null,"winner":null,"items":[{"id":1,"url":"https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3","title":"","by":null,"votes":1,"banned":false}]}
+```
+
+- `phase` 取 `idle`、`open`、`revealed`。成员操作要同时满足 `phase === "open"` 和 `eligible`。房主席位通过房间的房主字段识别。`submitted`、`picked`、`banned` 分别是本人投稿、当前选择、已否决的候选 ID，`winner` 为胜者 ID。均为从 1 开始的整数或 `null`，与房间片单 ID 无关。`items[].banned` 为布尔值。
+- 候选名称、链接和票数在投票期间公开，`by:null` 表示暂时不显示投稿人。服务器知道投稿者。显示文本使用 `textContent`。投票期间重连沿用同名、同客户端会话的席位。房主离开时终止该轮，不提前揭晓。席位限制不能证明现实身份。
+- 空票或全部被否决时不改片单。胜者排在当前影片之后，无当前影片则排首位，已存在则移动，正在播放则保持。不会切换当前片、开播或跳转。片单放不下时本轮保持开放。以常规 `playlist_updated` 为准。
+- 桥接拒绝可能返回 `NO_BALLOT`、`STALE_ROOM`、`STALE_BALLOT`、`FORBIDDEN`、`BAD_REQUEST`、`BALLOT_OPEN`、`BALLOT_SPECTATOR`、`BALLOT_FULL`、`BALLOT_DUPLICATE`、`BALLOT_UNAVAILABLE` 或 `BALLOT_BAN_USED`。服务器还会再次校验，并用原有房间错误通道提示操作过快或片单已满。发生并发变化时重新读取状态。

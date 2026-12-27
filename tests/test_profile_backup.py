@@ -65,6 +65,21 @@ class ProfileTests(unittest.TestCase):
                      "webview/Cookies", "debug.log", "desktop.json", "config.key"):
             self.write(name, {"cookie": "login-secret"})
 
+    def test_video_preset_round_trip_and_reader_floor(self):
+        manifest = schema.package((ROOT / "market/packages/yiqikan.film/1.0.0.yqk.json").read_bytes())
+        row = dict(state.make_release(manifest, "catalog"), enabled=False, grants=[], previous=None)
+        local = state.LocalState(self.source / "market")
+        local.transaction(lambda data: data["installed"].update({manifest["id"]: row}))
+        data, issue = local.load()
+        self.assertIsNone(issue)
+        self.assertEqual(data["schema"], 8)
+        pb.backup(self.source, self.archive)
+        pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual(state.LocalState(self.target / "market").load(), (data, None))
+        self.write("market/installed.json", dict(data, schema=7))
+        with self.assertRaises(pb.ProfileError):
+            pb.backup(self.source, self.root / "wrong-reader.zip")
+
     def test_private_round_trip_and_rollback(self):
         self.sample()
         orig = {key: (self.source / key).read_bytes() for key in pb.LIMITS}

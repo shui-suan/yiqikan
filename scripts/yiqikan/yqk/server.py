@@ -22,6 +22,7 @@ from collections import defaultdict
 from itertools import chain
 
 from . import avatar
+from .ballot import Ballot
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
@@ -59,6 +60,7 @@ class Conn:
         self.hall = False
         self.live = False
         self.nitro = False
+        self.ballot = False
         self.art = False
         self._limit = RateLimit(30, 60)
 
@@ -122,6 +124,7 @@ class Member:
         self.pointers = RateLimit(16, 4)
         self.pointing = False
         self.holds = RateLimit(4, 3)
+        self.ballots = RateLimit(2, 6)
         self.popcorn = None  # (expiry, passes), belongs to this seat only
         self.last_seek = None  # one public position, bound to this connection and revision
         self.room = None
@@ -228,6 +231,7 @@ class Room:
         self.control_mode = "free"
         self.rate = 1.0
         self.nitro = Nitro()
+        self.ballot = Ballot()
         self.ended = False
         self.burst = None
         self.trash = []
@@ -330,7 +334,7 @@ class Server:
         self._verifiers = asyncio.Semaphore(2)
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
-            "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
+            "ballot": self._on_ballot, "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
             "hall_sub": self._on_hall_sub, "art_get": self._on_art_get,
             "ctl": self._on_ctl, "chat": self._on_chat, "join": self._on_join,
@@ -385,7 +389,7 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            conn.send({"t": "welcome", "v": PROTO_VERSION, "nitro": True, "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
+            conn.send({"t": "welcome", "v": PROTO_VERSION, "ballot": True, "nitro": True, "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
             if not line:
@@ -440,6 +444,7 @@ class Server:
         conn.hall = msg.get("hall") is True
         conn.live = msg.get("live") is True
         conn.nitro = msg.get("nitro") is True
+        conn.ballot = msg.get("ballot") is True and bool(sid)
         conn.art = msg.get("art") is True
         return self._join(conn, name, room, sid)
 
@@ -475,6 +480,9 @@ class Server:
         conn.member = m
         if room.owner is None or (old is room.owner and event is None):
             room.owner = m
+            if room.ballot.phase != "idle" and getattr(conn, "ballot", False) is not True:
+                room.ballot.reset()
+                self._publish_ballot(room)
         if old is not None and event is None and old is room.selected_by:
             room.selected_by = m
         t = now()
@@ -486,6 +494,8 @@ class Server:
         conn.send({"t": "joined", "name": name, "room": room.name})
         snapshot = room.snapshot(t)
         snapshot["seek_undo"] = True
+        if getattr(conn, "ballot", False) is True:
+            snapshot["ballot"] = room.ballot.state(m)
         if room.live and getattr(conn, "live", False) is not True:
             snapshot["state"]["pos"] = room.legacy_offset
         conn.send(snapshot)
@@ -508,6 +518,11 @@ class Server:
                 room.selected_by = None
             if room.owner is m:
                 room.owner = next(iter(room.members.values()), None)
+                if room.ballot.phase != "idle":
+                    # A replacement owner must not inherit the power to
+                    # disclose the previous host's anonymous nominations.
+                    room.ballot.reset()
+                    self._publish_ballot(room)
                 if room.owner is None:
                     room.control_mode = "free"
             log.info("%s left room %s", m.name, room.name)
@@ -928,6 +943,31 @@ class Server:
             # Transient traffic must never fill a slow viewer's playback queue.
             if conn.hall and conn.queued_bytes < MAX_LINE and conn.queue.qsize() < 32:
                 conn.send(data)
+
+    @staticmethod
+    def _publish_ballot(room):
+        # Each participant sees only their own choices, never another SID.
+        for peer in room.members.values():
+            if getattr(peer.conn, "ballot", False) is True:
+                peer.conn.send({"t": "ballot", "ballot": room.ballot.state(peer)})
+
+    def _on_ballot(self, m, msg):
+        if getattr(m.conn, "ballot", False) is not True or not m.sid:
+            return
+        room, t = m.room, now()
+        if not m.ballots.allow(t):
+            return self._error(m.conn, "busy", "操作过快，请稍后再投票")
+        args = msg.copy()
+        args.pop("t", None)
+        try:
+            changed = room.ballot.apply(m, args, MAX_ITEMS)
+        except BridgeError as exc:
+            return self._error(m.conn, exc.code.lower(), exc.message)
+        if changed is None:
+            return
+        self._publish_ballot(room)
+        if changed:
+            self._publish_playlist(room, m.name, "ballot", False)
 
     def _on_chat(self, m, msg):
         text = clean_text(msg.get("text"), MAX_CHAT)
