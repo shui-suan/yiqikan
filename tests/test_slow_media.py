@@ -52,6 +52,8 @@ async def test(tmp):
                    auto_connect="no", filename_privacy="hash")
         await c.start()
         clients.append(c)
+        # Client.start() sees the Lua handshake before the sync plugin is registered.
+        assert await until(lambda: c.comp is not None), "room plugin did not start"
         c.comp._desktop = True
         e = await entry_for(c)
         pipes.append(e)
