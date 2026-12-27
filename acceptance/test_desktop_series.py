@@ -12,6 +12,7 @@ import tempfile
 
 import test_hall_peers as peers
 from test_desktop_dual import click, drag, pages, released, rig
+from test_desktop_market import open_market, turn
 from test_desktop_marks import open_tool
 
 STATUS = "q('.yqk-library [role=status]').textContent"
@@ -81,8 +82,21 @@ async def lists(panel, source, out):
 
 async def picture(panel, pipe):
     before = [await pipe.get(k) for k in ("brightness", "contrast", "saturation", "gamma")]
-    await click(panel, "[data-act=drawer-plugins]")
-    await panel.until("!!q('.mk-shelf[aria-label=\"画面\"] [data-market-id=\"yiqikan.vivid\"]')", 12)
+    # Wait for the previous drawer to close and for a complete market page.
+    # The market may retain a different tab. Never retry a failed market read.
+    try:
+        async with asyncio.timeout(12):
+            await panel.until("q('#yqk-drawer').hidden", 3)
+            await open_market(panel)
+            if not await panel.js("!!q('[data-tab=appearance][aria-pressed=true]')"):
+                await turn(panel, "appearance")
+            await panel.until("!!q('.mk-shelf[aria-label=\"画面\"] [data-market-id=\"yiqikan.vivid\"]')", 12)
+    except (AssertionError, TimeoutError):
+        print("market state", await panel.js("""({
+          drawer:q('#yqk-drawer')?.className, tab:q('[data-tab][aria-pressed=true]')?.dataset.tab,
+          error:!!q('.mk-error'), retry:!!q('[data-mk=retry]'), cards:document.querySelectorAll('.mk-card').length
+        })"""))
+        raise
     await panel.js("q('.mk-shelf[aria-label=\"画面\"]').scrollIntoView({block:'center'})")
     await click(panel, '[data-market-id="yiqikan.vivid"] .mk-pick')
     await panel.until("q('.mk-offer')?.innerText.includes('调整本机播放的画面颜色')", 4)
