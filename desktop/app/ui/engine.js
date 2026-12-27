@@ -5,7 +5,7 @@
   "use strict";
   const NAMES = { mpv: "mpv", vlc: "VLC", "mpc-hc": "MPC-HC", "mpc-be": "MPC-BE" };
   // 市场里的这几类要播放器配合才有效果
-  const NEEDS = { audio: "audio_filter", subtitle: "subtitle_style", danmaku: "danmaku", seekbar: "embedded_video", wavebar: "embedded_video", avatar: "hall" };
+  const NEEDS = { audio: "audio_filter", subtitle: "subtitle_style", video: "embedded_video", danmaku: "danmaku", seekbar: "embedded_video", wavebar: "embedded_video", avatar: "hall" };
 
   /** st.player 是快照里的那份，旧版没有，当作自带的 mpv。redraw 重画设置页。 */
   function create({ st, client, icon, esc, showToast, redraw }) {

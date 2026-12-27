@@ -26,6 +26,9 @@
 - `marks.js`：书签弹层、进度条上的小旗和票根。`YqkMarks.create({ st, client, track, fmt, icon, notice, showToast, placed, shown })` 返回 `{ watch, open, close, click, quick, near, typing, submit, undo, updated, on, destroy }`。读写都走 `bookmark.*`，只认 `playback.entry` 那一部。每次播放状态更新叫一次 `watch()`，换片才重新读。直播、没有片长、小面板和不认识 `bookmark.list` 的旧后端都不显示入口。开始写备注就停在那一刻，提交时把 `pos` 带上，直接点按钮或按 `B` 则不带，由后端现取。后端没有修改请求，改备注是先加新的再删旧的。收到 `bookmark.updated` 重新读，内容没变不重画。小旗画在 `.yqk-seek-track-box` 里，位置和滑块用同一套换算，不接收点击。`near()` 给 `seekbar.js` 的悬停提示补上附近书签的备注。票根照着后端给的 Markdown 逐行画，复制和保存的也是那段原文，不发到房间。保存走宿主的 `window.save_text { text }`，保存窗口由宿主打开，网页拿不到路径，取消返回 `{ saved: false, cancelled: true }`。窗口开着时不设超时，也不重发。
 - `align.js`：片源校准页。`YqkAlign.create({ st, client, notice, showToast })` 由 `controls.js` 放进弹幕、字幕、音轨、校准这组页签。偏移只认后端的 `source_offset`，操作都走 `room.source_offset`。连点的加减合成一次发。`BUSY` 出现在偏移生效之前，所以加减会等一等再发，最多三次，其他错误不重发。`chip()` 是同步状态旁的小标，放映厅里同看时跟着状态移到顶栏。缺片选片在 `ui.js` 的 `pickSubstitute()`，只传会话和条目编号。
 - `engine.js`：选播放器。`YqkEngine.create({ st, client, icon, esc, showToast, redraw })`。`can(能力名)` 按快照里的 `player.capabilities` 判断，旧宿主没有这份信息就都算有。偏好设置打开时查一次 `window.players`，选择走 `window.choose_player`，只传列表里的编号，网页拿不到程序路径。`st.companion` 为真表示画面在外部播放器的窗口里：没有放映窗，进度条和书签、校准、定时的弹层都在小面板里，见 `ui.js` 的 `coSeek` 和 `controls.js` 的 `co()`。
+- `series.js`：选集页，也用来挑公开片单文件里的影片。点了「选集」才发 `series.resolve`，换链接或关掉后晚到的结果不要。加入房间用的是读目录那一刻的 `room_session`，房间变了就收起按钮。
+- `library.js`：片单搜索。`labels` 和 `lists` 分别按 `queue_labels`、`public_lists` 两项能力打开，旧宿主保持原样。整理时一次最多 200 部，标签每 50 部发一批，片单变了就停下重读。
+- `langs.js`：偏好设置里的默认语言。读写都走 `control.track_preferences`，页面不记每部片子的选择。
 - `replay.js`：陪看票。到没到点、答案是什么都由后端按进度送来，页面只画 `replay.cue` 和 `replay.updated`，文字一律用 `textContent`。旧的 `rev` 丢掉，倒回去会重新出现。换片前 `hold()` 提醒一次。放映厅里由 `hall.js` 的 `ghost()` 多摆一位半透明的小人，说得完就不出卡片。
 - `jump.js`：跳片头和撤销。跳转成功后叫 `seeked(from, to)`，不到 15 秒的不提示。能不能撤、剩几秒都问 `control.seek_state`，页面不自己记位置。
 - `nitro.js`：默契加速。按下时记住会话、条目和轮次，每 500 毫秒续一次，松手、失焦、换轮次只发一次 `false`，出错不重试。

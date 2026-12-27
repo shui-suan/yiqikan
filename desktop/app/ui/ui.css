@@ -1764,6 +1764,9 @@ h1, h2, h3, p { margin: 0; }
   line-height: 1.4;
 }
 
+.yqk-lang { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
+.yqk-lang select { width: 156px; height: 30px; padding: 0 9px; border: 1px solid var(--yqk-line-subtle); border-radius: var(--yqk-radius-sm); background: var(--yqk-surface-input); color: var(--yqk-text); font: inherit; }
+
 /* 选播放器 */
 .yqk-engine { display: grid; gap: 4px; }
 .yqk-engine button {

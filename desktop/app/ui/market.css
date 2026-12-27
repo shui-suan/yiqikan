@@ -611,3 +611,14 @@
 .yqk-market .mk-jump .yqk-btn { flex: 1; height: 24px; min-height: 0; padding: 0 4px; border-radius: 99px; font-size: 11.5px; color: var(--mk-muted); }
 .yqk-market .mk-jump .yqk-btn[aria-current=true] { background: var(--mk-tint); color: var(--mk-ink); font-weight: 600; }
 @media (max-height: 480px) { .mk-jump { display: none; } }
+
+/* 画面调色：一小幅傍晚的海边，套上滤镜看差别 */
+.mk-tone { position: relative; display: block; overflow: hidden; border-radius: 5px; }
+.mk-card .mk-tone { height: 34px; }
+.mk-tone i { position: absolute; inset: 0; filter: var(--tone); background:
+  radial-gradient(circle at 68% 46%, #ffe9b0 0 7%, transparent 8%),
+  linear-gradient(100deg, transparent 58%, #20303f 58.5% 78%, transparent 78.5%) 0 100% / 100% 46% no-repeat,
+  linear-gradient(#5b78a8 0, #c98a86 42%, #e9a56b 62%, #35566e 63%, #1b3242); transition: filter .16s; }
+.mk-tones { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-top: 12px; }
+.mk-tones .mk-tone { height: 112px; }
+.mk-tones b { position: absolute; left: 7px; bottom: 6px; padding: 1px 7px; border-radius: 6px; background: rgba(12, 12, 18, .72); color: #fff; font-size: 11px; font-weight: 500; }

@@ -2,11 +2,11 @@
  * All metadata is displayed as text. No external images, scripts or URLs. */
 (function (global) {
   "use strict";
-  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题", audio: "音效", subtitle: "字幕", avatar: "形象" };
+  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题", audio: "音效", subtitle: "字幕", video: "画面", avatar: "形象" };
   const permissions = {
     "playback.clock": "累计本机观看时长", "ui.notice": "显示休息提醒", "danmaku.style": "调整本机弹幕样式",
     "audio.filter": "调整本机播放的声音", "subtitle.style": "调整本机字幕样式", "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色",
-    "hall.avatar": "添加到放映厅衣柜"
+    "hall.avatar": "添加到放映厅衣柜", "video.color": "调整本机播放的画面颜色"
   };
   const fields = {
     minutes: ["提醒间隔", 1, 180, 1, "分钟"], size: ["字号", 20, 80, 1, ""],
@@ -18,11 +18,13 @@
     slant: ["斜切角度", 0, 45, 1, "°"], trail: ["残影时长", 0, 1.5, .05, "秒"],
     compression: ["压低突响", 0, 100, 1, "%"], voice: ["人声", -4, 4, .5, " dB"], bass: ["低音", -6, 6, .5, " dB"], ceiling: ["最响到", -12, 0, .5, " dB"],
     outline: ["描边粗细", 0, 5, .1, ""], position: ["上下位置", 75, 100, 1, "%"], background: ["黑底浓度", 0, 100, 1, "%"],
+    brightness: ["明暗", -30, 30, 1, ""], contrast: ["对比", -30, 30, 1, ""], saturation: ["鲜艳", -30, 30, 1, ""], gamma: ["暗处细节", -30, 30, 1, ""],
     vivid: ["鲜艳程度", 0, 100, 1, "%"], base: ["底色", 0, 360, 1, "°"], wash: ["底色浓度", 0, 100, 1, "%"]
   };
   const LIMITS = { subtitle: { size: [24, 72] } };          // 同名参数，不同类型的范围不一样
   const paths = {
     audio: '<path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4"/>',
+    video: '<rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M2.5 16l5-5 4 4 3-3 7 5"/><circle cx="15.5" cy="9" r="1.4"/>',
     subtitle: '<rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M6.5 15.5h6m2.5 0h2.5M6.5 12h2.5m2.5 0h6"/>',
     break: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Zm13 1h1.5a3 3 0 1 1 0 6H17M3 22h16M7 6V3m4 3V2m4 4V3"/>',
     danmaku: '<rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M6 9h6m3 0h3M6 13h2m3 0h7M6 16h8"/>',
@@ -51,7 +53,7 @@
   };
   // 按用途分三页。外观的每个位置同时只用一款，两种进度条共用一个位置。形象可以装很多套。
   const VIEWS = [["appearance", "外观"], ["avatars", "形象"], ["features", "功能"]];
-  const SHELVES = [["theme", "主题", "默认配色"], ["seekbar", "进度条", "默认样式"], ["subtitle", "字幕", "默认样式"], ["danmaku", "弹幕", "默认样式"], ["audio", "音效", "原声"]];
+  const SHELVES = [["theme", "主题", "默认配色"], ["seekbar", "进度条", "默认样式"], ["video", "画面", "原画"], ["subtitle", "字幕", "默认样式"], ["danmaku", "弹幕", "默认样式"], ["audio", "音效", "原声"]];
   const FILTERS = [["all", "全部"], ["installed", "已安装"], ["updates", "有更新"]];
   const FEW = 7;                                           // 一个位置先摆几款，再多就收起来
   const barKinds = ["seekbar", "wavebar"];
@@ -292,7 +294,7 @@
     const reads = {
       // 旧后端不认识音效和字幕，那两组就不摆。
       appearance: () => Promise.all(SHELVES.map(([slot]) => pull({ section: "appearance", category: slot, settings: true }).catch(err => {
-        if (err?.code === "BAD_REQUEST" && ["audio", "subtitle"].includes(slot)) return null;
+        if (err?.code === "BAD_REQUEST" && ["audio", "subtitle", "video"].includes(slot)) return null;
         throw err;
       }))),
       avatars: () => Promise.all([pull({ section: "avatars", filter: "installed", thumbnails: true }), pull({ section: "avatars", thumbnails: true }, room)]),
@@ -309,7 +311,8 @@
       seekbar: '<span class="mk-look mk-track" inert aria-hidden="true"><span class="yqk-seek-stack"><input type="range" class="yqk-range" style="--v:62%;--buf:84%"></span></span>',
       danmaku: '<span class="mk-look mk-film" aria-hidden="true"><b>前方高能</b><b>哈哈哈哈哈</b><b>来了来了</b></span>',
       subtitle: '<span class="mk-look mk-film mk-caption" aria-hidden="true"><b>那颗星星真亮</b></span>',
-      audio: '<span class="mk-look mk-eq" aria-hidden="true"></span>'
+      audio: '<span class="mk-look mk-eq" aria-hidden="true"></span>',
+      video: '<span class="mk-look mk-tone" aria-hidden="true"><i></i></span>'
     };
     function card(slot, row) {
       const state = !row.compatible ? "bad" : row.enabled ? "on" : !row.installed ? "new" : row.needs_grant ? "grant" : "off";
@@ -328,7 +331,7 @@
         const now = rows.find(row => row.enabled), offered = rows.find(row => row.id === picked[slot] && !row.installed);
         const shown = opened.has(slot) ? rows : rows.filter((row, i) => i < FEW || row.installed || row === offered);
         const plain = `<div class="mk-card is-${slot} is-plain" data-keep="plain-${slot}" data-plain="${slot}" data-state="${now ? "off" : "on"}">${slot === "seekbar" ? '<span class="mk-look mk-track" aria-hidden="true"><i></i></span>' : looks[slot]}
-          <button type="button" class="mk-pick" data-mk="plain" data-slot="${slot}" aria-pressed="${!now}" aria-label="${title}用默认的" title="换回${none}"><strong>${slot === "audio" ? "原声" : "默认"}</strong></button>
+          <button type="button" class="mk-pick" data-mk="plain" data-slot="${slot}" aria-pressed="${!now}" aria-label="${title}用默认的" title="换回${none}"><strong>${({ audio: "原声", video: "原画" })[slot] || "默认"}</strong></button>
           <span class="mk-flag" aria-hidden="true">${glyph("check", 11)}</span></div>`;
         const tune = now && !page.damaged ? btn("settings", glyph("adjust", 14) + "调整", "quiet mk-tune", `data-id="${esc(now.id)}" aria-label="调整${esc(now.name)}"`) : "";
         return group(title, now ? esc(now.name) : none, `<div class="mk-cards" role="group" aria-label="选择${title}">${plain}${shown.map(row => card(slot, row)).join("")}</div>` +
@@ -422,7 +425,7 @@
       const seq = serial;
       for (const [node, sample] of live) if (!node.isConnected) { sample.destroy(); live.delete(node); }
       for (const img of content.querySelectorAll(".mk-face img")) img.decode().then(() => crisp(img, img.naturalWidth, img.naturalHeight), () => img.replaceWith(symbolNode("avatar")));
-      for (const [slot, draw] of [["audio", node => drawEq(node, RAW)], ["subtitle", node => caption(node, PLAIN, 44, 3.1)]]) {
+      for (const [slot, draw] of [["audio", node => drawEq(node, RAW)], ["subtitle", node => caption(node, PLAIN, 44, 3.1)], ["video", node => tone(node, {})]]) {
         const node = content.querySelector(`[data-plain="${slot}"]:not([data-look])`);
         if (node) { node.dataset.look = "plain"; draw(node); }
       }
@@ -437,6 +440,7 @@
         if (row.kind === "theme") global.YqkAppearance?.theme(node, settings);
         else if (row.kind === "audio") drawEq(node, settings);
         else if (row.kind === "subtitle") caption(node, settings, 44, 3.1);
+        else if (row.kind === "video") tone(node, settings);
         else if (row.kind === "danmaku") {
           node.style.setProperty("--dm-size", settings.size);
           node.style.setProperty("--dm-opacity", settings.opacity);
@@ -448,6 +452,8 @@
         }
       }
     }
+    // 画面调色用样式滤镜照着比划一下，暗处细节只能近似，真正的颜色以影片为准
+    const tone = (node, { brightness = 0, contrast = 0, saturation = 0, gamma = 0 }) => node.style.setProperty("--tone", `brightness(${1 + brightness / 100 + gamma / 160}) contrast(${1 + contrast / 100 - gamma / 400}) saturate(${1 + saturation / 60})`);
     const drawEq = (node, v) => { node.querySelector(".mk-eq").innerHTML = spectrum(v); };
     const symbolNode = kind => { const box = document.createElement("template"); box.innerHTML = glyph(kind, 28); return box.content; };
     // 像素图按屏幕像素的整数倍放，点才一样大。
@@ -601,6 +607,8 @@
         <small class="mk-tint-note">示意图，虚线是最响能到哪。只改这台电脑播放的声音，朋友听到的不变，系统音量也不动。</small>`;
       if (kind === "subtitle") return `<div class="mk-screen mk-caption" aria-hidden="true"><b>那颗星星真亮。<br>旁边的人也看见了吗？</b></div>
         <small class="mk-tint-note">画面下半截的样子，大小按比例。只改普通文字字幕，自带样式的字幕、图形字幕和弹幕保持原样。同时显示双语字幕时先不生效。</small>`;
+      if (kind === "video") return `<div class="mk-tones" aria-hidden="true"><span class="mk-tone"><i></i><b>原画</b></span><span class="mk-tone is-new"><i></i><b>调过</b></span></div>
+        <small class="mk-tint-note">示意图，真正的颜色以影片为准。只改这台电脑的画面，朋友看到的不变，弹幕和播控栏的亮度也不动。</small>`;
       if (!barKinds.includes(kind) || !global.YqkSeekbar) return "";
       return `<div class="mk-bars">
         <div class="yqk-seek-stack" inert aria-hidden="true">
@@ -615,6 +623,7 @@
       if (card) global.YqkAppearance.theme(card, values);
       const eq = $(".mk-sound .mk-eq"), screen = $(".mk-screen");
       if (eq) eq.innerHTML = spectrum(values);
+      if ($(".mk-tone.is-new")) tone($(".mk-tone.is-new"), values);
       if (screen) caption(screen, values, (screen.clientHeight || 166) * 1.6);      // 只摆画面下面一大半，字才看得清
       if (!box) return;
       if (sample?.box !== box) {
@@ -924,7 +933,7 @@
         case "plain": {
           const now = [...items.values()].find(r => r.enabled && slotOf(r.kind) === slot);
           picked[slot] = null;
-          return now ? modify("toggle", { id: now.id, enabled: false }, slot === "audio" ? "已换回原声" : "已换回默认") : renderPage(true);
+          return now ? modify("toggle", { id: now.id, enabled: false }, "已换回" + (({ audio: "原声", video: "原画" })[slot] || "默认")) : renderPage(true);
         }
         case "pick":
           if (row.installed && row.compatible && !row.needs_grant && !page.damaged) {

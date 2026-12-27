@@ -296,7 +296,8 @@
     let navHtml = "";
     const trashSeen = {};
     let marketView = null;
-    let libraryView = null;
+    let libraryView = null, seriesView = null, groupNames = [];
+    const ability = name => st.player?.capabilities?.[name] === true;            // 旧宿主没写的当作没有
     const findButton = global.YqkLibrary ?
       '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
     let headerContent = "";
@@ -448,6 +449,7 @@
     const engine = global.YqkEngine
       ? global.YqkEngine.create({ st, client, icon, esc, showToast, redraw() { if (st.drawer?.type === "settings") renderDrawer(true); } })
       : { can: () => true, name: () => "mpv", lacks: () => "", load() {}, pick() {}, section: () => "", companion: () => false };
+    const langs = global.YqkLangs?.create({ st, client, esc, showToast, redraw() { if (st.drawer?.type === "settings") renderDrawer(true); } });
     const tools = global.YqkControls
       ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, redrawMini: () => renderLanding(), fmtTime, hall: () => hall })
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
@@ -563,7 +565,7 @@
     // -------------------------------------------------------- 中键拆解：主要界面悬成卡片，点一张切过去
     // 抽屉各属于哪个界面。双窗口时这些界面都开在面板里。
     const PAGE_OF = { plugins: "market", settings: "settings", trash: "trash", open: "add", url: "link",
-      join: "room", create: "room", invite: "invite", library: "search" };
+      join: "room", create: "room", invite: "invite", library: "search", series: "link" };
     const WITHIN = { link: "add", invite: "room", search: "list" };
 
     function screenNow() {
@@ -1295,12 +1297,20 @@
       syncSideVisibility();
       renderDrawer(true);
       renderNav();
-      if (drawer.type === "settings") engine.load();
+      if (drawer.type === "settings") { engine.load(); langs?.load(); }
       if (drawer.type === "url" || drawer.type === "join") {
         elDrawer.querySelector(drawer.type === "url" ? "#yqk-url-input" : "#yqk-join-invite")?.focus();
       }
       tools.update();
       notifyLayout();
+    }
+
+    /** 打开朋友给的片单文件。先摆出来挑，确认了才加进自己的片单。 */
+    async function openList() {
+      try {
+        const got = await client.request("window.open_list", {});
+        if (!got?.cancelled) openDrawer({ type: "series", list: got });
+      } catch (err) { showToast("warn", err?.message || "没能打开这个片单文件"); }
     }
 
     function closeDrawer() {
@@ -3187,6 +3197,8 @@
               '<input id="yqk-url-part" class="yqk-input yqk-num" type="number" min="1" max="9007199254740991" step="1" required disabled>' +
               '<span>按视频页的分集编号填写</span>' +
             '</div>' +
+            (ability("series") ? '<button type="button" class="yqk-btn plain wide" data-act="url-series">' + icon("list", 15) + '选集…</button>' +
+              '<div class="yqk-drawer-note">分 P、番剧、合集和播放列表，可以一次挑好几集。</div>' : "") +
             (d.session ?
               '<button type="button" class="yqk-btn lit wide" data-act="url-room" aria-describedby="yqk-url-note">' +
                 icon("users", 16) + '加入房间片单</button>' +
@@ -3332,6 +3344,7 @@
       }
 
       if (d.type === "library") return '<section class="yqk-library" aria-label="检索个人影片"></section>';
+      if (d.type === "series") return '<section class="yqk-library yqk-series" aria-label="选集"></section>';
 
       if (d.type === "plugins") {
         return global.YqkMarket ? '<section class="yqk-market" aria-label="插件市场"></section>'
@@ -3367,7 +3380,7 @@
         return (
           head("偏好设置") +
           '<div class="yqk-pref-list">' +
-            engine.section() +
+            engine.section() + (langs?.section() || "") +
             '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">播放结束后</div>' +
               seg("pref-end", st.prefs.end, endOpts) +
@@ -3497,6 +3510,12 @@
     }
 
     function renderDrawer(force) {
+      if (seriesView) {
+        if (st.drawer?.type === "series" && st.drawer === seriesView.of) return;
+        seriesView.destroy();
+        seriesView = null;
+        elDrawer.classList.remove("library-drawer");
+      }
       if (libraryView) {
         if (st.drawer?.type === "library") return;
         libraryView.destroy();
@@ -3554,10 +3573,19 @@
         elDrawer.scrollTop = 0;                            // 换了一页，从头看起
         motion.enter(elDrawer, { y: -6 });
       }
+      if (st.drawer.type === "series" && global.YqkSeries) {
+        elDrawer.classList.add("library-drawer");
+        seriesView = Object.assign(global.YqkSeries.mount(elDrawer.querySelector(".yqk-series"), {
+          client, esc, icon, st, source: st.drawer, groups: groupNames, notify: showToast,
+          done(text) { closeDrawer(); showToast("ok", text); }
+        }), { of: st.drawer });
+        return;
+      }
       if (st.drawer.type === "library" && global.YqkLibrary) {
         elDrawer.classList.add("library-drawer");
         libraryView = global.YqkLibrary.mount(elDrawer.querySelector(".yqk-library"), {
           client, esc, icon, trash: !!st.drawer.trash, current: () => st.currentId,
+          labels: ability("queue_labels"), lists: ability("public_lists"), notify: showToast, seen(names) { groupNames = names; }, openList,
           play(item) { closeDrawer(); return requestQueueSelect(item.id, { item }); },
           remove: id => removePlaylistItemWithUndo("personal", id),
           restore: id => restoreTrashItem("personal", id)
@@ -3577,6 +3605,7 @@
     }
 
     function bindDrawerForms(container) {
+      for (const pick of container.querySelectorAll("[data-lang]")) pick.addEventListener("change", () => langs.act(pick.dataset.lang, pick.value));
       const urlForm = container.querySelector("#yqk-form-url");
       if (urlForm) {
         const input = urlForm.querySelector("#yqk-url-input"), part = urlForm.querySelector("#yqk-url-part");
@@ -4462,6 +4491,9 @@
         case "pref-theme":
           setTheme(valAttr);
           return;
+        case "lang-forget":
+          await langs.act("forget");
+          return;
         case "replay-save":
           await tools.replay?.save();
           return;
@@ -4548,6 +4580,12 @@
             for (const button of form.querySelectorAll("button")) button.disabled = false;
             if (!destroyed && st.drawer === d) renderDrawer(false);
           }
+          return;
+        }
+        case "url-series": {
+          const value = (root.querySelector("#yqk-url-input")?.value || "").trim();
+          if (value && !/^https?:\/\//i.test(value)) return showToast("warn", "请粘贴完整的网址，以 http 或 https 开头");
+          openDrawer({ type: "series", url: value });
           return;
         }
         case "url-queue": {
@@ -5310,6 +5348,7 @@
         window.removeEventListener("storage", syncTheme);
         if (marketView) marketView.destroy();
         if (libraryView) libraryView.destroy();
+        if (seriesView) seriesView.destroy();
         clearTimeout(endTimer);
         retryOpen = null;
         clearTimeout(toastTimer);

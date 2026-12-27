@@ -570,6 +570,9 @@
 .mark-ticket li b { flex: none; }
 .mark-ticket li em { display: block; font-style: normal; font-weight: 400; line-height: 1.5; padding-bottom: 4px; overflow-wrap: anywhere; color: var(--yqk-text-secondary); }
 
+#yqk-tools .tool-codes { grid-template-columns: repeat(3, 1fr); }
+#yqk-tools .tool-codes[hidden] { display: none; }
+
 /* 陪看票：到点出现的卡片，贴在画面左上角。底色不透明，下面是原生画面 */
 #yqk-cues { position: fixed; z-index: 24; display: grid; gap: 8px; pointer-events: none; }
 #yqk-cues[hidden] { display: none; }

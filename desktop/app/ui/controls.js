@@ -557,6 +557,9 @@
       const hint = "字幕" + (n < 0 ? "提前 " : "延后 ") + Math.abs(n) + " 秒";
       return '<button type="button" class="yqk-btn sm plain" data-shift="' + n + '" title="' + hint + '" aria-label="' + hint + '">' + (n < 0 ? "−" : "+") + Math.abs(n) + '</button>';
     };
+    // 外挂字幕认错编码时换一种重读，只读一份临时的，不改原文件
+    const CODES = [["auto", "自动认"], ["GB18030", "简体"], ["Big5", "繁体"], ["Shift-JIS", "日文"], ["UTF-8", "UTF-8"], ["UTF-16LE", "UTF-16"]];
+    let recoding = false;
     async function readSubtitles(data, focusSelector) {
       const host = panel.querySelector("#subtitle-list");
       if (!host) return;
@@ -571,6 +574,8 @@
             '<small>也可直接拖入 SRT、ASS、SSA、VTT 或 LRC 字幕，仅自己可见。</small>') +
           (selected ? '<div class="tool-row"><span>显示字幕</span>' +
             option('data-action="subtitle-toggle"', info.visible ? "已显示" : "已隐藏", info.visible) + '</div>' +
+            (selected.can_recode ? '<div class="tool-row"><span>字是乱码？</span><button type="button" class="yqk-btn sm plain" data-action="recode" aria-expanded="' + recoding + '">换编码</button></div>' +
+              '<div class="tool-rates tool-codes" role="group" aria-label="字幕编码"' + (recoding ? "" : " hidden") + '>' + CODES.map(([code, name]) => option('data-encoding="' + code + '"', name, code.toLowerCase() === (selected.encoding || "").toLowerCase())).join("") + '</div>' : "") +
             (info.can_delay ? '<div class="tool-row"><span>字幕时间</span><button type="button" class="yqk-btn sm plain" data-shift="0">归零</button></div>' +
               '<div class="tool-sub-shift" role="group" aria-label="字幕时间">' + nudge(-.5) + nudge(-.1) + '<output></output>' + nudge(.1) + nudge(.5) + '</div>' +
               '<small>加是晚一点出现，不影响弹幕。</small>' : "") : "");
@@ -622,6 +627,14 @@
       } else if (target.dataset.action === "subtitle-toggle") {
         args = {visible: target.getAttribute("aria-pressed") !== "true"};
         focus = "[data-action=subtitle-toggle]";
+      } else if (target.dataset.action === "recode") {
+        recoding = !recoding;
+        target.setAttribute("aria-expanded", String(recoding));
+        host.querySelector(".tool-codes").hidden = !recoding;
+        return place();
+      } else if (target.dataset.encoding) {
+        args = {id: Number(host.querySelector("[data-track][aria-pressed=true]")?.dataset.track), encoding: target.dataset.encoding};
+        focus = '[data-encoding="' + args.encoding + '"]';
       } else if ("shift" in target.dataset) {
         if (target.getAttribute("aria-disabled") !== "true") await shift(host, Number(target.dataset.shift));
         return;
@@ -637,6 +650,7 @@
           focus = "[data-action=subtitle-open]";
         } else return;
         if (host.isConnected) await readSubtitles(info, focus);
+        if (args?.encoding) notice("字幕重新读好了");
       } finally { host.removeAttribute("aria-busy"); }
     }
     async function toggleVisibility() {

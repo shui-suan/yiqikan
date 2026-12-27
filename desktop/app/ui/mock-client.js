@@ -273,6 +273,8 @@
 
     function abilities(engine) {
       const own = engine === "mpv", out = {};
+      for (const key of ["public_lists", "queue_labels"]) out[key] = true;
+      for (const key of ["series", "video_color", "track_preferences", "subtitle_encoding"]) out[key] = own;
       for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "sub_delay", "subtitles", "audio_tracks", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
       for (const key of ["room", "seek", "rate", "source_offset", "bookmarks", "replay", "sleep_timer", "volume", "seek_undo", "room_diagnostics"]) out[key] = true;
       return out;
@@ -582,6 +584,11 @@
         await api.request("control.seek", { pos: n, mode: "relative", scope: p.scope || "personal" });
         return { entry: p.entry, scope: p.scope || "personal", undo: undoNow() };
       }
+      if (type === "control.track_preferences") {
+        sim.langs = sim.langs || { audio: "", subtitle: "" };
+        for (const k of ["audio", "subtitle"]) if (k in p) sim.langs[k] = p[k].toLowerCase();
+        return { ...sim.langs };
+      }
       if (type === "window.players") {
         if (!sim.players) throw { code: "BAD_REQUEST", message: "不认识的请求：window.players" };
         return JSON.parse(JSON.stringify(sim.players));
@@ -636,6 +643,24 @@
         return queuePage(p.offset, p.limit);
       }
 
+      if (type === "queue.labels") {
+        if (p.rev != null && p.rev !== sim.queueRev) throw { code: "STALE_QUEUE", message: "片单刚变过，请重新选择" };
+        for (const id of p.ids) labels[id] = { ...labelOf(id), ...("group" in p ? { group: p.group } : {}), ...("tags" in p ? { tags: p.tags } : {}) };
+        return { rev: sim.queueRev, items: p.ids.map(id => ({ id, ...labelOf(id) })) };
+      }
+      if (type === "series.resolve") {
+        await delay(120);
+        if (!/bilibili|b23|youtube/.test(p.url)) throw { code: "SERIES_URL", message: "这个网址里没有认得出的合集，换成视频页或播放列表再试" };
+        sim.series = { token: "s" + Date.now(), count: 64, session: sim.room.active ? makeRoomPayload().room_session : null };
+        return episodes(0);
+      }
+      if (type === "series.page") return episodes(p.offset);
+      if (type === "series.add" || type === "queue.public.add") {
+        if (p.target === "room") return { submitted: true };
+        return { ids: p.indices.map(i => "s" + i), deduped: 1, added: p.indices.length - (p.indices.length > 2 ? 1 : 0), total: sim.queue.length + p.indices.length, rev: ++sim.queueRev };
+      }
+      if (type === "window.open_list") return { cancelled: false, token: "f1", count: 3, items: ["第一讲 从这里开始", "第二讲 练习", "第三讲 总结"].map((title, i) => ({ index: i + 1, title, url: "https://www.youtube.com/watch?v=abcdefghij" + i })) };
+      if (type === "window.save_list") return { saved: true, cancelled: false, count: p.ids ? p.ids.length : sim.queue.length - 1, skipped: 1 };
       // The standalone UI fixture operates only on its existing preview rows.
       if (type === "queue.library") {
         const items = p.trash ? sim.trash : sim.queue;
@@ -647,7 +672,9 @@
           time: (p.trash ? it.deleted_at : it.added_at) || 0
         })).filter(r => (p.kind === "all" || p.kind === r.kind) &&
           (p.status === "all" || (p.status === "played") === r.played) &&
-          terms.every(t => fold(r.title + " " + r.host).includes(t)));
+          (p.group === undefined || p.group === (labelOf(r.id).group || "")) && (!p.tag || (labelOf(r.id).tags || []).includes(p.tag)) &&
+          terms.every(t => fold(r.title + " " + r.host + (p.labels ? " " + labelOf(r.id).group + " " + (labelOf(r.id).tags || []).join(" ") : "")).includes(t)));
+        if (p.labels) for (const r of rows) Object.assign(r, { group: labelOf(r.id).group || "", tags: labelOf(r.id).tags || [] });
         if (p.sort === "title") rows.sort((a, b) => fold(a.title).localeCompare(fold(b.title)));
         if (p.sort === "newest" || p.sort === "oldest") rows.sort((a, b) =>
           (a.time - b.time) * (p.sort === "newest" ? -1 : 1));
@@ -1605,6 +1632,11 @@
       emit("state.snapshot", makeSnapshot());
     }
 
+    const labels = {}, labelOf = id => labels[id] || { group: "", tags: [] };
+    function episodes(offset) {
+      const { token, count, session } = sim.series, items = Array.from({ length: Math.min(50, count - offset) }, (_, i) => ({ index: offset + i + 1, url: "https://www.bilibili.com/video/BV17Ky6zqETA/?p=" + (offset + i + 1), title: "第 " + (offset + i + 1) + " 话 · " + ["启程", "雨夜", "旧友来信", "山顶的灯", "没说完的话"][(offset + i) % 5], duration: 1420 + (offset + i) % 7 * 13 }));
+      return { token, count, offset, has_more: offset + items.length < count, room_session: session, items };
+    }
     const undoNow = () => { const u = sim.undo, left = u ? u.until - Date.now() : 0; return left > 0 ? { undo_id: u.undo_id, remaining_ms: left, scope: u.scope, pending: false } : null; };
     const api = {
       setEngine,
