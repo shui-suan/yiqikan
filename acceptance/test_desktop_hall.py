@@ -12,7 +12,9 @@ from pathlib import Path
 import tempfile
 import urllib.request
 
-from test_desktop_dual import fit, pages, released, rig
+from test_desktop_dual import docked, fit, pages, released, rig
+from test_desktop_market import open_market
+from test_desktop_room import action
 from test_desktop_upgrade import call
 from test_desktop_preview import hover, move, cleared
 
@@ -39,7 +41,7 @@ async def layer(app):
     return page
 
 
-async def ear(player, hall):
+async def ear(panel, player, hall):
     """侧边拉耳伸出来又缩回去，墙上的洞也要跟着收，不能留一块黑。两层是两张网页，在舞台那张上看。"""
     await player.js("q('.yqk-shell').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))")
     await player.until("(w=>w>0&&w<26)(q('#yqk-side-ear').getBoundingClientRect().width)", 4)
@@ -54,6 +56,29 @@ async def ear(player, hall):
     await player.until("q('#yqk-side-ear').offsetWidth<26", 4)
     await hall.until(solid, 2)
     print("通过  侧边拉耳伸出来再缩回去，幕布跟着补上，不留黑块")
+
+    # 鼠标横跨两个 WebView。进入面板把手时，放映窗必须已经开始补回自己的幕布。
+    await docked(panel, player, "right")
+    await open_market(panel, "features")
+    await panel.until("!!q('#yqk-dock-ear').offsetWidth", 4)
+    await move(player, 100, 120)
+    side = "q('#yqk-side-ear')"
+    dock = "q('#yqk-dock-ear')"
+    x, y = await player.js(f"(r=>[r.right-5,r.top+r.height/2])({side}.getBoundingClientRect())")
+    u, v = await panel.js(f"(r=>[r.left+4,r.top+r.height/2])({dock}.getBoundingClientRect())")
+    await move(player, x, y)
+    await player.until(f"{side}.matches(':hover') && {side}.offsetWidth>60", 3)
+    await hall.until("!" + solid, 2)
+    await move(player, x + 12, y)
+    await move(panel, u, v)
+    await player.until(f"!{side}.matches(':hover') && {side}.offsetWidth<26", 3)
+    await panel.until(f"{dock}.matches(':hover') && {dock}.offsetWidth>56", 3)
+    await hall.until(solid, 2)
+    await move(panel, u + 158, v)
+    await panel.until(f"!{dock}.matches(':hover') && {dock}.offsetWidth<26", 3)
+    assert await hall.js(solid), "从侧边栏移到插件市场后幕布留黑"
+    await action(panel, "drawer-close")
+    print("通过  鼠标从放映窗跨到插件市场把手，再移开，两次收起时幕布都完整")
 
 
 async def play_with_cat(player, hall):
@@ -262,7 +287,7 @@ async def exercise(panel):
     await press(player, "q", "keyup")
     await hall.until("!" + tip, 4)
     print("通过  按住 Q 出激光，松开就灭")
-    await ear(player, hall)
+    await ear(panel, player, hall)
     await play_with_cat(player, hall)
 
     await press(player, "h")
