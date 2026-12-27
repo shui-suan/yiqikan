@@ -99,7 +99,7 @@ The [network guide](docs/GUIDE.md#联机方式) also covers virtual networks, TC
 
 ## Plugin settings
 
-Click the puzzle icon at the bottom of the panel. The public v0.12.0 package includes 14 offline plugins with five avatars. The development build includes 24 plugins with seven avatars, including a capybara and an astronaut. Open `像素工坊.html` in the portable folder to crop and pixelate a local image. The [diagnostics tool](docs/DOCTOR.md) checks the installation and can help prepare plugin data for an older player. Plugins use a restricted JSON format and cannot run third-party scripts.
+Click the puzzle icon at the bottom of the panel. The public v0.12.0 package includes 14 offline plugins with five avatars. Browse **发现** (Discover) by category and click a plugin name to check permissions. Plugins use a restricted JSON format and cannot run third-party scripts.
 
 - **荒野血条** (Wave timeline) reacts as you approach it. Hover to preview the target time. Try **试跳转** in the plugin details before installing.
 
@@ -116,9 +116,22 @@ All four themes adapt to light and dark mode. This v0.9.0 preview uses example t
   <a href="docs/TEST18_HALL.md"><img src="docs/images/test16-themes.png" width="720" alt="Night, green, pink and monochrome themes in light and dark mode"></a>
 </p>
 
+## Local development build
+
+These instructions apply to [builds from the current source](packaging/BUILD.md). The Windows download above still points to the public v0.12.0 release. [Development notes in Chinese](docs/TEST18_NEXT.md)
+
+- **Select episodes.** In **链接** (Link), paste a Bilibili video, series or collection, or a public YouTube playlist. Click **选集…** to fetch the episode list in mpv mode. Pick up to 200 episodes and choose **加入我的片单** (My queue) or **加入房间** (Room). Neither starts playback. Press `Ctrl+F` and choose **整理** to group and tag entries locally or export a public list.
+- **Adjust playback.** In **插件市场 → 外观** (Appearance), choose picture, audio and text subtitle presets for mpv. Use **调整** to edit the current preset or the sliders next to a feature switch to edit that plugin. If automatic encoding detection gets a local subtitle file wrong, press `J` and choose **字幕 → 换编码** (Change encoding). Your original file stays intact.
+- **Cinema styles.** Choose **银幕金线** for a gold room progress bar and a blue marker for personal playback. **后排轻语** keeps scrolling comments near the top so subtitles stay clear.
+- **Watch with a friend on your own schedule.** Click the flag next to the time and choose **陪看票** to open a friend’s `.yqk-replay.json`. Comments and quizzes appear as you watch. Click **存回执…** to save your reactions before changing videos. The [offline editor](docs/REPLAY_STUDIO.md) lets you create and preview tickets.
+- **Try an avatar.** The **形象** (Avatars) tab has seven characters, including 橘子水豚 (capybara) and 小宇航员 (astronaut). Toggle the cinema under **功能** (Features). Open `像素工坊.html` in the portable folder and choose **图片转像素** to turn a local image into a starting frame. [Avatar guide](docs/AVATAR.md)
+- **Check or back up your installation.** Run [`tools\诊断与修复.cmd`](docs/DOCTOR.md) for offline checks and plugin downgrade options. Close Yiqikan, linked players and the browser sidebar before running [`tools\备份个人资料.cmd`](docs/PROFILE_BACKUP.md). Keep the unencrypted ZIP private.
+
+The backend supports [screening routes](docs/BRIDGE_PROTOCOL.md#放映路线) (放映路线), [blind reviews and relay picks](docs/BRIDGE_PROTOCOL.md#散场盲评与观影接龙) (散场盲评 and 观影接龙). Desktop controls for all three are pending.
+
 ## Upgrading
 
-Close both versions and keep the old folder as a backup. Before the first launch, copy any existing `queue.json`, `history.json`, `plugins.json`, `window.json`, `plugins/` and `market/installed.json` from the old `data/` into the new empty `data/`, preserving the folder structure. Leave the old `app/` and `runtime.json` behind. Share only the original ZIP or download link with friends.
+When upgrading an older public release to v0.12.0, close both versions and keep the old folder as a backup. Before the first launch, copy any existing `queue.json`, `history.json`, `plugins.json`, `window.json`, `plugins/` and `market/installed.json` from the old `data/` into the new empty `data/`, preserving the folder structure. Leave the old `app/` and `runtime.json` behind. Share only the original ZIP or download link with friends.
 
 When copying only those files, set up your middle-click shortcuts and light or dark mode again. To return to v0.11.0, restore your backup or uninstall all avatar plugins in the new version before moving the plugin file back. To return to v0.9.0, use your backup or uninstall all wave timeline plugins in the newer app before moving the plugin file back. Disabling them alone leaves a file format v0.9.0 cannot read.
 

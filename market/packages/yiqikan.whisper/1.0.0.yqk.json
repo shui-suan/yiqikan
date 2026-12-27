@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.whisper",
+  "version": "1.0.0",
+  "name": "后排轻语",
+  "author": "一起看",
+  "description": "弹幕沿画面上方缓缓掠过，给人物和片底字幕留出空间。需开启内置弹幕。",
+  "changes": "34 号字，使用上方 22% 区域，不透明度 56%，滚动时长 12 秒。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "danmaku",
+  "permissions": [
+    "danmaku.style"
+  ],
+  "defaults": {
+    "size": 34,
+    "duration": 12,
+    "area": 0.22,
+    "opacity": 0.56
+  }
+}

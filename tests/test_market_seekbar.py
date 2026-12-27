@@ -16,6 +16,8 @@ from yqk.market import schema as s
 from yqk.market.service import Market
 
 HUNTER = "yiqikan.hunter"
+MARQUEE = "yiqikan.marquee"
+WHISPER = "yiqikan.whisper"
 WILDS = "yiqikan.wilds"
 TIDE = "yiqikan.tide"
 SLANT = "yiqikan.slant"
@@ -75,9 +77,13 @@ class CatalogTests(unittest.TestCase):
             old = s.parse_index(INDEX, skip_unknown=True)
             self.assertEqual(old, {k: v for k, v in PACKAGES.items() if k not in (WILDS, TIDE)})
 
-    def test_velvet_and_tide_share_declarative_releases_across_compatible_feeds(self):
+    def test_declarative_releases_match_across_compatible_feeds(self):
+        v1 = s.parse_index(OLD_INDEX)
         v2 = s.parse_index((ROOT / "market/index.v2.json").read_bytes())
-        for pid, kind, permission in ((VELVET, "theme", "ui.theme"), (TIDE, "wavebar", "ui.seekbar")):
+        self.assertEqual(v1[WHISPER], PACKAGES[WHISPER])
+        self.assertNotIn(MARQUEE, v1)
+        for pid, kind, permission in ((VELVET, "theme", "ui.theme"), (TIDE, "wavebar", "ui.seekbar"),
+                                      (MARQUEE, "seekbar", "ui.seekbar"), (WHISPER, "danmaku", "danmaku.style")):
             with self.subTest(pid=pid):
                 package = s.package((ROOT / "market/packages" / pid / "1.0.0.yqk.json").read_bytes())
                 self.assertEqual(package, PACKAGES[pid]["1.0.0"])
@@ -193,7 +199,7 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(None, False)
         self.assertIsNone(self.bridge.market)
         found = await self.request("list", category="seekbar")
-        self.assertEqual({row["id"] for row in found["items"]}, {SLANT, HUNTER, WILDS, TIDE})
+        self.assertEqual({row["id"] for row in found["items"]}, {SLANT, HUNTER, WILDS, TIDE, MARQUEE})
         await self.install("yiqikan.break")
         self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
         hunter = await self.install(HUNTER)
@@ -220,6 +226,43 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(None, False)
         self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
         self.assertTrue((await self.request("detail", id="yiqikan.break"))["enabled"])
+
+    async def test_whisper_and_marquee_switch_and_revoke_independently_at_minimum_format(self):
+        whisper = await self.install(WHISPER)
+        self.assertEqual(whisper, dict(size=34, duration=12, area=.22, opacity=.56))
+        self.assertEqual(self.bridge.market.style, whisper)
+        store = self.bridge.market.service.local
+        self.assertEqual(store.load()[0]["schema"], 1)
+        marquee = await self.install(MARQUEE)
+        self.assertEqual(marquee, dict(hue=44, mine=192, tint=1, height=6, slant=0, trail=.25))
+        await self.verify(marquee)
+        self.assertEqual(store.load()[0]["schema"], 2)
+
+        other = await self.install("yiqikan.danmaku")
+        self.assertEqual(self.bridge.market.style, other)
+        self.assertFalse((await self.request("detail", id=WHISPER))["enabled"])
+        await self.verify(marquee, False)
+        await self.request("toggle", id=WHISPER, enabled=True)
+        hunter = await self.install(HUNTER)
+        await self.verify(hunter)
+        self.assertFalse((await self.request("detail", id=MARQUEE))["enabled"])
+        self.assertEqual(self.bridge.market.style, whisper)
+        await self.request("toggle", id=MARQUEE, enabled=True)
+        await self.verify(marquee)
+
+        await self.request("permissions", id=WHISPER, grants=[])
+        self.assertIsNone(self.bridge.market.style)
+        await self.verify(marquee, False)
+        await self.request("permissions", id=MARQUEE, grants=[])
+        await self.verify(None)
+        for pid in (WHISPER, MARQUEE):
+            with self.assertRaises(BridgeError) as denied:
+                await self.request("toggle", id=pid, enabled=True)
+            self.assertEqual(denied.exception.code, "PERMISSION_REQUIRED")
+        await self.request("uninstall", id=HUNTER)
+        self.assertEqual(store.load()[0]["schema"], 2)
+        await self.request("uninstall", id=MARQUEE)
+        self.assertEqual(store.load()[0]["schema"], 1)
 
     async def test_wavebar_switch_restart_revoke_and_downgrade(self):
         single = await self.request("list", category="wavebar")

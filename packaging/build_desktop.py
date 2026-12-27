@@ -242,7 +242,8 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora',\n"
                     "            'yiqikan.capybara', 'yiqikan.astronaut', 'yiqikan.velvet', 'yiqikan.tide',\n"
                     "            'yiqikan.quiet', 'yiqikan.dialogue', 'yiqikan.cinema', 'yiqikan.captions', 'yiqikan.large-text',\n"
-                    "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film'):\n"
+                    "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film',\n"
+                    "            'yiqikan.marquee', 'yiqikan.whisper'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"
                     "        raise ValueError('No compatible bundled release: ' + pid)\n",
                     str(dest.resolve())], check=True, timeout=20)

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "yiqikan.marquee",
+  "version": "1.0.0",
+  "name": "银幕金线",
+  "author": "一起看",
+  "description": "暖金细线标出同看进度，个人回看时换成湖蓝色。直角收边，跳转后余光很快淡去。",
+  "changes": "悬停时展开到 6 像素，跳转残影保留 0.25 秒。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "seekbar",
+  "permissions": [
+    "ui.seekbar"
+  ],
+  "defaults": {
+    "hue": 44,
+    "mine": 192,
+    "tint": 1,
+    "height": 6,
+    "slant": 0,
+    "trail": 0.25
+  }
+}

@@ -12,6 +12,7 @@ HUNTER = "yiqikan.hunter"
 SLANT = "yiqikan.slant"
 WILDS = "yiqikan.wilds"
 TIDE = "yiqikan.tide"
+MARQUEE = "yiqikan.marquee"
 WAVE = dict(hue=146, mine=48, tint=1, sway=.95, speed=1, tangle=.6, trail=1)
 NIGHT = "yiqikan.night"
 MATCHA = "yiqikan.matcha"
@@ -117,9 +118,14 @@ async def check(panel, player, expected, theme=None, *, wave=None, initial=False
 async def exercise_wavebar(panel, player, hunter, theme, height):
     await open_market(panel, "appearance")
     bars = ".mk-card.is-seekbar[data-market-id]"
-    await panel.until("document.querySelectorAll('%s').length===4" % bars, 5)
+    await panel.until("document.querySelectorAll('%s').length===5" % bars, 5)
     rows = await panel.js("Array.from(document.querySelectorAll('%s'), el=>el.dataset.marketId)" % bars)
-    assert set(rows) == {HUNTER, SLANT, WILDS, TIDE}, rows
+    assert set(rows) == {HUNTER, SLANT, WILDS, TIDE, MARQUEE}, rows
+    grid = await panel.js("""Array.from(document.querySelectorAll('.mk-card.is-seekbar'),
+                             el=>[el.offsetLeft,el.offsetTop])""")
+    assert len({tuple(p) for p in grid}) == 6 and len({p[0] for p in grid}) == 2 and len({p[1] for p in grid}) == 3, grid
+    await panel.until("""q('[data-market-id="yiqikan.whisper"]')?.dataset.rows==='1' &&
+        q('[data-market-id="yiqikan.whisper"]').style.getPropertyValue('--dm-opacity')==='0.56'""", 5)
     await wave_drawn(panel, '[data-market-id="yiqikan.tide"]', tide=True)
     row = '[data-market-id="yiqikan.wilds"]'
     assert await panel.js("q('" + row + "').dataset.state==='new'")
@@ -155,7 +161,7 @@ async def exercise_wavebar(panel, player, hunter, theme, height):
     assert await panel.js("!q('.mk-bars') && document.querySelectorAll('.yqk-market .yqk-wave').length===2")
     assert await panel.js("q('" + row + "').style.getPropertyValue('--wave-hue')==='164'"), "the card shows the saved colour"
     await action(panel, "drawer-close")
-    print("通过  进度条分类四款，荒野血条预览、试跳转、确认替换、七项设置与双窗保存")
+    print("通过  默认与五款进度条分两列三行，后排轻语预览、荒野血条试跳转、确认替换、七项设置与双窗保存")
 
     await call(player, "market.toggle", id=HUNTER, enabled=True)
     await check(panel, player, hunter, theme)
@@ -202,6 +208,12 @@ async def exercise(panel):
     await check(panel, player, custom, night)
 
     await exercise_wavebar(panel, player, custom, night, height)
+    gold = await install(panel, MARQUEE)
+    await check(panel, player, gold, night)
+    await call(panel, "market.toggle", id=HUNTER, enabled=True)
+    await check(panel, player, custom, night)
+    await call(panel, "market.uninstall", id=MARQUEE)
+    assert await player.js("q('#video-slot').offsetHeight") == height
 
     # 在本地测试片上切换内置弹幕，验证真实 state.snapshot。卸载后复原，再验三项均为空。
     plugins = (await call(panel, "plugin.list"))["plugins"]

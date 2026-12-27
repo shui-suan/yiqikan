@@ -405,6 +405,34 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "悬停时展开到 6 像素，跳转残影保留 0.25 秒。",
+        "defaults": {
+          "height": 6,
+          "hue": 44,
+          "mine": 192,
+          "slant": 0,
+          "tint": 1,
+          "trail": 0.25
+        },
+        "description": "暖金细线标出同看进度，个人回看时换成湖蓝色。直角收边，跳转后余光很快淡去。",
+        "id": "yiqikan.marquee",
+        "kind": "seekbar",
+        "name": "银幕金线",
+        "permissions": [
+          "ui.seekbar"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "6a9b253bf5984a303471ed9e61d738810433e9851ccdb6662bd6c744c2700d92"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "主色 145°，底色 130°，鲜艳程度 60%，底色浓度 55%。",
         "defaults": {
           "base": 130,
@@ -676,6 +704,32 @@
         "version": "1.0.0"
       },
       "sha256": "26ebad08d3965fb7409281f24a68e71c4cd114b170e7368e0216d8da4a7606bb"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "34 号字，使用上方 22% 区域，不透明度 56%，滚动时长 12 秒。",
+        "defaults": {
+          "area": 0.22,
+          "duration": 12,
+          "opacity": 0.56,
+          "size": 34
+        },
+        "description": "弹幕沿画面上方缓缓掠过，给人物和片底字幕留出空间。需开启内置弹幕。",
+        "id": "yiqikan.whisper",
+        "kind": "danmaku",
+        "name": "后排轻语",
+        "permissions": [
+          "danmaku.style"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "cb5c79f8a3f344b412b2ddc97f0611074bd7d18ec1a7d16805af613718fbff6c"
     },
     {
       "manifest": {

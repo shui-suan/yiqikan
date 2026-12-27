@@ -99,6 +99,32 @@
         "version": "1.1.0"
       },
       "sha256": "7d49475c53c953aa2ee179f14f68de0cdc402a839e8f5863fbd05f6ade632128"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "34 号字，使用上方 22% 区域，不透明度 56%，滚动时长 12 秒。",
+        "defaults": {
+          "area": 0.22,
+          "duration": 12,
+          "opacity": 0.56,
+          "size": 34
+        },
+        "description": "弹幕沿画面上方缓缓掠过，给人物和片底字幕留出空间。需开启内置弹幕。",
+        "id": "yiqikan.whisper",
+        "kind": "danmaku",
+        "name": "后排轻语",
+        "permissions": [
+          "danmaku.style"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "cb5c79f8a3f344b412b2ddc97f0611074bd7d18ec1a7d16805af613718fbff6c"
     }
   ],
   "schema": 1
