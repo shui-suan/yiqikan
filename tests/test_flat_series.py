@@ -1,6 +1,7 @@
 """No network or downloads. Exercise the exact flat-playlist contract."""
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -17,6 +18,38 @@ VIDEO = "YeyrH-Oc2p4"
 
 
 class Flat(unittest.IsolatedAsyncioTestCase):
+    def test_adjacent_binary_rechecked_before_playlist_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            player = Path(tmp).resolve() / "mpv.exe"
+            tool = player.with_name("yt-dlp.exe")
+            tool.write_bytes(b"approved")
+            approved = flat.hashlib.sha256(tool.read_bytes()).hexdigest()
+            with patch.dict(os.environ, YQK_DESKTOP_MPV=str(player), YQK_DESKTOP_YTDLP="adjacent"), \
+                    patch.object(flat, "_TOOL_SHA256", approved):
+                self.assertEqual(flat._checked_tool(), tool)
+                tool.write_bytes(b"replaced")
+                with self.assertRaises(BridgeError):
+                    flat._checked_tool()
+                for path in (r"\\remote\share\mpv.exe", "mpv.exe", str(player.with_name("vlc.exe"))):
+                    os.environ["YQK_DESKTOP_MPV"] = path
+                    with self.assertRaises(BridgeError):
+                        flat._tool()
+
+    def test_desktop_extractor_choice_and_pin(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertIn(flat._TOOL_SHA256 + "  yt-dlp.exe",
+                      (root / "packaging/runtime.sha256").read_text("ascii"))
+        self.assertIn(flat._TOOL_SHA256, (root / "desktop/host/src/PlayerChoice.cs").read_text("utf8"))
+        player = root / "本机 播放器" / "mpv.exe"
+        with patch.dict(os.environ, YQK_DESKTOP_MPV=str(player), YQK_DESKTOP_YTDLP="adjacent"):
+            self.assertEqual(flat._tool(), player.with_name("yt-dlp.exe"))
+            os.environ["YQK_DESKTOP_YTDLP"] = "bundled"
+            self.assertNotEqual(flat._tool(), player.with_name("yt-dlp.exe"))
+            os.environ["YQK_DESKTOP_YTDLP"] = "missing"
+            with self.assertRaises(BridgeError) as error:
+                flat._checked_tool()
+            self.assertIn("Setup.cmd", error.exception.message)
+
     def process(self, fields):
         self.proc = proc = Mock()
         proc.returncode = 0

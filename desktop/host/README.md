@@ -50,6 +50,9 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线；`role`（现在是 `combined`）、`docked`、`panel_height`、`panel_height_fixed`；`aspect` 是影片显示出来的宽高比，还不知道时为 0 |
 | `window.update_auto` | `{enabled: boolean}` | 将自动检查偏好保存到 `window.json`，关闭时取消进行中的检查并移除提示。 |
 | `window.open_update` | `{version}` | 只接受当前通知中已核实的标签。宿主拼接本项目固定的 GitHub 发布页地址，交由系统浏览器打开。 |
+| `window.update_start` | `{version, install?}` | 下载已通知版本。默认备份完成后等待确认。仅当用户明确要求“更新并重启”时传 `install: true`，校验和备份成功后自动交接。 |
+| `window.update_install` | `{version}` | 只在同版本 `ready` 时可用。确认更新并正常退出。 |
+| `window.update_cancel` | `{}` | 取消下载、准备或等待确认。进入安装后不可取消。 |
 | `window.players` | `{}` | 返回已保存的引擎 `saved`、当前引擎 `active`、内置 mpv 是否可用 `bundled`、是否正在用内置 mpv `builtin_active`、是否回退 `fallback` 和 `candidates`。候选只含 `{id, engine, label, source, supported, selected}`，标识仅当次启动有效。 |
 | `window.choose_player` | `{choice}` | 只接受 `bundled`、`browse` 或候选标识。等待系统选择和确认，返回 `{saved, cancelled, restart_required, engine?}`。页面不能传路径或命令行参数。 |
 | `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?, reason?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回。画面尺寸变化写进 `desktop.log`，原因取 `reason` |
@@ -76,7 +79,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | 推送 | 内容 |
 |---|---|
 | `window.state` | 同上，有变化就推 |
-| `window.pointer` | `{active}`，全屏、宽屏或画中画时鼠标移动，或停止 2.5 秒 |
+| `window.pointer` | `{active,inside,x,y,top,bottom,left,right}`，仅给放映窗。坐标按整个播放器客户区归一化，左上角为原点。停 2.5 秒后保留坐标，活动与四边标志清零。移出或被遮挡时坐标为 `null`。 |
+| `window.update_progress` | 两窗共享的更新状态，与 `window.state.updates` 一致。 |
 | `window.gesture` | `{kind, x, y, shift, ctrl, step?}`，画面上的鼠标动作。`kind` 为 `down`（左键一按下就报，后面照样认下面几种）、`up`（左键松开或失去捕获，拖动之后也报，排在 `tap` 和 `hold_end` 前面）、`right_down` / `right_up`（右键按下、松开或失去捕获）、`middle`（中键）、`tap`（单击）、`double`（双击）、`hold_start` / `hold_end`（按住 350 毫秒起算，松开或失去捕获时结束）、`wheel`（每格一次，`step` 为 ±1）。`x`、`y` 是按画面宽高折算的 0~1 位置。窗口只报告动作，做什么由页面决定，所以锁定、左右半边区分都在页面里 |
 | `window.track` | `{x, y}`，`window.track` 打开时或按着右键时鼠标动到了哪里，只推给放映窗页，每秒最多一百多次 |
 | `window.key` | `{key: "chat"}`，播放器有焦点时按了回车；键盘焦点始终归页面 |
@@ -125,6 +129,15 @@ mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或�
 在仓库根目录运行 `python -B desktop/host/tests/test_replay_files.py`，用临时数据和真实播放器检查导入、创建、回执、取消、剧透保护及文件上限。加 `--dual` 可验证双窗互斥。测试会打开系统文件框，请在空闲桌面上运行。
 
 在宿主目录运行 `python tests/test_window.py --updates` 可离线检查版本及附件筛选。加 `--live` 会用 v0.9.0 作为对照查询 GitHub 并验证通知链接，不打开浏览器。
+
+### 应用内更新与播放器输入
+
+- `updates` 增加 `phase`、`version`、`received`、`total`、`cancellable`、`error`。三个更新请求立即返回状态。进度使用字节，`total=0` 时展示等待。依次经过 `idle → downloading → preparing → ready → installing`，自动交接省略 `ready`。取消经过 `cancelling → cancelled`，失败进入 `failed`。只把用户已确认的版本发回宿主，禁止传 URL、文件、摘要或启动参数。自动检查不会触发下载。
+- `UPDATE_BUSY` 表示另一个窗口已开始更新，`UPDATE_STATE` 表示操作已过期，`NOT_FOUND` 表示通知已变化。失败状态的 `error` 可为 `UPDATE_NETWORK`、`UPDATE_TIMEOUT`、`UPDATE_INTEGRITY`、`UPDATE_STORAGE` 或 `UPDATE_FAILED`。存储错误请检查目录权限、可用空间和本机受管文件是否改过。校验未通过时不要绕开校验或自动安装其他来源。
+- 宿主只下载本项目对应版本的 Win64 联网包与同名 `.sha256`，核对 GitHub 附件记录和文件摘要。独立更新器复核压缩包、版本、路径与受管清单，检查原件并备份至 `backups/YQK-update-*/Program-before/`。未通过检查时保留当前进程。确认后等原进程退出，逐文件原子替换，失败按逆序还原。安装结果见同级 `update.log`。不替换 `data/`、`media/`、播放器、解析器或未受管文件。程序重启后正常写入自己的运行状态。断电或强制结束更新器时应先核对备份再恢复。
+- `python tests/test_update_download.py` 测试下载信任边界，加 `--live` 实际下载公开样包并中途取消一次。`python tests/test_update_worker.py` 在临时目录模拟正常更新、路径异常、文件锁冲突和启动失败。两项离线测试均已纳入宿主验收。
+- 播放器启动时优先核验 `app/yt-dlp.exe`，其次检查用户选择的本机 mpv 旁的同名程序。两处都要求普通本机文件和与发行锁定版本一致的 SHA-256。缺少匹配组件时，支持直接播放的视频和 HLS 仍可打开，依赖解析器的网页会提示运行 `Setup.cmd` 后重开。
+- 底部感应带取 96 逻辑像素和窗高 25% 中的较小值。顶部、左右各取 56 逻辑像素和对应边长 20% 中的较小值。四角可同时命中相邻两边。播控栏使用 `active && bottom`，有侧边控件时独立处理 `left/right`。
 
 `python tests/test_window.py` 用真 mpv 和真窗口跑自动检查（画面对齐、缩放、全屏、最小化、拒绝越权请求、进程清理等），会短暂弹出测试窗口。加 `--input` 再用真实鼠标键盘操作一遍（包括从另一个小窗口拖文件到画面上），它会等电脑空闲 20 秒才开始。
 

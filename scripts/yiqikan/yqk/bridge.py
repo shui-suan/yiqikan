@@ -28,8 +28,8 @@ from . import comments
 from . import subtitles
 from .common import (APP_VERSION, BridgeError, as_number, as_pos, fmt_time, item_label, now,
                      live_page, room_title, web_label, without_paths)
-from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url, normalize_url,
-                    same_target)
+from .media import (EXTRACTOR_HINT, confirmed_host, expand_short_url, host_of, is_short_link, is_trusted, is_url,
+                    missing_extractor, normalize_url, same_target)
 from .history import PAGE as HISTORY_PAGE
 from .history import Bookmarks, History, id_of, item_for, key_of, media_id
 from .live import LiveWindow, RECOVERY_INTERVAL, expose_variants, failure_hint, probe_before_start
@@ -929,6 +929,8 @@ class Bridge:
         if ld is None or not self.is_end_of(ld, e):
             return
         if e.get("reason") == "error":
+            if missing_extractor(ld.get("target"), failure=e.get("file_error") or ""):
+                return await self._load_failed("MISSING_YTDLP", EXTRACTOR_HINT)
             await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % (e.get("file_error") or "未知错误"))
         elif e.get("playlist_entry_id") is not None:
             self.cancel_open()             # replaced by something the user opened
@@ -1271,6 +1273,8 @@ class Bridge:
                 raise BridgeError("UNTRUSTED_DOMAIN", "看不出短链接 %s 会跳到哪个网站，需要你确认后再播放" % host
                                   if is_short_link(item["uri"]) else
                                   "网站 %s 不在信任列表里，需要你确认后再播放" % host, host=host)
+            if missing_extractor(item["uri"]):
+                raise BridgeError("MISSING_YTDLP", EXTRACTOR_HINT)
             if recover_vid is None and not live_page(item["uri"]):
                 # Duplicate clicks should not kill and re-spawn an extractor.
                 # Include consent, bookmark, part and selected queue identity.

@@ -25,6 +25,34 @@ def is_url(text) -> bool:
     return isinstance(text, str) and bool(_URL.match(text.strip()))
 
 
+EXTRACTOR_HINT = "缺少在线解析组件 yt-dlp.exe，请运行 Setup.cmd 校验安装后重新打开一起看"
+
+
+def missing_extractor(url, *, failure=None):
+    """Only the Windows host makes this decision. Keep raw media and
+    extensionless streams playable even on a machine without yt-dlp."""
+    if os.environ.get("YQK_DESKTOP_YTDLP") != "missing" or not is_url(url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    path = parts.path.lower().rstrip("/")
+    if path.endswith((".m3u8", ".mpd", ".flv", ".ts", ".mp4", ".mkv", ".webm", ".mp3", ".m4a",
+                      ".mov", ".avi", ".m4v", ".wmv", ".flac", ".wav", ".ogg", ".opus", ".aac")):
+        return False
+    if failure is not None:
+        return "unrecognized file format" in str(failure).lower()
+    if live_page(url):
+        return True
+    host = (parts.hostname or "").lower()
+    if host in ("www.bilibili.com", "m.bilibili.com", "bilibili.com"):
+        return path.startswith(("/video/", "/bangumi/play/", "/list/"))
+    if host in ("www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube.com"):
+        return path == "/watch" or path.startswith(("/shorts/", "/live/", "/embed/"))
+    return host in ("youtu.be", "b23.tv", "player.bilibili.com", "www.twitch.tv", "twitch.tv", "m.twitch.tv")
+
+
 _BILI_WATCH = re.compile(r"/video/(BV[0-9A-Za-z]{10}|av\d+)(?:/(?:index_(\d+)\.html|p(\d+)))?/?",
                          re.I | re.ASCII)
 

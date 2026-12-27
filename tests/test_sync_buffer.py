@@ -1,5 +1,6 @@
 """Desktop room clock while mpv waits for bytes. No external video or wall clock."""
 import sys
+import os
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
@@ -39,6 +40,19 @@ class CacheSync(unittest.IsolatedAsyncioTestCase):
         old = s.m.get("paused-for-cache", False)
         s.m["paused-for-cache"] = flag
         await s._on_prop("paused-for-cache", flag, old)
+
+    async def test_missing_extractor_cannot_resume_old_room_media(self):
+        s = self.s
+        s.sys = Mock()
+        s.loaded_item = None
+        s.items[0]["uri"] = "https://www.bilibili.com/video/BV17Ky6zqETA/"
+        with patch.dict(os.environ, YQK_DESKTOP_YTDLP="missing"):
+            await s._ensure_loaded()
+        self.command.assert_not_awaited()
+        self.assertTrue(s.m["pause"])
+        self.assertIsNone(s.loading)
+        self.assertEqual(s._failed, {"id": s.current})
+        self.assertIn("Setup.cmd", s.sys.call_args.args[0])
 
     async def test_delayed_packets_belong_to_one_tcp_session(self):
         s = self.s

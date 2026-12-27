@@ -358,13 +358,15 @@ namespace Yiqikan
         Rectangle before;
         FormWindowState beforeState;
         Native.POINT lastPointer;
-        DateTime lastMove;
-        bool pointerActive;
+        Rectangle pointerFrame;
+        int pointerMovedAt;
+        bool pointerActive, pointerInside;
 
         public MainWindow(Settings s)
         {
             settings = s;
-            updates = new UpdateNotice(s.AppVersion, SendState);
+            updates = new UpdateNotice(s.AppVersion, SendState,
+                () => BeginInvoke(new Action(QuitApplication)), state => Send("window.update_progress", state));
             wide = s.Dual;
             Text = s.Title;
             if (s.Dual) ShowInTaskbar = false;      // 双窗口时任务栏按钮归面板窗，放映窗挂在它名下
@@ -401,17 +403,15 @@ namespace Yiqikan
 
         double Scale96 { get { return Native.GetDpiForWindow(Handle) / 96.0; } }
 
-        Point overAt;
-        int overSent = Environment.TickCount - 150;
-        /// <summary>固定上下栏的普通窗口不轮询鼠标。画面盖住网页时也要能唤出两侧的锁。</summary>
+        // 固定上下栏时默认不轮询。画面或浮动按钮接到移动后，沿用同一只定时器，
+        // 直到鼠标离开；不要用子控件自己的坐标判断窗口边缘。
         void OverVideo(object sender, MouseEventArgs e)
         {
-            if (pointer.Enabled || closing || e.Location == overAt) return;
-            overAt = e.Location;
-            int now = Environment.TickCount;
-            if (unchecked((uint)(now - overSent)) < 150) return;
-            overSent = now;
-            Send("window.pointer", Json.Obj("active", true));
+            if (closing || !Visible || WindowState == FormWindowState.Minimized) return;
+            // 首次进入立即通知。连续移动的最后一点交给定时器，避免停在边缘却丢掉最后一次移动。
+            if (pointerActive && unchecked((uint)(Environment.TickCount - pointerMovedAt)) < 100) return;
+            Point screen = ((Control)sender).PointToScreen(e.Location);
+            SamplePointer(new Native.POINT { X = screen.X, Y = screen.Y });
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -853,12 +853,18 @@ namespace Yiqikan
                 case "window.close":
                     BeginInvoke(fromPanel ? new Action(QuitApplication) : new Action(Close));
                     return null;
+                case "window.update_start":
+                case "window.update_cancel":
+                case "window.update_install":
+                    if (closing) throw new AppError("UPDATE_STATE", "正在退出。");
+                    return updates.Request(type, p);
                 case "window.update_auto":
                     if (!(Json.Get(p, "enabled") is bool) || updates.State() == null)
                         throw new AppError("BAD_REQUEST", "此版本不支持自动检查");
                     bool enabled = Json.Bool(p, "enabled");
                     if (enabled != updates.Enabled)
                     {
+                        if (updates.Busy) throw new AppError("UPDATE_BUSY", "请先完成或取消当前更新。");
                         try { WindowLayout.Save(LayoutFile, Json.Obj(), Json.Obj("check_updates", enabled), false); }
                         catch (Exception) { throw new AppError("STORAGE_ERROR", "无法保存更新偏好，请检查目录写入权限。"); }
                         updates.Start(enabled, false);
@@ -1856,29 +1862,70 @@ namespace Yiqikan
             SendState();
         }
 
+        // 与 window.track 同一坐标系，按整个客户区计算。放映厅座位和挖孔也在窗口内，
+        // 不能用随上下栏显隐而变化的 mpv 画面尺寸。小窗按比例限宽，四角允许命中两条边。
+        internal static Dictionary<string, object> PointerPayload(Point at, Size size, double scale, bool active)
+        {
+            bool inside = new Rectangle(Point.Empty, size).Contains(at);
+            bool on = inside && active;
+            double side = Math.Min(56 * scale, size.Width * .2);
+            return Json.Obj("active", on, "inside", inside,
+                "x", inside ? (object)Math.Round(at.X / (double)size.Width, 5) : null,
+                "y", inside ? (object)Math.Round(at.Y / (double)size.Height, 5) : null,
+                "top", on && at.Y < Math.Min(56 * scale, size.Height * .2),
+                "bottom", on && at.Y >= size.Height - Math.Min(96 * scale, size.Height * .25),
+                "left", on && at.X < side, "right", on && at.X >= size.Width - side);
+        }
+
+        bool PollPointer { get { return fullscreen || pip || wide || WindowState == FormWindowState.Maximized; } }
+
         void TrackPointer()
         {
             bool present = Visible && WindowState != FormWindowState.Minimized;
             guard.Enabled = present && video.Visible;
-            pointer.Enabled = present && (fullscreen || pip || wide || WindowState == FormWindowState.Maximized);
-            Native.GetCursorPos(out lastPointer);
-            lastMove = DateTime.UtcNow;
-            pointerActive = true;
+            if (!present) ClearPointer();
+            pointer.Enabled = present && (PollPointer || pointerInside);
+            if (!pointerInside) Native.GetCursorPos(out lastPointer);
         }
 
-        /// <summary>全屏时鼠标在 mpv 画面上动，网页收不到，由窗口告诉它该不该显示控制条。</summary>
+        void ClearPointer()
+        {
+            if (!PollPointer) pointer.Stop();
+            if (!pointerInside) return;
+            pointerInside = pointerActive = false;
+            Send("window.pointer", PointerPayload(new Point(-1, -1), ClientSize, 1, false));
+        }
+
         void WatchPointer()
         {
             Native.POINT p;
-            if (!Native.GetCursorPos(out p)) return;
-            bool moved = (p.X != lastPointer.X || p.Y != lastPointer.Y) && Bounds.Contains(p.X, p.Y)
-                         && Native.GetAncestor(Native.WindowFromPoint(p), 2 /* GA_ROOT */) == Handle;
-            if (moved) lastMove = DateTime.UtcNow;
+            if (closing) return;
+            if (Native.GetCursorPos(out p)) SamplePointer(p);
+            else ClearPointer();
+        }
+
+        void SamplePointer(Native.POINT p)
+        {
+            bool moved = p.X != lastPointer.X || p.Y != lastPointer.Y;
             lastPointer = p;
-            bool active = DateTime.UtcNow - lastMove < TimeSpan.FromSeconds(2.5);
-            if (!moved && active == pointerActive) return;
+            if (!moved && !pointerInside) return;
+            Rectangle frame = RectangleToScreen(ClientRectangle);
+            if (!frame.Contains(p.X, p.Y) || Native.GetAncestor(Native.WindowFromPoint(p), 2 /* GA_ROOT */) != Handle)
+            {
+                ClearPointer();       // 移出、面板遮住、鼠标被捕获后拖到窗外
+                return;
+            }
+            int now = Environment.TickCount;
+            if (moved) pointerMovedAt = now;
+            bool active = moved || (pointerActive && unchecked((uint)(now - pointerMovedAt)) < 2500);
+            // 切换画中画、跨屏或调整窗体后，即使鼠标没动也要重算位置，但不续期。
+            if (!moved && active == pointerActive && frame == pointerFrame) return;
+            pointerFrame = frame;
+            pointerInside = true;
+            if (!pointer.Enabled) pointer.Start();
             pointerActive = active;
-            Send("window.pointer", Json.Obj("active", active));
+            var at = new Point(p.X - frame.X, p.Y - frame.Y);
+            Send("window.pointer", PointerPayload(at, frame.Size, Scale96, active));
         }
 
         bool changingMode;

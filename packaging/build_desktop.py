@@ -63,7 +63,8 @@ def input_files(deps):
 
 HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/PlayerChoice.cs", "src/Program.cs",
         "src/ReplayFile.cs", "src/FolderPicker.cs",
-        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/Hall.cs", "src/UpdateNotice.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
+        "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/Hall.cs", "src/UpdateNotice.cs",
+        "src/UpdateDownload.cs", "src/UpdateInstall.cs", "src/UpdateWorker.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
 
 
 def guide(path, desktop=False):

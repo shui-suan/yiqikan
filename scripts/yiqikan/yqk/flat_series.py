@@ -9,6 +9,7 @@ import stat
 import subprocess
 
 from .common import BridgeError, as_pos
+from .media import EXTRACTOR_HINT
 from .public_list import MAX_ITEMS, safe_title
 
 # This is the same reviewed binary as the online installer. Never look up a
@@ -28,14 +29,27 @@ def source(parts, query):
 
 
 def _tool():
+    if os.environ.get("YQK_DESKTOP_YTDLP") == "adjacent":
+        player = Path(os.environ.get("YQK_DESKTOP_MPV", ""))
+        if (player.is_absolute() and not player.drive.startswith("\\") and ".." not in player.parts
+                and player.name.lower() == "mpv.exe" and ";" not in str(player)):
+            return player.with_name("yt-dlp.exe")
+        raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
     return Path(__file__).resolve().parents[4] / "yt-dlp.exe"
 
 
 def _checked_tool():
+    if os.environ.get("YQK_DESKTOP_YTDLP") == "missing":
+        raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
     try:
         exe = _tool()
+        if os.environ.get("YQK_DESKTOP_YTDLP") == "adjacent":
+            for folder in reversed(exe.parents):
+                attrs = folder.lstat()
+                if not stat.S_ISDIR(attrs.st_mode) or getattr(attrs, "st_file_attributes", 0) & 0x400:
+                    raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
         info = exe.lstat()
-        if (stat.S_ISREG(info.st_mode) and info.st_size < 64 * 1024 * 1024
+        if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size < 64 * 1024 * 1024
                 and not getattr(info, "st_file_attributes", 0) & 0x400):
             digest = hashlib.sha256()
             with exe.open("rb") as f:
@@ -45,7 +59,7 @@ def _checked_tool():
                 return exe
     except OSError:
         pass
-    raise BridgeError("SERIES_TOOL", "未找到匹配的随包 yt-dlp，请修复安装后重试")
+    raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
 
 
 def _options(key):

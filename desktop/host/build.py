@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CSC = os.path.join(os.environ["WINDIR"], r"Microsoft.NET\Framework64\v4.0.30319\csc.exe")
@@ -22,7 +23,16 @@ def build(out):
            "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll", "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll"]
     cmd += ["/r:" + os.path.join(lib, d) for d in DLLS[:2]]
     cmd += sorted(glob.glob(os.path.join(HERE, "src", "*.cs")))
-    r = subprocess.run(cmd, capture_output=True)
+    # Only the host can launch this embedded, independent worker. It has no WebView
+    # dependency and runs from the backup area, outside the files it replaces.
+    with tempfile.TemporaryDirectory(prefix="yqk-worker-") as temp:
+        worker = os.path.join(temp, "Updater.exe")
+        subprocess.run([CSC, "/nologo", "/platform:x64", "/target:winexe", "/optimize+", "/codepage:65001",
+                        "/define:YQK_WORKER", "/r:System.IO.Compression.dll", "/r:System.Web.Extensions.dll",
+                        "/r:System.Windows.Forms.dll", "/win32manifest:" + os.path.join(HERE, "src", "app.manifest"),
+                        "/out:" + worker, os.path.join(HERE, "src", "Native.cs"),
+                        os.path.join(HERE, "src", "UpdateWorker.cs")], check=True)
+        r = subprocess.run(cmd + ["/resource:" + worker + ",Yiqikan.Updater"], capture_output=True)
     print(r.stdout.decode("utf-8", "replace").strip())
     if r.returncode:
         sys.exit("编译失败")

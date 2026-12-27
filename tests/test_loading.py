@@ -1,14 +1,16 @@
 """Lifecycle of a personal open while media events and other writers race it."""
 import asyncio
 from contextlib import ExitStack
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
 from yqk.bridge import Bridge
+from yqk.common import BridgeError
 from yqk.config import Config
 from yqk.queue_store import file_lock, make_item
 
@@ -54,6 +56,28 @@ class Loading(unittest.IsolatedAsyncioTestCase):
         await play(start_pos=10)
         await play(start_pos=10, add_to_queue=False)
         self.assertEqual(sum(c.args[0] == "loadfile" for c in b.mpv.command.await_args_list), 4)
+
+    async def test_no_extractor_keeps_trust_and_direct_playback(self):
+        b = self.b
+        b.sys = Mock()
+        with patch.dict(os.environ, YQK_DESKTOP_YTDLP="missing"):
+            for uri, code in ((URL, "MISSING_YTDLP"), ("https://www.youtube.com/watch?v=123", "MISSING_YTDLP"),
+                              ("https://live.bilibili.com/1", "MISSING_YTDLP"),
+                              ("https://untrusted.invalid/video", "UNTRUSTED_DOMAIN")):
+                with self.assertRaises(BridgeError) as caught:
+                    await b.command("open", dict(input=uri), "entry:desktop")
+                self.assertEqual(caught.exception.code, code)
+                if code == "MISSING_YTDLP":
+                    self.assertIn("Setup.cmd", caught.exception.message)
+            b.mpv.command.assert_not_called()
+            for path in ("stream.m3u8?sig=abc", "movie.mkv", "raw"):
+                url = "https://www.bilibili.com/" + path
+                future = await b.command("open", dict(input=url), "entry:desktop")
+                self.assertEqual(b.loading["target"], url)
+                await b._on_mpv({"event": "start-file", "playlist_entry_id": 28})
+                await b._on_mpv({"event": "end-file", "reason": "error", "playlist_entry_id": 28,
+                                 "file_error": "unrecognized file format"})
+                self.assertEqual((await future).code, "MISSING_YTDLP" if path == "raw" else "LOAD_FAILED")
 
     async def test_repeat_next_skips_unresolved_episode_without_watching_it(self):
         b = self.b

@@ -89,6 +89,8 @@ def programs(group, env):
         yield "folder_drop", [*PY, "desktop/host/tests/test_folder_drop.py"], {}
         yield "replay_files", [*PY, "desktop/host/tests/test_replay_files.py"], {}
         yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
+        yield "update_download", [*PY, "desktop/host/tests/test_update_download.py"], {}
+        yield "update_worker", [*PY, "desktop/host/tests/test_update_worker.py"], {}
         yield "setup_engines", [*PY, "tests/test_setup_engines.py"], {"YIQIKAN_TEST_MPV": env["YQK_MPV"]}
         yield "window", [*PY, "desktop/host/tests/test_window.py"], {}
         yield accept("surface_input")

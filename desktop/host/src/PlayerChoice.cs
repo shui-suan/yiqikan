@@ -63,6 +63,35 @@ namespace Yiqikan
             catch (Exception) { return false; }
         }
 
+        // Match packaging/runtime.sha256. Never search PATH or let the hook
+        // interpret a semicolon in a Windows path as a list of executables.
+        const string ToolSha256 = "33121d192d706e62f684a06f80918e3f3a8ba52ac3a65213b6951c39c7d9f555";
+        static string CheckedExtractor(string folder)
+        {
+            string file = Path.Combine(folder, "yt-dlp.exe");
+            if (file.Contains(";") || !Local(file)) return null;
+            try
+            {
+                using (var input = File.OpenRead(file))
+                using (var sha = SHA256.Create())
+                {
+                    if (input.Length >= 64 * 1024 * 1024 || !Native.SingleLink(input)) return null;
+                    var hash = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
+                    return hash.Equals(ToolSha256, StringComparison.OrdinalIgnoreCase) ? file : null;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        internal static string Extractor(string bundled, string selected)
+        {
+            var tool = CheckedExtractor(Path.GetDirectoryName(bundled));
+            if (tool != null || string.Equals(bundled, selected, StringComparison.OrdinalIgnoreCase) ||
+                Kind(selected) != "mpv" || !Local(selected)) return tool;
+            return CheckedExtractor(Path.GetDirectoryName(selected));
+        }
+
         public static string SavedPath(string data)
         {
             try

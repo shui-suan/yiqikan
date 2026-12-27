@@ -63,6 +63,7 @@ namespace Yiqikan
             return null;
         }
 
+#if !YQK_WORKER
         public const int WM_DPICHANGED = 0x02E0;
         public const int WM_GETMINMAXINFO = 0x0024;
         public const int RGN_OR = 2, RGN_DIFF = 4;
@@ -161,6 +162,8 @@ namespace Yiqikan
         [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, ref ExtendedLimits info, int size);
         [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
+        static IntPtr children;
+
         public static void EndChildrenWithUs()
         {
             IntPtr job = CreateJobObject(IntPtr.Zero, null);
@@ -170,7 +173,27 @@ namespace Yiqikan
             if (!SetInformationJobObject(job, 9, ref info, Marshal.SizeOf(typeof(ExtendedLimits))) ||
                 !AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle))
                 Log.Write("job object: " + Marshal.GetLastWin32Error());
+            else children = job;
             // 句柄故意不关：进程结束时才关，那一刻作业里剩下的进程一起结束
         }
+
+        // Let only the update handoff outlive this host. This does not change any
+        // enclosing job (e.g. a test runner) or release existing children.
+        public static Process StartUpdater(ProcessStartInfo info)
+        {
+            if (children == IntPtr.Zero) return Process.Start(info);
+            var limits = new ExtendedLimits();
+            limits.Basic.LimitFlags = 0x2000 | 0x1000; // KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK
+            int size = Marshal.SizeOf(typeof(ExtendedLimits));
+            if (!SetInformationJobObject(children, 9, ref limits, size)) throw new IOException();
+            try { return Process.Start(info); }
+            finally
+            {
+                limits.Basic.LimitFlags = 0x2000;
+                if (!SetInformationJobObject(children, 9, ref limits, size))
+                    Log.Write("update job: restore failed");
+            }
+        }
+#endif
     }
 }

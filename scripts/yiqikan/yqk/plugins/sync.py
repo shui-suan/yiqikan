@@ -27,8 +27,8 @@ from ..ballot import read_state as read_ballot
 from .. import social
 from ..spire_map import read_state as read_spire
 from ..live import expose_variants, probe_before_start
-from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
-                     same_target)
+from ..media import (EXTRACTOR_HINT, FileFinder, host_of, is_short_link, is_url, missing_extractor,
+                     normalize_url, privacy_name, same_target)
 from ..mpvipc import MpvError, sample_position
 from ..netclient import NetClient, clock_stamp
 from ..plugin import BridgePlugin
@@ -732,6 +732,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         failed, self.loading = self.loading, None
         await self.mpv.set("start", "none")
         if failed and failed["id"] == self.current and not self.private:
+            if missing_extractor(failed.get("target"), failure=reason):
+                reason = EXTRACTOR_HINT
             if failed.get("substitute"):
                 self._clear_substitute()
                 self.missing = self.current
@@ -1059,6 +1061,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _load_room_target(self, item, target, *, recover_vid=None):
         self.missing = None
         self.pending_untrusted = None
+        if missing_extractor(target):
+            # Never resume the previous film on a failed room switch.
+            self.bridge.cancel_open("房间换了视频")
+            self.loaded_item = None
+            self.synced = self.private = False
+            self.loading = {"id": item["id"]}
+            await self._set_pause(True)
+            return await self._room_load_failed(EXTRACTOR_HINT)
         # A late join must open the player's live edge, never the room's
         # elapsed time. For an unclassified manifest let mpv probe first:
         # a fixed VOD will still be aligned by _apply on playback-restart.

@@ -951,6 +951,8 @@ def host_check(tmp, name, main, *args):
 def dispatch(tmp):
     host_check(tmp, "dispatch", "DispatchChecks")
     check("放映窗与面板的事件分发、管道帧编码和大小限制", True)
+    host_check(tmp, "pointer_zones", "PointerZones")
+    check("指针感应带、客户区归一化、DPI 和移出清空", True)
 
 
 def updates(tmp):

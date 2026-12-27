@@ -163,6 +163,11 @@ class PlayerChoiceChecks
         Environment.SetEnvironmentVariable("PATH", data + ";." + ";" + data);
         foreach (var file in new[] { "mpv.exe", "mpvnet.exe", "vlc.exe", "mpc-hc.exe", "mpc-hc64.exe", "mpc-be.exe", "mpc-be64.exe",
             bundle, @"linked\vlc.exe" }) File.Copy(exe, file);
+        Check(PlayerChoice.Extractor(bundle, fake) == null, "must not scan PATH for yt-dlp");
+        var bogus = Path.Combine(data, "yt-dlp.exe");
+        File.Copy(exe, bogus);
+        Check(PlayerChoice.Extractor(bundle, fake) == null, "must not launch an unrelated executable near selected mpv");
+        File.Delete(bogus);
         Invalid();
         Candidates();
         Console.WriteLine("Passed local path, discovery, consent, timeout, storage and privacy checks");
@@ -172,5 +177,20 @@ class PlayerChoiceChecks
         var settings = Settings.Load(new string[0]);
         Check(settings.Engine == "mpv" && settings.Mpv == args[0] && !settings.Fallback && !settings.External, "local mpv startup");
         Console.WriteLine("Passed real mpv version and JSON IPC probe");
+        string tool = Environment.GetEnvironmentVariable("YQK_TEST_YTDLP");
+        if (!String.IsNullOrEmpty(tool))
+        {
+            var local = Directory.CreateDirectory("本机 播放器,乙").FullName;
+            var player = Path.Combine(local, "mpv.exe");
+            File.Copy(fake, player);
+            var bundledTool = Path.Combine(Path.GetDirectoryName(bundle), "yt-dlp.exe");
+            var adjacent = Path.Combine(local, "yt-dlp.exe");
+            File.Copy(tool, adjacent);
+            Check(PlayerChoice.Extractor(bundle, player) == adjacent, "adjacent tool not found");
+            Check(PlayerChoice.Extractor(bundle, bundle) == null, "unexpected bundled fallback");
+            File.Copy(tool, bundledTool);
+            Check(PlayerChoice.Extractor(bundle, player) == bundledTool, "bundled tool must win");
+            Console.WriteLine("Passed pinned yt-dlp priority and adjacent fallback");
+        }
     }
 }

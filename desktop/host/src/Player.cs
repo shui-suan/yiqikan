@@ -125,6 +125,7 @@ namespace Yiqikan
             string app = Path.GetDirectoryName(settings.BundledMpv);
             bool external = settings.External;
             var exe = settings.Mpv;
+            string extractor = null;
             if (external)
             {
                 // The host follows its own companion, never a player's pre-existing process.
@@ -134,10 +135,22 @@ namespace Yiqikan
                     "--conf", Path.Combine(settings.MpvConfig, "script-opts", "yiqikan.conf"),
                     "--log", Path.Combine(settings.Data, "companion.log") };
             }
+            else
+            {
+                extractor = await Task.Run(() => PlayerChoice.Extractor(settings.BundledMpv, exe));
+                if (stopping) return;
+                args.Add(extractor == null ? "--ytdl=no" :
+                    "--script-opts-append=ytdl_hook-ytdl_path=" + extractor.Replace('\\', '/'));
+            }
             var info = new ProcessStartInfo(exe, string.Join(" ", args.ConvertAll<string>(Quote)))
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = app, RedirectStandardInput = external
             };
+            // The local bridge inherits this decision. Do not expose it to the web UI.
+            info.EnvironmentVariables["YQK_DESKTOP_YTDLP"] = external ? "bundled" :
+                extractor == null ? "missing" :
+                string.Equals(Path.GetDirectoryName(extractor), app, StringComparison.OrdinalIgnoreCase)
+                    ? "bundled" : "adjacent";
             if (external) info.EnvironmentVariables["YQK_EXTERNAL_PLAYER"] = settings.Mpv;
             else info.EnvironmentVariables["YQK_DESKTOP_MPV"] = settings.Mpv;
             info.EnvironmentVariables["YQK_RUNTIME_DIR"] = settings.Data;       // 片单和桥的登记放在这里

@@ -17,19 +17,50 @@ namespace Yiqikan
         static readonly Regex Tag = new Regex(@"\Av(?:0|[1-9][0-9]{0,6})(?:\.(?:0|[1-9][0-9]{0,6})){2}\z");
         readonly string current;
         readonly Action changed;
+        readonly UpdateInstall install;
+        readonly Action<object> progress;
+        public bool Busy { get { return install.Busy; } }
         CancellationTokenSource running;
         public bool Enabled { get; private set; }
         public string Available { get; private set; }
 
-        public UpdateNotice(string version, Action changed)
+        public UpdateNotice(string version, Action changed, Action quit = null, Action<object> progress = null)
         {
             if (Tag.IsMatch("v" + version)) current = "v" + version;
             this.changed = changed;
+            this.progress = progress;
+            install = new UpdateInstall(current, OnProgress, quit);
         }
 
         public object State()
         {
-            return current == null ? null : Json.Obj("current", current, "enabled", Enabled, "available", Available);
+            if (current == null) return null;
+            var state = install.State();
+            state["current"] = current;
+            state["enabled"] = Enabled;
+            state["available"] = Available;
+            return state;
+        }
+
+        void OnProgress()
+        {
+            if (!Enabled) return;
+            if (progress != null) progress(State());
+            changed();
+        }
+
+        public object Request(string command, Dictionary<string, object> payload)
+        {
+            bool cancel = command == "window.update_cancel";
+            bool auto = payload.ContainsKey("install");
+            if (payload.Count != (cancel ? 0 : auto ? 2 : 1) ||
+                (auto && (command != "window.update_start" || !(payload["install"] is bool))) ||
+                (!cancel && !(Json.Get(payload, "version") is string)))
+                throw new AppError("BAD_REQUEST", "只接受已检查的发布版本。");
+            string target = Json.Str(payload, "version");
+            if (!cancel && Page(target) == null) throw new AppError("NOT_FOUND", "更新信息已变化，请重新检查。");
+            install.Request(command, target, Json.Bool(payload, "install"));
+            return State();
         }
 
         // Do not trust an arbitrary URL from a page, plugin, asset or release description.
@@ -94,7 +125,8 @@ namespace Yiqikan
 
         public void Start(bool enabled, bool startup)
         {
-            Dispose();
+            if (Busy) throw new AppError("UPDATE_BUSY", "请先完成或取消当前更新。");
+            StopWatching();
             Enabled = enabled && current != null;
             if (!Enabled) return;
             running = new CancellationTokenSource();
@@ -117,7 +149,7 @@ namespace Yiqikan
                     }
                     catch (Exception) { interval = TimeSpan.FromMinutes(30); }
                     if (token.IsCancellationRequested) return;
-                    if (Available != next)
+                    if (!Busy && Available != next)
                     {
                         Available = next;
                         changed();
@@ -130,6 +162,12 @@ namespace Yiqikan
         }
 
         public void Dispose()
+        {
+            StopWatching();
+            install.Dispose();
+        }
+
+        void StopWatching()
         {
             Enabled = false;
             Available = null;

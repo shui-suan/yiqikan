@@ -20,6 +20,25 @@ class UpdateChecks
 
     static void Main(string[] args)
     {
+        using (var idle = new UpdateNotice("0.9.0", () => {}))
+        {
+            Check(Json.Str(Json.Dict(idle.State()), "phase") == "idle", "no implicit download");
+            foreach (var invalid in new[] {
+                Json.Obj(), Json.Obj("version", 1), Json.Obj("version", "v1.0.0", "install", "yes"),
+                Json.Obj("version", "v1.0.0", "path", "some.exe"),
+                Json.Obj("version", "v1.0.0", "url", "https://example.invalid"),
+                Json.Obj("version", "v1.0.0", "sha256", new string('a', 64)) })
+            {
+                try { idle.Request("window.update_start", invalid); throw new Exception("unexpected payload accepted"); }
+                catch (AppError error) { Check(error.Code == "BAD_REQUEST", "reject extra fields"); }
+            }
+            foreach (string verb in new[] { "window.update_start", "window.update_install" })
+            {
+                try { idle.Request(verb, Json.Obj("version", "v0.13.0")); throw new Exception("unknown release"); }
+                catch (AppError error) { Check(error.Code == "NOT_FOUND" && !idle.Busy, "only verified release"); }
+            }
+            Check(MainWindow.EventPages("window.update_progress") == MainWindow.Pages.Both, "shared progress");
+        }
         var latest = Release("v0.10.0", true);
         var draft = Release("v2.0.0", false);
         draft["draft"] = true;
