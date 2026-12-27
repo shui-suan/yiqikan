@@ -27,15 +27,15 @@ async def check(app):
     view = u.GetParent(mpv)
     assert view and rig.pid_of(view) == app.proc.pid
 
-    def send(msg, fx=0.5, delta=0, held=False):
-        assert rig.pid_of(view) == app.proc.pid
-        x, y, width, height = rig.client(view)
+    def send(msg, fx=0.5, delta=0, held=False, modifiers=0, target=view):
+        assert rig.pid_of(target) == app.proc.pid
+        x, y, width, height = rig.client(target)
         pt = (round(fx * width), height // 2)
         if msg == 0x20a:     # WM_MOUSEWHEEL uses screen coordinates
             pt = x + pt[0], y + pt[1]
         packed = (pt[0] & 65535) | ((pt[1] & 65535) << 16)
-        flags = (delta & 65535) << 16 if delta else int(msg == 0x201 or held)
-        if not u.PostMessageW(view, msg, flags, packed):
+        flags = ((delta & 65535) << 16 | modifiers) if delta else int(msg == 0x201 or held)
+        if not u.PostMessageW(target, msg, flags, packed):
             raise ctypes.WinError()
 
     async def buttons(count):
@@ -51,25 +51,23 @@ async def check(app):
         await asyncio.sleep(.045)
         send(0x202)
 
-    async def plain_wheel(x, delta):
-        # The host reads the desktop's current Shift/Ctrl state, not the bits in
-        # our posted message. Wait for a plain wheel gesture without sending keys.
-        for _ in range(100):
-            if not any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10, 0x11)):
-                send(0x20a, x, delta)
-                return
-            await asyncio.sleep(.05)
-        raise AssertionError("Shift or Ctrl still held during unmodified wheel test")
-
     async def wheel():
         start = await app.js("[last.brightness,last.volume]")
-        await plain_wheel(.2, 120)
+        send(0x20a, .2, 120)
         await app.until("last.brightness===" + str(start[0] + 5), 3)
-        await plain_wheel(.8, -120)
+        send(0x20a, .8, -120)
         await app.until("last.volume===" + str(start[1] - 5), 3)
         assert await app.js("last.brightness===" + str(start[0] + 5))
         assert await app.js("gestures.at(-2).x<0.5 && gestures.at(-1).x>0.5")
-        print("PASS left brightness, right volume", await app.js("[last.brightness,last.volume]"))
+        assert await app.js("gestures.slice(-2).every(g=>!g.shift && !g.ctrl)")
+        # Use only the key flags carried by each event, never issue system keystrokes.
+        send(0x20a, .8, -120, modifiers=4)       # MK_SHIFT maps the right half to brightness too
+        await app.until("gestures.at(-1).shift && !gestures.at(-1).ctrl && last.brightness===" + str(start[0]), 3)
+        send(0x20a, .8, -120, modifiers=8)       # MK_CONTROL must not change either property
+        await app.until("gestures.at(-1).ctrl && !gestures.at(-1).shift", 3)
+        await asyncio.sleep(.25)
+        assert await app.js("[last.brightness,last.volume]") == [start[0], start[1] - 5]
+        print("PASS left brightness, right volume, event-local Shift and Ctrl")
 
     # Ordinary windows have no fullscreen pointer poller. Send a real WM_MOUSEMOVE
     # to the video surface after the WebView cut-outs have disappeared.
@@ -90,7 +88,13 @@ async def check(app):
     await app.until("[...%s].filter(el=>el.offsetWidth).length===2" % locks, 3)
     assert await fit(app) == locked_size and await app.js(no_bars)
     assert rig.region(view) == 0        # 锁是贴在画面上的，不再挖洞
-    rig.press_float((await buttons(2))[0], "left")
+    left_lock = (await buttons(2))[0]
+    initial = await app.js("[last.brightness,last.volume]")
+    send(0x20a, .25, -120, modifiers=4, target=left_lock[0])
+    await app.until("gestures.at(-1)?.kind==='wheel' && gestures.at(-1).shift && gestures.at(-1).x<0.5", 3)
+    await asyncio.sleep(.25)
+    assert await app.js("[last.brightness,last.volume]") == initial
+    rig.press_float(left_lock, "left")
     await app.until("!document.querySelector('#yqk-shell').classList.contains('locked')", 3)
     assert await fit(app) == before_lock
     print("PASS normal window: move over mpv restores both lock buttons only, idle fades them")

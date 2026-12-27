@@ -14,16 +14,39 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace Yiqikan
 {
+    /// <summary>画面和浮动按钮都把滚动时的修饰键与坐标一起转发。处理消息时按键可能已经变了。</summary>
+    abstract class GestureSurface : Control
+    {
+        const int WM_MOUSEWHEEL = 0x020A, MK_SHIFT = 4, MK_CONTROL = 8;
+        Keys wheelKeys;
+        public Action<string, Point, int, Keys> Gesture;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg != WM_MOUSEWHEEL) { base.WndProc(ref m); return; }
+            // WinForms 的 MouseEventArgs 不包含 wParam 低位。只在本次分发期间保留，兼容嵌套消息。
+            Keys previous = wheelKeys;
+            long flags = m.WParam.ToInt64();
+            wheelKeys = ((flags & MK_SHIFT) != 0 ? Keys.Shift : Keys.None)
+                      | ((flags & MK_CONTROL) != 0 ? Keys.Control : Keys.None);
+            try { base.WndProc(ref m); }
+            finally { wheelKeys = previous; }
+        }
+
+        protected void Fire(string kind, Point at, int step)
+        {
+            if (Gesture != null) Gesture(kind, at, step, kind == "wheel" ? wheelKeys : ModifierKeys);
+        }
+    }
+
     /// <summary>
     /// mpv 把自己的窗口建在这个控件里。mpv 的窗口被设成不接收鼠标，系统就把画面上的鼠标交给这里：
     /// 单击、双击、长按、滚轮都在这里认出来，再交给网页决定做什么（网页知道锁定、房间这些状态）。
     /// </summary>
-    class VideoSurface : Control
+    class VideoSurface : GestureSurface
     {
         public const int HoldMs = 350;
-        /// <summary>kind 是 down、up、tap、double、hold_start、hold_end、right_down、right_up、middle、wheel；wheel 时 step 是 +1 或 -1。
-        /// down 一按下就报，up 一松手就报（拖开了也报），中间照样认单击、双击和长按。</summary>
-        public Action<string, Point, int> Gesture;
+        // down 一按下就报，up 一松手就报（拖开了也报），中间照样认单击、双击和长按。
         /// <summary>Tracking 期间或按着右键时，鼠标动到哪里。</summary>
         public Action<Point> Moved;
         public bool Tracking;
@@ -61,8 +84,6 @@ namespace Yiqikan
             };
             idleTimer.Tick += delegate { HideCursorWhenIdle(); };
         }
-
-        void Fire(string kind, Point at, int step) { if (Gesture != null) Gesture(kind, at, step); }
 
         protected override void OnPaint(PaintEventArgs e) { e.Graphics.Clear(Color.Black); }
 
@@ -1052,9 +1073,9 @@ namespace Yiqikan
                 {
                     button = floats[id] = new FloatButton { Muted = covered || dragging, DragIn = delegate { if (!video.DropBlocked) StartDrag(); } };
                     button.Clicked = delegate { web.Focus(); Send("window.float", Json.Obj("id", id)); };
-                    button.Gesture = delegate(string kind, Point at, int step)
+                    button.Gesture = delegate(string kind, Point at, int step, Keys modifiers)
                     {
-                        OnGesture(kind, new Point(button.Left + at.X - video.Left, button.Top + at.Y - video.Top), step);
+                        OnGesture(kind, new Point(button.Left + at.X - video.Left, button.Top + at.Y - video.Top), step, modifiers);
                     };
                     button.MouseMove += OverVideo;
                     Controls.Add(button);
@@ -1356,13 +1377,13 @@ namespace Yiqikan
         }
 
         /// <summary>画面上的鼠标动作。位置按画面宽高折成 0~1，网页按左右半边决定调亮度还是音量。</summary>
-        void OnGesture(string kind, Point at, int step)
+        void OnGesture(string kind, Point at, int step, Keys modifiers)
         {
             if (kind != "wheel" && kind != "up" && !kind.EndsWith("down")) web.Focus();       // 键盘一直归网页管。刚按下时先不动焦点，免得丢了鼠标捕获
             double w = Math.Max(1, video.Width), h = Math.Max(1, video.Height);
             var p = Json.Obj("kind", kind, "x", Math.Round(Math.Max(0, Math.Min(1, at.X / w)), 3),
                              "y", Math.Round(Math.Max(0, Math.Min(1, at.Y / h)), 3),
-                             "shift", (ModifierKeys & Keys.Shift) != 0, "ctrl", (ModifierKeys & Keys.Control) != 0);
+                             "shift", (modifiers & Keys.Shift) != 0, "ctrl", (modifiers & Keys.Control) != 0);
             if (kind == "wheel") p["step"] = step;
             Send("window.gesture", p);
         }

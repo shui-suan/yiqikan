@@ -59,7 +59,7 @@ namespace Yiqikan
         }
     }
 
-    sealed class FloatButton : Control
+    sealed class FloatButton : GestureSurface
     {
         const double FadeMs = 150, HoverMs = 130;
         readonly Timer clock = new Timer { Interval = 15 };
@@ -69,8 +69,6 @@ namespace Yiqikan
         bool want, over, pressed, muted;
 
         public Action Clicked;
-        /// <summary>按钮上的滚轮和中键照样算画面的。</summary>
-        public Action<string, Point, int> Gesture;
         public Action DragIn;
 
         public FloatButton()
@@ -225,7 +223,7 @@ namespace Yiqikan
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Middle && Gesture != null) Gesture("middle", e.Location, 0);
+            if (e.Button == MouseButtons.Middle) Fire("middle", e.Location, 0);
             if (e.Button != MouseButtons.Left || !pressed) return;
             pressed = false;
             if (want && Solid(e.Location) && Clicked != null) Clicked();
@@ -236,7 +234,7 @@ namespace Yiqikan
             base.OnMouseWheel(e);
             var handled = e as HandledMouseEventArgs;
             if (handled != null) handled.Handled = true;
-            if (Gesture != null && e.Delta != 0) Gesture("wheel", e.Location, Math.Sign(e.Delta));
+            if (e.Delta != 0) Fire("wheel", e.Location, Math.Sign(e.Delta));
         }
 
         protected override void OnDragEnter(DragEventArgs e)
