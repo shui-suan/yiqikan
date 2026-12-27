@@ -32,7 +32,7 @@ from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is
                     same_target)
 from .history import PAGE as HISTORY_PAGE
 from .history import Bookmarks, History, id_of, item_for, key_of, media_id
-from .live import LiveWindow, RECOVERY_INTERVAL, probe_before_start
+from .live import LiveWindow, RECOVERY_INTERVAL, expose_variants, failure_hint, probe_before_start
 from .mpvipc import MpvError, sample_position
 from .player_adapter import MpvAdapter, capabilities
 from .quality import QualitySwitch
@@ -131,6 +131,7 @@ class Bridge:
         # Don't hold the shared playback, room and chat queue for the three
         # seconds a standalone importer can afford to wait for another writer.
         self.store = QueueStore(data_dir, cfg.str("filename_privacy"), lock_timeout=.04)
+        self._bookmarks = Bookmarks(self.store.dir, lock_timeout=.04)
         self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"),
                                lock_timeout=.04)
         self.queue = None
@@ -196,8 +197,10 @@ class Bridge:
     # =============================================================== plumbing
     async def run(self):
         self.queue = asyncio.Queue()
-        self.mpv.on_event = lambda e: self.post(self._on_mpv, e)
+        self.mpv.on_event = self._receive_mpv
         await self.mpv.connect()
+        if self.engine == "mpv":
+            self.mpv.send_nowait("request_log_messages", "error")
         # Each observer has its own request ID. Queue the registrations together,
         # then wait for all replies before starting the event consumer.
         await asyncio.gather(*(self.mpv.observe(prop) for prop in OBSERVED))
@@ -524,8 +527,23 @@ class Bridge:
         self._push_playback()
 
     # ============================================================== mpv events
+    def _receive_mpv(self, event):
+        # Bound diagnostics to the loading entry. Never enqueue, log or emit
+        # raw player stderr; it may contain credentials or signed URLs.
+        if event.get("event") == "log-message":
+            hint = failure_hint(event)
+            if hint:
+                self.post(self._on_mpv, {"event": "load-hint", "hint": hint,
+                                         "extractor": event.get("prefix") == "ytdl_hook"})
+            return
+        self.post(self._on_mpv, event)
+
     async def _on_mpv(self, e):
         name = e.get("event")
+        if name == "load-hint":
+            if not self.frame_ready and (not self.live_window.hint or e["extractor"]):
+                self.live_window.hint = e["hint"]
+            return
         if name == "paused-scrub":
             if self.replay and e.get("playlist_entry_id") == self.entry:
                 self.replay.wake(seek=True)
@@ -663,6 +681,9 @@ class Bridge:
             if self.market:
                 self.market.media_changed()
         elif name == "end-file":
+            if (e.get("reason") == "error" and e.get("playlist_entry_id", self.entry) == self.entry
+                    and self.live_window.hint and not self.frame_ready):
+                e = dict(e, file_error=self.live_window.hint)
             if self.sleep_timer.for_entry(e.get("playlist_entry_id", self.entry)):
                 if e.get("reason") == "eof" and not self.loading:
                     await self.sleep_timer.finish()
@@ -1071,10 +1092,8 @@ class Bridge:
             if self._played_retry and now() >= self._played_retry:
                 self._played_retry = None
                 self._mark_personal_played()
-            if (self.live_window.live and self.m.get("paused-for-cache") is True
-                    and self._live_recovery_ready() and now() >= self._live_recovery_after
-                    and await self.live_window.stalled(self.mpv)):
-                await self._recover_live()
+            if self.live_window.live:
+                await self._tick_live()
         else:
             self.pos = None
             self._clear_buffer()
@@ -1273,6 +1292,7 @@ class Bridge:
                 ld["resume_after_probe"] = start
                 start = 0
             options = ["start=%.3f" % start] if start > 0.5 else []
+            await expose_variants(self.mpv, target, options)
             if recover_vid is not None:
                 options.append("vid=%d" % recover_vid)
             elif WatchAttempt.eligible(self, target) and self.trusted(target):
@@ -1548,7 +1568,8 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
-            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro", "ballot", "spire"):
+            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro",
+                                            "ballot", "spire", "afterglow", "chain"):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)
@@ -1693,7 +1714,36 @@ class Bridge:
     def _live_recovery_ready(self):
         return (self.frame_ready and self.m.get("pause") is False and not self.m.get("eof-reached")
                 and self._share_source is not None and not self._short_open and not self.pending_trust
-                and not self.loading and self._quality.active is None)
+                and not self.loading and self._quality.active is None and self._quality.queued is None)
+
+    async def _tick_live(self):
+        window = self.live_window
+        rate = 1.0
+        if self._live_recovery_ready():
+            if self.m.get("paused-for-cache") is True:
+                if now() >= self._live_recovery_after and await window.stalled(self.mpv):
+                    await self._recover_live()
+                    return
+            elif not self.seek_stalled:
+                rate = await window.edge_rate(self.mpv, self.pos)
+                if rate is None:
+                    if now() >= self._live_recovery_after:
+                        await self._recover_live()
+                        return
+                    rate = 1.0
+        if rate == window.trim_rate:
+            return
+        # Check mpv's actual playlist entry after the asynchronous sample.
+        # A late correction must never change the next movie's playback rate.
+        async def apply():
+            if (not self.loading and await self._native_entry_matches(self.entry, self.m.get("path"))
+                    and await self.mpv.set("file-local-options/speed", rate)):
+                window.trim_rate = rate
+
+        try:
+            await asyncio.wait_for(apply(), .35)
+        except asyncio.TimeoutError:
+            pass
 
     def claim_live_recovery(self):
         # Bound retries across loadfile (which replaces LiveWindow).
@@ -1760,7 +1810,7 @@ class Bridge:
 
         key = media_id(key_of(item_for(source)))
         loop = asyncio.get_running_loop()
-        store = Bookmarks(self.store.dir, lock_timeout=.04)
+        store = self._bookmarks
         if action == "export":
             title = self.m.get("media-title")
             if is_url(source):

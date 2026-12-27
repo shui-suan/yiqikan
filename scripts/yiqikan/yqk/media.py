@@ -8,7 +8,6 @@ import os
 import re
 import stat
 import time
-import urllib.request
 from collections import deque
 from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
 
@@ -59,6 +58,9 @@ def _bili_video(parts):
     return vid, part if part < 2**53 else 1
 
 
+_PART_LABEL = re.compile(r"(?<![a-z0-9])p0*([1-9][0-9]*)", re.I)
+
+
 def desktop_label(item, label=None):
     """Show the chosen part without changing stored titles or exposing a URL."""
     if label is None:
@@ -75,7 +77,9 @@ def desktop_label(item, label=None):
         return label
     part = video[1]
     # yt-dlp already supplies a p02-style part label for many resolved titles.
-    if re.search(r"(?<![a-z0-9])p0*%d(?![0-9])" % part, label, re.I):
+    # Match the whole number once; compiling one regexp per episode is
+    # particularly costly when the first search spans hundreds of parts.
+    if any(match[1] == str(part) for match in _PART_LABEL.finditer(label)):
         return label
     if label == parts.hostname:
         label = "B站视频"
@@ -107,6 +111,11 @@ def normalize_url(url: str) -> str:
         if m:
             return "https://www.bilibili.com/bangumi/play/%s" % m.group(1).lower()
 
+    if live_page(url):
+        # A public channel link does not require referral or session parameters.
+        if host.endswith("twitch.tv"):
+            return "https://www.twitch.tv/" + parts.path.strip("/").lower()
+        return "https://www.youtube.com" + quote(parts.path.rstrip("/"), safe=_URL_SAFE)
     if host in ("youtu.be", "www.youtu.be"):
         vid = parts.path.strip("/").split("/")[0]
         if vid:
@@ -167,23 +176,23 @@ def is_short_link(url) -> bool:
     return host_of(url) == "b23.tv"
 
 
-class _StopOutside(urllib.request.HTTPRedirectHandler):
-    """Follows a short link only as long as it stays with the shortener."""
-
-    target = None
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not is_short_link(newurl):
-            self.target = newurl
-            return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def expand_short_url(url: str, timeout=6.0) -> str:
     """Where does a b23.tv link lead (blocking)? The site behind it is not
     contacted: the user may not have agreed to it yet. Returns the link itself
     when it does not say."""
-    stop = _StopOutside()
+    # Defer the HTTP stack until a background worker actually needs it.
+    import urllib.request
+
+    class StopOutside(urllib.request.HTTPRedirectHandler):
+        target = None
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not is_short_link(newurl):
+                self.target = newurl
+                return None
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    stop = StopOutside()
     try:
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.build_opener(stop).open(req, timeout=timeout):

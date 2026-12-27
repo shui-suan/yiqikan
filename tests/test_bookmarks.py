@@ -1,6 +1,7 @@
 """Local bookmarks: corruption, shared writers, wire size and export privacy."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -62,6 +63,43 @@ class BookmarksTest(unittest.TestCase):
             self.fails("BAD_REQUEST", self.store.add, self.key, 1, "", invalid)
         self.assertFalse(self.path.exists())
         self.assertEqual(self.store.add(self.key, 1e7, "😀" * 60)["pos"], 1e7)
+
+    def test_last_page_isolated_from_other_readers_edits_and_restore(self):
+        original = self.store.add(self.key, 4.5, "first")
+        raw = self.path.read_bytes()
+        stamp = self.path.stat()
+        page = self.store.page(self.key)
+        page["items"][0]["note"] = "forged"
+        with patch.object(B, "personal_json", wraps=B.personal_json) as decode:
+            hit = self.store.page(self.key)
+            decode.assert_not_called()
+            self.assertEqual(hit["items"], [original])
+            hit["items"][0].clear()
+            self.assertEqual(self.store.page(self.key)["items"], [original])
+        self.assertEqual(self.store.page(self.other)["items"], [])
+        self.assertEqual(self.store.page(self.key)["items"], [original])
+        # A second instance or restore can keep both mtime and length.
+        self.path.write_bytes(raw.replace(b"first", b"other"))
+        os.utime(self.path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(self.store.page(self.key)["items"][0]["note"], "other")
+        self.path.write_bytes(raw)
+        self.assertEqual(self.store.page(self.key)["items"], [original])
+        with patch.object(B, "write_json", side_effect=OSError):
+            self.fails("STORAGE_ERROR", self.store.remove, self.key, original["id"])
+        self.assertEqual(self.store.page(self.key)["items"], [original])
+        B.Bookmarks(self.root).remove(self.key, original["id"])
+        self.assertEqual(self.store.page(self.key)["items"], [])
+
+    def test_last_page_never_masks_corruption_or_deletion(self):
+        self.store.add(self.key, 1, "test")
+        self.store.page(self.key)
+        self.path.write_bytes(b"!")
+        for _ in range(2):
+            self.assertIn("warning", self.store.page(self.key))
+        self.path.write_bytes(b'{"v":2,"items":[]}')
+        self.fails("STORAGE_ERROR", self.store.page, self.key)
+        self.path.unlink()
+        self.assertEqual(self.store.page(self.key)["items"], [])
 
     def test_file_lock_and_concurrent_writers(self):
         with file_lock(self.store.lock):

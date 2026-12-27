@@ -2,7 +2,6 @@
 import json
 import re
 import time
-import urllib.request
 from urllib.parse import urlsplit
 
 from .common import BridgeError, clean_text
@@ -34,15 +33,16 @@ def source(path):
     return None
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 def _read(url):
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
     req = urllib.request.Request(url, headers={
         "Accept": "application/json", "User-Agent": "Yiqikan/0.1 (+https://github.com/shui-suan/yiqikan)"})
-    with urllib.request.build_opener(_NoRedirect()).open(req, timeout=5) as response:
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=5) as response:
         raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:
         raise ValueError("response too large")

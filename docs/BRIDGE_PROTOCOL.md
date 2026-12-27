@@ -409,6 +409,10 @@ class BridgePlugin:
 
 ### 直播与回到最新
 
+直播识别覆盖 B 站直播间、YouTube 频道直播页与 Twitch 频道。YouTube 单条视频的 `/live/ID` 也可能是回放，先读本次解析结果。HLS 根据实际媒体与滑动窗口判断，不能仅靠 `.m3u8` 后缀判定。遇到已知的登录要求、地区限制、未开播或拒绝访问，`LOAD_FAILED` 走已有提示字段，界面不解析站点日志。
+
+播放中监测本机画面相对于自身起播时刻的持续落后。有足够缓存时，仅本机短暂以 1.04 或 1.08 倍追赶，接近起播延迟后恢复 1 倍。严重持续落后可触发限次重开，与断流恢复共享 30 秒冷却。不下发房间调速，不比较两端的本机时间戳。
+
 - 直播不恢复旧记录里的进度。对 HLS、DASH、TS、FLV 和可能直出流的无后缀链接，先让播放器识别内容。若是有限时长的回放，再对原条目应用有效的个人断点。换片、断点超过时长或识别为直播时不跳转。共享房间使用房间状态，个人断点不会发送给其他成员。
 - 本机 `playback.updated.live` 和快照 `playback.live` 表示实际播放的内容。房间插件的 `ui.playback.live` 和 `room_updated.playback.live` 只描述房间。个人看直播时房间可以播放普通影片，反过来也成立。顶层 `mode: "live"` 只表示桥已连接。旧版没有直播字段时按原来的点播交互处理。
 - 本机直播的 `dur` 和 `buffered_until` 为 `null`。`pos` 只代表本机播放窗口中的读数，不能用来计算公共进度、百分比或落后时间。隐藏进度条、预览、追赶和倍速。播放、暂停、音量、字幕、聊天和放映厅继续可用。对直播调用 `control.seek`、`control.rate`、发起 `control.boost` 或 `playback.preview` 会得到 `LIVE_STREAM`。
@@ -741,6 +745,54 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - 候选名称、链接和票数在投票期间公开，`by:null` 表示暂时不显示投稿人。服务器知道投稿者。显示文本使用 `textContent`。投票期间重连沿用同名、同客户端会话的席位。房主离开时终止该轮，不提前揭晓。席位限制不能证明现实身份。
 - 空票或全部被否决时不改片单。胜者排在当前影片之后，无当前影片则排首位，已存在则移动，正在播放则保持。不会切换当前片、开播或跳转。片单放不下时本轮保持开放。以常规 `playlist_updated` 为准。
 - 桥接拒绝可能返回 `NO_BALLOT`、`STALE_ROOM`、`STALE_BALLOT`、`FORBIDDEN`、`BAD_REQUEST`、`BALLOT_OPEN`、`BALLOT_SPECTATOR`、`BALLOT_FULL`、`BALLOT_DUPLICATE`、`BALLOT_UNAVAILABLE` 或 `BALLOT_BAN_USED`。服务器还会再次校验，并用原有房间错误通道提示操作过快或片单已满。发生并发变化时重新读取状态。
+
+## 散场盲评与观影接龙
+
+两项能力各自协商。桌面以 `plugin.call` 调用 `sync`，初始状态和 `room_updated` 中分别读 `afterglow` 和 `chain`。对应字段缺失或为空就隐藏该入口。浏览器扩展不能读取完整记录或写入活动。离房、重连、换会话时清空缓存。
+
+```json
+{"plugin_id":"sync","action":"room.afterglow","args":{"op":"get","room_session":"0123456789abcdef01234567"}}
+{"plugin_id":"sync","action":"room.afterglow","args":{"op":"submit","room_session":"0123456789abcdef01234567","round":"0123456789abcdef","text":"镜头转回车站的时候我才懂","mood":"moved"}}
+{"plugin_id":"sync","action":"room.chain","args":{"op":"pick","room_session":"0123456789abcdef01234567","round":"fedcba9876543210","id":17}}
+```
+
+- 两个只读操作都只传 `op` 和本机 `room_session`。`get` 返回该成员可见的完整状态。`export` 在本机生成 `{markdown}`，不保存文件、不发聊天、不上传。两种记录相互独立，仅在当前房间保留最近一轮。
+- 写操作都要传 `op`、本机 `room_session`、对应活动的最新 `round`（16 位小写十六进制字符串）和下表列出的附加字段。不传昵称、路径、网址、顺序或控制指令。收到 `{submitted:true}` 只表示请求已送入本机网络队列，等摘要或房间错误再更新界面。不得自动重发旧操作。
+- `room_updated` 省略短评、接片记录和候选 ID。摘要变化后按需调用 `get`，不要只比较 `round`，因为同轮提交会改变人数。更新期间若会话或回合切换，丢弃迟到的响应。条目均用正整数房间 ID。
+- `STALE_ROOM` 或 `STALE_SOCIAL` 要求重新取状态。`NO_AFTERGLOW`、`NO_CHAIN` 表示能力不可用。`FORBIDDEN` 表示无权管理，`BAD_REQUEST` 表示格式或内容不合要求。服务端仍会核对房主、席位、片单和限频，可能异步拒绝已发送的操作。
+
+### room.afterglow
+
+| op | 附加字段 | 限制和结果 |
+| --- | --- | --- |
+| start | item | 房主指定当前点播条目。正在征集时不能覆盖。 |
+| submit | text, mood | 仅限本轮参与者，每人一条。全员提交自动揭晓。 |
+| reveal | 无 | 房主可提前揭晓，未提交者不生成卡片。 |
+| cancel | 无 | 房主清空本轮内容。 |
+| export | 无 | 仅揭晓后的开局席位可导出散场纪念。 |
+
+`get` 返回 `{phase,round,item,eligible,submitted,count,total,cards}`。阶段依次为 `idle`、`open`、`revealed`。空闲时 `item` 为 null。`eligible` 表示本轮有席位，`submitted` 表示本人已交。仅在 `open && eligible && !submitted` 时允许交卡。揭晓前及非参与者的 `cards` 始终为空数组。揭晓后按开场席位顺序显示 `{by,text,mood}`，不要用 HTML 插值。
+
+短评为无首尾空白的 1 至 80 个 Unicode 码点，不接受换行、链接、HTML、路径及常见私密凭据。心情枚举为 `love` 喜欢、`laugh` 笑了、`moved` 感动、`wow` 惊喜、`think` 回味、`calm` 平静。服务器在内存中处理原文，其他参与者在揭晓前收不到原文。导出省略昵称、房间和片源，保留转义后的短评，请在分享前核对自己写入的内容。
+
+支持盲评的房主在场时，服务端确认自然片尾即可自动开局。直播、过期片尾、同次选片已开局或仍在征集时不会自动再开。不阻塞连播，下一部已开始时仍按盲评的 `item` 标明上一部。开局时固定支持该能力的成员席位，迟到和旧版成员不计入人数。成员中途离开可由房主提前揭晓。房主离开会清空活动。
+
+### room.chain
+
+| op | 附加字段 | 限制和结果 |
+| --- | --- | --- |
+| start | 无 | 房主从已有待选房间条目开局，第一棒是房主。直播中不能发起。 |
+| pick | id | 当前接片人选择一部。仅调整队列，不切片、不自动播放。 |
+| skip | 无 | 房主跳过当前一棒。 |
+| finish | 无 | 房主结束并保留记录，达到 50 棒也会自动结束。 |
+| cancel | 无 | 房主清空活动记录，已排好的片单不回滚。 |
+| export | 无 | 在 finished 阶段导出今晚的接龙清单。 |
+
+`get` 返回 `{phase,round,eligible,next,count,path,choices}`。阶段为 `idle`、`active`、`finished`。`eligible` 表示当前轮到自己，`next` 是当前接片人的昵称，`count` 是已接部数。`path` 依次记录 `{id,by}`。`choices` 是开局时固定的候选中尚未选过的 ID，展示时与最新房间片单取交集并去掉当前影片。没有可选条目时提示房主结束。
+
+成员按开场顺序轮换，自动略过离线席位。每次换棒都会更换 `round`。接片按顺序放到当前影片和已接影片之后。导出只保留安全公开片名，其余显示「影片已隐藏」。接龙与投票选片、放映路线互斥，盲评可并行。
+
+`AFTERGLOW_PHASE`、`AFTERGLOW_SEAT` 分别表示盲评阶段或席位不符。`CHAIN_TURN`、`CHAIN_CHOICE`、`CHAIN_PHASE`、`CHAIN_EMPTY` 分别表示未轮到本人、候选失效、阶段错误或没有待选片。`CHAIN_CONFLICT` 表示有投票或路线正在进行，反向冲突为 `CHAIN_ACTIVE`。
 
 ## 放映路线
 

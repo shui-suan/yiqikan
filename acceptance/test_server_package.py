@@ -45,11 +45,12 @@ async def daemon(folder, build):
 
 
 @asynccontextmanager
-async def connect(port, code, name, supports):
+async def connect(port, code, name, supports, *, reviews=False, relay=False):
     messages = []
     c = NetClient("127.0.0.1", port, name, "私密测试房", "", "device-" + name,
                   messages.append, lambda *args: None, tls=context(code))
     c.ballot = supports
+    c.afterglow, c.chain = reviews, relay
     job = asyncio.create_task(c.run())
     try:
         await until(lambda: any(m["t"] == "room" for m in messages))
@@ -65,8 +66,8 @@ def last(messages, kind):
 
 async def verify(folder, build):
     async with daemon(folder, build) as (port, code, output), AsyncExitStack() as stack:
-        host, a = await stack.enter_async_context(connect(port, code, "房主", True))
-        guest, b = await stack.enter_async_context(connect(port, code, "投稿人", True))
+        host, a = await stack.enter_async_context(connect(port, code, "房主", True, reviews=True, relay=True))
+        guest, b = await stack.enter_async_context(connect(port, code, "投稿人", True, reviews=True))
         old, legacy = await stack.enter_async_context(connect(port, code, "旁观", False))
         assert host.send(dict(t="pl_add", select=True, items=[
             dict(kind="file", name="current.mkv"), dict(kind="file", name="later.mkv")]))
@@ -107,6 +108,34 @@ async def verify(folder, build):
         else:
             raise AssertionError("no live health sample with all three clients")
         print("PASS secure ZIP: anonymous pick, legacy chat and next slot, aggregate health")
+
+        # Test the actual bytes received, including the snapshot sent after a
+        # late join. A client may understand reviews without supporting relay.
+        note = "片尾的彩蛋"
+        assert host.send(dict(t="afterglow", op="start", item=before["current"],
+                              round=last(a, "room")["afterglow"]["round"]))
+        await until(lambda: last(b, "afterglow"))
+        turn = last(b, "afterglow")["afterglow"]["round"]
+        assert guest.send(dict(t="afterglow", op="submit", round=turn, text=note, mood="wow"))
+        await until(lambda: last(a, "afterglow")["afterglow"]["count"] == 1)
+        assert note not in str(a) and not last(a, "afterglow")["afterglow"]["cards"]
+        async with connect(port, code, "迟到", False, reviews=True) as (_, late):
+            assert not last(late, "room")["afterglow"]["eligible"]
+            assert host.send(dict(t="afterglow", op="submit", round=turn, text="还想再看", mood="love"))
+            await until(lambda: last(late, "afterglow").get("afterglow", {}).get("phase") == "revealed")
+            await until(lambda: last(a, "afterglow")["afterglow"]["phase"] == "revealed")
+            assert note in str(last(a, "afterglow")) and note not in str(late)
+            assert last(a, "afterglow")["afterglow"]["total"] == 2
+        assert host.send(dict(t="chain", op="start", round=last(a, "room")["chain"]["round"]))
+        await until(lambda: last(a, "chain"))
+        picked = after["items"][-1]["id"]
+        assert host.send(dict(t="chain", op="pick", round=last(a, "chain")["chain"]["round"], id=picked))
+        for messages in (legacy, b):
+            await until(lambda: last(messages, "playlist")["items"][1]["id"] == picked)
+            assert last(messages, "playlist")["current"] == before["current"]
+            assert all(m["t"] != "chain" and "chain" not in m for m in messages)
+        assert all(m["t"] != "afterglow" and "afterglow" not in m for m in legacy)
+        print("PASS secure ZIP: separate capabilities, no pre-reveal text or late access, legacy playlist")
 
 
 if __name__ == "__main__":

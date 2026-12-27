@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqika
 from yqk.bridge import Bridge
 from yqk.common import BridgeError, decode, live_page
 from yqk.config import Config
-from yqk.live import LiveWindow, probe_before_start
+from yqk.live import LiveWindow, expose_variants, failure_hint, probe_before_start
 from yqk.media import normalize_url
 from yqk.mpvipc import MpvError
 from yqk.server import Conn, Member, Room, Server
@@ -24,6 +24,91 @@ DRY = {"eof": False, "idle": False, "underrun": True, "fw-bytes": 0,
 
 
 class Detection(unittest.IsolatedAsyncioTestCase):
+    def test_public_channels_and_individual_replays(self):
+        for url, channel in (
+                ("https://m.twitch.tv/Some_Show/?referrer=private", "https://www.twitch.tv/some_show"),
+                ("https://youtube.com/@show/live?si=secret", "https://www.youtube.com/@show/live"),
+                ("https://m.youtube.com/@猫/live", "https://www.youtube.com/@%E7%8C%AB/live")):
+            self.assertTrue(live_page(url))
+            self.assertEqual(normalize_url(url), channel)
+            self.assertTrue(live_page(channel))
+        for url in ("https://www.twitch.tv/videos/1234", "https://www.twitch.tv/directory",
+                    "https://clips.twitch.tv/post", "https://www.twitch.tv/user/clip/foo",
+                    "https://www.twitch.tv:8443/post", "https://twitch.tv.evil/post",
+                    "https://person@www.youtube.com/@name/live", "https://www.youtube.com/live/abcdefghijk",
+                    "https://youtube.com/@named/live/past", "https://m.youtube.com/@u%2Flive"):
+            self.assertFalse(live_page(url), url)
+        self.assertTrue(probe_before_start(normalize_url("https://youtube.com/live/abcdefghijk")))
+
+    async def test_extractor_flag_precedes_container_guess(self):
+        url = "https://www.youtube.com/watch?v=abcdefghijk"
+        for flag, fmt, expected in (("true", "multi/edl", True), ("false", "hls", False),
+                                    (None, "hls", True), (None, "multi/edl", False)):
+            obj = await self.detect({"metadata/by-key/ytdl_is_live": flag, "file-format": fmt}, url)
+            self.assertEqual(obj.live, expected)
+        obj = await self.detect({"metadata/by-key/ytdl_is_live": True, "file-format": "mp4"})
+        self.assertFalse(obj.live)
+
+    async def test_variant_support_is_optional_and_file_local(self):
+        mpv = Mock(get=AsyncMock(return_value={}))
+        options = []
+        await expose_variants(mpv, "https://example.com/movie.mp4?name=live.m3u8", options)
+        mpv.get.assert_not_called()
+        for info in (None, {"set-from-commandline": True}, "no"):
+            mpv.get.return_value = info
+            await expose_variants(mpv, VOD, options)
+        self.assertFalse(options)
+        mpv.get.return_value = {"type": "Flag", "set-from-commandline": False}
+        await expose_variants(mpv, VOD, options)
+        self.assertEqual(options, ["flatten-editions=yes"])
+
+    def test_error_hints_return_only_fixed_guidance(self):
+        for reason, hint in (("This channel is offline", "未开播"), ("Sign in", "登录"),
+                             ("Blocked in your country", "地区"), ("HTTP error 403", "过期")):
+            event = dict(prefix="ytdl_hook", text="ERROR: " + reason + " https://example.org?secret")
+            msg = failure_hint(event)
+            self.assertIn(hint, msg)
+            self.assertNotIn("secret", msg)
+            self.assertIsNone(failure_hint(dict(event, prefix="other")))
+        self.assertIsNone(failure_hint(dict(prefix="curl", text="Timeout")))
+
+    async def test_live_trim_follows_elapsed_time_not_segment_size(self):
+        window = LiveWindow()
+        mpv = Mock(get=AsyncMock(return_value=4))
+        with patch("yqk.live.now") as clock:
+            for stamp, pos, expected in ((1, 10, 1.), (2, 11, 1.), (4, 11, 1.), (5, 12, 1.08),
+                                         (12, 20.5, 1.04), (19, 27.9, 1.), (20, 5, 1.)):
+                clock.return_value = stamp
+                window.trim_rate = await window.edge_rate(mpv, pos)
+                self.assertEqual(window.trim_rate, expected)
+        self.assertEqual(mpv.get.await_count, 2)
+
+    async def test_one_manifest_refresh_does_not_drain_the_next_segment(self):
+        # A real 1.036 s wait left 1.3 s of forward cache on the observer
+        # while another client caught up. Keep normal playback on this end.
+        window = LiveWindow()
+        mpv = Mock(get=AsyncMock(return_value=1.3))
+        with patch("yqk.live.now") as clock:
+            for stamp, pos in ((1.967, 5.7), (32.001, 35.7), (34.002, 36.7),
+                               (35.004, 37.7), (36.009, 38.7)):
+                clock.return_value = stamp
+                self.assertEqual(await window.edge_rate(mpv, pos), 1.)
+        mpv.get.assert_not_awaited()
+
+    async def test_live_trim_needs_buffer_and_consecutive_evidence(self):
+        window = LiveWindow()
+        mpv = Mock(get=AsyncMock(return_value=.1))
+        with patch("yqk.live.now") as clock:
+            clock.return_value = 1
+            self.assertEqual(await window.edge_rate(mpv, 0), 1.)
+            for stamp in (10, 11, 12):
+                clock.return_value = stamp
+                self.assertEqual(await window.edge_rate(mpv, stamp - 10), 1.)
+            mpv.get.return_value = 8
+            clock.return_value = 13
+            self.assertIsNone(await window.edge_rate(mpv, 3))
+            self.assertEqual(await window.edge_rate(mpv, None), 1.)
+
     def test_ambiguous_streams_do_not_pass_old_clock_to_the_demuxer(self):
         for uri in (FEED, FEED + "?key=.mp4", VOD, FEED + ".M3U8?sig=test",
                     FEED + ".mpd", FEED + ".flv", FEED + ".ts"):
@@ -349,6 +434,21 @@ class RoomClock(unittest.TestCase):
 
 
 class LocalEdge(unittest.IsolatedAsyncioTestCase):
+    async def test_temporary_speed_never_targets_another_entry(self):
+        b = self.b
+        b.live_window.edge_rate = AsyncMock(return_value=1.08)
+        await b._tick_live()
+        b.mpv.set.assert_awaited_once_with("file-local-options/speed", 1.08)
+        self.assertEqual(b.live_window.trim_rate, 1.08)
+        b.m["paused-for-cache"] = True
+        await b._tick_live()
+        self.assertEqual(b.live_window.trim_rate, 1.)
+        b.mpv.set.reset_mock()
+        b.m["paused-for-cache"] = False
+        b.mpv.get.side_effect = {"playlist-pos": 0, "playlist/0/id": 8, "path": VOD}.get
+        await b._tick_live()
+        b.mpv.set.assert_not_awaited()
+
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)

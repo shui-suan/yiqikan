@@ -396,9 +396,13 @@ class Bookmarks:
         self.path = os.path.join(data_dir, "bookmarks.json")
         self.lock = os.path.join(data_dir, "bookmarks.lock")
         self.lock_timeout = lock_timeout
+        self._last_page = None
 
     def _read(self):
-        raw = read_personal(self.path, BOOKMARK_BYTES)
+        return self._parse(read_personal(self.path, BOOKMARK_BYTES))
+
+    @staticmethod
+    def _parse(raw):
         if raw is None:
             return [], None
         data = personal_json(raw)
@@ -424,6 +428,7 @@ class Bookmarks:
                 if rejected is not None:
                     preserve_damaged(self.path, rejected)
                 write_json(self.path, {"v": 1, "items": items})
+                self._last_page = None
         except OSError:
             raise BridgeError("STORAGE_ERROR", "无法保存书签，请检查本机存储空间和写入权限") from None
 
@@ -433,10 +438,21 @@ class Bookmarks:
 
     def page(self, media):
         _check_media(media)
-        items, rejected = self._read()
+        # Both windows request the same list. Recheck the actual bytes every
+        # time, including after a restore with identical size and timestamps.
+        # Keep at most one movie's public rows; edits and exports revalidate.
+        raw = read_personal(self.path, BOOKMARK_BYTES)
+        key = (media, hashlib.sha256(raw).digest()) if raw else None
+        cached = self._last_page
+        if cached and key == cached[0]:
+            return {"items": [i.copy() for i in cached[1]], "limit": BOOKMARKS_PER_MEDIA}
+        items, rejected = self._parse(raw)
         page = self._page(items, media)
+        self._last_page = None
         if rejected is not None:
             page["warning"] = "已跳过损坏的书签，下次保存前会备份原文件。"
+        elif key:
+            self._last_page = (key, [i.copy() for i in page["items"]])
         return page
 
     def get(self, media, bid):

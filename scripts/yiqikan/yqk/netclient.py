@@ -44,6 +44,7 @@ class NetClient:
         self.nitro = False
         self.ballot = False
         self.spire = False
+        self.afterglow = self.chain = False
         self.live_capable = False
         self.room = room
         self.password = password or ""
@@ -161,6 +162,10 @@ class NetClient:
                 hello["ballot"] = True
             if self.spire and self.sid and welcome.get("spire") is True:
                 hello["spire"] = True
+            for key in ("afterglow", "chain"):
+                if self.sid and getattr(self, key) and welcome.get(key) is True:
+                    hello[key] = True
+            unsupported = {k for k in ("afterglow", "chain") if k not in hello}
             if self.nitro and welcome.get("nitro") is True:
                 hello["nitro"] = True
             if welcome.get("live") is True:
@@ -202,6 +207,8 @@ class NetClient:
             self.name = first.get("name", self.name)
             self.room = first.get("room", self.room)
             self.on_status("connected", welcome.get("motd", ""))
+            for key in unsupported:
+                snapshot.pop(key, None)
             self.on_message(first)
             self.on_message(snapshot)
             ping_task = asyncio.ensure_future(self._pinger())
@@ -217,6 +224,11 @@ class NetClient:
                 if not line:
                     raise ConnectionError("服务器关闭了连接")
                 msg = decode(line)
+                if msg["t"] in unsupported:
+                    continue
+                if msg["t"] == "room":
+                    for key in unsupported:
+                        msg.pop(key, None)
                 if msg["t"] in ("sync", "state", "room"):
                     stamp = clock_stamp(msg.get("state") if msg["t"] == "room" else msg)
                     # A fresh snapshot can replace the room and reset its revision.

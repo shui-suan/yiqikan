@@ -13,8 +13,6 @@ import logging
 import os
 import re
 import time
-import urllib.request
-import xml.etree.ElementTree as ET
 import zlib
 from urllib.parse import parse_qs, urlsplit
 
@@ -38,6 +36,8 @@ def is_bilibili(url):
 
 
 def _get(url, proxy="", timeout=12):
+    import urllib.request
+
     handlers = [urllib.request.ProxyHandler({"http": proxy, "https": proxy})] if proxy else []
     opener = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": "https://www.bilibili.com/"})
@@ -120,6 +120,8 @@ def _decode(raw):
 
 def parse(xml_text):
     """[(time, mode, size, color, text)] sorted by time."""
+    import xml.etree.ElementTree as ET
+
     xml_text = _BAD_XML.sub("", xml_text)
     if (len(xml_text) > MAX_XML or xml_text.count("<") > 100000
             or "<!DOCTYPE" in xml_text or "<!ENTITY" in xml_text):

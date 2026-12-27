@@ -176,6 +176,10 @@ python -B acceptance/test_hall_upgrade.py --previous dist/v0.11.0/dual --candida
 
 最后一项针对本地自行构建的两套 Test18 完整包，目录内均须有客户端、独立服务器及相应 .sha256。脚本在临时目录依次启动旧、新加密服务端，分别接入一个旧版和两个新版包中的网络客户端，核对片单、跳转、聊天和动作能否按能力协商工作。
 
+## 散场盲评与接龙验收
+
+运行 `python -B tests/test_social.py` 检查席位、非法输入、隐私、轮次、容量和旧端降级。设置 `YQK_MPV` 指向验收版 mpv 后，运行 `python -B acceptance/test_social.py`，以两个无窗口的 mpv 和三条本机模拟视频核对揭晓、接片顺序、导出和自然片尾的自动连播。`single` 组的 `test_server_package.py` 还会检验独立服务器包、仅支持盲评的成员、旧端与迟到者实际收到的消息。
+
 ## 直播同看验收
 
 `python -B acceptance/test_market_playback.py` 用两个真实播放器和三个本机桌面连接，验证直播同看中安装与切换外观、浏览形象缩略图、撤销衣柜权限、拒绝过期编辑和处理损坏离线包。检查这些操作不会改变房间进度，或把个人片单与未选择分享的形象传给朋友。已纳入 `player` 组。此测试不创建可见窗口。
@@ -189,6 +193,8 @@ python -B acceptance/test_room_live.py --window 3
 python -B acceptance/test_room_live.py --segment-seconds 4 --media-delay-ms 80
 python -B acceptance/test_room_live.py --delay-ms 120
 python -B acceptance/test_room_live.py --lost-segment --delay-ms 120
+python -B acceptance/test_room_live.py --mode variants
+python -B acceptance/test_live_platforms.py
 python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-client
 python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-host
 python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-server

@@ -23,15 +23,15 @@ from test_bridge import Entry
 from test_integration import start_lag_proxy
 
 
-def generate(root, segment):
+def generate(root, segment, name="live", size="256x144"):
     """Use the bundled encoder. One independently decodable GOP per segment."""
     duration = max(24 * segment, 12 * segment + 80)
     subprocess.run([MPV, "--no-config", "--load-scripts=no", "--no-audio", f"--frames={10 * duration}",
                     "--ovc=libx264", f"--ovcopts=preset=ultrafast,crf=25,g={10 * segment},sc_threshold=0",
-                    "--of=hls", f"--ofopts=hls_time={segment},hls_list_size=0", "--o=live.m3u8",
-                    f"av://lavfi:testsrc2=size=256x144:rate=10:duration={duration}"],
+                    "--of=hls", f"--ofopts=hls_time={segment},hls_list_size=0", f"--o={name}.m3u8",
+                    f"av://lavfi:testsrc2=size={size}:rate=10:duration={duration}"],
                    cwd=root, capture_output=True, check=True, timeout=60, creationflags=FLAGS)
-    assert (root / "live23.ts").is_file(), "mpv must support HLS output"
+    assert (root / f"{name}23.ts").is_file(), "mpv must support HLS output"
 
 
 class RollingStream:
@@ -63,7 +63,11 @@ class RollingStream:
                 if not self.lost_segment or name == self.held_segment:
                     self.blocked.set()
                     await self.release.wait()
-            if name in ("live.m3u8", "stream", "movie.m3u8", "private.m3u8", "replay.m3u8", "archive"):
+            if name == "master.m3u8":
+                body = (b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=256x144\nlive.m3u8\n"
+                        b"#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=480x270\nhigh.m3u8\n")
+                mime = "application/vnd.apple.mpegurl"
+            elif name in ("live.m3u8", "high.m3u8", "stream", "movie.m3u8", "private.m3u8", "replay.m3u8", "archive"):
                 fixed = {"movie.m3u8": 45, "archive": 75}
                 vod = name in fixed or name == "replay.m3u8"
                 if name in fixed:
@@ -74,10 +78,11 @@ class RollingStream:
                 assert end < 90, "scenario exceeded synthetic clip duration"
                 text = (f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{self.segment}\n"
                         f"#EXT-X-MEDIA-SEQUENCE:{start}\n")
-                text += "".join(f"#EXTINF:{self.segment}.000000,\nlive{i}.ts\n" for i in range(start, end))
+                prefix = "high" if name == "high.m3u8" else "live"
+                text += "".join(f"#EXTINF:{self.segment}.000000,\n{prefix}{i}.ts\n" for i in range(start, end))
                 body = (text + ("#EXT-X-ENDLIST\n" if vod else "")).encode()
                 mime = "application/vnd.apple.mpegurl"
-            elif re.fullmatch(r"live[0-9]{1,2}\.ts", name):
+            elif re.fullmatch(r"(?:live|high)[0-9]{1,2}\.ts", name):
                 body = (self.root / name).read_bytes()
                 mime = "video/mp2t"
             else:
@@ -449,11 +454,63 @@ async def exercise(root, server, stream, url, peer_cls, mode, invitation):
                 assert host.m["path"] == replay
 
 
+async def variants(root, server, stream, url, invitation):
+    """Switch a real HLS rendition, then absorb a brief guest-only outage."""
+    async with (client(root, "host", server.port, hall=True, invitation=invitation) as (host, hs),
+                client(root, "guest", server.port, hall=True, invitation=invitation) as (guest, gs)):
+        await host.plugins["sync"].on_call("add", dict(input=url, play=True))
+        await until(lambda: all(p.frame_ready and p.live_window.live for p in (host, guest)), 12)
+        await command(host, "play", scope="room")
+        await until(lambda: not host.m["pause"] and not guest.m["pause"])
+        await asyncio.sleep(2)
+        room = server.rooms["test"]
+        before = host.entry, guest.entry, room.rev
+        data = await command(guest, "qualities")
+        print("master tracks", data, flush=True)
+        tracks = data["tracks"]
+        assert len(tracks) == 2
+        first = next(t for t in tracks if t["selected"])
+        other = next(t for t in tracks if not t["selected"])
+        for track in (other, first):
+            start = now()
+            await command(guest, "quality", id=track["id"], entry=guest.entry)
+            await until(lambda: guest.m["vid"] == track["id"] and guest._quality.active is None
+                        and guest.m["height"] == track["height"], 12)
+            print("decoded", guest.m["height"], "in", round(now() - start, 3), "s", flush=True)
+        assert before == (host.entry, guest.entry, room.rev) and room.live and not hs and not gs
+        await interaction(host, guest)
+        stream.hold_guest = True
+        try:
+            await asyncio.wait_for(stream.blocked.wait(), 6)
+            await until(lambda: guest.m.get("paused-for-cache"), 10)
+            await asyncio.sleep(1.45)
+            initial = await stamp(host) - await stamp(guest)
+        finally:
+            stream.hold_guest = False
+            stream.release.set()
+        await until(lambda: not guest.m.get("paused-for-cache"), 6)
+        print("guest lag", round(initial, 3), flush=True)
+        await until(lambda: 1.0 < guest.m["speed"] <= 1.08, 7)
+        peak = guest.m["speed"]
+        # The host can independently buffer and correct its own latency. Do
+        # not sample the pair while either decoder is still recovering.
+        await until(lambda: all(p.m["speed"] == 1.0 and p.live_window.trim_rate == 1.0
+                                and not p.m.get("paused-for-cache") for p in (host, guest)), 46)
+        final = await stamp(host) - await stamp(guest)
+        print("guest-only trim", peak, "to", guest.m["speed"], "final gap", round(final, 3), flush=True)
+        print("unchanged transport", before, (host.entry, guest.entry, room.rev),
+              "seeks", len(hs), len(gs), "host speed", host.m["speed"],
+              "paused", room.paused, "live", room.live, flush=True)
+        assert abs(final) < stream.segment + .5 and final < initial - .6
+        assert (room.rate == 1 and host.m["speed"] == 1 and before == (host.entry, guest.entry, room.rev)
+                and not hs and not gs and not room.paused and room.live)
+
+
 async def run(root, peer_cls, server_cls, mode, args):
     stream = RollingStream(root, args)
     http = await asyncio.start_server(stream.serve, "127.0.0.1", 0)
     url = "http://127.0.0.1:%d/" % http.sockets[0].getsockname()[1]
-    url += "live.m3u8" if mode == "old-client" else "stream"
+    url += "master.m3u8" if mode == "variants" else "live.m3u8" if mode == "old-client" else "stream"
     folder = root / mode
     folder.mkdir()
     server = server_cls()
@@ -466,7 +523,10 @@ async def run(root, peer_cls, server_cls, mode, args):
             if args.delay_ms:
                 proxy, port = await start_lag_proxy(port, args.delay_ms / 1000, args.delay_ms / 4000)
             invite = room_transport.invite("server", "127.0.0.1:%d" % port, code, "test")
-            await exercise(folder, server, stream, url, peer_cls, mode, invite)
+            if mode == "variants":
+                await variants(folder, server, stream, url, invite)
+            else:
+                await exercise(folder, server, stream, url, peer_cls, mode, invite)
         finally:
             if proxy:
                 proxy.close()
@@ -477,7 +537,7 @@ async def run(root, peer_cls, server_cls, mode, args):
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--previous", type=Path)
-    parser.add_argument("--mode", choices=("current", "old-client", "old-host", "old-server"))
+    parser.add_argument("--mode", choices=("current", "old-client", "old-host", "old-server", "variants"))
     parser.add_argument("--window", type=int, default=8, choices=range(3, 13))
     parser.add_argument("--delay-ms", type=int, default=0)
     parser.add_argument("--segment-seconds", type=int, choices=range(1, 7), default=1)
@@ -487,11 +547,14 @@ async def main():
     args = parser.parse_args()
     if args.lost_segment and args.mode not in (None, "current"):
         parser.error("--lost-segment needs --mode current")
-    if args.mode not in (None, "current") and not args.previous:
+    if args.mode not in (None, "current", "variants") and not args.previous:
         parser.error("use --previous with a trusted v0.12.0 checkout")
     with tempfile.TemporaryDirectory(prefix="yqk-live-") as d:
         root = Path(d)
         generate(root, args.segment_seconds)
+        if args.mode == "variants":
+            generate(root, args.segment_seconds, "high", "480x270")
+            return await run(root, Bridge, Server, "variants", args)
         if args.mode in (None, "current"):
             await run(root, Bridge, Server, "current", args)
         if args.previous:

@@ -77,6 +77,13 @@ class Parts(unittest.TestCase):
             self.assertNotIn(value, json.dumps(personal))
         self.assertEqual(desktop_label({"kind": "file", "name": "#abc"}), "（隐藏的文件名）")
 
+    def test_labels_match_whole_part_not_substrings(self):
+        item = {"kind": "url", "uri": BASE + "?p=2"}
+        for title in ("剧集 P02", "P20 p0002!", "上集p2后续"):
+            self.assertEqual(desktop_label(item, title), title)
+        for title in ("剧集 P20", "AP2", "P0023", "5p2", "P" + "8" * 5000):
+            self.assertTrue(desktop_label(item, title).startswith("P2 · "))
+
     def test_search_and_trash_retain_part_labels_without_storing_them(self):
         with tempfile.TemporaryDirectory() as folder:
             store = QueueStore(folder)

@@ -79,6 +79,25 @@ if syncplay_present() then
     return
 end
 
+-- Some ytdl_hook builds only set ytdl_is_live for a manifest, not for
+-- split tracks (multi/edl). Read the already available JSON inside mpv;
+-- no second fetch, signed stream URLs or request headers sent over IPC.
+mp.add_hook('on_preloaded', 20, function()
+    local host = mp.get_property('path', ''):lower():match('^https?://([^/:?#]+)')
+    if host ~= 'www.youtube.com' and host ~= 'youtube.com' and host ~= 'm.youtube.com'
+        and host ~= 'music.youtube.com' and host ~= 'youtu.be' then return end
+    if mp.get_property('metadata/by-key/ytdl_is_live') then return end
+    local key = 'user-data/mpv/ytdl/json-subprocess-result/'
+    if mp.get_property_number(key .. 'status') ~= 0 then return end
+    -- Non-native get_property JSON-quotes a string nested under user-data.
+    local raw = mp.get_property_native(key .. 'stdout')
+    if type(raw) ~= 'string' or #raw > 4 * 1024 * 1024 then return end
+    local info = utils.parse_json(raw)
+    if type(info) == 'table' and type(info.is_live) == 'boolean' then
+        mp.set_property('metadata/by-key/ytdl_is_live', tostring(info.is_live))
+    end
+end)
+
 -- 便携版单独为 B 站 DASH 轨道缩短失败等待。选项只在当前文件内生效，
 -- 不接管地址、账户、清晰度选择或房间操作。外置的早期 mpv 不依赖新选项。
 if in_desktop and is_yes(mp.get_opt('yiqikan-bili-tune')) and

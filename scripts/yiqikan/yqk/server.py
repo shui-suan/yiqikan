@@ -23,6 +23,7 @@ from itertools import chain
 
 from . import avatar
 from .ballot import Ballot
+from .social import Afterglow, Chain
 from .spire_map import Spire
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
@@ -63,6 +64,7 @@ class Conn:
         self.nitro = False
         self.ballot = False
         self.spire = False
+        self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
 
@@ -128,6 +130,7 @@ class Member:
         self.holds = RateLimit(4, 3)
         self.ballots = RateLimit(2, 6)
         self.spires = RateLimit(4, 16)
+        self.social = RateLimit(3, 10)
         self.popcorn = None  # (expiry, passes), belongs to this seat only
         self.last_seek = None  # one public position, bound to this connection and revision
         self.room = None
@@ -236,6 +239,8 @@ class Room:
         self.nitro = Nitro()
         self.ballot = Ballot()
         self.spire = Spire()
+        self.afterglow = Afterglow()
+        self.chain = Chain()
         self.ended = False
         self.burst = None
         self.trash = []
@@ -339,6 +344,7 @@ class Server:
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
             "ballot": self._on_ballot, "spire": self._on_spire,
+            "afterglow": self._on_social, "chain": self._on_social,
             "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
             "hall_sub": self._on_hall_sub, "art_get": self._on_art_get,
@@ -395,6 +401,7 @@ class Server:
         try:
             nonce = secrets.token_hex(16)
             conn.send({"t": "welcome", "v": PROTO_VERSION, "ballot": True, "spire": True, "nitro": True,
+                       "afterglow": True, "chain": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -452,6 +459,8 @@ class Server:
         conn.nitro = msg.get("nitro") is True
         conn.ballot = msg.get("ballot") is True and bool(sid)
         conn.spire = msg.get("spire") is True and bool(sid)
+        conn.afterglow = msg.get("afterglow") is True and bool(sid)
+        conn.chain = msg.get("chain") is True and bool(sid)
         conn.art = msg.get("art") is True
         return self._join(conn, name, room, sid)
 
@@ -501,6 +510,10 @@ class Server:
         self._stop_nitro(room, t)
         room.members[name] = m
         room.empty_since = None
+        if old is not None and event is None:
+            # A reconnect with a legacy client cannot retain a seat needing
+            # optional controls. Other reconnects keep the same frozen seat.
+            self._social_departure(room, old, m is room.owner, conn)
         conn.send({"t": "joined", "name": name, "room": room.name})
         snapshot = room.snapshot(t)
         snapshot["seek_undo"] = True
@@ -508,9 +521,27 @@ class Server:
             snapshot["ballot"] = room.ballot.state(m)
         if getattr(conn, "spire", False) is True:
             snapshot["spire"] = room.spire.state(m)
+        for key in ("afterglow", "chain"):
+            if getattr(conn, key, False) is True:
+                snapshot[key] = getattr(room, key).state(m)
         if room.live and getattr(conn, "live", False) is not True:
             snapshot["state"]["pos"] = room.legacy_offset
+        # A nearly full playlist plus 50 long end cards can exceed the
+        # original 1 MiB room frame. Only negotiated activities can spill
+        # into immediately following frames; the basic room always goes first.
+        pending = []
+        if len(room.items) > 64 and ("chain" in snapshot or "afterglow" in snapshot):
+            data = encode(snapshot)
+            if len(data) > 16 * MAX_LINE:
+                for key in ("afterglow", "chain"):
+                    if key in snapshot:
+                        pending.append({"t": key, key: snapshot[key]})
+                        snapshot[key] = True
+            else:
+                snapshot = data
         conn.send(snapshot)
+        for update in pending:
+            conn.send(update)
         if room.trash:
             conn.send(room.trash_msg())
         self._broadcast(room, room.members_msg(event))
@@ -528,6 +559,7 @@ class Server:
             self._stop_nitro(room, now())
             if room.selected_by is m:
                 room.selected_by = None
+            self._social_departure(room, m, room.owner is m)
             if room.owner is m:
                 room.owner = next(iter(room.members.values()), None)
                 if room.ballot.phase != "idle":
@@ -674,6 +706,8 @@ class Server:
                 or r["pos"] is not None and r["pos"] < length - 0.5):
             return
         idx = room.find(room.current)
+        if room.afterglow.start(room, automatic=True):
+            self._publish_social(room, "afterglow")
         if owner.get("auto_next") and owner.get("repeat") == "single":
             room.pos = 0.0
             cause = "seek"
@@ -975,6 +1009,8 @@ class Server:
         args = msg.copy()
         args.pop("t", None)
         # Both draws target the same next-up slot. Only one may be active.
+        if m is room.owner and args.get("op") == "start" and room.chain.phase == "active":
+            return self._error(m.conn, "chain_active", "请先结束或取消接龙")
         if m is room.owner and args.get("op") == "start" and room.spire.phase in ("choosing", "watching"):
             return self._error(m.conn, "spire_active", "请先完成或取消放映路线")
         try:
@@ -1001,6 +1037,8 @@ class Server:
         args = msg.copy()
         args.pop("t", None)
         room = m.room
+        if m is room.owner and args.get("op") == "start" and room.chain.phase == "active":
+            return self._error(m.conn, "chain_active", "请先结束或取消接龙")
         if m is room.owner and args.get("op") == "start" and room.ballot.phase == "open":
             return self._error(m.conn, "ballot_open", "请先揭晓或取消选片投票")
         try:
@@ -1012,6 +1050,45 @@ class Server:
         if changed:
             self._publish_playlist(room, m.name, "spire", False)
         self._publish_spire(room)
+
+    @staticmethod
+    def _publish_social(room, kind, exclude=None):
+        activity = getattr(room, kind)
+        for peer in room.members.values():
+            if peer.conn is not exclude and getattr(peer.conn, kind, False) is True:
+                peer.conn.send({"t": kind, kind: activity.state(peer)})
+
+    def _social_departure(self, room, member, owner, replacement=None):
+        # Do not pass rights to reveal private reviews to a replacement host.
+        for kind in ("afterglow", "chain"):
+            activity = getattr(room, kind)
+            if activity.phase == "idle" or getattr(replacement, kind, False) is True:
+                continue
+            if owner:
+                activity.reset()
+            elif kind == "chain" and activity.state(member)["eligible"]:
+                activity.advance(room)
+            else:
+                continue
+            self._publish_social(room, kind, replacement)
+
+    def _on_social(self, m, msg):
+        kind = msg.get("t")
+        if kind not in ("afterglow", "chain") or getattr(m.conn, kind, False) is not True or not m.sid:
+            return
+        if not m.social.allow(now()):
+            return self._error(m.conn, "busy", "操作过快，请稍后重试")
+        room = m.room
+        if kind == "chain" and m is room.owner and msg.get("op") == "start":
+            if room.ballot.phase == "open" or room.spire.phase in ("choosing", "watching"):
+                return self._error(m.conn, "chain_conflict", "请先结束投票或放映路线")
+        try:
+            changed = getattr(room, kind).apply(m, {k: v for k, v in msg.items() if k != "t"})
+        except BridgeError as exc:
+            return self._error(m.conn, exc.code.lower(), exc.message)
+        if changed:
+            self._publish_playlist(room, m.name, "chain", False)
+        self._publish_social(room, kind)
 
     def _on_chat(self, m, msg):
         text = clean_text(msg.get("text"), MAX_CHAT)

@@ -118,6 +118,20 @@ c.props.path = 'https://www.bilibili.com/video/demo'
 c.hooks.on_load()
 check(c.props['file-local-options/curl-http-version'] == '1.1' and
       c.props['file-local-options/curl-max-request-size'] == '1MiB', 'Bilibili options are per file')
+local key = 'user-data/mpv/ytdl/json-subprocess-result/'
+local flag = 'metadata/by-key/ytdl_is_live'
+c.props[key .. 'status'] = 0
+c.props[key .. 'stdout'] = '{"is_live":true,"url":"private"}'
+c.props.path = 'https://www.youtube.com.invalid/watch?v=abcdefghijk'
+c.hooks.on_preloaded()
+check(c.props[flag] == nil, 'unrelated sites cannot inherit extractor metadata')
+c.props.path = 'https://www.youtube.com/watch?v=abcdefghijk'
+c.hooks.on_preloaded()
+check(c.props[flag] == 'true', 'YouTube split tracks get only the live flag')
+c.props[flag] = nil
+c.props[key .. 'stdout'] = '{"is_live":false}'
+c.hooks.on_preloaded()
+check(c.props[flag] == 'false', 'YouTube archived livestream stays seekable')
 os.remove(CONF_PATH)
 CONF_PATH = nil
 dofile('tests/test_watch_cache.lua')

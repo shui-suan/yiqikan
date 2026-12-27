@@ -461,7 +461,7 @@ class QueueStore:
         return data, raw if rejected else None
 
     def _remember(self, raw, data):
-        self._cache = (raw, _copy(data), time.monotonic()) if raw and len(raw) <= CACHE_BYTES else None
+        self._cache = (raw, _copy(data), time.monotonic(), {}) if raw and len(raw) <= CACHE_BYTES else None
 
     def _snapshot(self):
         try:
@@ -541,8 +541,10 @@ class QueueStore:
                 or order not in ("manual", "newest", "oldest", "title")):
             raise BridgeError("BAD_REQUEST", "请检查搜索词或筛选条件")
 
+        privacy = self.privacy
+
         def label(item):
-            public = public_item(item, self.privacy)
+            public = public_item(item, privacy)
             site = host_of(public["uri"]) if item["kind"] == "url" else ""
             title = clean_text(public.get("title"), MAX_TITLE)
             if not title or is_url(title):
@@ -555,7 +557,14 @@ class QueueStore:
         terms = _fold(query).split()
         need_label = bool(terms) or order == "title"
         data = self._snapshot()
-        items = data["trash" if trash else "items"]
+        section = "trash" if trash else "items"
+        items = data[section]
+        # A search worker may race another instance's edits. Share only
+        # immutable projections of matching, fully validated snapshots.
+        # The memo dies with the byte cache (expiry, eviction or replacement).
+        cache = self._cache
+        memo = (cache[3] if need_label and cache and not data.get("warning")
+                and items == cache[1][section] else None)
         rows = []
         for i, record in enumerate(items):
             item = record["item"] if trash else record
@@ -567,25 +576,37 @@ class QueueStore:
                 continue
             if source not in ("url", "file") or not isinstance(item.get("id"), str):
                 continue
-            fields = _labels(item) if show_labels or group is not None or tag is not None else {}
-            if group is not None and group != _fold(fields["group"]):
+            if need_label:
+                key = (section, privacy, i)
+                view = memo.get(key) if memo is not None else None
+                if view is None:
+                    title, site = label(item)
+                    fields = _labels(item)
+                    view = title, site, fields["group"], tuple(fields["tags"]), _fold(title + " " + site)
+                    if memo is not None:
+                        memo[key] = view
+                title, site, group_name, tags, text = view
+            else:
+                # Browsing without a text filter or title order only formats
+                # the visible page, even when the user filters by status.
+                title = site = None
+                if show_labels or group is not None or tag is not None:
+                    fields = _labels(item)
+                    group_name, tags = fields["group"], fields["tags"]
+            if group is not None and group != _fold(group_name):
                 continue
-            if tag is not None and tag not in map(_fold, fields["tags"]):
+            if tag is not None and tag not in map(_fold, tags):
                 continue
-            # Browsing, status filters and date sorts do not need the text
-            # of off-page items. Keep the same privacy filter for every path.
-            title, site = label(item) if need_label else (None, None)
             if terms:
-                text = _fold(title + " " + site)
                 if show_labels:
-                    text += " " + _fold(" ".join([fields["group"], *fields["tags"]]))
+                    text += " " + _fold(" ".join([group_name, *tags]))
                 if not all(word in text for word in terms):
                     continue
             when = record["deleted_at"] if trash else item.get("added_at")
             rows.append({"id": item["id"], "kind": source, "title": title, "host": site,
                          "played": played, "time": as_int(when) or 0, "index": i})
             if show_labels:
-                rows[-1].update(fields)
+                rows[-1].update(group=group_name, tags=list(tags))
 
         if order == "title":
             rows.sort(key=lambda r: _fold(r["title"]))

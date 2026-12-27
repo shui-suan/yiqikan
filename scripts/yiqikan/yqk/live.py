@@ -8,13 +8,69 @@ solely because its duration has not arrived yet.
 from __future__ import annotations
 
 import asyncio
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .common import as_int, as_pos, live_page, now
-from .media import is_url
+from .media import host_of, is_url
 
 EDGE_DELAY = 3.0
 RECOVERY_INTERVAL = 30.0
+# A single manifest refresh can starve the decoder for just over one
+# second. Accelerating on that boundary drains the newly arrived segment.
+TRIM_START = 1.5
+TRIM_STOP = .20
+
+_EXTRACTORS = ("www.youtube.com", "m.youtube.com", "youtube.com", "youtu.be",
+               "music.youtube.com", "www.twitch.tv", "twitch.tv", "m.twitch.tv")
+
+
+def failure_hint(event):
+    """Convert only known extractor/transport failures to fixed local text.
+
+    Never retain or forward a log line: even errors can carry a signed URL.
+    """
+    if event.get("prefix") not in ("ytdl_hook", "ffmpeg", "ffmpeg/demuxer", "curl", "stream"):
+        return None
+    text = event.get("text")
+    if not isinstance(text, str):
+        return None
+    msg = text[:2048].lower()
+    if any(t in msg for t in ("geo-restricted", "geo restricted", "in your country",
+                               "in your region", "in your location", "所在地区")):
+        return "当前地区无法观看此内容，请选择其他可用片源"
+    if any(t in msg for t in ("is offline", "not live", "not currently live", "is not streaming",
+                               "no live streams", "will begin in", "will begin at", "scheduled for",
+                               "livestream has ended", "直播已结束", "未开播")):
+        return "频道暂未开播或直播已结束，请稍后重试或打开回放链接"
+    if any(t in msg for t in ("sign in", "log in", "login required", "requires authentication",
+                               "requires a subscription", "subscribers-only", "members-only",
+                               "private video", "401 unauthorized", "需要登录")):
+        return "此内容需要登录或观看权限，请先在网站确认账号权限或改用公开链接"
+    if "403 forbidden" in msg or "http error 403" in msg:
+        return "服务器拒绝访问，链接可能已过期，请重新获取公开播放链接"
+    return None
+
+
+async def expose_variants(mpv, target, options):
+    """Recent mpv builds split HLS renditions into separate editions.
+
+    Keep the normal video track picker working on a master manifest while
+    respecting user configuration and mpv builds without this option.
+    """
+    if not is_url(target):
+        return
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        return
+    if not parts.path.lower().endswith(".m3u8") and parts.hostname not in _EXTRACTORS:
+        return
+    try:
+        info = await asyncio.wait_for(mpv.get("option-info/flatten-editions"), .15)
+    except asyncio.TimeoutError:
+        return
+    if isinstance(info, dict) and not info.get("set-from-commandline"):
+        options.append("flatten-editions=yes")
 
 
 def probe_before_start(target):
@@ -30,10 +86,13 @@ def probe_before_start(target):
         return True
     if "." in path.rsplit("/", 1)[-1]:
         return False
+    # Real YouTube IDs can point to an ongoing broadcast via /watch, /live
+    # or a share link. Defer any VOD resume until the extractor has spoken.
+    if parts.hostname in _EXTRACTORS and path == "/watch":
+        return len(parse_qs(parts.query).get("v", [""])[0]) == 11
     # Preserve native single-file start for the recognized watch pages.
     # An extensionless CDN path, including one with a query, can serve HLS.
-    return not (parts.hostname == "www.bilibili.com" and path.startswith(("/video/", "/bangumi/play/"))
-                or parts.hostname == "www.youtube.com" and path == "/watch")
+    return not (parts.hostname == "www.bilibili.com" and path.startswith(("/video/", "/bangumi/play/")))
 
 
 class LiveWindow:
@@ -44,6 +103,45 @@ class LiveWindow:
         self._buffering_at = None
         self._dry = None
         self.paused_at = None
+        self.hint = None
+        self.trim_rate = 1.0
+        self._origin = self._last_pos = None
+        self._late = 0
+
+    async def edge_rate(self, mpv, pos):
+        """Measure drift from *this* decoder's starting latency.
+
+        PTS origins differ between CDN variants and viewers. A live manifest
+        advances in whole segments, so never chase its sawtooth directly.
+        Instead compare local PTS progress with monotonic elapsed time. Only
+        consume a real buffer surplus after consecutive late samples.
+        """
+        pos = as_pos(pos)
+        if pos is None:
+            self._late = 0
+            return 1.0
+        offset = now() - pos
+        if self._origin is None or pos < self._last_pos - .5 or offset < self._origin - .5:
+            self._origin, self._late = offset, 0
+        self._last_pos = pos
+        drift = offset - self._origin
+        if drift < (TRIM_STOP if self.trim_rate > 1 else TRIM_START):
+            self._late = 0
+            return 1.0
+        self._late += 1
+        if self._late < 2:
+            return 1.0
+        try:
+            ahead = as_pos(await asyncio.wait_for(mpv.get("demuxer-cache-duration"), .15))
+        except asyncio.TimeoutError:
+            ahead = None
+        if not ahead or ahead < 1.0:
+            return 1.0
+        if drift > 6 and self._late >= 3 and ahead > 4:
+            # A stalled decoder or many short underruns. The caller owns
+            # rate limiting, active-entry verification and room state checks.
+            return None
+        return 1.08 if drift >= .6 else 1.04
 
     def pause(self, paused):
         if not paused:
@@ -104,11 +202,20 @@ class LiveWindow:
         # Playback and room events share a serial IPC queue. Optional
         # detection must never consume mpv's full per-property timeout.
         try:
-            await asyncio.wait_for(self._probe(mpv), .35)
+            await asyncio.wait_for(self._probe(mpv, path), .35)
         except asyncio.TimeoutError:
             return
 
-    async def _probe(self, mpv):
+    async def _probe(self, mpv, path):
+        if host_of(path) in _EXTRACTORS:
+            # mpv's ytdl_hook writes this single boolean as metadata. Do not
+            # fetch the full extractor result (large and can contain cookies).
+            flag = await mpv.get("metadata/by-key/ytdl_is_live")
+            if flag is True or flag == "true":
+                self.live = True
+                return
+            if flag is False or flag == "false":
+                return
         fmt = await mpv.get("file-format")
         if not isinstance(fmt, str):
             return

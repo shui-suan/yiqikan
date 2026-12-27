@@ -12,7 +12,7 @@ import json
 import math
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 PROTO_VERSION = 1
 APP_VERSION = "0.12.0"
@@ -203,15 +203,35 @@ def bare_filename(name):
             and not name.endswith(".") and not any(c in name for c in '/\\:*?"<>|'))
 
 
+_TWITCH_ROUTES = frozenset("""
+    activation bits browse clip clips collections dashboard directory downloads
+    drops embed friends inventory jobs login messages moderator p partners
+    payments prime products search settings signup store subscriptions team
+    turbo user videos wallet watchparty
+""".split())
+
+
 def live_page(uri):
-    """An actual Bilibili room URL, never a recording or an arbitrary HLS file."""
+    """Public channel endpoints, never individual videos or archived /live/IDs."""
     if not isinstance(uri, str):
         return False
     try:
         parts = urlsplit(uri)
-        return (parts.scheme in ("http", "https") and parts.hostname == "live.bilibili.com"
-                and parts.username is None and parts.port in (None, 80, 443)
-                and re.fullmatch(r"/(?:(?:blanc|h5)/)?[1-9][0-9]{0,18}/?", parts.path) is not None)
+        if (parts.scheme not in ("http", "https") or parts.username is not None
+                or parts.port not in (None, 80, 443)):
+            return False
+        host = parts.hostname
+        if host == "live.bilibili.com":
+            return bool(re.fullmatch(r"/(?:(?:blanc|h5)/)?[1-9][0-9]{0,18}/?", parts.path))
+        if host in ("twitch.tv", "www.twitch.tv", "m.twitch.tv"):
+            channel = re.fullmatch(r"/([A-Za-z0-9_]{1,25})/?", parts.path)
+            return bool(channel and channel[1].lower() not in _TWITCH_ROUTES)
+        if host in ("www.youtube.com", "m.youtube.com", "youtube.com"):
+            if "%2f" in parts.path.lower():
+                return False  # encoded characters must not create a /live route
+            return bool(re.fullmatch(r"/(?:@[\w.-]{1,50}|channel/UC[\w-]{22}|(?:user|c)/[\w.-]{1,64})/live/?",
+                                     unquote(parts.path)))
+        return False
     except ValueError:
         return False
 

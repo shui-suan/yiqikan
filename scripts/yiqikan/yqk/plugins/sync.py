@@ -24,8 +24,9 @@ from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_number, as_pos, f
 from ..config import parse_hostport
 from ..diagnostics import SyncDiagnostics
 from ..ballot import read_state as read_ballot
+from .. import social
 from ..spire_map import read_state as read_spire
-from ..live import probe_before_start
+from ..live import expose_variants, probe_before_start
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
 from ..mpvipc import MpvError, sample_position
@@ -1079,8 +1080,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.loaded_item = None
         self.synced = False
         try:
-            options = (-1, "vid=%d" % recover_vid) if recover_vid is not None else ()
-            res = await self.mpv.command("loadfile", target, "replace", *options)
+            options = ["vid=%d" % recover_vid] if recover_vid is not None else []
+            await expose_variants(self.mpv, target, options)
+            extra = (-1, ",".join(options)) if options else ()
+            res = await self.mpv.command("loadfile", target, "replace", *extra)
             if isinstance(res, dict):
                 self.loading["entry"] = res.get("playlist_entry_id")
                 if recover_vid is not None and self._finish_here():
@@ -1118,9 +1121,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._trim_rate = None
         self.slowing = False
         self.user_speed = 1.0
-        if abs((self.m.get("speed") or 1) - 1) > .001:
-            self.expect_speed = 1.0
-            await self.mpv.set("speed", 1.0)
+        target = 1.0 if self.rs["paused"] else self.bridge.live_window.trim_rate
+        if abs((self.m.get("speed") or 1) - target) > .001:
+            self.expect_speed = target
+            await self.mpv.set("file-local-options/speed", target)
         if (not self.rs["paused"] and self.m.get("pause") and self.bridge.live_window.stale()
                 and cause in ("play", "snapshot", "load", "resume") and not self.after_load):
             await self._live_edge()
@@ -1340,6 +1344,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             state = read_spire(msg.get("spire"))
             if state:
                 self._spire = state
+        elif t in ("afterglow", "chain") and self._in_room() and getattr(self, "_" + t, None) is not None:
+            state = social.read_state(t, msg.get(t))
+            if state:
+                setattr(self, "_" + t, state)
+                self._changed()
         elif t == "trash":
             self._set_trash([it for it in msg.get("items", []) if isinstance(it, dict)])
             self._changed()
@@ -1426,6 +1435,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._room_session = secrets.token_hex(12)
         self._ballot = read_ballot(msg.get("ballot")) if self._desktop else None
         self._spire = read_spire(msg.get("spire")) if self._desktop else None
+        self._afterglow = social.initial("afterglow", msg) if self._desktop else None
+        self._chain = social.initial("chain", msg) if self._desktop else None
         self.seek_undo = msg.get("seek_undo") is True
         self._start_hall(msg)
         again, self.entered = self.entered, True
@@ -1626,6 +1637,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.joined = False
             self._ballot = None
             self._spire = None
+            self._afterglow = self._chain = None
             self._reset_hall(reconnect=True)
             self.lua("state", {"connected": False})
             if self._was_connected:
@@ -1772,6 +1784,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.nitro = self._desktop
         net.ballot = self._desktop
         net.spire = self._desktop
+        net.afterglow = net.chain = self._desktop
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
@@ -1817,6 +1830,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._reset_hall()
         self._ballot = None
         self._spire = None
+        self._afterglow = self._chain = None
         self.net.stop()
         self.net = None
         self.joined = False

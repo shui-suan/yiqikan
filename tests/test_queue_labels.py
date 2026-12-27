@@ -1,6 +1,7 @@
 """Personal labels, identity, locking and all-or-nothing multi-part adds."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -28,6 +29,43 @@ class Labels(unittest.TestCase):
         self.root = Path(tmp.name)
         self.queue = self.root / "queue.json"
         self.store = Q.QueueStore(tmp.name)
+
+    def test_search_cache_is_scoped_to_view_and_verified_file(self):
+        entry = self.store.add_batch(batch(1), group="周末", tags=["动漫"])["ids"][0]
+        options = dict(query="动漫", labels=True)
+        self.store.search(options)["items"][0]["tags"].clear()
+        with patch.object(Q, "public_item", wraps=Q.public_item) as display:
+            self.assertEqual(self.store.search(options)["items"][0]["tags"], ["动漫"])
+            self.assertEqual(self.store.search(dict(query="动漫"))["total"], 0)
+            display.assert_not_called()
+        other = Q.QueueStore(self.root)
+        stamp = self.queue.stat()
+        other.labels(dict(ids=[entry], group="周三", tags=["电影"]))
+        self.assertEqual(stamp.st_size, self.queue.stat().st_size)
+        os.utime(self.queue, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(self.store.search(options)["total"], 0)
+        self.assertEqual(self.store.search(dict(query="电影", labels=True))["items"][0]["group"], "周三")
+        other.clear()
+        self.assertEqual(self.store.search(dict(query="电影", labels=True))["total"], 0)
+        self.assertEqual(self.store.search(dict(query="电影", labels=True, trash=True))["total"], 1)
+
+    def test_search_privacy_and_concurrent_snapshot_change(self):
+        private = self.root / "private.mkv"
+        private.touch()
+        entry = self.store.add([Q.make_item(dict(input=str(private), title="secret"))])["ids"][0]
+        self.assertEqual(self.store.search(dict(query="secret"))["total"], 1)
+        self.store.privacy = "hash"
+        self.assertEqual(self.store.search(dict(query="secret"))["total"], 0)
+        self.store.privacy = "raw"
+        # Hold one worker's view across a write. Its results must neither
+        # borrow the new view's labels nor poison subsequent lookups.
+        old = self.store._snapshot()
+        self.store.update(entry, title="fresh")
+        self.assertEqual(self.store.search(dict(query="fresh"))["total"], 1)
+        with patch.object(self.store, "_snapshot", return_value=old):
+            self.assertEqual(self.store.search(dict(query="secret"))["total"], 1)
+        self.assertEqual(self.store.search(dict(query="secret"))["total"], 0)
+        self.assertEqual(self.store.search(dict(query="fresh"))["total"], 1)
 
     def test_scalar_compatibility_and_trash(self):
         private = self.root / "local.mkv"

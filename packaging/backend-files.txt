@@ -20,6 +20,7 @@ yqk/watch_cache.py
 yqk/cdp.py
 yqk/avatar.py
 yqk/ballot.py
+yqk/social.py
 yqk/spire_map.py
 yqk/spire_client.py
 yqk/common.py
