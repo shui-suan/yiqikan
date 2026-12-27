@@ -645,11 +645,41 @@ namespace Yiqikan
             if (panel != null) Post(Json.Obj("event", true, "type", "window.state", "payload", State(true)), Pages.Panel);
         }
 
+        static bool SubstituteAction(string name)
+        {
+            if (name == null) return false;
+            name = name.Trim();
+            return name.Equals("room.substitute", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("substitute", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 只检查网页入口。带本机路径的调用只能由原生文件框构建，不能经网页转发。
+        internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
+        {
+            if (type == "control.subtitle_file")
+                throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
+            if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
+                 SubstituteAction(Json.Str(payload, "action"))) ||
+                ((type == "window.drop" || type == "window.open_files") &&
+                 SubstituteAction(Json.Str(payload, "mode"))))
+                throw new AppError("BAD_REQUEST", "请通过本机替代片源选择框选择影片");
+            if (type != "window.open_substitute") return;
+            string session = Json.Str(payload, "room_session"), item = Json.Str(payload, "room_item_id");
+            if (payload.Count != 2 || session == null || item == null ||
+                !System.Text.RegularExpressions.Regex.IsMatch(session, @"\A[a-f0-9]{24}\z") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(item, @"\A[1-9][0-9]{0,18}\z"))
+                throw new AppError("BAD_REQUEST", "请重新选择当前房间缺少的影片");
+        }
+
         async void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (!e.Source.StartsWith(Origin)) return;
             bool fromPanel = panel != null && sender == panel.Web.CoreWebView2;
-            var msg = Json.Dict(Json.Parse(e.WebMessageAsJson));
+            // 超长或过深的消息没有可信的请求编号。只丢弃这条消息，不能让异常逃出 async void。
+            Dictionary<string, object> msg;
+            try { msg = Json.Dict(Json.Parse(e.WebMessageAsJson)); }
+            catch (ArgumentException) { return; }
+            catch (InvalidOperationException) { return; }
             object id = Json.Get(msg, "id");
             string type = Json.Str(msg, "type") ?? "";
             var payload = Json.Dict(Json.Get(msg, "payload"));
@@ -664,8 +694,7 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
-                if (type == "control.subtitle_file")
-                    throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
+                CheckWebRequest(type, payload);
                 if (type == "window.drop" && (HasSubtitle(dropped) || Json.Str(payload, "mode") == "subtitle"))
                     data = await OpenSubtitle(dropped, Json.Get(payload, "entry"));
                 else if (type == "window.drop" && Json.Str(payload, "mode") == "room")
@@ -812,26 +841,66 @@ namespace Yiqikan
                     object on = Json.Get(p, "on");
                     SetFullscreen(on is bool ? (bool)on : !fullscreen);
                     return State();
-                case "window.open_subtitle":
-                    using (var d = new OpenFileDialog())
+                case "window.open_substitute": case "window.save_text":
+                case "window.open_subtitle": case "window.open_files":
+                    return await FileRequest(type, p, fromPanel);
+                default: throw new AppError("BAD_REQUEST", "不认识的请求：" + type);
+            }
+        }
+
+        bool fileDialogOpen;
+
+        async Task<object> FileRequest(string type, Dictionary<string, object> p, bool fromPanel)
+        {
+            // 两个页面共用一个模态文件框。先返回 WebMessageReceived，避免 WebView2 回调重入。
+            if (fileDialogOpen) throw new AppError("BUSY", "请先完成已打开的文件选择");
+            fileDialogOpen = true;
+            string[] files;
+            try
+            {
+                await Task.Yield();
+                if (closing || IsDisposed)
+                    return type == "window.save_text" ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);
+                var owner = DialogOwner(fromPanel);
+                if (type == "window.save_text") return TicketFile.Save(owner, p);
+                using (var d = new OpenFileDialog { RestoreDirectory = true })
+                {
+                    const string video = "*.mkv;*.mp4;*.webm;*.avi;*.mov;*.flv;*.ts;*.m2ts;*.wmv;*.m4v;*.mpg;*.mpeg;*.rmvb;*.ogv";
+                    if (type == "window.open_substitute")
+                    {
+                        d.Title = "选择本机替代片源";
+                        d.Filter = "本机视频|" + video;
+                        d.DereferenceLinks = false;
+                    }
+                    else if (type == "window.open_subtitle")
                     {
                         d.Title = "为当前影片加载本地字幕";
                         d.Filter = "字幕|*.srt;*.ass;*.ssa;*.vtt;*.lrc";
-                        d.RestoreDirectory = true;
-                        if (d.ShowDialog(DialogOwner(fromPanel)) != DialogResult.OK) return Json.Obj("cancelled", true);
-                        return await OpenSubtitle(d.FileNames, Json.Get(p, "entry"));
                     }
-                case "window.open_files":
-                    using (var d = new OpenFileDialog())
+                    else
                     {
                         d.Multiselect = true;
                         d.Title = "选择视频";
-                        d.Filter = "视频和音频|*.mkv;*.mp4;*.webm;*.avi;*.mov;*.flv;*.ts;*.m2ts;*.wmv;*.m4v;*.mpg;*.mpeg;*.rmvb;*.ogv;*.mp3;*.flac;*.m4a;*.wav;*.ogg;*.opus|所有文件|*.*";
-                        if (d.ShowDialog(DialogOwner(fromPanel)) != DialogResult.OK) return Json.Obj("cancelled", true);
-                        return await Open(d.FileNames, Json.Str(p, "mode") != "queue");
+                        d.Filter = "视频和音频|" + video + ";*.mp3;*.flac;*.m4a;*.wav;*.ogg;*.opus|所有文件|*.*";
                     }
-                default: throw new AppError("BAD_REQUEST", "不认识的请求：" + type);
+                    if (d.ShowDialog(owner) != DialogResult.OK) return Json.Obj("cancelled", true);
+                    files = d.FileNames;
+                }
             }
+            catch (AppError) { throw; }
+            catch (Exception) { throw new AppError("DIALOG_FAILED", "无法打开系统文件选择框，请重试"); }
+            finally { fileDialogOpen = false; }
+
+            if (type == "window.open_subtitle") return await OpenSubtitle(files, Json.Get(p, "entry"));
+            if (type == "window.open_files") return await Open(files, Json.Str(p, "mode") != "queue");
+            if (files.Length != 1 || String.IsNullOrWhiteSpace(files[0]))
+                throw new AppError("INVALID_MEDIA", "请只选择一个本机视频文件");
+            if (bridge == null || closing) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+            // 始终使用打开对话框前的会话和条目。后端在异步校验本机文件前后都复核缺片状态。
+            var args = Json.Obj("room_session", Json.Str(p, "room_session"),
+                                "room_item_id", Json.Str(p, "room_item_id"), "path", files[0]);
+            await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync", "action", "room.substitute", "args", args));
+            return Json.Obj("substitute", true);
         }
 
         static bool HasSubtitle(IList<string> files)

@@ -47,6 +47,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
 | `window.fullscreen` | `{on}` | 进出全屏 |
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
+| `window.open_substitute` | `{room_session, room_item_id}`，两项都用字符串 | 为房间当前缺失影片选择一部本机视频。宿主把所选路径直接交给本机同步插件，网页不能传路径或直接调用 `room.substitute` / `substitute`。确认返回 `{substitute: true}`，等待播放状态就绪。取消返回 `{cancelled: true}` |
+| `window.save_text` | `{text}`，来自 `bookmark.export` 的 `markdown` | 用系统保存框另存 UTF-8 票根，默认文件名 `Yiqikan.md`，上限 64 KiB。只允许本机普通 `.md` 文档，替换已有文档前需确认。只返回 `{saved, cancelled}` |
 | `window.drop` | `{mode, to?}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取；`to` 是片单里的零基插入位置。画面因拖放挖空的话顺便恢复 |
 | `window.compact` | `{on, height?}` | 收成面板或展开播放器。`height` 只是面板默认高度，用户拖过面板边框后不再生效 |
 | `window.panel_move` / `window.panel_resize` | `{edge?: "bottom" 或 "top"}` | 按住页面上的标题区或拖动条时调用，交给系统移动窗口或拖边框 |
@@ -77,6 +79,10 @@ mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或�
 ## 测试
 
 构建时从 `yqk/common.py` 提取 `APP_VERSION` 写入 `desktop.json` 的 `app_version`。`window.state` 携带 `updates: { current, enabled, available }`，无版本信息时为 `null`。正常启动约 12 秒后检查 GitHub 最近的 10 条发布记录，含公开预览版。两个窗口共用一次请求，运行期间每 6 小时检查一次，网络失败时隐藏通知，30 分钟后再试。只比较带有可下载 Windows x64 包的三段式数字标签。无更新时 `available` 为 `null`。调试启动默认不自动联网。
+
+选片和保存都要等待用户在系统窗口中确认。不要给这两个请求设固定的页面超时，也不要自动重试。选片开始时保存当前的 `room_session` 和 `String(current.id)`。确认时若已换片或重连，丢弃旧选择，重新读取房间状态。替代片源仅供当前成员临时跟播。`window.drop` 的 `room` 模式会加入公共片单，不能用于选择替代片源。
+
+在仓库根目录运行 `python -B desktop/host/tests/test_local_files.py`，使用临时目录、回环房间和两个真实 mpv 验证缺片替代及票根保存。加 `--dual` 可从小面板选片，再从放映窗保存票根。测试会短暂打开系统文件框，只向本次测试进程的窗口发送消息。可单独运行 `python -B desktop/host/tests/test_window.py --dispatch` 检查参数和写入保护。
 
 在宿主目录运行 `python tests/test_window.py --updates` 可离线检查版本及附件筛选。加 `--live` 会用 v0.9.0 作为对照查询 GitHub 并验证通知链接，不打开浏览器。
 
