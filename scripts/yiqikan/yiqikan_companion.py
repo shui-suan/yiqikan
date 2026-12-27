@@ -26,6 +26,7 @@ def main():
     ap.add_argument("--lua", default="yiqikan")
     ap.add_argument("--script-dir", default=HERE)
     ap.add_argument("--log", default="")
+    ap.add_argument("--external", choices=("vlc", "mpc-hc", "mpc-be"))
     ap.add_argument("--recover", action="store_true")
     args = ap.parse_args()
 
@@ -51,7 +52,31 @@ def main():
     async def amain():
         # built inside the running loop (Python 3.8/3.9 bind asyncio objects
         # to the loop that exists when they are created)
-        await Bridge(args.ipc, cfg, lua_name=args.lua, script_dir=args.script_dir, control=True).run()
+        adapter = None
+        if args.external:
+            import threading
+            from yqk.player_adapter import ExternalAdapter
+            from yqk.remote_players import create_remote
+            path = os.environ.pop("YQK_EXTERNAL_PLAYER")
+            adapter = ExternalAdapter(args.ipc, args.external, lambda: create_remote(args.external, path))
+            loop = asyncio.get_running_loop()
+
+            def watch_parent():
+                # The owning host alone has the write handle. EOF also closes
+                # the player after a host crash, without polling process IDs.
+                try:
+                    os.read(sys.stdin.fileno(), 1)
+                finally:
+                    if not loop.is_closed():
+                        loop.call_soon_threadsafe(adapter.close)
+
+            threading.Thread(target=watch_parent, daemon=True).start()
+        try:
+            await Bridge(args.ipc, cfg, lua_name=args.lua, script_dir=args.script_dir,
+                         control=True, adapter=adapter).run()
+        finally:
+            if adapter:
+                await adapter.shutdown()
 
     try:
         asyncio.run(amain())
@@ -61,6 +86,9 @@ def main():
             sys.stderr.write("%s\n" % e)
         sys.exit(1)
     except Exception:
+        if args.external:
+            logging.getLogger("yiqikan").error("external playback unavailable")
+            sys.exit(2)
         logging.getLogger("yiqikan").exception("companion crashed")
         raise
 

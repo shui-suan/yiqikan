@@ -29,6 +29,18 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 
 运行依赖：Windows 10/11 x64、.NET Framework 4.6.2 以上（系统自带）、WebView2 Runtime（Windows 11 自带）。
 
+## 在本机选择播放器
+
+默认使用便携包的 mpv。也可以选择本机安装的 mpv，或用 VLC、MPC-HC、MPC-BE 在外部窗口播放。要在一起看窗口内播放并使用完整同看功能，请选 mpv。mpv.net 和 [PotPlayer](../../docs/POTPLAYER.md) 暂不支持。
+
+需要改选时，请双击便携包里的 **选择播放器.cmd**，也可以在便携包目录运行 `Yiqikan.exe --choose-player`。这个入口只打开系统选择框，保存后退出。再次启动时，宿主会检查已保存的程序。检查失败时，如果包内有 mpv，宿主会在本次运行中改用它。
+
+联网版的 Setup.cmd 可以列出常见安装目录和 PATH 中的候选。桌面端的“选择播放器.cmd”可用系统文件框手动查找。设置页可通过 `window.players` 查询候选和已保存项，本轮尚未接入页面。列出候选不会启动任何程序。Windows 确认框会显示完整路径，请只确认自己信任的程序。文件名和 Windows 可执行文件头不能证明发布者身份。
+
+确认本机 mpv 后，宿主先检查版本，再用临时命名管道读取 `mpv-version`，要求 0.38 或更高版本。检查禁用用户配置和自动加载的脚本，不打开媒体。其他播放器只检查文件。取消、检测失败或保存失败时保留原设置。成功后请退出并重新打开一起看。
+
+选择保存在 `data/player.json`，与联网便携包的安装脚本共用。文件只含 `engine` 和 `path`，采用 UTF-8 编码，最大 8 KiB。请勿公开这个文件。路径必须指向本机磁盘上的普通 Windows 程序，不接受共享路径、设备路径、重解析点、硬链接或备用数据流。改回内置 mpv 会清除这份选择。联网便携包尚未准备内置 mpv 时，请先运行 `Setup.cmd` 并选内置 mpv。
+
 ## 页面和窗口怎么说话
 
 页面用 `chrome.webview.postMessage({id, type, payload})` 发请求，收到 `{id, ok, data, error}`；推送是 `{event: true, type, payload}`。`window.*` 由窗口处理，其他请求原样转给本机桥（协议见 `docs/BRIDGE_PROTOCOL.md`），但裸 mpv 命令一律拒绝。页面只能来自 `https://ui.yiqikan.example/`（映射到 `ui` 文件夹），不能跳去外部网站、开新窗口、下载文件或申请权限。
@@ -38,6 +50,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.state` | | 全屏、最大化、最小化，播放器和本机桥是否在线；`role`（现在是 `combined`）、`docked`、`panel_height`、`panel_height_fixed`；`aspect` 是影片显示出来的宽高比，还不知道时为 0 |
 | `window.update_auto` | `{enabled: boolean}` | 将自动检查偏好保存到 `window.json`，关闭时取消进行中的检查并移除提示。 |
 | `window.open_update` | `{version}` | 只接受当前通知中已核实的标签。宿主拼接本项目固定的 GitHub 发布页地址，交由系统浏览器打开。 |
+| `window.players` | `{}` | 返回已保存的引擎 `saved`、当前引擎 `active`、内置 mpv 是否可用 `bundled`、是否正在用内置 mpv `builtin_active`、是否回退 `fallback` 和 `candidates`。候选只含 `{id, engine, label, source, supported, selected}`，标识仅当次启动有效。 |
+| `window.choose_player` | `{choice}` | 只接受 `bundled`、`browse` 或候选标识。等待系统选择和确认，返回 `{saved, cancelled, restart_required, engine?}`。页面不能传路径或命令行参数。 |
 | `window.video` | `{x, y, width, height, dpr, visible, holes?, cover?, drop_blocked?, reason?}` | 画面放到这个 CSS 像素矩形里；`holes` 是要从画面上挖掉、露出网页的圆角矩形。`cover: true` 整块挖空（mpv 照常播放，先在原处挖空再挪）；明确写 `cover: false` 时等 mpv 在新位置画好、露出来上屏后才返回，过渡收尾用。不带 `cover` 的普通摆放马上返回。画面尺寸变化写进 `desktop.log`，原因取 `reason` |
 | `window.snapshot` | `{max_width?: 960}` | 截播放器窗口当前的样子，返回 `{url: "data:image/jpeg;base64,…", width, height}`，只在内存里。整块挖空期间给挖空那一刻的画面；没画面或整张一个颜色时返回 `NO_VIDEO` |
 | `window.hall` | `{on, dpr?}` | 在整个窗口最上面贴一张透明网页（`hall.html`），或揭下来。返回 `{layer, fresh}`：`layer` 为假表示系统贴不了，页面改画在自己那一页；`fresh` 表示网页是新开的。`dpr` 跟着页面走。揭下 60 秒没人再用就关掉。它不收鼠标键盘，也不能给宿主发消息 |
@@ -77,6 +91,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或被强制结束时它们一起结束。mpv 意外退出会自动重开，两分钟内最多三次。
 
 ## 测试
+
+在仓库根目录运行 `python -B desktop/host/tests/test_player_choice.py`。测试在临时目录模拟确认、取消和不响应的程序，检查候选发现、参数过滤、保存和超时清理，不会弹出窗口。可用 `YQK_MPV` 指定可信 mpv 的完整路径，默认只使用 `packaging/deps/mpv.exe`，缺少时跳过真机通信检查。
 
 构建时从 `yqk/common.py` 提取 `APP_VERSION` 写入 `desktop.json` 的 `app_version`。`window.state` 携带 `updates: { current, enabled, available }`，无版本信息时为 `null`。正常启动约 12 秒后检查 GitHub 最近的 10 条发布记录，含公开预览版。两个窗口共用一次请求，运行期间每 6 小时检查一次，网络失败时隐藏通知，30 分钟后再试。只比较带有可下载 Windows x64 包的三段式数字标签。无更新时 `available` 为 `null`。调试启动默认不自动联网。
 

@@ -205,3 +205,20 @@ python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-se
 `--window` 指定 3 到 12 个分片，`--segment-seconds` 选择 1 到 6 秒的关键帧间隔，`--media-delay-ms` 给每个播放清单和分片请求增加固定延迟。`--delay-ms` 只影响房间控制连接，在两个方向分别加延迟和随机抖动。`--lost-segment` 让一名观众的同一个分片一直不响应。该观众必须在旧请求还没返回时恢复到新分片，期间还能聊天，其他观众继续播放。`--previous` 需要本机可信的 v0.12.0 **源码根目录**，脚本会直接导入其中的代码。省略 `--mode` 则依次运行新版、新服接旧成员、新服接旧房主和旧服接新版两端四种组合。旧房主用例在开播 12.5 秒后让新成员加入一个无后缀的直播地址，验证不会带着旧版的进度去等未来的分片。
 
 覆盖晚进房、激光笔、摸头、爆米花接力、聊天和切回点播。新版场景另测本机管道的回到最新、过期操作、暂停恢复、断线重连、只阻塞一人的分片、私人直播隔离及同分片数的回放。用第 410 秒的旧断点打开直播，再检查普通 HLS 回放能从第 24 秒开始。暂停后读取历史，确认下次从保存位置前两秒续播。局域网合成流的两端偏差和距直播源的延迟是两个不同指标。这里没有测公网 CDN、真实站点登录、声音或桌面按钮。
+
+## 自选播放器回归
+
+常规 `core` 覆盖适配器状态，`host` 覆盖本机路径、原生确认、版本检测和安装器，`dual` 覆盖移出内置 mpv 后的真实播放与失效回退。外部播放器须另行准备，测试只启动显式指定的可信程序。请在测试机用绝对路径设置以下变量，执行时会打开外部视频窗口。
+
+~~~powershell
+$env:YQK_MPV = (Resolve-Path "packaging/deps/mpv.exe").Path
+$env:YQK_RELEASES = (Resolve-Path "dist/dual").Path
+$env:YQK_TEST_VLC = "C:\Program Files\VideoLAN\VLC\vlc.exe"
+# 如需测试 MPC-HC、MPC-BE，分别设置 YQK_TEST_MPC_HC、YQK_TEST_MPC_BE。
+python -B tests/test_remote_players.py
+python -B acceptance/test_engine_room.py
+python -B acceptance/test_desktop_engine.py --player "$env:YQK_TEST_VLC"
+python -B desktop/host/tests/test_engine_session.py --player "$env:YQK_TEST_VLC"
+~~~
+
+`test_engine_room.py` 在本机生成测试片，逐个让外部播放器加入 mpv 房主的房间，检查播放、暂停、跳转、私人校准、书签和睡前暂停。附加 `--previous <v0.12.0 源码目录>` 可用旧房主和旧服务端复测。时间差采样来自播放器进度接口，不能据此判断公网延迟或逐帧误差。最后两条分别通过实际 WebView2 页面和独立宿主入口验证，改用其他引擎时给 `--player` 指定相应主程序。

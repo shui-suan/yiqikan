@@ -14,6 +14,7 @@ namespace Yiqikan
         [STAThread]
         static void Main(string[] args)
         {
+            Native.EndChildrenWithUs();
             Settings s;
             try { s = Settings.Load(args); }
             catch (Exception e)
@@ -24,9 +25,39 @@ namespace Yiqikan
             Log.Open(Path.Combine(s.Data, "desktop.log"));
             AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Log.Write("crash: " + e.ExceptionObject); };
             Application.ThreadException += delegate(object o, System.Threading.ThreadExceptionEventArgs e) { Log.Write("error: " + e.Exception); };
-            Native.EndChildrenWithUs();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (s.ChoosePlayer)
+            {
+                using (var prompt = new Form { Text = "一起看 · 选择播放器", StartPosition = FormStartPosition.CenterScreen,
+                    Size = new System.Drawing.Size(380, 110), FormBorderStyle = FormBorderStyle.FixedDialog,
+                    ControlBox = false })
+                {
+                    prompt.Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
+                        Text = "正在检查播放器，请稍候…" });
+                    prompt.Shown += async delegate
+                    {
+                        try
+                        {
+                            string choice = "browse";
+                            if (PlayerChoice.Bundled(s.BundledMpv))
+                            {
+                                var answer = MessageBox.Show(prompt, "要恢复内置 mpv 吗？选“否”可浏览电脑上的播放器。",
+                                    prompt.Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                                if (answer == DialogResult.Cancel) return;
+                                if (answer == DialogResult.Yes) choice = "bundled";
+                            }
+                            var result = await PlayerChoice.Choose(prompt, s.Data, s.BundledMpv, Json.Obj("choice", choice));
+                            if (Json.Bool(Json.Dict(result), "saved"))
+                                MessageBox.Show(prompt, "播放器已保存，下次打开一起看时生效。", prompt.Text);
+                        }
+                        catch (AppError e) { MessageBox.Show(prompt, e.Message, prompt.Text); }
+                        finally { prompt.Close(); }
+                    };
+                    Application.Run(prompt);
+                }
+                return;
+            }
             Application.Run(new MainWindow(s));
         }
     }
@@ -36,7 +67,17 @@ namespace Yiqikan
     {
         public string Ui, Page, Mpv, MpvConfig, Data, Title, AppVersion;
         public string BrowserArguments = "";         // 测试用，只有 --debug 时才读
-        public bool Debug;
+        public bool Debug, ChoosePlayer, Fallback;
+        public string BundledMpv, Engine = "mpv";
+        public bool External { get { return Engine != "mpv"; } }
+        public bool UseBundled()
+        {
+            if (Mpv == BundledMpv || !PlayerChoice.Bundled(BundledMpv)) return false;
+            Mpv = BundledMpv;
+            Engine = "mpv";
+            Fallback = true;
+            return true;
+        }
         public bool Dual;                            // "windows": "dual"：放映窗和面板窗分开（Test14 双窗口，默认关）
         public List<string> Open = new List<string>();
 
@@ -47,6 +88,7 @@ namespace Yiqikan
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--config" && i + 1 < args.Length) file = Path.GetFullPath(args[++i]);
+                else if (args[i] == "--choose-player") s.ChoosePlayer = true;
                 else if (args[i] == "--debug") s.Debug = true;
                 else if (!args[i].StartsWith("--")) s.Open.Add(args[i]);
             }
@@ -63,13 +105,27 @@ namespace Yiqikan
             s.Dual = Json.Str(d, "windows") == "dual";
             if (s.Debug) s.BrowserArguments = Json.Str(d, "browser_arguments") ?? "";
             if (s.Ui == null || !File.Exists(Path.Combine(s.Ui, s.Page))) throw new Exception("找不到界面文件，请重新完整解压。");
-            if (s.Mpv == null || !File.Exists(s.Mpv))
+            Directory.CreateDirectory(s.Data);
+            if (s.Mpv == null) s.Mpv = Path.Combine(dir, "app", "mpv.exe");
+            s.BundledMpv = s.Mpv;
+            if (s.ChoosePlayer) return s;
+            if (File.Exists(PlayerChoice.ConfigFile(s.Data)))
+            {
+                string candidate = PlayerChoice.SavedPath(s.Data);
+                if (candidate != null && PlayerChoice.Probe(candidate).GetAwaiter().GetResult())
+                {
+                    s.Mpv = candidate;
+                    s.Engine = PlayerChoice.Kind(candidate);
+                    if (s.External) { s.Dual = true; s.MpvConfig = s.MpvConfig ?? Path.Combine(dir, "app", "portable_config"); } // only the independent companion panel is shown
+                }
+                else s.Fallback = true;
+            }
+            if (!File.Exists(s.Mpv) || (s.Fallback && !PlayerChoice.Bundled(s.Mpv)))
             {
                 if (File.Exists(Path.Combine(dir, "Setup.cmd")) && File.Exists(Path.Combine(dir, "setup_media.py")))
-                    throw new Exception("首次使用联网便携版，请先双击同目录的 Setup.cmd 下载并校验播放组件。准备完成后再打开 Yiqikan.exe。");
-                throw new Exception("找不到播放器 mpv.exe，请重新完整解压。");
+                    throw new Exception("请双击同目录的 Setup.cmd，选择电脑上已有的播放器或下载内置组件。");
+                throw new Exception("找不到播放器，请运行 Yiqikan.exe --choose-player 重新选择或完整解压。");
             }
-            Directory.CreateDirectory(s.Data);
             return s;
         }
 

@@ -1,0 +1,131 @@
+"""Test a dual ZIP under YQK_RELEASES, optionally with --player <trusted absolute path>."""
+import argparse
+import asyncio
+import ctypes as c
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+from measure_desktop import Process, k, w
+from test_desktop_dual import pages, released, rig
+from test_desktop_upgrade import call
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
+from online.setup_media import local_player
+
+
+def children(root):
+    """Only inspect descendants of this test's host, never existing player windows."""
+    snap = w.HANDLE(k.CreateToolhelp32Snapshot(2, 0))
+    assert snap.value != w.HANDLE(-1).value
+    table = {}
+    try:
+        row = Process(size=c.sizeof(Process))
+        more = k.Process32FirstW(snap, c.byref(row))
+        while more:
+            table[row.pid] = row.parent, row.exe.lower()
+            more = k.Process32NextW(snap, c.byref(row))
+    finally:
+        k.CloseHandle(snap)
+    family = {root}
+    while True:
+        new = {pid for pid, (parent, _) in table.items() if parent in family} - family
+        if not new:
+            return {pid: table[pid][1] for pid in family - {root}}
+        family.update(new)
+
+
+async def run(panel, choice, fallback=False):
+    rig.HOST = panel.host_dir
+    assert panel.settings.get("windows") == "dual"
+    folder = Path(panel.config).parent
+    bundled = folder / "app/mpv.exe"
+    assert bundled.is_file() == fallback
+    panel.args = [str(folder / "media/SyncCheck.mkv")]
+    config = Path(panel.data) / "player.json"
+    assert config.parent == folder / "data"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text(json.dumps(choice, ensure_ascii=False), encoding="utf-8")
+    engine = choice["engine"]
+    embedded = engine == "mpv"
+    handles = []
+    try:
+        await panel.start()
+        player = await pages(panel)
+        info = await call(panel, "window.players")
+        assert info["active"] == engine and info["fallback"] == fallback, info
+        assert info["bundled"] == info["builtin_active"] == fallback, info
+        if not fallback:
+            assert info["saved"] == engine
+        assert all("path" not in candidate for candidate in info["candidates"])
+        assert json.dumps(choice["path"]) not in json.dumps(info)
+        # The desktop bridge must reject a raw path, even when paired with
+        # an otherwise valid choice. No native modal is needed for this.
+        for payload in ({"choice": choice["path"]}, {"choice": "browse", "path": choice["path"]}):
+            try:
+                await call(panel, "window.choose_player", **payload)
+            except Exception as err:
+                assert "BAD_REQUEST" in str(err), str(err)
+            else:
+                raise AssertionError("player path accepted from page")
+        await panel.until("last.ready && !last.paused && last.pos > .2", 25)
+        hello = await call(panel, "hello")
+        state = hello.get("snapshot", hello)["player"]
+        assert state["engine"] == engine and state["capabilities"]["embedded_video"] == embedded, state
+        if embedded:
+            assert player.mpv_window()
+        else:
+            assert not rig.u.IsWindowVisible(player.hwnd)
+        table = children(panel.proc.pid)
+        executable = Path(choice["path"]).name.lower()
+        assert list(table.values()).count(executable) == 1, table
+        assert ("mpv.exe" in table.values()) == embedded, table
+        for pid, name in table.items():
+            if name in (executable, "python.exe", "pythonw.exe"):
+                handle = w.HANDLE(k.OpenProcess(0x100000, False, pid))
+                assert handle, (name, pid)
+                handles.append((handle, name))
+        await call(panel, "control.pause")
+        await panel.until("last.ready && last.paused", 6)
+        await call(panel, "control.seek", pos=20, mode="absolute")
+        await panel.until("last.paused && Math.abs(last.pos-20)<1.5", 8)
+        await call(panel, "control.play")
+        await panel.until("!last.paused && last.pos>21", 8)
+    finally:
+        try:
+            if getattr(panel, "hwnd", None):
+                await panel.close()
+                assert panel.proc.wait(timeout=5) == 0
+                for handle, name in handles:
+                    assert k.WaitForSingleObject(handle, 3000) == 0, name + " 未退出"
+            elif getattr(panel, "proc", None) and panel.proc.poll() is None:
+                panel.proc.terminate()
+                panel.proc.wait(timeout=5)
+        finally:
+            for handle, _ in handles:
+                k.CloseHandle(handle)
+    assert json.loads(config.read_text(encoding="utf-8")) == choice
+    print("通过", "设置失效时回退内置 mpv" if fallback else "无内置 mpv，使用 " + engine,
+          "播放、暂停、跳转、继续和退出")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--player", type=Path, help="Only use a trusted local player executable")
+    args = parser.parse_args()
+    selected = local_player(args.player) if args.player else None
+    with tempfile.TemporaryDirectory(prefix="yiqikan-engine-", ignore_cleanup_errors=True) as tmp:
+        custom, fallback = released(tmp)
+        external = Path(tmp) / "本机 播放器" / "mpv.exe"
+        external.parent.mkdir()
+        (Path(custom.config).parent / "app/mpv.exe").rename(external)
+        choice = selected or local_player(external)
+        asyncio.run(run(custom, choice))
+        if choice["engine"] == "mpv":
+            absent = Path(tmp) / "moved" / "mpv.exe"
+            asyncio.run(run(fallback, {"engine": "mpv", "path": str(absent)}, fallback=True))
+
+
+if __name__ == "__main__":
+    main()

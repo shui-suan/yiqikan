@@ -143,6 +143,8 @@ class Runtime:
         return self.presets
 
     def media_changed(self, *, tracks_only=False, adopted=False):
+        if getattr(self.bridge, "engine", None) in ("vlc", "mpc-hc", "mpc-be"):
+            return
         if adopted and not self.presets:
             # Permissions may have been revoked while mpv was left running.
             # Wait until the initial state read before reconciling its effects.
@@ -155,6 +157,10 @@ class Runtime:
 
     def _apply(self, state):
         effects = active(state)
+        if getattr(self.bridge, "engine", None) in ("vlc", "mpc-hc", "mpc-be"):
+            # Do not touch stored preferences. Only the panel theme and clock
+            # run without an embedded video surface.
+            effects = {k: v for k, v in effects.items() if k in ("theme", "break")}
         reminder = effects.get("break")
         clock_id = next((pid for pid, row in state["installed"].items()
                          if row["enabled"] and row["release"]["manifest"]["kind"] == "break"), None)

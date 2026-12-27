@@ -61,7 +61,7 @@ def input_files(deps):
     return files
 
 
-HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/Program.cs",
+HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/PlayerChoice.cs", "src/Program.cs",
         "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/Hall.cs", "src/UpdateNotice.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
 
 
@@ -230,6 +230,8 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
     copy(HERE / "runtime.sha256", folder / "licenses/runtime.sha256")
     if (ROOT / "LICENSE").is_file():
         copy(ROOT / "LICENSE", folder / "LICENSE")
+    (folder / "选择播放器.cmd").write_text(
+        '@echo off\nstart "" "%~dp0Yiqikan.exe" --choose-player\n', encoding="ascii", newline="\r\n")
     text = guide(HERE / "desktop-network-guide.txt", desktop=True)
     if online:
         text = prepare_online(folder, text)

@@ -88,6 +88,11 @@ class SleepTimer:
                     or not 0 <= fade <= min(60, seconds)):
                 raise BridgeError("BAD_REQUEST", "渐弱时长可设为 0 至 60 秒，且不超过倒计时")
 
+            if not getattr(b, "capabilities", {}).get("sleep_fade", True):
+                # No gain filter is available. Never approximate a fade by
+                # overwriting a user's volume or the Windows mixer.
+                fade = 0
+
         # Validate first; a stale settings window must not cancel a valid timer.
         self.close()
         await self._restore()

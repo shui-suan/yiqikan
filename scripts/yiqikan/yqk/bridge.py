@@ -33,7 +33,8 @@ from .media import (confirmed_host, expand_short_url, host_of, is_short_link, is
 from .history import PAGE as HISTORY_PAGE
 from .history import Bookmarks, History, id_of, item_for, key_of, media_id
 from .live import LiveWindow, RECOVERY_INTERVAL, probe_before_start
-from .mpvipc import MpvError, MpvIpc, sample_position
+from .mpvipc import MpvError, sample_position
+from .player_adapter import MpvAdapter, capabilities
 from .quality import QualitySwitch
 from .sleep_timer import SleepTimer
 from .watch_cache import WatchAttempt
@@ -118,9 +119,11 @@ def _buffer_end(state, pos, duration):
 
 
 class Bridge:
-    def __init__(self, ipc_path, cfg, lua_name="yiqikan", script_dir=None, data_dir=None, control=False):
+    def __init__(self, ipc_path, cfg, lua_name="yiqikan", script_dir=None, data_dir=None, control=False, adapter=None):
         self.cfg = cfg
-        self.mpv = MpvIpc(ipc_path)
+        self.mpv = adapter if adapter is not None else MpvAdapter(ipc_path)
+        self.engine = self.mpv.engine
+        self.capabilities = capabilities(self.engine)
         self.lua_name = lua_name
         self.script_dir = script_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.instance_id = "yqk-" + secrets.token_hex(4)
@@ -223,11 +226,11 @@ class Bridge:
 
     async def _setup(self):
         from . import winapi
-        if winapi.blocks_drag_and_drop():
+        if self.engine == "mpv" and winapi.blocks_drag_and_drop():
             self.sys("mpv 正在以管理员身份运行：这样从资源管理器往 mpv 里拖文件会没反应，"
                      "建议取消 mpv.exe 的“以管理员身份运行”", "error")
         proxy = self.cfg.str("proxy")
-        if proxy:
+        if proxy and self.engine == "mpv":
             try:
                 await self.mpv.command("change-list", "ytdl-raw-options", "append", "proxy=" + proxy)
             except MpvError as e:
@@ -236,7 +239,8 @@ class Bridge:
         self._poll_market()
         desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
         for pid in plugins_.enabled_at_start(self.cfg, self.script_dir, self.store.dir, desktop=desktop):
-            self.post(self.enable_plugin, pid)
+            if pid in self._available_plugins():
+                self.post(self.enable_plugin, pid)
         self.post(self._adopt)
 
     async def _ticker(self):
@@ -432,7 +436,10 @@ class Bridge:
 
     def _available_plugins(self):
         desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
-        return plugins_.available(self.cfg, desktop=desktop)
+        available = plugins_.available(self.cfg, desktop=desktop)
+        if self.engine != "mpv":
+            return {pid: spec for pid, spec in available.items() if pid == "sync"}
+        return available
 
     def plugin_states(self):
         out = []
@@ -722,7 +729,7 @@ class Bridge:
         await self.emit("media.loaded", {"path": path, "origin": origin})
         if ld is not None:
             self._remember_item(ld)
-            self._settle(ld, {"status": "loaded", "item_id": self.item_id, "driver": "mpv"})
+            self._settle(ld, {"status": "loaded", "item_id": self.item_id, "driver": self.engine})
         elif not self._owned() and not self.is_substitute():
             self._match_item(path)
         if self._owned():
@@ -1154,6 +1161,8 @@ class Bridge:
         agreed to, see confirmed_host(). Returns a future that gives the
         result ({"status": "loaded", ...} or a BridgeError) once mpv knows it.
         Never await that future inside the queue."""
+        if self.engine != "mpv" and item["kind"] != "file":
+            raise BridgeError("PLAYER_UNSUPPORTED", "外部播放器只支持本机视频，播放网址请切回 mpv")
         self._cancel_short("换成了别的视频")
         if item["kind"] == "url" and is_short_link(item["uri"]):
             self.pending_trust = None
@@ -1358,7 +1367,9 @@ class Bridge:
     def snapshot(self):
         return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                 "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
-                "current_id": self.item_id, "driver": "mpv", "plugins": self.plugin_states(),
+                "current_id": self.item_id, "driver": self.engine,
+                "player": {"engine": self.engine, "capabilities": dict(self.capabilities)},
+                "plugins": self.plugin_states(),
                 "sleep": self.sleep_timer.state(),
                 "appearance": self.market.appearance() if self.market else {
                     "seekbar": None, "wavebar": None, "theme": None},
@@ -1428,6 +1439,9 @@ class Bridge:
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
+        if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith(("control.audio_", "control.sub")) or kind in (
+                "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
+            raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器不提供这项功能，请在播放器中操作或切回 mpv")
         if kind.startswith(("bookmark.", "sleep.")) or kind in ("control.audio_tracks", "control.audio_track"):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
@@ -1450,7 +1464,7 @@ class Bridge:
             if self._previews is None:
                 from .preview import Previews
                 executable = os.path.abspath(os.path.join(self.script_dir, "..", "..", "..", "mpv.exe"))
-                self._previews = Previews(executable)
+                self._previews = Previews(os.environ.get("YQK_DESKTOP_MPV") or executable)
             return self._previews.request(self, payload)
         if kind == "comments.list":
             return self._comments(payload.get("entry"), origin, payload.get("after", 0), payload.get("refresh", False))
@@ -1923,7 +1937,7 @@ class Bridge:
                 raise BridgeError("BAD_REQUEST", "不认识的请求：control.%s" % what)
         except MpvError as e:
             log.info("control.%s: %s", what, e)
-            raise BridgeError("PLAYER_UNAVAILABLE", "mpv 没有照做（%s）" % e.reason)
+            raise BridgeError("PLAYER_UNAVAILABLE", "播放器没有响应（%s）" % e.reason)
         return {}
 
     # ========================================================= typed in mpv

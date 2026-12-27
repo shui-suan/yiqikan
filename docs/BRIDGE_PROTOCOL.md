@@ -522,3 +522,27 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 本机收到 `plugin.event`，名称为 `room.act`，`data` 含当前接收方的 `room_session`、`from`、`a` 及可选的 `to` 或 `on` 和 `pts`。收到旧会话的事件应直接丢弃。坐标事件也附带 `room_item_id` 和 `room_revision`，只用于当前画面。切换到个人观看或更换房间时清空笔迹，重新按键才能分享。爆米花接力时，事件里的 `relay` 为服务器确认的次数，自己的回声也可用来更新次数。对已经在本机播放的动作，按 `from` 忽略自己的回声。动作不进入聊天记录，指针静止需低频刷新，若连续约一秒无数据，界面应自行收起指针。
 
 过期会话返回 `STALE_ROOM`，不支持互动的服务端返回 `NO_HALL`，不支持图片时返回 `NO_ART`，无效动作或目标返回 `BAD_REQUEST`。触发限速或当前不能指画面时返回 `{"sent":false}`。线上的字段范围见 [房间协议](PROTOCOL.md#放映厅协议-1-可选)。
+
+## 桌面播放器选择和能力
+
+本节只适用于支持播放器选择的桌面宿主。页面先读取 `hello.snapshot.player`，之后用 `state.snapshot.player` 更新。旧版没有这个对象时保持原有 mpv 行为，隐藏选择入口。房间协议和客户端上行消息保持不变。
+
+| 请求 | 参数 | 结果 |
+| --- | --- | --- |
+| `window.players` | `{}` | `active` 是当前引擎，`builtin_active` 表示当前运行内置版，`fallback` 表示本次已回退。`bundled` 表示内置程序可用。`saved` 返回已识别的保存项，无有效选项时为 `bundled`。`candidates` 是候选数组。 |
+| `window.choose_player` | 只传 `choice` 字符串 | 用 `bundled` 切回内置版，`browse` 调用系统文件选择器，或传本次列表内不透明的 `id`。返回 `saved`、`cancelled`、`restart_required` 三个布尔量，已保存时带 `engine`。只在下次启动应用，新设置不改变当前会话。 |
+
+每条候选包含 `id`、`engine`、`label`、`source`（`saved`、`common`、`path`）、`supported`、`selected`。ID 仅在当前进程有效，刷新后可能消失。发现过程不运行候选。mpv.net 仅供识别，`supported=false`。路径只在宿主的原生确认框和本机设置中出现。不要向页面发出、接受或记录程序路径、执行参数、控制端口或口令。浏览时取消无需报错。互斥文件框返回 `BUSY`，非法参数返回 `BAD_REQUEST`，程序不可用返回 `INVALID_PLAYER` 或 `PLAYER_UNAVAILABLE`，保存失败返回 `STORAGE_ERROR`。选择后刷新列表，按原有快照显示当前能力。
+
+`player.engine` 取值为 `mpv`、`vlc`、`mpc-hc` 或 `mpc-be`。快照及 `open` 成功结果的 `driver` 返回实际引擎。`mpv_running` 保留用于旧版判断本机播放服务是否在线。请求参数 `driver` 不能选程序。新页面按 `player.capabilities` 逐项显示功能。
+
+| 能力字段 | 内置或自选 mpv | VLC、MPC-HC、MPC-BE |
+| --- | --- | --- |
+| `room`、`seek`、`rate`、`volume`、`source_offset`、`bookmarks`、`sleep_timer` | 支持 | 支持本机文件 |
+| `embedded_video`、`hall`、`brightness`、`preview_frames` | 支持 | 仅面板和外部窗口 |
+| `online_video`、`live`、`quality` | 支持 | 不支持 |
+| `audio_tracks`、`audio_filter`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
+
+外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
+
+[VLC 控制接口](https://raw.githubusercontent.com/videolan/vlc/3.0.x/share/lua/intf/modules/httprequests.lua)使用随机回环端口和每次启动生成的口令，发送请求前核对监听进程。口令通过 VLC 启动参数传递，不写入应用日志。[MPC-HC](https://github.com/clsid2/mpc-hc/blob/2.8.7/src/mpc-hc/MpcApi.h) 和 [MPC-BE](https://raw.githubusercontent.com/Aleksoid1978/MPC-BE/1.9.3/src/apps/mplayerc/mpcapi.h) 使用各自的 `/slave` 窗口消息，按进程核对所属窗口，不必启用 Web 服务器。MPC 会话复制所选程序和限定的运行库至临时目录，使用单独的 INI。不要假定能沿用个人滤镜、热键或进度。VLC 使用独立配置和视频窗口，MPC 的状态只能反映一起看最近发出的倍速指令。外部播放器的读数精度受版本和封装影响，不保证逐帧同步。另见 [PotPlayer 调研](POTPLAYER.md)。

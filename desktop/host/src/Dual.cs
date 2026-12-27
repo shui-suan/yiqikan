@@ -507,6 +507,7 @@ namespace Yiqikan
         void SetPlayerShown(bool show, bool force = false)
         {
             if (closing || panel == null) return;
+            if (settings.External) show = false;
             if (!force && show == playerShown && Visible == show) return;
             playerShown = show;
             if (panel.WindowState == FormWindowState.Minimized)

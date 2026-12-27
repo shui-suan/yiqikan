@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
-history hold library live loading netclient packaging panel_events personal_trash preferences preview
+history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
 
 
@@ -69,6 +69,8 @@ def programs(group, env):
         yield accept("preview")
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
     if group == "host":
+        yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
+        yield "setup_engines", [*PY, "tests/test_setup_engines.py"], {"YIQIKAN_TEST_MPV": env["YQK_MPV"]}
         yield "window", [*PY, "desktop/host/tests/test_window.py"], {}
         yield accept("surface_input")
         yield desktop("controls")
@@ -76,6 +78,7 @@ def programs(group, env):
     if group == "dual":
         for name in ("launch", "dual", "market", "market_ux", "catalog", "seekbar", "preview", "hall", "library", "capacity", "share"):
             yield desktop(name)
+        yield desktop("engine")
         yield desktop("drop", "--parts")
         yield desktop("recovery", "--limit")
         yield accept("hall_peers")

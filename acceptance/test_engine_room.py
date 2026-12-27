@@ -1,0 +1,156 @@
+"""Real mpv host + external player guest, using a synthetic clip and loopback room.
+
+Set YQK_MPV and one or more of YQK_TEST_VLC, YQK_TEST_MPC_HC, YQK_TEST_MPC_BE
+to trusted executable paths. Run python -B acceptance/test_engine_room.py.
+Use --previous <v0.12.0 source tree> for an older host and server.
+"""
+import argparse
+import asyncio
+from contextlib import asynccontextmanager
+import json
+import os
+from pathlib import Path
+import statistics
+from tempfile import TemporaryDirectory
+
+from test_room_stall import Bridge, Config, Server, client, make_clip, submit, until
+from yqk.player_adapter import ExternalAdapter
+from yqk.remote_players import create_remote
+
+
+ENGINES = ("vlc", "mpc-hc", "mpc-be")
+
+
+@asynccontextmanager
+async def external(root, port, kind, exe):
+    data = root / "guest"
+    data.mkdir()
+    cfg = Config(dict(name="guest", room="test", server="127.0.0.1:%d" % port,
+                      auto_connect="yes", plugins="sync", ready_at_start="yes",
+                      media_dirs=str(root / "media")))
+    pipe = "yiqikan-desktop-test-" + kind
+    adapter = ExternalAdapter(pipe, kind, lambda: create_remote(kind, exe))
+    guest = Bridge(pipe, cfg, data_dir=str(data), script_dir=str(data), adapter=adapter)
+    task = asyncio.create_task(guest.run())
+    try:
+        await until(lambda: task.done() or ("sync" in guest.plugins
+                    and guest.plugins["sync"]._in_room() and guest.plugins["sync"]._room_session), 18)
+        if task.done():
+            task.result()
+            raise AssertionError("guest stopped before connecting")
+        assert guest.plugins["sync"]._desktop
+        proc = adapter._remote.process
+        yield guest
+    finally:
+        adapter.close()
+        try:
+            await asyncio.wait_for(task, 5)
+        finally:
+            await adapter.shutdown()
+    assert proc.poll() is not None
+
+
+async def pair(host, guest):
+    # Sample both native players. The adapter can already expose a requested
+    # destination while a decoder still has an old frame on screen.
+    async with guest.mpv._lock:
+        a, b = await asyncio.gather(host.mpv.get("time-pos"), guest.mpv._remote.status())
+    assert b["loaded"] and not b.get("changed"), b
+    return a, b
+
+
+async def landed(host, guest, expected, local=None):
+    local = expected if local is None else local
+    for _ in range(60):
+        a, b = await pair(host, guest)
+        if b["paused"] and abs(a - expected) < .15 and abs(b["position"] - local) < .2:
+            return
+        await asyncio.sleep(.08)
+    raise AssertionError((expected, local, a, b))
+
+
+async def exercise(host, guest, room, clip):
+    owner, peer = host.plugins["sync"], guest.plugins["sync"]
+    await owner.on_call("add", {"input": str(clip), "play": True})
+    await until(lambda: host.frame_ready and guest.frame_ready and owner._on_current()
+                and peer._on_current() and not peer.after_load, 15)
+    assert await guest.mpv.get("path") == str(clip)
+    if not room.paused:
+        await submit(host, "control.pause", scope="room")
+    await until(lambda: room.paused and host.m["pause"] and guest.m["pause"])
+    await submit(host, "control.seek", scope="room", pos=8)
+    await landed(host, guest, 8)
+    await submit(host, "control.play", scope="room")
+    await until(lambda: not room.paused and not guest.m["pause"] and (host.pos or 0) > 8.65)
+    samples = []
+    for _ in range(12):
+        a, b = await pair(host, guest)
+        assert not b["paused"]
+        samples.append((a, b["position"]))
+        await asyncio.sleep(.14)
+    errors = [abs(b - a) for a, b in samples]
+    stats = dict(engine=guest.engine, samples=len(errors), max_skew_s=round(max(errors), 3),
+                 median_skew_s=round(statistics.median(errors), 3))
+    print(json.dumps(stats), flush=True)
+    assert all(end - start > 1 for start, end in zip(samples[0], samples[-1])), samples
+    assert max(errors) < .65, samples
+    await submit(host, "control.pause", scope="room")
+    await until(lambda: room.paused and host.m["pause"] and guest.m["pause"])
+    await submit(host, "control.seek", scope="room", pos=16)
+    await landed(host, guest, 16)
+    rev = room.rev
+    identity = dict(room_session=peer._room_session, room_item_id=str(peer.current), entry=guest.entry)
+    for change, target in ((dict(offset=2.25), 18.25), (dict(reset=True), 16)):
+        await submit(guest, "plugin.call", plugin_id="sync", action="room.source_offset",
+                     args=dict(identity, **change))
+        await landed(host, guest, 16, target)
+        assert room.rev == rev
+    marker = "private-note"
+    mark = await submit(guest, "bookmark.add", entry=guest.entry, pos=5.5, note=marker)
+    await submit(guest, "bookmark.jump", entry=guest.entry, id=mark["item"]["id"])
+    await until(lambda: peer.private)
+    await landed(host, guest, 16, 5.5)
+    if isinstance(host, Bridge):  # The v0.12.0 host predates bookmarks.
+        assert not (await submit(host, "bookmark.list", entry=host.entry))["items"]
+    await submit(guest, "control.play", scope="personal")
+    await until(lambda: not guest.m["pause"])
+    timer = await submit(guest, "sleep.get")
+    await submit(guest, "sleep.set", rev=timer["rev"], mode="countdown", seconds=1, fade_seconds=0)
+    await until(lambda: not guest.sleep_timer.active and guest.m["pause"])
+    a, b = await pair(host, guest)
+    assert b["paused"] and b["position"] > 5.9 and abs(a - 16) < .15, (a, b)
+    assert room.paused and room.rev == rev and marker not in json.dumps(room.members["guest"].public())
+    print("ok", guest.engine, "room pause, seek, resume, local offset, private bookmark and sleep", flush=True)
+
+
+async def run(kind, exe, owner_cls, server_cls):
+    with TemporaryDirectory(prefix="yqk-engine-room-") as folder:
+        root = Path(folder).resolve()
+        media = root / "media"
+        media.mkdir()
+        make_clip(media)
+        server = server_cls()
+        await server.start(host="127.0.0.1", port=0)
+        try:
+            async with client(root, "owner", server.port, bridge=owner_cls) as (host, _), \
+                    external(root, server.port, kind, exe) as guest:
+                await exercise(host, guest, server.rooms["test"], media / "test.mkv")
+        finally:
+            await server.stop()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", choices=ENGINES)
+    parser.add_argument("--previous", type=Path)
+    args = parser.parse_args()
+    versions = (Bridge, Server)
+    if args.previous:
+        from test_room_live import released
+        versions = released(args.previous)
+    configured = {kind: os.environ.get("YQK_TEST_" + kind.upper().replace("-", "_")) for kind in ENGINES}
+    kinds = [args.engine] if args.engine else [kind for kind, path in configured.items() if path]
+    if not kinds or not all(configured[kind] for kind in kinds):
+        parser.error("Set the corresponding YQK_TEST_* executable path")
+    for engine in kinds:
+        asyncio.run(run(engine, configured[engine], *versions))

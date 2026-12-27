@@ -122,22 +122,52 @@ namespace Yiqikan
                 "--script-opts-append=ytdl_hook-all_formats=yes",
                 "--script-opts-append=yiqikan-desktop=yes" };
             if (settings.MpvConfig != null) args.Insert(0, "--config-dir=" + settings.MpvConfig);
-            var info = new ProcessStartInfo(settings.Mpv, string.Join(" ", args.ConvertAll<string>(Quote)))
+            string app = Path.GetDirectoryName(settings.BundledMpv);
+            bool external = settings.External;
+            var exe = settings.Mpv;
+            if (external)
             {
-                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(settings.Mpv)
+                // The host follows its own companion, never a player's pre-existing process.
+                exe = Path.Combine(app, "python", "python.exe");
+                string script = Path.Combine(settings.MpvConfig, "scripts", "yiqikan", "yiqikan_companion.py");
+                args = new List<string> { "-I", "-B", "-u", script, "--ipc", name, "--external", settings.Engine,
+                    "--conf", Path.Combine(settings.MpvConfig, "script-opts", "yiqikan.conf"),
+                    "--log", Path.Combine(settings.Data, "companion.log") };
+            }
+            var info = new ProcessStartInfo(exe, string.Join(" ", args.ConvertAll<string>(Quote)))
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = app, RedirectStandardInput = external
             };
+            if (external) info.EnvironmentVariables["YQK_EXTERNAL_PLAYER"] = settings.Mpv;
+            else info.EnvironmentVariables["YQK_DESKTOP_MPV"] = settings.Mpv;
             info.EnvironmentVariables["YQK_RUNTIME_DIR"] = settings.Data;       // 片单和桥的登记放在这里
-            var p = process = Process.Start(info);
-            Log.Write("mpv started, pid " + p.Id);
-            p.EnableRaisingEvents = true;
+            Process p = null;
+            try { p = process = Process.Start(info); }
+            catch (Exception)
+            {
+                if (!settings.UseBundled()) throw;
+            }
+            if (p == null) { await Start(); return; }
+            Log.Write(settings.Engine + " started, pid " + p.Id);
             var ui = SynchronizationContext.Current;
             p.Exited += delegate { ui.Post(delegate { OnExit(p); }, null); };
+            p.EnableRaisingEvents = true;
+            if (external)
+            {
+                if (!stopping && !p.HasExited && Started != null) Started(p.Id);
+                return;
+            }
 
             var link = ipc = new LinePipe();
             link.Line = OnLine;
             if (!await link.Connect(path, 15000, delegate { return p.HasExited; }))
             {
-                if (!p.HasExited) Log.Write("mpv pipe did not open");
+                if (!p.HasExited)
+                {
+                    Log.Write("mpv pipe did not open");
+                    if (p == process && !stopping && settings.Mpv != settings.BundledMpv)
+                        try { p.Kill(); } catch (InvalidOperationException) { }
+                }
                 return;
             }
             if (p != process) { link.Close(); return; }
@@ -185,7 +215,8 @@ namespace Yiqikan
         async void OnExit(Process p)
         {
             if (stopping || p != process) return;
-            Log.Write("mpv exited by itself, code " + p.ExitCode);
+            Log.Write(settings.Engine + " worker exited by itself, code " + p.ExitCode);
+            if (p.ExitCode != 0 && settings.UseBundled()) Log.Write("using bundled mpv after player failure");
             while (crashes.Count > 0 && DateTime.Now - crashes.Peek() > TimeSpan.FromMinutes(2)) crashes.Dequeue();
             crashes.Enqueue(DateTime.Now);
             bool again = crashes.Count <= 3;
@@ -194,7 +225,7 @@ namespace Yiqikan
             await Task.Delay(400);
             if (!stopping)
                 try { await Start(); }
-                catch (Exception e) { Log.Write("mpv restart: " + e); }
+                catch (Exception e) { Log.Write("player restart: " + e.GetType().Name); }
         }
 
         public async Task Stop()
@@ -202,8 +233,12 @@ namespace Yiqikan
             stopping = true;
             var p = process;
             if (p == null || p.HasExited) return;
-            await Command("quit");
-            for (int i = 0; i < 40 && !p.HasExited; i++) await Task.Delay(50);
+            if (p.StartInfo.RedirectStandardInput)
+            {
+                try { p.StandardInput.Close(); } catch (IOException) { }
+            }
+            else await Command("quit");
+            for (int i = 0; i < (p.StartInfo.RedirectStandardInput ? 100 : 40) && !p.HasExited; i++) await Task.Delay(50);
             if (!p.HasExited)
             {
                 Log.Write("mpv did not quit, ending it");

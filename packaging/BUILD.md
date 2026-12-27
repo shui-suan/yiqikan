@@ -66,7 +66,26 @@ python -B packaging/build_danmaku_studio.py --out dist/public
 
 `--online` 只更改桌面压缩包的打包方式，构建时仍然离线。编译时使用本机校验过的 mpv 生成测试片，归档时排除 `mpv.exe` 和 `yt-dlp.exe`。安装脚本、脚本所用的哈希及离线准备方法见 [online](online/)。两个固定版本必须与 `runtime.sha256` 一致。
 
-在全新目录解压联网包后运行 `Setup.cmd`。脚本会先检查已有组件，再从上游获取缺项。哈希不符时保留原件并报错。用同一版本组件进行离线验收时，先将两份 EXE 复制到解压目录的 `app` 下，再运行 `Setup.cmd --no-pause` 检查退出码。请勿将准备完成的目录重新压缩上传。
+将联网包解压到全新目录，双击 `Setup.cmd` 选择播放器。首次按回车使用内置 mpv。也可按编号选择常见安装目录或 PATH 中的程序，或按 P 粘贴主程序的完整路径。发现候选时只检查文件，确认信任后才运行所选 mpv 的兼容性检测。使用本机播放器时跳过 mpv 下载，所有模式仍须准备固定版本的 `app/yt-dlp.exe`。脚本先校验已有组件，再下载缺项，哈希不符会停止并保留原件。
+
+本机播放器支持 `mpv.exe`、`vlc.exe`、`mpc-hc.exe`、`mpc-hc64.exe`、`mpc-be.exe` 与 `mpc-be64.exe`。内嵌播放和在线片源需要 mpv。自选 mpv 需为 0.38 或更高版本，安装时检查版本和命令行选项，桌面启动时还会验证 JSON IPC 通信。其他程序在独立窗口播放本机文件，同看时各方需有匹配的本机文件，进度可能略有偏差。请选本机普通文件，网络路径、链接与重解析点不可用。选项保存在 `data/player.json`，包含 `engine` 和本机绝对路径 `path`，请勿转发运行后的目录。
+
+### 离线验收
+
+从校验过的构建输入复制 `yt-dlp.exe` 到解压目录的 `app`。退出客户端，在解压目录运行以下命令，检查每步退出码为 0。
+
+~~~powershell
+# 将示例路径换成已核实来源的本地程序。此命令会运行所指定的 mpv。
+.\Setup.cmd --no-pause --trust-player "C:\Program Files\mpv\mpv.exe"
+# 沿用已保存的选项，首次没有设置时默认准备内置 mpv。
+.\Setup.cmd --no-pause
+# 先将固定版本的 mpv.exe 复制到 app，再改用内置 mpv。
+.\Setup.cmd --no-pause --bundled
+~~~
+
+前两步无需 `app/mpv.exe`。切回内置版时，脚本仅在所有组件校验通过后移除已识别的播放器设置。检查 `data` 中的片单和历史没有变化。使用本机 mpv 启动客户端时，确认仍通过 `--config-dir` 加载本包的 `app/portable_config`，且 `--script-opts-append=yiqikan-desktop=yes` 保留原有脚本参数。用测试片验证播放和同看，检查本机 mpv 自己的配置未变。
+
+在源码根目录运行 `python -B -m unittest discover -s tests -p test_setup_engines.py` 可离线测试。若将环境变量 `YIQIKAN_TEST_MPV` 设为固定版本 `mpv.exe` 的绝对路径，还会在哈希校验通过后实际运行兼容性检测。
 
 ## 发布前检查
 

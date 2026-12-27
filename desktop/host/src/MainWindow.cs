@@ -482,7 +482,7 @@ namespace Yiqikan
             };
             player.Exited = delegate { playerRunning = false; bridge.Drop(); SendState(); };
             try { await player.Start(); }
-            catch (Exception x) { Log.Write("mpv: " + x); }
+            catch (Exception x) { Log.Write("player: " + x.GetType().Name); }
         }
 
         async void OpenArguments()
@@ -781,6 +781,10 @@ namespace Yiqikan
 
         async Task<object> OnWindowRequest(string type, Dictionary<string, object> p, bool fromPanel = false)
         {
+            if (settings.External && (type == "window.video" || type == "window.light" || type == "window.track"))
+                return null;
+            if (settings.External && (type == "window.hall" || type == "window.snapshot"))
+                throw new AppError("NO_VIDEO", "外部播放器模式没有内嵌画面");
             if (settings.Dual)
             {
                 object handled;
@@ -862,6 +866,14 @@ namespace Yiqikan
                     object on = Json.Get(p, "on");
                     SetFullscreen(on is bool ? (bool)on : !fullscreen);
                     return State();
+                case "window.players":
+                    if (p.Count != 0) throw new AppError("BAD_REQUEST", "播放器列表不需要参数");
+                    var players = await Task.Run(() => PlayerChoice.List(settings.Data, settings.BundledMpv));
+                    players["active"] = settings.Engine;
+                    players["builtin_active"] = settings.Mpv == settings.BundledMpv;
+                    players["fallback"] = settings.Fallback;
+                    return players;
+                case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
                     return await FileRequest(type, p, fromPanel);
@@ -883,6 +895,8 @@ namespace Yiqikan
                 if (closing || IsDisposed)
                     return type == "window.save_text" ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);
                 var owner = DialogOwner(fromPanel);
+                if (type == "window.choose_player")
+                    return await PlayerChoice.Choose(owner, settings.Data, settings.BundledMpv, p);
                 if (type == "window.save_text") return TicketFile.Save(owner, p);
                 using (var d = new OpenFileDialog { RestoreDirectory = true })
                 {

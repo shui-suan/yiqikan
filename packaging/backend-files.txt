@@ -31,6 +31,8 @@ yqk/market/service.py
 yqk/market/state.py
 yqk/media.py
 yqk/mpvipc.py
+yqk/player_adapter.py
+yqk/remote_players.py
 yqk/netclient.py
 yqk/panel.py
 yqk/plugin.py
