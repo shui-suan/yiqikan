@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
-CORE = """avatar bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
+CORE = """avatar browser_send register_host local_tracks profile_backup bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
 
@@ -50,12 +50,13 @@ def programs(group, env):
         yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
         yield test("multi", "--strict")
     if group == "web":
-        for name in ("bridge.test.mjs", "desktop-ui.cjs", "avatar-market.cjs", "wardrobe.cjs", "hall-deck.cjs"):
+        for name in ("bridge.test.mjs", "browser-send.test.mjs", "desktop-ui.cjs", "avatar-market.cjs", "wardrobe.cjs", "hall-deck.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",
                       "--script=tests/run_lua_in_mpv.lua"], {}
         yield test("native_host")
+        yield accept("browser_portable")
         yield accept("room_stall")
         yield accept("sync_jitter")
         yield accept("seek_undo")
@@ -68,6 +69,7 @@ def programs(group, env):
         yield accept("series_room")
         yield accept("source_alignment")
         yield accept("tracks")
+        yield accept("local_tracks")
         yield accept("room_live")
         yield accept("market_playback")
         yield accept("hall_playback")

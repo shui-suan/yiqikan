@@ -1,6 +1,7 @@
 // yiqikan 桥侧边栏逻辑（仅通过 background.js 通信；所有文本走 textContent 防 XSS）
 
 import { fmtTime, isSupportedHttpUrl } from "./protocol.js";
+import { publicPage, tabKey } from "./pages.js";
 
 const elStatusDot = document.getElementById("status-dot");
 const elStatusMsg = document.getElementById("status-msg");
@@ -14,6 +15,13 @@ const btnTrustCancel = document.getElementById("btn-trust-cancel");
 const elTabTitle = document.getElementById("tab-title");
 const btnTabOpen = document.getElementById("btn-tab-open");
 const btnTabQueue = document.getElementById("btn-tab-queue");
+const btnTabRoom = document.getElementById("btn-tab-room");
+const btnSeries = document.getElementById("btn-series");
+const seriesPreview = document.getElementById("series-preview");
+const seriesList = document.getElementById("series-list");
+const seriesAll = document.getElementById("series-all");
+const seriesQueue = document.getElementById("btn-series-queue");
+const seriesRoom = document.getElementById("btn-series-room");
 
 const elDriverBadge = document.getElementById("driver-badge");
 const elPlayTitle = document.getElementById("play-title");
@@ -38,6 +46,10 @@ const elToast = document.getElementById("toast");
 let currentState = null;
 let seekingDrag = false;
 let toastTimer = null;
+let activeTab = null;
+let tabRevision = 0;
+let pendingAction = "";
+let preview = null;
 
 function sendBg(payload) {
   return chrome.runtime.sendMessage(payload);
@@ -55,28 +67,114 @@ function showToast(toast) {
 }
 
 async function refreshActiveTabPreview() {
+  const revision = ++tabRevision;
+  let tab;
   try {
-    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    const tab = tabs && tabs[0];
-    if (tab && isSupportedHttpUrl(tab.url || "")) {
-      elTabTitle.textContent = tab.title || tab.url;
-      btnTabOpen.disabled = false;
-      btnTabQueue.disabled = false;
-    } else {
-      elTabTitle.textContent = "当前标签页不是视频网页";
-      btnTabOpen.disabled = true;
-      btnTabQueue.disabled = true;
-    }
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   } catch {
-    elTabTitle.textContent = "无法读取当前标签页";
-    btnTabOpen.disabled = true;
-    btnTabQueue.disabled = true;
+    tab = null;
+  }
+  if (revision !== tabRevision) return;
+  if (tabKey(tab) !== tabKey(activeTab)) clearPreview();
+  activeTab = tab;
+  renderSendControls();
+}
+
+function renderSendControls() {
+  const page = publicPage(activeTab?.url);
+  const room = currentState?.room;
+  const busy = Boolean(pendingAction);
+  elTabTitle.textContent = activeTab?.title || page?.label || "暂未识别到视频";
+  document.getElementById("tab-source").textContent = page?.label || "支持 B 站或 YouTube 公开播放页，其他网址可在下方粘贴";
+  const snap = currentState?.snapshot;
+  const caps = currentState?.bridgeReady && snap?.mpv_running ? snap.player?.capabilities : null;
+  const localOnly = caps?.online_video === false;
+  btnManualPlay.disabled = localOnly;
+  btnTabOpen.disabled = localOnly || busy || !isSupportedHttpUrl(activeTab?.url) || Boolean(page && !page.video);
+  btnTabQueue.disabled = busy || !page?.video;
+  btnTabRoom.disabled = busy || !page?.video || !room;
+  document.getElementById("tab-actions").hidden = !page?.video || Boolean(preview);
+  document.getElementById("room-hint").textContent = !page ? "" : room
+    ? "房间「" + room.name + "」 · 只入队，不切换播放"
+    : "先在一起看加入房间，即可投送到房间片单";
+  if (localOnly && page) {
+    document.getElementById("room-hint").textContent += "。当前播放器仅播放本机文件，播放网页视频请切回 mpv。";
+  }
+  btnSeries.hidden = !page?.series || caps?.series === false;
+  btnSeries.disabled = busy;
+  btnSeries.textContent = pendingAction === "ui.series_resolve" ? "正在读取公开分集…"
+    : preview ? "收起选集" : (page?.series?.startsWith("https://www.youtube.com/") ? "选集 · YouTube 播放列表" : "选集 · B站分P / 合集");
+  btnSeries.setAttribute("aria-expanded", String(Boolean(preview)));
+  seriesPreview.hidden = !preview;
+  if (preview) {
+    const count = preview.indices.size;
+    const total = preview.items.length;
+    const sameRoom = room && room.session === preview.room_session;
+    document.getElementById("series-count").textContent = "已选 " + count + " / " + total + " 集";
+    document.getElementById("series-hint").textContent = room && !sameRoom
+      ? "房间连接已改变，请收起后重新选集" : "按列表顺序加入，不会立即播放";
+    seriesQueue.disabled = busy || !count;
+    seriesRoom.disabled = busy || !count || !sameRoom;
+    seriesAll.checked = count === total;
+    seriesAll.indeterminate = count > 0 && count < total;
+    seriesAll.disabled = busy;
+    seriesList.inert = busy;
+  }
+}
+
+function clearPreview() {
+  preview = null;
+  seriesList.replaceChildren();
+}
+
+function showPreview(result) {
+  clearPreview();
+  preview = { ...result, indices: new Set() };
+  for (const row of result.items) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.addEventListener("change", () => {
+      if (box.checked) preview.indices.add(row.index);
+      else preview.indices.delete(row.index);
+      renderSendControls();
+    });
+    const title = document.createElement("span");
+    title.textContent = row.index + ". " + row.title;
+    const duration = document.createElement("small");
+    duration.textContent = row.duration ? fmtTime(row.duration) : "";
+    label.append(box, title, duration);
+    seriesList.append(label);
+  }
+  seriesList.scrollTop = 0;
+}
+
+async function sendFromTab(cmd, extra = {}) {
+  if (pendingAction) return;
+  const key = tabKey(activeTab);
+  pendingAction = cmd;
+  renderSendControls();
+  try {
+    const result = await sendBg({ cmd, tabKey: key, ...extra });
+    if (!result?.ok) {
+      if (result?.code === "STALE_LIST") clearPreview();
+      if (result?.code === "STALE_TAB") await refreshActiveTabPreview();
+      return;
+    }
+    if (cmd === "ui.series_resolve" && tabKey(activeTab) === key) showPreview(result);
+    if (cmd === "ui.series_add") clearPreview();
+  } catch {
+    showToast({ level: "error", text: "连接中断，请核对片单后重试" });
+  } finally {
+    pendingAction = "";
+    renderSendControls();
   }
 }
 
 function renderState(state) {
   if (!state) return;
   currentState = state;
+  renderSendControls();
 
   // 连接状态（区分 connected / standby / missing / idle）
   elStatusDot.className = `dot ${state.hostStatus || "idle"}`;
@@ -100,8 +198,8 @@ function renderState(state) {
   // 正在播放卡片（standby 态不启 mpv，播控禁用）
   elDriverBadge.textContent = mpvRunning ? (snap.driver || "mpv") : "待机";
   elPlayTitle.textContent = mpvRunning
-    ? (pb.title || "mpv 空闲中")
-    : "mpv 未启动（点片单或右键播放时自动启动）";
+    ? (pb.title || "播放器空闲中")
+    : "播放器未启动，可先整理片单";
 
   const hasDur = mpvRunning && typeof pb.dur === "number" && pb.dur > 0;
   const hasPos = mpvRunning && typeof pb.pos === "number" && pb.pos >= 0;
@@ -181,7 +279,10 @@ function renderState(state) {
     }
 
     main.append(titleEl, metaEl);
-    if (!isRejected) {
+    if (!isRejected && mpvRunning && snap.player?.capabilities?.online_video === false && it.kind === "url") {
+      main.title = "播放网页视频请切回 mpv";
+      main.style.cursor = "default";
+    } else if (!isRejected) {
       main.addEventListener("click", () => {
         if (connected) {
           sendBg({ cmd: "ui.queue_select", id: it.id });
@@ -252,9 +353,29 @@ btnTabOpen.addEventListener("click", () => {
   sendBg({ cmd: "ui.open_current_tab" });
 });
 
-btnTabQueue.addEventListener("click", () => {
-  sendBg({ cmd: "ui.queue_current_tab" });
+btnTabQueue.addEventListener("click", () => sendFromTab("ui.queue_current_tab"));
+btnTabRoom.addEventListener("click", () => sendFromTab("ui.room_current_tab", {
+  room_session: currentState?.room?.session,
+}));
+btnSeries.addEventListener("click", () => {
+  if (!preview) return sendFromTab("ui.series_resolve");
+  clearPreview();
+  renderSendControls();
 });
+seriesAll.addEventListener("change", () => {
+  preview.indices = new Set(seriesAll.checked ? preview.items.map((row) => row.index) : []);
+  for (const box of seriesList.querySelectorAll("input")) box.checked = seriesAll.checked;
+  renderSendControls();
+});
+function sendSelection(target) {
+  if (!preview) return;
+  return sendFromTab("ui.series_add", {
+    token: preview.token, indices: [...preview.indices], target,
+    room_session: target === "room" ? preview.room_session : undefined,
+  });
+}
+seriesQueue.addEventListener("click", () => sendSelection("personal"));
+seriesRoom.addEventListener("click", () => sendSelection("room"));
 
 btnTogglePause.addEventListener("click", () => {
   sendBg({ cmd: "ui.toggle_pause" });

@@ -1,0 +1,364 @@
+"""Offline profile transfer. Use isolated roots, never the user's player or data."""
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import warnings
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/yiqikan"))
+from yqk import history, plugin, profile_backup as pb, queue_store, runtime
+from yqk.market import schema, state
+
+
+class ProfileTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="yqk-profile-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "原始资料"
+        self.target = self.root / "新资料"
+        self.source.mkdir()
+        self.archive = self.root / "个人备份.zip"
+        self.write("plugins.json", {"sync": True})
+
+    def write(self, name, obj, root=None):
+        path = (root or self.source) / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def sample(self):
+        movie = self.root / "本地影片.mp4"
+        movie.write_bytes(b"media-secret")
+        q = queue_store.QueueStore(str(self.source))
+        rows = [queue_store.make_item({"input": str(movie)}),
+                queue_store.make_item({"input": "https://example.org/watch?v=33", "start_pos": 22})]
+        a, b = q.add(rows)["ids"]
+        q.labels({"ids": [a], "group": "周末", "tags": ["喜剧"]})
+        q.set_current(a)
+        q.remove(b)
+        h = history.History(str(self.source))
+        h.begin(rows[0])
+        h.track(90, 180)
+        h.end()
+        history.Bookmarks(self.source).add(history.media_id("影片"), 23, "私密备注样本", True)
+        manifest = schema.package((ROOT / "market/packages/yiqikan.break/1.0.0.yqk.json").read_bytes())
+        row = dict(state.make_release(manifest, "catalog"), enabled=True, grants=manifest["permissions"], previous=None)
+        state.LocalState(self.source / "market").transaction(
+            lambda data: data["installed"].update({manifest["id"]: row}))
+        self.write("plugins/sync/profile.json", {"name": "个人昵称"})
+        self.write("plugins/danmaku/settings.json", {"area": 0.8, "size": 40})
+        self.write("window.json", {"panel_h": 620, "dock": "left", "check_updates": False})
+        self.write("track-preferences.json", {"v": 1, "audio": "jpn", "subtitle": "zh", "items": [
+            {"key": "a" * 64, "audio": {"id": 2, "tag": "d" * 64}}]})
+        self.write("player.json", {"engine": "vlc", "path": r"C:\player-secret\vlc.exe"})
+        self.write("runtime.json", {"instances": [], "token": "runtime-secret"})
+        for name in ("login.json", "cache.json", "history.broken-x.json", "market/index.v3.json",
+                     "webview/Cookies", "debug.log", "desktop.json", "config.key"):
+            self.write(name, {"cookie": "login-secret"})
+
+    def test_private_round_trip_and_rollback(self):
+        self.sample()
+        orig = {key: (self.source / key).read_bytes() for key in pb.LIMITS}
+        backup = pb.backup(self.source, self.archive)
+        self.assertEqual(set(backup["files"]), set(pb.LIMITS))
+        self.assertEqual(backup["files"]["queue.json"]["trash"], 1)
+        self.assertEqual(backup["player"], "vlc")
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertEqual(set(z.namelist()), set(pb.LIMITS) | {pb.MANIFEST})
+            for data in (z.read(name) for name in z.namelist()):
+                self.assertNotIn(b"-secret", data)
+        local = self.write("player.json", {"engine": "mpv", "path": r"C:\local\mpv.exe"}, self.target)
+        prefs = self.write("plugins.json", {"sync": False}, self.target)
+        keep = self.write("cache.json", {"never": "touch"}, self.target)
+        player, previous, cache = [p.read_bytes() for p in (local, prefs, keep)]
+        snapshot = list(self.target.rglob("*"))
+        preview = pb.preview(self.target, self.archive)
+        self.assertEqual(snapshot, list(self.target.rglob("*")))
+        self.assertEqual(preview["actions"]["plugins.json"], "replace")
+        self.assertEqual(preview["actions"]["history.json"], "create")
+        for private in ("本地影片", "私密备注样本", "个人昵称", "example.org", "-secret"):
+            self.assertNotIn(private, json.dumps(preview, ensure_ascii=False))
+        result = pb.restore(self.target, self.archive, confirm=True, sha256=preview["sha256"])
+        self.assertTrue(Path(result["rollback"]).is_file())
+        self.assertEqual(player, local.read_bytes())
+        self.assertEqual(cache, keep.read_bytes())
+        self.assertEqual(orig, {k: (self.target / k).read_bytes() for k in pb.LIMITS})
+        self.assertIsNone(state.LocalState(self.target / "market").load()[1])
+        self.assertEqual(len(history.History(self.target).load()), 1)
+        self.assertIsNone(pb.restore(self.target, self.archive, confirm=True)["rollback"])
+        plan = pb.preview(self.target, result["rollback"])
+        self.assertEqual(plan["actions"]["queue.json"], "remove")
+        pb.restore(self.target, result["rollback"], confirm=True)
+        self.assertEqual(previous, prefs.read_bytes())
+        self.assertFalse(any((self.target / k).exists() for k in pb.LIMITS if k != "plugins.json"))
+        self.assertEqual(player, local.read_bytes())
+        self.assertEqual(cache, keep.read_bytes())
+
+    def test_player_hint_alone_does_not_install_or_run_a_program(self):
+        (self.source / "plugins.json").unlink()
+        self.assertRaises(pb.ProfileError, pb.backup, self.source)
+        self.write("player.json", {"engine": "mpc-hc", "path": r"C:\untrusted\mpc-hc.exe"})
+        with patch("subprocess.Popen", side_effect=AssertionError("unexpected launch")):
+            pb.backup(self.source, self.archive)
+            plan = pb.preview(self.target, self.archive)
+            self.assertEqual(plan["player"], "mpc-hc")
+            self.assertEqual(plan["actions"], {})
+            self.assertNotIn(b"untrusted", self.archive.read_bytes())
+            self.assertIsNone(pb.restore(self.target, self.archive, confirm=True)["rollback"])
+        self.assertFalse((self.target / "player.json").exists())
+
+    def test_confirmation_and_read_only_preview(self):
+        pb.backup(self.source, self.archive)
+        self.assertEqual(pb.preview(self.target, self.archive)["actions"], {"plugins.json": "create"})
+        for kwargs in ({}, {"confirm": 1}, {"confirm": True, "sha256": "0" * 64}):
+            with self.assertRaises(pb.ProfileError):
+                pb.restore(self.target, self.archive, **kwargs)
+        self.assertFalse(self.target.exists())
+        self.assertRaises(pb.ProfileError, pb.backup, self.source, self.archive)
+        untouched = self.write("history.json", {"v": 1, "items": []}, self.target)
+        saved = untouched.read_bytes()
+        pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual(saved, untouched.read_bytes())
+
+    def test_rollback_requires_unchanged_target(self):
+        pb.backup(self.source, self.archive)
+        rollback = pb.restore(self.target, self.archive, confirm=True)["rollback"]
+        plugin.remember(self.target, "hall", True)
+        with self.assertRaises(pb.ProfileError):
+            pb.restore(self.target, rollback, confirm=True)
+        self.assertTrue(plugin.choices(self.target)["hall"])
+
+    def test_failed_publication_and_tampered_staging(self):
+        with patch.object(os, "fsync", side_effect=OSError("disk full")):
+            self.assertRaises(OSError, pb.backup, self.source, self.archive)
+        self.assertFalse(self.archive.exists())
+        self.assertFalse(list(self.root.rglob("*.tmp")))
+        pb.backup(self.source, self.archive)
+        existing = self.write("plugins.json", {"sync": False}, self.target)
+        saved = existing.read_bytes()
+        stage = pb._stage
+
+        def damage(stack, target, value):
+            path = stage(stack, target, value)
+            if target == existing and value != saved:
+                path.write_bytes(b"broken")
+            return path
+
+        with patch.object(pb, "_stage", side_effect=damage):
+            self.assertRaises(pb.ProfileError, pb.restore, self.target, self.archive, confirm=True)
+        self.assertEqual(existing.read_bytes(), saved)
+        self.assertFalse(list(self.target.rglob("*.tmp")))
+
+    def test_no_restore_if_backup_cannot_be_saved(self):
+        pb.backup(self.source, self.archive)
+        existing = self.write("plugins.json", {"sync": False}, self.target)
+        saved = existing.read_bytes()
+        with patch.object(pb, "_save", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual(existing.read_bytes(), saved)
+
+    def test_partial_failure_undoes_creations_and_replacements(self):
+        self.write("bookmarks.json", {"items": []})
+        self.write("history.json", {"items": []})
+        pb.backup(self.source, self.archive)
+        existing = self.write("history.json", {"v": 1, "items": []}, self.target)
+        saved = existing.read_bytes()
+        replace = os.replace
+
+        def fail_last(src, dst):
+            if Path(dst).name == "plugins.json":
+                raise PermissionError()
+            return replace(src, dst)
+
+        with patch.object(os, "replace", side_effect=fail_last):
+            with self.assertRaisesRegex(pb.ProfileError, "已撤销"):
+                pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual(existing.read_bytes(), saved)
+        self.assertFalse((self.target / "bookmarks.json").exists())
+        self.assertFalse((self.target / "plugins.json").exists())
+        self.assertFalse(list(self.target.rglob("*.tmp")))
+        self.assertEqual(len(list((self.target / "backups").glob("*.zip"))), 1)
+
+    def test_running_instance_and_writer_locks_block(self):
+        pb.backup(self.source, self.archive)
+        runtime.register(self.source, dict(instance_id="one", pid=os.getpid(), token="secret", endpoint="local"))
+        self.assertRaises(pb.ProfileError, pb.backup, self.source)
+        self.assertRaises(pb.ProfileError, pb.restore, self.source, self.archive, confirm=True)
+        runtime.unregister(self.source, "one")
+        for lock in ("runtime.lock", "plugins.lock", "queue.lock", "window.json.lock"):
+            with self.subTest(lock=lock), queue_store.file_lock(str(self.source / lock)):
+                self.assertRaises(pb.ProfileError, pb.backup, self.source)
+        with queue_store.file_lock(str(self.target / "plugins.lock")):
+            self.assertRaises(pb.ProfileError, pb.restore, self.target, self.archive, confirm=True)
+        self.assertFalse((self.target / "plugins.json").exists())
+        self.assertTrue(Path(pb.backup(self.source)["archive"]).exists())
+
+    def test_invalid_local_source_and_existing_data_do_not_get_overwritten(self):
+        pb.backup(self.source, self.archive)
+        for bad in (b'{', b'{"sync": "false"}', b'{"v":2}', b'{"sync":false,"sync":true}',
+                    b'{"sync":true,"password":"secret"}', b'{"sync":1e9999}'):
+            with self.subTest(bad=bad):
+                (self.source / "plugins.json").write_bytes(bad)
+                self.assertRaises(pb.ProfileError, pb.backup, self.source)
+                self.assertRaises(pb.ProfileError, pb.restore, self.source, self.archive, confirm=True)
+                self.assertEqual((self.source / "plugins.json").read_bytes(), bad)
+        self.assertFalse((self.source / "backups").exists())
+
+    def make_archive(self, entries, *, digest=None, expected=None, player="bundled", compression=0):
+        files = {k if isinstance(k, str) else k.filename: pb._sha(v) for k, v in entries}
+        manifest = dict(format=pb.FORMAT, version=1, created=1, player=player,
+                        files=files if digest is None else digest, expected=expected)
+        with zipfile.ZipFile(self.archive, "w", compression=compression) as z:
+            z.writestr(pb.MANIFEST, json.dumps(manifest))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                for key, value in entries:
+                    z.writestr(key, value)
+
+    def rejects(self):
+        with self.assertRaises(pb.ProfileError):
+            pb.preview(self.target, self.archive)
+        with self.assertRaises(pb.ProfileError):
+            pb.restore(self.target, self.archive, confirm=True)
+        self.assertFalse(self.target.exists())
+
+    def test_rejects_unsafe_extra_duplicate_and_link_entries(self):
+        for name in ("../outside.json", "/plugins.json", "MARKET/installed.json", r"market\installed.json",
+                     r"C:\plugins.json", "plugins.json:stream", "player.json", "runtime.json", "setup.exe"):
+            with self.subTest(name=name):
+                self.make_archive([(name, b"{}")])
+                self.rejects()
+        self.assertFalse((self.root / "outside.json").exists())
+        self.make_archive([("plugins.json", b"{}")] * 2)
+        self.rejects()
+        for attrs in (stat.S_IFLNK << 16, stat.FILE_ATTRIBUTE_REPARSE_POINT, stat.FILE_ATTRIBUTE_DIRECTORY):
+            link = zipfile.ZipInfo("plugins.json")
+            link.external_attr = attrs
+            self.make_archive([(link, b"{}")])
+            self.rejects()
+        self.make_archive([("plugins.json", b"{}")], player=r"C:\fake\vlc.exe")
+        self.rejects()
+        self.make_archive([], expected={"../outside": "0" * 64})
+        self.rejects()
+
+    def test_rejects_oversize_compression_corruption_and_checksum_changes(self):
+        self.make_archive([("plugins.json", b" " * pb.LIMITS["plugins.json"] + b"{}")])
+        self.rejects()
+        self.make_archive([("plugins.json", b"{}")], compression=zipfile.ZIP_DEFLATED)
+        self.rejects()
+        self.make_archive([("plugins.json", b"{}")], digest={"plugins.json": "0" * 64})
+        self.rejects()
+        self.make_archive([("plugins.json", b'{"sync":true}')])
+        raw = self.archive.read_bytes()
+        for payload in (raw[:-7], raw.replace(b"true", b"null"), raw[:8] + b"\x08" + raw[9:],
+                        raw.replace(b"plugins.json", b"plugins\x00json"), b"bad"):
+            self.archive.write_bytes(payload)
+            self.rejects()
+        with self.archive.open("wb") as f:
+            f.truncate(pb.MAX_ARCHIVE + 1)
+        self.rejects()
+
+    def test_check_record_schema_even_with_recomputed_digest(self):
+        for name, data in (("queue.json", {"items": [{"id": "a", "kind": "url", "uri": "javascript:1"}]}),
+                           ("queue.json", {"items": [], "trash": [None]}),
+                           ("history.json", {"items": [{"kind": "file", "local_path": "x"}]}),
+                           ("bookmarks.json", {"items": [{"note": "private"}]}),
+                           ("track-preferences.json", {"v": 1, "path": "secret"}),
+                           ("market/installed.json", {"revision": 1, "schema": 1, "installed": {"x": {}}}),
+                           ("plugins/danmaku/settings.json", {"size": 800}),
+                           ("plugins/sync/profile.json", {"name": "a", "password": "secret"}),
+                           ("window.json", {"check_updates": "false"})):
+            with self.subTest(name=name):
+                self.make_archive([(name, json.dumps(data).encode())])
+                self.rejects()
+
+    def test_hardlink_protection(self):
+        pb.backup(self.source, self.archive)
+        outside = self.root / "keep"
+        outside.write_bytes(b"{}")
+        self.target.mkdir()
+        os.link(outside, self.target / "plugins.json")
+        self.assertRaises(pb.ProfileError, pb.backup, self.target)
+        self.assertRaises(pb.ProfileError, pb.restore, self.target, self.archive, confirm=True)
+        self.assertEqual(outside.read_bytes(), b"{}")
+
+    def test_linked_ancestor_protection(self):
+        pb.backup(self.source, self.archive)
+        root = self.root.resolve(strict=True)
+        source = self.source.resolve(strict=True)
+        self.assertEqual(root.parent, Path(tempfile.gettempdir()).resolve(strict=True))
+        self.assertEqual(source, root / "原始资料")
+        link = root / "link"
+        self.assertFalse(os.path.lexists(link))
+        try:
+            link.symlink_to(source, target_is_directory=True)
+            remove_link = link.unlink
+        except OSError:
+            # Directory junctions are available without SeCreateSymbolicLinkPrivilege.
+            if os.name != "nt":
+                raise
+            import _winapi
+            _winapi.CreateJunction(str(source), str(link))
+            remove_link = link.rmdir
+        try:
+            self.assertEqual(link.resolve(strict=True), source)
+            self.assertRaises(pb.ProfileError, pb.backup, link)
+            self.assertRaises(pb.ProfileError, pb.backup, source, link / "archive.zip")
+            self.assertRaises(pb.ProfileError, pb.restore, link / "missing", self.archive, confirm=True)
+            self.assertFalse((source / "missing").exists())
+        finally:
+            self.assertEqual(link.parent.resolve(strict=True), root)
+            self.assertEqual(link.resolve(strict=True), source)
+            self.assertTrue(link.is_symlink() or getattr(link.lstat(), "st_file_attributes", 0)
+                            & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+            remove_link()
+        self.assertTrue((source / "plugins.json").is_file())
+
+    def cli(self, script, *args, status=0):
+        env = dict(os.environ, YQK_RUNTIME_DIR=str(self.source), LOCALAPPDATA=str(self.root / "empty"),
+                   XDG_STATE_HOME=str(self.root / "empty"))
+        result = subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", str(script), *map(str, args)],
+                                cwd=self.root, capture_output=True, timeout=15, env=env,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual(result.returncode, status, (result.stdout, result.stderr))
+        if status != 2:
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["ok"], not status)
+            return payload
+
+    def test_source_cli_and_portable_default(self):
+        cli = ROOT / "tools/backup_profile.py"
+        saved = self.cli(cli, "backup", self.archive)
+        preview = self.cli(cli, "preview", self.archive, "--data-dir", self.target)
+        self.assertEqual(saved["sha256"], preview["sha256"])
+        self.cli(cli, "restore", self.archive, "--data-dir", self.target, status=1)
+        self.cli(cli, "restore", self.archive, "--data-dir", self.target, "--conf", status=2)
+        self.assertFalse(self.target.exists())
+        portable = self.root / "portable"
+        target = portable / "tools/backup_profile.py"
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(cli, target)
+        self.write("desktop.json", {"data": "data"}, portable)
+        for name in (ROOT / "packaging/backend-files.txt").read_text(encoding="utf-8").splitlines():
+            if name.startswith("yqk/") and name.endswith(".py"):
+                dest = portable / "app/portable_config/scripts/yiqikan" / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / "scripts/yiqikan" / name, dest)
+        self.cli(target, "restore", self.archive, "--confirm", "--sha256", saved["sha256"])
+        self.assertTrue(plugin.choices(portable / "data")["sync"])
+        result = self.cli(target, "backup")
+        self.assertEqual(Path(result["archive"]).parent.resolve(), (portable / "data/backups").resolve())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

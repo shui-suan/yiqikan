@@ -128,6 +128,27 @@ class BuildInputs(unittest.TestCase):
         self.assertEqual({p.name for p in folder.glob("*.cs")},
                          {Path(n).name for n in build.HOST if n.endswith(".cs")})
 
+    def test_portable_tools(self):
+        build.stage_tools(self.work)
+        tools = self.work / "tools"
+        extension = tools / "extension"
+        launcher = (tools / "备份个人资料.cmd").read_text("ascii")
+        self.assertIn('backup_profile.py" backup', launcher)
+        self.assertNotIn("--confirm", launcher)
+        self.assertTrue((tools / "backup_profile.py").is_file())
+        self.assertTrue((tools / "PROFILE_BACKUP.md").is_file())
+        import json
+        import re
+        config = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))
+        self.assertTrue((extension / config["background"]["service_worker"]).is_file())
+        self.assertTrue((extension / config["side_panel"]["default_path"]).is_file())
+        for path in extension.iterdir():
+            if path.suffix not in (".html", ".js"):
+                continue
+            for rel in re.findall(r"""(?:from\s+|src=|href=)["'](?:\./)?([\w.-]+\.(?:js|css))["']""",
+                                  path.read_text(encoding="utf-8")):
+                self.assertTrue((extension / rel).is_file(), (path, rel))
+
     def test_backend_sources(self):
         folder = ROOT / "scripts/yiqikan"
         names = (build.HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines()

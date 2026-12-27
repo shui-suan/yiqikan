@@ -227,9 +227,9 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
 | `control.audio_tracks` | Windows 桌面 | `{}` | 返回 `{entry,tracks}`，每条含 `id,selected,language,codec`。 |
 | `control.audio_track` | Windows 桌面 | `{"entry":7,"id":2}` | 按整数轨号切换本片音轨。返回同上，以 `selected` 为准。 |
-| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks}`。每条在音轨的四个字段外另含 `secondary,external`，列表排除托管的弹幕轨。 |
-| `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | `entry` 外每次只传一项。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
-| `control.subtitle_file` | 仅宿主 | `{entry,path}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
+| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks,encoding,converted}`。每条在音轨的四个字段外另含 `secondary,external,can_recode,encoding,converted`，列表排除托管的弹幕轨。 |
+| `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | 除 `entry` 外每次只传一项，仅 `id` 可同时附带 `encoding` 重读字幕。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
+| `control.subtitle_file` | 仅宿主 | `{entry,path,encoding?}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
 
 音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只对本片生效，不改房间或音效预设。
 
@@ -673,3 +673,26 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 `undo` 为空或 `{undo_id,remaining_ms,scope,pending}`。仅保留最近一次，最多 10 秒。`pending:true` 表示尚未取得公共跳转确认，可短暂等待后重查状态，提前撤回返回 `BUSY`。过期、被取代或已使用返回 `STALE_SEEK`，影片变化返回 `STALE_MEDIA`。切片、会话或校准变化后不可沿用旧凭据。
 
 新服务器快照带 `seek_undo:true`。服务端仅为发起者临时保留其上次公共跳转前的位置，收到 `undo_seek` 时重新检查条目、权限、版本和期限。期间有人改变公共时间线就拒绝，不能用撤回覆盖朋友的新操作。旧服务器仍可正常跳转及个人撤回，公共撤回不可用。私人回看位置、校准偏移和本地凭据不参与公共撤回。
+
+## 本机轨道记忆与字幕编码
+
+按快照 `player.capabilities.track_preferences` 和 `player.capabilities.subtitle_encoding` 分别判断支持情况。旧桥或能力缺失时隐藏对应设置，保留原来的选轨操作。以下设置只保存在本机，不修改房间协议。
+
+- `control.track_preferences {}` 返回 `{audio,subtitle}`。写入时传一项或两项，如 `{"audio":"jpn","subtitle":"zh-Hans"}`，返回更新后的两项。语言码允许 2–3 个字母和可选的 2–4 字母子标签，统一为小写，`_` 转成 `-`。空串表示跟随播放器。下次加载生效，优先使用该片能匹配的选择，其次首选语种，最后跟随播放器。
+- `control.track_preferences {"clear":true}` 清空单片记忆，保留首选语种。清空语种另传 `{"audio":"","subtitle":""}`。`track-preferences.json` 最多记录 100 部的标识摘要、轨道选择、主字幕显隐、延迟与编码偏好。关闭观看记录、直播和临时替代片源不使用单片记忆。不会按历史路径打开字幕，无法自动发现的外挂需再次选择。
+- `encoding` 为空串表示无识别结果，`converted` 表示在使用临时副本。只有 `can_recode === true` 的本机外挂轨可发送 `control.subtitle {"entry":7,"id":3,"encoding":"Big5"}`，成功后以完整返回值替换列表，轨道 ID 可能变化。保持原有 `window.open_subtitle {entry}`，网页不得直接指定路径。
+- 支持 `auto`、`UTF-8`、`UTF-16LE`、`UTF-16BE`、`GB18030`（含 `GBK`）、`Big5`、`Shift-JIS`。仅处理不超过 16 MiB 的本地 SRT、ASS、SSA、VTT 和 LRC。旧编码推断可能有歧义，允许手动纠正。播放器按需读取临时 UTF-8 文件，不改原件、全局编码或托管弹幕。
+
+## 浏览器侧栏投送
+
+仅由已登记的本机 Native Messaging 主机处理，来源为 `entry:browser-ext`。扩展从用户选中的网页提取公开链接，不转发 Cookie、请求头、播放器直链或跟踪参数。手填链接与原有右键个人收藏仍按个人数据对待。详见 [扩展安装及登记](../extension/README.md)。
+
+| 请求 | 参数 | 约束 |
+| --- | --- | --- |
+| `queue.add` | 沿用原参数并设 `select:false` | 加入个人片单，保持当前播放 |
+| `browser.room.add` | `{url,room_session}` | 只接受规范化公开链接。明确选择当前房间才可调用，以 `play:false` 入队，断开或房间已变时拒绝，不跨房重试 |
+| `browser.series.resolve` | `{url}` | 用户点击选集后才解析 B 站视频、合集或 YouTube 公开播放列表 |
+| `browser.series.page` | `{token,offset}` | 从 0 起，按实返条数翻页，单页最多 50 条并受大小限制 |
+| `browser.series.add` | `{token,indices,target,room_session?}` | `indices` 为从 1 起的序号。`target` 为 `personal` 或 `room`，仅后者必须带当前房间会话。不可提交任意分集地址 |
+
+选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。

@@ -153,6 +153,18 @@ def prepare_online(folder, text):
     return "".join(lines)
 
 
+def stage_tools(folder):
+    # Deliberately exclude development assets, local profiles and build artifacts.
+    dest = folder / "tools"
+    copy(ROOT / "tools/backup_profile.py", dest / "backup_profile.py")
+    (dest / "备份个人资料.cmd").write_text((HERE / "backup_profile.cmd").read_text(encoding="ascii"),
+                                       encoding="ascii", newline="\r\n")
+    copy(ROOT / "docs/PROFILE_BACKUP.md", dest / "PROFILE_BACKUP.md")
+    for name in ("manifest.json", "background.js", "protocol.js", "pages.js", "sidepanel.html",
+                 "sidepanel.js", "sidepanel.css", "README.md"):
+        copy(ROOT / "extension" / name, dest / "extension" / name)
+
+
 def stage_backend(scripts, dest):
     for name in (HERE / "backend-files.txt").read_text(encoding="utf-8").splitlines():
         rel = Path(name)
@@ -183,6 +195,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
         copy(DESKTOP / "app" / name, folder / "interface" / name)
     check_pages(folder / "interface")
     stage_backend(scripts, dest)
+    stage_tools(folder)
     subprocess.run([sys.executable, "-I", "-B", str(ROOT / "tools/build_market.py"), "--check"], check=True)
     copy(ROOT / "market/index.v3.json", dest / "yqk/market/index.v3.json")
     edit(dest / "main.lua", "if IS_WINDOWS then return { 'pythonw', 'pyw', 'python', 'py' } end",

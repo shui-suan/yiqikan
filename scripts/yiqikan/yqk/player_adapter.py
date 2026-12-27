@@ -16,7 +16,8 @@ def capabilities(engine):
     embedded = engine == "mpv"
     return dict(embedded_video=embedded, hall=embedded, audio_filter=embedded,
                 subtitle_style=embedded, sub_delay=embedded, subtitles=embedded,
-                audio_tracks=embedded, preview_frames=embedded, live=embedded,
+                audio_tracks=embedded, track_preferences=embedded, subtitle_encoding=embedded,
+                preview_frames=embedded, live=embedded,
                 quality=embedded, brightness=embedded, danmaku=embedded,
                 online_video=embedded, sleep_fade=embedded,
                 room=True, seek=True, rate=True, source_offset=True, seek_undo=True, room_diagnostics=True,
