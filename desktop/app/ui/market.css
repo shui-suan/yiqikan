@@ -605,7 +605,9 @@
     linear-gradient(#1b2342, #4a4168 42%, #b5706a 70%, #f0c58a 84%, #c99a74);
 }
 /* 外观页的跳转标签，在滚动区外面，不用铺底色。窗口太矮时让给内容 */
-.mk-jump { display: flex; flex-shrink: 0; gap: 2px; padding: 6px calc(var(--mk-gutter) - 4px) 0; }
+.mk-jump { display: flex; flex-shrink: 0; gap: 2px; padding: 6px calc(var(--mk-gutter) - 4px) 4px; }
+.mk-jump:not([hidden]) ~ .mk-content > .mk-shelf:first-child { padding-top: 6px; }
+.mk-shelf[data-shelf] { scroll-margin-top: -1px; }          /* 跳过去时，上沿的分隔线藏在外面 */
 .yqk-market .mk-jump .yqk-btn { flex: 1; height: 24px; min-height: 0; padding: 0 4px; border-radius: 99px; font-size: 11.5px; color: var(--mk-muted); }
 .yqk-market .mk-jump .yqk-btn[aria-current=true] { background: var(--mk-tint); color: var(--mk-ink); font-weight: 600; }
 @media (max-height: 480px) { .mk-jump { display: none; } }
