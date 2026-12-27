@@ -3428,7 +3428,7 @@ const watching = async (p, choose, preset = "solo") => {
     await mock.request("control.pause", {});
     mock.request = async (type, d) => { asked.push([type, d]); return stub[type] ? stub[type](d) : ask.call(mock, type, d); };
   });
-  await p.waitForSelector("#yqk-btn-marks:not([hidden])");
+  if (preset !== "missing") await p.waitForSelector("#yqk-btn-marks:not([hidden])");
 };
 const plant = (p, list) => p.evaluate(async list => {
   for (const [pos, note = "", highlight = false] of list) await YqkPreview.mock.request("bookmark.add", { entry: now().entry, pos, note, highlight });
@@ -3724,6 +3724,193 @@ check("票根照着后端给的画，复制和保存的是原文，不发到聊�
   await p.waitForFunction(() => /请先用「复制」/.test(document.body.innerText));
   await p.click('[data-mark-act="back"]');
   assert.equal(await p.locator(".mark-row").count(), 2);
+});
+
+const moves = p => p.evaluate(() => asked.filter(([t, d]) => t === "plugin.call" && d.action === "room.source_offset").map(([, d]) => d.args));
+const openAlign = async p => { await p.click("#yqk-btn-sub"); await p.click('.tool-caption-tabs [data-action="align"]'); await p.waitForSelector(".align-box"); };
+
+check("缺片能选自己的版本顶上：只带房间编号去问，弹窗开着不重复问，取消不出声，换了片或旧版本都说明白", async (p, act, choose) => {
+  await watching(p, choose, "missing");
+  const pick = p.locator('#yqk-stage-banner [data-act="room-substitute"]'), asks = () => p.evaluate(() => sent("window.open_substitute").map(([, d]) => d));
+  await p.waitForSelector('[data-act="room-substitute"]');
+  assert.match(await p.innerText("#yqk-stage-banner"), /未找到房间影片[\s\S]*重新扫描[\s\S]*选择本机视频/);
+  const room = await p.evaluate(() => { const r = YqkPreview.app.getState().room; return { room_session: r.session, room_item_id: String(r.currentItemId) }; });
+  await p.evaluate(() => { stub["window.open_substitute"] = () => new Promise((yes, no) => { window.reply = yes; window.refuse = no; }); });
+  await pick.click();
+  await p.waitForFunction(() => document.querySelector('[data-act="room-substitute"]').disabled);
+  await p.evaluate(() => document.querySelector('[data-act="room-substitute"]').click());
+  assert.deepEqual(await asks(), [room], "只带会话和条目两项，不带路径，也不问第二次");
+  await p.evaluate(() => reply({ cancelled: true }));
+  await p.waitForFunction(() => !document.querySelector('[data-act="room-substitute"]').disabled);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().toast), null, "取消不用提示");
+  for (const [code, words] of [["BAD_REQUEST", /还不能选本机视频/], ["STALE_ROOM", /房间已经换了影片/], ["LOAD_FAILED", /磁盘掉线了/]]) {
+    await pick.click();
+    await p.waitForFunction(() => document.querySelector('[data-act="room-substitute"]').disabled);
+    await p.evaluate(code => refuse({ code, message: "磁盘掉线了" }), code);
+    await p.waitForFunction(words => new RegExp(words).test(YqkPreview.app.getState().toast?.text || ""), words.source);
+  }
+  assert.equal((await asks()).length, 4, "出错不自动重试");
+  // 用不上的时候不露面：不是这一条、是在线视频、正在加载、旧版后端
+  const base = { current: { id: "rm_sync_1", kind: "file" }, missing: { id: "rm_sync_1", label: "SyncCheck.mkv" }, loading: false, substitute: false };
+  for (const more of [{ missing: { id: "rm_other", label: "别的.mkv" } }, { current: { id: "rm_sync_1", kind: "url" } }, { loading: true }]) {
+    await pushRoomState(p, { ...base, ...more });
+    assert.deepEqual([await pick.count(), await p.locator('[data-act="room-rescan"]').count()], [0, 1], JSON.stringify(more));
+    await pushRoomState(p, base);
+    assert.equal(await pick.count(), 1);
+  }
+  await p.evaluate(() => { YqkPreview.app.getState().room.canPick = false; });
+  await pushRoomState(p, { current: base.current, missing: base.missing, missing_file: "旧版后端.mkv" });
+  assert.equal(await pick.count(), 0);
+  await pushRoomState(p, base);
+  // 选好了：片子开起来，小标说明放的是替代片源
+  await p.evaluate(() => { delete stub["window.open_substitute"]; });
+  await pick.click();
+  await p.waitForFunction(() => /替代片源/.test(document.querySelector('#yqk-deck [data-tool="align"]')?.textContent || ""));
+  assert.equal(await p.locator('[data-act="room-rescan"]').isVisible(), false);
+});
+
+check("片源校准只在房间点播时露面，连点几下合成一次，能直接填秒数，忙就等、出错不重发", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  const tab = p.locator('.tool-caption-tabs [data-action="align"]'), value = () => p.inputValue(".align-set input"), chip = p.locator('#yqk-deck [data-tool="align"]');
+  await openAlign(p);
+  assert.deepEqual([await value(), await chip.count(), await p.getAttribute('[data-align="0"]', "aria-disabled")], ["0", 0, "true"]);
+  const ids = await p.evaluate(() => { const s = YqkPreview.app.getState(); return { room_session: s.room.session, room_item_id: String(s.room.currentItemId), entry: s.playback.entry }; });
+  await p.evaluate(() => { asked.length = 0; const b = document.querySelector('[data-align="1"]'); for (let i = 0; i < 4; i++) b.click(); });
+  assert.equal(await value(), "4", "数字马上跟手");
+  await p.waitForFunction(() => /\+4\.0 秒/.test(document.querySelector('#yqk-deck [data-tool="align"]')?.textContent || ""));
+  let sentMoves = await moves(p);
+  assert(sentMoves.length <= 2 && sentMoves.reduce((n, m) => n + m.step, 0) === 4, JSON.stringify(sentMoves));
+  assert.deepEqual(Object.keys(sentMoves[0]).sort(), ["entry", "room_item_id", "room_session", "step"]);
+  assert.deepEqual({ room_session: sentMoves[0].room_session, room_item_id: sentMoves[0].room_item_id, entry: sentMoves[0].entry }, ids);
+  // 填数：回车生效，范围外和空着不发
+  await p.evaluate(() => { asked.length = 0; });
+  await p.fill(".align-set input", "-5.033");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => /−5\.0 秒/.test(document.querySelector('#yqk-deck [data-tool="align"]')?.textContent || ""));
+  for (const bad of ["601", ""]) {
+    await p.fill(".align-set input", bad);
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => /−600 到 600/.test(YqkPreview.app.getState().toast?.text || ""));
+  }
+  assert.deepEqual((await moves(p)).map(m => m.offset), [-5.033]);
+  await p.click('[data-align="0"]');
+  await p.waitForFunction(() => !document.querySelector('#yqk-deck [data-tool="align"]'));
+  assert.deepEqual([(await moves(p)).at(-1).reset, await value(), await p.evaluate(() => document.activeElement.tagName)], [true, "0", "DIV"], "点完焦点不留在按钮上，空格还是暂停");
+  // 上一下还没落稳就等一等再发，不会加两次。别的错误说一声，不重发
+  await p.evaluate(() => { asked.length = 0; let busy = 2; stub["plugin.call"] = d => { if (d.action === "room.source_offset" && busy-- > 0) throw { code: "BUSY", message: "正在同步" }; delete stub["plugin.call"]; return YqkPreview.mock.request("plugin.call", d); }; });
+  await p.click('[data-align="0.1"]');
+  await p.waitForFunction(() => /\+0\.1 秒/.test(document.querySelector('#yqk-deck [data-tool="align"]')?.textContent || ""));
+  await p.evaluate(() => { asked.length = 0; stub["plugin.call"] = d => { throw { code: "STALE_MEDIA", message: "影片已切换，请重新校准" }; }; });
+  await p.click('[data-align="1"]');
+  await p.waitForFunction(() => /影片已切换/.test(YqkPreview.app.getState().toast?.text || ""));
+  assert.deepEqual([(await moves(p)).length, await value()], [1, "0.1"]);
+  await p.evaluate(() => { delete stub["plugin.call"]; });
+  // 直播、自己看别的、旧版后端：收起来，J 里也没有这一页
+  const gone = async why => { await p.waitForFunction(() => document.querySelector("#yqk-tools").hidden && !document.querySelector('#yqk-deck [data-tool="align"]'), null, { timeout: 3000 }).catch(() => assert.fail(why)); };
+  await p.evaluate(() => { const live = now().live; film({ live: true }); film.back = () => film({ live }); });
+  await gone("直播时还在");
+  await p.evaluate(() => film.back());
+  await p.waitForSelector('#yqk-deck [data-tool="align"]');
+  await openAlign(p);
+  await pushRoomState(p, { following: false, replay: false });
+  await gone("自己看别的片时还在");
+  await p.click("#yqk-btn-sub");
+  assert.equal(await tab.isVisible(), false);
+  await pushRoomState(p, { following: true });
+  await p.waitForFunction(() => !document.querySelector('.tool-caption-tabs [data-action="align"]').hidden);
+  await p.evaluate(() => { YqkPreview.app.getState().room.canAlign = false; });
+  await pushRoomState(p, { name: "旧版后端" });
+  await p.waitForFunction(() => document.querySelector('.tool-caption-tabs [data-action="align"]').hidden);
+});
+
+check("打板：弹层不挡进度条也不会一碰就收，拖到同一幕才亮，对齐后自动回到同看，小标能点开点收", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  await openAlign(p);
+  await settled(p);
+  const slate = p.locator('[data-align="slate"]'), done = () => p.locator(".align-slate li").evaluateAll(all => all.map(li => li.dataset.done));
+  assert.deepEqual([await slate.getAttribute("aria-disabled"), await done()], ["true", ["false", "false"]]);
+  await slate.evaluate(el => el.click());
+  assert.equal((await moves(p)).length, 0, "还在同看时没什么可对的");
+  const box = async sel => p.locator(sel).evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom, width: r.width }; });
+  assert((await box("#yqk-tools")).bottom <= (await box("#yqk-deck")).top, "大窗里弹层在播控栏上面");
+  await p.evaluate(() => YqkPreview.mock.request("control.pause", {}));
+  const bar = await box("#yqk-seek");
+  await p.keyboard.down("Shift");
+  await p.mouse.move(bar.left + bar.width * .5, (bar.top + bar.bottom) / 2);
+  await p.mouse.down();
+  await p.mouse.move(bar.left + bar.width * .55, (bar.top + bar.bottom) / 2, { steps: 4 });
+  await p.mouse.up();
+  await p.keyboard.up("Shift");
+  await p.waitForFunction(() => YqkPreview.app.getState().room.replay && document.querySelector('[data-align="slate"]')?.getAttribute("aria-disabled") === "false");
+  assert.equal(await p.locator("#yqk-tools").isVisible(), true, "拖进度条时弹层要留着");
+  await pushRoomState(p, { playback: { paused: true, pos: 24, room_pos: 24, rate: 1, ts: Date.now() / 1000 } });
+  assert.deepEqual(await done(), ["true", "true"]);
+  const mine = await p.evaluate(() => { asked.length = 0; return now().pos; }), theirs = await p.evaluate(() => YqkPreview.mock.sim?.room.room_pos ?? null);
+  await slate.click();
+  await p.waitForFunction(() => /打板！我的片源 \+\d+\.\d+ 秒/.test(document.querySelector("#yqk-meter").innerText) && YqkPreview.app.getState().room.following);
+  const all = await moves(p), shown = Number((await p.innerText('#yqk-deck [data-tool="align"]')).match(/\+([\d.]+)/)[1]);
+  assert.deepEqual(all.map(m => [m.calibrate, Object.keys(m).length]), [[true, 4]], "只发一次，进度由后端自己取");
+  assert.deepEqual(await p.evaluate(() => asked.filter(([t, d]) => /seek|room\.back/.test(t + (d?.action || ""))).length), 0, "不用再补一次回房");
+  assert(shown > 20 && shown < mine, shown + " / " + mine + " / " + theirs);
+  assert.equal(await slate.getAttribute("aria-disabled"), "true");
+  // 房间停着时没有同步标，校准的小标还在
+  await p.evaluate(() => YqkPreview.mock.request("control.pause", {}));
+  await pushRoomState(p, { hall: true, playback: { paused: true, pos: 24 + shown, room_pos: 24, rate: 1, ts: Date.now() / 1000 } });
+  assert.equal(await p.locator('#yqk-deck [data-tool="align"]').isVisible(), true);
+  // 小标：点一下收，再点一下开。点别处照样收
+  const chip = p.locator('#yqk-deck [data-tool="align"]');
+  await chip.click();
+  assert.equal(await p.locator("#yqk-tools").isVisible(), false);
+  await chip.click();
+  assert.equal(await p.locator(".align-box").isVisible(), true);
+  await p.mouse.click(300, 300);
+  assert.equal(await p.locator("#yqk-tools").isVisible(), false);
+  // 窗口矮时放不下，至少让开进度条
+  await p.setViewportSize({ width: 960, height: 430 });
+  await chip.click();
+  await settled(p);
+  const tools = await box("#yqk-tools");
+  assert(tools.top >= 0 && tools.bottom <= (await box(".yqk-seek-stack")).top + 1, JSON.stringify(tools));
+});
+
+check("票根默认不带备注，勾上才带，每次打开都从不带开始，预览还原符号、复制的是原文", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  await plant(p, [[8, "伏笔 <br> **留意** a\\b"], [40, "", true]]);
+  const line = "- 00:00:08.000 · 书签 01 · 伏笔 &lt;br&gt; \\*\\*留意\\*\\* a\\\\b";
+  await p.evaluate(line => {
+    window.copied = [];
+    stub["bookmark.export"] = d => ({ entry: d.entry, filename: "Yiqikan.md", markdown: "# 一起看 · 观影票根\n\n**影片** 本机影片\n\n## 书签（2）\n\n" + (d.include_notes ? line : line.split(" · 伏笔")[0]) + "\n- 00:00:40.000 · 高能 02\n" });
+    stub["window.copy_text"] = d => { copied.push(d.text); return {}; };
+  }, line);
+  await p.click("#yqk-btn-marks");
+  await p.click('[data-mark-act="ticket"]');
+  const more = p.locator('[data-mark-act="notes"]'), ticket = p.locator(".mark-ticket"), asks = () => p.evaluate(() => sent("bookmark.export").map(([, d]) => "include_notes" in d ? d.include_notes : "没带"));
+  assert.deepEqual([await more.getAttribute("role"), await more.getAttribute("aria-checked"), await asks()], ["checkbox", "false", ["没带"]]);
+  assert.doesNotMatch(await ticket.innerText(), /伏笔/);
+  await more.click();
+  await p.waitForFunction(() => document.querySelector('[data-mark-act="notes"]').getAttribute("aria-checked") === "true");
+  assert.match(await ticket.innerText(), /伏笔 <br> \*\*留意\*\* a\\b/);
+  assert.equal(await ticket.locator("li br, li strong").count(), 0, "备注只当文字画");
+  assert.match(await p.innerText(".mark-body"), /已附带备注，分享前请自行核对/);
+  assert.doesNotMatch(await p.innerText(".mark-body"), /已脱敏/);
+  await p.click('[data-mark-act="copy"]');
+  await p.waitForFunction(() => copied.length === 1);
+  assert((await p.evaluate(() => copied[0])).includes(line));
+  // 换不成就停在原样，勾选不骗人
+  await p.evaluate(() => { const old = stub["bookmark.export"]; stub["bookmark.export"] = () => { stub["bookmark.export"] = old; throw { code: "BUSY", message: "稍后再试" }; }; });
+  await more.click();
+  await p.waitForFunction(() => /稍后再试/.test(document.body.innerText));
+  assert.deepEqual([await more.getAttribute("aria-checked"), /伏笔/.test(await ticket.innerText())], ["true", true]);
+  await more.click();
+  await p.waitForFunction(() => document.querySelector('[data-mark-act="notes"]').getAttribute("aria-checked") === "false");
+  assert.doesNotMatch(await ticket.innerText(), /伏笔/);
+  await more.click();
+  await p.waitForFunction(() => document.querySelector('[data-mark-act="notes"]').getAttribute("aria-checked") === "true");
+  await p.click('[data-mark-act="back"]');
+  await p.click('[data-mark-act="ticket"]');
+  await p.waitForSelector(".mark-ticket");
+  assert.equal(await more.getAttribute("aria-checked"), "false");
+  assert.deepEqual((await asks()).at(-1), "没带");
 });
 
 check("小面板进了房把顶栏让给房间名，四个字能全露出来，太长时悬停看全名", async (p, act, choose) => {

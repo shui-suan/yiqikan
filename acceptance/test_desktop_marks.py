@@ -117,7 +117,8 @@ async def bookmarks(host, player, guest, viewer):
     await open_tool(player, "#yqk-btn-marks")
     await player.until(ROWS + ".length===4", 4)
     rows = await player.js(ROWS)
-    assert rows == sorted(rows) and rows[-1] == "00:20 面板这边加的", rows
+    times = [row.split()[0] for row in rows]            # 同一秒里的两个书签，文字先后不算数
+    assert times == sorted(times) and rows[-1] == "00:20 面板这边加的", rows
     assert await player.js("q('.marks-box').innerText.includes('只有自己跳过去，朋友继续看')")
     await click(player, ".mark-go")
     await player.until("room.private && last.pos<6", 5)

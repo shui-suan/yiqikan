@@ -71,6 +71,7 @@
       sleep: { rev: 0, active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false },
       voice: 1,
       captions: { visible: true, delay: 0, id: 1 },
+      offset: 0, substitute: false,
       marks: {}, markSeq: 0,                    // 书签按影片分开放
       queueRev: 1,
       queue: [],
@@ -225,7 +226,7 @@
         owner: sim.room.owner || "",
         trash_count: (sim.room.trash || []).length,
         playback: sim.room.room_item
-          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos, rate: sim.room.room_rate || 1, ts: Date.now() / 1000 } : null,
+          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos + sim.offset, room_pos: sim.room.room_pos, rate: sim.room.room_rate || 1, ts: Date.now() / 1000 } : null,
         name: sim.room.name,
         me: sim.room.me,
         invite: sim.room.invite,
@@ -239,6 +240,10 @@
         sync_text: sim.room.sync_text,
         missing_file: sim.room.missing_file,
         current_id: sim.room.current_id,
+        current: sim.room.room_item ? { id: sim.room.current_id, kind: sim.room.room_item.kind } : null,
+        missing: sim.room.missing_file ? { id: sim.room.current_id, label: sim.room.missing_file } : null,
+        source_offset: sim.offset,
+        substitute: sim.substitute,
         members: sim.room.members.map(function (m) {
           return Object.assign({}, m, m.me ? { ready: sim.room.ready, private_viewing: !sim.room.following } : {});
         }),
@@ -304,6 +309,8 @@
 
     function loadItemIntoPlayback(item, startPos) {
       endChase();
+      sim.offset = 0;                                                                // 换了片，校准和替代片源都作废
+      sim.substitute = false;
       sim.playback = {
         loaded: true,
         entry: ++mediaSeq,
@@ -476,6 +483,15 @@
         return { copied: true };
       }
 
+      if (type === "window.open_substitute") {                                       // 预览页当作选好了一个多 5 秒片头的版本
+        sim.room.missing_file = "";
+        sim.room.following = true;
+        loadItemIntoPlayback(sim.room.room_item, sim.room.room_pos);
+        sim.substitute = true;
+        pushRoom();
+        pushPlayback();
+        return { substitute: true };
+      }
       if (type === "window.save_text") return { saved: false, cancelled: true };      // 预览页没有保存窗口
 
       if (type === "window.copy_image") {
@@ -824,7 +840,7 @@
           return { entry: entry, item: Object.assign({}, item) };
         }
         if (type === "bookmark.export") return { entry: entry, filename: "Yiqikan.md", markdown: "# 一起看 · 观影票根\n\n**影片** " + (pb.kind === "url" ? "在线影片" : "本机影片") + "\n\n## 书签（" + all.length + "）\n\n" +
-          all.map(function (m, i) { return "- " + new Date(m.pos * 1000).toISOString().slice(11, 23) + " · " + (m.highlight ? "高能 " : "书签 ") + String(i + 1).padStart(2, "0") + "\n"; }).join("") };
+          all.map(function (m, i) { return "- " + new Date(m.pos * 1000).toISOString().slice(11, 23) + " · " + (m.highlight ? "高能 " : "书签 ") + String(i + 1).padStart(2, "0") + (p.include_notes && m.note ? " · " + m.note.replace(/([\\*_])/g, "\\$1") : "") + "\n"; }).join("") };
         if (at < 0) throw { code: "BOOKMARK_NOT_FOUND", message: "这个书签已不在了" };
         if (type === "bookmark.remove") {
           all.splice(at, 1);
@@ -1193,7 +1209,9 @@
           }
           sim.room.waiting = false;
           sim.room.following = true;
-          loadItemIntoPlayback(sim.room.room_item, sim.room.room_pos);
+          const own = sameAsRoom() ? [sim.offset, sim.substitute] : [0, false];        // 回看的就是这一部，校准还算数
+          loadItemIntoPlayback(sim.room.room_item, sim.room.room_pos + own[0]);
+          [sim.offset, sim.substitute] = own;
           pushPlayback();
           pushRoom();
           return makeRoomPayload();
@@ -1268,6 +1286,16 @@
           pushRoom();
           pushRoomTrash();
           return { total: 0 };
+        }
+        if (act === "room.source_offset") {
+          if (a.room_item_id !== String(sim.room.current_id)) throw { code: "STALE_ROOM", message: "房间放映内容已变更" };
+          if (a.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "请先加载当前房间影片，再进行本机校准" };
+          sim.offset = Number((a.reset ? 0 : a.calibrate ? sim.playback.pos - sim.room.room_pos : "step" in a ? sim.offset + a.step : a.offset).toFixed(3));
+          sim.room.following = true;
+          sim.playback.pos = Math.max(0, sim.room.room_pos + sim.offset);
+          pushPlayback();
+          pushRoom();
+          return makeRoomPayload();
         }
         if (act === "room.rescan") {
           sim.room.missing_file = "";

@@ -250,6 +250,9 @@
         latencyMs: null,
         syncText: "",
         missingFile: "",
+        missingId: null,          // 缺的那一条能不能自己选文件顶上，能就是它的编号
+        canPick: false, substitute: false,
+        canAlign: false, sourceOffset: 0,
         untrusted: null,
         failed: null,
         currentItemId: null,
@@ -1377,6 +1380,10 @@
       if (data.latency_ms !== undefined) r.latencyMs = data.latency_ms;
       if (typeof data.sync_text === "string") r.syncText = data.sync_text;
       if (data.missing_file !== undefined) r.missingFile = data.missing_file || "";
+      if ("missing" in data) r.missingId = data.missing && data.current?.kind === "file" && String(data.missing.id) === String(data.current.id) ? String(data.missing.id) : null;
+      // 旧版后端没有这两个字段，入口就不出现
+      if ("substitute" in data) { r.canPick = true; r.substitute = !!data.substitute; }
+      if ("source_offset" in data) { r.canAlign = true; r.sourceOffset = Number(data.source_offset) || 0; }
       if ("untrusted" in data) r.untrusted = data.untrusted;
       if ("failed" in data) r.failed = data.failed;
       if (data.current_id !== undefined) r.currentItemId = data.current_id;
@@ -1414,6 +1421,9 @@
         unread = 0;
         r.following = false;
         r.missingFile = "";
+        r.missingId = null;
+        r.canPick = r.substitute = r.canAlign = false;
+        r.sourceOffset = 0;
         r.untrusted = r.failed = null;
         r.catchup = null;
         r.replay = false;
@@ -2808,10 +2818,31 @@
           '</div>' +
           '<div class="yqk-banner-actions">' +
             '<button type="button" class="yqk-btn plain sm" data-act="room-rescan">' + icon("refresh", 13) + '重新扫描</button>' +
+            (st.room.canPick && st.room.missingId && !st.room.loading
+              ? '<button type="button" class="yqk-btn primary sm" data-act="room-substitute" title="选一个你自己的版本，朋友看不到文件名"' + (picking ? " disabled" : "") + '>' + icon("folder", 13) + '选择本机视频…</button>' : "") +
           '</div>';
         return;
       }
       elStageBanner.hidden = true;
+    }
+
+    /** 缺片时用自己手上的版本顶上。文件由宿主弹窗挑，网页拿不到路径。挑的时候房间换了片，后端会拒绝旧的那次。 */
+    let picking = false;
+    async function pickSubstitute() {
+      const ids = { room_session: st.room.session, room_item_id: st.room.missingId };
+      if (picking || !ids.room_item_id) return;
+      picking = true;
+      renderStageBanner();
+      try {
+        const got = await client.request("window.open_substitute", ids);
+        if (got?.substitute) showToast("ok", "正在打开你选的片源，开头对不上可以打板校准");
+      } catch (err) {
+        showToast("warn", err?.code === "BAD_REQUEST" ? "这个版本还不能选本机视频，请更新一起看"
+          : /^STALE_/.test(err?.code) ? "房间已经换了影片，刚才选的没有用上" : err?.message || "没能打开这个文件，请换一个再试");
+      } finally {
+        picking = false;
+        renderStageBanner();
+      }
     }
 
     /** 画面还没出来。等太久就放行，免得一直挡着。 */
@@ -2982,6 +3013,11 @@
           (hasRoomTarget
             ? '<button type="button" class="yqk-btn primary sm yqk-deck-back" data-act="room-back">回到房间</button>'
             : "");
+      }
+      const align = tools.align?.chip() || "";      // 房间暂停或在放映厅里没有同步标，校准的小标照样要有
+      if (align) {
+        rightKey += "|" + align;
+        rightHtml = '<button type="button" class="yqk-btn plain sm yqk-deck-back yqk-num" data-tool="align" title="我的片源和房间的时间差，点开校准">' + esc(align) + '</button>' + rightHtml;
       }
       if (rightKey !== lastDeckRightKey) {
         lastDeckRightKey = rightKey;
@@ -4685,6 +4721,9 @@
             await syncCall("room.rescan", {});
             showToast("info", "正在重新扫描本地媒体文件夹…");
           } catch (err) { showToast("error", (err && err.message) || "重新扫描失败"); }
+          return;
+        case "room-substitute":
+          await pickSubstitute();
           return;
         case "copy-invite":
           await copyInviteText(st.room.invite);

@@ -19,7 +19,7 @@
     let entry = null, items = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
     let loading = false, again = false, tries = 0, timer = 0, saving = false, choosing = false, dropped = null;
     let text = "", hot = false, at = null, editing = null;                       // 表单：备注、高能、停住的时刻、正在改哪一条
-    let ticket = null, box = null;                                               // 票根的 Markdown，box 是开着的弹层
+    let ticket = null, noted = false, box = null;                                // 票根的 Markdown，noted 是带不带备注，box 是开着的弹层
     let flags = null, drawn = 0, shape = "", known = null;                        // known 是上次画过的，新插的才弹一下
 
     // 直播和读不到片长的影片没有固定的时间轴。面板里没有进度条，也不查。
@@ -169,15 +169,23 @@
         if (m = /^# (.+)$/.exec(line)) card.append(make("strong", "", m[1]));
         else if (m = /^\*\*(.+?)\*\* (.+)$/.exec(line)) card.append(make("p", "", m[2]));
         else if (m = /^- (\S+) · (.+)$/.exec(line)) {
-          const li = make("li", /^高能/.test(m[2]) ? "hot" : "");
-          li.append(make("span", "", m[2]), make("b", "yqk-num", m[1]));
+          // 备注里的特殊符号在文件里转义过，预览时还原成原来的样子
+          const li = make("li", /^高能/.test(m[2]) ? "hot" : ""), [, name, more] = /^(\S+ \S+)(?: · (.*))?$/.exec(m[2]) || [0, m[2]];
+          const words = make("span", "", name);
+          if (more) words.append(make("em", "", more.replace(/\\(.)/g, "$1").replace(/&(lt|gt|quot|amp|#39);/g, (_, c) => ({ lt: "<", gt: ">", quot: '"', amp: "&", "#39": "'" })[c])));
+          li.append(words, make("b", "yqk-num", m[1]));
           rows.push(li);
         }
       }
       const ul = make("ul");
       ul.append(...rows);
       card.append(ul);
-      body.replaceChildren(card, make("small", "", "仅本机，已脱敏：不带备注、路径、链接和房间。不会自动发给别人。"));
+      const more = make("button", "mark-more", "附带我的备注");
+      more.type = "button";
+      more.dataset.markAct = "notes";
+      more.setAttribute("role", "checkbox");
+      more.setAttribute("aria-checked", String(noted));
+      body.replaceChildren(card, more, make("small", "", noted ? "已附带备注，分享前请自行核对。" : "仅本机，已脱敏：不带备注、路径、链接和房间。不会自动发给别人。"));
       const foot = make("div", "tool-row");
       foot.innerHTML = `<button type="button" class="yqk-btn sm plain" data-mark-act="back">${icon("back", 14)}书签</button><span class="mark-out"><button type="button" class="yqk-btn sm plain" data-mark-act="copy">${icon("copy", 14)}复制</button><button type="button" class="yqk-btn sm primary" data-mark-act="save">保存 .md</button></span>`;
       body.append(foot);
@@ -270,7 +278,8 @@
       settle(target);
       if (what === "retry") { broken = ""; tries = 0; paint(); load(); }
       else if (what === "drop") run(() => drop(target.dataset.id));
-      else if (what === "ticket") run(async () => { ticket = await ask("export"); paint(); });
+      else if (what === "ticket") run(async () => { noted = false; ticket = await ask("export"); paint(); });      // 每次打开都从不带备注开始
+      else if (what === "notes") run(async () => { const next = !noted; ticket = await ask("export", next ? { include_notes: true } : {}); noted = next; paint(); });
       else keep[what]?.();
     }
     function typing(value) {

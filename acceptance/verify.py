@@ -83,6 +83,7 @@ def programs(group, env):
         yield desktop("live")
         yield desktop("sleep")
         yield desktop("marks")
+        yield desktop("align")
     if group == "single":
         yield desktop("browse", "--zip")
         yield desktop("drop")

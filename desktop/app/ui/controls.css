@@ -563,6 +563,34 @@
 :root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) .mark-ticket li.hot span { color: #ffc35c; }
 .mark-out { display: flex; gap: 6px; }
 
+#yqk-tools .mark-more { display: flex; align-items: center; gap: 8px; width: max-content; padding: 0; border: 0; background: none; color: var(--yqk-text); font: inherit; font-size: var(--yqk-fs-sm); cursor: pointer; }
+.mark-more::before { content: ""; box-sizing: border-box; width: 16px; height: 16px; border: 1.5px solid var(--yqk-text-muted); border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 13px; text-align: center; color: var(--yqk-accent-ink); }
+.mark-more[aria-checked=true]::before { content: "✓"; border-color: var(--yqk-accent); background: var(--yqk-accent); }
+.mark-ticket li { align-items: baseline; }
+.mark-ticket li b { flex: none; }
+.mark-ticket li em { display: block; font-style: normal; font-weight: 400; line-height: 1.5; padding-bottom: 4px; overflow-wrap: anywhere; color: var(--yqk-text-secondary); }
+
+/* 片源校准 */
+.align-box { display: grid; gap: 10px; min-width: 0; outline: none; }
+.align-box small { line-height: 1.6; }
+.align-box [aria-disabled=true] { opacity: .45; cursor: default; }
+.align-set { display: grid; grid-template-columns: 34px 38px minmax(0, 1fr) 38px 34px; gap: 4px; align-items: center; }
+.align-set .yqk-btn { padding: 0; font-variant-numeric: tabular-nums; }
+.align-set label { display: flex; align-items: center; justify-content: center; gap: 3px; font-size: var(--yqk-fs-sm); color: var(--yqk-accent); }
+.align-set input { width: 46px; height: 26px; padding: 0 2px; box-sizing: border-box; border: 0; border-bottom: 1px dashed var(--yqk-line-strong); border-radius: 0; outline: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; text-align: center; appearance: textfield; }
+.align-set input::-webkit-inner-spin-button { display: none; }
+.align-set input:focus { border-bottom: 1px solid var(--yqk-accent); }
+.align-slate { display: grid; gap: 9px; padding: 10px 11px 11px; border-radius: 9px; background: var(--yqk-surface-input); }
+.align-slate ol { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; counter-reset: s; font-size: var(--yqk-fs-sm); }
+.align-slate li { display: flex; align-items: center; gap: 8px; color: var(--yqk-text-secondary); counter-increment: s; }
+.align-slate li::before { content: counter(s); flex: none; box-sizing: border-box; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--yqk-line-strong); font-size: 11px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+.align-slate li[data-done=true] { color: var(--yqk-text); }
+.align-slate li[data-done=true]::before { content: "✓"; border-color: transparent; background: var(--yqk-accent-soft); color: var(--yqk-accent); font-weight: 700; line-height: 17px; }
+/* 场记板平时张着嘴，对齐成功合上一下。 */
+.clap .arm { transform: rotate(-17deg); transform-box: fill-box; transform-origin: 0 100%; }
+.clap.clapped .arm { animation: clapDown .46s cubic-bezier(.3, 0, .2, 1); }
+@keyframes clapDown { 0% { transform: rotate(-30deg); } 38%, 62% { transform: none; } 100% { transform: rotate(-17deg); } }
+
 /* 睡前定时 */
 #yqk-btn-sleep[hidden] { display: none; }
 #yqk-btn-sleep.lit { width: auto; padding: 0 8px 0 7px; gap: 5px; background: var(--yqk-accent-soft); color: var(--yqk-accent); font-size: var(--yqk-fs-sm); }

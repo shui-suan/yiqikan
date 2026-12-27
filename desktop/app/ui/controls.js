@@ -73,7 +73,8 @@
       flag.hidden = !marks.on();
       if (flag.hidden && menu === "marks") close();
     } });
-    let audio = { entry: null, tracks: [] };
+    const align = window.YqkAlign?.create({ st, client, notice, showToast });
+    let audio = { entry: null, tracks: [] }, alone = false;
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
     const fail = err => showToast("error", err?.message || "暂时无法调节");
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
@@ -232,6 +233,11 @@
       }
       paintSleep();
       marks?.watch();
+      if (menu === "align" && !align.on() && !align.busy()) close();
+      else align?.paint();
+      if (menu === "align" && alone !== st.room.replay) { alone = st.room.replay; requestAnimationFrame(place); }      // 「回到房间」出现了，让开它
+      const tab = align && panel.querySelector('.tool-caption-tabs [data-action="align"]');
+      if (tab && tab.hidden === align.on()) tab.hidden = !align.on();
       if (menu === "volume" || menu === "brightness") refreshSlider();
       if (menu === "rate") {
         const c = st.room.catchup;
@@ -344,7 +350,12 @@
       }
       const r = focusButton.getBoundingClientRect();
       const below = shell.classList.contains("hall-room") && deck.classList.contains("raised");
-      const bottom = below ? 8 : Math.min(innerHeight - 60, Math.max(8, innerHeight - r.top + 9));
+      let above = r.top;
+      if (menu === "align" && !below) {      // 校准时要拖进度条、看小标，弹层让到播控栏上面。窗口矮就只让开进度条
+        const top = Math.min(...[deck, ...deck.querySelectorAll("#yqk-deck-right")].map(el => el.getBoundingClientRect()).filter(b => b.height).map(b => b.top));
+        above = Math.min(above, panel.scrollHeight + 24 <= top ? top : $(".yqk-seek-stack").getBoundingClientRect().top);
+      }
+      const bottom = below ? 8 : Math.min(innerHeight - 60, Math.max(8, innerHeight - above + 9));
       panel.style.top = below ? r.bottom + 9 + "px" : "";
       panel.style.bottom = below ? "auto" : bottom + "px";
       panel.style.maxHeight = Math.max(60, innerHeight - bottom - (below ? r.bottom + 9 : 12)) + "px";
@@ -359,6 +370,7 @@
       panel.hidden = true;
       panel.replaceChildren();
       marks?.close();
+      align?.close();
       menu = "";
       wake();
       layout();
@@ -637,9 +649,9 @@
       if (st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
       const same = kind === menu;
       close();
-      if (same && !fresh) return;
+      if (same && !fresh || kind === "align" && !align?.on()) return;
       menu = kind;
-      const textTracks = kind === "danmaku" || kind === "subtitles" || kind === "audio";
+      const textTracks = kind === "danmaku" || kind === "subtitles" || kind === "audio" || kind === "align";
       focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
@@ -674,16 +686,17 @@
       } else if (kind === "audio") {
         subtitleEntry = st.playback.entry;
         body = '<div id="audio-list"></div>';
-      }
+      } else if (kind === "align") body = '<div class="align-box" tabindex="-1"></div>';
       else if (kind === "hall") body = hall().menu();
       else body = danmaku();
       const title = textTracks ? '<div class="tool-seg tool-caption-tabs">' +
         option('data-action="danmaku"', "弹幕", kind === "danmaku") +
         option('data-action="subtitles"', "字幕", kind === "subtitles") +
-        option('data-action="audio"' + (voices().length ? "" : " hidden"), "音轨", kind === "audio") + '</div>' : '<strong>' + titles[kind] + '</strong>';
+        option('data-action="audio"' + (voices().length ? "" : " hidden"), "音轨", kind === "audio") +
+        (align ? option('data-action="align" title="我的片源和房间差几秒"' + (align.on() ? "" : " hidden"), "校准", kind === "align") : "") + '</div>' : '<strong>' + titles[kind] + '</strong>';
       panel.innerHTML = '<div class="tool-row">' + title +
         '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">' + icon("close", 14) + '</button></div>' + body;
-      panel.setAttribute("aria-label", textTracks ? "弹幕、字幕和音轨" : titles[kind]);
+      panel.setAttribute("aria-label", textTracks ? "弹幕、字幕、音轨和校准" : titles[kind]);
       panel.hidden = false;
       if (kind === "hall") hall().bind(panel);
       else for (const input of panel.querySelectorAll("input[type=range]")) {
@@ -691,6 +704,7 @@
         paint(input);
       }
       if (kind === "marks") marks.open(panel.querySelector(".marks-box"));
+      if (kind === "align") align.open(panel.querySelector(".align-box"));
       update();
       place();
       if (kind === "quality") qualities();
@@ -953,6 +967,7 @@
       const input = e.target;
       if (menu === "sleep") return timer.typing(input.value);
       if (menu === "marks") return marks.typing(input.value);
+      if (menu === "align") return;
       if (input.type !== "range" || menu === "hall") return;
       paint(input);
       if (menu === "brightness" || menu === "volume") adjust(menu, +input.value);
@@ -963,6 +978,11 @@
       if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
       if (menu === "marks" && (target.dataset.mark || target.dataset.markAct)) { marks.click(target); return; }
       if (target.dataset.voice) { await pickAudio(target); return; }
+      if (target.dataset.align) {
+        if (!target.matches(":focus-visible")) panel.querySelector(".align-box").focus({ preventScroll: true });
+        if (target.getAttribute("aria-disabled") !== "true") await align.act(target.dataset.align);
+        return;
+      }
       if (target.dataset.rateScope) {
         rateScope = target.dataset.rateScope === "room" ? "room" : "personal";
         update();
@@ -980,7 +1000,7 @@
       try {
         if (target.closest("#subtitle-list")) { await editSubtitles(target); return; }
         switch (target.dataset.action) {
-          case "danmaku": case "subtitles": case "audio":
+          case "danmaku": case "subtitles": case "audio": case "align":
             if (menu !== target.dataset.action) show(target.dataset.action);
             break;
           case "overlay": await toggleVisibility(); break;
@@ -1057,7 +1077,8 @@
       wake();
     }, { capture: true });
     on(document, "pointerdown", e => {
-      if (menu && !panel.contains(e.target) && !focusButton.contains(e.target)) close();
+      if (menu && !panel.contains(e.target) && !focusButton.contains(e.target) &&
+          !(menu === "align" && e.target.closest('.yqk-seek-stack, [data-tool="align"]'))) close();      // 打板要边拖边对，别一碰进度条就收
       dragging = e.target.matches("input[type=range]");
       wake();
     }, { capture: true });
@@ -1116,11 +1137,12 @@
     on(panel, "submit", e => {
       e.preventDefault();
       if (e.target.matches(".mark-form")) return marks.submit();
+      if (e.target.matches(".align-set")) { panel.querySelector(".align-box").focus({ preventScroll: true }); return align.submit(); }
       if (!e.target.matches(".sleep-own")) return;
       document.activeElement?.blur();
       timer.own(e.target);
     });
-    return { event, update, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, destroy() {
+    return { event, update, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, align, destroy() {
       marks?.destroy();
       letGo();
       size.disconnect();
