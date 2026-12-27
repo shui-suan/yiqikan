@@ -544,11 +544,14 @@
     let mouse = null;                                      // 页面坐标
     const place = p => ({ x: p.x * innerWidth, y: p.y * innerHeight });
     /** 画面上的鼠标归宿主管。on 期间它会不断报位置，cursor 为 false 时藏起箭头。 */
+    let trackSeq = 0;
     async function track(want, cursor = true) {
       if (client.hall !== "layer") return mouse;
+      // 宿主回的是开始跟踪时的快照。按 Q 的同时移到座位上，先到的新坐标优先。
+      const seq = ++trackSeq, before = mouse;
       try {
         const at = await client.request("window.track", { on: want, cursor });
-        if (at && Number.isFinite(at.x)) mouse = place(at);
+        if (seq === trackSeq && mouse === before && at && Number.isFinite(at.x) && Number.isFinite(at.y)) mouse = place(at);
       } catch (e) { void e; }
       return mouse;
     }

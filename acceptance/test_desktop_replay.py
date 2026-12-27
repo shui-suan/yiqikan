@@ -33,7 +33,7 @@ async def pick(app, page, sel, path):
         await rig.file_dialog(app, path)
 
 
-async def ticket(host, player, viewer, folder):
+async def ticket(host, player, viewer, folder, pipe):
     source, receipt = Path(os.environ.get("YQK_TEST_OPEN") or folder / "朋友的票.yqk-replay.json"), folder / "回执.yqk-replay.json"
     if not source.exists():
         source.write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": TICKET}, ensure_ascii=False), encoding="utf-8")
@@ -60,7 +60,9 @@ async def ticket(host, player, viewer, folder):
     await click(player, '[data-cue-pick="1"]')
     await player.until("q('.cue small').textContent.startsWith('选好了')", 4)
     await player.until("q('.cue.is-quiz small')?.textContent==='猜对了！'", 9)
-    at = await player.js("last.pos")
+    # The panel clock can lag by one broadcast. Measure the decoder at reveal.
+    at = await pipe.get("time-pos")
+    print("reveal decoder PTS", at, "panel snapshot", await player.js("last.pos"))
     assert 7.5 < at < 10.5, at
     await shot(player, "揭晓")
     await open_tool(player, "#yqk-btn-marks")
@@ -154,7 +156,7 @@ async def verify(host, player, guest, viewer):
     try:
         await asyncio.gather(*(p.connect(timeout=3) for p in pipes))
         folder = Path(os.environ["YQK_TEST_OPEN"]).parent if os.environ.get("YQK_TEST_OPEN") else Path(host.config).parent
-        await ticket(host, player, viewer, folder)
+        await ticket(host, player, viewer, folder, pipes[0])
         await nitro(player, viewer, pipes)
         await undo(player, viewer, pipes)
         await diagnose(player, host)

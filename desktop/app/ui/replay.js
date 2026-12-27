@@ -156,10 +156,11 @@
     function choices(c) {
       const { choice, answer } = c.quiz, done = answer != null;
       c.el.classList.toggle("is-done", done);
+      c.el.setAttribute("aria-busy", String(!!c.sending && !done));
       for (const b of c.el.querySelectorAll("[data-cue-pick]")) {
         const i = Number(b.dataset.cuePick);
         b.setAttribute("aria-pressed", String(i === choice));
-        b.setAttribute("aria-disabled", String(done || choice != null));
+        b.setAttribute("aria-disabled", String(done || c.sending === true || choice != null));
         b.classList.toggle("right", done && i === answer);
         b.classList.toggle("wrong", done && i === choice && i !== answer);
       }
@@ -169,7 +170,7 @@
       if (q.answer != null) return;
       // 跳到别处了，揭晓也不会再来。题目刚到时播放位置可能还没跟上，先不急着判断
       if (performance.now() - c.born > 1500 && (t < q.at - .6 || left < -1.6)) return drop(key);
-      const words = (q.choice != null ? "选好了，" : "") + (left > 1 ? Math.ceil(Math.min(left, q.reveal_at - q.at)) + " 秒后揭晓" : "马上揭晓"), small = c.el.querySelector("small");
+      const words = (q.choice != null ? "选好了，" : c.sending ? "正在提交，" : "") + (left > 1 ? Math.ceil(Math.min(left, q.reveal_at - q.at)) + " 秒后揭晓" : "马上揭晓"), small = c.el.querySelector("small");
       if (c.full) return;
       if (small.textContent !== words) small.textContent = words;
       c.el.style.setProperty("--left", Math.max(0, Math.min(1, left / (q.reveal_at - q.at))).toFixed(3));
@@ -193,17 +194,44 @@
     }
     async function pick(c, choice) {
       const q = c.quiz;
-      if (q.choice != null || q.answer != null) return;
-      q.choice = choice;
+      if (c.sending || q.choice != null || q.answer != null) return;
+      const args = { entry, rev, id: q.id, choice }, key = "q" + q.id;
+      const current = () => entry === args.entry && rev === args.rev && cards.get(key) === c && c.quiz.answer == null;
+      c.sending = true;
       choices(c);
-      tick("q" + q.id, c);
+      tick(key, c);
       try {
-        const got = await client.request("replay.answer", { entry, rev, id: q.id, choice });
+        let got;
+        try {
+          got = await client.request("replay.answer", args);
+        } catch (err) {
+          // 外部播放器跳转时暂时没有确认位置。只在同一张票、同一道题仍开放时补交一次。
+          if (err?.code !== "STALE_MEDIA" || !st.companion) throw err;
+          for (const delay of [100, 180, 300]) {
+            await new Promise(resolve => setTimeout(resolve, delay));
+            if (!current() || c.quiz.choice != null) return;
+            let snapshot;
+            try { snapshot = await client.request("replay.get", { entry: args.entry }); }
+            catch (probe) { if (probe?.code === "STALE_MEDIA") continue; throw probe; }
+            if (!current()) return;
+            if (snapshot?.entry !== args.entry || snapshot.rev !== args.rev) { load(); return; }
+            const active = snapshot.quizzes?.find(item => item.id === q.id);
+            if (!active || active.choice != null) { accept(snapshot); return; }
+            got = await client.request("replay.answer", args);
+            break;
+          }
+          if (!got) throw err;
+        }
+        if (entry !== args.entry || rev !== args.rev) return;
         touched = true;
+        if (!current()) return;
+        c.quiz.choice = choice;
         if (got?.item?.recorded === false) { c.full = true; c.el.querySelector("small").textContent = "选好了。票已经写满，带不进回执"; }
       } catch (err) {
-        if (q.answer == null) { q.choice = null; choices(c); }
-        failed(err);
+        if (current()) failed(err);
+      } finally {
+        c.sending = false;
+        if (current()) { choices(c); tick(key, c); }
       }
     }
     /** 看完了，反应还没带走。 */
