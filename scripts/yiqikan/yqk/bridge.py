@@ -153,6 +153,7 @@ class Bridge:
         self._quality = QualitySwitch(self)
         self.sleep_timer = SleepTimer(self)
         self.seek_undo = SeekUndo(self)
+        self._spire = None  # in-memory solo route, independent of any room
         self.replay = None  # lazy, desktop-only local timeline
         self._quality_reopen_after = 0.0
         self.market = None
@@ -1494,9 +1495,13 @@ class Bridge:
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             return await self.seek_undo.command(kind, payload)
-        if kind.startswith(("bookmark.", "sleep.", "replay.")) or kind in ("control.audio_tracks", "control.audio_track"):
+        if kind.startswith(("bookmark.", "sleep.", "replay.")) or kind in (
+                "control.audio_tracks", "control.audio_track", "spire.session"):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            if kind == "spire.session":
+                from .spire_client import solo
+                return solo(self, payload)
             if kind.startswith("replay."):
                 if self.replay is None:
                     from .replay_session import ReplaySession
@@ -1543,7 +1548,7 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
-            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro", "ballot"):
+            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro", "ballot", "spire"):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)

@@ -583,6 +583,12 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - `highlight`、`pause_prompt` 无附加字段。`note` 可加晚于 `at` 的 `unlock_at`。
 - `quiz` 还须提供 2 至 6 个各 1 至 60 字的单行选项 `options`、整数 `answer` 和晚于 `at` 的 `reveal_at`。答案和作答均用零基选项序号。同一时刻最多 4 道题处于 `[at, reveal_at)`。
 
+### 离线安利票根工坊
+
+便携包根目录的 `安利票根工坊.html` 对应 [tools/replay_studio.html](../tools/replay_studio.html)。可双击打开，选本地视频预览或只用时间轴编排。导出的是上述 v1 明文文件，视频、文件名和播放路径不会附在票根里。工具不依赖本机桥，浏览器可预览的格式取决于浏览器解码能力。参见[制作与回执对照](REPLAY_STUDIO.md)。
+
+先打开原票，再单独选择回执可对照已解锁的反应。比较模式不将回执追加到原稿。猜题回执沿用 `note` 文字，文件没有可验证的答题人身份。作答对照供朋友交流，不能作为可信成绩。作者编辑页和文件本身能直接看到答案，只有播放预演及播放器按时间揭晓。
+
 ## 桌面多集与个人片单
 
 按 `player.capabilities` 的 `queue_labels`、`public_lists`、`series` 分别显示分组、公开片单和在线分集入口。缺少能力时隐藏对应入口。前两项也支持外部播放器，在线分集仅限 mpv（`PLAYER_UNSUPPORTED`）。桥要求本机桌面连接，其他入口返回 `FORBIDDEN`。
@@ -735,3 +741,51 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - 候选名称、链接和票数在投票期间公开，`by:null` 表示暂时不显示投稿人。服务器知道投稿者。显示文本使用 `textContent`。投票期间重连沿用同名、同客户端会话的席位。房主离开时终止该轮，不提前揭晓。席位限制不能证明现实身份。
 - 空票或全部被否决时不改片单。胜者排在当前影片之后，无当前影片则排首位，已存在则移动，正在播放则保持。不会切换当前片、开播或跳转。片单放不下时本轮保持开放。以常规 `playlist_updated` 为准。
 - 桥接拒绝可能返回 `NO_BALLOT`、`STALE_ROOM`、`STALE_BALLOT`、`FORBIDDEN`、`BAD_REQUEST`、`BALLOT_OPEN`、`BALLOT_SPECTATOR`、`BALLOT_FULL`、`BALLOT_DUPLICATE`、`BALLOT_UNAVAILABLE` 或 `BALLOT_BAN_USED`。服务器还会再次校验，并用原有房间错误通道提示操作过快或片单已满。发生并发变化时重新读取状态。
+
+## 放映路线
+
+放映路线从个人或房间片单挑出 3 至 5 层，逐层选片。路线的推进和播放器的控制分开。`resolve` 决定看哪一部，`complete` 表示用户已确认看完。播放、暂停、拖动进度和自然播完都不代替这两步。
+
+### 入口与回包
+
+- 单人在桌面直接调用 `spire.session`，先传 `{"op":"get"}` 获取本机状态。写操作成功直接返回完整状态，另一扇窗订阅 `playback`，从 `spire.updated` 直接读取完整状态。单人采用个人片单的字符串 ID。要播放选中项，用户确认后另调 `queue.select` 并传 `{id}`。
+- 房间使用 `plugin.call` 的 `sync` 插件，始终带当前 `room_session`。`get` 返回自己看到的完整状态。写操作返回 `{"submitted":true}` 仅表示已发送，等 `room_updated.spire` 确认。房间片单用正整数 ID，勿混用个人片单 ID。
+- 进入房间时，服务端在 `welcome` 声明 `spire:true`，客户端在 `hello` 中声明相同能力并提交非空 `sid`。仅已协商的成员能接收路线状态。无此能力或缺少 `spire` 时不展示联机入口，旧端仍可正常使用原有片单和同步。
+- 每次写入传当前状态的 `round`，它是 16 位小写十六进制字符串。推进到下一阶段后要用新值。请勿缓存投票或在重连后自动重发。`get`、`plan` 和 `report` 不传 `round`。
+
+```json
+{"plugin_id":"sync","action":"room.spire","args":{"op":"get","room_session":"0123456789abcdef01234567"}}
+```
+
+```json
+{"plugin_id":"sync","action":"room.spire","args":{"op":"start","room_session":"0123456789abcdef01234567","round":"0123456789abcdef","layers":[{"kind":"watch","ids":[11]},{"kind":"fork","ids":[21,22]},{"kind":"blind","ids":[]}]}}
+```
+
+### 操作
+
+| `op` | 额外字段 | 行为 |
+| --- | --- | --- |
+| `get` | 无 | 读取当前状态，包括空闲阶段的 `round` |
+| `plan` | `ids` | 从 3 至 12 个不重复的片单 ID 生成 `{layers}` 草案，仅在本机计算。确认后另发 `start` |
+| `start` | `layers` | 从 `idle` 或 `finished` 开始。每层含 `kind` 和 `ids`，全图 ID 不可重复。开始后进入 `choosing` |
+| `pick` | `choice` | 岔路投左传 1，投右传 2。同一席位一票，可改选。无票时不能确定，同票走左边 |
+| `submit` | `url`、可选 `title` | 仅房间盲盒层使用。与[房间投票选片](#房间投票选片)相同的规范公开点播页和短标题。每人每层一部，含预置项共限 12 部。需明确确认投稿 |
+| `resolve` | 无 | 确定影片，进入 `watching`。盲盒从非空候选池随机抽一部，未中投稿不公开。房间内当选影片排在当前影片之后，无当前影片就排首位。选中正在播放的影片则保持原位 |
+| `complete` | 无 | 给本层记一次收藏，进入下一层 `choosing`。最后一层完成后进入 `finished` |
+| `report` | 无 | 仅在 `finished` 返回 `{markdown}`，含走过的路线、岔路未选的一侧和收藏统计。复制与分享由用户决定 |
+| `cancel` | 无 | 清空本局状态，不撤销已选入房间片单的影片 |
+
+`watch` 放一个 ID，`fork` 放两个，`blind` 放 1 至 12 个。房间盲盒可以从空数组起步，等成员投稿。房间只有房主能开始、确定、完成或取消。房间的放映路线和独立投票选片不能同时进行。`ballot.phase` 为 `open` 时开始路线返回 `BALLOT_OPEN`，`spire.phase` 为 `choosing` 或 `watching` 时启动投票返回 `SPIRE_ACTIVE`。先结束或取消其中一项。
+
+开局固定参与席位，迟到者旁观。重连时要保留原 `sid` 与昵称。换房主会取消本局。服务器处理投稿时会知道来源，其他成员的路线状态看不到投稿者。已有房间片单本来就对全房公开，隐藏盲盒预置 ID 无法隐藏原片单。
+
+### 状态
+
+```json
+{"phase":"choosing","round":"0123456789abcdef","level":2,"eligible":true,"layers":[{"kind":"watch","ids":[11]},{"kind":"fork","ids":[21,22]},{"kind":"blind","ids":[]}],"votes":[1,0],"picked":1,"submitted":false,"pool":0,"path":[{"level":1,"kind":"watch","selected":11,"skipped":null,"reward":"star"}],"relics":{"star":1,"compass":0,"moon":0}}
+```
+
+- `level` 从 1 开始，空闲为 0。`eligible` 表示本人有参与资格，`votes` 依次为左右票数，`picked` 为自己的 1、2 或 `null`。`submitted` 为本人本层是否投稿，`pool` 为当前盲盒的预置项数加投稿数。抽签前才进行去重，同一候选由多个人提交仍只计一次抽签机会。所有盲盒在 `layers` 中的 `ids` 均返回空数组。不要把回包用作重开时的原始草案。
+- `path` 每层确定后追加一项。`selected` 是入选片单 ID，`skipped` 只在岔路记录另一个 ID。`reward` 在观看中为 `null`，确认完成后普通、岔路、盲盒分别获得 `star` 星章、`compass` 罗盘、`moon` 月石。`relics` 为总计。收藏仅作纪念，不授予播放器控权。
+- 战报仅使用通过白名单的公开短片名。本地文件、标记 `local_no_export` 的条目、无法匹配及不合规的标题显示「影片已隐藏」。战报无链接、路径、原始 ID 和投稿人。使用纯文本展示，分享前由用户核对内容。
+- 碰到 `STALE_ROOM` 或 `STALE_SPIRE` 请重新读取状态并让用户确认。`SPIRE_ACTIVE` 表示已有未完成的路线。`SPIRE_PHASE` 表示阶段不符，`SPIRE_SPECTATOR` 表示本轮旁观，`SPIRE_EMPTY` 表示还缺票或盲盒候选，`SPIRE_FULL` 表示达到投稿限制。`NO_SPIRE` 时隐藏联机入口。`SPIRE_MISSING` 表示影片不再可用。`PLAYLIST_FULL` 时先腾出空间，再由房主确认。服务器会再次校验权限与状态。
