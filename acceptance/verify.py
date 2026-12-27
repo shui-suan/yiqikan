@@ -108,6 +108,7 @@ def programs(group, env):
         yield desktop("replay")
         yield desktop("series")
         yield desktop("ballot")
+        yield desktop("route")
         yield desktop("tools")
     if group == "single":
         yield accept("server_package")

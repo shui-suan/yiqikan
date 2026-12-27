@@ -84,7 +84,7 @@
       const say = (text, cls = "bal-say") => make("p", cls, text);
 
       // ------------------------------------------------ 地图：开场在最下面，压轴在最上面
-      const wide = () => Math.min(360, Math.max(232, body.clientWidth - 2));
+      const wide = () => Math.min(360, Math.max(232, body.clientWidth - 4));
       /** 这一层的节点横着摆在哪。单个的左右错开一点，像手画的。 */
       const lanes = (kind, i, w) => kind === "fork" ? [w * .13 + (i % 2) * 6, w * .6 + (i % 2) * 6] : [w * [.36, .44, .33, .42, .38][i]];
       const level = (i, n) => HEAD + (n - 1 - i) * STEP + 22;
@@ -206,7 +206,7 @@
           const card = make("div", "sp-report");
           for (const line of report.split("\n")) if (line.trim()) card.append(/^# /.test(line) ? make("strong", "", line.slice(2)) : /^## /.test(line) ? make("em", "", line.slice(3)) : make("p", "", line.replace(/^- /, "")));
           parts.push(card);
-          if (report.includes("影片已隐藏")) talk.push(say("本机文件的名字不写进战报，发给别人也看不到。"));
+          if (report.includes("影片已隐藏")) talk.push(say("本机文件和没有片名的，战报里都写成「影片已隐藏」。"));
         }
         if (mineToRun()) acts.push(btn("again", "再排一条", "quiet"));
         acts.push(btn("copy", "复制战报", "primary", !report));
@@ -311,8 +311,8 @@
       }
       root.addEventListener("click", click);
       root.addEventListener("submit", submit);
-      const watcher = new ResizeObserver(() => paint());       // 面板拉宽拉窄，地图跟着重画
-      watcher.observe(body);
+      const watcher = new ResizeObserver(() => requestAnimationFrame(paint));       // 面板拉宽拉窄，地图跟着重画
+      watcher.observe(root);
       refresh(scope);
       paint();
       return view = { scope,

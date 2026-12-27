@@ -285,6 +285,47 @@ async def season(panel, player, folder):
     assert folder.name not in await panel.js(TEXT), "文件夹的名字和路径都不该出现"
     await both(panel, panel, "整季导入")
     print("通过  整季按 1、2、3、10 排好，没有打断播放。提示写着：", said)
+    await climb(panel, player)
+
+
+async def climb(panel, player):
+    """拿刚导入的四集走一条放映路线：定下来不等于开播，点了现在放才真的放。"""
+    before = await player.js("last.entry")
+    await click(panel, ".sp-strip[data-scope=personal]")
+    await panel.until("document.querySelectorAll('.sp-pick').length>=4", 5)
+    ids = await panel.js("Array.from(document.querySelectorAll('.sp-pick')).filter(b=>/EP\\d/.test(b.textContent)).map(b=>b.dataset.value)")
+    assert len(ids) == 4, ids
+    for i in ids:
+        await panel.js("q('.sp-pick[data-value=\"%s\"]').click()" % i)
+    await click(panel, "[data-sp=plan]")
+    await panel.until("document.querySelectorAll('.sp-map .sp-layer').length===3", 5)
+    assert "EP10" not in await panel.js("q('.sp-map').innerText"), "盲盒里是哪部，图上不写"
+    await click(panel, "[data-sp=start]")
+    await panel.until("!!q('.sp-shelf')", 5)
+    await click(panel, "[data-sp=resolve]")
+    await panel.until("!!q('[data-sp=play]')", 5)
+    assert await player.js("last.entry") == before, "定下这一层，不该自己开播"
+    await click(panel, "[data-sp=play]")
+    await player.until("last.local_title==='EP1.mkv' && last.ready && !last.loading", 10)
+    await click(panel, ".sp-strip[data-scope=personal]")
+    await panel.until("!!q('[data-sp=complete].primary')", 5)
+    await click(panel, "[data-sp=complete]")
+    await panel.until("!!q('[data-sp=pick]')", 5)
+    await click(panel, "[data-sp=pick][data-value=\"2\"]")
+    await panel.until("!!q('[data-sp=resolve]:not(:disabled)')", 5)
+    await click(panel, "[data-sp=resolve]")
+    await panel.until("q('.sp-node.miss')?.innerText.includes('EP2.mkv')", 5)
+    await both(panel, panel, "路线-单人岔路")
+    await click(panel, "[data-sp=complete]")
+    await panel.until("q('.sp-map').innerText.includes('盒里有 1 部')", 5)
+    await click(panel, "[data-sp=resolve]")
+    await panel.until("q('.sp-map').innerText.includes('EP10.mkv')", 5)
+    await click(panel, "[data-sp=complete]")
+    await panel.until("!!q('.sp-report')", 5)
+    report = await panel.js("q('.sp-report').innerText")
+    assert "遗憾岔路" in report and "月石 × 1" in report and "EP" not in report, report
+    await both(panel, panel, "路线-单人散场")
+    print("通过  四集排成三层走到顶，现在放真的换了片，没走的岔路划掉，战报里没有本机文件名")
 
 
 async def run(tmp, only=None):

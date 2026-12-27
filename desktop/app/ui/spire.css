@@ -12,7 +12,7 @@
 .sp-strip.live { border-color: var(--yqk-accent); background: var(--yqk-accent-soft); color: var(--yqk-text-primary); }
 
 .yqk-route { display: flex; flex-direction: column; min-height: 0; }
-.sp-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 0; min-height: 0; overflow-y: auto; outline: none; padding-bottom: 6px; }
+.sp-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 0; min-height: 0; margin-right: -7px; padding: 0 2px 6px 0; overflow: hidden auto; scrollbar-gutter: stable; outline: none; }   /* 滚动条单占一条边，不压着地图 */
 .sp-body > * { flex: none; }
 .sp-foot { display: flex; flex-wrap: wrap; gap: 9px 7px; padding: 10px 0 var(--lib-pad); border-top: 1px solid var(--yqk-line-subtle); }
 .sp-foot .yqk-btn { flex: 0 1 auto; white-space: nowrap; }

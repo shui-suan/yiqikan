@@ -4510,6 +4510,7 @@
           if (global.YqkBallot && st.room.ballot) openDrawer({ type: "ballot" });
           return;
         case "drawer-route":
+          if (st.toast?.action?.act === "drawer-route") { st.toast = null; renderToast(); }
           if (routes) openDrawer({ type: "route", scope: scopeAttr === "room" ? "room" : "personal" });
           return;
         case "drawer-library":
