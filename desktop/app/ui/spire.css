@@ -74,7 +74,7 @@ button.sp-node { cursor: pointer; }
 .sp-node.hot > i::after { content: ""; position: absolute; inset: 1px; border: 2.5px solid var(--hot); border-radius: 50%; animation: spBreath 1.9s ease-in-out infinite; }
 button.sp-node:hover:not(:disabled) > i, button.sp-node:focus-visible > i { background: color-mix(in srgb, var(--hot) 22%, transparent); }
 button.sp-node:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; border-radius: 10px; }
-.sp-seal { position: absolute; right: 12px; top: 10px; padding: 3px 9px; border: 2.5px solid var(--go); border-radius: 6px; color: var(--go); font-size: 17px; font-weight: 700; letter-spacing: 3px; text-indent: 3px; transform: rotate(-9deg); }
+.sp-seal { position: absolute; right: 8px; top: 5px; padding: 1px 7px; border: 2.5px solid var(--go); border-radius: 6px; color: var(--go); font-size: 15px; font-weight: 700; letter-spacing: 3px; text-indent: 3px; transform: rotate(-9deg); }
 
 .sp-report { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--yqk-line-subtle); border-radius: 10px; background: var(--yqk-surface-card); font-size: var(--yqk-fs-sm); line-height: 1.65; user-select: text; }
 .sp-report strong { font-size: 15px; }

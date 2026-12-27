@@ -929,7 +929,11 @@
       if (!prefs.told && !st.room.active && applied === "off" && prefs.solo === "off" && possible() && p.ready && p.has_video && !p.paused) {
         prefs.told = true;                                 // 一个人看时默认不进来，只说一次
         save();
-        setTimeout(() => { if (!dead && available() && applied === "off" && playing()) showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看"); }, 2500);
+        const hint = () => {                               // 正说着别的事就让一让，过会儿再说
+          if (dead || !available() || applied !== "off" || !playing()) return;
+          if (st.toast) setTimeout(hint, 4000); else showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看");
+        };
+        setTimeout(hint, 2500);
       }
       quick();
       sync();
