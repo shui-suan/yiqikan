@@ -5,7 +5,7 @@
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const defaults = { size: 46, area: 0.75, opacity: 0.85, duration: 9 };
 
-  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, fmtTime, hall = () => null }) {
+  function mount(shell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton, redrawMini = () => {}, fmtTime, hall = () => null }) {
     const $ = sel => shell.querySelector(sel);
     const deck = $("#yqk-deck");
     const abort = new AbortController();
@@ -35,7 +35,10 @@
       button("brightness", "sun", "亮度 · 画面左半边滚轮") +
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
     rate.insertAdjacentHTML("afterend", button("sleep", "sleep", "睡前定时"));
-    $("#yqk-btn-live").insertAdjacentHTML("afterend", button("marks", "flag", "书签 · 按 B 直接插眼"));      // 挨着时间放，记的就是这个时间
+    $("#yqk-btn-live").insertAdjacentHTML("afterend", button("marks", "flag", "书签 · 按 B 直接插眼") +      // 挨着时间放，记的就是这个时间
+      '<span class="yqk-intro" id="yqk-btn-intro" hidden><button type="button" class="yqk-btn quiet sm" data-tool="intro-go">跳片头</button>' +
+      '<button type="button" class="yqk-btn quiet sm" data-tool="intro" title="跳多久" aria-label="跳过片头，选跳多久">' + icon("down", 12) + '</button></span>' +
+      '<button type="button" class="yqk-btn quiet sm yqk-num yqk-nitro" id="yqk-btn-nitro" data-nitro hidden></button>');      // 放左边，右边那块牌子不会伸到座位上
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
     // Keep overlays beside the slot. A child of the slot would hide the entire native video.
     // data-float：宿主照着样子贴在画面上，见 floats.js。
@@ -54,7 +57,9 @@
     shell.insertAdjacentHTML("beforeend",
       '<section id="yqk-tools" role="dialog" hidden></section>' +
       '<div id="yqk-meter" role="status" hidden></div>' +
-      '<div id="yqk-boost" role="status" hidden></div>');
+      '<div id="yqk-boost" role="status" hidden></div>' +
+      '<div id="yqk-cues" aria-live="polite" hidden></div>' +
+      '<div id="yqk-undo" role="status" data-video-hole hidden><span></span><button type="button" class="yqk-btn sm plain yqk-num"></button></div>');
     const panel = $("#yqk-tools");
     const meter = $("#yqk-meter");
     const boost = $("#yqk-boost");
@@ -72,8 +77,19 @@
     const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() {
       flag.hidden = !marks.on();
       if (flag.hidden && menu === "marks") close();
-    } });
+      mini();
+    }, jumped: (from, to) => jump?.seeked(from, to) });
     const align = window.YqkAlign?.create({ st, client, notice, showToast });
+    let low = false;                                       // 横幅是默契加速的那条
+    const cues = $("#yqk-cues"), undoBar = $("#yqk-undo"), intro = $("#yqk-btn-intro");
+    const replay = window.YqkReplay?.create({ st, client, fmt: fmtTime, icon, root: cues, notice, showToast, placed: () => place(), laid: placeCues,
+      shown() { st.ghost = Boolean(replay?.loaded()); flag.classList.toggle("riding", st.ghost); hall()?.update(); },
+      seen: () => st.role === "panel" ? Boolean(st.companion) : st.view === "player",
+      speak: (kind, text) => Boolean(hall()?.ghost?.(kind, text)) });
+    const jump = window.YqkJump?.create({ st, client, fmt: fmtTime, root: undoBar, notice, showToast, laid: placeUndo });
+    const nitro = window.YqkNitro?.create({ st, client, icon, shell, showToast, party: () => hall()?.party?.(),
+      banner(text) { if (holding) return; low = Boolean(text); boost.textContent = text; boost.hidden = !text; placeBoost(); layout(); } });
+    const net = window.YqkNetcheck?.create({ st, client, icon, showToast });
     let audio = { entry: null, tracks: [] }, alone = false;
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
     const fail = err => showToast("error", err?.message || "暂时无法调节");
@@ -233,6 +249,12 @@
       }
       paintSleep();
       marks?.watch();
+      mini();
+      replay?.watch();
+      jump?.watch();
+      nitro?.watch();
+      opening();
+      if (menu === "replay" && !replay.on() || menu === "net" && !net.on()) close();
       if (menu === "align" && !align.on() && !align.busy()) close();
       else align?.paint();
       if (menu === "align" && alone !== st.room.replay) { alone = st.room.replay; requestAnimationFrame(place); }      // 「回到房间」出现了，让开它
@@ -348,8 +370,9 @@
         panel.style.top = Math.round(s.top + Math.max(12, (high - panel.offsetHeight) / 2)) + "px";
         return layout();
       }
+      if (co() && !focusButton.isConnected && !(focusButton = anchor(menu))) return close();      // 小面板重画过，按钮换了新的
       const r = focusButton.getBoundingClientRect();
-      const below = shell.classList.contains("hall-room") && deck.classList.contains("raised");
+      const below = co() || shell.classList.contains("hall-room") && deck.classList.contains("raised") || r.bottom < innerHeight * .4;      // 顶栏上的往下开
       let above = r.top;
       if (menu === "align" && !below) {      // 校准时要拖进度条、看小标，弹层让到播控栏上面。窗口矮就只让开进度条
         const top = Math.min(...[deck, ...deck.querySelectorAll("#yqk-deck-right")].map(el => el.getBoundingClientRect()).filter(b => b.height).map(b => b.top));
@@ -371,6 +394,9 @@
       panel.replaceChildren();
       marks?.close();
       align?.close();
+      replay?.close();
+      jump?.close();
+      net?.close();
       menu = "";
       wake();
       layout();
@@ -645,21 +671,47 @@
           '<button class="yqk-btn primary sm" data-action="apply">应用并保存</button></div>' :
           '<small>开启后可调整字号、透明度、显示区域和速度。</small>');
     }
+    /** 「跳片头」只在开头几分钟露面。 */
+    function opening() {
+      const skip = Boolean(jump?.early()) && st.role !== "panel";
+      if (intro.hidden === skip) intro.hidden = !skip;
+      if (!skip) { if (menu === "intro") close(); return; }
+      const go = intro.firstElementChild, tip = st.room.active ? "跳过片头，选自己跳还是大家一起跳" : "往后跳 " + jump.seconds() + " 秒，跳错了能撤销";
+      if (go.title !== tip) { go.title = tip; go.setAttribute("aria-label", tip); }
+    }
+    /** 每秒一次的进度只走这里：题目的倒计时、片头按钮、弹层里写着的时刻。 */
+    function tick() {
+      marks?.watch();
+      replay?.watch();
+      opening();
+    }
+    /** 小面板上的书签、校准按钮该不该在，变了才请它重画。 */
+    let miniKey = "";
+    function mini() {
+      const key = co() && st.companion ? [!!marks?.on(), !!align?.on(), align?.chip()].join() : "";
+      if (key === miniKey) return;
+      miniKey = key;
+      if (key) redrawMini();
+    }
+    // 外部播放器没有放映窗，这三样从小面板的按钮下面打开
+    // 诊断在哪种播放器的小面板里都能看
+    const co = () => st.role === "panel", inBook = kind => kind === "marks" || kind === "replay";
+    const anchor = kind => [...shell.querySelectorAll('[data-tool="' + (inBook(kind) ? "marks" : kind) + '"]')].find(b => b.offsetWidth);
     function show(kind, fresh = false) {
-      if (st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
+      if (co() ? !anchor(kind) : st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
       const same = kind === menu;
       close();
-      if (same && !fresh || kind === "align" && !align?.on()) return;
+      if (same && !fresh || kind === "align" && !align?.on() || kind === "replay" && !replay?.on() || kind === "net" && !net?.on() || kind === "intro" && !jump?.on()) return;
       menu = kind;
       const textTracks = kind === "danmaku" || kind === "subtitles" || kind === "audio" || kind === "align";
-      focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
+      focusButton = co() || kind === "net" ? anchor(kind) : textTracks ? sub : inBook(kind) ? flag : $("#yqk-btn-" + kind);
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
-      panel.classList.toggle("is-marks", kind === "marks");
-      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
+      panel.classList.toggle("is-marks", inBook(kind));
+      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅", align: "片源校准", replay: "陪看票", intro: "跳过片头", net: "连接诊断" };
       let body;
       if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
-      else if (kind === "marks") body = '<div class="marks-box" tabindex="-1"></div>';
+      else if (["marks", "replay", "intro", "net"].includes(kind)) body = '<div class="' + kind + '-box" tabindex="-1"></div>';
       else if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
       else if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
@@ -689,7 +741,8 @@
       } else if (kind === "align") body = '<div class="align-box" tabindex="-1"></div>';
       else if (kind === "hall") body = hall().menu();
       else body = danmaku();
-      const title = textTracks ? '<div class="tool-seg tool-caption-tabs">' +
+      const title = inBook(kind) && replay?.on() ? '<div class="tool-seg tool-caption-tabs">' + option('data-action="marks"', "书签", kind === "marks") + option('data-action="replay"', "陪看票", kind === "replay") + '</div>' :
+        textTracks && !co() ? '<div class="tool-seg tool-caption-tabs">' +
         option('data-action="danmaku"', "弹幕", kind === "danmaku") +
         option('data-action="subtitles"', "字幕", kind === "subtitles") +
         option('data-action="audio"' + (voices().length ? "" : " hidden"), "音轨", kind === "audio") +
@@ -705,6 +758,9 @@
       }
       if (kind === "marks") marks.open(panel.querySelector(".marks-box"));
       if (kind === "align") align.open(panel.querySelector(".align-box"));
+      if (kind === "replay") replay.open(panel.querySelector(".replay-box"));
+      if (kind === "intro") jump.open(panel.querySelector(".intro-box"));
+      if (kind === "net") net.open(panel.querySelector(".net-box"));
       update();
       place();
       if (kind === "quality") qualities();
@@ -775,6 +831,7 @@
       layout();
     }
     function notice(text, ms = 1400) {
+      if (co()) return showToast("ok", text);              // 小面板里没有画面可以贴
       meter.dataset.side = "center";
       meter.textContent = text;
       flashMeter(ms);
@@ -838,12 +895,38 @@
         fail(err);
       }
     }
+    /** 陪看票的卡片贴在画面左上角，字幕在下面中间，挡不着。小面板里贴在播放条下面。 */
+    function placeCues() {
+      if (!cues.hidden) {
+        const panelBar = co() && $(".yqk-mini-bar"), r = panelBar ? panelBar.getBoundingClientRect() : slot.getBoundingClientRect(), top = $("#yqk-header").getBoundingClientRect();
+        const y = panelBar ? r.bottom + 8 : Math.max(r.top, activeMode ? top.height : 0) + 14, x = panelBar ? 12 : r.left + 14;
+        const style = "left:" + Math.round(x) + "px;top:" + Math.round(y) + "px;width:" + Math.round(panelBar ? innerWidth - 24 : Math.max(210, Math.min(300, r.width * .42))) + "px";
+        if (cues.style.cssText !== style) cues.style.cssText = style;
+      }
+      layout();
+    }
+    /** 撤销跳转的提示：播控栏上面靠左，不压中间的字幕。 */
+    function placeUndo() {
+      if (!undoBar.hidden) {
+        const s = $("#yqk-stage").getBoundingClientRect(), d = deck.getBoundingClientRect(), raised = d.height && deck.classList.contains("raised");
+        const bar = d.height ? d : deck.querySelector(".yqk-play-group").getBoundingClientRect();      // 放映厅里播控栏拆成两块牌子，自己没有高度
+        const high = raised ? "top:" + Math.round(d.bottom + 10) + "px" : "bottom:" + Math.round(innerHeight - s.bottom + (bar.height && bar.top < s.bottom ? s.bottom - bar.top : 52) + 12) + "px";
+        const at = side => co() ? "left:12px;bottom:64px" : (side ? "right:" + Math.round(innerWidth - s.right + 14) : "left:" + Math.round(s.left + 14)) + "px;" + high;
+        const put = style => { if (undoBar.dataset.at !== style) { undoBar.dataset.at = style; undoBar.style.cssText = style; } };
+        put(at(false));
+        // 鼠标还停在进度条左边时，那里正显示画面预览，挪到右边去。预览的画面伸在文字框外面，要一起算
+        const tip = shell.querySelector(".yqk-seek-tip"), a = undoBar.getBoundingClientRect();
+        if (tip?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && [tip, ...tip.querySelectorAll("*")].map(el => el.getBoundingClientRect())
+          .some(t => t.width && t.left < a.right + 8 && t.right > a.left - 8 && t.top < a.bottom + 8 && t.bottom > a.top - 8)) put(at(true));
+      }
+      layout();
+    }
     // Top of the picture, under the room banner when there is one (it appears once we leave the room clock).
     function placeBoost() {
       if (boost.hidden) return;
       const r = slot.getBoundingClientRect();
       const banner = $("#yqk-stage-banner"), b = banner && !banner.hidden ? banner.getBoundingClientRect() : null;
-      const top = b && b.height && b.bottom > r.top && b.top < r.top + r.height / 2 ? b.bottom : r.top;
+      const top = Math.max(b && b.height && b.bottom > r.top && b.top < r.top + r.height / 2 ? b.bottom : r.top, low && activeMode ? $("#yqk-header").offsetHeight : 0);      // 手还在按钮上，顶栏也露着
       const left = Math.round(r.left + (r.width - boost.offsetWidth) / 2) + "px";
       const y = Math.round(top + Math.min(20, r.height / 12)) + "px";
       if (boost.style.left === left && boost.style.top === y) return;
@@ -896,6 +979,11 @@
     const mute = () => controls("mute", { muted: !st.playback.muted }).catch(fail);
     function key(e) {
       const k = e.key.toLowerCase();
+      if (k === "g" && !st.locked && nitro?.on()) {
+        if (!e.repeat) nitro.press();
+        e.preventDefault();
+        return true;
+      }
       if (k === "l") {
         if (!e.repeat) setLocked(!st.locked);
       } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "end", "b", "f", "w", "p", "m", "j", "v"].includes(k)) {
@@ -961,12 +1049,27 @@
           mute();
           if (menu !== "volume") show("volume", true);
         }
+      } else if (kind === "intro-go") {
+        e.target.closest("button").blur();
+        if (st.room.active) show("intro"); else jump.skip();
       } else show(kind);
     });
+    // 默契加速要按着：移开、切走、松手在窗口外都算松开
+    on(shell, "pointerdown", e => {
+      const b = e.button === 0 && e.target.closest("[data-nitro]");
+      if (!b || !nitro.press()) return;
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch (_) { /* 抓不住也有下面几条兜着 */ }
+    });
+    for (const name of ["pointerup", "pointercancel", "blur"]) on(window, name, () => nitro?.stop());
+    on(document, "visibilitychange", () => { if (document.hidden) nitro?.stop(); });
+    on(document, "keyup", e => { if (e.key.toLowerCase() === "g") nitro?.stop(); });
     on(panel, "input", e => {
       const input = e.target;
       if (menu === "sleep") return timer.typing(input.value);
       if (menu === "marks") return marks.typing(input.value);
+      if (menu === "replay") return replay.typing(input);
+      if (menu === "intro") return jump.typing(input);
       if (menu === "align") return;
       if (input.type !== "range" || menu === "hall") return;
       paint(input);
@@ -978,6 +1081,9 @@
       if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
       if (menu === "marks" && (target.dataset.mark || target.dataset.markAct)) { marks.click(target); return; }
       if (target.dataset.voice) { await pickAudio(target); return; }
+      if (target.dataset.replay) { replay.click(target); return; }
+      if (target.dataset.intro) { if (await jump.click(target)) close(); return; }
+      if (target.dataset.net) { net.click(); return; }
       if (target.dataset.align) {
         if (!target.matches(":focus-visible")) panel.querySelector(".align-box").focus({ preventScroll: true });
         if (target.getAttribute("aria-disabled") !== "true") await align.act(target.dataset.align);
@@ -1000,7 +1106,7 @@
       try {
         if (target.closest("#subtitle-list")) { await editSubtitles(target); return; }
         switch (target.dataset.action) {
-          case "danmaku": case "subtitles": case "audio": case "align":
+          case "danmaku": case "subtitles": case "audio": case "align": case "marks": case "replay":
             if (menu !== target.dataset.action) show(target.dataset.action);
             break;
           case "overlay": await toggleVisibility(); break;
@@ -1078,7 +1184,7 @@
     }, { capture: true });
     on(document, "pointerdown", e => {
       if (menu && !panel.contains(e.target) && !focusButton.contains(e.target) &&
-          !(menu === "align" && e.target.closest('.yqk-seek-stack, [data-tool="align"]'))) close();      // 打板要边拖边对，别一碰进度条就收
+          !(menu === "align" && e.target.closest('.yqk-seek-stack, .yqk-co-seek, [data-tool="align"]'))) close();      // 打板要边拖边对，别一碰进度条就收
       dragging = e.target.matches("input[type=range]");
       wake();
     }, { capture: true });
@@ -1117,6 +1223,8 @@
       deck.style.setProperty("--film-w", clamp(Math.floor((floor - 58) * 16 / 9) + 20, 112, 192) + "px");
     }
     const size = new ResizeObserver(() => {
+      if (!cues.hidden) placeCues();
+      if (!undoBar.hidden) placeUndo();
       const hall = shell.classList.contains("hall-room");
       if (hall) fitFloor();
       else {
@@ -1136,14 +1244,19 @@
     paintLock();
     on(panel, "submit", e => {
       e.preventDefault();
+      if (e.target.dataset.replayForm) return replay.submit(e.target);
       if (e.target.matches(".mark-form")) return marks.submit();
       if (e.target.matches(".align-set")) { panel.querySelector(".align-box").focus({ preventScroll: true }); return align.submit(); }
       if (!e.target.matches(".sleep-own")) return;
       document.activeElement?.blur();
       timer.own(e.target);
     });
-    return { event, update, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, align, destroy() {
+    return { event, update, tick, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, align, replay, jump, net, nitro, destroy() {
       marks?.destroy();
+      replay?.destroy();
+      jump?.destroy();
+      nitro?.destroy();
+      net?.destroy();
       letGo();
       size.disconnect();
       abort.abort();

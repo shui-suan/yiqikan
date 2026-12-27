@@ -469,7 +469,7 @@
           if (m.key) { m.body.kick("squash", 5); burst(m.px, m.py - R, 10, m.paint.glow, R * 1.2); }
           m.key = key;
         }
-        m.me = !!info.me; m.npc = !!info.npc;
+        m.me = !!info.me; m.npc = !!info.npc; m.ghost = !!info.ghost;
         if (m.state !== info.state) m.since = 0;
         m.state = info.state || "watch";
         m.note = info.note || "";
@@ -498,7 +498,7 @@
       }
       wake(1);
     }
-    function drop(m) { if (m.tag) m.tag.remove(); actors.delete(m.name); lasers.get(m.name)?.tag?.remove(); lasers.delete(m.name); }
+    function drop(m) { if (m.tag) m.tag.remove(); actors.delete(m.name); lasers.get(m.name)?.tag?.remove(); lasers.delete(m.name); lures.delete(m.name); }
 
     const gone = m => m.state === "away" || actors.get(m.name) !== m;
     function neighbor(m) {
@@ -712,8 +712,15 @@
         p.lit = max(p.lit, .5); p.y += .04 * abs(sin(t * 9));
         mood.mouth = sin(t * 17) > 0 ? "o" : "smile";
       }
+      const lure = m.act || m.walk || m.state !== "watch" ? null : lureOf(m), own = lures.get(m.name);
+      m.cozy = max(0, (m.cozy || 0) - dt);
+      if (lure) hunt(m, lure, p, t, dt);
+      else {
+        m.hunt = null; m.hope = 0;
+        if (own && !own.to && !m.act) { p.gb = 0; p.gh = clamp((own.x - m.x) / (R * 1.5), -1.1, 1.1); }      // 拿笔的人看着自己的光点
+      }
       // 团子：追激光点，没事就睡，被吵醒会伸懒腰
-      if (m.npc && !m.act) {
+      if (m.npc && !m.act && !lure) {
         if (focus && t < focus.until) {
           m.nap = 0; m.idle = 0;
           p.lit = max(p.lit, .42); p.gh = clamp((focus.x - m.x) / (S.w * .3), -1.25, 1.25); p.pitch = -.3;
@@ -723,7 +730,7 @@
           }
         } else if (m.idle > 45 && S.playing) m.nap = min(2, m.nap + dt);
       }
-      let peek = S.view === "room" ? 1 : m.talk > 0 || m.glance ? .55 : house > .4 ? 1 : 0;
+      let peek = S.view === "room" || lure?.to === m.name ? 1 : m.talk > 0 || m.glance || m.pen ? .55 : house > .4 ? 1 : 0;
       if (m.act) {
         const e = m.act, act = ACTS[e.id], was = e.t;
         if (S.calm) { const x = act.run(act.at, p, { ...e, beat: .25, to: e.target }) || {}; mood = { ...mood, ...x }; }
@@ -822,7 +829,7 @@
       g.clearRect(0, 0, S.w, cRow.height / k);
       const list = [...actors.values()].sort((x, y) => (x.act && x.act.id === "pat") - (y.act && y.act.id === "pat"));
       const lift = bars.bottom.now, front = smooth.view, env = { k, P, slots, t: now, beat: beat(), calm: S.calm, dt, house: smooth.house };
-      const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
+      const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); if (m.ghost) { g.globalAlpha = .6; feet += S.calm ? 0 : 1.6 * u * sin(now * 1.5); } const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
       for (const m of list) { m.press = 0; m.hands = 0; m.drag = 0; m.mid = S.w / 2; }
       for (const m of list) {                              // 先算每只手按到哪了，脑袋才能同时被压扁
         const e = m.act;
@@ -874,7 +881,9 @@
         const out = q => [q[0] / k, q[1] / k + bandTop];
         m.spot = { head: out(at.head), top: out(at.top), left: out(at.left), right: out(at.right) };
       }
+      for (const m of list) if (m.spot && useSprite(m)) { drawPen(m, dt); if (m.hunt?.out > 0) drawPaw(m, m.hunt); }
       for (const m of list) if (m.act?.near && m.act.target?.spot && !reaches(m, m.act)) drawHand(m, m.act);
+      for (const [name, l] of lures) if (l.over && dots()) drawHover(actors.get(name), actors.get(l.over), l, now);
       if (seats.length && dots() && front < .98) pixelSofa(seatY - lift + front * 30 * u, env);
       for (const m of list) if (m.spot && useSprite(m) && m.act && !S.calm && (m.thin || m.act.id === "wave" || m.act.id === "remote")) {
         const e = m.act, side = rear() ? outer(m) : 0, c = X.balloon(e.id, side), up = e.t < .06 ? -4 : e.t < .12 ? 1 : floor(now * 3) % 2, left = ACTS[e.id].dur - e.t;
@@ -891,23 +900,50 @@
     }
 
     let busyWalk = false;
-    /** 摸头的手：从摸的人那边横着伸过来，袖子是他衣服的颜色。邻座伸的是整条胳膊，从椅背后面抬起来。几只手一起摸就摞起来往下按。 */
-    function drawHand(m, e) {
-      const t = e.target, tint = m.paint.animal ? [246, 240, 230] : m.paint.sleeve, c = X.handOf(tint, m.paint.animal ? "#fff6ea" : undefined), flip = m.x < t.x, side = flip ? -1 : 1, a = e.near, [dy] = e.step;
-      const rub = e.rub != null ? e.rub * 7 : sin(e.t * 5.2) * 1.6, x = round(t.spot.top[0] * k) + round((rub + side * (1 - a) * 24) * P);
-      const y = round((t.spot.top[1] - bandTop) * k) + (round(dy + (t.deep || 0) - t.press + (1 - a) * (1 - a) * 18) - 5 - min(e.stack, 3) * 4) * P;
+    /** 画一只手，(x, y) 是落点，单位是格。手和人一样受银幕的光，在暗处不会亮得像贴上去的。tail 是往下接多长的手腕。 */
+    function putHand(m, kind, x, y, { flip = false, alpha = 1, tail = 0 } = {}) {
+      const light = lightAtX(x * P / k), house = smooth.house, amb = [.47, .45, .6].map((v, i) => lerp(lerp(v + light.rim[i] / 255 * .3 * light.power, 1, .72), [1.04, .97, .9][i], house * .9));
+      const own = m.gloves || (m.gloves = {}), c = X.relight(X.handOf(kind, m.paint), own[kind] || (own[kind] = {}), amb, light.rim, light.power * .45), [ax, ay] = X.GRIP[kind];
       g.save();
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.imageSmoothingEnabled = false;
-      g.globalAlpha = ceil(min(1, a * 1.6) * 4) / 4;
-      if (useSprite(m) && m.spot && abs(m.x - t.x) < 50 * u) {
-        const [sx, sy] = m.spot[flip ? "right" : "left"];
-        X.arm(g, P, x + side * 17 * P, y + 4 * P, round(sx * k) - side * P, round((sy - bandTop) * k) + 8 * P, tint);
-      }
-      g.translate(x, y);
+      g.globalAlpha = alpha;
+      g.translate(round(x) * P, round(y) * P);
       if (flip) g.scale(-1, 1);
-      g.drawImage(c, -11 * P, 0, c.width * P, c.height * P);
+      g.drawImage(c, -ax * P, -ay * P, c.width * P, c.height * P);
+      if (tail > 0) g.drawImage(c, 0, c.height - 1, c.width, 1, -ax * P, (c.height - ay) * P, c.width * P, round(tail) * P);
       g.restore();
+    }
+    const cell = (x, y) => [x / u, (y - bandTop) / u];     // 页面坐标 → 第几格
+    /** 摸头的手：从摸的人脸旁边飘过去，摸完再飘回来。几只手一起摸就错开摞着。 */
+    function drawHand(m, e) {
+      const t = e.target, flip = m.x < t.x, side = flip ? -1 : 1, [dy] = e.step, stack = min(e.stack, 3), a = ease(e.near);
+      const rub = e.rub != null ? e.rub * 7 : sin(e.t * 5.2) * 1.6, [tx, ty] = cell(...t.spot.top), [mx, my] = m.spot ? cell(...m.spot.top) : [tx + side * 24, ty + 12];
+      const x = lerp(mx - side * 13, tx + rub + side * stack * 3, a), y = lerp(my + 7, ty + dy + (t.deep || 0) - t.press - 6 - stack * 3, a) - sin(a * PI) * 2;
+      putHand(m, "pat", x, y, { flip, alpha: ceil(min(1, e.near * 2.5) * 4) / 4 });
+    }
+    /** 光点停在头上，手先悬着等。按下左键就换成真的在揉的那只。 */
+    function drawHover(m, t, l, now) {
+      if (!m || !t?.spot || m.act?.id === "pat" && m.act.near && m.act.target === t) return;
+      const [tx, ty] = cell(...t.spot.top), [lx] = cell(l.x, 0), y = ty - 8 + (t.cozy > 0 ? 2 : 0) + (S.calm ? 0 : sin(now * 5));
+      putHand(m, "pat", clamp(lx, tx - 6, tx + 6), max(y, cell(0, sill())[1]), { flip: m.x < t.x, alpha: min(1, ceil((now - l.overAt) / .03) / 4) });
+    }
+    /** 椅背上沿在第几格。贴近看时没有椅子，手从屏幕底边伸上来。 */
+    const ledge = () => cell(0, rear() ? seatY - bars.bottom.now : S.h)[1];
+    /** 扑光点的爪子：从椅背后面冒出来，和摸头的手一样单独飘着，不拖胳膊。 */
+    function drawPaw(m, h) {
+      const q = ease(h.out);
+      putHand(m, "grab", cell(m.x, 0)[0] + lerp(Math.sign(h.aim[0]) * 13, h.aim[0], q), lerp(ledge() + 7, h.aim[1], q), { flip: h.aim[0] < 0 });
+    }
+    /** 谁在用激光笔，谁就举着一支小的，笔尖是他光点的颜色。 */
+    function drawPen(m, dt) {
+      const l = lasers.get(m.name), own = lures.get(m.name), tip = l?.on ? l.line[l.line.length - 1] : own && !own.over ? own : null;
+      const to = tip && !m.act ? 1 : 0;
+      m.pen = S.calm ? to : (m.pen || 0) + clamp(to - (m.pen || 0), -dt * 7, dt * 7);
+      if (!m.pen) return;
+      if (tip) m.penAt = tip.x < m.x ? -1 : 1;
+      const line = ledge(), y = lerp(line + 2, line - 15, ease(m.pen));
+      putHand(m, "pen", cell(m.x, 0)[0] + (m.penAt || 1) * 17, y, { flip: m.penAt < 0, tail: line + 8 - y });
     }
     /** 一人一张座椅，名牌钉在靠背上。字用普通字体按屏幕像素写，再小也清楚。 */
     function pixelSofa(y, env) {
@@ -953,9 +989,10 @@
     // ---------------------------------------------------------------- 激光笔
     const FADE = 1.25;
     function clearPoints() {
-      if (!lasers.size) return;
+      if (!lasers.size && !lures.size) return;
       for (const l of lasers.values()) l.tag?.remove();
       lasers.clear();
+      lures.clear();
       focus = null;
       wake(.05);
     }
@@ -1022,6 +1059,106 @@
         if (l.tag) l.tag.style.transform = `translate(${round(tip.x + R * .4)}px,${round(tip.y + R * .3)}px)`;
       }
       return any;
+    }
+
+    // ---------------------------------------------------------------- 逗猫的红点
+    // 激光笔滑到座位这边就变成它。谁在逗 → 红点：自己的跟着鼠标走，朋友逗人时在那人身边自己转。
+    const lures = new Map(), REACH = 25;                   // 够得着几格
+    const lureOf = m => { let best = null; for (const [from, l] of lures) if (from !== m.name && (!best || abs(l.x - m.x) < abs(best.x - m.x))) best = l; return best; };
+    function setLure(msg) {
+      const now = performance.now() / 1000;
+      let l = lures.get(msg.from);
+      if (!msg.on) { if (l && !l.to) lures.delete(msg.from); return wake(.6); }
+      if (!l || l.to) lures.set(msg.from, l = { px: msg.x, py: msg.y, speed: 0, trail: [], over: "", overAt: 0 });
+      l.x = msg.x; l.y = msg.y;
+      if (l.over !== (msg.over || "")) {
+        l.over = msg.over || ""; l.overAt = now;
+        const m = actors.get(l.over);
+        if (m && dots() && taught < 2) { taught++; note(m, "按住左键揉", 2200); }
+      }
+      wake(.6);
+    }
+    let taught = 0;
+    /** 朋友在逗谁：不知道他鼠标在哪，就让红点在那个人身边来回晃。 */
+    function setTease(msg) {
+      const m = actors.get(msg.to), now = performance.now() / 1000, l = lures.get(msg.from);
+      if (!m || !m.spot || gone(m) || !actors.has(msg.from) || S.calm) return;
+      if (l && l.to === msg.to) l.until = now + 2.2;
+      else lures.set(msg.from, { to: msg.to, x: m.x, y: m.spot.head[1], px: m.x, py: m.spot.head[1], speed: 0, trail: [], over: "", since: now, until: now + 2.2 });
+      wake(2.3);
+    }
+    function stepLures(now, dt) {
+      for (const [from, l] of lures) {
+        if (l.to) {
+          const m = actors.get(l.to), q = now - l.since;
+          if (!m?.spot || gone(m) || now > l.until) { lures.delete(from); continue; }
+          l.x = m.x + sin(q * 2.5) * 20 * u; l.y = m.spot.head[1] + (5 + 6 * sin(q * 4.3 + 1)) * u;
+        }
+        l.speed += (Math.hypot(l.x - l.px, l.y - l.py) / dt / u - l.speed) * min(1, dt * 14);
+        l.px = l.x; l.py = l.y;
+        l.trail.push([l.x, l.y, now]);
+        while (now - l.trail[0][2] > .15) l.trail.shift();
+      }
+      return lures.size > 0;
+    }
+    /** 盯着红点看。够得着就压低身子扭两下，伸爪去拍。人也会伸手抓，只是没那么起劲。 */
+    function hunt(m, l, p, t, dt) {
+      const h = m.hunt || (m.hunt = { t: -1, out: 0, wait: .2 + random() * .5 }), dx = (l.x - m.x) / u, far = abs(dx), way = Math.sign(dx) || 1, eager = m.paint.animal;
+      m.nap = 0; m.idle = 0; m.glance = null;
+      p.lit = max(p.lit, .55); p.pitch = .05;
+      p.gb = far < 10 ? way * 2.4 : 0; p.gh = far < 10 ? 0 : way * 1.1;
+      if (S.calm) return;
+      if (l.over === m.name) {                             // 手停在头上：转过脸来等着。小动物等急了会自己蹭
+        h.t = -1; h.out = 0; h.wait = .4;
+        const was = m.hope || 0;
+        m.hope = was + dt;
+        if (!eager || m.hope < .55) return;
+        m.cozy = .15; p.y += .1 + .07 * sin(t * 8); p.lean += .1 * sin(t * 4);
+        if (floor(m.hope / 1.1) !== floor(was / 1.1)) love(m, outer(m), { size: R * .26 });
+        return;
+      }
+      m.hope = 0;
+      p.lean += clamp(dx / 60, -.22, .22);
+      if (h.t < 0) {
+        h.wait = far < REACH && l.speed < 80 ? h.wait - dt : max(h.wait, .16);
+        if (h.wait < 0) { h.t = 0; h.aim = null; }
+        return;
+      }
+      const was = h.t;
+      h.t += dt;
+      if (h.t < .28) { p.squash += .13; p.y -= .08; p.lean += .17 * sin(h.t * 45); return; }      // 蓄力
+      if (!h.aim) {                                        // 看准了就不改了，红点跑得快就扑空
+        const low = ledge(), [, y] = cell(0, l.y), [, top] = cell(...m.spot.top);
+        h.aim = [clamp(dx, -REACH, REACH), clamp(y, max(top + 3, cell(0, sill())[1] + 6), max(top + 4, low - 3))];
+        m.body.kick("y", eager ? 3 : 1.6);
+        if (!dots()) { p.rs = clamp(dx / 14, -1.4, 1.4); p.ru = 1.7; }
+      }
+      h.out = C.span(h.t, .28, .4, .64, .84);
+      p.lean += Math.sign(h.aim[0]) * .24 * h.out;
+      if (was < .42 && h.t >= .42) swat(m, l, h);
+      if (h.t > .84) Object.assign(h, { t: -1, out: 0, wait: eager ? .25 + random() * .65 : 1.2 + random() * 1.6 });
+    }
+    /** 拍下去的那一下。五秒里连着抓到就数着。 */
+    function swat(m, l, h) {
+      const [x, y] = cell(l.x, l.y), [mx] = cell(m.x, 0), now = performance.now();
+      if (Math.hypot(x - mx - h.aim[0], y - h.aim[1]) > 9) { if (random() < .4) word(m, "？", { rot: 0, size: R * .55, life: .9, ...(rear() ? nook(m, outer(m)) : {}) }); return; }
+      const c = m.caught && now - m.caught.at < 5000 ? m.caught : (m.caught = { n: 0 });
+      c.n++; c.at = now;
+      burst(l.x, l.y, 5, [255, 214, 150], R * 1.15);
+      m.body.kick("squash", 3);
+      note(m, c.n > 1 ? "抓到×" + c.n : "抓到啦", 1500, "#ffbccd");
+      if (m.paint.animal && c.n % 3 === 0) word(m, "喵！", { rot: 0, size: R * .56, ...(rear() ? nook(m, outer(m)) : {}) });
+    }
+    function drawLures(now) {
+      for (const l of lures.values()) {
+        if (l.over && dots()) continue;
+        const px = n => max(1, round(n * P)), at = (x, y, n, c) => { a.fillStyle = c; a.fillRect((round(x / u - n / 2) * P) / k, (round(y / u - n / 2) * P) / k, px(n) / k, px(n) / k); };
+        const halo = 9 * u * (1 + .08 * sin(now * 19)), glowing = a.createRadialGradient(l.x, l.y, 0, l.x, l.y, halo);
+        glowing.addColorStop(0, "rgba(255,70,60,.55)"); glowing.addColorStop(1, "rgba(255,40,40,0)");
+        a.fillStyle = glowing; a.fillRect(l.x - halo, l.y - halo, halo * 2, halo * 2);
+        for (const [x, y, when] of l.trail) at(x, y, 2, `rgba(255,60,56,${(.5 * (1 - (now - when) / .15)).toFixed(2)})`);
+        at(l.x, l.y, 4, "#ff3d3a"); at(l.x, l.y, 2, "#ffe9e4");
+      }
     }
 
     // ---------------------------------------------------------------- 气泡
@@ -1352,12 +1489,13 @@
       drawBack(now);
       showCard();
       slide = S.calm ? 0 : max(0, slide - dt);
+      busy = stepLures(now, dt) || busy;
       for (const m of [...actors.values()]) busy = stepActor(m, now, dt) || busy;
       busyWalk = false;
       drawRow(now, dt);
       busy = busyWalk || busy;
       stepBits(dt);
-      const pens = [...lasers.values()].some(l => l.line.length || l.pts.length), air = bits.length > 0 || pens;
+      const pens = [...lasers.values()].some(l => l.line.length || l.pts.length), air = bits.length > 0 || pens || lures.size > 0;
       if (air || airShown) {
         a.setTransform(k, 0, 0, k, 0, 0);
         a.clearRect(0, 0, S.w, S.h);
@@ -1365,6 +1503,7 @@
         airShown = air;
         if (air) {
           drawLasers(now);
+          drawLures(now);
           let score = null;                                // 字压在爱心和纸屑上面，喊出来的那句最后画
           for (const words of [false, true]) for (const bit of bits) {
             if (bit.shout) score = bit;
@@ -1498,6 +1637,8 @@
       "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },
       fly: setFly,
       point: setPoint,
+      lure: setLure,
+      tease: setTease,
       "clear-points": clearPoints,
       say: m => say(m.from, m.text),
       light: m => setLight(m.rgb),

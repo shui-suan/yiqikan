@@ -243,6 +243,7 @@
         current: sim.room.room_item ? { id: sim.room.current_id, kind: sim.room.room_item.kind } : null,
         missing: sim.room.missing_file ? { id: sim.room.current_id, label: sim.room.missing_file } : null,
         source_offset: sim.offset,
+        ...(sim.nitro !== undefined ? { nitro: sim.nitro } : {}),
         substitute: sim.substitute,
         members: sim.room.members.map(function (m) {
           return Object.assign({}, m, m.me ? { ready: sim.room.ready, private_viewing: !sim.room.following } : {});
@@ -270,6 +271,54 @@
       });
     }
 
+    function abilities(engine) {
+      const own = engine === "mpv", out = {};
+      for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "sub_delay", "subtitles", "audio_tracks", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
+      for (const key of ["room", "seek", "rate", "source_offset", "bookmarks", "replay", "sleep_timer", "volume", "seek_undo", "room_diagnostics"]) out[key] = true;
+      return out;
+    }
+    // ---- 陪看票：照后端的样子按进度发，没到时间不给答案
+    const FLAGS_TICKET = [{ kind: "note", at: 1, text: "我先来占个座，给你留了桶爆米花。" },
+      { kind: "quiz", at: 2.5, text: "猜猜我在第八秒举哪面小旗？", reveal_at: 8, options: ["暂停歇会儿", "高能来了"], answer: 1 },
+      { kind: "pause_prompt", at: 4, text: "要不要停下来猜一猜？继续看也行。" }, { kind: "note", at: 5, text: "没忍住，金色那面太好看了。", unlock_at: 8.5 },
+      { kind: "highlight", at: 8, text: "高能来了！" }, { kind: "note", at: 10, text: "换你啦，写条吐槽，把回执带给我。" }];
+    const quizOf = (q, id, more) => ({ kind: "quiz", id, at: q.at, text: q.text, options: q.options, reveal_at: q.reveal_at, choice: sim.replay.choices[id] ?? null, ...more });
+    function replayState() {
+      const r = sim.replay, t = r.mark;
+      return { entry: sim.playback.entry, rev: r.rev, loaded: !!r.events, ...(r.events ? { offset: r.offset, count: r.events.length, reactions: r.replies.length,
+        quizzes: r.events.map((e, i) => e.kind === "quiz" && t != null && e.at <= t && t < e.reveal_at ? quizOf(e, i + 1) : null).filter(Boolean) } : {}) };
+    }
+    function replayTick() {
+      const r = sim.replay;
+      if (!r.events || !sim.playback.loaded) return;
+      const t = sim.playback.pos - r.offset, was = r.mark, jump = was == null || t < was || t - was > 5, from = jump ? t - .25 : was;
+      if (t === was) return;
+      r.mark = t;
+      const cue = c => emit("replay.cue", { entry: sim.playback.entry, rev: r.rev, cue: c });
+      const due = [];
+      r.events.forEach((e, i) => {
+        const at = e.unlock_at ?? e.at, hit = x => x > from && x <= t;
+        if (e.kind === "quiz") {
+          if (hit(e.at) && t < e.reveal_at || jump && e.at <= from && t < e.reveal_at) due.push([e.at, quizOf(e, i + 1)]);
+          if (hit(e.reveal_at)) due.push([e.reveal_at, quizOf(e, i + 1, { kind: "reveal", answer: e.answer })]);
+        } else if (hit(at)) due.push([at, { id: i + 1, ...e }]);
+      });
+      if (jump) emit("replay.updated", replayState());                              // 跳转落点，把还开着的题对一遍
+      due.sort((a, b) => a[0] - b[0]).forEach(([, c]) => cue(c));
+    }
+    const freshReplay = () => { sim.replay = { rev: (sim.replay?.rev || 0) + 1, events: null, offset: 0, replies: [], choices: {}, mark: null }; };
+    /** 换一张票来演，测试用。 */
+    function setReplay(events) { freshReplay(); sim.replay.events = events; sim.replay.mark = null; replayTick(); emit("replay.updated", replayState()); }
+    /** 房间里有没有默契加速，count 是别人按着几个。 */
+    function setNitro(n) { sim.nitro = n; pushRoom(); }
+    /** 预览用哪个播放器。传空的就是没有这项功能的旧宿主。 */
+    function setEngine(engine) {
+      sim.engine = engine;
+      sim.players = engine && { active: engine, builtin_active: engine === "mpv", fallback: false, bundled: true, saved: engine === "mpv" ? "bundled" : engine, candidates: [
+        ["a1", "mpv", "mpv"], ["b2", "vlc", "VLC"], ["c3", "mpc-hc", "MPC-HC"], ["d4", "mpv.net", "mpv.net"]].map(([id, kind, label]) =>
+        ({ id: id.repeat(16), engine: kind, label, source: "common", supported: kind !== "mpv.net", selected: engine !== "mpv" && kind === engine })) };
+      emit("state.snapshot", makeSnapshot());
+    }
     function makeSnapshot() {
       return {
         mode: sim.playback.loaded ? "live" : "standby",
@@ -279,7 +328,8 @@
         queue: queuePage(0, 50),
         history: { enabled: true, items: sim.history.map(function (x) { return Object.assign({}, x); }) },
         current_id: sim.currentId,
-        driver: "mpv",
+        driver: sim.engine || "mpv",
+        ...(sim.engine ? { player: { engine: sim.engine, capabilities: abilities(sim.engine) } } : {}),
         plugins: sim.plugins.concat(api.hall ? [{ plugin_id: "hall", name: "放映厅", enabled: true }] : []).map(function (p) {
           return Object.assign({}, p, p.plugin_id === "sync" ? { ui: makeRoomPayload() } : {});
         }),
@@ -292,6 +342,7 @@
     }
 
     function pushPlayback() {
+      replayTick();
       emit("playback.updated", Object.assign({}, sim.playback));
     }
 
@@ -309,6 +360,8 @@
 
     function loadItemIntoPlayback(item, startPos) {
       endChase();
+      freshReplay();
+      sim.undo = null;
       sim.offset = 0;                                                                // 换了片，校准和替代片源都作废
       sim.substitute = false;
       sim.playback = {
@@ -491,6 +544,54 @@
         pushRoom();
         pushPlayback();
         return { substitute: true };
+      }
+      if (type === "window.open_replay") {
+        freshReplay();
+        sim.replay.events = FLAGS_TICKET;
+        replayTick();
+        emit("replay.updated", replayState());
+        return { cancelled: false, ...replayState() };
+      }
+      if (type === "window.save_replay") return { saved: true, cancelled: false, count: p.mode === "create" ? (p.events || []).length + (p.include_bookmarks ? 2 : 0) : 3 };
+      if (type.startsWith("replay.")) {
+        const r = sim.replay;
+        if (p.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "影片已经换了" };
+        if (type === "replay.get") return replayState();
+        if (p.rev !== r.rev) throw { code: "STALE_REPLAY", message: "这张票刚变过，请再试一次" };
+        if (type === "replay.unload") freshReplay();
+        else if (type === "replay.offset") { r.offset = p.offset; r.rev++; r.mark = null; replayTick(); }
+        else if (type === "replay.answer") { r.choices[p.id] = p.choice; r.replies.push(p); emit("replay.updated", replayState()); return { entry: p.entry, rev: r.rev, item: { id: p.id, choice: p.choice } }; }
+        else if (type === "replay.react") { const item = { kind: p.highlight ? "highlight" : "note", at: sim.playback.pos - r.offset, text: p.text }; r.replies.push(item); emit("replay.updated", replayState()); return { entry: p.entry, rev: r.rev, item }; }
+        emit("replay.updated", replayState());
+        return replayState();
+      }
+      if (type === "control.seek_state") return { entry: p.entry, undo: undoNow() };
+      if (type === "control.undo_seek") {
+        const u = undoNow();
+        if (!u || u.undo_id !== p.undo_id) throw { code: "STALE_SEEK", message: "已经撤不回去了" };
+        sim.playback.pos = sim.undo.from;
+        if (u.scope === "room") sim.room.room_pos = sim.undo.from;
+        sim.undo = null;
+        pushPlayback();
+        pushRoom();
+        return { entry: p.entry, scope: u.scope };
+      }
+      if (type === "control.skip_intro") {
+        const n = p.seconds || 90;
+        if (sim.playback.pos + n >= sim.playback.dur) throw { code: "BAD_REQUEST", message: "再跳就到片尾了" };
+        await api.request("control.seek", { pos: n, mode: "relative", scope: p.scope || "personal" });
+        return { entry: p.entry, scope: p.scope || "personal", undo: undoNow() };
+      }
+      if (type === "window.players") {
+        if (!sim.players) throw { code: "BAD_REQUEST", message: "不认识的请求：window.players" };
+        return JSON.parse(JSON.stringify(sim.players));
+      }
+      if (type === "window.choose_player") {
+        if (p.choice === "browse") return { saved: false, cancelled: true, restart_required: false };
+        const to = sim.players.candidates.find(c => c.id === p.choice);
+        for (const c of sim.players.candidates) c.selected = c === to;
+        sim.players.saved = to ? to.engine : "bundled";
+        return { saved: true, cancelled: false, restart_required: true, engine: to ? to.engine : "mpv" };
       }
       if (type === "window.save_text") return { saved: false, cancelled: true };      // 预览页没有保存窗口
 
@@ -867,6 +968,7 @@
       }
       if (type === "control.seek") {
         endChase();
+        sim.undo = { undo_id: "u" + (sim.undoSeq = (sim.undoSeq || 0) + 1), from: sim.playback.pos, until: Date.now() + 10000, scope: (p.scope || (sim.room.active && sim.room.following ? "room" : "personal")) === "room" && sim.room.active ? "room" : "personal" };
         const dur = sim.playback.dur || 600;
         const scope = p.scope || (sim.room.active && sim.room.following ? "room" : "personal");
         if (scope === "room" && sim.room.active) {
@@ -1287,6 +1389,19 @@
           pushRoomTrash();
           return { total: 0 };
         }
+        if (act === "room.nitro") {
+          const n = sim.nitro;
+          if (!n) throw { code: "NO_NITRO", message: "这个房间还不支持默契加速" };
+          if (a.round !== n.round) throw { code: "STALE_NITRO", message: "这一轮已经结束" };
+          const was = !!n.mine;
+          n.mine = a.held;
+          n.count += Number(a.held) - Number(was);
+          n.active = n.count >= n.needed;
+          if (was !== a.held) pushRoom();
+          return { submitted: true };
+        }
+        if (act === "room.diagnostics") return { v: 1, status: "connected", samples: 12, rtt_ms: 24.2, jitter_ms: 3.1, clock_offset_ms: 12, clock_age_ms: 400, buffering: false, stalls: 1, reconnects: 0, corrections: 3, seek_corrections: 1, rate_corrections: 2,
+          advice_code: "normal", advice: "网络平稳，画面跟得上。", ...(a.export ? { text: "一起看连接诊断 v1\n状态：已连接\n往返：24 ms" } : {}) };
         if (act === "room.source_offset") {
           if (a.room_item_id !== String(sim.room.current_id)) throw { code: "STALE_ROOM", message: "房间放映内容已变更" };
           if (a.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "请先加载当前房间影片，再进行本机校准" };
@@ -1490,7 +1605,11 @@
       emit("state.snapshot", makeSnapshot());
     }
 
+    const undoNow = () => { const u = sim.undo, left = u ? u.until - Date.now() : 0; return left > 0 ? { undo_id: u.undo_id, remaining_ms: left, scope: u.scope, pending: false } : null; };
     const api = {
+      setEngine,
+      setReplay,
+      setNitro,
       hall: "",               // 由预览页打开放映厅
       request: request,
       onEvent: onEvent,

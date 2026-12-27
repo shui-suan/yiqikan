@@ -445,8 +445,11 @@
     let lastSideEarKey = "";
 
     let hall = null;
+    const engine = global.YqkEngine
+      ? global.YqkEngine.create({ st, client, icon, esc, showToast, redraw() { if (st.drawer?.type === "settings") renderDrawer(true); } })
+      : { can: () => true, name: () => "mpv", lacks: () => "", load() {}, pick() {}, section: () => "", companion: () => false };
     const tools = global.YqkControls
-      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, fmtTime, hall: () => hall })
+      ? global.YqkControls.mount(elShell, st, client, { icon, showToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, redrawMini: () => renderLanding(), fmtTime, hall: () => hall })
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
     // 悬停时说清楚松手会跳到哪、影响谁。
@@ -579,7 +582,7 @@
         // 双窗口时，放映窗只有放映，其余都在面板里。side 是另一扇窗口所在的方向。
         side: st.role === "player" && id !== "player" ? beside
           : st.role === "panel" && id === "player" ? (beside && (beside === "left" ? "right" : "left")) : undefined }, more));
-      add("player", "cinema", st.role === "combined" ? "大画面" : "放映窗", pb.loaded ? pb.title || "正在播放" : "还没有影片",
+      if (!st.companion) add("player", "cinema", st.role === "combined" ? "大画面" : "放映窗", pb.loaded ? pb.title || "正在播放" : "还没有影片",
         pb.loaded ? { still: true, lines: [pb.live ? playedText() : (pb.paused ? "已暂停 · " : "") + playedText()],
           pct: pb.dur > 0 ? Math.min(100, pb.pos / pb.dur * 100) : 0 }
           : st.role === "combined" && !hasStageMedia() ? { when: "有影片时出现" } : null);
@@ -1025,7 +1028,9 @@
         // A preceding room.private can still be in flight. Let the backend
         // resolve the main track after it, reserving explicit room seeks for the public track.
         if (personalOnly) payload.scope = "personal";
+        const from = st.playback.pos;
         await client.request("control.seek", payload);
+        tools.jump?.seeked(from, target);
       } catch (err) {
         showToast("error", (err && err.message) || "跳转失败");
       }
@@ -1073,6 +1078,7 @@
     }
 
     function wantPlayerStage() {
+      if (st.companion) return false;                       // 画面在外部播放器自己的窗口里
       return st.view === "player" && (st.playback.loaded || st.playback.replacing || (st.role === "panel" && st.playerExpanded));
     }
 
@@ -1289,6 +1295,7 @@
       syncSideVisibility();
       renderDrawer(true);
       renderNav();
+      if (drawer.type === "settings") engine.load();
       if (drawer.type === "url" || drawer.type === "join") {
         elDrawer.querySelector(drawer.type === "url" ? "#yqk-url-input" : "#yqk-join-invite")?.focus();
       }
@@ -1383,6 +1390,7 @@
       if ("missing" in data) r.missingId = data.missing && data.current?.kind === "file" && String(data.missing.id) === String(data.current.id) ? String(data.missing.id) : null;
       // 旧版后端没有这两个字段，入口就不出现
       if ("substitute" in data) { r.canPick = true; r.substitute = !!data.substitute; }
+      if ("nitro" in data) r.nitro = data.nitro || null;
       if ("source_offset" in data) { r.canAlign = true; r.sourceOffset = Number(data.source_offset) || 0; }
       if ("untrusted" in data) r.untrusted = data.untrusted;
       if ("failed" in data) r.failed = data.failed;
@@ -1423,6 +1431,7 @@
         r.missingFile = "";
         r.missingId = null;
         r.canPick = r.substitute = r.canAlign = false;
+        r.nitro = null;
         r.sourceOffset = 0;
         r.untrusted = r.failed = null;
         r.catchup = null;
@@ -1585,6 +1594,10 @@
     function applySnapshot(snap) {
       if (!snap || typeof snap !== "object") return;
       if (snap.playback) applyPlayback(snap.playback);
+      st.player = snap.player?.capabilities ? snap.player : null;                               // 旧宿主没有，按自带的 mpv 处理
+      const apart = engine.companion();
+      if (st.companion !== undefined && st.companion !== apart) chatMounted = false;            // 换了播放器，聊天区上面那排开关跟着变
+      st.companion = apart;
       st.sleep = snap.sleep && typeof snap.sleep.active === "boolean" ? snap.sleep : null;      // 旧后端没有睡前定时
       if (snap.queue !== undefined) st.queue = normalizeQueuePage(snap.queue);
       if (snap.current_id !== undefined) st.currentId = snap.current_id;
@@ -1722,6 +1735,7 @@
             Object.keys(next).every(k => k === "pos" || k === "buffered_until" || Object.is(next[k], previous[k]))) {
           if (showPlayerStage()) { renderTimes(); moveSideSeen(); }
           else if (next.pos !== previous.pos) updateLandingTime();
+          if (next.pos !== previous.pos) tools.tick?.();
           // A paused seek can arrive as a position-only update. The hall
           // must resample that frame without polling during normal pauses.
           if (next.paused && next.pos !== previous.pos) hall?.update();
@@ -1741,6 +1755,8 @@
         if (st.sleep && typeof payload?.active === "boolean") { st.sleep = payload; tools.sleepChanged(); }
       } else if (type === "bookmark.updated") {
         tools.marks?.updated(payload?.entry);
+      } else if (type === "replay.updated" || type === "replay.cue") {
+        tools.replay?.event(type, payload);
       } else if (type === "appearance.updated") {
         applyAppearance(payload || {});
       } else if (type === "queue.updated") {
@@ -1899,6 +1915,7 @@
         return false;
       }
       const previousView = st.view;
+      if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
       discardRetry();
       cancelTransition();
@@ -1971,6 +1988,7 @@
       const o = opts || {};
       const item = st.queue.items.find(function (x) { return x.id === id; }) || o.item;
       const previousView = st.view;
+      if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
       discardRetry();
       cancelTransition();
@@ -2030,6 +2048,7 @@
       const o = opts || {};
       const entry = st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
+      if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
       discardRetry();
       cancelTransition();
@@ -2261,11 +2280,12 @@
           elHeader.innerHTML = top;
         }
         const update = st.updates?.enabled && st.role !== "player" ? st.updates.available : null;
-        if (quick.dataset.theme !== st.theme) {
-          quick.dataset.theme = st.theme;
+        const net = engine.can("online_video"), kit = st.theme + net;
+        if (quick.dataset.theme !== kit) {
+          quick.dataset.theme = kit;
           quick.innerHTML =
             '<button type="button" class="yqk-btn sm" data-act="pick-file-play" title="打开本地影片">' + icon("folder", 15) + '打开文件</button>' +
-            '<button type="button" class="yqk-btn sm" data-act="drawer-url" title="粘贴视频链接（Ctrl+V）">' + icon("link", 14) + '链接</button>' +
+            (net ? '<button type="button" class="yqk-btn sm" data-act="drawer-url" title="粘贴视频链接（Ctrl+V）">' + icon("link", 14) + '链接</button>' : "") +
             '<button type="button" class="yqk-btn sm" data-act="pick-file-queue" aria-label="存片单" title="添加本地文件到我的片单">' + icon("plus", 14) + '<span>存片单</span></button>' +
             '<button type="button" class="yqk-btn icon sm" data-act="cycle-theme" title="' + esc(THEME_LABELS[st.theme]) + '">' + icon(themeIconName(), 15) + '</button>' +
             '<button type="button" class="yqk-btn icon sm" data-act="drawer-settings" title="偏好设置">' + icon("settings", 15) + '</button>' +
@@ -2433,6 +2453,7 @@
 
     function miniLabel() {
       const together = st.room.active && st.room.following;
+      if (st.companion) return (st.playback.ended ? "已播完" : together ? "房间正在放映" : "正在播放") + " · " + engine.name();
       if (st.playback.live) return st.playback.ended ? "直播已结束" : together ? "房间正在看直播" : "正在看直播";
       return st.playback.ended ? "已播完" : together ? "房间正在放映" : "正在播放";
     }
@@ -2461,11 +2482,38 @@
       trashSeen[scope] = count;
     }
 
+    // 外部播放器没有放映窗，进度条放在小面板里。节点一直是同一个，拖着的时候重画也不会断。
+    const coSeek = document.createElement("input");
+    Object.assign(coSeek, { type: "range", min: 0, max: 1, step: 0.1, className: "yqk-co-seek" });
+    coSeek.setAttribute("aria-label", "播放进度");
+    let coDrag = false, coShift = false;
+    function paintCoSeek() {
+      if (!st.companion) return;
+      const { pos, dur } = st.playback, own = st.room.active && (isPrivateInRoom() || !canControlRoom());
+      if (!coDrag) { coSeek.max = dur || 1; coSeek.value = pos || 0; }
+      coSeek.style.setProperty("--at", (coSeek.value / coSeek.max * 100).toFixed(1) + "%");
+      const hint = !st.room.active ? "" : own ? "只影响自己" : "带着大家一起跳，按住 Shift 只动自己";
+      if (coSeek.title !== hint) coSeek.title = hint;
+    }
+    coSeek.addEventListener("pointerdown", e => { coDrag = true; coShift = e.shiftKey; });
+    coSeek.addEventListener("pointercancel", () => { coDrag = false; paintCoSeek(); });
+    coSeek.addEventListener("input", updateLandingTime);
+    coSeek.addEventListener("change", async () => {
+      const payload = { pos: Number(coSeek.value), mode: "absolute" };
+      if (st.room.active && (coShift || isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
+      coDrag = coShift = false;
+      coSeek.blur();
+      const from = st.playback.pos;
+      try { await client.request("control.seek", payload); tools.jump?.seeked(from, payload.pos); }
+      catch (err) { showToast("error", err?.message || "跳转失败"); paintCoSeek(); }
+    });
+
     function updateLandingTime() {
       const sub = elLanding.querySelector(".yqk-hero-sub");
       if (sub && st.playback.loaded) {
-        const time = playedText();
+        const time = coDrag ? fmtTime(Number(coSeek.value)) + " / " + fmtTime(st.playback.dur) : playedText();
         if (sub.textContent !== time) sub.textContent = time;
+        paintCoSeek();
         const rail = elLanding.querySelector(".is-panel-only > .yqk-progress-rail > i");
         if (rail) rail.style.width = playedPercent();
         moveSeen(elLanding);
@@ -2519,6 +2567,7 @@
         const glyph = st.playback.paused ? "play" : "pause", live = st.playback.live;
         const skip = (act, text, title, cls) => live ? "" : '<button type="button" class="yqk-btn quiet ' + cls + 'yqk-num" data-act="' + act + '" title="' + title + '">' + text + '</button>';
         const bed = '<button type="button" class="yqk-btn quiet sm yqk-sleep-chip" data-act="sleep-cancel" title="睡前定时，点一下取消"' + (tools.sleepLabel() ? "" : " hidden") + '>' + icon("sleep", 14) + '<span class="yqk-num">' + tools.sleepLabel() + '</span></button>';
+        const tool = (kind, glyph, hint) => '<button type="button" class="yqk-btn icon quiet sm" data-tool="' + kind + '" title="' + hint + '" aria-label="' + hint + '">' + icon(glyph, 15) + '</button>';
         const latest = live && !st.playback.ended ? '<button type="button" class="yqk-btn quiet sm" data-act="ctrl-live" title="跳到最新画面，只影响自己">回到最新</button>' : "";
         blocks.push(
           '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
@@ -2528,19 +2577,22 @@
               '<div class="yqk-hero-sub yqk-num">' +
                 playedText() +
               '</div>' +
+              (st.companion && st.playback.dur > 0 ? '<div class="yqk-co-slot"></div>' : "") +
               '<div class="yqk-mini-actions">' +
                 (isPanelOnly
-                  ? (playerOpen
+                  ? (st.companion ? "" : playerOpen
                       ? '<button type="button" class="yqk-btn plain sm" data-act="go-home">收起放映窗</button>'
                       : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
                     skip("ctrl-back10", "-5", "后退 5 秒", "sm ") +
                     '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
-                    skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest + bed
+                    skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest + bed +
+                    (st.companion ? '<span class="yqk-co-tools">' + (tools.marks?.on() ? tool("marks", "flag", "书签") : "") +
+                      (tools.align?.on() ? tool("align", "clap", "片源校准" + (tools.align.chip() ? "，" + tools.align.chip() : "")) : "") + tool("sleep", "sleep", "睡前定时") + '<button type="button" class="yqk-btn quiet sm yqk-num yqk-nitro" data-nitro hidden></button></span>' : "")
                   : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
             '</div>' +
             (isPanelOnly
-              ? (st.playback.dur > 0 ? '<div class="yqk-progress-rail" aria-hidden="true"><i style="width:' + playedPercent() + '"></i></div>' : "")
+              ? (st.playback.dur > 0 && !st.companion ? '<div class="yqk-progress-rail" aria-hidden="true"><i style="width:' + playedPercent() + '"></i></div>' : "")
               : '<div class="yqk-mini-slot-shell">' +
                   '<div class="yqk-mini-spacer"></div>' +
                   '<div class="yqk-mini-dock-ctrl">' +
@@ -2619,7 +2671,8 @@
               '<span class="panel-mark">' + icon("film", 28) + '</span>' +
               '<h1>拖入影片</h1><span>直接播放，或留到稍后看</span>' +
             '</button>' +
-            '<p><kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴视频网址或房间邀请</p>' +
+            (engine.can("online_video") ? '<p><kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴视频网址或房间邀请</p>'
+              : '<p>画面会在 ' + esc(engine.name()) + ' 里打开。请从这里选片，别在播放器里换</p>') +
             (trashTotal > 0
               ? '<button type="button" class="yqk-btn quiet sm yqk-empty-trash" data-act="drawer-trash" data-scope="personal">' +
                   icon("trash", 13) + '回收站中有 ' + trashTotal + ' 部已移出影片</button>'
@@ -2675,6 +2728,8 @@
         }, !!internalDrag || dropState.active);
         noticeTrash(elLanding, scope, trashCount);
       }
+      const slot = elLanding.querySelector(".yqk-co-slot");
+      if (slot && !slot.firstChild) { slot.append(coSeek); paintCoSeek(); }
       // 复用真实节点并跟随布局，侧栏、横幅、滚动和 DPI 变化无需猜测坐标。
       const dock = miniBar && elLanding.querySelector(".yqk-mini-spacer");
       if (dock && elVideoSlot.parentElement !== dock) dock.append(elVideoSlot);
@@ -2992,8 +3047,10 @@
           icon("lock", 12) + esc("仅房主可控" + roomRateTag) + '</span>';
       } else if (showSync) {
         rightKey = "sync|" + syncDesc + latency + roomRateTag + "|" + st.room.members.length;
-        rightHtml = '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
-          icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</span>';
+        const net = tools.net?.on(), tag = net ? "button" : "span";
+        rightKey += "|" + net;
+        rightHtml = '<' + tag + (net ? ' type="button" data-tool="net" title="点开看连接诊断"' : "") + ' class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
+          icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</' + tag + '>';
       } else if (visible && isPrivateInRoom() && !st.room.waiting) {
         const inlineChase = Boolean(chase && (st.role === "player" || st.folded));
         const chaseKind = !inlineChase ? "" : chase.direction === "ahead"
@@ -3310,17 +3367,18 @@
         return (
           head("偏好设置") +
           '<div class="yqk-pref-list">' +
+            engine.section() +
             '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">播放结束后</div>' +
               seg("pref-end", st.prefs.end, endOpts) +
-              '<small class="yqk-pref-hint">选择「保持画面」时，播完最后一帧不会自动缩回小面板。</small>' +
+              '<small class="yqk-pref-hint">' + (st.companion ? esc(engine.name()) + " 的窗口由它自己管，这里只决定放完要不要接着放下一部。" : "选择「保持画面」时，播完最后一帧不会自动缩回小面板。") + '</small>' +
             '</div>' +
             '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">房间开播时</div>' +
               seg("pref-follow", st.prefs.follow, followOpts) +
               '<small class="yqk-pref-hint">决定朋友发起播放时，你是否自动跟随展开画面。</small>' +
             '</div>' +
-            (st.role !== "combined"
+            (st.role !== "combined" && !st.companion
               ? '<div class="yqk-pref-group">' +
                   '<div class="yqk-pref-title">控制面板位置</div>' +
                   seg("pref-dock", st.docked, dockOpts) +
@@ -3342,7 +3400,7 @@
               ? '<div class="yqk-pref-group">' +
                   '<div class="yqk-pref-title">快捷键和手势</div>' +
                   '<button type="button" class="yqk-btn plain wide" data-act="drawer-keys">' + icon("list", 14) + '看看都能怎么操作</button>' +
-                  '<small class="yqk-pref-hint">放映窗里按 ? 随时能打开。</small>' +
+                  (st.companion ? "" : '<small class="yqk-pref-hint">放映窗里按 ? 随时能打开。</small>') +
                 '</div>'
               : "") +
             (global.YqkExplode
@@ -3510,7 +3568,7 @@
         elDrawer.classList.add("market-drawer");
         marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
           client, esc, builtin: buildPluginsListHtml, enabled: isPluginEnabled, togglePlugin,
-          chooseAvatar: hall?.chooseMarket, wearing: hall?.worn,
+          chooseAvatar: hall?.chooseMarket, wearing: hall?.worn, lacks: engine.lacks,
           closeIcon: icon("close", 15), focusId: st.drawer.focusId
         });
         return;
@@ -3798,7 +3856,7 @@
 
       return (
         '<div class="yqk-room-top">' +
-          '<span class="yqk-room-title">房间成员（' + st.room.members.length + '）</span>' +
+          '<span class="yqk-room-title">房间成员（' + st.room.members.length + '）' + (st.role === "panel" && tools.net?.on() ? '<button type="button" class="yqk-btn icon quiet sm" data-tool="net" title="连接诊断" aria-label="连接诊断">' + icon("signal", 13) + '</button>' : "") + '</span>' +
           '<div class="yqk-room-top-ops">' +
             hostCtrlHtml +
             '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" data-act="room-ready">' +
@@ -3873,9 +3931,9 @@
           '<div class="yqk-chat-head">' +
             '<span>房间聊天</span>' +
             '<button type="button" class="yqk-chat-latest" data-act="chat-latest" hidden></button>' +
-            '<button type="button" class="yqk-switch" data-act="room-osd-chat">' +
+            (engine.can("danmaku") ? '<button type="button" class="yqk-switch" data-act="room-osd-chat">' +
               '<span>画面弹幕</span><span id="yqk-osd-toggle" class="yqk-toggle ' + (st.room.osdChat ? "yes" : "") + '"><i></i></span>' +
-            '</button>' +
+            '</button>' : "") +
           '</div>' +
           '<div class="yqk-messages" id="yqk-messages" role="log" aria-label="房间聊天"></div>' +
           (client.hall ? '<div class="hall-quick" id="yqk-hall-quick" role="group" aria-label="做动作" hidden></div>' : "") +
@@ -3971,7 +4029,7 @@
     }
 
     function renderDockEar() {
-      const show = Boolean(st.role === "panel" && (st.docked === "right" || st.docked === "left"));
+      const show = Boolean(st.role === "panel" && !st.companion && (st.docked === "right" || st.docked === "left"));
       if (!show) {
         if (lastDockEarKey !== "off") {
           lastDockEarKey = "off";
@@ -4403,6 +4461,12 @@
           return;
         case "pref-theme":
           setTheme(valAttr);
+          return;
+        case "replay-save":
+          await tools.replay?.save();
+          return;
+        case "engine-pick":
+          await engine.pick(valAttr);
           return;
         case "pref-dock": {
           if (["right", "left", "none"].indexOf(valAttr) < 0) return;

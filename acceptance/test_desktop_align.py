@@ -82,7 +82,7 @@ async def slate(player, viewer, pipes, folder):
     await shot(viewer, "ready")
     await click(viewer, "[data-align=slate]")
     await viewer.until("!room.private && Math.abs(room.source_offset-5)<.25 && !!%s?.offsetWidth" % CHIP, 6)
-    assert await viewer.js(CHIP + ".textContent==='片源 +5.0 秒' && q('#yqk-tools').offsetWidth>0")
+    assert await viewer.js(CHIP + ".textContent==='片源 +'+room.source_offset.toFixed(1)+' 秒' && q('#yqk-tools').offsetWidth>0")
     await shot(viewer, "slated")
     await asyncio.sleep(.6)
     assert abs(await gap(pipes) - 5) < .06

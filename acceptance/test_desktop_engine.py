@@ -3,12 +3,13 @@ import argparse
 import asyncio
 import ctypes as c
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 
 from measure_desktop import Process, k, w
-from test_desktop_dual import pages, released, rig
+from test_desktop_dual import click, pages, released, rig
 from test_desktop_upgrade import call
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packaging"))
@@ -34,6 +35,66 @@ def children(root):
         if not new:
             return {pid: table[pid][1] for pid in family - {root}}
         family.update(new)
+
+
+async def check_page(panel, engine, fallback):
+    """偏好设置写明正在用哪个。外部播放器时小面板当遥控，mpv 才有的入口收起。"""
+    await click(panel, "[data-act=drawer-settings]")
+    await panel.until("!!q('.yqk-engine')", 6)
+    rows = await panel.js("Array.from(document.querySelectorAll('.yqk-engine button'),b=>[b.querySelector('strong').textContent,"
+                          "b.getAttribute('aria-checked')==='true',b.disabled,b.querySelector('em')?.textContent||''])")
+    using = [row[0] for row in rows if row[3] == "正在用"]
+    note = await panel.js("q('.yqk-engine').parentElement.innerText")
+    if fallback:
+        assert using == ["内置 mpv"] and "上次选的没能打开" in note, (rows, note)
+    else:
+        own = {"mpv": "电脑里的 mpv", "vlc": "VLC", "mpc-hc": "MPC-HC", "mpc-be": "MPC-BE"}[engine]
+        assert using == [own] and rows[0][2] and "Setup.cmd" in note, (rows, note)      # 这份包里没有内置 mpv
+        assert [row[0] for row in rows if row[1]] == [own], rows
+    assert "\\" not in note and ":/" not in note, "the page shows a program path"
+    await shot(panel, "设置-" + ("回退" if fallback else engine))
+    await click(panel, "#yqk-drawer [data-act=drawer-close]")
+    assert await panel.js("!!q('.yqk-co-seek')") == (engine != "mpv")
+    if engine == "mpv":
+        return
+    name = {"vlc": "VLC", "mpc-hc": "MPC-HC", "mpc-be": "MPC-BE"}[engine]
+    assert (await panel.js("q('.yqk-mini-bar .yqk-kicker').textContent")).endswith(" · " + name)
+    hidden = await panel.js("['[data-act=go-player]','[data-act=go-home]','[data-act=drawer-url]'].map(s=>document.querySelectorAll(s).length).join()+q('#yqk-dock-ear').hidden")
+    assert hidden == "0,0,0true", hidden
+    await panel.until("!!q('.yqk-co-tools [data-tool=marks]')", 6)
+    await click(panel, ".yqk-co-tools [data-tool=marks]")
+    await click(panel, ".mark-form .primary")
+    await panel.until("document.querySelectorAll('.mark-row').length===1", 5)
+    assert await panel.js("q('#yqk-meter').hidden"), "the on-picture notice has no picture to sit on"
+    assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('#yqk-tools').getBoundingClientRect())")
+    await shot(panel, "遥控-" + engine)
+    await click(panel, "#yqk-tools [data-action=close]")
+    await panel.js("{const s=q('.yqk-co-seek');s.value=30;s.dispatchEvent(new Event('change'))}")
+    await panel.until("Math.abs(last.pos-30)<4", 8)
+    ticket = Path(os.environ.get("YQK_TEST_OPEN") or Path(panel.config).parent / "票.yqk-replay.json")
+    ticket.write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": [{"kind": "note", "at": 31, "text": "朋友在这里说"},
+        {"kind": "quiz", "at": 33, "text": "猜一猜", "options": ["甲", "乙"], "answer": 0, "reveal_at": 50}]}, ensure_ascii=False), encoding="utf-8")
+    await asyncio.sleep(1.5)                               # 刚跳转完位置还没确认，后端会先拒绝
+    await click(panel, ".yqk-co-tools [data-tool=marks]")
+    await click(panel, "#yqk-tools [data-action=replay]")
+    await click(panel, "[data-replay=open]")
+    if not os.environ.get("YQK_TEST_OPEN"):
+        await rig.file_dialog(panel, ticket)
+    await panel.until("!!q('[data-replay=save]')", 8)
+    await click(panel, "#yqk-tools [data-action=close]")
+    await panel.js("{const s=q('.yqk-co-seek');s.value=34;s.dispatchEvent(new Event('change'))}")
+    await panel.until("!!q('.cue.is-quiz')", 8)
+    assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('.cue.is-quiz').getBoundingClientRect())")
+    await click(panel, '[data-cue-pick="0"]')
+    await panel.until("q('.cue small').textContent.startsWith('选好了')", 5)
+    await shot(panel, "陪看-" + engine)
+    print("通过  小面板当遥控：能插书签、拖进度、陪看猜题，没有放映窗和链接入口")
+
+
+async def shot(page, name):
+    if os.environ.get("YQK_SHOTS"):
+        await asyncio.sleep(.5)
+        page.shot().save(str(Path(os.environ["YQK_SHOTS"]) / ("engine-" + name + ".png")))
 
 
 async def run(panel, choice, fallback=False):
@@ -77,6 +138,7 @@ async def run(panel, choice, fallback=False):
             assert player.mpv_window()
         else:
             assert not rig.u.IsWindowVisible(player.hwnd)
+        await check_page(panel, engine, fallback)
         table = children(panel.proc.pid)
         executable = Path(choice["path"]).name.lower()
         assert list(table.values()).count(executable) == 1, table
@@ -113,6 +175,7 @@ async def run(panel, choice, fallback=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, help="Only use a trusted local player executable")
+    parser.add_argument("--quiet", action="store_true", help="Real VLC without a picture or sound, patched in the temporary copy only")
     args = parser.parse_args()
     selected = local_player(args.player) if args.player else None
     with tempfile.TemporaryDirectory(prefix="yiqikan-engine-", ignore_cleanup_errors=True) as tmp:
@@ -121,6 +184,11 @@ def main():
         external.parent.mkdir()
         (Path(custom.config).parent / "app/mpv.exe").rename(external)
         choice = selected or local_player(external)
+        if args.quiet:
+            launcher = Path(custom.config).parent / "app/portable_config/scripts/yiqikan/yqk/remote_players.py"
+            source, last = launcher.read_text(encoding="utf-8"), '"--no-video-title-show", "--quiet")'
+            assert choice["engine"] == "vlc" and source.count(last) == 1
+            launcher.write_text(source.replace(last, '"--no-video-title-show", "--vout=vdummy", "--aout=adummy", "--quiet")'), encoding="utf-8")
         asyncio.run(run(custom, choice))
         if choice["engine"] == "mpv":
             absent = Path(tmp) / "moved" / "mpv.exe"

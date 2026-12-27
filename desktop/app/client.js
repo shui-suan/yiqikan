@@ -56,7 +56,8 @@
       const entry = { resolve, reject, type };
       pending.set(id, entry);
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
-      if (!["window.open_files", "window.open_subtitle", "window.open_substitute", "window.save_text"].includes(type)) {
+      if (!["window.open_files", "window.open_subtitle", "window.open_substitute", "window.save_text",
+        "window.choose_player", "window.open_replay", "window.save_replay"].includes(type)) {
         entry.timer = setTimeout(() => settle(id, null,
           failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")),
           { "window.snapshot": 80, "window.light": 2000, "window.track": 2000 }[type] || 50000);
@@ -153,7 +154,8 @@
   async function request(type, payload = {}) {
     // The panel must remain reachable even while the playback bridge reconnects.
     if (type === "window.panel_visible" || type === "window.state" || type === "window.go" ||
-        type === "window.open_update" || type === "window.update_auto") return send(type, payload);
+        type === "window.open_update" || type === "window.update_auto" ||
+        type === "window.players" || type === "window.choose_player") return send(type, payload);      // 播放器没起来时也能换一个
     if (["window.fullscreen", "window.wide", "window.pip"].includes(type)) {
       const state = await send(type, { on: !!payload.enabled });
       return { enabled: state[type.slice(7)] };

@@ -39,6 +39,48 @@ async def layer(app):
     return page
 
 
+async def play_with_cat(player, hall):
+    """按住 Q 移到座位上：红点逗团子，停在头上变成手，按住左键揉。座位在网页上，用页面事件移动。"""
+    await player.js("""window.told=[];window.heads=[];window.line=new BroadcastChannel('yqk.hall');
+        line.onmessage=({data:m})=>{if(m.t==='spots')heads=m.list;else if(['lure','rub','act'].includes(m.t))told.push(m)};
+        window.dot=(dx,dy,type='pointermove',more={})=>{const s=heads.find(h=>h.name==='团子'),r=q('#yqk-stage').getBoundingClientRect(),u=s.r/16;
+            (type==='pointermove'?window:q('#yqk-stage')).dispatchEvent(new PointerEvent(type,{bubbles:true,clientX:r.left+s.x+dx*u,clientY:r.top+s.y+dy*u,pointerId:1,...more}))}""")
+    # 位置不变时舞台不重复报，换一次座位让它再报一遍
+    await press(player, "h")
+    await asyncio.sleep(.7)
+    await press(player, "h")
+    await player.until("heads.some(h=>h.name==='团子')", 5)
+    await asyncio.sleep(3.6)                                # 团子刚才跟着打 call，等它坐下
+    await press(player, "q")
+    await player.js("dot(17,0)")
+    await player.until("told.some(m=>m.t==='lure'&&m.on&&!m.over)", 3)
+    red = """(()=>{const c=document.querySelector('.hall-air');if(c.hidden)return false;
+        const d=c.getContext('2d').getImageData(0,Math.round(c.height*.6),c.width,Math.round(c.height*.4)).data;let n=0;
+        for(let i=0;i<d.length;i+=4)if(d[i]>235&&d[i+1]<95&&d[i+2]<95&&d[i+3]>230)n++;return n>6})()"""
+    await hall.until(red, 4)
+    for i in range(5 if os.environ.get("YQK_SHOTS") else 0):       # 扑的那一下很快，多拍几张
+        await asyncio.sleep(.13)
+        keep(player, "逗猫%d" % (i + 1))
+    await player.js("dot(0,-9)")
+    await player.until("told.filter(m=>m.t==='lure').at(-1).over==='团子'", 3)
+    await hall.until("!" + red, 3)
+    await asyncio.sleep(.5)
+    keep(player, "变成手")
+    await player.js("dot(0,-4,'pointerdown',{button:0,buttons:1})")
+    await player.until("told.some(m=>m.t==='act'&&m.a==='pat'&&m.to==='团子') && q('#yqk-shell').classList.contains('hall-rub')", 3)
+    for dx in (8, -8, 8, -6):
+        await player.js("dot(%d,-4)" % dx)
+        await asyncio.sleep(.12)
+    assert await player.js("told.some(m=>m.t==='rub'&&m.x!=null)")
+    keep(player, "揉头")
+    await player.js("window.dispatchEvent(new PointerEvent('pointerup',{button:0,pointerId:1}))")
+    await player.until("!q('#yqk-shell').classList.contains('hall-rub')", 3)
+    await press(player, "q", "keyup")
+    await player.until("told.at(-1).t==='lure' && !told.at(-1).on || !q('#yqk-shell').classList.contains('hall-pen')", 3)
+    await player.js("line.close()")
+    print("通过  按着 Q 移到座位上，红点逗团子，停在头上变成手，按住左键揉，松开全收")
+
+
 async def press(player, key, kind="keydown"):
     await player.js("document.dispatchEvent(new KeyboardEvent(%s,{key:%s,bubbles:true}))" % (json.dumps(kind), json.dumps(key)))
 
@@ -198,6 +240,7 @@ async def exercise(panel):
     await press(player, "q", "keyup")
     await hall.until("!" + tip, 4)
     print("通过  按住 Q 出激光，松开就灭")
+    await play_with_cat(player, hall)
 
     await press(player, "h")
     assert await steady(player, small, hall) == full, "贴近看时画面没有铺满"

@@ -1678,6 +1678,7 @@ check("进度条外观可换可还原，展开和双轨都不改变播控栏高�
 
 check("跳转才留残影，正常走时、换片和减少动态效果时没有", async (p, act, choose) => {
   await choose("solo");
+  await p.evaluate(() => YqkPreview.mock.request("control.pause", {}));      // 演示数据自己走时会把进度推回去，也算一次跳转
   const trail = patch => p.evaluate(patch => {
     const { mock, app } = YqkPreview, bar = document.querySelector("#yqk-seek");
     bar.getAnimations().forEach(a => a.cancel());
@@ -3299,6 +3300,19 @@ check("外观页上面的小标签点一下跳到那一组，翻到哪组哪个�
   assert.equal(await p.locator(".mk-jump").isVisible(), false);
 });
 
+check("外部播放器用不上的预设写明换回 mpv 才生效，不替人停用，主题照常", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => YqkPreview.mock.setEngine("vlc"));
+  await openSkins(p, true, [...PRESETS, ...SKINS]);
+  const notes = p.locator(".mk-dependency");
+  await notes.first().waitFor();
+  assert.deepEqual([...new Set(await notes.allTextContents())], ["现在用的是 VLC，这套换回 mpv 后才生效。"]);
+  assert.equal(await notes.count(), 3, "音效、字幕和进度条");
+  assert.equal(await p.locator('.mk-shelf[aria-label="主题"] .mk-dependency').count(), 0);
+  assert.equal(await p.evaluate(() => market.calls.some(([name]) => ["install", "toggle", "remove"].includes(name))), false);
+  assert.equal(await p.locator(".mk-card[data-state=on][data-market-id]").count(), 3, "仍是启用着的");
+});
+
 check("旧后端不认识音效和字幕时，外观页照常显示其余三组", async (p, act, choose) => {
   await choose("solo");
   await p.evaluate(() => { window.oldBackend = true; });
@@ -4035,6 +4049,506 @@ check("小面板播报直播，不显示假时间，换回点播还是老样子"
 });
 
 // ---------------------------------------------------------------- 放映厅
+// ---------------------------------------------------------------- 陪看票
+const riding = async (p, choose, preset = "solo") => {     // 开着弹层，票已经打开，停在开头
+  await watching(p, choose, preset);
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await seekTo(p, 0);
+  await p.click("#yqk-btn-marks");
+  await p.click('[data-action="replay"]');
+  await p.click('[data-replay="open"]');
+  await p.waitForSelector('[data-replay="save"]');
+  await p.evaluate(() => { asked.length = 0; });
+};
+const cueText = p => p.locator(".cue").evaluateAll(all => all.map(el => el.className.replace(/cue is-(\w+).*/, "$1") + "|" + el.querySelector("p").textContent));
+
+check("陪看票到点才出现，猜题点一次算数，到时间揭晓；倒回去重来，跳开就收，暂停不受影响", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector("#yqk-btn-marks:not([hidden])");
+  await p.click("#yqk-btn-marks");
+  assert.equal(await p.locator('[data-action="replay"]').count(), 0, "旧宿主没有这一页");
+  await p.keyboard.press("Escape");
+  await riding(p, choose);
+  assert.match(await p.innerText(".replay-box"), /正在陪看，共 6 条/);
+  assert.deepEqual(await cueText(p), []);
+  await seekTo(p, 1.1);
+  assert.deepEqual(await cueText(p), ["note|我先来占个座，给你留了桶爆米花。"]);
+  await seekTo(p, 3);
+  await p.waitForSelector(".cue.is-quiz");
+  const place = await p.evaluate(() => { const c = document.querySelector("#yqk-cues").getBoundingClientRect(), s = document.querySelector("#video-slot").getBoundingClientRect(); return [c.left >= s.left, c.top >= s.top, (c.right - s.left) / s.width, (c.bottom - s.top) / s.height, [...document.querySelectorAll(".cue")].every(el => el.hasAttribute("data-video-hole"))]; });
+  assert(place[0] && place[1] && place[2] < .5 && place[3] < .75 && place[4], JSON.stringify(place));      // 字幕在下面中间
+  await p.click('[data-cue-pick="1"]');
+  await p.evaluate(() => { for (const b of document.querySelectorAll("[data-cue-pick]")) b.click(); });
+  const rev = await p.evaluate(() => asked.find(([t]) => t === "replay.answer")[1].rev);
+  assert.deepEqual(await p.evaluate(() => sent("replay.answer").map(([, d]) => d)), [{ entry: await p.evaluate(() => now().entry), rev, id: 2, choice: 1 }]);
+  assert.equal(await p.evaluate(() => document.activeElement.tagName === "BUTTON"), false, "接着按空格还是暂停");
+  await seekTo(p, 6.5);
+  assert.match(await p.innerText(".cue.is-quiz small"), /选好了，2 秒后揭晓/);
+  await seekTo(p, 8.2);
+  assert.deepEqual([await p.innerText(".cue.is-quiz small"), await p.innerText(".cue .right"), (await cueText(p)).includes("highlight|高能来了！")], ["猜对了！", "B\n高能来了", true]);
+  assert.equal((await cueText(p)).some(t => /没忍住/.test(t)), false, "写了晚点再说的，到时间才说");
+  await seekTo(p, 8.6);
+  assert.equal((await cueText(p)).some(t => /没忍住/.test(t)), true);
+  await p.click("#yqk-btn-marks");                         // 点卡片时弹层收了，再打开看
+  await p.click('[data-action="replay"]');
+  assert.match(await p.innerText(".replay-score"), /猜对 1 \/ 1/);
+  // 倒回去再来一遍，选过的还记着，也不重复记分
+  await seekTo(p, 3);
+  await p.waitForFunction(() => !document.querySelector(".cue.is-quiz.is-done") && document.querySelector('[data-cue-pick="1"]')?.getAttribute("aria-pressed") === "true");
+  await seekTo(p, 8.1);
+  assert.match(await p.innerText(".replay-score"), /猜对 1 \/ 1/);
+  await seekTo(p, 3);
+  await seekTo(p, 90);
+  await p.waitForFunction(() => !document.querySelector(".cue.is-quiz"));
+  assert.equal(await p.evaluate(() => now().paused), true);
+  assert.deepEqual(await p.evaluate(() => sent("plugin.call").length), 0, "不往房间发任何东西");
+  // 晚到的旧消息不理。直播和换片都收干净
+  await p.evaluate(rev => YqkPreview.mock.hostEvent("replay.cue", { entry: now().entry, rev: rev - 1, cue: { kind: "note", id: 1, at: 1, text: "旧的" } }), rev);
+  assert.equal((await cueText(p)).some(t => /旧的/.test(t)), false);
+  await p.evaluate(() => film({ live: true }));
+  assert.deepEqual([await p.locator(".cue").count(), await p.locator(".replay-box").count()], [0, 0]);
+});
+
+check("票里的字只当文字，留的反应跟着回执走，没存就换片会提醒一次，收起前也问一句", async (p, act, choose) => {
+  await riding(p, choose);
+  await p.evaluate(() => YqkPreview.mock.setReplay([{ kind: "note", at: 1, text: "<img src=x onerror=alert(1)>" }, { kind: "quiz", at: 2, text: "<b>谁</b>", reveal_at: 9, options: ["<i>猫</i>", "狗"], answer: 0 }]));
+  await seekTo(p, 1.1);
+  await seekTo(p, 2.2);
+  await p.waitForSelector(".cue.is-quiz");
+  assert.deepEqual([(await cueText(p)).sort(), await p.locator(".cue img, .cue p b, .cue-options i").count()], [["note|<img src=x onerror=alert(1)>", "quiz|<b>谁</b>"], 0]);
+  await p.fill("[name=say]", "  你也太敢写了 ");
+  await p.click('[data-replay="hot"]');
+  assert.equal(await p.inputValue("[name=say]"), "  你也太敢写了 ", "标高能不冲掉写了一半的话");
+  await p.locator('[data-replay-form="react"] .primary').click();
+  await p.waitForFunction(() => sent("replay.react").length === 1 && document.querySelector("[name=say]").value === "");
+  const said = await p.evaluate(() => sent("replay.react")[0][1]);
+  assert.deepEqual([said.text, said.highlight], ["你也太敢写了", true]);
+  // 换片：先提醒，再点一次才换
+  const other = p.locator(".yqk-row:not(.chosen) .yqk-row-pick").first(), picks = () => p.evaluate(() => sent("queue.select").length), entry = await p.evaluate(() => now().entry);
+  await other.click();
+  await p.waitForFunction(() => /还没带走，换片就没了/.test(YqkPreview.app.getState().toast?.text || ""));
+  assert.equal(await picks(), 0);
+  await p.click("#yqk-btn-marks");
+  await p.click('[data-action="replay"]');
+  await p.click('[data-replay="unload"]');
+  assert.match(await p.innerText(".replay-box"), /反应还没带走，收起就没了/);
+  assert.equal(await p.evaluate(() => sent("replay.unload").length), 0);
+  await p.click('[data-replay="save"]');
+  await p.waitForFunction(() => sent("window.save_replay").length === 1);
+  const kept = await p.evaluate(() => sent("window.save_replay")[0][1]);
+  assert.deepEqual([kept.mode, Object.keys(kept).sort()], ["receipt", ["entry", "mode", "rev"]]);
+  await p.waitForFunction(() => /回执存好了/.test(YqkPreview.app.getState().toast?.text || ""));
+  await other.click();                                     // 已经带走了，直接换
+  await p.waitForFunction(entry => now().entry !== entry, entry);
+  assert.equal(await picks(), 1);
+  assert.equal(await p.locator(".cue").count(), 0);
+});
+
+check("票和片子差几秒单独调，吐槽跟着挪，不动播放进度和房间的校准", async (p, act, choose) => {
+  await riding(p, choose, "room");
+  const out = p.locator(".replay-box output"), zero = p.locator('[data-replay="zero"]'), at = await p.evaluate(() => now().pos);
+  assert.deepEqual([await out.innerText(), await zero.getAttribute("aria-disabled")], ["0 秒", "true"]);
+  await p.click('[data-replay="1"]');
+  await p.waitForFunction(() => document.querySelector(".replay-box output").textContent === "+1 秒");
+  await p.click('[data-replay="-0.1"]');
+  await p.waitForFunction(() => document.querySelector(".replay-box output").textContent === "+0.9 秒");
+  const calls = await p.evaluate(() => sent("replay.offset").map(([, d]) => d));
+  assert.deepEqual(calls.map(d => d.offset), [1, .9]);
+  assert(calls[1].rev > calls[0].rev, "第二次用的是新的版本号");
+  assert.deepEqual(await p.evaluate(() => [now().pos, YqkPreview.app.getState().room.sourceOffset, sent("control.seek").length]), [at, 0, 0]);
+  await seekTo(p, 1.5);
+  assert.deepEqual(await cueText(p), [], "票里第 1 秒的话挪到了 1.9 秒");
+  await seekTo(p, 2);
+  assert.equal((await cueText(p)).length, 1);
+  await zero.click();
+  await p.waitForFunction(() => document.querySelector(".replay-box output").textContent === "0 秒");
+  // 影片还在找位置时后端会拒绝：说清楚，票和差值都留着
+  await p.evaluate(() => { stub["replay.offset"] = () => { throw { code: "STALE_MEDIA", message: "影片已切换或尚未就绪，请重新选择票根" }; }; });
+  await p.click('[data-replay="1"]');
+  await p.waitForFunction(() => /影片还没停稳/.test(YqkPreview.app.getState().toast?.text || ""));
+  assert.deepEqual([await out.innerText(), await p.locator('[data-replay="save"]').count()], ["0 秒", 1]);
+});
+
+check("给朋友做一张票：停在开始写的那一刻，猜题要圈答案，书签和备注都要自己勾", async (p, act, choose) => {
+  await watching(p, choose);
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await seekTo(p, 30);
+  await p.click("#yqk-btn-marks");
+  await p.click('[data-action="replay"]');
+  await p.click('[data-replay="make"]');
+  assert.equal(await p.locator('[data-replay="write"]').getAttribute("aria-disabled"), "true");
+  await p.locator("[name=words]").pressSequentially("看好了");
+  await seekTo(p, 36);                                     // 写的时候片子还在走
+  assert.match(await p.innerText('[data-replay-form="lay"] .primary'), /放在 00:30/);
+  await p.keyboard.press("Enter");
+  await p.waitForSelector(".replay-draft .mark-row");
+  await p.click('[data-kind="quiz"]');
+  await p.fill("[name=words]", "谁先到？");
+  await p.locator('[data-replay-form="lay"] .primary').click();
+  await p.waitForFunction(() => /至少写两个选项/.test(YqkPreview.app.getState().toast?.text || ""));
+  await p.fill("[name=o0]", "小猫");
+  await p.click('[data-replay="option"]');
+  assert.deepEqual([await p.inputValue("[name=words]"), await p.inputValue("[name=o0]")], ["谁先到？", "小猫"], "加选项不冲掉写好的");
+  await p.fill("[name=o2]", "小狗");
+  await p.click('[data-replay="right"][data-i="1"]');
+  await p.locator('[data-replay-form="lay"] .primary').click();
+  await p.waitForFunction(() => /圈出哪个是答案/.test(YqkPreview.app.getState().toast?.text || ""));
+  await p.click('[data-replay="right"][data-i="2"]');
+  await p.fill("[name=after]", "12");
+  await p.locator('[data-replay-form="lay"] .primary').click();
+  await p.waitForFunction(() => document.querySelectorAll(".replay-draft .mark-row").length === 2);
+  await p.click('[data-replay="books"]');
+  await p.click('[data-replay="notes"]');
+  await p.click('[data-replay="books"]');
+  await p.click('[data-replay="books"]');
+  assert.equal(await p.locator('[data-replay="notes"]').getAttribute("aria-checked"), "false", "重新勾书签时备注从不带开始");
+  await p.click('[data-replay="write"]');
+  await p.waitForFunction(() => sent("window.save_replay").length === 1);
+  const { entry, ...job } = await p.evaluate(() => sent("window.save_replay")[0][1]);
+  assert.deepEqual(job, { mode: "create", include_bookmarks: true, events: [{ kind: "note", at: 30, text: "看好了" }, { kind: "quiz", at: 36, text: "谁先到？", options: ["小猫", "小狗"], answer: 1, reveal_at: 48 }] });
+  await p.locator('[data-replay="cut"]').first().click();
+  assert.equal(await p.locator(".replay-draft .mark-row").count(), 1);
+});
+
+// ---------------------------------------------------------------- 跳片头、撤销、默契加速和诊断
+check("跳得远了给十秒反悔：跳片头、点书签、拖进度共用一条，±5 秒不打扰，撤不回时说明白", async (p, act, choose) => {
+  await watching(p, choose);
+  const bar = p.locator("#yqk-undo"), intro = p.locator("#yqk-btn-intro");
+  await seekTo(p, 5);
+  assert.equal(await intro.isVisible(), false, "旧宿主没有");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await intro.waitFor();
+  await intro.locator("button").first().click();
+  await bar.waitFor();
+  assert.deepEqual(await p.evaluate(() => sent("control.skip_intro").map(([, d]) => [d.seconds, "scope" in d, "room_session" in d])), [[90, false, false]]);
+  assert.match(await bar.innerText(), /^跳到 01:35\s*撤销 (10|9)$/);
+  const at = await p.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(), a = r("#yqk-undo"), s = r("#video-slot"); return [a.left >= s.left, a.right < s.left + s.width * .4, a.bottom <= r("#yqk-deck").top]; });
+  assert.deepEqual(at, [true, true, true], "靠左放在播控栏上面，不压中间的字幕");
+  await bar.locator("button").click();
+  await bar.waitFor({ state: "hidden" });
+  assert(Math.abs(await p.evaluate(() => now().pos) - 5) < 1);
+  await p.keyboard.press("ArrowRight");
+  await p.waitForTimeout(150);
+  assert.equal(await bar.isVisible(), false, "±5 秒不提示");
+  // 拖进度条：等确认时先摆出来，确认了才能点
+  await p.evaluate(() => { let n = 0; stub["control.seek_state"] = d => ({ entry: d.entry, undo: { undo_id: "a", remaining_ms: 9000, scope: "personal", pending: n++ < 1 } }); });
+  const track = await p.locator("#yqk-seek").boundingBox();
+  await p.mouse.click(track.x + track.width * .5, track.y + track.height / 2);
+  await bar.waitFor();
+  assert.equal(await bar.locator("button").isDisabled(), true);
+  await p.waitForFunction(() => !document.querySelector("#yqk-undo button").disabled);
+  await p.mouse.move(track.x + track.width * .06, track.y + track.height / 2, { steps: 3 });      // 画面预览就在左下角，撤销条让到右边
+  await p.evaluate(() => { const shot = document.createElement("i"); shot.id = "fake-shot"; shot.style.cssText = "position:absolute;left:0;bottom:100%;width:150px;height:110px"; document.querySelector(".yqk-seek-tip").append(shot); });      // 正式版里画面贴在文字框上面
+  await p.waitForFunction(() => { const [a, b] = ["#yqk-undo", "#fake-shot"].map(s => document.querySelector(s).getBoundingClientRect()); return b.width && (a.left > b.right || a.right < b.left || a.top > b.bottom || a.bottom < b.top); });
+  await p.evaluate(() => { stub["control.undo_seek"] = () => { throw { code: "STALE_SEEK", message: "x" }; }; });
+  await bar.locator("button").click();
+  await p.waitForFunction(() => /撤不回去了，进度后来又变过/.test(YqkPreview.app.getState().toast?.text || "") && document.querySelector("#yqk-undo").hidden);
+  // 书签也走这一条，到时间自己收
+  await p.evaluate(() => { for (const k of Object.keys(stub)) delete stub[k]; });
+  await plant(p, [[20, "开头"]]);
+  await p.evaluate(() => { stub["control.seek_state"] = d => ({ entry: d.entry, undo: { undo_id: "b", remaining_ms: 700, scope: "personal", pending: false } }); });
+  await p.click("#yqk-btn-marks");
+  await p.click(".mark-go");
+  await bar.waitFor();
+  await bar.waitFor({ state: "hidden", timeout: 2500 });
+  await intro.waitFor();
+  await seekTo(p, 400);
+  await intro.waitFor({ state: "hidden" });                // 过了开头就不占地方
+});
+
+check("房间里跳片头先选自己跳还是一起跳，没有控制权就只能自己跳，秒数记得住", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  await p.evaluate(() => { YqkPreview.mock.setEngine("mpv"); film({ dur: 1500, pos: 10 }); });
+  await p.locator("#yqk-btn-intro button").first().click();
+  await p.waitForSelector(".intro-box");
+  await p.click('[data-intro="60"]');
+  assert.deepEqual([await p.locator(".intro-box .replay-big button").allTextContents(), await p.inputValue("[name=intro]")], [["大家一起跳", "只有我跳"], "60"]);
+  const ids = await p.evaluate(() => { const r = YqkPreview.app.getState().room; stub["control.skip_intro"] = d => ({ entry: d.entry, scope: d.scope, undo: { undo_id: "c", remaining_ms: 9000, scope: d.scope, pending: false } }); return { room_session: r.session, room_item_id: String(r.currentItemId) }; });
+  await p.click('[data-intro="room"]');
+  await p.waitForFunction(() => sent("control.skip_intro").length === 1 && document.querySelector("#yqk-tools").hidden);
+  const { entry, ...job } = await p.evaluate(() => sent("control.skip_intro")[0][1]);
+  assert.deepEqual(job, { seconds: 60, scope: "room", ...ids });
+  assert.match(await p.innerText("#yqk-undo"), /大家一起/);
+  await pushRoomState(p, { can_control: false });
+  await p.evaluate(() => film({ dur: 1500, pos: 10 }));
+  await p.locator("#yqk-btn-intro button").first().click();
+  assert.deepEqual(await p.locator(".intro-box .replay-big button").allTextContents(), ["只有我跳"]);
+  await p.fill("[name=intro]", "700");
+  await p.click('[data-intro="me"]');
+  await p.waitForFunction(() => /请填 1 到 600 秒/.test(YqkPreview.app.getState().toast?.text || ""));
+  assert.equal(await p.evaluate(() => sent("control.skip_intro").length), 1);
+  assert.equal(await p.evaluate(() => localStorage.getItem("yqk.intro")), "60");
+});
+
+check("默契加速：按着才续，松手只说一次；换了轮次、切走窗口都算松开，旧房间没有", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  const b = p.locator("#yqk-btn-nitro"), calls = () => p.evaluate(() => sent("plugin.call").filter(([, d]) => d.action === "room.nitro").map(([, d]) => d.args));
+  assert.equal(await b.isVisible(), false);
+  await p.evaluate(() => YqkPreview.mock.setNitro({ round: 4, count: 0, needed: 2, base: 1, active: false, available: true }));
+  await b.waitFor();
+  assert.equal((await b.innerText()).trim(), "");
+  await p.evaluate(() => YqkPreview.mock.setNitro({ round: 4, count: 1, needed: 2, base: 1, active: false, available: true }));
+  assert.deepEqual([await b.innerText(), await b.evaluate(el => el.classList.contains("calling")), /有人按住了/.test(await b.getAttribute("title"))], ["1/2", true, true]);
+  await b.hover();
+  await p.mouse.down();
+  await p.waitForFunction(() => document.querySelector("#yqk-btn-nitro").classList.contains("lit") && !document.querySelector("#yqk-boost").hidden);
+  assert.match(await p.innerText("#yqk-boost"), /默契加速 2×/);
+  await p.waitForTimeout(1150);
+  let list = await calls();
+  const room = await p.evaluate(() => { const r = YqkPreview.app.getState().room; return { session: r.session, item: Number(r.currentItemId) }; });
+  assert(list.length >= 3 && list.length <= 4 && list.every(a => a.held && a.round === 4 && a.room_session === room.session), JSON.stringify(list));
+  await p.mouse.move(20, 20);                              // 移开按钮不算松手
+  assert.equal((await calls()).every(a => a.held), true);
+  await p.mouse.up();
+  await p.waitForFunction(() => document.querySelector("#yqk-boost").hidden);
+  await p.waitForTimeout(700);
+  list = await calls();
+  assert.deepEqual([list.filter(a => !a.held).length, list.at(-1).held], [1, false]);
+  // G 键一样；轮次一变就停，不替人接着按下一轮
+  await p.locator("body").focus().catch(() => {});
+  await p.keyboard.down("g");
+  await p.waitForFunction(() => document.querySelector("#yqk-btn-nitro").getAttribute("aria-pressed") === "true");
+  await p.evaluate(() => { asked.length = 0; YqkPreview.mock.setNitro({ round: 5, count: 0, needed: 2, base: 1, active: false, available: true }); });
+  await p.waitForTimeout(650);
+  assert.deepEqual((await calls()).map(a => [a.held, a.round]), [[false, 4]]);
+  await p.keyboard.up("g");
+  await p.keyboard.down("g");
+  await p.waitForFunction(() => document.querySelector("#yqk-btn-nitro").getAttribute("aria-pressed") === "true");
+  await p.evaluate(() => { asked.length = 0; window.dispatchEvent(new Event("blur")); });
+  await p.keyboard.up("g");
+  assert.deepEqual((await calls()).map(a => a.held), [false]);
+  // 出错不重试；不能用的时候按了也不发
+  await p.evaluate(() => { asked.length = 0; stub["plugin.call"] = () => { throw { code: "STALE_NITRO", message: "x" }; }; });
+  await b.hover();
+  await p.mouse.down();
+  await p.waitForFunction(() => /松手再按一次/.test(YqkPreview.app.getState().toast?.text || ""));
+  await p.waitForTimeout(650);
+  await p.mouse.up();
+  assert.equal((await calls()).length, 1);
+  await p.evaluate(() => { delete stub["plugin.call"]; asked.length = 0; YqkPreview.mock.setNitro({ round: 6, count: 0, needed: 2, base: 1, active: false, available: false }); });
+  await p.mouse.down();
+  await p.mouse.up();
+  assert.equal((await calls()).length, 0);
+});
+
+check("连接诊断开着才每秒问，关上就停，复制的只有后端给的摘要，小面板里也能看", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  assert.equal(await p.locator('[data-tool="net"]').count(), 0, "旧宿主点不开");
+  await p.evaluate(() => { YqkPreview.mock.setEngine("mpv"); stub["window.copy_text"] = () => ({}); });
+  const asks = () => p.evaluate(() => sent("plugin.call").filter(([, d]) => d.action === "room.diagnostics").map(([, d]) => d.args));
+  await p.click('#yqk-deck-right [data-tool="net"]');
+  await p.waitForFunction(() => /24 ms/.test(document.querySelector(".net-rows")?.innerText || ""));
+  assert.match(await p.innerText(".net-box"), /已连上\s+网络平稳，画面跟得上。[\s\S]*忽快忽慢\s+3 ms[\s\S]*缓冲\s+1 次[\s\S]*重连\s+0 次[\s\S]*自动对齐\s+3 次（跳 1，调速 2）/);
+  await p.waitForTimeout(1150);
+  const open = await asks();
+  assert(open.length >= 2 && open.length <= 3 && open.every(a => a.room_session && !("export" in a)), JSON.stringify(open));
+  await p.click('[data-net="copy"]');
+  await p.waitForFunction(() => sent("window.copy_text").length === 1);
+  assert.deepEqual(await p.evaluate(() => sent("window.copy_text")[0][1]), { text: "一起看连接诊断 v1\n状态：已连接\n往返：24 ms" });
+  await p.keyboard.press("Escape");
+  const n = (await asks()).length;
+  await p.waitForTimeout(1200);
+  assert.equal((await asks()).length, n);
+  // 量不出来写短横，零也是有效的数
+  await p.evaluate(() => { stub["plugin.call"] = () => ({ status: "reconnecting", advice_code: "offline", advice: "正在重连", rtt_ms: null, jitter_ms: 0, stalls: 0, reconnects: 2, corrections: 0 }); });
+  await p.setViewportSize({ width: 360, height: 700 });
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }));
+  await p.click('.yqk-room-title [data-tool="net"]');
+  await p.waitForFunction(() => /正在重连/.test(document.querySelector(".net-say")?.innerText || ""));
+  assert.match(await p.innerText(".net-rows"), /往返延迟\s+—\s+忽快忽慢\s+0 ms/);
+  const fit = await p.evaluate(() => { const r = document.querySelector("#yqk-tools").getBoundingClientRect(); return r.left >= 0 && r.right <= 360 && r.bottom <= 700; });
+  assert.equal(fit, true);
+});
+
+check("播控栏多了按钮，窗口窄的时候也不挤出去", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  await p.evaluate(() => { YqkPreview.mock.setEngine("mpv"); YqkPreview.mock.setNitro({ round: 1, count: 1, needed: 2, base: 1, active: false, available: true }); film({ dur: 1500, pos: 10, height: 1080 }); YqkPreview.mock.hostEvent("window.presentation", { role: "player", docked: "right", wide: true, player_visible: true, panel_visible: true }); });
+  for (const width of [720, 900, 1280]) {
+    await p.setViewportSize({ width, height: 520 });
+    const bad = await p.evaluate(() => { const d = document.querySelector("#yqk-deck").getBoundingClientRect(), all = [...document.querySelectorAll("#yqk-deck .yqk-transport button")].filter(b => b.offsetWidth).map(b => [b.id || b.dataset.tool, b.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
+      return all.filter(([, r], i) => r.left < d.left || r.right > d.right + .5 || i && r.left < all[i - 1][1].right - 6).map(([name]) => name); });
+    assert.deepEqual(bad, [], width + " 宽时重叠或出界");
+  }
+  // 单窗口带着侧栏，播控栏只有六百多宽
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "combined", docked: "none", wide: false, player_visible: true, panel_visible: true }));
+  await p.setViewportSize({ width: 980, height: 560 });
+  assert.equal(await p.evaluate(() => { const d = document.querySelector("#yqk-deck").getBoundingClientRect(); return Math.max(...[...document.querySelectorAll("#yqk-deck .yqk-transport button")].filter(b => b.offsetWidth).map(b => b.getBoundingClientRect().right)) <= d.right + .5; }), true);
+});
+
+// ---------------------------------------------------------------- 播放器
+const asPanel = async (p, choose, preset, engine) => {
+  await choose(preset);
+  await p.setViewportSize({ width: 360, height: 760 });
+  await p.evaluate(engine => {
+    const { mock, app } = YqkPreview, ask = mock.request;
+    mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 });
+    if (engine) mock.setEngine(engine);
+    window.asked = []; window.stub = {};
+    window.sent = kind => asked.filter(([type]) => type === kind).map(([, d]) => d);
+    window.toastText = () => app.getState().toast?.text || "";
+    mock.request = async (type, d) => { asked.push([type, d]); return stub[type] ? stub[type](d) : ask.call(mock, type, d); };
+  }, engine);
+};
+
+check("偏好设置里能换播放器：写明正在用哪个、重启后用哪个，取消当没点，出错留着原来的，旧宿主没有这一节", async (p, act, choose) => {
+  await asPanel(p, choose, "empty");
+  await act("drawer-settings");
+  assert.deepEqual([await p.locator(".yqk-engine").count(), await p.evaluate(() => sent("window.players").length)], [0, 0]);
+  await act("drawer-close");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await act("drawer-settings");
+  await p.waitForSelector(".yqk-engine");
+  const rows = () => p.locator(".yqk-engine button").evaluateAll(all => all.map(b => [b.querySelector("strong").textContent, b.getAttribute("aria-checked") === "true" ? "选中" : "", b.disabled ? "灰" : "", b.querySelector("em")?.textContent || ""].join("|")));
+  const first = ["内置 mpv|选中||正在用", "电脑里的 mpv|||", "VLC|||", "MPC-HC|||", "mpv.net||灰|"], vlc = p.locator(".yqk-engine button", { hasText: "VLC" }), group = p.locator(".yqk-pref-group", { has: p.locator(".yqk-engine") });
+  assert.deepEqual(await rows(), first);
+  assert.doesNotMatch(await group.innerText(), /再打开|小面板/);
+  // 系统的确认窗口开着时点别的没用，取消就当没点过
+  await p.evaluate(() => { stub["window.choose_player"] = () => new Promise(done => { window.answer = done; }); });
+  await vlc.click();
+  await p.waitForFunction(() => [...document.querySelectorAll('[data-act="engine-pick"]')].every(b => b.disabled));
+  await p.evaluate(() => { for (const b of document.querySelectorAll('[data-act="engine-pick"]')) b.click(); answer({ saved: false, cancelled: true, restart_required: false }); });
+  await p.waitForFunction(() => !document.querySelector(".yqk-engine button").disabled);
+  assert.deepEqual([await rows(), await p.evaluate(() => [sent("window.choose_player").length, toastText()])], [first, [1, ""]]);
+  await p.evaluate(() => { stub["window.choose_player"] = () => { throw { code: "INVALID_PLAYER", message: "这个程序打不开" }; }; });
+  await vlc.click();
+  await p.waitForFunction(() => /这个程序打不开/.test(toastText()));
+  assert.deepEqual(await rows(), first);
+  // 选好了：不重启、不断当前影片，写明下次打开才换。只传列表里的编号
+  await p.evaluate(() => { delete stub["window.choose_player"]; asked.length = 0; });
+  await vlc.click();
+  await p.waitForFunction(() => /重启后用/.test(document.querySelector(".yqk-engine").innerText));
+  assert.deepEqual(await rows(), ["内置 mpv|||正在用", "电脑里的 mpv|||", "VLC|选中||重启后用", "MPC-HC|||", "mpv.net||灰|"]);
+  assert.match(await group.innerText(), /关掉一起看再打开，就换成 VLC。现在放的不受影响。[\s\S]*网址、弹幕和放映厅要用 mpv/);
+  assert.deepEqual(await p.evaluate(() => [sent("window.choose_player"), sent("window.players").length, YqkPreview.app.getState().companion]), [[{ choice: "b2".repeat(16) }], 1, false]);
+  await p.locator(".yqk-engine button").first().click();
+  await p.waitForFunction(() => !/重启后用/.test(document.querySelector(".yqk-engine").innerText));
+  assert.deepEqual(await rows(), first);
+  // 上次选的没打开、没装内置、列表读不出来，都说得清
+  const reopen = async () => { await act("drawer-close"); await act("drawer-settings"); };
+  await p.evaluate(() => { stub["window.players"] = () => ({ active: "mpv", builtin_active: true, fallback: true, bundled: true, saved: "vlc", candidates: [{ id: "b2".repeat(16), engine: "vlc", label: "VLC", source: "saved", supported: true, selected: true }] }); });
+  await reopen();
+  await p.waitForFunction(() => /上次选的没能打开，这次先用内置 mpv/.test(document.querySelector("#yqk-drawer").innerText));
+  assert.deepEqual(await rows(), ["内置 mpv|||正在用", "VLC|选中||重启后用"]);
+  await p.evaluate(() => { stub["window.players"] = () => ({ active: "vlc", builtin_active: false, fallback: false, bundled: false, saved: "vlc", candidates: [] }); });
+  await reopen();
+  await p.waitForFunction(() => /还没装，运行 Setup\.cmd/.test(document.querySelector("#yqk-drawer").innerText));
+  assert.equal(await p.locator(".yqk-engine button").first().isDisabled(), true);
+  await p.evaluate(() => { stub["window.players"] = () => { throw { code: "TIMEOUT", message: "等了太久" }; }; });
+  await reopen();
+  await p.waitForFunction(() => /等了太久，现在用的不受影响/.test(document.querySelector("#yqk-drawer").innerText));
+  await p.evaluate(() => { delete stub["window.players"]; });
+  await p.click('[data-value="reload"]');
+  await p.waitForSelector(".yqk-engine");
+});
+
+check("用外部播放器时小面板当遥控：拖进度、书签、校准、定时都在面板里，只有 mpv 才有的入口收起", async (p, act, choose) => {
+  await asPanel(p, choose, "room", "vlc");
+  await p.waitForSelector(".yqk-co-seek");
+  await p.waitForSelector('.yqk-co-tools [data-tool="marks"]');
+  for (const sel of ['[data-act="go-player"]', '[data-act="go-home"]', '[data-act="drawer-url"]', '[data-act="room-osd-chat"]', "#yqk-hall-quick", "#yqk-dock-ear", ".is-panel-only > .yqk-progress-rail"])
+    assert.equal(await p.locator(sel).filter({ visible: true }).count(), 0, sel);
+  assert.equal(await p.innerText(".yqk-mini-bar .yqk-kicker"), "房间正在放映 · VLC");
+  // 普通拖动带着大家一起跳，拖的时候先看到要去哪。按住 Shift 只动自己
+  const bar = await p.locator(".yqk-co-seek").boundingBox(), y = bar.y + bar.height / 2, at = k => bar.x + bar.width * k, now = () => p.innerText(".yqk-mini-bar .yqk-hero-sub");
+  await p.evaluate(() => { YqkPreview.mock.request("control.pause", {}); asked.length = 0; });
+  await p.mouse.move(at(.2), y);
+  await p.mouse.down();
+  await p.mouse.move(at(.5), y, { steps: 4 });
+  assert.match(await now(), /^(00:5[89]|01:0[0-2]) \/ 02:00$/);
+  assert.equal(await p.evaluate(() => sent("control.seek").length), 0, "松手才跳");
+  await p.mouse.up();
+  await p.waitForFunction(() => sent("control.seek").length === 1);
+  const [whole] = await p.evaluate(() => sent("control.seek"));
+  assert(Math.abs(whole.pos - 60) < 3 && whole.mode === "absolute" && !("scope" in whole), JSON.stringify(whole));
+  assert.equal(await p.evaluate(() => document.activeElement.classList.contains("yqk-co-seek")), false);
+  await p.keyboard.down("Shift");
+  await p.mouse.move(at(.5), y);
+  await p.mouse.down();
+  await p.mouse.move(at(.8), y, { steps: 3 });
+  await p.mouse.up();
+  await p.keyboard.up("Shift");
+  await p.waitForFunction(() => sent("control.seek")[1]?.scope === "personal" && YqkPreview.app.getState().room.replay);
+  // 三个弹层都从按钮下面打开，不出窗口
+  const open = async kind => {
+    await p.click('.yqk-co-tools [data-tool="' + kind + '"]');
+    await settled(p);
+    const [a, b] = await p.evaluate(kind => ["#yqk-tools", '.yqk-co-tools [data-tool="' + kind + '"]'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }), kind);
+    assert(a.top >= b.bottom && a.left >= 0 && a.right <= 360 && a.bottom <= 760, kind + JSON.stringify([a, b]));
+  };
+  await open("align");
+  assert.equal(await p.locator(".tool-caption-tabs").count(), 0, "弹幕、字幕、音轨归外部播放器管");
+  await p.mouse.click(at(.3), y);
+  assert.equal(await p.locator(".align-box").isVisible(), true, "边拖边对时不收");
+  await p.click('[data-align="slate"]');
+  await p.waitForFunction(() => YqkPreview.app.getState().room.following && YqkPreview.app.getState().room.sourceOffset);
+  await open("marks");
+  assert.doesNotMatch(await p.innerText(".marks-box"), /按 B/);
+  await p.click(".mark-form .primary");
+  await p.waitForSelector(".mark-row");
+  assert.deepEqual([await p.locator("#yqk-meter").isVisible(), /00:\d\d/.test(await p.evaluate(() => toastText()))], [false, true], "没有画面，提示不能贴到角落里");
+  await open("sleep");
+  assert.equal(await p.locator(".sleep-fade").count(), 0);
+  await p.locator(".sleep-picks button").first().click();
+  await p.waitForSelector(".yqk-sleep-chip:not([hidden])");
+  assert.equal(await p.evaluate(() => sent("sleep.set").at(-1).fade_seconds), 0);
+  assert(await p.locator(".yqk-mini-actions").evaluate(el => el.scrollWidth <= el.clientWidth), "倒计时出来也排得下");
+  // 换回 mpv，一切照旧
+  await p.keyboard.press("Escape");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await p.waitForSelector('[data-act="drawer-url"]');
+  assert.deepEqual(await p.evaluate(() => [".yqk-co-seek", ".yqk-co-tools", '[data-act="room-osd-chat"]'].map(s => document.querySelectorAll(s).length)), [0, 0, 1]);
+});
+
+test("正式页面一打开就是外部播放器：不亮放映窗，选播放器不限时，播放器没起来也能换", async t => {
+  const app = path.resolve(__dirname, "../desktop/app"), errors = [];
+  const c = await browser.newContext({ viewport: { width: 360, height: 760 }, locale: "zh-CN" });
+  t.after(async () => { await c.close(); assert.deepEqual(errors, []); });
+  c.on("weberror", e => errors.push(e.error().message));
+  await c.route(/^https?:/, r => {
+    const u = new URL(r.request().url());
+    if (u.origin !== "https://ui.yiqikan.example") { errors.push("不应访问网络 " + u.href); return r.abort(); }
+    return r.fulfill({ path: path.join(app, u.pathname) });
+  });
+  await c.addInitScript({ path: path.join(app, "ui/mock-client.js") });
+  await c.addInitScript(() => {
+    const mock = YqkMockClient.create(), hear = [], post = d => setTimeout(() => hear.forEach(f => f({ data: JSON.parse(JSON.stringify(d)) })));
+    mock.loadPreset("room");
+    mock.setEngine("vlc");
+    window.host = { state: { bridge: true, player: true, role: "panel", docked: "right", player_visible: false, panel_visible: true }, asked: [], event: (type, payload) => post({ event: true, type, payload }) };
+    mock.onEvent(e => e.type.startsWith("window.") || host.event(e.type, e.payload));
+    window.chrome = { webview: { addEventListener: (name, f) => hear.push(f), async postMessage({ id, type, payload }) {
+      host.asked.push([type, payload]);
+      if (type === "window.choose_player") { host.answer = data => post({ id, ok: true, data }); return; }
+      const mine = { "window.state": host.state, "window.compact": host.state, "window.video": null };
+      try { post({ id, ok: true, data: type in mine ? mine[type] : await mock.request(type, payload) }); }
+      catch (e) { post({ id, ok: false, error: { code: e.code, message: e.message } }); }
+    } } };
+  });
+  const p = await c.newPage();
+  p.setDefaultTimeout(4000);
+  await p.clock.install();
+  await p.goto("https://ui.yiqikan.example/index.html");
+  await p.clock.runFor(1500);
+  await p.waitForSelector('.yqk-co-tools [data-tool="sleep"]');
+  assert.deepEqual(await p.evaluate(() => ["#yqk-osd-toggle", '[data-act="drawer-url"]', '[data-act="go-player"]', '[data-act="go-home"]'].map(s => document.querySelectorAll(s).length)), [0, 0, 0, 0]);
+  assert.equal(await p.evaluate(() => host.asked.some(([t]) => ["window.hall", "window.snapshot", "window.light", "window.track"].includes(t))), false, "不问画面的事");
+  await p.click('[data-act="drawer-settings"]');
+  await p.clock.runFor(300);
+  await p.locator(".yqk-engine button").first().click();
+  await p.clock.runFor(180000);                            // 确认窗口开了三分钟
+  assert.equal(await p.locator('[data-act="engine-pick"]:not(:disabled)').count(), 0, "还在等，不当作超时");
+  await p.evaluate(() => host.answer({ saved: false, cancelled: true, restart_required: false }));
+  await p.clock.runFor(300);
+  await p.evaluate(() => host.event("window.state", { ...host.state, bridge: false, player: false }));
+  await p.clock.runFor(300);
+  const n = await p.evaluate(() => host.asked.filter(([t]) => t === "window.choose_player").length);
+  if (!await p.locator(".yqk-engine").count()) { await p.click('[data-act="drawer-settings"]'); await p.clock.runFor(300); }
+  await p.locator(".yqk-engine button").first().click();
+  await p.clock.runFor(100);
+  assert.equal(await p.evaluate(() => host.asked.filter(([t]) => t === "window.choose_player").length), n + 1);
+});
+
 const HALL = "ui/preview.html#hall";
 const hallCheck = (name, body) => check("放映厅：" + name, async (p, act, preset) => {
   await p.waitForFunction(() => YqkPreview.app.hall?.view === "room" && YqkPreview.app.hall.stage.actors.size > 1);
@@ -4326,6 +4840,148 @@ const benchOf = async (p, names) => {
   await p.clock.runFor(2600);                              // 等人走进来坐下
 };
 
+hallCheck("按住 Q 滑到座位上就是逗猫：不算指画面，朋友那边知道在逗谁，停在头上变成手，按住左键接着揉", async p => {
+  const at = await (await p.waitForFunction(() => { const m = who("阿屿"), b = document.querySelector(".hall").getBoundingClientRect(); return m.spot && !m.act && { x: b.left + m.spot.head[0], y: b.top + m.spot.head[1], top: b.top + m.spot.top[1], mine: b.left + who("小明").spot.head[0] }; })).jsonValue();
+  const paused = () => p.evaluate(() => YqkPreview.app.getState().playback.paused), was = await paused(), gap = (at.y - at.top) / 12, way = at.x > at.mine ? 1 : -1;
+  await p.waitForTimeout(300);
+  await p.mouse.move(420, 320);
+  await p.keyboard.down("q");
+  await p.mouse.move(480, 340, { steps: 6 });
+  await p.waitForFunction(() => sent.some(s => s.a === "point" && s.on) && who("小明").pen > .5);      // 指画面时自己举着笔
+  await p.mouse.move(at.x + way * 17 * gap, at.y, { steps: 8 });
+  await p.waitForFunction(() => who("阿屿").hunt && sent.at(-1).a === "tease" && sent.at(-1).to === "阿屿");
+  const pens = await p.evaluate(() => sent.filter(s => s.a === "point").map(s => s.on));
+  assert.equal(pens.at(-1), false, "先抬笔再逗：" + JSON.stringify(pens));
+  assert.equal(await p.locator(".hall-pen").count(), 1);
+  await p.waitForFunction(() => who("阿屿").caught?.n > 0, null, { timeout: 6000 });                    // 停着不动，早晚被抓到
+  await p.mouse.click(at.x + way * 60 * gap, at.y);
+  await p.waitForTimeout(300);
+  assert.equal(await paused(), was, "按着 Q 点空了不暂停");
+  // 停在头上：手先悬着，按下才揉，松开又悬着
+  await p.mouse.move(at.x, at.top + 5 * gap, { steps: 5 });
+  await p.waitForFunction(() => who("阿屿").hope > .1 && who("阿屿").sign?.text === "按住左键揉");
+  assert.equal(await p.evaluate(() => sent.some(s => s.a === "pat")), false);
+  await p.mouse.down();
+  await p.waitForSelector(".hall-rub", { state: "attached" });
+  await p.mouse.move(at.x + 24, at.y, { steps: 5 });
+  await p.waitForFunction(() => who("小明").act?.id === "pat" && who("小明").act.rub > .3 && who("阿屿").press > 0);
+  await p.mouse.move(at.x, at.top + 5 * gap);
+  await p.mouse.up();
+  await p.waitForFunction(() => !who("小明").act && who("阿屿").hope > .1, null, { timeout: 4000 });
+  assert.equal(await p.locator(".hall-rub").count(), 0);
+  // 回到画面上又是激光笔，松开 Q 全收掉
+  await p.evaluate(() => { sent.length = 0; });
+  await p.mouse.move(500, 320, { steps: 4 });
+  await p.waitForFunction(() => sent.some(s => s.a === "point" && s.on) && !who("阿屿").hunt);
+  await p.mouse.move(at.x + way * 17 * gap, at.y, { steps: 3 });
+  await p.waitForFunction(() => who("阿屿").hunt);
+  await p.keyboard.up("q");
+  await p.waitForFunction(() => !who("阿屿").hunt && !who("小明").pen && !document.querySelector(".hall-pen"));
+  assert(await p.evaluate(() => sent.filter(s => s.a === "tease").length <= 3 && sent.every(s => s.a !== "point" || s.pts.every(q => q.every(n => n >= 0 && n <= 1)))));
+});
+
+hallCheck("朋友逗我，我的小人会去抓，逗人的举着笔；自己发出去的不演第二遍，换片就收", async p => {
+  await p.waitForFunction(() => who("小明").spot && who("阿屿").spot && !who("阿屿").act);
+  await p.evaluate(() => room("room.act", { from: "小明", a: "tease", to: "阿屿" }));
+  await p.waitForTimeout(120);
+  assert.equal(await p.evaluate(() => !!who("阿屿").hunt), false);
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "tease", to: "小明" }));
+  await p.waitForFunction(() => who("小明").hunt && who("阿屿").pen > .5);
+  assert.deepEqual(await p.evaluate(() => [who("小明").act, who("阿屿").act, sent.length]), [null, null, 0]);
+  await p.evaluate(() => YqkPreview.app.hall.stage.tell({ t: "clear-points" }));
+  await p.waitForFunction(() => !who("小明").hunt && !who("阿屿").pen);
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "tease", to: "小明" }));
+  await p.waitForFunction(() => who("小明").hunt);
+  await p.waitForFunction(() => !who("小明").hunt, null, { timeout: 4000 });
+});
+
+hallCheck("手都是单独飘着的一小只：比头小得多，颜色随人，也跟着银幕光变，不拖胳膊", async p => {
+  await benchOf(p, "甲乙丙");
+  const size = await p.evaluate(() => { const c = YqkPixel.handOf("pat", who("小明").paint); return [c.w, c.h, typeof YqkPixel.arm]; });
+  assert(size[0] <= 18 && size[1] <= 12 && size[2] === "undefined", JSON.stringify(size));
+  const seen = await p.evaluate(() => {
+    const hue = m => { const c = YqkPixel.handOf("pat", m); return [...c.c.getContext("2d").getImageData(5, 6, 1, 1).data].slice(0, 3); };
+    return [hue(YqkCast.paint({ kind: "mochi", hue: 200 })), hue(YqkCast.paint({ kind: "cap", hue: 92 }))];
+  });
+  assert.notDeepEqual(seen[0], seen[1]);
+  // 摸的人和被摸的人之间，从手下面到椅背上面什么都没有
+  const between = () => p.evaluate(() => {
+    const c = bench.box.querySelector(".hall-row"), k = c.width / parseFloat(c.style.width), top = parseFloat(c.style.top) || 0, a = bench.actors.get("甲"), b = bench.actors.get("乙"), mid = (a.x + b.x) / 2;
+    const y0 = Math.round((b.spot.top[1] + 14 * k - top) * k), y1 = Math.round((b.spot.left[1] - top) * k), d = c.getContext("2d").getImageData(Math.round((mid - 2) * k), y0, Math.max(1, Math.round(4 * k)), Math.max(1, y1 - y0)).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++;
+    return n;
+  });
+  await p.clock.runFor(400);
+  const rest = await between();
+  await p.evaluate(() => does("甲", "pat", "乙"));
+  await p.clock.runFor(800);
+  assert(await p.evaluate(() => bench.actors.get("乙").press > 0));
+  assert(await between() <= rest + 4, "两个人中间还拖着胳膊");
+  const tone = async rgb => {                              // 银幕换个颜色，手也跟着变
+    await p.evaluate(rgb => { bench.tell({ t: "light", rgb: Array.from({ length: 180 }, (_, i) => rgb[i % 3]) }); does("甲", "pat", "乙"); }, rgb);
+    await p.clock.runFor(900);
+    return p.evaluate(() => { const [r, , b] = bench.actors.get("甲").gloves.pat.c.getContext("2d").getImageData(5, 6, 1, 1).data; return r - b; });
+  };
+  const warm = await tone([230, 60, 30]), cold = await tone([30, 80, 230]);
+  assert(warm > cold + 8, warm + " / " + cold);
+  await p.clock.resume();
+});
+
+hallCheck("陪看票打开后多坐一位半透明的，短话由它说，题目才上画面；能摸能逗，只在自己这边", async (p, act, choose) => {
+  await p.setViewportSize({ width: 1700, height: 960 });
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await p.waitForTimeout(350);
+  await p.evaluate(async () => { window.at = pos => YqkPreview.mock.request("control.seek", { pos, mode: "absolute", scope: "personal" }); await YqkPreview.mock.request("control.pause", {}); await at(0); await YqkPreview.mock.request("window.open_replay", { entry: YqkPreview.app.getState().playback.entry }); });
+  await p.waitForFunction(() => who("陪看")?.spot && !who("陪看").walk);
+  assert.deepEqual(await p.evaluate(() => [who("陪看").ghost, who("陪看").npc, who("阿屿").ghost]), [true, true, false]);
+  await p.waitForTimeout(350);
+  await p.evaluate(() => at(1.1));
+  await p.waitForFunction(() => /占个座/.test(document.querySelector(".hall-say")?.textContent || ""));
+  assert.equal(await p.locator(".cue").count(), 0, "说得完的就不往画面上摆");
+  await p.evaluate(() => at(3));
+  await p.waitForSelector(".cue.is-quiz");
+  assert.equal(await p.evaluate(() => who("陪看").act?.id), "wave");
+  await p.click('[data-cue-pick="0"]');
+  await p.evaluate(() => at(8.1));
+  await p.waitForFunction(() => /差一点，是 B/.test(document.querySelector(".cue small")?.textContent || ""));
+  // 长的话墙上放不下，还是摆卡片
+  await p.evaluate(() => { YqkPreview.mock.setReplay([{ kind: "note", at: 20, text: "这一段我来来回回看了三遍才看明白他到底在说什么，你先别急着往下看，停在这里想一想前面那封信是谁写的。" }]); });
+  await p.evaluate(() => at(20.1));
+  await p.waitForSelector(".cue.is-note");
+  await p.evaluate(() => YqkPreview.app.hall.act("pat", "陪看"));
+  await p.waitForFunction(() => who("小明").act?.id === "pat" && who("小明").act.target?.name === "陪看");
+  assert.deepEqual(await p.evaluate(() => sent.filter(s => s.a !== "point").length), 0, "房间里的人不知道有它");
+  await p.evaluate(() => { const st = YqkPreview.app.getState(); return YqkPreview.mock.request("replay.get", { entry: st.playback.entry }).then(r => YqkPreview.mock.request("replay.unload", { entry: r.entry, rev: r.rev })); });
+  await p.waitForFunction(() => !who("陪看"));
+});
+
+hallCheck("大家一起按住就全场打 call，动作各自演，不多发", async p => {
+  await p.evaluate(() => { YqkPreview.mock.setEngine("mpv"); YqkPreview.mock.setNitro({ round: 2, count: 2, needed: 2, base: 1, active: true, available: true }); });
+  await p.waitForFunction(() => who("小明").act?.id === "cheer" && who("阿屿").act?.id === "cheer" && who("小明").spot && who("阿屿").spot);
+  assert.deepEqual(await p.evaluate(() => sent), []);
+  const clear = await p.evaluate(() => { const a = document.querySelector("#yqk-btn-nitro").getBoundingClientRect(), b = document.querySelector(".hall").getBoundingClientRect(), m = [...YqkPreview.app.hall.stage.actors.values()]; return a.right < b.left + Math.min(...m.map(x => x.spot.head[0])) - 40; });
+  assert.equal(clear, true, "按钮不伸到座位上");
+});
+
+hallCheck("放映厅里撤销条贴在播控牌上面，不压小人，进度条的预览在那儿就让到右边", async p => {
+  await p.setViewportSize({ width: 1700, height: 960 });   // 窗口矮时牌子挪到画面上面，本来就碰不着
+  await p.evaluate(() => { YqkPreview.mock.setEngine("mpv"); return YqkPreview.mock.request("control.pause", {}); });
+  const track = await p.locator("#yqk-seek").boundingBox(), y = track.y + track.height / 2, spots = () => p.evaluate(() => {
+    const r = s => document.querySelector(s).getBoundingClientRect(), a = r("#yqk-undo"), b = r("#yqk-deck .yqk-play-group"), h = r(".hall"), heads = [...YqkPreview.app.hall.stage.actors.values()].map(m => h.left + m.spot.head[0]), shot = document.querySelector("#fake-shot")?.getBoundingClientRect();
+    return { above: a.bottom <= b.top, inside: a.left >= h.left && a.right <= h.right, free: heads.every(x => a.right < x - 30 || a.left > x + 30), apart: !shot?.width || a.left > shot.right || a.right < shot.left || a.top > shot.bottom || a.bottom < shot.top, left: a.left < h.left + h.width / 2 };
+  });
+  await p.waitForFunction(() => [...YqkPreview.app.hall.stage.actors.values()].every(m => m.spot));
+  await p.mouse.click(track.x + track.width * .7, y);
+  await p.waitForSelector("#yqk-undo:not([hidden])");
+  await p.waitForTimeout(300);
+  assert.deepEqual(await spots(), { above: true, inside: true, free: true, apart: true, left: true });
+  await p.evaluate(() => { const shot = document.createElement("i"); shot.id = "fake-shot"; shot.style.cssText = "position:absolute;left:0;bottom:100%;width:190px;height:110px"; document.querySelector(".yqk-seek-tip").append(shot); });
+  await p.mouse.move(track.x + track.width * .05, y, { steps: 3 });
+  await p.waitForFunction(() => document.querySelector("#yqk-undo").style.right);
+  assert.deepEqual(await spots(), { above: true, inside: true, free: true, apart: true, left: false });
+});
+
 hallCheck("画面留给影片：做动作、丢东西、摸头、喊话最多碰到画面底边的 4%", async p => {
   await benchOf(p, "甲乙丙");
   await p.evaluate(() => {
@@ -4570,6 +5226,22 @@ hallCheck("自己看默认不打扰，按 H 才进来，旁边坐着猫；减少
   await p.waitForFunction(() => YqkPreview.app.hall.view === "front");
   assert.equal(await p.evaluate(() => flew), 0);
   assert.equal(await p.locator("#yqk-hall-quick").isVisible(), false);
+});
+
+hallCheck("一个人看时按住 Q 逗团子，抓到就记数，什么也不往外发", async (p, act, choose) => {
+  await choose("solo");
+  await p.keyboard.press("h");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "room" && who("团子")?.spot && !who("团子").walk);
+  await p.waitForTimeout(350);
+  const at = await p.evaluate(() => { const m = who("团子"), b = document.querySelector(".hall").getBoundingClientRect(); return { x: b.left + m.spot.head[0], y: b.top + m.spot.head[1], g: (m.spot.head[1] - m.spot.top[1]) / 12 }; });
+  await p.mouse.move(at.x + 15 * at.g, at.y);
+  await p.keyboard.down("q");
+  await p.waitForFunction(() => who("团子").caught?.n > 0 && who("我").pen === 1, null, { timeout: 6000 });
+  await p.mouse.move(at.x, at.y - 8 * at.g);
+  await p.waitForFunction(() => who("团子").cozy > 0, null, { timeout: 3000 });      // 等不及，自己蹭上来
+  await p.keyboard.up("q");
+  await p.waitForFunction(() => !who("团子").hunt);
+  assert.deepEqual(await p.evaluate(() => sent), []);
 });
 
 test("正式页面和透明层是两张网页，用频道接上，坐标、动作和关闭都对得上", async t => {

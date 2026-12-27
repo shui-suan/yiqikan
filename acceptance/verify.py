@@ -99,6 +99,7 @@ def programs(group, env):
         yield desktop("sleep")
         yield desktop("marks")
         yield desktop("align")
+        yield desktop("replay")
     if group == "single":
         yield accept("server_package")
         yield desktop("browse", "--zip")

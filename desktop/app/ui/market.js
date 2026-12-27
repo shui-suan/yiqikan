@@ -104,7 +104,7 @@
   const RAW = { compression: 0, voice: 0, bass: 0, ceiling: 0 }, PLAIN = { size: 38, outline: 1.65, position: 100, background: 0 };
   const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
-  function mount(root, { client, esc, builtin, enabled, togglePlugin, chooseAvatar, wearing, closeIcon, focusId }) {
+  function mount(root, { client, esc, builtin, enabled, togglePlugin, chooseAvatar, wearing, closeIcon, focusId, lacks = () => "" }) {
     let view = hinted() || lastView, filter = "all", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, sample;
@@ -333,7 +333,7 @@
         const tune = now && !page.damaged ? btn("settings", glyph("adjust", 14) + "调整", "quiet mk-tune", `data-id="${esc(now.id)}" aria-label="调整${esc(now.name)}"`) : "";
         return group(title, now ? esc(now.name) : none, `<div class="mk-cards" role="group" aria-label="选择${title}">${plain}${shown.map(row => card(slot, row)).join("")}</div>` +
           (opened.has(slot) || rows.length > shown.length ? btn("expand", opened.has(slot) ? "收起" : `展开全部 ${rows.length} 款`, "quiet mk-expand", `data-slot="${slot}"`) : "") + (offered ? offer(offered) : "") +
-          (now && slot === "danmaku" && !enabled("danmaku") ? `<p class="mk-warning mk-dependency">内置弹幕关着，这套样式先不生效。${btn("enable-danmaku", "开启内置弹幕", "plain")}</p>` : ""), tune, slot);
+          (now && lacks(slot) ? `<p class="mk-warning mk-dependency">现在用的是 ${lacks(slot)}，这套换回 mpv 后才生效。</p>` : now && slot === "danmaku" && !enabled("danmaku") ? `<p class="mk-warning mk-dependency">内置弹幕关着，这套样式先不生效。${btn("enable-danmaku", "开启内置弹幕", "plain")}</p>` : ""), tune, slot);
       }).join("");
     }
     const offer = row => `<div class="mk-offer" data-market-id="${esc(row.id)}"><p>${esc(row.description)}</p>
@@ -368,7 +368,7 @@
     function listRow(row) {
       const id = `data-id="${esc(row.id)}"`, name = esc(row.name), ready = row.installed && row.compatible && !page.damaged, slot = viewOf(row.kind) === "appearance";
       const state = !row.compatible ? "不兼容" : !row.installed ? "未安装" : row.needs_grant && !row.enabled ? "需要授权" : !row.enabled ? "已停用" :
-        row.kind === "danmaku" && !enabled("danmaku") ? "需开弹幕" : row.kind === "avatar" ? "在衣柜" : slot ? "正在用" : "已启用";
+        lacks(row.kind) ? "换回 mpv 后生效" : row.kind === "danmaku" && !enabled("danmaku") ? "需开弹幕" : row.kind === "avatar" ? "在衣柜" : slot ? "正在用" : "已启用";
       const clock = clockSlot(row.id, page.clock);
       const info = view === "search" ? titles[row.kind] + " · " + state : row.installed ? state + " · v" + row.version : describe(row);
       let actions;

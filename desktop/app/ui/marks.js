@@ -15,15 +15,15 @@
   };
 
   /** st 是主界面的状态。notice(字) 在画面上闪一句，placed() 弹层高矮变了，shown() 入口该不该露面变了。 */
-  function create({ st, client, track, fmt, icon, notice, showToast, placed, shown }) {
+  function create({ st, client, track, fmt, icon, notice, showToast, placed, shown, jumped = () => {} }) {
     let entry = null, items = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
     let loading = false, again = false, tries = 0, timer = 0, saving = false, choosing = false, dropped = null;
     let text = "", hot = false, at = null, editing = null;                       // 表单：备注、高能、停住的时刻、正在改哪一条
     let ticket = null, noted = false, box = null;                                // 票根的 Markdown，noted 是带不带备注，box 是开着的弹层
     let flags = null, drawn = 0, shape = "", known = null;                        // known 是上次画过的，新插的才弹一下
 
-    // 直播和读不到片长的影片没有固定的时间轴。面板里没有进度条，也不查。
-    const usable = () => { const pb = st.playback; return st.role !== "panel" && pb.loaded && pb.ready !== false && !pb.live && pb.dur > 0 && Number.isInteger(pb.entry) && pb.entry !== denied; };
+    // 直播和读不到片长的影片没有固定的时间轴。面板里没有进度条，也不查。外部播放器只有面板，例外。
+    const usable = () => { const pb = st.playback; return (st.role !== "panel" || st.companion) && pb.loaded && pb.ready !== false && !pb.live && pb.dur > 0 && Number.isInteger(pb.entry) && pb.entry !== denied; };
     const ask = (type, args = {}) => client.request("bookmark." + type, { entry, ...args });
     const fail = err => showToast("error", err?.message || "书签没有存上，请再试一次");
     const nameOf = m => m.note || (m.highlight ? "高能" : "书签");
@@ -152,7 +152,7 @@
       body.replaceChildren();
       if (warning) body.append(make("p", "mark-warn", warning));
       if (items.length) body.append(wrap);
-      else body.append(make("p", "mark-empty", broken || (ready ? "看到想记住的地方就插一个。看片时按 B 更快，Shift+B 直接标成高能。" : "正在读取书签…")));
+      else body.append(make("p", "mark-empty", broken || (ready ? "看到想记住的地方就插一个。" + (st.companion ? "" : "看片时按 B 更快，Shift+B 直接标成高能。") : "正在读取书签…")));
       wrap.scrollTop = old;
       if (items.length && st.room.active) body.append(make("small", "", "点一条只有自己跳过去，朋友继续看。"));
       const foot = make("div", "tool-row mark-foot");
@@ -240,9 +240,10 @@
       });
     }
     async function jump(id) {
-      const alone = st.room.active && st.room.following;
+      const alone = st.room.active && st.room.following, from = st.playback.pos;
       const { pos } = await ask("jump", { id });
       notice((alone ? "只有你跳到 " : "跳到 ") + fmt(pos));
+      jumped(from, pos);
     }
     async function drop(id) {
       const old = items.find(m => m.id === id), page = await ask("remove", { id });

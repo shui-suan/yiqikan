@@ -25,6 +25,7 @@
     const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch (_) { /* 只是记住习惯 */ } };
     // 直播和不知道多长的片子没有「播完」这回事。
     const episode = () => { const pb = st.playback; return pb.loaded && pb.ready !== false && !pb.live && !pb.ended && pb.dur > 0 && Number.isInteger(pb.entry); };
+    const softens = () => st.player?.capabilities?.sleep_fade !== false;            // 外部播放器的声音不归这边管
     const on = () => Boolean(st.sleep?.active);
 
     /** 按钮和面板上的短字：还剩多久。没开着就是空的。 */
@@ -42,7 +43,7 @@
       return `<div class="sleep-picks">${[15, 30, 60].map(n => pick(n * 60, n + " 分")).join("")}${episode() ? pick("episode", "播完本集就停") : ""}</div>
         <form class="sleep-own"><label>自定<input type="number" min="1" max="1440" step="1" required value="${typed ?? prefs.minutes}" aria-label="自定分钟数">分钟</label>
           <button class="yqk-btn sm plain">开始</button></form>
-        <button type="button" class="yqk-switch sleep-fade" data-sleep="fade" aria-pressed="${prefs.fade}">最后 ${FADE} 秒慢慢变轻<span class="yqk-toggle${prefs.fade ? " yes" : ""}"><i></i></span></button>${foot}`;
+        ${softens() ? `<button type="button" class="yqk-switch sleep-fade" data-sleep="fade" aria-pressed="${prefs.fade}">最后 ${FADE} 秒慢慢变轻<span class="yqk-toggle${prefs.fade ? " yes" : ""}"><i></i></span></button>` : ""}${foot}`;
     }
     /** 只改会变的字：提示，还有每秒在走的倒计时。提示出现或收起时高矮变了，返回真。 */
     function tick(box) {
@@ -73,7 +74,7 @@
         redraw();
       }
     }
-    const count = seconds => send("set", { mode: "countdown", seconds, fade_seconds: prefs.fade ? Math.min(FADE, seconds) : 0 });
+    const count = seconds => send("set", { mode: "countdown", seconds, fade_seconds: prefs.fade && softens() ? Math.min(FADE, seconds) : 0 });
     function act(what) {
       if (what === "fade") { prefs.fade = !prefs.fade; keep(); redraw(); }
       else if (what === "cancel") send("cancel");
