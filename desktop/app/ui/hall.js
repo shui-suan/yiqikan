@@ -196,7 +196,8 @@
     // 昵称属于真人。只有独坐时才有陪看角色，不能凭“团子”两个字判定。
     const withCat = () => !inRoom() || st.room.members.length < 2;
     const catName = () => myName() === CAT.name ? "猫咪团子" : CAT.name;
-    const isCat = name => withCat() && name === catName();
+    const ghostName = () => inRoom() && st.room.members.some(m => m.name === "陪看") ? "陪看票" : "陪看";      // 陪看票打开时多坐一位半透明的，只有自己看得见
+    const isCat = name => withCat() && name === catName() || Boolean(st.ghost) && name === ghostName();
     function seats() {
       const word = { buffering: "缓冲中", loading: "加载中", missing: "缺片", catching_up: "追赶中", waiting: "待加入", away: "自己看" };
       let list;
@@ -209,6 +210,7 @@
         });
       } else list = [{ name: "我", me: true, look: myLook(), state: "watch", note: "" }];
       if (withCat()) list.push({ ...CAT, name: catName() });
+      if (st.ghost) list.push({ name: ghostName(), npc: true, ghost: true, look: { kind: "mochi", hue: 200 }, state: "watch" });
       const me = list.find(m => m.me);
       if (me && st.playback.loaded && st.playback.buffering) { me.state = "doze"; me.note = me.name + " · 缓冲中"; }
       return list;
@@ -892,6 +894,17 @@
         }
       }
     }
+    /** 陪看票到点了，让那位半透明的来演。坐后排时墙上放得下的话由它说出来，就不用往画面上摆卡片。 */
+    function ghost(kind, text) {
+      if (applied === "off" || !st.ghost || hidden) return false;
+      const from = ghostName(), move = { highlight: "cheer", quiz: "wave", right: "clap", wrong: "laugh", pause_prompt: "wave" }[kind], gap = spots.length > 1 ? Math.abs(spots[1].x - spots[0].x) : 0;
+      if (move) tell({ t: "act", from, a: move });
+      if (!text || applied !== "room" || [...text].length > 40 || !gap || box.w / 2 - spots.length * gap / 2 < 210) return false;
+      tell({ t: "say", from, text });
+      return true;
+    }
+    /** 默契加速成了，全场一起打 call。各家自己演，不多发消息。 */
+    function party() { if (applied !== "off" && inRoom()) for (const m of st.room.members) tell({ t: "act", from: m.name, a: "cheer" }); }
     let was = { paused: true, entry: null };
     /** 页面每次重画以后调用。 */
     function update() {
@@ -982,7 +995,7 @@
     for (const el of [stage, deck, ...shell.querySelectorAll("#yqk-header,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner")]) sizes.observe(el);
 
     return {
-      event, key, update, menu, bind, act, setView,
+      event, key, update, menu, bind, act, setView, ghost, party,
       get view() { return applied; },
       chooseMarket: closet.chooseMarket,
       worn: () => closet.worn,

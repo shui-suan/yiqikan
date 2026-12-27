@@ -469,7 +469,7 @@
           if (m.key) { m.body.kick("squash", 5); burst(m.px, m.py - R, 10, m.paint.glow, R * 1.2); }
           m.key = key;
         }
-        m.me = !!info.me; m.npc = !!info.npc;
+        m.me = !!info.me; m.npc = !!info.npc; m.ghost = !!info.ghost;
         if (m.state !== info.state) m.since = 0;
         m.state = info.state || "watch";
         m.note = info.note || "";
@@ -829,7 +829,7 @@
       g.clearRect(0, 0, S.w, cRow.height / k);
       const list = [...actors.values()].sort((x, y) => (x.act && x.act.id === "pat") - (y.act && y.act.id === "pat"));
       const lift = bars.bottom.now, front = smooth.view, env = { k, P, slots, t: now, beat: beat(), calm: S.calm, dt, house: smooth.house };
-      const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
+      const sprite = (m, x, feet, light) => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); if (m.ghost) { g.globalAlpha = .6; feet += S.calm ? 0 : 1.6 * u * sin(now * 1.5); } const at = cast.actor(g, m, pixels.sheetFor(m), x, feet - bandTop, { ...env, light }); g.restore(); return at; };
       for (const m of list) { m.press = 0; m.hands = 0; m.drag = 0; m.mid = S.w / 2; }
       for (const m of list) {                              // 先算每只手按到哪了，脑袋才能同时被压扁
         const e = m.act;

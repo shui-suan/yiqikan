@@ -15,7 +15,7 @@
   };
 
   /** st 是主界面的状态。notice(字) 在画面上闪一句，placed() 弹层高矮变了，shown() 入口该不该露面变了。 */
-  function create({ st, client, track, fmt, icon, notice, showToast, placed, shown }) {
+  function create({ st, client, track, fmt, icon, notice, showToast, placed, shown, jumped = () => {} }) {
     let entry = null, items = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
     let loading = false, again = false, tries = 0, timer = 0, saving = false, choosing = false, dropped = null;
     let text = "", hot = false, at = null, editing = null;                       // 表单：备注、高能、停住的时刻、正在改哪一条
@@ -240,9 +240,10 @@
       });
     }
     async function jump(id) {
-      const alone = st.room.active && st.room.following;
+      const alone = st.room.active && st.room.following, from = st.playback.pos;
       const { pos } = await ask("jump", { id });
       notice((alone ? "只有你跳到 " : "跳到 ") + fmt(pos));
+      jumped(from, pos);
     }
     async function drop(id) {
       const old = items.find(m => m.id === id), page = await ask("remove", { id });

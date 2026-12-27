@@ -1028,7 +1028,9 @@
         // A preceding room.private can still be in flight. Let the backend
         // resolve the main track after it, reserving explicit room seeks for the public track.
         if (personalOnly) payload.scope = "personal";
+        const from = st.playback.pos;
         await client.request("control.seek", payload);
+        tools.jump?.seeked(from, target);
       } catch (err) {
         showToast("error", (err && err.message) || "跳转失败");
       }
@@ -1388,6 +1390,7 @@
       if ("missing" in data) r.missingId = data.missing && data.current?.kind === "file" && String(data.missing.id) === String(data.current.id) ? String(data.missing.id) : null;
       // 旧版后端没有这两个字段，入口就不出现
       if ("substitute" in data) { r.canPick = true; r.substitute = !!data.substitute; }
+      if ("nitro" in data) r.nitro = data.nitro || null;
       if ("source_offset" in data) { r.canAlign = true; r.sourceOffset = Number(data.source_offset) || 0; }
       if ("untrusted" in data) r.untrusted = data.untrusted;
       if ("failed" in data) r.failed = data.failed;
@@ -1428,6 +1431,7 @@
         r.missingFile = "";
         r.missingId = null;
         r.canPick = r.substitute = r.canAlign = false;
+        r.nitro = null;
         r.sourceOffset = 0;
         r.untrusted = r.failed = null;
         r.catchup = null;
@@ -1731,6 +1735,7 @@
             Object.keys(next).every(k => k === "pos" || k === "buffered_until" || Object.is(next[k], previous[k]))) {
           if (showPlayerStage()) { renderTimes(); moveSideSeen(); }
           else if (next.pos !== previous.pos) updateLandingTime();
+          if (next.pos !== previous.pos) tools.tick?.();
           // A paused seek can arrive as a position-only update. The hall
           // must resample that frame without polling during normal pauses.
           if (next.paused && next.pos !== previous.pos) hall?.update();
@@ -1750,6 +1755,8 @@
         if (st.sleep && typeof payload?.active === "boolean") { st.sleep = payload; tools.sleepChanged(); }
       } else if (type === "bookmark.updated") {
         tools.marks?.updated(payload?.entry);
+      } else if (type === "replay.updated" || type === "replay.cue") {
+        tools.replay?.event(type, payload);
       } else if (type === "appearance.updated") {
         applyAppearance(payload || {});
       } else if (type === "queue.updated") {
@@ -1908,6 +1915,7 @@
         return false;
       }
       const previousView = st.view;
+      if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
       discardRetry();
       cancelTransition();
@@ -1980,6 +1988,7 @@
       const o = opts || {};
       const item = st.queue.items.find(function (x) { return x.id === id; }) || o.item;
       const previousView = st.view;
+      if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
       discardRetry();
       cancelTransition();
@@ -2039,6 +2048,7 @@
       const o = opts || {};
       const entry = st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
+      if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
       discardRetry();
       cancelTransition();
@@ -2493,7 +2503,8 @@
       if (st.room.active && (coShift || isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
       coDrag = coShift = false;
       coSeek.blur();
-      try { await client.request("control.seek", payload); }
+      const from = st.playback.pos;
+      try { await client.request("control.seek", payload); tools.jump?.seeked(from, payload.pos); }
       catch (err) { showToast("error", err?.message || "跳转失败"); paintCoSeek(); }
     });
 
@@ -2576,7 +2587,7 @@
                     '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
                     skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest + bed +
                     (st.companion ? '<span class="yqk-co-tools">' + (tools.marks?.on() ? tool("marks", "flag", "书签") : "") +
-                      (tools.align?.on() ? tool("align", "clap", "片源校准" + (tools.align.chip() ? "，" + tools.align.chip() : "")) : "") + tool("sleep", "sleep", "睡前定时") + '</span>' : "")
+                      (tools.align?.on() ? tool("align", "clap", "片源校准" + (tools.align.chip() ? "，" + tools.align.chip() : "")) : "") + tool("sleep", "sleep", "睡前定时") + '<button type="button" class="yqk-btn quiet sm yqk-num yqk-nitro" data-nitro hidden></button></span>' : "")
                   : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
             '</div>' +
@@ -3036,8 +3047,10 @@
           icon("lock", 12) + esc("仅房主可控" + roomRateTag) + '</span>';
       } else if (showSync) {
         rightKey = "sync|" + syncDesc + latency + roomRateTag + "|" + st.room.members.length;
-        rightHtml = '<span class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
-          icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</span>';
+        const net = tools.net?.on(), tag = net ? "button" : "span";
+        rightKey += "|" + net;
+        rightHtml = '<' + tag + (net ? ' type="button" data-tool="net" title="点开看连接诊断"' : "") + ' class="yqk-sync-pill ' + (st.room.members.length > 1 ? "" : "muted") + ' yqk-num">' +
+          icon("signal", 13) + esc(syncDesc + roomRateTag + latency) + '</' + tag + '>';
       } else if (visible && isPrivateInRoom() && !st.room.waiting) {
         const inlineChase = Boolean(chase && (st.role === "player" || st.folded));
         const chaseKind = !inlineChase ? "" : chase.direction === "ahead"
@@ -3843,7 +3856,7 @@
 
       return (
         '<div class="yqk-room-top">' +
-          '<span class="yqk-room-title">房间成员（' + st.room.members.length + '）</span>' +
+          '<span class="yqk-room-title">房间成员（' + st.room.members.length + '）' + (st.role === "panel" && tools.net?.on() ? '<button type="button" class="yqk-btn icon quiet sm" data-tool="net" title="连接诊断" aria-label="连接诊断">' + icon("signal", 13) + '</button>' : "") + '</span>' +
           '<div class="yqk-room-top-ops">' +
             hostCtrlHtml +
             '<button type="button" class="yqk-btn sm ' + (st.room.ready ? "ok" : "plain") + '" data-act="room-ready">' +
@@ -4448,6 +4461,9 @@
           return;
         case "pref-theme":
           setTheme(valAttr);
+          return;
+        case "replay-save":
+          await tools.replay?.save();
           return;
         case "engine-pick":
           await engine.pick(valAttr);
