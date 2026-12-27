@@ -50,6 +50,25 @@ class Driver(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "配置不匹配"):
             verify.stage(self.work, "dual", self.work, {})
 
+    def test_dual_alone_stages_its_own_live_encoder(self):
+        z = self.work / "Yiqikan-Win64-UI-Test18.zip"
+        with ZipFile(z, "w") as f:
+            f.writestr(z.stem + "/desktop.json", '{"windows":"dual"}')
+            for filename in ("Yiqikan.exe", "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+                             "WebView2Loader.dll", "app/mpv.exe", "app/yt-dlp.exe", "media/SyncCheck.mkv"):
+                f.writestr(z.stem + "/" + filename, filename)
+        z.with_suffix(".zip.sha256").write_text(hashlib.sha256(z.read_bytes()).hexdigest() + "  " + z.name)
+        args = argparse.Namespace(groups=["dual"], dual=self.work, report=self.report, verbose=False)
+        report = dict(sha256={}, results=[], complete=False)
+        with patch.dict(os.environ, {"YQK_MPV": "external-player"}), redirect_stdout(io.StringIO()), patch.object(
+                verify.subprocess, "run", return_value=verify.subprocess.CompletedProcess([], 0, "")) as run:
+            self.assertTrue(verify.run(args, self.work / "stage", report))
+        jobs = [c for c in run.call_args_list if "acceptance/test_desktop_live.py" in c.args[0]]
+        self.assertEqual(len(jobs), 1)
+        encoder = Path(jobs[0].kwargs["env"]["YQK_MPV"])
+        self.assertEqual(encoder, self.work / "stage/app/mpv.exe")
+        self.assertEqual(encoder.read_bytes(), b"app/mpv.exe")
+
     def drive(self, programs):
         report = dict(sha256={}, results=[], complete=False)
         with redirect_stdout(io.StringIO()), patch.object(verify, "programs", return_value=programs), patch.dict(

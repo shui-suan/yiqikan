@@ -147,7 +147,9 @@ def run(args, temp, report):
     env.pop("PYTHONOPTIMIZE", None)
     env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1", YQK_PYTHON=sys.executable)
     hashes = report["sha256"]
-    tools = bool(groups & {"host", "player"})
+    # desktop_live generates its loopback HLS stream with the bundled mpv,
+    # even when dual is run separately from the player and host suites.
+    tools = bool(groups & {"host", "player", "dual"})
     dual = single = None
     if groups & {"dual", "upgrade"} or (tools and args.dual):
         dual = stage(args.dual, "dual", temp, hashes, tools)

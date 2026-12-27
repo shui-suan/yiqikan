@@ -120,12 +120,22 @@ async def exercise(panel):
     shape = (await call(player, "window.state"))["aspect"]
     assert shape > .2 and abs(small[2] / small[3] - shape) < .02, ("银幕和影片形状不一样", small, shape)
     assert await hall.js("[innerWidth * devicePixelRatio, innerHeight * devicePixelRatio]") == size, "两张网页的坐标对不上"
-    shot = player.shot()
     x, y, w, h = small
-    assert shot.colors(x + 20, y + 20, w - 40, h - 40) > 12, "银幕上没有影片"
     under = y + h + 6
-    seat = shot.colors(x + w // 3, under, w // 3, int(size[1]) - under - 4, 3)
-    assert seat > 40, ("银幕下面没有坐着的人", seat)
+    # 原生画面和透明网页分别提交图层。等两次连续合成都有影片和座位，
+    # 不把几何稳定当成 PrintWindow 已经拿到了两层内容。
+    consecutive = 0
+    for attempt in range(30):
+        shot = player.shot()
+        film = shot.colors(x + 20, y + 20, w - 40, h - 40)
+        seat = shot.colors(x + w // 3, under, w // 3, int(size[1]) - under - 4, 3)
+        consecutive = consecutive + 1 if film > 12 and seat > 40 else 0
+        if consecutive == 2:
+            break
+        await asyncio.sleep(.1)
+    else:
+        raise AssertionError(("银幕与观众席未同时稳定显示", film, seat, small, size))
+    print("通过  连续两帧同时显示影片和观众席，采样次数", attempt + 1)
     keep(player, "坐后排")
     await check_floor(player, hall, small)
     print("通过  按 H 坐进放映厅，银幕、座位和小人合在同一扇窗口里")
