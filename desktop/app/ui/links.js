@@ -82,5 +82,43 @@
     return { url: video?.url || first || (!preview && fallback), cover, preview };
   }
 
-  global.YqkLinks = { mediaUrl, imageName, biliVideo, readDropLink };
+  /** 像不像一段分享文案：不是单独一个网址，里面夹着链接，或者写着一个 BV 号。认不认得出由本机后端说了算，这里不取。 */
+  const shared = text => text.length <= 8192 && !mediaUrl(text) && !/^YQK\d-/i.test(text) &&
+    /https?:\/\/|(?:^|[^\w.@-])(?:b23\.tv|(?:www\.|m\.)?(?:bilibili\.com|youtu\.be|youtube\.com|twitch\.tv))\/|(?:^|[^\w./@\\%=&?])BV[\da-z]{10}(?!\w)/i.test(text);
+
+  /** 让一个链接框也收整段文案。粘贴时就把网址取出来写回框里，照旧要人确认。
+   * on() 宿主认不认，say(字, 是不是没成) 在框边说一声。返回的函数在提交前叫：给出网址，取不出来给空的。
+   */
+  function accept(input, { client, on, say }) {
+    let turn = 0;
+    async function take(raw = input.value) {
+      const text = raw.trim();
+      if (!on() || !shared(text)) return text;
+      const mine = ++turn, was = input.value;
+      say("正在取出链接…");
+      try {
+        const { url } = await client.request("link.extract", { text });
+        if (mine !== turn || input.value !== was) return "";                       // 等的时候又改过，不去盖掉
+        input.value = url;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        say("已经从文案里取出链接");
+        return url;
+      } catch (err) {
+        if (mine === turn) say(err?.message || "没有认出链接，请单独粘贴网址", true);
+        return "";
+      }
+    }
+    input.addEventListener("input", () => say(""));
+    input.addEventListener("paste", e => {
+      const raw = e.clipboardData?.getData("text/plain") || "";                    // 单行框会把换行吞掉，标题和网址就粘在一起了，所以自己收
+      if (!on() || !shared(raw.trim())) return;
+      e.preventDefault();
+      input.value = raw.replace(/\s+/g, " ").trim();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      take(raw);
+    });
+    return take;
+  }
+
+  global.YqkLinks = { mediaUrl, imageName, biliVideo, readDropLink, shared, accept };
 })(window);

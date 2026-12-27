@@ -509,6 +509,56 @@
 .hall-room .yqk-flags i { bottom: calc(50% - 1px); height: 7px; background: #f1dcc4; }
 .hall-room .yqk-flags .hot { background: #ffd062; }
 
+/* 章节：进度条下沿的细刻度，和上面的小旗分开。只作标记，不挡点击。 */
+.yqk-chaps, .yqk-loop { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.yqk-chaps i {
+  position: absolute;
+  left: calc(5.5px + (100% - 11px) * var(--at));
+  top: calc(50% + 3px);
+  width: 1.5px;
+  height: 4px;
+  margin-left: -.75px;
+  background: var(--yqk-text-muted);
+}
+/* 循环的那一段：两头各立一根，中间垫一层淡色。只圈了起点时只有左边一根。 */
+.yqk-loop::before {
+  content: "";
+  position: absolute;
+  left: calc(5.5px + (100% - 11px) * var(--a));
+  width: calc((100% - 11px) * (var(--b) - var(--a)));
+  min-width: 2px;
+  box-sizing: border-box;
+  top: calc(50% - 6px);
+  height: 12px;
+  border-inline: 2px solid var(--yqk-accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--yqk-accent) 20%, transparent);
+}
+.yqk-loop.half::before { width: 2px; border-right: 0; }
+.yqk-loop[hidden], .is-live :is(.yqk-chaps, .yqk-loop), .hall-room.cinema.idle :is(.yqk-chaps, .yqk-loop), .cinema.mini :is(.yqk-chaps, .yqk-loop) { display: none; }
+.hall-room .yqk-chaps i { top: auto; bottom: 0; height: 3px; background: #d9b995; }
+.hall-room .yqk-loop::before { top: 0; height: 100%; border-color: #ffd062; background: #ffd06238; }
+
+.book-tabs { flex: 1; min-width: 0; }
+/* 声音早晚、画面、逐帧和循环，都是弹层里的一小块。旧宿主没有就是空的，不占地方。 */
+:is(.sound-box, .picture-box, .play-box, .chapters-box):empty { display: none; }
+:is(.sound-box, .picture-box, .play-box, .chapters-box) { display: grid; gap: 9px; min-width: 0; outline: none; }
+#yqk-tools > :is(.picture-box, .play-box), #audio-list + .sound-box { padding-top: 12px; border-top: 1px solid var(--yqk-line-subtle); }
+:is(.sound-box, .picture-box, .play-box, .chapters-box) small { line-height: 1.6; }
+:is(.sound-box, .play-box, .chapters-box) [aria-disabled=true] { opacity: .4; cursor: default; }
+.tune-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; align-items: center; font-size: var(--yqk-fs-sm); }
+#yqk-tools .tune-row .tool-seg { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 1fr; gap: 2px; }
+#yqk-tools .tune-row .tool-seg button { padding: 0; font-variant-numeric: tabular-nums; }
+.tune-frame, .tune-loop { display: grid; gap: 4px; align-items: center; text-align: center; }
+.tune-frame { grid-template-columns: 38px minmax(0, 1fr) 38px; }
+.tune-loop { grid-template-columns: 1fr 1fr 28px; }
+:is(.tune-frame, .tune-loop) .yqk-btn { padding: 0; font-variant-numeric: tabular-nums; }
+.chap-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.chap-nav span { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-sm); }
+.mark-list.chap-list { max-height: 216px; }
+.sound-box .tool-sub-shift { grid-template-columns: 34px 40px minmax(0, 1fr) 40px 34px; gap: 3px; }
+.sound-box output { white-space: nowrap; }
+
 /* 书签弹层 */
 #yqk-btn-marks[hidden] { display: none; }
 @container (max-width: 560px) { #yqk-btn-marks { display: none; } }
@@ -636,6 +686,7 @@
 /* 撤销跳转 */
 #yqk-undo { position: fixed; z-index: 24; display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 13px; border: 1px solid var(--yqk-line-strong); border-radius: 10px; background: var(--yqk-surface-card); color: var(--yqk-text); font-size: var(--yqk-fs-sm); animation: yqkFadeIn .15s var(--yqk-curve-out); }
 #yqk-undo[hidden] { display: none; }
+#yqk-undo span { max-width: min(340px, 42vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* 章节名可能很长 */
 #yqk-undo .yqk-btn { min-width: 66px; }
 .yqk-intro { display: inline-flex; }
 .yqk-intro[hidden] { display: none; }

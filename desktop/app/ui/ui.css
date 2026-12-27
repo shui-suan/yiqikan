@@ -1202,6 +1202,10 @@ h1, h2, h3, p { margin: 0; }
 .yqk-field label, .yqk-field > span { font-size: var(--yqk-fs-xs); color: var(--yqk-text-secondary); }
 .yqk-field.yqk-bili-part { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
 .yqk-bili-part .yqk-input { width: 76px; }
+.yqk-url-said { min-height: 0; font-size: var(--yqk-fs-xs); line-height: 1.5; color: var(--yqk-text-secondary); }
+.yqk-url-said.bad { color: var(--yqk-danger); }
+.yqk-url-said:empty, .yqk-form-alert:empty { display: none; }
+.yqk-form-alert { margin: 8px 0 0; padding: 8px 10px; border-radius: var(--yqk-radius-sm); background: var(--yqk-warn-soft); color: var(--yqk-text); font-size: var(--yqk-fs-sm); line-height: 1.55; }
 .yqk-check {
   display: flex;
   align-items: center;
@@ -1766,6 +1770,9 @@ h1, h2, h3, p { margin: 0; }
 
 .yqk-lang { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
 .yqk-lang select { width: 156px; height: 30px; padding: 0 9px; border: 1px solid var(--yqk-line-subtle); border-radius: var(--yqk-radius-sm); background: var(--yqk-surface-input); color: var(--yqk-text); font: inherit; }
+
+.yqk-hwdec { display: grid; gap: 6px; margin-top: 6px; }
+.yqk-hwdec > span { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
 
 /* 选播放器 */
 .yqk-engine { display: grid; gap: 4px; }

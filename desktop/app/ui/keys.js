@@ -26,6 +26,11 @@
       [["~按住", "G"], "默契加速，房间里的人都按住才生效"],
       [["End"], "看直播时回到最新"],
     ]],
+    fine: ["细看", [
+      [["PgUp", "PgDn"], "上一章、下一章"],
+      [[",", "."], "退、进一帧，停下来看"],
+      [["[", "]", "\\"], "循环的起点、终点，取消循环"],
+    ]],
     hall: ["放映厅", [
       [["H"], "坐后排、贴近看"],
       [["1", "–", "8"], "大笑、鼓掌、打 call、比心、爆米花、震惊、不敢看、哭"],
@@ -54,7 +59,7 @@
       return `<section class="key-group"><h4>${title}</h4><dl>${rows.map(([keys, text]) =>
         `<div><dt>${keys.map(token).join("")}</dt><dd>${single && keys[0] === "W" ? "宽屏" : text}</dd></div>`).join("")}</dl></section>`;
     };
-    const left = seats ? ["play", "window"] : ["play"], right = seats ? ["hall", "pages"] : ["window", "pages"];      // 两列差不多高
+    const left = seats ? ["play", "fine"] : ["play"], right = seats ? ["hall", "window", "pages"] : ["fine", "window", "pages"];      // 两列差不多高
     return `<div class="key-sheet">${[left, right].map(list => `<div>${list.map(section).join("")}</div>`).join("")}</div>`;
   }
   global.YqkKeys = { html, GROUPS };

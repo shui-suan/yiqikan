@@ -7,11 +7,11 @@
 
   /** source 是 { url } 或 { list }（文件里读出来的整份）。done(字) 说一声并收起。 */
   function mount(root, { client, esc, icon, st, source, groups = [], notify, done }) {
-    const file = source.list || null, picked = new Set();
+    const file = source.list || null, picked = new Set(), share = () => st.player?.capabilities?.share_text === true;
     let url = source.url || "", token = null, count = 0, session = null, items = [], offset = 0, prev = [], more = false, seq = 0, closed = false, busy = false, problem = "";
     root.innerHTML = `<div class="lib-head"><strong class="ser-title">${file ? "打开片单文件" : "选集"}</strong>
         <button type="button" class="yqk-btn quiet icon" aria-label="关闭" title="关闭 (Esc)" data-act="drawer-close">${icon("close", 15)}</button></div>
-      ${file ? "" : `<form class="ser-row" data-ser-form="read"><input class="yqk-input" type="url" name="url" aria-label="合集或视频链接" placeholder="B 站视频、番剧、合集，或 YouTube 播放列表" spellcheck="false" autocomplete="off" required><button class="yqk-btn sm plain">读目录</button></form>`}
+      ${file ? "" : `<form class="ser-row" data-ser-form="read"><input class="yqk-input" type="${share() ? "text" : "url"}" inputmode="url" name="url" aria-label="合集或视频链接" placeholder="B 站视频、番剧、合集，或 YouTube 播放列表" spellcheck="false" autocomplete="off" required><button class="yqk-btn sm plain">读目录</button></form>`}
       <div class="lib-meta"><span role="status" aria-live="polite"></span><span class="ser-tools"><button type="button" class="yqk-btn sm quiet" data-ser="page">本页全选</button><button type="button" class="yqk-btn sm quiet" data-ser="none">清空</button></span></div>
       <form class="ser-row ser-range" data-ser-form="range">第<input class="yqk-input yqk-num" type="number" name="from" min="1" step="1" aria-label="从第几集">到<input class="yqk-input yqk-num" type="number" name="to" min="1" step="1" aria-label="到第几集">集<button class="yqk-btn sm plain">选上</button></form>
       <div class="lib-results ser-list" role="group" aria-label="分集"></div>
@@ -22,6 +22,7 @@
     const $ = s => root.querySelector(s), list = $(".ser-list"), status = $('[role="status"]'), pages = $(".lib-pages");
     $("datalist").append(...groups.map(g => Object.assign(document.createElement("option"), { value: g })));
     if (!file) $("[name=url]").value = url;
+    const take = file ? null : global.YqkLinks.accept($("[name=url]"), { client, on: share, say(text) { problem = text; paint(); } });
     const time = s => { if (typeof s !== "number" || !(s > 0)) return ""; const n = Math.round(s), two = v => String(v).padStart(2, "0"), h = Math.floor(n / 3600); return (h ? h + ":" + two(Math.floor(n / 60) % 60) : two(Math.floor(n / 60))) + ":" + two(n % 60); };
     const inRoom = () => !file && session && st.room.active && st.room.session === session;
 
@@ -120,7 +121,7 @@
       const kind = e.target.dataset.serForm;
       if (!kind) return;
       e.preventDefault();
-      if (kind === "read") { url = $("[name=url]").value.trim(); return read(); }
+      if (kind === "read") { take().then(got => { if (got && !closed) { url = got; read(); } }); return; }
       const from = Math.max(1, Number($("[name=from]").value) || 1), to = Math.min(count, Number($("[name=to]").value) || count);
       if (from > to) return notify("warn", "请填 1 到 " + count + " 之间的集数");
       pick(Array.from({ length: Math.min(MOST + 1, to - from + 1) }, (_, i) => from + i));

@@ -1,0 +1,95 @@
+/* 放映路线。地图画在羊皮纸上，节点和线的位置由 spire.js 算，这里只管颜色和笔触。 */
+.sp-px { flex: none; display: block; }
+.sp-px .a { fill: #b5762a; } .sp-px .b { fill: #ffd98a; } .sp-px .c { fill: #fff3cf; } .sp-px .d { fill: #5b7fa6; }
+.px-compass .a { fill: #4f6f8f; } .px-compass .b { fill: #dfe9f2; } .px-compass .c { fill: #e2574c; } .px-compass .d { fill: #6f8fb0; }
+.px-moon .a { fill: #6a6fb3; } .px-moon .b { fill: #d9dcff; } .px-moon .c { fill: #fff0b3; }
+
+/* 列表上面的入口，平时只是一行字 */
+.sp-strip { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; margin: 2px 0 6px; padding: 5px 8px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--yqk-text-secondary); font: inherit; font-size: var(--yqk-fs-sm); text-align: left; cursor: pointer; }
+.sp-strip:hover, .sp-strip:focus-visible { background: var(--yqk-surface-input); color: var(--yqk-text-primary); }
+.sp-strip b { flex: none; font-weight: 500; }
+.sp-strip small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--yqk-text-muted); font-size: var(--yqk-fs-xs); }
+.sp-strip.live { border-color: var(--yqk-accent); background: var(--yqk-accent-soft); color: var(--yqk-text-primary); }
+
+.yqk-route { display: flex; flex-direction: column; min-height: 0; }
+.sp-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 0; min-height: 0; margin-right: -7px; padding: 0 2px 6px 0; overflow: hidden auto; scrollbar-gutter: stable; outline: none; }   /* 滚动条单占一条边，不压着地图 */
+.sp-body > * { flex: none; }
+.sp-foot { display: flex; flex-wrap: wrap; gap: 9px 7px; padding: 10px 0 var(--lib-pad); border-top: 1px solid var(--yqk-line-subtle); }
+.sp-foot .yqk-btn { flex: 0 1 auto; white-space: nowrap; }
+.sp-foot .yqk-btn.primary, .sp-foot .yqk-btn.plain:last-child { flex: 1 1 auto; }
+.sp-foot > :is(.bal-say, .bal-form, .mark-more) { flex: 1 0 100%; box-sizing: border-box; margin: 0; }
+.sp-foot .bal-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+.sp-foot .bal-form :is([name=title], .bal-said) { grid-column: 1 / -1; }
+.sp-foot .bal-form:has([name=url]:placeholder-shown) [name=title], .sp-foot .bal-said:empty { display: none; }   /* 填了链接才问叫什么 */
+.sp-warn { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 9px; background: var(--yqk-warn-soft, var(--yqk-accent-soft)); font-size: var(--yqk-fs-sm); line-height: 1.55; }
+.sp-warn span { flex: 1; min-width: 0; }
+
+.sp-picks { display: grid; gap: 4px; }
+.sp-pick { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 9px; min-height: 34px; padding: 5px 9px; border: 1px solid transparent; border-radius: 9px; background: var(--yqk-surface-card); color: inherit; font: inherit; font-size: var(--yqk-fs-sm); text-align: left; cursor: pointer; }
+.sp-pick:hover:not(:disabled) { border-color: var(--yqk-line-strong); }
+.sp-pick:disabled { opacity: .5; cursor: default; }
+.sp-pick i { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--yqk-line-strong); border-radius: 6px; font-size: 11px; font-style: normal; }
+.sp-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-pick small { color: var(--yqk-text-muted); font-size: var(--yqk-fs-xs); }
+.sp-pick[aria-pressed=true] { border-color: var(--yqk-accent); background: var(--yqk-accent-soft); }
+.sp-pick[aria-pressed=true] i { border-color: var(--yqk-accent); background: var(--yqk-accent); color: var(--yqk-on-accent, #fff); }
+
+/* 遗物架：每层一格，过了才亮 */
+.sp-shelf { display: flex; justify-content: center; gap: 9px; padding: 7px 10px; border-radius: 9px; background: linear-gradient(#5a4230, #3d2b1f); box-shadow: inset 0 1px 0 rgba(255, 226, 170, .22), 0 2px 5px rgba(0, 0, 0, .22); }
+.sp-shelf span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: rgba(0, 0, 0, .28); }
+.sp-shelf span:not(.own) svg { opacity: .28; filter: grayscale(1) brightness(1.5); }
+.sp-shelf .own { background: rgba(255, 214, 140, .16); box-shadow: 0 0 0 1px rgba(255, 214, 140, .45); }
+
+.sp-map { --ink: #4b3826; --soft: rgba(75, 56, 38, .7); --go: #b23a24; --hot: #c8742a; --paper: #f3e6c8; position: relative; align-self: center; border-radius: 12px; color: var(--ink);
+  background: radial-gradient(ellipse at 50% 42%, #f8efd8 0, #f0e1bf 62%, #dcc597 100%); box-shadow: inset 0 0 0 1px rgba(110, 76, 34, .35), inset 0 0 26px rgba(120, 80, 30, .28); }
+[data-theme=dark] .sp-map { --ink: #dccaa2; --soft: rgba(220, 202, 162, .66); --go: #f0b24a; --hot: #e58a4c; --paper: #2f271d;
+  background: radial-gradient(ellipse at 50% 42%, #3a3024 0, #2b241a 62%, #1c1711 100%); box-shadow: inset 0 0 0 1px rgba(236, 200, 130, .2), inset 0 0 30px rgba(0, 0, 0, .5); }
+.sp-map::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: .5;
+  background: linear-gradient(transparent 33.1%, rgba(110, 76, 34, .22) 33.3%, transparent 33.7%, transparent 66.3%, rgba(110, 76, 34, .2) 66.6%, transparent 67%); }
+.sp-wires { position: absolute; inset: 0; pointer-events: none; }
+.sp-wires path { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 5 8; opacity: .55; }
+.sp-wires .on { stroke: var(--go); stroke-width: 3.5; stroke-dasharray: none; opacity: 1; }
+.sp-wires .next { stroke: var(--go); opacity: 1; }
+.sp-wires .miss { opacity: .22; }
+
+.sp-node { position: absolute; display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.sp-node { cursor: pointer; }
+.sp-node > i { position: relative; flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; }
+.sp-ink { width: 27px; height: 27px; fill: currentColor; }
+.sp-ink .line { fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; }
+.end .sp-node > i { width: 60px; height: 60px; margin: -6px; }
+.end .sp-ink { width: 42px; height: 42px; }
+.sp-node span { display: grid; min-width: 0; }
+.sp-node b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--yqk-fs-sm); font-weight: 600; line-height: 1.3; }
+.sp-node small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: var(--yqk-fs-xs); line-height: 1.5; }
+.end .sp-node b { font-size: 14px; }
+.sp-layer.later .sp-node { opacity: .68; }
+.sp-node.on small, .sp-node.mine small { color: var(--go); }
+.sp-node.miss { opacity: .5; }
+.sp-node.miss b { text-decoration: line-through; text-decoration-thickness: 1px; }
+.sp-ring, .sp-cross { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); fill: none; stroke-linecap: round; pointer-events: none; }
+.sp-ring { stroke: var(--go); stroke-width: 3; }
+.sp-cross { stroke: var(--ink); stroke-width: 2.4; opacity: .55; }
+/* 轮到这一层：外圈一呼一吸 */
+.sp-node.hot > i::after { content: ""; position: absolute; inset: 1px; border: 2.5px solid var(--hot); border-radius: 50%; animation: spBreath 1.9s ease-in-out infinite; }
+button.sp-node:hover:not(:disabled) > i, button.sp-node:focus-visible > i { background: color-mix(in srgb, var(--hot) 22%, transparent); }
+button.sp-node:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; border-radius: 10px; }
+.sp-seal { position: absolute; right: 8px; top: 5px; padding: 1px 7px; border: 2.5px solid var(--go); border-radius: 6px; color: var(--go); font-size: 15px; font-weight: 700; letter-spacing: 3px; text-indent: 3px; transform: rotate(-9deg); }
+
+.sp-report { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--yqk-line-subtle); border-radius: 10px; background: var(--yqk-surface-card); font-size: var(--yqk-fs-sm); line-height: 1.65; user-select: text; }
+.sp-report strong { font-size: 15px; }
+.sp-report em { margin-top: 7px; color: var(--yqk-accent); font-size: var(--yqk-fs-xs); font-style: normal; }
+.sp-report p { margin: 0; overflow-wrap: anywhere; }
+
+/* 只动一下：定下来画个圈，盲盒晃两下翻开，徽章落到架上，走完盖章 */
+.sp-node.hit .sp-ring path, .sp-node.flip .sp-ring path { stroke-dasharray: 1; animation: spDraw .5s ease-out both; }
+.sp-node.flip .sp-ink { animation: spFlip .5s cubic-bezier(.3, .8, .3, 1); }
+.sp-node.flip .sp-ring path { animation-delay: .42s; }
+.sp-shelf .gain svg { animation: spGain .55s cubic-bezier(.2, .9, .3, 1.5); }
+.sp-seal.stamp { animation: spStamp .32s cubic-bezier(.3, .9, .4, 1) .3s both; }
+@keyframes spBreath { 0%, 100% { transform: scale(.94); opacity: .45; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes spDraw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes spFlip { 0% { transform: rotate(0); } 20% { transform: rotate(-12deg); } 40% { transform: rotate(12deg) scaleX(1); } 60% { transform: scaleX(.05); } }
+@keyframes spGain { 0% { transform: translateY(18px) scale(.5); opacity: 0; } 60% { transform: translateY(-3px) scale(1.25); opacity: 1; } }
+@keyframes spStamp { from { transform: rotate(-9deg) scale(1.9); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sp-map *, .sp-map *::after, .sp-shelf svg { animation: none !important; } }

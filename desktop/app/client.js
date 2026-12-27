@@ -57,7 +57,7 @@
       pending.set(id, entry);
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
       if (!["window.open_files", "window.open_subtitle", "window.open_substitute", "window.save_text",
-        "window.choose_player", "window.open_replay", "window.save_replay", "window.open_list", "window.save_list"].includes(type)) {
+        "window.choose_player", "window.open_replay", "window.save_replay", "window.open_list", "window.save_list", "window.open_folder"].includes(type)) {
         entry.timer = setTimeout(() => settle(id, null,
           failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")),
           { "window.snapshot": 80, "window.light": 2000, "window.track": 2000 }[type] || 50000);
@@ -448,8 +448,11 @@
     if (!online) return toast("请等待播放器重新连接。", "warn");
     try {
       const state = ui.getState();
-      const result = await send("window.drop", { mode, to, entry: state.playback.entry,
+      const result = await send("window.drop", mode === "folder" ? { mode } : { mode, to, entry: state.playback.entry,
         room_session: mode === "room" ? state.room.session ?? null : undefined }, files);
+      // 目录一律由宿主追加到我的片单。即使网页没认出目录，也先按宿主确认的结果提示。
+      if (result.folder === true) return ui.folderImported(result);
+      if (mode === "folder") return toast("无法确认导入结果，请检查我的片单", "warn");
       if (result.subtitle) return toast("已加载本地字幕，仅自己可见");
       if (mode === "room") return toast("已加入房间片单");
       if (mode === "queue") {
@@ -464,12 +467,21 @@
 
   // 只处理用户主动粘贴的内容。输入框、聊天和正在确认的请求保持原状。
   const editing = e => e.target?.isContentEditable || e.target?.closest?.("input,textarea,select");
-  const { mediaUrl, imageName, readDropLink } = window.YqkLinks;
+  const { mediaUrl, imageName, readDropLink, shared } = window.YqkLinks;
+  const able = name => ui.getState().player?.capabilities?.[name] === true;
+  /** 整段分享文案：取出网址填进链接窗口，放不放、加到哪照旧由人点。 */
+  async function openShared(text) {
+    try {
+      const { url } = await request("link.extract", { text });
+      if (!ui.getState().drawer) ui.openUrlWithValue(url);
+    } catch (err) { toast(err.message, "warn"); }
+  }
   window.addEventListener("paste", e => {
     if (!online || !ui || e.defaultPrevented || editing(e) || ui.getState().drawer) return;
     const text = e.clipboardData?.getData("text/plain").trim() || "";
     if (/^YQK4-/i.test(text) && !ui.getState().room.active) ui.openJoinWithInvite(text);
     else if (mediaUrl(text)) ui.openUrlWithValue(text);
+    else if (able("share_text") && shared(text)) openShared(text);
     else return;
     e.preventDefault();
   });
@@ -515,8 +527,18 @@
     e.preventDefault();
     if (!ui || !online || (ui.getState().locked && ui.getState().playback.loaded) || ui.getState().drawer) return endDrop();
     const {mode, index: to} = dropTarget(e);
+    // 过了这一刻就读不到拖来的内容了，先记下来
+    const text = e.dataTransfer.getData("text/plain").trim();
+    const entries = Array.from(e.dataTransfer.items || []).filter(it => it.kind !== "string");
+    const folder = entries.some(it => it.webkitGetAsEntry?.()?.isDirectory);
     endDrop();
     if (mode === "none") return;
+    if (folder) {
+      if (!able("folder_import")) return toast("当前版本不能导入文件夹", "warn");
+      if (files.length > 1 || entries.length > 1) return toast("请单独拖入一个视频文件夹", "warn");
+      if (!files.length) return ui.askFolder();
+      return dropFiles(files, "folder");
+    }
     if (files.some(f => /\.(srt|ssa|ass|vtt|lrc)$/i.test(f.name))) return dropFiles(files, "subtitle");
     if (mode === "room" && !ui.getState().room.active) return toast("请先加入房间", "warn");
     const { url, cover, preview } = readDropLink(e.dataTransfer);
@@ -539,6 +561,7 @@
       if (ok && mode === "queue") toast("已加入我的片单");
       return;
     }
+    if (!files.length && able("share_text") && shared(text)) return openShared(text);
     if (preview) return toast("只收到 B 站预览地址，请拖动分 P 标题或复制该分 P 的网页链接。", "warn");
     if (cover || (files.length && files.every(f => f.type.startsWith("image/") || imageName.test(f.name)))) {
       return toast("只收到封面图片，请拖动视频标题或复制视频链接。", "warn");
