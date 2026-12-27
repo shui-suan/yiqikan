@@ -12,6 +12,8 @@ yiqikan_server.py
 yqk/__init__.py
 yqk/bridge.py
 yqk/sleep_timer.py
+yqk/seek_undo.py
+yqk/diagnostics.py
 yqk/watch_cache.py
 yqk/cdp.py
 yqk/avatar.py

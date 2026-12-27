@@ -19,7 +19,7 @@ def capabilities(engine):
                 audio_tracks=embedded, preview_frames=embedded, live=embedded,
                 quality=embedded, brightness=embedded, danmaku=embedded,
                 online_video=embedded, sleep_fade=embedded,
-                room=True, seek=True, rate=True, source_offset=True,
+                room=True, seek=True, rate=True, source_offset=True, seek_undo=True, room_diagnostics=True,
                 bookmarks=True, replay=True, sleep_timer=True, volume=True,
                 series=embedded, public_lists=True, queue_labels=True)
 

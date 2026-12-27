@@ -632,3 +632,44 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 个人入队一次写入，按规范化网址与已有项和同批条目去重，分组和标签仅用于新增项。返回 `{ids, deduped, added, total, rev}`，`ids` 逐项对应预览顺序，`deduped` 为复用的 ID 列表，`added` 为新增数。个人片单超过 1000 项时整批返回 `BAD_REQUEST`。锁忙或读写失败返回 `STORAGE_BUSY` 或 `STORAGE_ERROR`。
 
 房间仅发送一条 `pl_add`（`queue_only:true`、`select:false`），包含所选公开播放页及安全标题，帧空间不足时缩短或省略标题。链接仍超限返回 `SERIES_LIMIT`。返回的 `{submitted}` 仅表示提交数，实际去重结果以 `playlist_updated` 为准。房间超过 1000 项或总长度超限时服务端返回 `playlist_full`，整批不加入。以上操作都不自动切片或播放。
+
+## 同步诊断、默契加速与跳转撤回
+
+以下两条 `room.*` 动作使用 `plugin.call {plugin_id:"sync",action:"room.…",args:{…}}`。`control.*` 直接通过桌面桥调用。新增能力均为可选，房间协议仍为 v1。旧页面可忽略新增字段。
+
+### 本机诊断
+
+`player.capabilities.room_diagnostics === true` 时可请求 `room.diagnostics`。`args` 只接受可选的 `room_session` 和布尔值 `export`。省略会话可以查离线或重连状态，带旧会话返回 `STALE_ROOM`。仅限桌面本机，不发房间消息，也不触发 `room_updated`。
+
+| 返回字段 | 含义 |
+| --- | --- |
+| `v`、`status` | 格式 1。`offline`、`connecting`、`reconnecting` 或 `connected`。 |
+| `samples`、`rtt_ms`、`jitter_ms` | 当前连接最近最多 12 个样本，往返时间、相邻往返时间差绝对值的平均数。少于 2 个样本不显示抖动。 |
+| `clock_offset_ms`、`clock_age_ms` | 服务端单调时钟减本机单调时钟、距离上次接受房间时钟的时间。时钟差不能用作影片进度差。四个毫秒字段无法测量时为 `null`，0 是有效值。 |
+| `buffering`、`stalls`、`reconnects` | 本机跟随房间时的缓冲状态、缓冲次数与重连次数。计数跨本次房间重连保留，离房清零。 |
+| `corrections` | 自动纠偏总次数，等于 `seek_corrections` 与 `rate_corrections` 之和。 |
+| `advice_code`、`advice` | `offline / waiting / stale / buffering / sampling / jitter / latency / normal` 及中文建议。 |
+| `text` | 仅在显式 `export:true` 时返回。按固定字段生成的纯文本，不含地址、端口、身份、邀请码、文件信息或日志。只应由用户明确选择复制。 |
+
+### 默契加速
+
+`room_updated` 与房间状态中的 `nitro` 为 `null` 或 `{round,count,needed,base,active,available}`。至少两人，服务器和全员均需支持此能力，有当前点播条目。`count` 为已按住的人数，`needed` 是房间总人数，`base` 是原倍速。没有能力或直播时隐藏。仅当本机跟随播放且 `available` 为真时允许开始。
+
+- `room.nitro` 必传 `{room_session,item,round,held}`。按下时保存会话、整数 `Number(room.current.id)` 和 `nitro.round`。`held` 为布尔值。返回 `{submitted:true}` 只表示已提交，实际加速看 `active`。
+- 按住发送 `true`，每 500 ms 续一次。松手、失焦、控件关闭或失去可用性时停止续发，按原三元组发一次 `false`。会话、条目或轮次过期立即停止，禁止替用户自动发起下一轮。`STALE_ROOM / STALE_NITRO / NO_NITRO / BUSY / BAD_REQUEST` 均不自动重试。
+- 全员确认且同步播放时分四步升至 2 倍，保持原有基础倍速与控制权。任一方松开、退出、缓冲或投票过期时恢复。服务端租期 1.8 秒。客户端收不到房间时钟时另有本地恢复保护。普通长按加速 `control.boost` 仍独立。
+- 房间握手通过可选 `nitro:true` 协商。混用旧版时禁用本轮投票，照常播放、暂停与跳转。
+
+### 跳过片头和撤回
+
+`player.capabilities.seek_undo === true` 时可使用下表。`entry` 必须是当前影片的整数标识。客户端应丢弃切片之前的请求结果。
+
+| 请求 | 返回及约束 |
+| --- | --- |
+| `control.skip_intro {entry,seconds?,scope?,room_session?,room_item_id?}` | 从当前位置前进 1 至 600 秒，默认 90 秒，不自动识别片头。`scope` 默认为 `personal`，明确选择 `room` 时需有控制权限且正在同看。有房间时两种范围均须校验会话和当前条目的字符串 ID。返回 `{entry,scope,undo}`。拒绝直播、未知时长或跳到片尾及以后的请求。 |
+| `control.seek_state {entry}` | 返回 `{entry,undo}`。桌面 `control.seek` 或 `bookmark.jump` 成功后也可查，原请求响应结构保持不变。 |
+| `control.undo_seek {entry,undo_id}` | 只使用本机签发的一次性凭据，不能传目标位置。返回 `{entry,scope}`。个人撤回保持个人回看。公共请求仍待房间确认，最终位置以房间更新为准。 |
+
+`undo` 为空或 `{undo_id,remaining_ms,scope,pending}`。仅保留最近一次，最多 10 秒。`pending:true` 表示尚未取得公共跳转确认，可短暂等待后重查状态，提前撤回返回 `BUSY`。过期、被取代或已使用返回 `STALE_SEEK`，影片变化返回 `STALE_MEDIA`。切片、会话或校准变化后不可沿用旧凭据。
+
+新服务器快照带 `seek_undo:true`。服务端仅为发起者临时保留其上次公共跳转前的位置，收到 `undo_seek` 时重新检查条目、权限、版本和期限。期间有人改变公共时间线就拒绝，不能用撤回覆盖朋友的新操作。旧服务器仍可正常跳转及个人撤回，公共撤回不可用。私人回看位置、校准偏移和本地凭据不参与公共撤回。

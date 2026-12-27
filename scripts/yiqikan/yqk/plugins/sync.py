@@ -22,11 +22,12 @@ from typing import NamedTuple
 from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_number, as_pos, fmt_time, item_key, item_label, now,
                       live_page, report_label, room_title)
 from ..config import parse_hostport
+from ..diagnostics import SyncDiagnostics
 from ..live import probe_before_start
 from ..media import (FileFinder, host_of, is_short_link, is_url, normalize_url, privacy_name,
                      same_target)
 from ..mpvipc import MpvError, sample_position
-from ..netclient import NetClient
+from ..netclient import NetClient, clock_stamp
 from ..plugin import BridgePlugin
 from ..queue_store import public_item
 from .catchup import CatchupMixin
@@ -39,6 +40,13 @@ SLOWDOWN_RATE = 0.95          # same as Syncplay
 SLOWDOWN_RESET = 0.1
 FASTFORWARD_EXTRA = 0.25
 ALONE = "这个只有你自己在看，没有分享到房间。/share 分享给大家，/back 回到房间的视频"
+
+
+class Landing(NamedTuple):
+    revision: int
+    target: float
+    checked_at: float
+    gap: float = 0.0
 
 
 class PendingSeek(NamedTuple):
@@ -102,6 +110,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     # ========================================================== plugin interface
     def __init__(self):
         self.lookup = RoomLookup(self)
+        self._diagnostics = SyncDiagnostics()
+        self._landing = None
         self._last_index = 0
         self._substitute = None
         self.source_offset = 0.0
@@ -418,6 +428,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认片源校准，请稍后重试") from None
         await self._end_chase(joining=True)
         self.source_offset = delta
+        self._landing = None
         self.private = self.synced = self._follow_selection = False
         self.loaded_item = self.current
         self._review_source = None
@@ -438,6 +449,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         except (TypeError, ValueError):
             return
         self._room_clock_at = now()
+        self._take_nitro(st.get("nitro"))
         if live:
             self._reset_source_offset()
 
@@ -498,12 +510,15 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self.mpv.set("speed", target)
 
     async def _seek(self, target, *, recheck=False):
+        self._landing = None
         target = max(0.0, target)
         self.own_seek = PendingSeek(target, now() + 6.0, recheck)
         try:
             await self.mpv.command("seek", round(target, 3), "absolute")
         except MpvError:
             self.own_seek = None
+            return False
+        return True
 
     def _set_ready(self, value):
         if value == self.ready:
@@ -591,6 +606,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 await self._user_pause(bool(value))
         elif name == "paused-for-cache":
             if value:
+                if not old and self._desktop and self._on_current() and not self._between_files:
+                    self._diagnostics.stalls += 1
                 self.synced = False
             elif old and value is False and self._desktop and self._can_recover():
                 await self._apply_desktop("recovered")
@@ -638,6 +655,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _on_private_open(self):
         """The bridge opens something this user asked for. It is his own business
         until he shares it."""
+        nitro = getattr(self, "_nitro", None)
+        if nitro and nitro["count"] and self._on_current():
+            self.net.send({"t": "nitro", "item": self.current, "round": nitro["round"],
+                           "held": False, "rev": self.rs["rev"]})
+        self._landing = None
         self.lookup.cancel_play()
         await self._end_chase()
         if self.loading is not None:
@@ -1116,6 +1138,35 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 and self._room_clock_at is not None and t - self._room_clock_at <= 5
                 and not (self.pending_ctl and t < self.pending_ctl[1]))
 
+    def _closing_gap(self, cause, pos, gap):
+        # A slow fetch can land exactly at the requested PTS, yet be more
+        # than 3 s behind the moving clock. Another seek would repeat the
+        # wait indefinitely. A buffering restart can already have consumed
+        # own_seek before our seek actually lands, so check the PTS here.
+        landing = self._landing
+        if not landing:
+            return False
+        t = now()
+        elapsed = t - landing.checked_at
+        if (cause not in ("sync", "recovered") or landing.revision != self.rs["rev"]
+                or gap < .20 or self.rs["paused"]):
+            self._landing = None
+            return False
+        if not landing.gap:
+            # Only trust a delayed arrival at our actual target. An adapter
+            # that ignored the seek should still receive another correction.
+            if pos < landing.target - .75 or gap > elapsed * self.rs.get("rate", 1.0) + 1:
+                self._landing = None
+                return False
+            self._landing = landing._replace(checked_at=t, gap=gap)
+        elif gap > landing.gap + .4 or elapsed >= 4:
+            # A second stall or stalled trim must not pin a decoder here.
+            if gap > landing.gap - .1:
+                self._landing = None
+                return False
+            self._landing = landing._replace(checked_at=t, gap=gap)
+        return True
+
     async def _apply_desktop(self, cause, pos=None):
         if self._room_live():
             await self._apply_live(cause)
@@ -1131,6 +1182,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         pending = self.own_seek and now() < self.own_seek.until
         if buffering:
             self.synced = False
+        if cause == "nitro" and (buffering or pending) and not (self._nitro and self._nitro["active"]):
+            await self._set_slow(False)
         if cause == "seek" and (buffering or pending):
             # The requested range may already be cached. The old range must
             # never hold the latest explicit seek hostage.
@@ -1153,19 +1206,29 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         diff = exp - pos
         align = cause in ("seek", "snapshot", "load", "resume", "play", "pause") or paused
         threshold = 0.15 if align else 1.0 if cause == "landed" else 3.0
-        jump = abs(diff) > threshold
+        closing = self._closing_gap(cause, pos, diff)
+        jump = abs(diff) > threshold and (paused or not closing)
         # Drift correction is local. Never write this temporary speed into
         # the personal rate or report it to peers.
         target = rate if jump or paused or abs(diff) <= 0.20 else rate + max(-0.12, min(0.25, diff / 3))
         target = round(max(0.25, target), 3)
-        self.user_speed = rate
-        self._trim_rate = target if target != rate else None
+        # A cooperative hold is also temporary. Leaving the room, losing
+        # the socket or opening a private item must restore the base speed.
+        nitro = getattr(self, "_nitro", None)
+        self.user_speed = nitro["base"] if nitro and nitro["active"] else rate
+        self._trim_rate = target if target != self.user_speed else None
         if abs((self.m.get("speed") or 1) - target) > 0.001:
             self.expect_speed = target
-            await self.mpv.set("speed", target)
+            if await self.mpv.set("speed", target) and target != rate:
+                self._diagnostics.trims += 1
         if jump:
             self.synced = False
-            await self._seek(exp, recheck=cause == "seek")
+            issued = now()
+            if await self._seek(exp, recheck=cause == "seek"):
+                if cause in ("sync", "landed", "recovered"):
+                    self._diagnostics.jumps += 1
+                if not paused and cause != "seek":
+                    self._landing = Landing(self.rs["rev"], exp, issued)
         elif cause == "recovered":
             self._report_recovery(pos)
 
@@ -1271,7 +1334,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._set_trash([it for it in msg.get("items", []) if isinstance(it, dict)])
             self._changed()
         elif t == "state":
-            if int(msg.get("rev") or 0) < self.rs["rev"]:
+            if clock_stamp(msg) is None or msg["rev"] < self.rs["rev"]:
                 return
             self._take_state(msg)
             if self.pending_ctl and self.rs["rev"] > self.pending_ctl[0]:
@@ -1298,15 +1361,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 await self._replan_chase()
             self._changed()
         elif t == "sync":
-            try:
-                rev = int(msg.get("rev") or 0)
-            except (TypeError, ValueError):
+            if clock_stamp(msg) is None or msg["rev"] < self.rs["rev"]:
                 return
-            if rev < self.rs["rev"]:
-                return
+            rev = msg["rev"]
             pend = self.pending_ctl
             if pend and rev <= pend[0] and now() < pend[1]:
                 return      # our own change is still on its way to the server
+            self.pending_ctl = None
             self._take_state(msg)
             lags = msg.get("lags")
             self.lags = lags if not self._room_live() and isinstance(lags, dict) else {}
@@ -1324,6 +1385,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._chat_entry(kind, sender, entry["text"])
             await self.bridge.emit("notice", entry)
         elif t == "error":
+            if msg.get("code") == "stale_seek":
+                # Rejected undos have no new revision to acknowledge them.
+                self.pending_ctl = None
             self.sys("服务器：%s" % msg.get("text", msg.get("code")), "error")
 
     async def _stop_removed(self, old):
@@ -1345,12 +1409,19 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self.bridge.stop_removed(ld)
 
     async def _on_snapshot(self, msg):
+        self._landing = None
         self.lookup.disconnect()
         await self._forget_calibration()
         self.joined = True
         self._room_session = secrets.token_hex(12)
+        self.seek_undo = msg.get("seek_undo") is True
         self._start_hall(msg)
         again, self.entered = self.entered, True
+        if again and self._diagnostics.retrying:
+            self._diagnostics.reconnects += 1
+            self._diagnostics.retrying = False
+        else:
+            self._diagnostics = SyncDiagnostics()
         before = self.current
         previous = self._current_item()
         self.room_name = msg.get("room", self.room_name)
@@ -1433,6 +1504,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         replaced = (old is not None and self.current == old and previous and selected
                     and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")))
         if self.current != old or replaced:
+            self._landing = None
             self._clear_substitute()
             self.lookup.cancel_play()
             removed = old is not None and (self.current is None or cause in ("remove", "clear"))
@@ -1506,9 +1578,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     def _on_members(self, msg):
         self.owner = msg.get("owner")
         self.control_mode = msg.get("control_mode", "free")
+        if not self._can_control():
+            # A control sent just before the owner revoked our permission
+            # can be denied without a newer revision. Resume the clock now.
+            self.pending_ctl = None
         ev = msg.get("event") or {}
         kind, name = ev.get("kind"), ev.get("name")
         self._set_members(msg.get("members"))
+        self._take_nitro(msg.get("nitro"))
         self._changed()
         if not name or name == self.my_name:
             return
@@ -1526,6 +1603,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._was_connected = True
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
+            self._diagnostics.retrying = getattr(self, "entered", False)
+            self._landing = None
             self.lookup.disconnect()
             await self._forget_calibration()
             await self._end_chase("连接断开，已停止追赶")
@@ -1557,6 +1636,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         if self.loading is not None and now() > self.loading["deadline"]:
             await self._room_load_failed("加载超时")
+        await self._expire_nitro()
         # tick.1s always follows the bridge sample on the same serial queue.
         # Use its timestamp, not the time after history and quality checks.
         sampled_at = self.bridge.tick_sample_at
@@ -1675,6 +1755,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                         on_message=receive,
                         on_status=lambda k, t: post(self._from_net, net, self._on_net_status, k, t), tls=tls)
         net.hall = self._hall_enabled()
+        net.nitro = self._desktop
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
@@ -1700,6 +1781,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._changed()
 
     async def _disconnect(self, quiet=False):
+        self._diagnostics = SyncDiagnostics()
+        self._landing = None
         self.lookup.disconnect()
         await self._forget_calibration()
         await self._end_chase()

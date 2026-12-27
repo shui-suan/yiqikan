@@ -1027,6 +1027,9 @@ namespace Yiqikan
             if (k < 0.5 || k > 8) k = Scale96;
             Rectangle r = ToPixels(p, k);
             bool show = Json.Bool(p, "visible") && r.Width > 1 && r.Height > 1;
+            // 窄面板和放映页互换时，布局可能短暂把正在播放的占位挤到零宽。
+            // 这段时间不截隐藏的画面，只允许截图请求等下一次真正显示。
+            layoutGap = (video.Visible || layoutGap) && (r.Width <= 1 || r.Height <= 1);
             if (show) r.Intersect(new Rectangle(Point.Empty, ClientSize));
             object cover = Json.Get(p, "cover");
             bool coverNow = show && cover is bool && (bool)cover;
@@ -1034,6 +1037,7 @@ namespace Yiqikan
             // 页面收到返回再撤截图。不带 cover 的普通摆放（跟着网页布局走）照旧马上返回。
             bool reveal = show && cover is bool && !coverNow;
             bool settle = reveal && (!video.Visible || video.Size != r.Size);
+            bool waitForMask = coverNow && !dragging && (!covered || video.Bounds != r);
             if (coverNow || settle) SetCovered(true);       // 先在原处挖空（顺便留下这一帧）再挪，画面不会先跳到终点闪一下
             if (show)
             {
@@ -1051,6 +1055,13 @@ namespace Yiqikan
             if (!show && video.Visible) Log.Write("video hidden: " + (Json.Str(p, "reason") ?? "页面布局"));
             if (video.Visible != show) video.Visible = show;
             video.KeepPlayerOutOfInput();
+            // 挪动后等合成器接收空区域再回执。否则跨进程在子窗重排中读取区域会遇到
+            // ERROR_INVALID_HANDLE，即使 SetWindowRgn 已经成功。新布局仍能立即打断本次请求。
+            if (waitForMask)
+            {
+                await Task.Run(delegate { Native.DwmFlush(); });
+                return;
+            }
             if (settle)
             {
                 await Redrawn();
@@ -1060,12 +1071,20 @@ namespace Yiqikan
             if (reveal && !dragging) await Task.Run(delegate { Native.DwmFlush(); });   // 露出来的这一下也上屏了再返回
         }
         int placing;
+        bool layoutGap;
+        TaskCompletionSource<bool> waitingForFrame;
 
         void SetCovered(bool on)
         {
             if (on && !covered) Hold();
             covered = on;
             ApplyRegion();
+            if (!on && !layoutGap && waitingForFrame != null)
+            {
+                var pending = waitingForFrame;
+                waitingForFrame = null;
+                pending.TrySetResult(!closing && video.Visible);
+            }
         }
 
         void ApplyRegion()
@@ -1073,8 +1092,19 @@ namespace Yiqikan
             foreach (var one in floats.Values) one.Muted = covered || dragging;
             if (covered || dragging)
             {
-                Native.SetWindowRgn(video.Handle, Native.CreateRectRgn(0, 0, 0, 0), true);
-                cut = true;
+                // 只有设置成功时系统才接管句柄。失败时释放并重试，避免把空句柄当作取消裁剪。
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    IntPtr empty = Native.CreateRectRgn(0, 0, 0, 0);
+                    if (empty == IntPtr.Zero) continue;
+                    if (Native.SetWindowRgn(video.Handle, empty, true) != 0)
+                    {
+                        cut = true;
+                        return;
+                    }
+                    Native.DeleteObject(empty);
+                }
+                Log.Write("video cover: failed to set empty region");
                 return;
             }
             ReleaseHeld();
@@ -1228,6 +1258,18 @@ namespace Yiqikan
         async Task<object> Snapshot(Dictionary<string, object> p)
         {
             int max = (int)Math.Max(64, Math.Min(1920, Json.Num(p, "max_width", 960)));
+            // 隐藏后首次露出时 Redrawn 先遮住新画面，Hold 没有旧帧可留。
+            // 并发到达的截图等这次显示收尾，最多等 60ms，余下的页面预算用于采集和编码。
+            // 如果布局又隐藏了画面或切换了宿主，就让页面按原有方式降级，不跨片缓存截图。
+            if ((layoutGap || (covered && held == null && video.Visible)) && !dragging && !closing && playerRunning)
+            {
+                var session = bridge == null ? null : bridge.Session;
+                if (waitingForFrame == null) waitingForFrame = new TaskCompletionSource<bool>();
+                var pending = waitingForFrame.Task;
+                if (await Task.WhenAny(pending, Task.Delay(60)) != pending || !pending.Result ||
+                    closing || !playerRunning || bridge == null || session != bridge.Session)
+                    throw new AppError("NO_VIDEO", "现在没有画面");
+            }
             Bitmap source = (covered || dragging) ? held : GrabPicture();
             if (source == null) throw new AppError("NO_VIDEO", "现在没有画面");
             Bitmap small;

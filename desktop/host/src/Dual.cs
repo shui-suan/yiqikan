@@ -295,11 +295,11 @@ namespace Yiqikan
                 if (!hide) panel.Show();
                 double ms = hide ? 200 : 260;
                 var clock = Stopwatch.StartNew();
-                while (clock.Elapsed.TotalMilliseconds < ms)
+                for (double elapsed = 0; elapsed < ms; elapsed = Math.Min(elapsed + 32, clock.Elapsed.TotalMilliseconds))
                 {
-                    double left = 1 - clock.Elapsed.TotalMilliseconds / ms;
+                    double left = 1 - elapsed / ms;
                     place(1 - left * left * left);
-                    await Task.Run(delegate { Native.DwmFlush(); });
+                    await GlideFrame();
                     if (mine != tucking || closing) return;
                 }
                 place(1);
@@ -442,6 +442,16 @@ namespace Yiqikan
             return false;
         }
 
+        // 合成器偶尔会一帧等上 80ms。两边的滑动共用一个在途信号，迟到时由定时器驱动，
+        // 不堆积 DwmFlush 任务。每步最多前进 32ms，线程恢复时也不会一下跳到终点。
+        Task glideFence;
+        Task GlideFrame()
+        {
+            if (glideFence == null || glideFence.IsCompleted)
+                glideFence = Task.Run(delegate { Native.DwmFlush(); });
+            return Task.WhenAny(glideFence, Task.Delay(20));
+        }
+
         Drawer drawer;                  // 过渡期间替放映窗露面的替身，平时没有
         int sliding;                    // 每次开始新的过渡加一，旧的自动作废
         Point? panelHome;               // 展开放映窗时面板让了位，收起后回到这里
@@ -472,12 +482,12 @@ namespace Yiqikan
                 double from = drawer.Seen;
                 double ms = (open ? 280 : 200) * Math.Abs(to - from);
                 var clock = Stopwatch.StartNew();
-                while (clock.Elapsed.TotalMilliseconds < ms)
+                for (double elapsed = 0; elapsed < ms; elapsed = Math.Min(elapsed + 32, clock.Elapsed.TotalMilliseconds))
                 {
-                    double left = 1 - clock.Elapsed.TotalMilliseconds / ms;
+                    double left = 1 - elapsed / ms;
                     double seen = to + (from - to) * left * left * left;
                     drawer.Slide(seen, GlidePanel(seen));
-                    await Task.Run(delegate { Native.DwmFlush(); });
+                    await GlideFrame();
                     if (mine != sliding || closing) return;
                 }
                 drawer.Slide(to, GlidePanel(to));

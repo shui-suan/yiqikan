@@ -37,6 +37,7 @@ from .mpvipc import MpvError, sample_position
 from .player_adapter import MpvAdapter, capabilities
 from .quality import QualitySwitch
 from .sleep_timer import SleepTimer
+from .seek_undo import SeekUndo
 from .watch_cache import WatchAttempt
 from .queue_store import QueueStore, make_item, public_label, target_of
 
@@ -151,6 +152,7 @@ class Bridge:
         self._needs_title = False
         self._quality = QualitySwitch(self)
         self.sleep_timer = SleepTimer(self)
+        self.seek_undo = SeekUndo(self)
         self.replay = None  # lazy, desktop-only local timeline
         self._quality_reopen_after = 0.0
         self.market = None
@@ -616,6 +618,7 @@ class Bridge:
                     await self._on_lua(payload)
             return
         if name == "start-file":
+            self.seek_undo.clear()
             if not self.loading:
                 self._cancel_short("换成了别的视频")
             self.item_id = None
@@ -1468,6 +1471,10 @@ class Bridge:
         if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith(("control.audio_", "control.sub")) or kind in (
                 "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
             raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器不提供这项功能，请在播放器中操作或切回 mpv")
+        if kind in ("control.skip_intro", "control.undo_seek", "control.seek_state"):
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            return await self.seek_undo.command(kind, payload)
         if kind.startswith(("bookmark.", "sleep.", "replay.")) or kind in ("control.audio_tracks", "control.audio_track"):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
@@ -1515,7 +1522,7 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
-            if pid == "sync" and method in ("substitute", "source_offset"):
+            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro"):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)
@@ -1609,6 +1616,8 @@ class Bridge:
             raise BridgeError("LIVE_STREAM", "直播不支持跳转和倍速，请使用回到最新")
         by = await self._intercept(kind, payload, origin)
         if by:
+            if kind == "control.seek" and origin == "entry:desktop" and by == "sync":
+                self.seek_undo.record_room(self.plugins["sync"])
             if kind == "control.boost":
                 return {"boost": payload.get("rate") is not None}
             return {"handled_by": by}
@@ -1632,7 +1641,10 @@ class Bridge:
         if kind in ("queue.next", "queue.prev"):
             return await self._step(+1 if kind == "queue.next" else -1, origin=origin)
         if kind.startswith("control."):
-            return await self._control(kind[8:], payload)
+            result = await self._control(kind[8:], payload)
+            if kind == "control.seek" and origin == "entry:desktop":
+                self.seek_undo.record_local(self.pos)
+            return result
         raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
 
     async def _mark_live(self):
@@ -1744,7 +1756,8 @@ class Bridge:
             if mark["pos"] >= duration:
                 raise BridgeError("BAD_REQUEST", "该书签已超出当前影片长度")
             try:
-                await self._jump_bookmark(entry, path, mark["pos"])
+                await self._jump_local(entry, path, mark["pos"])
+                self.seek_undo.record_local(self.pos)
             except (MpvError, asyncio.TimeoutError):
                 raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认跳转，请稍后重试") from None
             return {"entry": entry, "pos": mark["pos"]}
@@ -1759,10 +1772,10 @@ class Bridge:
         self.emit_entry("bookmark.updated", {"entry": entry})
         return dict(entry=entry, **result)
 
-    async def _jump_bookmark(self, entry, path, seconds):
+    async def _jump_local(self, entry, path, seconds):
         # The bridge is serialized. Commit private playback only after mpv
         # accepts the seek, before pending position events can be reported.
-        # Never forward a bookmark, note or timestamp to the room.
+        # Never forward a private return point, bookmark or note to the room.
         sync = self.plugins.get("sync")
         if self._owned() and (not sync or not sync.can_jump_privately()):
             raise BridgeError("STALE_ROOM", "房间正在同步，请稍后再跳转")

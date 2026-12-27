@@ -124,6 +124,8 @@ class RoomApi:
         self._named = False
         self._desktop = "yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
         self._osd_chat = True
+        self._nitro = None
+        self._nitro_limit = RateLimit(4, 3)
         self._hall_writer = self._my_look = self._room_art = None
         self._art_supported = False
         self.owner, self.control_mode = None, "free"
@@ -173,6 +175,8 @@ class RoomApi:
             return await fn(args)
         if "room_session" in args:
             self._check_session(args)
+        if action == "diagnostics":
+            return await fn(args)  # read-only inspection must not publish a room update
         res = await fn(args)
         self._changed()
         return res if res is not None else {}
@@ -195,6 +199,14 @@ class RoomApi:
         self._need_room()
         if not self.net.send(msg):
             raise BridgeError("NOT_IN_ROOM", "和房间断开了，正在重连")
+
+    async def _do_diagnostics(self, args):
+        if not self._desktop:
+            raise BridgeError("FORBIDDEN", "同步诊断仅供本机桌面使用")
+        export = args.get("export", False)
+        if type(export) is not bool or args.keys() - {"room_session", "export"}:
+            raise BridgeError("BAD_REQUEST", "请检查诊断参数")
+        return self._diagnostics.snapshot(self, export)
 
     async def _do_state(self, args):
         return self.get_ui_state()
@@ -359,6 +371,61 @@ class RoomApi:
         self._need_room()
         if not self._can_control() or owner_only and self.owner != self.my_name:
             raise BridgeError("FORBIDDEN", "此操作仅限房主")
+
+    def _take_nitro(self, data):
+        """Accept only public counts and the base rate, never peer-supplied labels."""
+        self._nitro = None
+        if not getattr(self, "_desktop", False) or not isinstance(data, dict):
+            return
+        turn, count, needed = (as_int(data.get(k)) for k in ("round", "count", "needed"))
+        base = as_number(data.get("base"))
+        active = data.get("active")
+        if (turn is not None and 0 <= turn < 2**53 and count is not None and needed is not None
+                and 0 <= count <= needed <= 50 and needed >= 2 and base is not None and .25 <= base <= 2
+                and type(active) is bool and (not active or count == needed)):
+            self._nitro = dict(round=turn, count=count, needed=needed, active=active, base=base)
+
+    def _nitro_status(self):
+        data = getattr(self, "_nitro", None)
+        if not data or not self._in_room() or self.current is None or self._room_live():
+            return None
+        available = (self._on_current() and not self.waiting and not self.rs["paused"] and data["base"] < 2
+                     and not self.m.get("pause") and not self.m.get("paused-for-cache")
+                     and not self.m.get("eof-reached") and self.bridge.seek_stalled is not True
+                     and self.net.server_now() is not None)
+        return dict(data, available=available)
+
+    async def _expire_nitro(self):
+        # The server restores its own clock when a lease lapses. If incoming
+        # packets disappear without a TCP close, stop locally as well instead
+        # of waiting for the longer socket watchdog.
+        data = getattr(self, "_nitro", None)
+        if not data or not data["active"] or self._room_clock_at is None or now() - self._room_clock_at < 2.5:
+            return
+        self.rs.update(pos=self._room_position(), at_local=now(), rate=data["base"])
+        self._nitro = None
+        if self._on_current():
+            await self._set_slow(False)
+        self._changed()
+
+    async def _do_nitro(self, args):
+        self._check_session(args)
+        if (args.keys() != {"room_session", "item", "round", "held"} or type(args["held"]) is not bool
+                or as_int(args["round"]) is None or as_int(args["item"]) is None):
+            raise BridgeError("BAD_REQUEST", "请核对默契加速参数")
+        status = self._nitro_status()
+        if not status:
+            raise BridgeError("NO_NITRO", "需要两人以上使用新版桌面端和房间服务器同看点播")
+        if args["item"] != self.current or args["round"] != status["round"]:
+            raise BridgeError("STALE_NITRO", "同看状态已改变，请松开后重新按住")
+        if args["held"]:
+            if not status["available"]:
+                raise BridgeError("NO_NITRO", "请在正常同看播放时按住加速")
+            if not self._nitro_limit.allow(now()):
+                raise BridgeError("BUSY", "加速请求过于频繁")
+        self._tell({"t": "nitro", "item": self.current, "round": status["round"], "held": args["held"],
+                    "at": self.net.server_now(), "rev": self.rs["rev"]})
+        return {"submitted": True}
 
     async def _do_control_mode(self, args):
         self._require_control(owner_only=True)
@@ -904,7 +971,7 @@ class RoomApi:
                 "osd_chat": self._osd_chat, "room": self.room_name, "me": self.my_name, "named": self._named, "ready": self.ready,
                 "catchup": dict(self._review) if self._review and self.private and self._in_room() else None,
                 "replay": bool(self.private and self._in_room() and self._same_video()),
-                "boost": self._hold is not None,
+                "boost": self._hold is not None, "nitro": self._nitro_status(),
                 "private": self.private and self._in_room(), "members": members,
                 "waiting": bool(self.waiting and it and self._in_room()),
                 "loading": self.loading is not None or self.lookup.play is not None,
