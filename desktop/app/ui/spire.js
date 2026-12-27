@@ -38,8 +38,8 @@
     return cut.length > 1 ? cut : bare;
   }
 
-  /** call(动作, 参数) 发给房间，label(影片) 取片名，play(范围, 编号, 还是不是它) 去放，changed() 列表上的入口要重画，passed(状态) 一个人看完了一层。 */
-  function create({ st, client, call, icon, label, notify, play, changed, passed }) {
+  /** call(动作, 参数) 发给房间，label(影片) 取片名，play(范围, 编号, 还是不是它) 去放，changed() 列表上的入口要重画，due(范围, 说一句, 按钮) 片子放到头了，该看地图了。 */
+  function create({ st, client, call, icon, label, notify, play, changed, due }) {
     let mine = null, asking = false, view = null;            // mine 是一个人走的路线。没问到就是 null，入口不出现
     let busy = "", warn = null, told = "";                   // 一次只做一件事，地图关了也接着做完；told 是片尾已经报过的那一层
     const names = new Map(), waits = new Set(), last = {};   // 排过的片名先记着，片单翻页或者移走以后还写得出来；last 是上回画的样子，看哪些是刚变的
@@ -67,7 +67,8 @@
       mine = next;
       view?.changed("personal");
       changed();
-      if (old?.phase === "watching" && next?.path[old.level - 1]?.reward) passed(next);
+      if (old?.phase === "watching" && next?.path[old.level - 1]?.reward && st.playback.ended)
+        next.phase === "finished" ? due("personal", "路线走完了", "看战报") : due("personal", `第 ${old.level} 层看完了`, "选下一部");
     }
     /** 一个人的路线只在内存里，打开时问一次。旧后端不认识就当没有。 */
     async function refresh(scope = "personal") {
@@ -123,10 +124,15 @@
       const id = bound(state(scope));
       if (id != null && airing(scope, id) !== "on" && (!inRoom(scope) || free(scope))) show(scope, id);
     }
-    /** 一个人看，片子自己放到头就算过了这一层，每层只报一次。房间里看没看完由房主说。 */
+    /** 一个人看，片子自己放到头就算过了这一层，每层只报一次。房间里只替房主把地图摊开，看没看完还是房主说。 */
     function ended() {
+      if (st.room.active && st.room.following) {
+        const s = state("room");
+        if (boss("room") && bound(s) != null && String(bound(s)) === current("room")) due("room", `第 ${s.level} 层放完了`, "下一层");
+        return;
+      }
       const id = bound(mine);
-      if (id == null || busy || st.role === "player" || told === mine.round || String(id) !== current("personal") || st.room.active && st.room.following) return;
+      if (id == null || busy || st.role === "player" || told === mine.round || String(id) !== current("personal")) return;
       told = mine.round;
       step("personal", "complete");
     }
@@ -134,14 +140,14 @@
     /** 列表上面那条细入口，平时只占一行字。片子不够也留着，说清楚还差几部。 */
     function strip(scope) {
       const s = state(scope), lack = MIN - items(scope).length;
-      const row = (cls, act, art, text, note) => `<button type="button" class="sp-strip${cls}" data-act="${act}" data-scope="${scope}">${pixel(art)}<b>${text}</b><small>${note}</small>${icon("right", 13)}</button>`;
+      const row = (cls, art, text, note) => `<button type="button" class="sp-strip${cls}" data-act="drawer-route" data-scope="${scope}">${pixel(art)}<b>${text}</b><small>${note}</small>${icon("right", 13)}</button>`;
       if (walking(s)) {
         const { kind } = layer(s);
-        return row(" live", "drawer-route", PRIZE[kind], `放映路线 · 第 ${s.level} / ${s.layers.length} 层`, s.phase === "watching" ? "正在看这一层" : { fork: "二选一", blind: "等着开盲盒", watch: "接着放下一部" }[kind]);
+        return row(" live", PRIZE[kind], `放映路线 · 第 ${s.level} / ${s.layers.length} 层`, s.phase === "watching" ? "正在看这一层" : { fork: "二选一", blind: "等着开盲盒", watch: "接着放下一部" }[kind]);
       }
-      if (s?.phase === "finished") return row("", "drawer-route", "star", "路线走完了", "看看战报");
+      if (s?.phase === "finished") return row("", "star", "路线走完了", "看看战报");
       if (!s || !boss(scope)) return "";
-      return lack > 0 ? row(" short", inRoom(scope) ? "drawer-url" : "drawer-open", "compass", "今晚怎么排", `再加 ${lack} 部就能排`) : row("", "drawer-route", "compass", "今晚怎么排", "点开就有一条路线");
+      return lack > 0 ? row(" short", "compass", "今晚怎么排", `再加 ${lack} 部就能排`) : row("", "compass", "今晚怎么排", "点开就有一条路线");
     }
 
     function mount(root, scope) {
@@ -166,12 +172,14 @@
       }
       function chart(layers, s) {
         const map = make("div", "sp-map"), n = layers.length, run = boss(scope), choosing = s?.phase === "choosing", was = last[scope];
-        const cut = new Map([...layers.flatMap(l => l.ids), ...(s?.path || []).map(x => x.selected)].map(id => [id, brief(title(scope, id))])), twin = id => [...cut.values()].filter(t => t === cut.get(id)).length > 1;
-        const film = (id, more) => ({ text: twin(id) ? title(scope, id) : cut.get(id), full: title(scope, id), ...more });       // 截短以后撞名的，还写全名
+        const ids = [...new Set([...layers.flatMap(l => l.ids), ...(s?.path || []).map(x => x.selected)])], twin = (id, of) => ids.some(x => x !== id && of(x) === of(id));
+        const full = id => title(scope, id), cut = id => brief(full(id)), row = id => items(scope).findIndex(it => idOf(scope, it) === id) + 1;
+        // 截短以后撞名的写全名；全名也一样的（没有片名的链接），写上是片单里第几条
+        const film = (id, more) => ({ text: !twin(id, cut) ? cut(id) : !twin(id, full) || !row(id) ? full(id) : `${full(id)}（第 ${row(id)} 条）`, full: full(id), ...more });
         map.innerHTML = '<svg class="sp-wires" aria-hidden="true"></svg>';
         map.style.setProperty("--n", n);
         layers.forEach(({ kind, ids }, i) => {
-          const step = s?.path[i], end = i === n - 1, here = walking(s) && i === s.level - 1, ink = end ? "last" : "film", row = make("div", `sp-layer ${kind}` + (end ? " end" : "") + (here ? " now" : s && !step ? " later" : ""));
+          const step = s?.path[i], end = i === n - 1, here = walking(s) && i === s.level - 1, ink = end ? "last" : "film", line = make("div", `sp-layer ${kind}` + (end ? " end" : "") + (here ? " now" : s && !step ? " later" : ""));
           let all;
           if (step) {                                        // 走过的画个圈，没走的那条划掉
             const fresh = was?.phase === "choosing" && was.level === i + 1 && s.phase === "watching", got = film(step.selected, { ink, cls: "on" + (fresh ? kind === "blind" ? " flip" : " hit" : "") });
@@ -186,12 +194,12 @@
           } else if (kind === "fork" && here) {              // 一个人点了就走这边；房间里点一下是投票
             all = ids.map((id, k) => film(id, room ? { ink, cls: s.picked === k + 1 ? "mine" : "hot", sub: `${s.votes[k]} 票` + (s.picked === k + 1 ? "，你投的" : ""), ...(s.eligible ? { op: "pick", value: k + 1, pressed: s.picked === k + 1 } : {}) } : { ink, cls: "hot", sub: "点它就放", op: "take", value: k + 1 }));
           } else all = ids.map(id => film(id, here ? { ink, cls: "hot", ...(room ? {} : { sub: "点它就放", op: "resolve" }) } : { ink }));
-          row.setAttribute("role", "group");
-          row.setAttribute("aria-label", `第 ${i + 1} 层，${KIND[kind]}`);
-          row.append(...all.map(spot));
-          if (kind === "fork") row.children[1].before(make("em", "", step ? "" : "或"));
-          else row.style.marginLeft = [-18, 22, -30, 26, 0][i] + "px";       // 单个的左右错开一点，像手画的
-          map.append(row);
+          line.setAttribute("role", "group");
+          line.setAttribute("aria-label", `第 ${i + 1} 层，${KIND[kind]}`);
+          line.append(...all.map(spot));
+          if (kind === "fork") line.children[1].before(make("em", "", step ? "" : "或"));
+          else line.style.marginLeft = [-18, 22, -30, 26, 0][i] + "px";       // 单个的左右错开一点，像手画的
+          map.append(line);
         });
         if (s?.phase === "finished") map.append(make("span", "sp-seal" + (was && was.phase !== "finished" ? " stamp" : ""), "登顶"));
         road = { layers, s };

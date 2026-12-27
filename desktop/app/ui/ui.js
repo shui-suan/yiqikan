@@ -1336,11 +1336,10 @@
         setTimeout(() => { if (map?.type === "route" && st.drawer === map && still()) closeDrawer(); }, 900);
         return scope === "room" ? handleAction("pick-room", { dataset: { id: String(id) } }) : requestQueueSelect(id);
       },
-      passed(s) {                                            // 一个人把片子看到头：手上没别的事就把地图摊开，正忙着只叫一声
-        if (!st.playback.ended || st.role === "player" && !st.fullscreen) return;
-        const top = s.phase === "finished", on = document.activeElement;
-        if (st.role !== "player" && !st.drawer && !on?.matches("input, textarea, select")) return openDrawer({ type: "route", scope: "personal" });
-        if (st.drawer?.type !== "route") showToast("ok", top ? "路线走完了" : `第 ${s.level - 1} 层看完了`, { act: "drawer-route", scope: "personal", label: top ? "看战报" : "选下一部" });
+      due(scope, text, label) {                              // 放到头了该看地图：手上没别的事就摊开，正忙着只叫一声
+        if (st.role === "player" && !st.fullscreen) return;
+        if (st.role !== "player" && !st.drawer && !document.activeElement?.matches("input, textarea, select")) return openDrawer({ type: "route", scope });
+        if (st.drawer?.type !== "route") showToast("ok", text, { act: "drawer-route", scope, label });
       } });
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
@@ -4565,7 +4564,8 @@
           return;
         case "drawer-route":
           if (st.toast?.action?.act === "drawer-route") { st.toast = null; renderToast(); }
-          if (routes) openDrawer({ type: "route", scope: scopeAttr === "room" ? "room" : "personal" });
+          if (target?.classList?.contains("short")) openDrawer({ type: scopeAttr === "room" ? "url" : "open" });       // 片子还不够排，点灰的先去加
+          else if (routes) openDrawer({ type: "route", scope: scopeAttr === "room" ? "room" : "personal" });
           return;
         case "drawer-library":
           if (global.YqkLibrary) openDrawer({ type: "library", trash: scopeAttr === "trash" });

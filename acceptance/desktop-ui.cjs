@@ -5543,7 +5543,8 @@ check("组件：宿主管得了才有这一页，装、取消、修复、连浏�
   await p.waitForFunction(() => /tools\\extension/.test(document.querySelector('[data-part="browser"]').innerText));
   assert.deepEqual((await asks("component_install")).at(-1), { id: "browser", replace: true });
   await hit("drop", "browser");
-  await p.waitForFunction(() => /Chrome 没连/.test(document.querySelector('[data-part="browser"]').innerText));
+  await p.waitForFunction(() => /都没连/.test(document.querySelector('[data-part="browser"]').innerText));
+  assert.match(await row("browser"), /Chrome 和 Edge 都没连/);
   assert.deepEqual(await asks("component_remove"), [{ id: "browser" }]);
   // 回话比事件晚到：以新的为准
   await p.evaluate(() => { YqkPreview.mock.setParts({}); stub["window.component_install"] = () => new Promise(done => { window.late = () => done({ id: "deno", phase: "checking", received: 0, total: 0, cancellable: true, error: null }); }); });
@@ -5721,6 +5722,10 @@ check("放映路线：片子不够留着灰的入口说差几部，自己挑和�
   await press(p, "plan");
   await p.waitForSelector(".sp-map");
   assert.deepEqual([(await ops()).at(-1), await p.locator(".sp-layer").count(), await p.locator(".sp-wires path").count()], [{ op: "plan", ids: [3, 0, 2, 1, 4, 5, 6].map(i => rows[i].id) }, 5, 2 + 4 + 2 + 1]);
+  await p.evaluate(ids => { const q = YqkPreview.app.getState().queue; window.old = q.items.slice(); q.items = q.items.map(i => ids.includes(i.id) ? { ...i, title: "", name: "", label: "", host: "www.bilibili.com" } : i); YqkPreview.app.getState(); YqkPreview.mock.hostEvent("queue.updated", { items: q.items, current_id: null, rev: 9100 }); }, [rows[0].id, rows[2].id]);
+  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node b")].filter(b => /^www\.bilibili\.com（第 \d+ 条）$/.test(b.textContent)).length === 2);
+  assert.equal(new Set(await nodes(p)).size, (await nodes(p)).length, "同一个网址的两条也分得清");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("queue.updated", { items: old, current_id: null, rev: 9101 }));
   await press(p, "start");
   await shut(p);
   assert.equal(await p.evaluate(() => sent("queue.select").at(-1).id), rows[3].id, "第一部不是正在放的，出发就去放它");
@@ -5822,8 +5827,22 @@ check("放映路线：房间里定下来的排到下一位不打断，点了先�
   const mine = (await ops()).at(-1);
   assert.deepEqual([mine.op, mine.url, mine.title], ["submit", "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3", "<i>秘密</i>"]);
   assert.equal((await p.innerText("body")).includes("秘密"), false, "没开盒之前谁都看不到");
-  // 上一部已经放到头，开出来的直接开场
+  // 房间放到头，替房主把地图摊开，看没看完仍由房主点；上一部已经放完，开出来的直接开场
   await host(true);
+  await act("drawer-close");
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview, s = app.getState(), step = s.room.spire.path[0];
+    window.kept = structuredClone(s.room.spire);
+    mock.setRoute({ phase: "watching", level: 1, round: "d".repeat(16), path: [{ ...step, selected: s.room.currentItemId, reward: null }] });
+    mock.hostEvent("playback.updated", { ...s.playback, ended: false });
+    mock.hostEvent("playback.updated", { ...s.playback, ended: true, paused: true });
+  });
+  await reads(p, "第 1 / 4 层");
+  await p.waitForSelector('.sp-foot [data-sp="complete"]');
+  const told = (await ops()).filter(d => d.op === "complete").length;
+  await p.waitForTimeout(120);
+  assert.equal((await ops()).filter(d => d.op === "complete").length, told, "房间里不替房主说看完了");
+  await p.evaluate(() => YqkPreview.mock.setRoute({ ...kept }));
   await spire({ ended: true });
   await p.click('.sp-map [data-sp="resolve"]');
   await p.waitForFunction(() => [...document.querySelectorAll(".sp-node.on b")].some(b => b.textContent === "<i>秘密</i>"));

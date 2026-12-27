@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from test_desktop_market import (BREAK, ROOT, action, button, change, drop_package,
+from test_desktop_market import (BREAK, PUT, ROOT, action, button, change, drop_package,
                                  key, open_market, pages, ready, released, rig, snap, tap, turn)
 from test_desktop_upgrade import call
 
@@ -53,10 +53,10 @@ async def small(panel):
     package = Path(panel.config).parent / "long.yqk.json"
     package.write_text(json.dumps(sample), encoding="utf-8")
     await drop_package(panel, package)
-    await ready(panel, "[data-mk=install]")
+    await ready(panel, PUT)
     await inspect(panel, "preview")
     assert await panel.js("q('.mk-intro strong').innerText") == sample["name"]
-    await panel.js("q('[data-mk=install]').scrollIntoView({block:'center'})")
+    await panel.js("q('%s').scrollIntoView({block:'center'})" % PUT)
     await inspect(panel, "permissions")
     await button(panel, "install")
     await ready(panel, "[data-mk=toggle]")
@@ -247,7 +247,7 @@ async def slow_catalog(panel, player):
     await button(panel, "back")
     await button(panel, "refresh")
     await drop_package(panel, ROOT / "market/templates/break.yqk.json")
-    await ready(panel, "[data-mk=install]")
+    await ready(panel, PUT)
     await button(panel, "install")
     await ready(panel, "[data-mk=toggle]")
     await panel.js("window.dropNetwork()")

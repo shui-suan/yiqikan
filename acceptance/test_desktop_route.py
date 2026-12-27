@@ -34,20 +34,24 @@ async def verify(host, player, guest, viewer):
     await host.until("!!q('%s')?.offsetWidth" % STRIP, 10)
     assert not await guest.js("!!q('%s')" % STRIP), "还没开始，成员这边不出现入口"
     await click(host, STRIP)
-    await host.until("document.querySelectorAll('.sp-pick').length>=5", 6)
+    await host.until("document.querySelectorAll('.sp-map .sp-layer').length===4 && !!q('[data-sp=start]:not(:disabled)')", 6)
+    await shot(host, "点开就有")
+    await press(host, "mine")
+    await press(host, "none")
     ids = await host.js("Array.from(document.querySelectorAll('.sp-pick')).map(b=>b.dataset.value).filter(i=>+i!==room.current.id).slice(0,4)")
     for i in ids:
         await host.js("q('.sp-pick[data-value=\"%s\"]').click()" % i)
     await press(host, "plan")
-    await host.until("document.querySelectorAll('.sp-map .sp-layer').length===3", 6)
+    await host.until("document.querySelectorAll('.sp-map .sp-layer').length===3 && !!q('[data-sp=open]')", 6)
     await click(host, "[data-sp=open]")
-    await shot(host, "排线预览")
     await press(host, "start")
     await guest.until("!!q('%s.live')?.offsetWidth" % STRIP, 8)
     await click(guest, STRIP)
-    await guest.until("!!q('.sp-shelf')", 5)
+    await guest.until("document.querySelectorAll('.sp-shelf span').length===3", 5)
     assert not await guest.js("!!q('[data-sp=resolve],[data-sp=cancel]')"), "定哪部、收掉都只有房主有"
-    await press(host, "resolve")
+    # 第一层只有一部，出发时一起定下，排到下一位，正在放的不动
+    await host.until(MAP + ".includes('排在下一位')", 6)
+    assert await player.js("[room.current.id,last.entry]") == before
     await press(host, "complete")
     for page in (host, guest):
         await page.until("document.querySelectorAll('[data-sp=pick]').length===2", 6)
@@ -61,7 +65,7 @@ async def verify(host, player, guest, viewer):
         await page.until("!!q('.sp-node.miss')", 6)
     await press(host, "complete")
     await guest.until("!!q('.sp-foot form')", 6)
-    assert await host.js("q('[data-sp=resolve]').disabled"), "空盒子开不了"
+    assert await host.js("q('.sp-foot [data-sp=resolve]').disabled"), "空盒子开不了"
     await guest.js("{const f=q('.sp-foot form');f.elements.url.value='https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3&spm_id_from=333.1';f.elements.title.value='%s';f.requestSubmit()}" % SECRET)
     await guest.until("room.spire.submitted===true", 6)
     await host.until(MAP + ".includes('盒里有 1 部')", 6)

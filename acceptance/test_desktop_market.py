@@ -36,8 +36,11 @@ async def tap(page, selector):
     await page.until("!q('.yqk-market[aria-busy]')", 8)
 
 
+PUT = ":is([data-mk=install],[data-mk=activate])"        # 新后端看完说明点一次就用上，旧后端先装
+
+
 async def button(page, name):
-    await tap(page, "[data-mk=" + name + "]")
+    await tap(page, PUT if name == "install" else "[data-mk=" + name + "]")
 
 
 async def change(page, selector, value, event="change"):
@@ -190,14 +193,14 @@ async def first(panel):
     await panel.until("q('.mk-error')?.textContent.includes('一个')")
     await turn(panel, "appearance")
     await drop_package(panel, package)
-    await ready(panel, "[data-mk=install]")
+    await ready(panel, PUT)
     assert await panel.js("q('.mk-detail').innerText.includes('每小时休息')")
     assert not await panel.js("!!last?.loaded")
     await button(panel, "back")
     await ready(panel, '[data-tab="appearance"][aria-pressed="true"]')
     assert not await panel.js("!!q('[data-market-id=\"example.break\"]')")
     await file_input(panel, package)
-    await ready(panel, "[data-mk=install]")
+    await ready(panel, PUT)
     await button(panel, "install")
     await button(panel, "back")
     # An installed package takes you to the page where it lives.

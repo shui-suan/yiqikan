@@ -10,7 +10,7 @@
     browser: ["浏览器一键送片", "在 Chrome 或 Edge 里点一下扩展，网页上的视频就送过来。", '<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M2.5 9h19M6 6.5h.01M9 6.5h.01M12 12v5m-2.5-2.5L12 17l2.5-2.5"/>'],
   };
   const DOING = { checking: "正在检查…", verifying: "正在核对…", activating: "正在启用…", registering: "正在登记…", cancelling: "正在取消…" };
-  const LINK = { registered: "已连上", missing: "没连", other: "连的是另一份一起看", unknown: "看不出来" };
+  const LINK = { registered: "已连上", missing: "没连", other: "连的是另一份一起看", unknown: "看不出来" }, BOTH = { registered: "都连上了", missing: "都没连", other: "连的都是另一份一起看" };
   const running = t => Boolean(t && (t.phase === "downloading" || t.phase in DOING));
   const mb = n => (n / 1048576).toFixed(1);
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
@@ -69,7 +69,7 @@
         const { id, status, version } = item, v = version ? "v" + String(version).replace(/^v/, "") : "";
         if (id === "browser") {
           const other = item.chrome === "other" || item.edge === "other", ready = item.chrome === "registered" && item.edge === "registered" && status === "installed";
-          return { info: `Chrome ${LINK[item.chrome] || LINK.unknown} · Edge ${LINK[item.edge] || LINK.unknown}`, op: status === "unsafe" ? "" : ready ? "" : item.can_remove ? "修复" : "连上", drop: item.can_remove && ready,
+          return { info: item.chrome === item.edge ? "Chrome 和 Edge " + (BOTH[item.chrome] || LINK.unknown) : `Chrome ${LINK[item.chrome] || LINK.unknown} · Edge ${LINK[item.edge] || LINK.unknown}`, op: status === "unsafe" ? "" : ready ? "" : item.can_remove ? "修复" : "连上", drop: item.can_remove && ready,
             ask: other ? "浏览器现在连的是另一份一起看。要改成连这一份吗？" : "会给当前 Windows 用户登记 Chrome 和 Edge 两项，让扩展找得到一起看。随时可以断开。", replace: other, bad: status === "unsafe" };
         }
         if (status === "installed") return { info: v + (id !== "mpv" ? "" : data.builtin_active ? " · 正在用" : " · 备用，你选了别的播放器") };
