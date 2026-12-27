@@ -1,6 +1,6 @@
 # 一起看 Test18 第三方组件清单
 
-本清单按 Windows x64 桌面构建的实际输入整理。六个外部输入的 SHA-256 记录在 [runtime.sha256](runtime.sha256)。构建完成后，Python 已解压，输入压缩包的校验值不适用于单个 Python 文件。独立房间服务端只含 Python 项目源码，不附解释器。
+下表列出 Windows x64 桌面构建的实际输入。六个外部输入的 SHA-256 记录在 [runtime.sha256](runtime.sha256)。构建完成后，Python 已解压，输入压缩包的校验值不适用于单个 Python 文件。独立房间服务端只含 Python 项目源码，不附解释器。
 
 | 组件 | 本次版本和用途 | 分发材料 |
 |---|---|---|
@@ -11,6 +11,27 @@
 | [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) | SDK 1.0.4402.50，Core、WinForms 和 x64 Loader 三个 DLL | WebView2-LICENSE.txt、WebView2-NOTICE.txt。电脑需另有 [WebView2 Runtime](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)。 |
 
 源码目录中的许可材料位于 `packaging/notices/`，便携包中位于 `licenses/`。测试片由 FFmpeg 的 testsrc 生成。SDK、工具及其依赖的许可各自保留，项目自有代码的许可另见仓库根目录。
+
+## 可选组件 Deno
+
+部分 YouTube 视频需要 yt-dlp 调用 [Deno 2.9.10](https://github.com/denoland/deno/releases/tag/v2.9.10) 运行 JavaScript。桌面包只附上游 [MIT 许可](https://github.com/denoland/deno/blob/v2.9.10/LICENSE.md)及版权声明（`deno-LICENSE.txt`），不附带 Deno 程序。首次启动和 `Setup.cmd` 均不会下载 Deno。
+
+如需离线安装，从官方发布页下载 [Windows x64 压缩包](https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip)，将 ZIP 复制到目标电脑的空目录。在该目录打开 PowerShell，执行下面的命令。两项 SHA-256 分别取自官方的 [ZIP 校验文件](https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip.sha256sum)和 [deno.exe 校验文件](https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.sha256sum)。
+
+~~~powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $zip = '.\deno-x86_64-pc-windows-msvc.zip'
+    $zipHash = 'a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d'
+    $exeHash = '428008ea031e5de664a50d321e1f628bde45d6d40d333e861868b1af412340b2'
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $zipHash) { throw 'ZIP 校验失败' }
+    Expand-Archive $zip -DestinationPath .\deno
+    if ((Get-FileHash .\deno\deno.exe -Algorithm SHA256).Hash -ne $exeHash) { throw 'deno.exe 校验失败' }
+    '两项校验通过'
+}
+~~~
+
+任一摘要不符时请停止安装，勿运行或覆盖原文件。两项都通过后，退出一起看，将 `deno\deno.exe` 复制到便携目录的 `app\deno.exe`。重新启动一起看，使用 mpv 和 yt-dlp 打开链接。
 
 ## 维护者发布检查
 

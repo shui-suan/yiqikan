@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,24 @@ class BuildInputs(unittest.TestCase):
     def test_real_guides(self):
         build.guide(build.HERE / "secure-server-guide.txt")
         build.guide(build.HERE / "desktop-network-guide.txt", desktop=True)
+
+    def test_optional_deno_notice_and_offline_checks_match_component_pins(self):
+        notice = "deno-LICENSE.txt"
+        self.assertIn(notice, build.NOTICES)
+        self.assertIn("MIT License", (build.HERE / "notices" / notice).read_text("utf-8"))
+        self.assertNotIn("deno", (build.HERE / "runtime.sha256").read_text("ascii").lower())
+        guide = (build.HERE / "online/first-run.txt").read_text("utf-8")
+        self.assertIn(r"app\deno.exe", guide)
+        self.assertIn(r"licenses\THIRD_PARTY.md", guide)
+        notices = (build.HERE / "THIRD_PARTY.md").read_text("utf-8")
+        host = (ROOT / "desktop/host/src/ComponentFiles.cs").read_text("utf-8")
+        pin = host.split('new Pin("deno.exe",', 1)[1].split(");", 1)[0]
+        version, path, archive, exe = re.findall(r'"([^"]+)"', pin)
+        for text in (notice, f"Deno {version}", f"https://github.com/{path}", archive, exe):
+            self.assertIn(text, notices)
+        bridge = (ROOT / "scripts/yiqikan/yqk/components.py").read_text("utf-8")
+        self.assertIn(f'DENO_SHA = "{exe}"', bridge)
+        self.assertIn(f'DENO_VERSION = "{version}"', (ROOT / "tools/doctor.py").read_text("utf-8"))
 
     def test_app_version(self):
         folder = self.work / "yqk"

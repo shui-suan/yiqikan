@@ -1,6 +1,6 @@
 # 一起看离线体检与插件降级
 
-在便携包中双击 `tools\诊断与修复.cmd`。先看五项报告，回车退出。只想体检时无需输入任何内容。运行期间无需联网，也不会自动下载、改配置、切换播放器或清理文件。
+在便携包中双击 `tools\诊断与修复.cmd`。看完七项报告，按回车退出。默认只读，无需联网，不启动播放器、解析器、Deno 或浏览器，不下载组件、不修改注册表。未安装可选组件时会有提示，不影响其他检查。
 
 ## 准备退回旧版
 
@@ -33,9 +33,11 @@ $archive = '.\data\backups\yiqikan-doctor-日期-时间-随机值.zip'
 
 ## 体检范围
 
-- 内置 mpv 通过固定 SHA-256 校验后，在 Windows 的临时空目录中使用独立副本做无窗口 JSON IPC 版本查询。禁用配置、脚本、在线解析，不打开媒体，不连接已运行的播放器。检查完成后清理副本，约需 120 MiB 临时空间。
+- 内置 mpv 默认只校验固定 SHA-256。仅当明确运行 `check --probe-ipc` 且校验通过时，在 Windows 的临时空目录中使用独立副本做无窗口 JSON IPC 版本查询。禁用配置、脚本、在线解析，不打开媒体，不连接已运行的播放器。检查完成后清理副本，约需 120 MiB 临时空间。
 - 外部播放器只核对本地程序类型和可用的数字文件版本。文件版本可能与实际播放引擎版本不同。为避免启动设置里指定的程序，IPC 标为未实测。需要进一步验证时，请在 `选择播放器.cmd` 中核对来源并选择可信程序。
 - yt-dlp 校验固定版本的文件摘要，不启动程序。WebView2 按[微软的运行时检测说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed)检查 Windows 运行时登记，不启动网页。
+- Deno 是部分 YouTube 链接需要的可选组件。只核对本包的 `app\deno.exe` 与 2.9.10 固定 SHA-256，不搜索系统路径。缺失仅提示，摘要不符或文件不安全会报异常。手动准备时按随包的 `licenses\THIRD_PARTY.md` 分别核对 ZIP 和程序。
+- 浏览器本机桥分别检查当前用户的 Chrome 与 Edge 登记。未登记、指向其他位置或无法核实时只提示，不打开其他位置的文件。指向本包时还会核对桥接清单、扩展来源、启动脚本与依赖文件，异常时请检查包完整性后重新登记。旧脚本登记在个人目录的桥也会显示「指向其他位置」。登记正常不能证明浏览器已加载扩展。
 - 受管文件按 `tools/managed.json` 对照发行包 SHA-256，只报告统计。检查不遍历个人数据或媒体，不查找额外文件。手动改过配置也会报告变动。清单可检测与打包时的差异，不能证明发行来源。联网版首次准备前可能缺少播放组件。已选有效外部播放器时可缺少内置 mpv。
 - 插件存档会检查格式、数量、每一项的清单、权限和设置。报告只列分类和数量。体检不打印或上传路径、插件名称、账号、邀请码、凭据、播放器原始输出或异常详情，也不读取观看记录、媒体、浏览器资料或日志。
 
@@ -45,6 +47,7 @@ $archive = '.\data\backups\yiqikan-doctor-日期-时间-随机值.zip'
 
 ```powershell
 .\app\python\python.exe -I -B .\tools\doctor.py check --json
+.\app\python\python.exe -I -B .\tools\doctor.py check --probe-ipc --json
 .\app\python\python.exe -I -B .\tools\doctor.py interactive
 .\app\python\python.exe -I -B .\tools\doctor.py preview --target 5 --json
 ```

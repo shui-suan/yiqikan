@@ -28,7 +28,8 @@ PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js
          "hall.html", "ui/hall.css", "ui/hall-cast.js", "ui/hall-doll.js", "ui/hall-sprites.js", "ui/hall-pixel.js",
          "ui/hall-closet.js", "ui/hall-stage.js", "ui/hall.js")
 NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",
-           "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
+           "yt-dlp-COPYING.txt", "yt-dlp-notices.txt", "deno-LICENSE.txt",
+           "WebView2-LICENSE.txt", "WebView2-NOTICE.txt")
 
 
 def digest(file):

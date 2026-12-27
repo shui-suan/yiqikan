@@ -10,3 +10,7 @@
 
 在可联网的电脑上，解压同一份原始压缩包，运行 Setup.cmd 并输入 0。把校验通过的 app\yt-dlp.exe 复制到离线电脑的 app 文件夹。若要用内置 mpv，一并复制 app\mpv.exe。再到离线电脑上运行 Setup.cmd 选择播放器并校验。所需文件齐全时无需联网。文件哈希见 licenses\runtime.sha256，下载地址见 setup_media.py。
 如果提示已有文件不匹配，请在新目录重新解压并准备组件。请保留旧目录用于回退。请勿转发运行后的 data 文件夹，其中包括本机播放器路径、观看记录、个人片单和昵称。
+
+可选组件 Deno
+
+部分 YouTube 视频需要 Deno。首次启动和 Setup.cmd 都不会下载它。若播放时提示缺少 Deno，可按 licenses\THIRD_PARTY.md 的说明下载 Windows x64 版，分别核对压缩包和程序的 SHA-256。两项都通过后，退出一起看，将程序复制到 app\deno.exe，再启动一起看，用 mpv 和 yt-dlp 重新打开链接。

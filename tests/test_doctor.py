@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -304,6 +305,94 @@ class Doctor(unittest.TestCase):
             self.assertEqual(d.yt_dlp(self.root)["status"], "ok")
             run.assert_not_called()
 
+    def test_check_is_static_and_deno_is_optional_but_must_match_pin(self):
+        self.manifest()
+        exe = self.root / "app/deno.exe"
+        pin = hashlib.sha256(b"private-address").hexdigest()
+        with patch.object(d, "MPV", pin), patch.object(d, "YTDLP", pin), \
+                patch.object(d.components, "DENO_SHA", pin), patch("subprocess.Popen") as run, \
+                patch.object(d, "webview2", return_value=d.result("ok", "ok")), \
+                patch.object(d, "_registration", return_value="missing"):
+            before = self.files()
+            checks = self.invoke()["checks"]
+            self.assertEqual(checks["player"]["ipc"], "skipped")
+            self.assertEqual(checks["deno"]["status"], "warning")
+            self.assertEqual(before, self.files())
+            self.write(exe, b"private-address")
+            self.assertEqual(self.invoke()["checks"]["deno"]["version"], "2.9.10")
+            self.write(exe, b"private-corrupt")
+            self.assertEqual(self.invoke(code=1)["checks"]["deno"]["status"], "error")
+            exe.unlink()
+            os.link(self.root / "app/yt-dlp.exe", exe)
+            self.assertEqual(self.invoke(code=1)["checks"]["deno"]["status"], "error")
+            self.invoke("preview", "--target", "5", "--probe-ipc", code=2)
+            run.assert_not_called()
+
+    def test_browser_constants_match_host(self):
+        source = (ROOT / "desktop/host/src/BrowserLink.cs").read_text("utf-8")
+        launcher = source.split("const string Launcher = ", 1)[1].split(";", 1)[0]
+        parts = re.findall(r'"(?:\\.|[^"\\])*"', launcher)
+        self.assertEqual(d.LAUNCHER, "".join(json.loads(part) for part in parts).encode())
+        for value in (d.HOST, d.ORIGIN, *d.BRIDGE_FILES):
+            self.assertIn('"' + value + '"', source)
+
+    @unittest.skipUnless(os.name == "nt", "Windows browser host")
+    def test_browser_registry_is_read_only_and_never_follows_foreign_targets(self):
+        import winreg
+        with patch.object(winreg, "OpenKey", return_value=MagicMock()) as key, \
+                patch.object(winreg, "QueryValueEx") as query, patch.object(d, "_bridge_matches") as check, \
+                patch.object(winreg, "SetValueEx") as write, patch("subprocess.Popen") as run:
+            query.side_effect = [(r"\\private-host\share\private-file", winreg.REG_SZ), FileNotFoundError()]
+            report = d.browser_bridge(self.root)
+            self.assertEqual((report["chrome"], report["edge"]), ("other", "missing"))
+            self.assertNotIn("private-", str(report))
+            for call, product in zip(key.call_args_list, [r"Google\Chrome", r"Microsoft\Edge"], strict=True):
+                self.assertEqual(call.args, (winreg.HKEY_CURRENT_USER,
+                    fr"Software\{product}\NativeMessagingHosts\com.yiqikan.bridge", 0, winreg.KEY_READ))
+            query.side_effect = [PermissionError("private-user"), ("private-token", winreg.REG_EXPAND_SZ)]
+            report = d.browser_bridge(self.root)
+            self.assertEqual((report["chrome"], report["edge"]), ("unknown", "unknown"))
+            self.assertNotIn("private-", str(report))
+            check.assert_not_called()
+            write.assert_not_called()
+            run.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows browser host")
+    def test_browser_registration_requires_our_origin_launcher_and_bundle(self):
+        import winreg
+        manifest = self.root / "app/browser-bridge" / (d.HOST + ".json")
+        launcher = manifest.with_name("native_host.bat")
+        descriptor = dict(name=d.HOST, type="stdio", description="Yiqikan",
+                          path=str(launcher), allowed_origins=[d.ORIGIN])
+        doc = self.manifest()
+        for name in d.BRIDGE_FILES:
+            self.write(self.root / name, b"private-address")
+            doc["sha256"][name] = hashlib.sha256(b"private-address").hexdigest()
+        self.write(self.root / "tools/managed.json", doc)
+        self.write(manifest, descriptor)
+        self.write(launcher, d.LAUNCHER)
+        target = (str(manifest).upper(), winreg.REG_SZ)
+        with patch.object(winreg, "OpenKey", return_value=MagicMock()), \
+                patch.object(winreg, "QueryValueEx", return_value=target) as query, patch("subprocess.Popen") as run:
+            before = self.files()
+            self.assertEqual(d.browser_bridge(self.root)["status"], "ok")
+            query.side_effect = [target, FileNotFoundError()]
+            self.assertEqual(d.browser_bridge(self.root)["status"], "warning")
+            self.assertEqual(self.files(), before)
+            query.side_effect = None
+            for file, bad in ((manifest, dict(descriptor, allowed_origins=[d.ORIGIN, "private-other"])),
+                              (manifest, dict(descriptor, path="private-other")),
+                              (manifest, b"X" * 8193), (launcher, d.LAUNCHER + b"private-command"),
+                              (self.root / d.BRIDGE_FILES[1], b"private-change")):
+                self.write(file, bad)
+                report = d.browser_bridge(self.root)
+                self.assertEqual(report["status"], "error")
+                self.assertNotIn("private-", str(report))
+                self.write(file, before[file.relative_to(self.root)])
+            os.link(launcher, self.root / "other.bat")
+            self.assertEqual(d.browser_bridge(self.root)["status"], "error")
+            run.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "Windows headless IPC")
     def test_isolated_probe_and_redacted_failure(self):
         payload = b"private-binary"
@@ -313,7 +402,7 @@ class Doctor(unittest.TestCase):
             p = run.return_value.__enter__.return_value
             p.poll.return_value = None
             with patch.object(d, "_ipc", return_value="mpv v0.42.0-private-version"):
-                status = d.player(self.root, self.data)
+                status = d.player(self.root, self.data, probe_ipc=True)
             self.assertEqual(status["ipc"], "ok")
             self.assertNotIn("private-", str(status))
             args = run.call_args.args[0]
@@ -323,7 +412,7 @@ class Doctor(unittest.TestCase):
                 self.assertIn(option, args)
             p.kill.assert_called_once()
             with patch.object(d, "_ipc", side_effect=TimeoutError("private-error")):
-                self.assertEqual(self.invoke(code=1)["checks"]["player"]["ipc"], "failed")
+                self.assertEqual(self.invoke("--probe-ipc", code=1)["checks"]["player"]["ipc"], "failed")
 
     @unittest.skipUnless(os.name == "nt", "Windows WebView2")
     def test_webview_registration_strict_version(self):

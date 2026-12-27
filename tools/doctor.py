@@ -22,7 +22,7 @@ PACKAGED = (ROOT / "app").is_dir() or (ROOT / "desktop.json").is_file()
 SCRIPTS = ROOT / ("app/portable_config/scripts/yiqikan" if PACKAGED else "scripts/yiqikan")
 sys.path.insert(0, str(SCRIPTS))
 try:
-    from yqk import mpvipc, profile_backup as backup
+    from yqk import components, mpvipc, profile_backup as backup
     from yqk.market import schema, state
 except Exception:
     if __name__ != "__main__":
@@ -33,6 +33,16 @@ except Exception:
 # Pinned independently of the inspected installation and its checksum manifest.
 MPV = "96339a3869bdbaeb4dde87bd38bada73dfdd7ac36a9b8b3139a27d947e5dc1f0"
 YTDLP = "33121d192d706e62f684a06f80918e3f3a8ba52ac3a65213b6951c39c7d9f555"
+DENO_VERSION = "2.9.10"
+HOST = "com.yiqikan.bridge"
+ORIGIN = "chrome-extension://pjmkapoakjbehbmjiaifijhhhklkblna/"
+# Match BrowserLink.cs exactly. Never interpret an installed batch script.
+LAUNCHER = (b'@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+            b'set "YQK_RUNTIME_DIR=%~dp0..\\..\\data"\r\nset "YQK_BROWSER_PORTABLE=1"\r\n'
+            b'"%~dp0..\\python\\python.exe" -I -B -u -X utf8 '
+            b'"%~dp0..\\portable_config\\scripts\\yiqikan\\native_host.py"\r\n')
+BRIDGE_FILES = ("app/python/python.exe", "app/portable_config/scripts/yiqikan/native_host.py",
+                "tools/extension/manifest.json")
 ENGINES = {"mpv.exe": "mpv", "vlc.exe": "vlc", "mpc-hc.exe": "mpc-hc", "mpc-hc64.exe": "mpc-hc",
            "mpc-be.exe": "mpc-be", "mpc-be64.exe": "mpc-be"}
 ROOT_FILES = {"Yiqikan.exe", "desktop.json", "Microsoft.Web.WebView2.Core.dll",
@@ -44,7 +54,8 @@ OPTIONAL = {"LICENSE", "选择播放器.cmd", "先读我.txt", "Setup.cmd", "set
 MARKET = "market/installed.json"
 PRESETS = {"video": "画面", "audio": "音效", "subtitle": "字幕"}
 TARGETS = (5, 6, 7, 8)
-LABELS = {"player": "播放器与 IPC", "yt_dlp": "yt-dlp", "webview2": "WebView2",
+LABELS = {"player": "播放器与 IPC", "yt_dlp": "yt-dlp", "deno": "Deno", "browser": "浏览器本机桥",
+          "webview2": "WebView2",
           "managed": "受管文件", "plugins": "插件存档"}
 
 
@@ -153,6 +164,65 @@ def yt_dlp(root):
     return result("error", "缺失或校验失败。联网版请核对准备步骤，离线版请重新解压。")
 
 
+def deno(root):
+    exe = root / "app/deno.exe"
+    if not _regular(exe):
+        return result("warning", "可选组件未安装，部分 YouTube 链接可能受限。", installed=False)
+    if not components.verified(exe, components.DENO_SHA, 128):
+        return result("error", f"未通过 {DENO_VERSION} 固定版本校验，请从可信来源重新安装。")
+    return result("ok", f"{DENO_VERSION}，固定版本校验通过。", installed=True, version=DENO_VERSION)
+
+
+def _registration(winreg, browser, expected):
+    key = fr"Software\{browser}\NativeMessagingHosts\{HOST}"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ) as handle:
+            value, kind = winreg.QueryValueEx(handle, "")
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unknown"
+    if kind != winreg.REG_SZ or not isinstance(value, str) or not value or "\0" in value:
+        return "unknown"
+    # Compare as text only. In particular, never stat an arbitrary registry target.
+    return "registered" if value.lower() == str(expected).lower() else "other"
+
+
+def _bridge_matches(root, manifest):
+    launcher = manifest.with_name("native_host.bat")
+    expected = dict(name=HOST, description="Yiqikan", path=str(launcher),
+                    type="stdio", allowed_origins=[ORIGIN])
+    if not _regular(manifest) or not _regular(launcher):
+        return False
+    if (backup._object(backup._read(manifest, 8192) or b"", 8192) != expected
+            or backup._read(launcher, 4096) != LAUNCHER
+            or not _regular(root / "desktop.json") or _data_dir(root, None) != root / "data"):
+        return False
+    files = _manifest(root)
+    return all(name in files and _digest(root / name) == files[name] for name in BRIDGE_FILES)
+
+
+def browser_bridge(root):
+    if os.name != "nt":
+        return result("warning", "仅在 Windows 上检查当前用户登记。", chrome="unknown", edge="unknown")
+    import winreg
+    manifest = root / "app/browser-bridge" / (HOST + ".json")
+    targets = {"chrome": _registration(winreg, r"Google\Chrome", manifest),
+               "edge": _registration(winreg, r"Microsoft\Edge", manifest)}
+    labels = {"missing": "未登记", "other": "指向其他位置", "registered": "指向本包", "unknown": "无法核实"}
+    msg = f"Chrome {labels[targets['chrome']]}，Edge {labels[targets['edge']]}。"
+    if "registered" in targets.values():
+        try:
+            matches = _bridge_matches(root, manifest)
+        except (OSError, ValueError, backup.ProfileError):
+            matches = False
+        if not matches:
+            return result("error", msg + "本包桥接文件异常，请核对安装后重新登记。", **targets)
+        msg += "本包桥接文件校验通过。"
+    status = "ok" if all(v == "registered" for v in targets.values()) else "warning"
+    return result(status, msg, **targets)
+
+
 def webview2():
     if os.name != "nt":
         return result("warning", "仅在 Windows 上检查运行时登记。")
@@ -228,7 +298,7 @@ def _probe(path):
                 p.wait(timeout=3)
 
 
-def player(root, data):
+def player(root, data, *, probe_ipc=False):
     raw = backup._read(data / "player.json", 8192)
     bundled = root / "app/mpv.exe"
     if raw is not None:
@@ -249,6 +319,9 @@ def player(root, data):
     if _digest(bundled) != MPV:
         return result("error", "内置 mpv 缺失或校验失败，未启动。请完成组件准备或重新选择播放器。",
                       engine="bundled", ipc="skipped")
+    if not probe_ipc:
+        return result("ok", "内置 mpv 0.42.0 校验通过，未启动 IPC 实测。",
+                      engine="bundled", version="0.42.0", ipc="skipped")
     if os.name != "nt":
         return result("warning", "内置 mpv 0.42.0 校验通过，仅在 Windows 上实测 IPC。",
                       engine="bundled", version="0.42.0", ipc="skipped")
@@ -303,7 +376,7 @@ def plugins(data):
     return result("ok", msg, schema=version, installed=len(rows), presets=counts)
 
 
-def check(root, data):
+def check(root, data, *, probe_ipc=False):
     def inspect(call, message):
         try:
             return call()
@@ -315,11 +388,13 @@ def check(root, data):
 
     uncertain = result("error", "无法确认数据位置，请用 --data-dir 指定本机数据目录。")
     selected = uncertain if data is None else inspect(
-        lambda: player(root, data), "播放器设置或文件异常，请重新选择可信的本机播放器。")
+        lambda: player(root, data, probe_ipc=probe_ipc), "播放器设置或文件异常，请重新选择可信的本机播放器。")
     external = selected.get("engine") in ENGINES.values() and selected["status"] != "error"
     checks = {
         "player": selected,
         "yt_dlp": inspect(lambda: yt_dlp(root), "解析器文件不可读或不安全，请重新解压。"),
+        "deno": inspect(lambda: deno(root), "组件文件不可读或不安全，请核对安装。"),
+        "browser": inspect(lambda: browser_bridge(root), "无法核验本机桥，请核对登记与组件文件。"),
         "webview2": inspect(webview2, "无法读取运行时登记，请检查 WebView2。"),
         "managed": inspect(lambda: managed(root, external), "完整性清单缺失、异常或不可读，请重新解压可信发行包。"),
         "plugins": uncertain if data is None else inspect(
@@ -460,10 +535,12 @@ def main(argv=None):
     parser.add_argument("--confirm", action="store_true", help="明确确认卸载")
     parser.add_argument("--sha256", help="要求插件存档与预览摘要一致")
     parser.add_argument("--json", action="store_true", help="输出脱敏 JSON")
+    parser.add_argument("--probe-ipc", action="store_true", help="仅 check 时启动已校验的内置 mpv 副本实测 IPC")
     try:
         args = parser.parse_args(argv)
         if ((args.command in ("preview", "downgrade")) != (args.target is not None)
                 or (args.command != "downgrade" and (args.confirm or args.sha256 is not None))
+                or (args.command != "check" and args.probe_ipc)
                 or (args.command == "interactive" and args.json)
                 or (args.sha256 is not None and not re.fullmatch("[a-f0-9]{64}", args.sha256))):
             raise UsageError()
@@ -472,7 +549,7 @@ def main(argv=None):
         if args.command == "interactive":
             return 0 if interactive(root, data) else 1
         if args.command == "check":
-            report = check(root, data)
+            report = check(root, data, probe_ipc=args.probe_ipc)
         elif data is None:
             report = dict(ok=False, message="无法确认数据位置，请用 --data-dir 指定本机数据目录。")
         elif args.command == "preview":

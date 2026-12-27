@@ -30,7 +30,10 @@ def test_portable(root):
         assert (root / name).is_file(), name
     assert not data.exists()
     checks = doctor()["checks"]
-    assert checks["player"]["ipc"] == "ok"
+    assert checks["player"]["ipc"] == "skipped"
+    assert checks["deno"]["installed"] is False and checks["deno"]["status"] == "warning"
+    assert {"chrome", "edge"} <= checks["browser"].keys()
+    assert doctor("check", "--probe-ipc")["checks"]["player"]["ipc"] == "ok"
     assert checks["managed"]["changed"] == checks["managed"]["missing"] == 0
     assert not data.exists()
     print("PASS packaged IPC, components and manifest", checks["managed"]["total"], "files")
