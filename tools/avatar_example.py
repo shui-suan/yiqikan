@@ -1,13 +1,17 @@
-"""Draw the original little conductor. Python 3.9+, no image library.
+"""Draw a pixel avatar sheet. Python 3.10+, no image library.
 
-One character = one pixel. Change the colors or draw your own three views.
-The right view is mirrored from the left. A dot means transparent.
-Usage: python tools/avatar_example.py my-cat.png
+The default conductor has four rows of walking frames. Each symbol is a
+2x2 block, a dot is transparent and the right view mirrors the left.
+The two guest sheets also include all eight reactions in avatar_duo.py.
+
+python -B tools/avatar_example.py pilot.png
+python -B tools/avatar_example.py guest.png --character capybara
 """
 import argparse
 import binascii
 from pathlib import Path
 import struct
+import sys
 import zlib
 
 COLORS = {
@@ -167,8 +171,19 @@ def draw():
 
 
 if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("output", type=Path)
+    cli.add_argument("--character", choices=("conductor", "capybara", "astronaut"), default="conductor")
     args = cli.parse_args()
-    with args.output.open("xb") as f:
-        f.write(draw())
+    if args.character == "conductor":
+        image = draw()
+    else:
+        # Also work in isolated mode (-I), where tools/ is not on sys.path.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from avatar_duo import draw as draw_guest
+        image = draw_guest(args.character)
+    try:
+        with args.output.open("xb") as f:
+            f.write(image)
+    except FileExistsError:
+        cli.error("output already exists, choose a new PNG name")

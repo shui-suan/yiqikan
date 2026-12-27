@@ -11,6 +11,7 @@ yiqikan_companion.py
 yiqikan_server.py
 yqk/__init__.py
 yqk/bridge.py
+yqk/components.py
 yqk/browser_series.py
 yqk/profile_backup.py
 yqk/sleep_timer.py

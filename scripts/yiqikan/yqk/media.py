@@ -25,7 +25,7 @@ def is_url(text) -> bool:
     return isinstance(text, str) and bool(_URL.match(text.strip()))
 
 
-EXTRACTOR_HINT = "缺少在线解析组件 yt-dlp.exe，请运行 Setup.cmd 校验安装后重新打开一起看"
+EXTRACTOR_HINT = "缺少在线解析组件 yt-dlp.exe，请在插件中心安装或修复，也可运行 Setup.cmd 后重开一起看。"
 
 
 def missing_extractor(url, *, failure=None):

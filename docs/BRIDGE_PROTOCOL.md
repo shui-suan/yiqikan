@@ -1,221 +1,135 @@
 # yiqikan 桥协议与插件接口规范 v1（`yqk-bridge/1`）
 
-Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md#桥请求)。原有 `plugin.list`、`plugin.call` 和 `plugin.toggle` 继续管理受信任的内置插件。市场包不能调用这些接口。
+本文记录本机调用协议。接入前先确认消息由谁处理。
 
-> 状态：**v1.4（已锁定）**，桌面版、本机桥和浏览器扩展均以本版为准。  
-> 适用范围：极简重构后的「无头桥核心 ↔ 外部入口（浏览器扩展/侧边栏/CLI）↔ 播放端点（`mpv` 等）↔ 功能插件（同步房间、弹幕、票根等）」。  
-> 与现有 [PROTOCOL.md](PROTOCOL.md) 的关系：本文为**全新自研的本机桥接与插件协议**；原有房间联机协议继续归属 **1 号插件（`plugin:sync`）** 独立使用与演进，互不绑死。
+| 入口 | 使用范围 |
+| --- | --- |
+| `window.*` | [桌面宿主](https://github.com/shui-suan/yiqikan/blob/main/desktop/host/README.md)处理窗口、文件选择与下载。参见[组件管理](https://github.com/shui-suan/yiqikan/blob/main/desktop/host/README.md#组件管理)和[应用内更新与播放器输入](https://github.com/shui-suan/yiqikan/blob/main/desktop/host/README.md#应用内更新与播放器输入)。 |
+| `queue.*`、`control.*`、`market.*` | 本机桥按已认证会话的权限分发。`market.*` 只向桌面开放，详见[插件管理](MARKET.md#桥请求)。 |
+| `plugin.call` 指定 `plugin_id:"sync"` | `room.*` 是本机同步插件动作名。跨设备传输遵循[房间协议 v1](PROTOCOL.md)。 |
+| `browser.*` | 浏览器扩展通过 Native Messaging 和本机转发器通信，详见[浏览器侧栏投送](#浏览器侧栏投送)。 |
 
----
+## 1. 会话与隐私
 
-## 1. 设计原则与红线
-
-1. **单机优先，个人与房间彻底隔离**：未启用任何插件、未连接同步服务器时，核心必须独立完成「打开媒体、播放控制、个人待播队列、本地文件播放」。**个人片单（`local`）与房间片单（`room`）完全独立：退出房间绝不清空个人片单；个人待播队列中的条目绝不自动共享到房间，仅在用户显式分享时进入房间。**
-2. **纯标准库，零外部依赖**：桥核心与本机转发器均只使用 Python 3.8+ 标准库。
-3. **单一队列真相源与安全文件锁**：安装桥后，个人待播队列只落盘于本机唯一文件（`queue.json`），避免浏览器与本机各存一份打架；所有对 `queue.json` 的跨进程读写统一加独立锁文件 `queue.lock`（Windows 使用标准库 `msvcrt.locking`，POSIX 使用 `fcntl.flock`），写入临时文件后 `os.replace` 原子替换 `queue.json`。未安装桥时浏览器扩展才暂存本地，装桥后按条目 `client_item_id` 幂等迁移。
-4. **进程解耦、按需拉起与零入侵网页**：无头桥与 `mpv` 以独立分离进程（Detached）运行，**关闭浏览器不得连带关闭 `mpv` 或断开房间**；**仅打开侧边栏查看/管理片单时，严禁自动启动 `mpv`**，仅在显式发起播放（`open` / `queue.select`）时才按需拉起 `mpv`；浏览器扩展默认 **100% 保留网页原有左键/中键行为，不篡改网页 DOM**，仅在用户显式触发时通过 `activeTab` 读取当前进度。
-5. **严格安全与公开合规边界**：
-   - 严禁透传裸 `mpv` 命令或执行任意系统命令，一切播控走白名单指令。
-   - **保留现有域名白名单（`trusted_domains`）**：无论来自本地入口还是远端房间，陌生域名首次播放必须经用户显式确认（返回 `UNTRUSTED_DOMAIN` + `host`，确认后携带 `trust_once: true` 与可选 `trust_host` 重试；若短链接跳转后最终域名与授权域名不符，须重新询问）。
-   - 绝不采集、传递或持久化任何网站的登录 Cookie / 鉴权头；网址仅传规范化后的 `http/https` 原网页链接（绝不跨网络传过期流直链）。
-   - **本地路径边界**：`local_path` 允许保存在本机核心内存与仅当前用户可读的本机私有队列文件 `queue.json` 中（确保重启后可续播本地文件）；但**任何对外输出（跨网络、同步房间、可分享票根、浏览器扩展侧边栏展示）均必须统一剥离 `local_path`**，仅保留经 `privacy_name` 处理后的 `name`、`size`、`dur`。
-   - 所有跨边界文本须经 `clean_text` 过滤控制字符与双向覆写字符；**网址长度上限 2000 字符（超过必须明确拒绝返回 `INVALID_MEDIA`，严禁静默截断破坏链接）**；**单条消息硬上限 64 KB（65,536 字节），发送方须在发出前完成最终 UTF-8 字节校验，队列收发按实际 UTF-8 字节数动态分批（单帧安全预算 ≤ 48 KB = 49,152 字节），超限单条直接拒绝并保留提示，不得静默丢弃**。
-6. **向前兼容**：所有消息携带版本号 `v: 1`；接收方遇到**不认识的消息类型或字段必须静默忽略**，不得断开连接或崩溃。
-
----
+- 个人片单和房间片单互相独立。退出房间保留个人片单。明确选择分享后才将条目加入房间。
+- 个人片单由 `queue.json` 持久化。跨进程访问使用 `queue.lock`，写临时文件后以 `os.replace` 替换。未登记本机桥时，扩展暂存的条目按 `client_item_id` 幂等迁移。
+- 仅打开侧边栏时不启动播放器。浏览器按用户操作读取播放进度，不向本机桥提交网站 Cookie、登录令牌或请求头。网址本身也可能包含私密参数，提交前应先确认。
+- 本机播控只接受列出的操作。遇到 `UNTRUSTED_DOMAIN` 时展示最终 `host`，用户同意后才用 `trust_once:true` 和对应的 `trust_host` 重试。目标改变要重新确认。
+- 本机路径只供本地查找。遵守[个人文件名](#个人文件名)约定，勿将 `local_title`、`local_path`、本机令牌或含凭据的网址转入房间、分享文件和日志。
+- 每条本机桥消息使用 `v:1`。接收方忽略不认识的事件和新增字段，调用前按 `hello` 返回的能力与状态判断支持范围。未知请求仍可能收到错误响应。
 
 ## 2. 总体拓扑与传输层
 
-```text
-[Chrome/Edge 扩展 & 侧边栏]        [CLI / 自动化测试 / 未来外部入口]
-            │ (Native Messaging: 4B 小端长度 + JSON)      │
-            ▼                                              │
-  [薄转发器 native_host.py]                                │
-    ├─ 桥未启动 + 仅 queue.add ──► 锁 queue.lock 原子写 queue.json 后退出（不启 mpv）
-    ├─ 桥未启动 + 侧边栏/查改片单 ► 待机态 standby：直读/改 queue.json（绝不启 mpv）
-    ├─ 桥未启动 + open/select  ──► Detached 启动无头桥与 mpv，确认加载后再响应
-    └─ 桥已启动                ──► 直连本机命名管道并双向转发（live 态）
-            │                                              │
-            └────────────────────┬─────────────────────────┘
-                                 ▼  (本地 NDJSON：Windows Named Pipe / Unix Socket + Token)
-               ══════════【无头桥核心 Bridge Core】══════════
-                 · 单线程 asyncio.Queue 串行调度（保留 Companion.queue 模型）
-                 · 个人队列管理 / 媒体状态 / 播控防回环（origin）
-                 · 插件总线（同步房间 / 弹幕 / 票根...，异常隔离）
-               ═════════════════════╤═══════════════════════
-                                    │ (Driver 白名单契约)
-                                    ▼
-                 [播放端点 Driver]  首期：mpv（JSON IPC + 薄 main.lua）
-                                    预留：browser（标签页 <video>，供会员/版权片）
-```
+- **浏览器**　扩展与 `native_host.py` 之间使用 4 字节小端长度和 UTF-8 JSON。无活跃播放器时，转发器以 `standby` 模式管理个人片单。`open` 或 `queue.select` 可按需拉起播放器，连接后进入 `live` 模式。扩展不接触本机令牌。
+- **桌面**　Windows 宿主与本机桥通过命名管道传输 UTF-8 JSON，每条以换行结束。普通帧含换行最多 65,536 字节。只有已认证桌面的文件操作可放宽到 512 KiB，分别为 `replay.import`、`replay.export`、`queue.public.import` 请求及 `replay.export`、`queue.public.export`、`queue.public.import` 响应。文件内容仍须通过各自格式和大小检查。
+- **宿主事件**　`window.pointer` 携带 `active,inside,x,y,top,bottom,left,right`，坐标按播放器客户区归一化。`window.update_start`、`window.update_cancel`、`window.update_install` 只在宿主处理，两窗共享 `window.update_progress`。浏览器扩展与远端房间无权提交这些命令。
 
-### 2.1 本机实例发现、三级启动策略与安全鉴权
+### 2.1 本机实例发现与认证
 
-桥核心启动时，在仅当前用户可读的运行态目录写入 `runtime.json`（Windows 默认 `%LOCALAPPDATA%\yiqikan\runtime.json`，测试可通过环境变量 `YQK_RUNTIME_DIR` 覆盖）：
+`runtime.json` 位于当前实例的数据目录。不要推测管道名，先读取 `default_instance_id` 对应的记录。下例以占位符替代真实端点和令牌。`started_at` 为 Unix 秒。
 
 ```json
 {
   "v": 1,
-  "instance_id": "yqk-8f3a1c",
-  "pid": 12345,
-  "mpv_pid": 12340,
-  "transport": "pipe",
-  "endpoint": "\\\\.\\pipe\\yiqikan-bridge-12340",
-  "token": "<32字节随机十六进制>",
-  "started_at": 1765635600
+  "default_instance_id": "demo",
+  "instances": [
+    {
+      "v": 1,
+      "instance_id": "demo",
+      "pid": 12345,
+      "mpv_pid": 12340,
+      "transport": "pipe",
+      "endpoint": "<本机管道>",
+      "token": "<本机令牌>",
+      "started_at": 1765635600
+    }
+  ]
 }
 ```
 
-- **传输层定稿**：**Windows 统一使用 Named Pipe（`\\.\pipe\yiqikan-bridge-<pid>`）+ 随机 `token`，暂不增加 TCP**；Linux/macOS 使用权限 `0600` 的 Unix Domain Socket + `token`。
-- **`native_host.py` 三级按需启动规则**：
-  1. **短命令静默入队**：扩展使用 `sendNativeMessage` 发单条 `queue.add`。若桥已运行则转发给桥；若桥未运行，直接锁 `queue.lock` 原子写入 `queue.json` 并返回 `res` 后退出，**不拉起桥和 `mpv`**。
-  2. **侧边栏待机托管（`mode: "standby"`）**：用户仅打开侧边栏查看或整理片单时，若本机无活跃桥/`mpv`，`native_host.py` **不启动 `mpv`**，直接以 `standby` 模式响应 `hello / queue.list / queue.add / queue.remove / queue.clear`，直接读写受锁保护的 `queue.json`（快照中 `mpv_running: false`）。
-  3. **显式开播唤醒（`mode: "live"`）**：仅当收到 `open` 或 `queue.select` 且本机无活跃桥时，`native_host.py` 才以 **Detached 独立进程**启动无头桥与 `mpv`，连上命名管道转为 `live` 态。若 `mpv` 本身已通过双击本地文件启动，则直接进入 `live` 态。
-- **多 `mpv` 实例共存**：每个 `mpv` 各自绑定独立的桥实例；`runtime.json` 记录活跃实例列表与 `default_instance_id`（最近聚焦或最新启动者），互不关闭对方进程。
-- **消息帧格式**：
-  - 浏览器扩展 ↔ `native_host.py`：Chrome/Edge 原生消息规范（4 字节小端无符号整数长度 + UTF-8 JSON）。
-  - `native_host.py` / 测试客户端 ↔ 桥核心：每行一个 UTF-8 JSON（NDJSON，`\n` 结尾，**单行严格 ≤ 64 KB**）。
+直连客户端第一帧必须是携带 `payload.token` 的 `hello`。认证失败会返回 `UNAUTHORIZED` 并断开。桌面会话身份由首次认证确定。非 Windows 环境的本机桥使用 Unix 套接字。
 
----
-
-## 3. 协议一：入口 ↔ 无头桥（Client Wire Protocol）
+## 3. 入口与本机桥
 
 ### 3.1 统一消息信封
 
-每条消息均包含基础字段，按角色分为 **请求（`req`）**、**响应（`res`）**、**推送事件（`evt`）**：
+下面是本机测试客户端的请求示例。按行发送，每次连接先完成握手，用唯一的 `id` 匹配响应。订阅时提交完整主题集合。示例只加入个人片单，不立即播放。
 
-```json
-// 客户端 → 桥（请求）
-{
-  "v": 1,
-  "kind": "req",
-  "id": "r-101",
-  "type": "queue.add",
-  "origin": "entry:browser-ext",
-  "payload": { ... }
-}
-
-// 桥 → 客户端（响应）
-{
-  "v": 1,
-  "kind": "res",
-  "id": "r-101",
-  "ok": true,
-  "data": { ... },
-  "error": null
-}
-
-// 桥 → 客户端（主动推送事件）
-{
-  "v": 1,
-  "kind": "evt",
-  "seq": 42,
-  "type": "state.updated",
-  "payload": { ... }
-}
+```jsonl
+{"v":1,"kind":"req","id":"a","type":"hello","origin":"entry:test","payload":{"token":"<本机令牌>"}}
+{"v":1,"kind":"req","id":"b","type":"subscribe","origin":"entry:test","payload":{"topics":["queue","playback","plugins","history","toast"]}}
+{"v":1,"kind":"req","id":"c","type":"queue.add","origin":"entry:test","payload":{"items":[{"input":"https://www.bilibili.com/video/BV1qW4y1a7fU/","client_item_id":"demo-1","start_pos":12}],"select":false}}
 ```
 
-失败响应统一格式：
-```json
-{
-  "v": 1,
-  "kind": "res",
-  "id": "r-101",
-  "ok": false,
-  "data": null,
-  "error": { "code": "UNTRUSTED_DOMAIN", "message": "网址不在信任列表中，需确认后再播放" }
-}
+响应 `res` 与推送 `evt` 可能交错到达。推送用本连接的 `seq` 排序。下例分别为成功入队、界面提示和陌生域名失败响应。
+
+```jsonl
+{"v":1,"kind":"res","id":"c","ok":true,"data":{"ids":["it_1234567890"],"deduped":[],"total":1,"rev":1},"error":null}
+{"v":1,"kind":"evt","seq":1,"type":"ui.toast","payload":{"level":"info","text":"已加入片单"}}
+{"v":1,"kind":"res","id":"d","ok":false,"data":null,"error":{"code":"UNTRUSTED_DOMAIN","host":"example.org","message":"请确认来源"}}
 ```
-> 扩展字段约定：`UNTRUSTED_DOMAIN` 附带 `host`；批量 `queue.add` 某条校验失败时附带 **`index`（0-based 整数，指向出错条目在本次 `items` 数组中的下标）**。
 
-标准错误码：`BAD_REQUEST`、`UNAUTHORIZED`、`UNSUPPORTED_VERSION`、`INVALID_MEDIA`、`MESSAGE_TOO_LARGE`、`UNTRUSTED_DOMAIN`（附带 `host` 字段供 UI 提示确认）、`FILE_NOT_FOUND`、`LOAD_FAILED`、`LOAD_TIMEOUT`、`PLAYER_UNAVAILABLE`、`PLUGIN_NOT_FOUND`、`REJECTED_BY_PLUGIN`、`INTERNAL_ERROR`。
+常见错误有 `BAD_REQUEST`、`UNAUTHORIZED`、`UNSUPPORTED_VERSION`、`INVALID_MEDIA`、`UNTRUSTED_DOMAIN`、`FILE_NOT_FOUND`、`LOAD_FAILED`、`LOAD_TIMEOUT`、`PLAYER_UNAVAILABLE` 和 `PLUGIN_NOT_FOUND`。批量请求若返回 `error.index`，它是本次 `items` 内从 0 开始的下标。
 
----
+### 3.2 媒体项
 
-### 3.2 统一媒体项结构（`MediaItem`）
+`queue.add` 中每条输入使用 `input`。个人队列在本机生成字符串 `id`，房间使用独立的整数编号。打开网址应在标准化前提取起播秒数，显式传入非负的 `start_pos`。不要靠短链接或网址中的时间参数保存进度。
 
-承接并扩展 `common.validate_item`，同时兼顾单机本机绝对路径与对外脱敏：
+以下为一条个人队列记录的示例。桌面展示视图可能省略 `uri` 和 `client_item_id`。本地文件以 `kind:"file"`、`name`、`size` 等字段描述，网页按条目编号操作。
 
 ```json
-// 在线视频
 {
-  "id": "it_001",
-  "client_item_id": "offline_m3a1b_9f2c",
+  "id": "it_1234567890",
   "kind": "url",
-  "uri": "https://www.bilibili.com/video/BV17Ky6zqETA/?p=2",
-  "title": "视频标题",
-  "dur": 600.0,
-  "start_pos": 179.0,
+  "uri": "https://www.bilibili.com/video/BV1qW4y1a7fU/",
+  "client_item_id": "demo-1",
+  "start_pos": 12,
   "target_driver": "auto",
-  "source_hint": "bilibili",
   "added_by": "local",
   "added_at": 1765635600
 }
-
-// 本地文件
-{
-  "id": "it_002",
-  "kind": "file",
-  "name": "movie.mkv",
-  "local_path": "D:\\Videos\\movie.mkv",
-  "size": 4294967296,
-  "dur": 7200.0,
-  "start_pos": 0.0,
-  "target_driver": "mpv",
-  "added_by": "local",
-  "added_at": 1765635610
-}
 ```
 
-**强制脱敏与时间参数规则**：
-1. `local_path` 仅允许保存在本机核心内存与仅当前用户可读的本机私有 `queue.json` 中（保障重启后续播本地文件）；对外发往同步插件、网络、分享文件或浏览器扩展展示时**必须统一剥离 `local_path`**，仅保留经 `privacy_name` 处理后的 `name`、`size`、`dur`（点播时由本机核心按 `id` 查回本地路径）。
-2. **播放进度必须通过 `start_pos`（秒，浮点 ≥ 0）独立传递**：现有 `media.py:normalize_url()` 会剥离 B站 / YouTube 网址中的时间参数（如 `?t=`、`&t=`），因此入口必须在规范化 URL **之前**独立提取当前播放秒数（优先读网页 `<video>.currentTime`，其次解析链接原带时间参数）并填入 `start_pos`；核心调用播放器时通过 `mpv` 的 `start` 选项精准续播，不依赖 URL 携带时间。
+### 3.3 核心请求清单
 
----
-
-### 3.3 第一版核心请求清单（Client → Bridge）
-
-> 标注 `【第一批】` 的接口为 Phase 1 首批联调必实现最小集合（覆盖 `OPEN / QUEUE / STATE` 闭环）；其余接口在协议 v1 中同步定稿，留给后续迭代无痛启用。
-
-Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票根)、[替代片源](#缺片时使用本机替代片源)、[片源校准](#片源校准)和[睡前定时](#睡前定时与本机播放)。
+表中 `?` 表示可选字段，构造 JSON 时请去掉问号。Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票根)、[替代片源](#缺片时使用本机替代片源)、[片源校准](#片源校准)、[睡前定时](#睡前定时与本机播放)和[播放功能与兼容](#播放功能与兼容)。
 
 #### A. 握手与订阅
 
 桌面宿主在首次鉴权的 `hello` 和后续桥请求中均标记 `origin: "entry:desktop"`。浏览器转接会话不能靠第二次握手或改写来源取得桌面权限。下文 `window.*` 文件对话框由 Windows 宿主处理，桥和房间不接收这类请求。
 
-| `type` | 阶段 | `payload` 要点 | 行为说明 |
+| `type` | 范围 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
-| `hello` | 【第一批】 | `{ "token?", "client": "yiqikan-ext/0.1.0", "capabilities": ["sidepanel"] }` | 校验本地 Token（扩展经 Native Messaging 连接时无需自带 `token`，由 `native_host.py` 读取 `runtime.json` 代为注入；直连管道客户端须自带 `token`）。**若本机未运行 `mpv`，不得自动拉起 `mpv`**，返回 `{ "mode": "standby\|live", "mpv_running": bool, "instance_id?", "bridge_version", "snapshot" }`（其中 `snapshot.queue` 为分页首页）。 |
-| `ping` | 【第一批】 | `{ "c": 1234.5 }` | 心跳探活，回 `{ "c": 1234.5, "s": <单调时钟> }`。 |
-| `subscribe` | 【第一批】 | `{ "topics": ["playback", "queue", "plugins", "toast"] }` | 按需订阅事件流（侧边栏全订阅，后台右键单次请求可不订阅）。 |
+| `hello` | 本机 | `{"token":"<本机令牌>"}` | 直连管道时必填，扩展由转发器处理。返回 `mode`、`mpv_running`、`bridge_version` 和 `snapshot` 等字段。 |
+| `ping` | 本机 | `{ "c": 1234.5 }` | 心跳探活，回 `{ "c": 1234.5, "s": <单调时钟> }`。 |
+| `subscribe` | 本机 | `{ "topics": ["playback", "queue", "plugins", "toast"] }` | 按需订阅事件流（侧边栏全订阅，后台右键单次请求可不订阅）。 |
 
 #### B. 播放与个人队列（单机独立可用，绝不因退房被清空，也不自动共享给房间）
-| `type` | 阶段 | `payload` 要点 | 行为说明 |
+| `type` | 范围 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
-| `open` | 【第一批】 | `{ "input": "<url或本地路径>", "title?", "start_pos?": 0.0, "driver?": "auto\|mpv\|browser", "add_to_queue?": true, "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 校验域名白名单（陌生域名且 `trust_once` 非真，或短链接展开后最终域名与 `trust_host` 不一致时，直接返回 `UNTRUSTED_DOMAIN` + `host`，不启 `mpv`）。校验通过后按需拉起桥与 `mpv` 加载，**必须等待本次请求所对应的具体媒体触发 `mpv` `file-loaded` 确认加载成功后才返回 `{ "ok": true, "data": { "status": "loaded", "item_id", "driver": "mpv" } }`**（后端须使用异步挂起 Future 并绑定具体播放请求，被新切片顶替时旧请求必须失败不得误确认，且**严禁在串行 `_dispatch` 中同步阻塞 `Companion.queue`**）；若加载失败或超时（建议 25 秒），返回 `LOAD_FAILED` / `LOAD_TIMEOUT`，**入口据此决定是否暂停原网页视频**。 |
+| `open` | 本机 | `input`，可选 `title`、`start_pos`、`add_to_queue`、`trust_once`、`trust_host` | 交给当前播放器打开，成功返回 `{status:"loaded",item_id,driver}`。扩展应等对应的成功响应后再暂停网页视频。`driver:"browser"` 不可用。 |
 | `queue.library` | 仅限桌面 | `query` 最多 128 字，`kind`（all/file/url）、`status`（all/played/unplayed）、`sort`（manual/newest/oldest/title）、`trash`、`offset`、`limit`、`labels`、`group`、`tag` 均可选 | 只读取本机个人片单或回收站。返回 `rev, total, count, offset, has_more, items`。total 是匹配数，count 是原列表大小。筛选和排序在分页前完成。默认返回 id、kind、title、host、played、time、index，使用原始 ID 操作。分组和标签见[桌面多集与个人片单](#桌面多集与个人片单)。time 为添加或移出时的 Unix 秒数。个人文件只匹配桌面能看到的名称，不搜索目录、隐藏字段、请求参数或调用方令牌。 |
-| `queue.list` | 【第一批】 | `{ "offset?": 0, "limit?": 50 }` | 动态分页读取个人待播队列（单页条数上限 **50**，且后端须按实际 UTF-8 序列化字节数动态截断，确保整帧 ≤ **48 KB** 安全线、绝对不超过 64 KB）；返回 `{ "rev", "total", "offset", "limit", "has_more", "items": [...] }`，实际返回 `len(items)` 允许小于 `limit`，客户端以 `offset + len(items)` 继续翻页。 |
-| `queue.add` | 【第一批】 | `{ "items": [{ "input", "client_item_id?", "title?", "start_pos?", "driver?" }], "select?": false, "insert_next?": false }` | 静默加入个人待播队列（**不打断当前正在播放的视频，不启 `mpv`**）。**收发双端单批上限均为 50 条**，发送方须按实际 UTF-8 字节数动态分批（单帧 ≤ **48 KB**），后端收到超过 50 条必须拒绝返回 `BAD_REQUEST`。若某条校验失败，本批不写入并在 `error.index` 返回出错条目下标（0-based），**入口必须仅隔离该错误条目，继续迁移同批其余合法条目**。**去重规则统一按 `client_item_id` 幂等去重**（相同 `client_item_id` 跳过插入并返回原 `id`）；**不得仅按 `uri` 覆写合并**，同一视频的不同 `start_pos` 须保留为独立条目。返回 `{ "ids": [...], "deduped": [...], "total", "rev" }`。 |
-| `queue.select` | 【第一批】 | `{ "id": "it_001", "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 切换并加载个人队列中的指定项（若 `mpv` 未运行则按需拉起，同样遵循域名白名单与 `trust_host` 最终域名校验、异步等待 `file-loaded` 及返回 `status: "loaded"` 语义；未收到 `loaded` 视为失败）。 |
-| `queue.remove` | 【第一批】 | `{ "id": "it_001" }` | 从个人队列删除指定项（`standby` 与 `live` 态均可操作）。 |
-| `queue.move` | 后续 | `{ "id": "it_001", "to": 0 }` | 调整个人队列顺序。 |
-| `queue.next` / `queue.prev` | 后续 | `{}` | 切个人队列下一项 / 上一项。 |
-| `queue.clear` | 【第一批】 | `{}` | 清空个人队列（`standby` 与 `live` 态均可操作）。 |
-| `media.pick_local` | 后续 | `{ "play?": false }` | 由本机桥弹出系统文件选择框（绕过浏览器沙箱限制），将用户选中的本地文件加入队列或立即播放。 |
+| `queue.list` | 本机 | `{ "offset?": 0, "limit?": 50 }` | 动态分页读取个人待播队列（单页条数上限 **50**，且后端须按实际 UTF-8 序列化字节数动态截断，确保整帧 ≤ **48 KB** 安全线、绝对不超过 64 KB）；返回 `{ "rev", "total", "offset", "limit", "has_more", "items": [...] }`，实际返回 `len(items)` 允许小于 `limit`，客户端以 `offset + len(items)` 继续翻页。 |
+| `queue.add` | 本机 | `{ "items": [{ "input", "client_item_id?", "title?", "start_pos?", "driver?" }], "select?": false, "insert_next?": false }` | 静默加入个人待播队列（**不打断当前正在播放的视频，不启 `mpv`**）。**收发双端单批上限均为 50 条**，发送方须按实际 UTF-8 字节数动态分批（单帧 ≤ **48 KB**），后端收到超过 50 条必须拒绝返回 `BAD_REQUEST`。若某条校验失败，本批不写入并在 `error.index` 返回出错条目下标（0-based），**入口必须仅隔离该错误条目，继续迁移同批其余合法条目**。**去重规则统一按 `client_item_id` 幂等去重**（相同 `client_item_id` 跳过插入并返回原 `id`）；**不得仅按 `uri` 覆写合并**，同一视频的不同 `start_pos` 须保留为独立条目。返回 `{ "ids": [...], "deduped": [...], "total", "rev" }`。 |
+| `queue.select` | 本机 | `{ "id": "it_001", "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 切换并加载个人队列中的指定项（若 `mpv` 未运行则按需拉起，同样遵循域名白名单与 `trust_host` 最终域名校验、异步等待 `file-loaded` 及返回 `status: "loaded"` 语义；未收到 `loaded` 视为失败）。 |
+| `queue.remove` | 本机 | `{ "id": "it_001" }` | 从个人队列删除指定项（`standby` 与 `live` 态均可操作）。 |
+| `queue.move` | 本机 | `{ "id": "it_001", "to": 0 }` | 调整个人队列顺序。 |
+| `queue.next` / `queue.prev` | 本机 | `{}` | 切个人队列下一项 / 上一项。 |
+| `queue.clear` | 本机 | `{}` | 清空个人队列（`standby` 与 `live` 态均可操作）。 |
 | `history.list` | 桌面 | `{ "limit?": 20 }` | 本机观看历史，最多 50 条，按最后观看时间排序。返回 `{ "enabled", "items": [{ "id", "title", "kind", "host?", "pos", "dur", "updated", "done" }] }`，不含目录和完整网址。本机文件标题同桌面个人片单。只存在本机数据目录的 `history.json`，不进房间。 |
 | `history.resume` | 桌面 | `{ "id": "h_…", "trust_once?", "trust_host?" }` | 从记录位置往前 2 秒接着放（看完的从头放），语义同 `open`，不加进片单，域名确认规则也和 `open` 一样。 |
 | `history.remove` / `history.clear` | 桌面 | `{ "id": "h_…" }` / `{}` | 删除一条 / 清空，返回同 `history.list`。删掉正在放的这部后，这次播放不再写回。 |
 
 #### C. 白名单播控（严格禁止裸 mpv 命令）
-| `type` | 阶段 | `payload` 要点 | 行为说明 |
+| `type` | 范围 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
-| `control.play` / `control.pause` | 【第一批】 | `{}` | 继续 / 暂停播放。 |
-| `control.toggle_pause` | 【第一批】 | `{}` | 切换播放/暂停。 |
+| `control.play` / `control.pause` | 本机 | `{}` | 继续 / 暂停播放。 |
+| `control.toggle_pause` | 本机 | `{}` | 切换播放/暂停。 |
 | `sleep.get` / `sleep.cancel` | Windows 桌面 | `{}` / `{ "rev": 2 }` | 读取或撤销本机定时，返回完整状态。撤销时版本可省略。 |
 | `sleep.set` | Windows 桌面 | `{ "mode": "countdown", "seconds": 1800 }` 或 `{ "mode": "episode", "entry": 7 }` | 替换本机定时。支持版本校验，见下文睡前定时。 |
 | `control.live_edge` | Windows 桌面 | `{ "entry": 7, "room_session": null, "room_item_id": null }` | 仅在本机重新打开刚确认的直播源。跟房时两项房间标识均必填。 |
-| `control.seek` | 【第一批】 | `{ "pos": 179.0, "mode?": "absolute\|relative" }` | 跳转进度（秒，下限钳制为 0）。 |
-| `control.rate` | 后续 | `{ "rate": 1.25 }` | 设置倍速（范围 `0.25 ~ 4.0`）。 |
+| `control.seek` | 本机 | `{ "pos": 179.0, "mode?": "absolute\|relative" }` | 跳转进度（秒，下限钳制为 0）。 |
+| `control.rate` | 本机 | `{ "rate": 1.25 }` | 设置倍速（范围 `0.25 ~ 4.0`）。 |
 | `control.boost` | 桌面 | `{ "rate": 2 }` 或 `{ "rate": null }` | 长按临时变速。第一次按下时记住原倍速，`null` 恢复，没有在长按时也返回成功，可以重复发。返回 `{ "boost": true }` 或 `{ "boost": false }`。在房间里跟着房间看同一部片时，同步插件会先让本机转为自己看，不带动朋友；追赶进行中则暂停追赶，松开后继续。期间用 `control.rate` 手动选倍速会取消恢复。 |
 | `control.volume` | 桌面 | `{ "value": 60 }` | 播放器音量 0–100，正值解除静音。 |
 | `control.mute` | 桌面 | `{ "muted": true }` | 只接收布尔值。 |
@@ -231,18 +145,21 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | 除 `entry` 外每次只传一项，仅 `id` 可同时附带 `encoding` 重读字幕。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
 | `control.subtitle_file` | 仅宿主 | `{entry,path,encoding?}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
 
-音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只对本片生效，不改房间或音效预设。
+音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只影响本机，详见[轨道记忆](#本机轨道记忆与字幕编码)。
 
 只有 `can_delay:true` 时显示字幕微调。正数延后，负数提前。`step` 的绝对值为 0.001–1 秒，按播放器当前值依次累加。`delay` 和调整结果限 ±30 秒，精度 1 毫秒。副轨弹幕时间不变。`NO_SUBTITLE` 要求先选主字幕，`SUBTITLE_BUSY` 表示轨道占用。仅能用主轨显示弹幕时，主轨已有延迟也会阻止挂载弹幕。遇到 `AUDIO_FAILED` 或 `SUBTITLE_FAILED` 重新读取轨道状态。
 
 #### D. 插件管理与命名空间透传
-| `type` | 阶段 | `payload` 要点 | 行为说明 |
+| `type` | 范围 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
 | `market.list` | 桌面 | `{"section":"appearance","category":"subtitle","settings":true}` | 音效用 `category:"audio"`。当前页返回各项的 `settings`，`slots.audio` 和 `slots.subtitle` 分别给出启用项 `{id,kind,name}`，未启用时省略。 |
-| `plugin.list` | 【第一批】 | `{}` | 返回已注册插件列表、启用状态、UI 状态快照。 |
-| `plugin.toggle` | 【第一批】 | `{ "plugin_id": "sync", "enabled": true }` | 热启用或停用指定插件（关闭后其状态与 OSD 图层自动清理，**绝不清空个人队列**）。 |
+| `market.activate` | 桌面 | `{id,version,sha256,revision,grants,package?}` | 仅在 `can_activate:true` 时使用，确认权限后一次安装并启用，或重新授权并启用同一已装版本。 |
+| `plugin.list` | 本机 | `{}` | 返回已注册插件列表、启用状态、UI 状态快照。 |
+| `plugin.toggle` | 本机 | `{ "plugin_id": "sync", "enabled": true }` | 热启用或停用指定插件（关闭后其状态与 OSD 图层自动清理，**绝不清空个人队列**）。 |
 | `plugin.call` | 桌面 | `{ "plugin_id": "danmaku", "action": "settings", "args": { "size": 46, "area": 0.75, "opacity": 0.85, "duration": 9 } }` | 支持部分更新。本机保存，正在播放 B 站视频时重载弹幕。 |
-| `plugin.call` | 后续 | `{ "plugin_id": "sync", "action": "share_item\|connect\|...", "args": { ... } }` | 向指定插件转发专属操作（如同步插件显式分享某一条个人片单 `share_item`，或连房/聊天/开服）。 |
+| `plugin.call` | 本机 | `{"plugin_id":"sync","action":"room.back","args":{}}` | 显式回到房间当前播放。部分动作还需桌面会话和 `room_session`。 |
+
+**启用插件**　从 `market.list`、`market.detail` 或 `market.inspect` 顶层检查 `can_activate`。以详情或检查结果的 `manifest.id`、`manifest.version`、`sha256` 和 `revision` 为准，展示 `manifest.permissions` 并经用户确认后将该数组作为 `grants`。离线导入还需传同一份原始 `package` 字符串。成功返回 `{revision,id,enabled:true,added}`，`added` 是布尔值。`STALE` 或 `CONFLICT` 时重新读取并确认，禁止自动重发。版本升级仍用 `market.update`。未提供此能力的版本沿用 `market.install` 等接口，详见[确认一次并启用](MARKET.md#确认一次并启用)。
 
 音效（`audio.filter`）和字幕样式（`subtitle.style`）各可启用一款，由本机应用。字幕预设只调整普通文字主字幕，保留 ASS、SSA、图形字幕和弹幕样式。收到 `plugin.event` 的 `plugin_id:"market"`、`name:"changed"` 后重读相应列表。参数和权限见[插件市场](MARKET.md#桥请求)。
 
@@ -255,11 +172,11 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 ```json
 {
   "rev": 12,
-  "total": 200,
+  "total": 2,
   "offset": 0,
-  "limit": 50,
+  "limit": 1,
   "has_more": true,
-  "items": [ ...在 <=50 条且整帧 <=48KB 内的实际条目... ]
+  "items": [{"id":"it_1234567890","kind":"url","title":"第一集"}]
 }
 ```
 
@@ -272,7 +189,7 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `playback.updated` | `{ "entry", "paused", "live", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
 | `history.updated` | 同 `history.list` | 观看历史新增、看完、删除、清空时推送；只换位置不推。控制会话订阅主题 `history`。 |
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
-| `plugin.event` | `{ "plugin_id": "sync", "name": "members_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
+| `plugin.event` | `{ "plugin_id": "sync", "name": "room_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
 | `ui.toast` | `{ "level": "info\|warn\|error", "text": "中文提示", "action?": { ... } }` | 统一替代原 `self.sys` 面板气泡提示（如解析失败提示切回网页、管理员模式提示、陌生域名确认提示）。 |
 
 悬停预览不接受文件路径、网址或额外解码参数。后端核对当前视频和轨道，从已确认的本机文件、可跳转的 HTTP(S) 直链或已解析的部分视频轨单独读取，不调用主播放器的跳转命令。拒绝不支持的媒体时仅显示时间。桌面端须在换片、换轨、离开和锁定后丢弃迟到的回复。预览不写入历史、片单或房间消息。
@@ -281,105 +198,44 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 
 ---
 
-## 4. 协议二：无头桥 ↔ 播放端点（Player Driver Contract）
+## 4. 播放端点
 
-桥核心**不直接写死 `mpv` 命令细节**，通过统一的 `PlayerDriver` 抽象对话：
+`yqk/player_adapter.py` 根据当前引擎提供 `MpvAdapter` 或 `ExternalAdapter`。前者使用 mpv JSON IPC，后者通过 `remote_players.py` 与 VLC、MPC-HC 或 MPC-BE 通信。播放器选择由宿主管理，网页提交操作和已显示的条目编号，不提交命令行、可执行文件路径或控制端口。
 
-- **第一版实现**：`MpvDriver`（复用 `mpvipc.py` + `main.lua`，通过 JSON IPC 与 `script-message-to` 通信）。
-- **协议预留**：`BrowserTabDriver`（后续可将浏览器扩展当前标签页的 `<video>` 注册为第二个端点，用于 B站大会员 / 版权加密页，与 `mpv` 共用同一份混合片单）。
+- 先读 `hello` 的 `snapshot.player.capabilities`，按能力显示入口。低版本缺字段时不要假定外部播放器支持所有 mpv 功能。详见[播放器选择](#桌面播放器选择和能力)。
+- 播放请求用响应的 `id` 关联，收到对应播放器确认后才认为加载成功。换片、切轨或重连时废弃旧 `entry`、预览图和未完成的选择。
+- 房间操作交给同步插件，本机校正以播放器事件确认结果。避免把收到的状态变更当成用户主动操作再发回服务器。
 
-### 4.1 端点必须实现的白名单原语
+## 5. 内置插件
 
-| 方向 | 接口 / 事件 | 语义与防回环要求 |
-|---|---|---|
-| Core → Driver | `open(target, start_pos=0, paused=False)` | 加载 URL 或本地路径；内部登记 `_issued` 防止被误判为用户主动换片。 |
-| Core → Driver | `set_pause(paused)` / `seek(pos)` / `set_rate(rate)` | 下发前在驱动层登记预期状态与过期窗口（延续原 `expect_pause` / `own_seek` / `expect_speed` 机制），收到回声时**标记 `origin="bridge"` 或吞掉**，严禁当成用户操作二次广播。 |
-| Core → Driver | `get_position() -> float \| None` | 查询精确当前秒数。 |
-| Core → Driver | `add_overlay_track(layer_id, ass_path, title)` / `clear_overlay(layer_id)` | 给弹幕/字幕插件挂载与卸载 ASS 轨道（基于现有 `sub-add`）。 |
-| Core → Driver | `osd_message(kind, payload)` | 通过 `main.lua` 在画面渲染聊天、系统通知、文字框（未来预留归一化坐标 `0.0~1.0` 的图层槽位）。 |
-| Driver → Core | `on_player_event(event)` | 上报 `file_loaded`、`paused_changed`、`seek_started`、`playback_restart`、`eof`、`load_error`、`user_input`，**必须显式附带 `origin: "user" \| "bridge"`**。 |
+`yqk/plugin.py` 的 `BUILTIN` 是受信任的随包代码清单。注册类继承 `BridgePlugin`。市场插件只提供经过白名单校验的数据，不能注册 Python 类或执行桥接命令。
 
-### 4.2 防回环规则（硬性约定）
+| 接口 | 职责 |
+| --- | --- |
+| `on_enable(ctx)`、`on_disable()` | 在启停时申请和释放资源。 |
+| `on_event(event_type,data)` | 接收桥内部事件，例如 `media.loaded`、`mpv.event` 和 `tick.1s`。内部事件可能含本机路径，不能原样转发。 |
+| `on_intercept_command(cmd_type,payload,origin)` | 在处理播控命令前判断是否由插件接管。 |
+| `on_call(action,args)` | 分发 `plugin.call`，验证动作及其参数。 |
+| `get_ui_state()`、`owns_playback()` | 返回界面状态和播放接管状态。 |
 
-1. 用户在 `mpv` 窗口内按空格/拖进度条/拖入本地文件，Driver 无法匹配到近期主动下发记录时，标记 **`origin = "user"`**。
-2. 核心或任意插件下发 `seek / pause / open` 引发的播放器状态变化，Driver 标记 **`origin = "bridge"`**（或透传触发方的 `origin = "plugin:<id>"`）。
-3. 同步插件只响应 `origin == "user"` 或 `origin.startswith("entry:")` 的动作，**绝不响应自己下发（`plugin:sync`）引起的回调**。
+`PluginContext` 提供 `get_playback_state()`、`get_personal_queue()`、`get_config(key)`、`request_control(action,payload)`、`emit_plugin_event(name,data)` 以及通知与字幕图层操作。异步回调通过 `post` 回到桥的事件队列。插件不应在队列里等待文件下载或用户输入。
 
----
+## 6. 内置插件标识
 
-## 5. 协议三：无头桥 ↔ 功能插件（Plugin Bus Contract）
+| `plugin_id` | 用途 |
+| --- | --- |
+| `sync` | 房间同步。`room.*` 动作走 `plugin.call`，状态从 `room_updated` 或 `room.state` 获取。 |
+| `danmaku` | B 站弹幕加载、样式和设置。主字幕微调不改变副轨弹幕时间。 |
+| `hall` | 桌面放映厅。联机互动还需房间支持，详见[放映厅互动](#放映厅互动)。 |
+| `panel` | 旧版伴侣面板。与浏览器扩展侧边栏分别配置。 |
 
-所有插件均运行在桥核心的**同一个 `asyncio` 事件循环与 `Companion.queue` 串行队列中**（第一版采用同进程标准 Python 模块，零 IPC 负担，无并发竞态）。
+## 7. 兼容约定
 
-### 5.1 插件最小接口定义（Python 3.8 兼容）
+- 先订阅再处理增量。重连时重新取得快照，不沿用上个连接的事件序号、房间会话或短时凭据。
+- `queue.add` 的 `client_item_id` 用于防止重试重复入队。相同链接在不同起播点可以是两条记录。
+- 网址最长 2,000 个字符，超限时明确提示，不截断参数。普通消息和本机文件传输分别遵守第 2 节限制。
 
-```python
-class BridgePlugin:
-    plugin_id: str          # 全局唯一，如 "sync"、"danmaku"、"ticket"
-    name: str               # 中文展示名，如 "同步房间"、"B站弹幕"
-    version: str            # "1.0.0"
-
-    async def on_enable(self, ctx: PluginContext) -> None: ...
-    async def on_disable(self) -> None: ...
-
-    # 1) 只读事件订阅（按串行队列顺序触发）
-    async def on_event(self, event_type: str, data: dict) -> None: ...
-
-    # 2) 可选：播控与队列拦截仲裁（返回 True 表示已由插件接管并消费，阻止默认单机行为）
-    async def on_intercept_command(self, cmd_type: str, payload: dict, origin: str) -> bool:
-        return False
-
-    # 3) 可选：处理来自入口的 plugin.call(plugin_id, action, args)
-    async def on_call(self, action: str, args: dict) -> dict:
-        return {}
-
-    # 4) 可选：向侧边栏声明状态快照（用于 state.snapshot）
-    def get_ui_state(self) -> dict:
-        return {}
-```
-
-### 5.2 核心向插件提供的受控上下文（`PluginContext`）
-
-插件**不能直接接触 `mpv` 底层 IPC 对象**，只能通过 `ctx` 提供的 4 类安全能力交互：
-
-1. **读状态**：`ctx.get_playback_state()`、`ctx.get_personal_queue()`（只读）、`ctx.get_config(section)`。
-2. **申请播控**：`ctx.request_control(action, payload)`（自动打上 `origin = f"plugin:{plugin_id}"`，经核心统一白名单校验与域名信任检查）。**插件严禁直接清空或覆写用户的个人待播队列**；房间共享片单由 `plugin:sync` 自行维护并通过 `get_ui_state()` / `emit_plugin_event()` 独立展示。
-3. **往界面/画面输出**：`ctx.emit_plugin_event(name, data)`（推给侧边栏）、`ctx.toast(level, text)`、`ctx.osd(kind, payload)`、`ctx.set_overlay_track(layer_id, path, title)`。
-4. **私有持久化存储**：`ctx.data_dir`（仅限该插件子目录，不碰用户主配置 `yiqikan.conf` 或浏览器配置目录）。
-
-### 5.3 插件隔离与优先级仲裁
-
-- **异常隔离**：核心调用插件的每一个回调均包裹 `try / except`，插件抛异常时只记录日志并向用户发一条中文 `ui.toast(warn)`，**绝不中断核心队列，也绝不影响本地看片**。
-- **个人与房间双轨隔离**：
-  - **核心个人队列（`queue`）**：永久归属单机核心，无论进房、切房、退房还是关闭 `plugin:sync`，个人队列始终保留，且不会因为进房或打开新片而自动把待播列表共享出去。
-  - **房间播放与控制接管**：仅当 `plugin:sync` 已启用且用户已加入房间时，用户对「当前房间正在同步播放的视频」发起的 `control.*`（暂停/播放/跳秒）由 `plugin:sync` 通过 `on_intercept_command` 拦截转为房间 `ctl`；用户显式点击「分享到房间」才调用 `plugin.call("sync", "share_item", ...)` 推入房间片单；退房或停用 `plugin:sync` 时立刻无缝切回纯单机模式。
-
----
-
-## 6. 首期两插件对接映射（验证契约完备性）
-
-| 插件 | 复用旧代码 | 监听的核心事件 | 使用的核心能力 |
-|---|---|---|---|
-| **1 号：`plugin:sync`**（同步房间） | `server.py`、`netclient.py`、`common.py`、旧 `core.py` 同步状态机 | `playback.*`（仅 `origin="user"`）、`media.eof`、`tick.1s`、`lua.chat` | 独立维护 `room_queue`、`on_intercept_command`（仅接管房间播放控制，不碰个人队列）、`ctx.request_control`、`ctx.osd`、`ctx.emit_plugin_event` |
-| **2 号：`plugin:danmaku`**（弹幕） | `danmaku.py`、旧 `core_panel.py` 弹幕逻辑 | `media.loaded` | 异步下载并生成 ASS → `ctx.set_overlay_track("danmaku", path, "B站弹幕")`；禁用时 `clear_overlay("danmaku")` |
-
-> 后续扩展（票根 `.md`、开场打板、跨源评论时间戳、杀戮尖塔片单）均直接实现 `BridgePlugin` 挂载，**无需修改主干协议 v1**。
-
----
-
-## 7. 已定稿的架构决策记录（ADR）
-
-| 决策项 | 定稿结论 | 原因 |
-|---|---|---|
-| 本机通信 | **Windows 仅用 Named Pipe + 随机 Token**（Linux/macOS 用 Unix Socket `0600`），暂不增加 TCP | 与现有 `mpvipc.py` 机制一致，无端口冲突、无防火墙弹窗、减少暴露面 |
-| 域名信任 | **保留现有 `trusted_domains` 白名单**，陌生域名首次播放必须确认（`UNTRUSTED_DOMAIN` → `trust_once: true` + `trust_host` 绑定最终域名） | 与原有安全红线一致，避免任意网页链接或短链接跳转后绕过确认直通 `mpv` / `yt-dlp` |
-| 队列文件锁 | **使用独立锁文件 `queue.lock`**（Windows `msvcrt.locking`），写临时文件后 `os.replace` 原子替换 `queue.json` | 纯标准库零依赖，且避免 Windows 上直接锁目标文件导致 `os.replace` 失败 |
-| 侧边栏唤醒策略 | **打开侧边栏只进入 `standby` 托管态，不自动启动 `mpv`**；仅 `open` / `queue.select` 按需拉起 | 避免用户只想看或整理稍后看片单时弹出播放器窗口 |
-| 协议防超限与超长网址 | 发送前须做最终 UTF-8 字节硬校验（≤ 64 KB）；队列收发按实际 UTF-8 字节动态分批（预算 48 KB，≤ 50 条）；超过 2000 字符的网址与超限单条统一明确拒绝（严禁静默截断破坏链接，离线迁移保留失败条目并提示） | 防止长 URL 被静默截断失效，彻底杜绝任何路径发出超 64 KB 报文 |
-| 队列去重与路径持久化 | 统一按 `client_item_id` 幂等去重（不按 `uri` 覆写不同时间点）；`local_path` 允许存入本机私有 `queue.json`，对外输出统一脱敏 | 保障同视频不同时间点不互相覆盖、重启后续播本地文件且不泄露路径 |
-| 接管暂停与加载确认 | `open` 与 `queue.select` 均须异步等待 `mpv` 确认 `file-loaded` 并返回 `status: "loaded"`（严禁阻塞 `Companion.queue`）；未收到 `loaded` 视为失败且绝不暂停网页 | 防止加载失败误暂停原网页，同时防止等待加载卡死事件循环 |
-
-## 8. 本机数据恢复（Test15）
+## 8. 本机数据恢复
 
 `queue.list`、`queue.library` 和 `history.list` 返回结果可以带一个 `warning` 字符串，供个人面板展示。消息不含路径。暂时无法读取或遇到未来格式时，播放器保留原文件，写操作返回 `STORAGE_ERROR`。格式仍为 v1，也接受没有版本号的早期数据。
 
@@ -391,7 +247,7 @@ class BridgePlugin:
 
 只合并同一份订阅中版本号、总数相同且起始下标连续的页面。若版本不同，从零重读。收到新的首页、退房或重新连接后，丢弃之前尚未返回的后续页。房间版本号只在本机同步插件生命周期内用于比较，同一房间的两位观众不能据此比较谁的数据更新。
 
-## Test15 的桌面片单视图
+## 桌面片单视图
 
 本地连接的首次 `hello` 可在 `payload` 中传入 `"queue_view": "display"`。选择对整条连接有效，后续的 `hello.snapshot.queue`、`queue.list`、`queue.trash.*`、`queue.updated` 和 `state.snapshot.queue` 只发送展示字段。网页条目给出 `host` 和 `title`，省略 `uri` 和 `client_item_id`。桌面端点播、恢复、主动分享均通过条目 ID 请求，原始网址和查询参数留存于本机数据。未指定时保留浏览器扩展需要的既有本地协议。该视图用于减少本机页面能看到的信息，不改变房间内主动分享完整网址的规则。
 
@@ -401,7 +257,7 @@ class BridgePlugin:
 
 `filename_privacy=hash` 继续控制共享代号。房间按 ID 分享，个人片单的 `name` 仍是代号。散场小票用 `playback.title`，不得用 `local_title`。浏览器、插件、公开片单和战报均不使用本机显示名。单独传入 `queue_view=display` 无法获得桌面身份。要连本机也隐藏，请同时设置 `desktop_filenames=no` 和 `filename_privacy=hash`。
 
-## Test15 双窗口的分享确认
+## 双窗口的分享确认
 
 桌面端收到的房间状态带本机 `room_session`。每次收到新的房间快照会换一个值。它只关联本机这次入房，不是凭据，不在房间协议、拖放数据或分享地址中传递。桌面端的入队、聊天、分享、移除、调整顺序和回收站操作带上用户操作时看见的值。不同房间的条目编号可能相同。连接变化时返回 `STALE_ROOM`，清理旧房间的撤销提示，等用户重新确认。
 
@@ -409,7 +265,7 @@ class BridgePlugin:
 - 分享当前影片使用 `room.share {entry, room_session, play_now}`。在开启确认框时记住播放快照的 `entry`。建房勾选也先绑定当时显示的影片，连接成功再带新房间标识提交。加载、换片、结束时无法通过核对，返回 `STALE_MEDIA`，保留已创建的房间。桌面端不接受缺少目标的请求。
 - 原始链接、解析后的播放地址、本地路径保留在本机桥。明确分享链接时按原有规则发出网址，可能包含访问参数，分享前请检查。文件只发送匹配信息，遵循文件名隐私设置。旧 `share_opened_files` 选项仅在独立 mpv 环境生效。
 
-## Test15 的播控目标
+## 播控目标
 
 `control.seek`、`control.toggle_pause`、`control.play`、`control.pause`、`control.rate` 和开始临时倍速的 `control.boost` 可附 `entry`（mpv 编号）、`room_session` 和 `room_item_id`（字符串）。不在房间时后两项为 null。两扇桌面窗口均带上当前目标，操作送达时目标已变化会返回 `STALE_MEDIA` 或 `STALE_ROOM`。旧客户端省略这些字段仍可使用。松开临时倍速无须匹配目标，以免卡在加速状态。
 
@@ -499,7 +355,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - `control.quality` 仍传本机 `entry` 和轨道 `id`。`queued: true` 表示请求已排队，实际选择以播放器后续状态为准。快速连续请求合并到最后选择，换片后丢弃旧请求。检测到持续卡住时会尝试恢复，必要时仅本机重开已确认的片源，可能产生新 `entry`。
 - 同一地址、起点、授权和播放目标的重复在途打开可共享结果。个人点播部分 B 站分 P 或剧集可以在短时切回时复用一次已校验的媒体轨道，仅留在本次 mpv 进程内存。房间、直播和需要额外认证信息的结果不复用。失败时回到常规解析。前端不需要缓存临时地址。
 
-## Test15 的短链接与播放确认
+## 短链接与播放确认
 
 - 仅在主动点播、分享或加入房间片单时查询 b23.tv 指向的地址。本机最多同时保留 4 个不同地址的查询。同一原始地址最多 32 个请求共用正在进行的查询和原始截止时间，各自复核权限。查询到 8 秒后返回 `LOAD_TIMEOUT`。超过上限返回 `BUSY`。解析不阻塞聊天和其他命令，解析成功也要经过原有域名确认。
 - 解析返回后重新核对房间连接、原始条目以及切片权限。过期时返回 `STALE_ROOM`、`STALE_MEDIA` 或 `FORBIDDEN`。新播放操作打断旧操作时仍返回 `LOAD_FAILED`，附 `interrupted: true`，界面不应再提示重试旧网址。
@@ -760,7 +616,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 两项能力各自协商。桌面以 `plugin.call` 调用 `sync`，初始状态和 `room_updated` 中分别读 `afterglow` 和 `chain`。对应字段缺失或为空就隐藏该入口。浏览器扩展不能读取完整记录或写入活动。离房、重连、换会话时清空缓存。
 
-```json
+```jsonl
 {"plugin_id":"sync","action":"room.afterglow","args":{"op":"get","room_session":"0123456789abcdef01234567"}}
 {"plugin_id":"sync","action":"room.afterglow","args":{"op":"submit","room_session":"0123456789abcdef01234567","round":"0123456789abcdef","text":"镜头转回车站的时候我才懂","mood":"moved"}}
 {"plugin_id":"sync","action":"room.chain","args":{"op":"pick","room_session":"0123456789abcdef01234567","round":"fedcba9876543210","id":17}}

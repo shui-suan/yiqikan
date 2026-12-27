@@ -31,7 +31,9 @@
 | VLC | Separate window and companion panel | Sync local files and fine-tune audio delay for Bluetooth headphones. |
 | MPC-HC / MPC-BE | Separate window and companion panel | Keep your preferred video renderer and switch audio tracks for local files. |
 
-Change players under **偏好设置 → 播放器** and restart Yiqikan. Selecting a local player skips the mpv download. Setup still verifies yt-dlp for every player. Start playback from Yiqikan to use the companion panel.
+Change players under **偏好设置 → 播放器** and restart Yiqikan. Selecting a local player skips the mpv download. Start playback from Yiqikan to use the companion panel.
+
+**In a fresh build from this branch**, launch `Yiqikan.exe` to choose an existing player or install bundled mpv with optional yt-dlp. For the published v0.13.0 ZIP above, use `Setup.cmd` first.
 
 - **Queue a season.** Drop a folder to add its videos in episode order. With mpv, paste a share message or a Bilibili BV code, check the link and click **选集…**. Pick up to 200 episodes from supported Bilibili collections or public YouTube playlists.
 - **Catch a line.** Press `J` for audio tracks, audio delay and subtitle timing. If text looks garbled, choose **换编码** to change the encoding without editing the original file. Open the flag menu for chapters or use `PageUp` and `PageDown`.
@@ -118,6 +120,6 @@ Run in an empty folder. After extraction, run Setup.cmd from the new folder.
 | [Plugin kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin format](docs/MARKET.md) |
 | [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
 
-[Build from source](packaging/BUILD.md) · [Contribute](CONTRIBUTING.md) · [Run tests](acceptance/README.md) · [Past releases](https://github.com/shui-suan/yiqikan/releases)
+[Documentation index (中文)](docs/README.md) · [Build from source](packaging/BUILD.md) · [Contribute](CONTRIBUTING.md) · [Run tests](acceptance/README.md) · [Past releases](https://github.com/shui-suan/yiqikan/releases)
 
 When [reporting a bug](https://github.com/shui-suan/yiqikan/issues/new/choose), include both versions, how you connected and steps to reproduce. Remove personal information. Please report security issues privately through the [security policy](SECURITY.md). Project code is licensed under [GPL-3.0](LICENSE). See [third-party components](packaging/THIRD_PARTY.md) for redistribution details.

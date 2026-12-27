@@ -1,5 +1,7 @@
 # Test14 协作接口
 
+> **历史归档 · Test14**　本文保留当时的版本与操作。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
+
 基线 e5cd381。窗口宿主和平台解析在 feature/test14-host，桌面 UI 在 feature/test14-ui，同步、片单、桥接与客户端在 integration/test14。新字段缺失时沿用旧行为。
 
 ## 页面与插件

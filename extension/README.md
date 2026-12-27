@@ -2,7 +2,7 @@
 
 在 Windows 的 Chrome 或 Edge 中打开一起看侧边栏，选择「加入我的片单」或「加入房间片单」。两种操作都保留网页和播放器当前的播放状态，即使房间片单为空，也不会自动开播。
 
-支持 B 站 BV / av 视频、分 P、番剧、数字直播间和 YouTube 视频页。只有点击「选集」才读取公开分集列表。使用浏览器投送功能时，扩展和本机组件需要分别安装。
+支持 B 站 BV / av 视频、分 P、番剧、数字直播间和 YouTube 视频页。含播放列表的链接还可用于选集。只有点击「选集」才读取公开分集列表。使用浏览器投送功能时，扩展和本机组件需要分别安装。
 
 ## 在 Chrome / Edge 中加载与登记
 
@@ -11,6 +11,8 @@
 3. 按使用的播放器选择以下一种登记方式。登记后点浏览器工具栏中的「一起看」，打开侧边栏。如已打开，请点「重连」。
 
 ### 桌面便携版
+
+支持[组件管理](../desktop/host/README.md#组件管理)的桌面宿主可在用户明确同意后登记本机桥。登记仅作用于当前 Windows 用户，仍需按上面的步骤在浏览器中加载扩展。未提供登记入口的版本可以使用下列命令。
 
 在包含 `Yiqikan.exe` 和 `desktop.json` 的便携版根目录打开 PowerShell，运行以下命令。仅在希望关联浏览器时执行。
 
@@ -60,6 +62,7 @@ python register_host.py
 
 ```powershell
 node --test acceptance/bridge.test.mjs acceptance/browser-send.test.mjs
-python -B tests/test_browser_send.py
-python -B tests/test_native_host.py --standby-only
+python -B -X utf8 tests/test_browser_send.py
+python -B -X utf8 tests/test_native_host.py --standby-only
+python -B -X utf8 tests/test_register_host.py
 ```

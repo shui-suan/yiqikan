@@ -2,6 +2,22 @@
 
 一个 WinForms 窗口：上面是 WebView2 加载的本地页面（`desktop/app/`），中间嵌一个 mpv（`--wid`）。页面只管界面，播放、片单和房间都交给后端的本机桥，令牌和本地路径留在窗口程序里。
 
+### 组件管理
+
+标准便携包在两窗的 `window.state.components` 返回 true。组件目录固定为当前安装的 `app/`，由宿主管理，不接收网页提供的路径、地址、命令、校验值或注册表键。网页只在用户明确点击后发起写操作。
+
+|命令|参数与结果|
+|---|---|
+|`window.components`|空对象。按需校验，返回 items、engine、builtin_active、resolver_source 和 task。请勿轮询。|
+|`window.component_install`|id 为 mpv、yt-dlp、deno 或 browser。原文件不匹配或浏览器已关联另一份安装时，须经用户确认再附 replace 为 true。|
+|`window.component_cancel`|传当前下载的 id。仅在 cancellable 为 true 时可用。|
+|`window.component_remove`|只接受 browser，仅撤销本安装的用户级 Chrome 和 Edge 本机桥登记。|
+|`window.component_progress`|两窗共享的进度事件。含 id、phase、received、total、cancellable、error、active、restart_required。结束后重新查一次组件列表。|
+
+组件状态包括 installed、missing、mismatch、unsafe，浏览器还有 other。任务按需依次经过 checking、downloading、verifying、activating，登记时为 registering，取消中为 cancelling，终态为 done、failed、cancelled。错误只返回固定 code 和 message。程序更新和组件安装互斥。下载来源、长度及 SHA-256 固定在 ComponentFiles.cs，校验归档和目标文件后在同一目录原子替换。安装解析器或 Deno 后，宿主通过私有请求刷新当前 mpv，下一次打开链接即可使用。外部播放器的能力保持原样。安装内置播放器不更改播放偏好。
+
+浏览器登记会校验便携包文件并创建固定来源的本机桥。用户仍需在浏览器内加载随包的扩展，见 [扩展指南](../../extension/README.md)。
+
 ## 构建
 
 只用 Windows 自带的 .NET Framework 4.x C# 编译器，不需要 Visual Studio。源码限 C# 5 语法。

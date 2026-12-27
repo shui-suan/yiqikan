@@ -58,6 +58,21 @@ namespace Yiqikan
                 }
                 return;
             }
+            if (s.NeedsPlayer)
+            {
+                using (var prompt = new FirstPlayer(s))
+                    if (prompt.ShowDialog() != DialogResult.OK) return;
+                try
+                {
+                    s = Settings.Load(args);
+                    if (s.NeedsPlayer) throw new Exception("播放器不可用，请重新选择或运行 Setup.cmd。");
+                }
+                catch (Exception e)
+                {
+                    MessageBox.Show(e.Message, "一起看", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+            }
             var main = new MainWindow(s);
             Application.Run(main);
             // 先断开桥、停掉播放器，再等用户确认错误，避免对话框期间继续播放或自动重启。
@@ -71,7 +86,7 @@ namespace Yiqikan
     {
         public string Ui, Page, Mpv, MpvConfig, Data, Title, AppVersion;
         public string BrowserArguments = "";         // 测试用，只有 --debug 时才读
-        public bool Debug, ChoosePlayer, Fallback;
+        public bool Debug, ChoosePlayer, Fallback, NeedsPlayer;
         public string BundledMpv, Engine = "mpv";
         public bool External { get { return Engine != "mpv"; } }
         public bool UseBundled()
@@ -127,7 +142,14 @@ namespace Yiqikan
             if (!File.Exists(s.Mpv) || (s.Fallback && !PlayerChoice.Bundled(s.Mpv)))
             {
                 if (File.Exists(Path.Combine(dir, "Setup.cmd")) && File.Exists(Path.Combine(dir, "setup_media.py")))
+                {
+                    if (!Array.Exists(args, arg => arg.StartsWith("--", StringComparison.Ordinal)) && Components.Standard(s))
+                    {
+                        s.NeedsPlayer = true;
+                        return s;
+                    }
                     throw new Exception("请双击同目录的 Setup.cmd，选择电脑上已有的播放器或下载内置组件。");
+                }
                 throw new Exception("找不到播放器，请运行 Yiqikan.exe --choose-player 重新选择或完整解压。");
             }
             return s;

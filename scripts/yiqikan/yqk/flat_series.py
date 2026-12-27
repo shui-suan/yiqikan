@@ -1,14 +1,13 @@
 """Read a public YouTube playlist using only the shipped flat metadata tool."""
 import asyncio
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 
 from .common import BridgeError, as_pos
+from .components import verified
 from .media import EXTRACTOR_HINT
 from .public_list import MAX_ITEMS, safe_title
 
@@ -41,24 +40,9 @@ def _tool():
 def _checked_tool():
     if os.environ.get("YQK_DESKTOP_YTDLP") == "missing":
         raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
-    try:
-        exe = _tool()
-        if os.environ.get("YQK_DESKTOP_YTDLP") == "adjacent":
-            for folder in reversed(exe.parents):
-                attrs = folder.lstat()
-                if not stat.S_ISDIR(attrs.st_mode) or getattr(attrs, "st_file_attributes", 0) & 0x400:
-                    raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
-        info = exe.lstat()
-        if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size < 64 * 1024 * 1024
-                and not getattr(info, "st_file_attributes", 0) & 0x400):
-            digest = hashlib.sha256()
-            with exe.open("rb") as f:
-                for chunk in iter(lambda: f.read(128 * 1024), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() == _TOOL_SHA256:
-                return exe
-    except OSError:
-        pass
+    exe = _tool()
+    if verified(exe, _TOOL_SHA256):
+        return exe
     raise BridgeError("SERIES_TOOL", EXTRACTOR_HINT)
 
 

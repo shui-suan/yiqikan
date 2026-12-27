@@ -1,5 +1,7 @@
 # 一起看 v0.10.0（Test18）预览版 · 中键切换界面、波浪进度条与双窗口改进
 
+> **历史归档 · Test18**　本文保留当时的版本与操作。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
+
 **[下载 Windows x64 客户端](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-v0.10.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.10.0/Yiqikan-v0.10.0-Win64-Online.zip.sha256)** · [与 v0.9.0 比较](https://github.com/shui-suan/yiqikan/compare/v0.9.0...v0.10.0)
 
 **首次使用请先运行 `Setup.cmd`，再打开 `Yiqikan.exe`。** 客户端适用于 Windows 10 / 11 x64，需安装 Microsoft Edge WebView2 Runtime。请将整个联网便携包解压到可写的新目录。首次准备会下载并校验 mpv 和 yt-dlp，完成后可直接启动。升级用户请先看下方的迁移说明。

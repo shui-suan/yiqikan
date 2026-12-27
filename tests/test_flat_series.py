@@ -23,7 +23,8 @@ class Flat(unittest.IsolatedAsyncioTestCase):
             player = Path(tmp).resolve() / "mpv.exe"
             tool = player.with_name("yt-dlp.exe")
             tool.write_bytes(b"approved")
-            approved = flat.hashlib.sha256(tool.read_bytes()).hexdigest()
+            import hashlib
+            approved = hashlib.sha256(tool.read_bytes()).hexdigest()
             with patch.dict(os.environ, YQK_DESKTOP_MPV=str(player), YQK_DESKTOP_YTDLP="adjacent"), \
                     patch.object(flat, "_TOOL_SHA256", approved):
                 self.assertEqual(flat._checked_tool(), tool)

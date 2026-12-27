@@ -328,6 +328,7 @@ namespace Yiqikan
 
         readonly Settings settings;
         readonly UpdateNotice updates;
+        readonly Components components;
         readonly WebView2 web = new WebView2();
         readonly VideoSurface video = new VideoSurface();
         readonly Timer pointer = new Timer { Interval = 100 };
@@ -367,6 +368,7 @@ namespace Yiqikan
             settings = s;
             updates = new UpdateNotice(s.AppVersion, SendState,
                 () => BeginInvoke(new Action(QuitApplication)), state => Send("window.update_progress", state));
+            components = new Components(s, ReloadComponent, state => Send("window.component_progress", state));
             wide = s.Dual;
             Text = s.Title;
             if (s.Dual) ShowInTaskbar = false;      // 双窗口时任务栏按钮归面板窗，放映窗挂在它名下
@@ -652,12 +654,12 @@ namespace Yiqikan
                                 "minimized", panel != null && (panelHidden ? WindowState : panel.WindowState) == FormWindowState.Minimized,
                                 "player", playerRunning, "bridge", bridge != null && bridge.Ready,
                                 "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden, "seam", Seam(),
-                                "updates", updates.State(), "aspect", Math.Round(filmAspect, 4),
+                                "updates", updates.State(), "components", components.Available, "aspect", Math.Round(filmAspect, 4),
                                 "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(), "aspect", Math.Round(filmAspect, 4),
+                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(), "components", components.Available, "aspect", Math.Round(filmAspect, 4),
                             "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
@@ -678,6 +680,9 @@ namespace Yiqikan
         // 只检查网页入口。本机路径只取自原生文件框或系统拖入的文件对象。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
+            if (type.Trim().Equals("components.reload", StringComparison.OrdinalIgnoreCase))
+                throw new AppError("BAD_REQUEST", "只允许宿主刷新组件。");
+            if (type.StartsWith("window.component", StringComparison.Ordinal)) Components.Validate(type, payload);
             if (LocalDocument.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
                 LocalDocument.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出");
@@ -720,7 +725,8 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
-                if ((LocalDocument.For(type) != null || type == "window.open_folder" || type == "window.drop") && msg.ContainsKey("payload") &&
+                if ((LocalDocument.For(type) != null || type == "window.open_folder" || type == "window.drop" ||
+                     type.StartsWith("window.component", StringComparison.Ordinal)) && msg.ContainsKey("payload") &&
                     !(msg["payload"] is Dictionary<string, object>))
                     throw new AppError("BAD_REQUEST", "文件选择参数必须是对象");
                 CheckWebRequest(type, payload);
@@ -807,6 +813,17 @@ namespace Yiqikan
             return Json.Obj("networks", entries);
         }
 
+        async Task<bool> ReloadComponent(string id)
+        {
+            if (closing || bridge == null || !bridge.Ready) return false;
+            try
+            {
+                var reply = bridge.Request("components.reload", Json.Obj("id", id));
+                return await Task.WhenAny(reply, Task.Delay(10000)) == reply && Json.Bool(Json.Dict(await reply), "active");
+            }
+            catch (Exception) { return false; } // The verified file is still available on next start.
+        }
+
         async Task<object> OnWindowRequest(string type, Dictionary<string, object> p, bool fromPanel = false)
         {
             if (settings.External && (type == "window.video" || type == "window.light" || type == "window.track"))
@@ -853,9 +870,18 @@ namespace Yiqikan
                 case "window.close":
                     BeginInvoke(fromPanel ? new Action(QuitApplication) : new Action(Close));
                     return null;
+                case "window.components":
+                case "window.component_install":
+                case "window.component_cancel":
+                case "window.component_remove":
+                    if (closing || (updates.Busy && type != "window.components" && type != "window.component_cancel"))
+                        throw new AppError("UPDATE_BUSY", "正在退出或更新程序，请稍后重试。");
+                    return await components.Request(type, p);
                 case "window.update_start":
                 case "window.update_cancel":
                 case "window.update_install":
+                    if (components.Busy && type != "window.update_cancel")
+                        throw new AppError("COMPONENT_BUSY", "请等待当前组件操作结束。");
                     if (closing) throw new AppError("UPDATE_STATE", "正在退出。");
                     return updates.Request(type, p);
                 case "window.update_auto":
@@ -2048,6 +2074,7 @@ namespace Yiqikan
                 return;
             }
             closing = true;
+            components.Dispose();
             updates.Dispose();
             Hide();
             if (panel != null) panel.Hide();

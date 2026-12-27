@@ -1,10 +1,10 @@
 首次使用
 
 1. 使用 Windows 10 或 11 x64，并确认已安装 Microsoft Edge WebView2 Runtime。把整个压缩包解压到一个能写入的新目录。
-2. 双击 Setup.cmd 选择播放器。首次使用按回车选内置 mpv，也可输入列表编号，或按 P 粘贴本机播放器主程序的完整路径。请核对路径，只确认信任的程序。选择本机播放器会跳过 mpv 下载。
+2. 双击 Yiqikan.exe。首次启动没有播放器时，点击「下载内置播放器」即可安装 mpv。想看在线影片，请保留同时安装 yt-dlp 的勾选。也可以点「选择已有播放器…」直接选用电脑上的程序，跳过下载。请只选择信任的程序。
    · 想用内嵌画面或播放网址，请选内置 mpv 或已安装的 mpv.exe。确认后会运行所选本机 mpv 检查兼容性。检测失败可重新运行 Setup.cmd，输入 0 改用内置版。
    · VLC、MPC-HC、MPC-BE 在独立窗口播放本机文件。同看时，参与者各自需要匹配的本机文件，播放进度可能略有偏差。
-3. 脚本会从 GitHub 下载缺少的固定组件并校验。所有模式都需要 yt-dlp.exe。准备完成后双击 Yiqikan.exe，用 media 里的 SyncCheck.mkv 试播。以后可直接启动 Yiqikan.exe，无需另装 Python。
+3. 进入一起看后，用 media 里的 SyncCheck.mkv 试播。缺少解析组件时也可双击 Setup.cmd 选择播放器并补齐 yt-dlp。脚本会从 GitHub 下载所缺的指定版本并校验。无需另装 Python。
 
 离线准备或下载失败
 

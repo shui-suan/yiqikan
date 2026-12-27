@@ -36,6 +36,12 @@ def as_file(obj):
     return json.dumps(obj, ensure_ascii=False)
 
 
+def reviewed(info, **extra):
+    item = info["manifest"]
+    return dict(id=item["id"], version=item["version"], grants=item["permissions"],
+                sha256=info["sha256"], revision=info["revision"], **extra)
+
+
 class SchemaTests(unittest.TestCase):
     def test_generator_deterministic(self):
         packages = [s.package(p.read_bytes()) for p in
@@ -158,6 +164,66 @@ class StoreTests(unittest.TestCase):
 
     def enabled(self):
         return active(self.market.local.load()[0])
+
+    def test_activate_switches_slot_and_recovers_grants_in_one_write(self):
+        self.assertTrue(self.cmd("list")["can_activate"])
+        self.install(THEMES[0], "1.0.0")
+        pid = THEMES[1]
+        info = self.cmd("detail", id=pid)
+        self.assertTrue(info["can_activate"])
+        result = self.cmd("activate", **reviewed(info))
+        self.assertEqual(result, dict(id=pid, enabled=True, added=True, revision=2))
+        self.assertFalse(self.cmd("detail", id=THEMES[0])["enabled"])
+        values = dict(info["settings"], hue=77)
+        self.cmd("configure", id=pid, revision=2, settings=values, grants=[])
+        self.cmd("toggle", id=THEMES[0], enabled=True)
+        pending = reviewed(self.cmd("detail", id=pid))
+        self.assertEqual(self.cmd("activate", **pending),
+                         dict(id=pid, enabled=True, added=False, revision=5))
+        self.assertEqual(self.enabled()["theme"], values)
+        self.assertFalse(self.cmd("detail", id=THEMES[0])["enabled"])
+
+    def test_activate_rechecks_consent_and_prevents_implicit_upgrade(self):
+        self.install(REST, "1.0.0")
+        self.cmd("permissions", id=REST, grants=[])
+        before = self.market.local.path.read_bytes()
+        pending = reviewed(self.cmd("detail", id=REST))
+        for changes in (dict(grants=[]), dict(grants=["playback.clock"]),
+                        dict(grants=["ui.notice"] * 2), dict(grants=["admin"]), dict(revision=None),
+                        dict(revision=True), dict(revision=1), dict(sha256="0" * 64), dict(url="x"),
+                        dict(package=as_file(custom())), dict(enabled=False),
+                        reviewed(self.cmd("detail", id=REST, version="1.1.0"))):
+            with self.subTest(changes=changes), self.assertRaises(BridgeError):
+                self.cmd("activate", **dict(pending, **changes))
+        for field in pending:
+            with self.subTest(field=field), self.assertRaises(BridgeError):
+                self.cmd("activate", **{k: v for k, v in pending.items() if k != field})
+        self.assertEqual(self.market.local.path.read_bytes(), before)
+        self.cmd("activate", **pending)
+        self.assertEqual(self.cmd("detail", id=REST)["installed"], "1.0.0")
+        with self.assertRaises(BridgeError) as exc:
+            self.cmd("activate", **pending)
+        self.assertEqual(exc.exception.code, "STALE")
+
+    def test_activate_offline_requires_exact_review_and_preserves_previous(self):
+        initial = custom()
+        local = as_file(initial)
+        info = self.cmd("inspect", package=local)
+        self.assertTrue(info["can_activate"])
+        payload = reviewed(info, package=local)
+        with self.assertRaises(BridgeError):
+            self.cmd("activate", **dict(payload, package=as_file(dict(initial, name="changed"))))
+        self.assertFalse(self.market.local.path.exists())
+        self.cmd("activate", **payload)
+        self.cmd("permissions", id=initial["id"], grants=[])
+        updated = as_file(dict(initial, version="1.1.0"))
+        self.install(initial["id"], "1.1.0", "update", updated)
+        latest = reviewed(self.cmd("inspect", package=updated), package=updated)
+        with self.assertRaises(BridgeError):
+            self.cmd("activate", **dict(latest, package=local))
+        self.assertFalse(self.cmd("activate", **latest)["added"])
+        self.cmd("rollback", id=initial["id"])
+        self.assertEqual(self.cmd("detail", id=initial["id"])["installed"], initial["version"])
 
     def test_list_settings_are_opt_in_and_match_detail(self):
         for invalid in (1, 0, "yes", None, {}, []):
@@ -746,6 +812,28 @@ class StoreTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_activate_failed_save_keeps_previous_effect_and_emits_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = Mock()
+            bridge.store.dir = tmp
+            runtime = Runtime(bridge)
+            first = reviewed(await runtime.request("detail", {"id": THEMES[0]}))
+            second = reviewed(await runtime.request("detail", {"id": THEMES[1]}))
+            bridge.emit_entry.reset_mock()
+            self.assertTrue((await runtime.request("activate", first))["added"])
+            self.assertCountEqual([call.args[0] for call in bridge.emit_entry.call_args_list],
+                                  ["appearance.updated", "plugin.event"])
+            previous = runtime.service.local.path.read_bytes()
+            visible = runtime.appearance()
+            bridge.emit_entry.reset_mock()
+            self.assertEqual((await runtime.request("activate", second)).code, "STALE")
+            second = reviewed(await runtime.request("detail", {"id": THEMES[1]}))
+            with patch("yqk.queue_store.os.replace", side_effect=OSError("full")):
+                self.assertEqual((await runtime.request("activate", second)).code, "STORAGE_ERROR")
+            self.assertEqual(runtime.service.local.path.read_bytes(), previous)
+            self.assertEqual(runtime.appearance(), visible)
+            bridge.emit_entry.assert_not_called()
+
     async def test_clock_readout_is_local_resettable_and_does_not_change_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             bridge = Mock()

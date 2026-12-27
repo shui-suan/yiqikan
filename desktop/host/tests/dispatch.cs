@@ -424,6 +424,19 @@ class DispatchChecks
     static void Main()
     {
         NetworkAddresses();
+        MainWindow.CheckWebRequest("window.components", Json.Obj());
+        foreach (string component in new[] { "mpv", "yt-dlp", "deno", "browser" })
+        {
+            MainWindow.CheckWebRequest("window.component_install", Json.Obj("id", component, "replace", false));
+            foreach (string field in new[] { "url", "path", "args", "sha256", "manifest", "registry" })
+                Reject(() => MainWindow.CheckWebRequest("window.component_install",
+                    Json.Obj("id", component, field, "x")), "BAD_REQUEST");
+        }
+        MainWindow.CheckWebRequest("window.component_remove", Json.Obj("id", "browser"));
+        Reject(() => MainWindow.CheckWebRequest("window.component_remove", Json.Obj("id", "mpv")), "BAD_REQUEST");
+        Reject(() => MainWindow.CheckWebRequest("window.component_install", Json.Obj("id", "../deno")), "BAD_REQUEST");
+        Reject(() => MainWindow.CheckWebRequest("window.component_install", Json.Obj("id", "mpv", "replace", 1)), "BAD_REQUEST");
+        Reject(() => MainWindow.CheckWebRequest("components.reload", Json.Obj("id", "yt-dlp")), "BAD_REQUEST");
         SubstituteRequests();
         FolderRequests();
         string dir = Path.Combine(Path.GetTempPath(), "yqk-dispatch-" + Guid.NewGuid().ToString("N"));

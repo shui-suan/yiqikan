@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 DEFAULT_TIMEOUT = 900  # The desktop-ui browser suite alone can take more than five minutes.
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar ballot spire_map spire_client social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
-flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
+components flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks local_inputs playback_tools verify"""
 
 
@@ -91,6 +91,8 @@ def programs(group, env):
         yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
         yield "update_download", [*PY, "desktop/host/tests/test_update_download.py"], {}
         yield "update_worker", [*PY, "desktop/host/tests/test_update_worker.py"], {}
+        yield "component_files", [*PY, "desktop/host/tests/test_component_files.py"], {}
+        yield "browser_link", [*PY, "desktop/host/tests/test_browser_link.py"], {}
         yield "setup_engines", [*PY, "tests/test_setup_engines.py"], {"YIQIKAN_TEST_MPV": env["YQK_MPV"]}
         yield "window", [*PY, "desktop/host/tests/test_window.py"], {}
         yield accept("surface_input")

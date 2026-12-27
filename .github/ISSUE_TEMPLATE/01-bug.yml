@@ -4,16 +4,29 @@ body:
   - type: markdown
     attributes:
       value: |
-        尽量使用随包的 `media/SyncCheck.mkv` 复现。这里的内容公开可见，请遮住整行邀请、连接码、私人地址、路径、聊天和网址凭证。请勿上传 `data/` 目录。
+        尽量使用随包的 `media/SyncCheck.mkv` 复现。这里的内容公开可见，请遮住整行邀请、连接码、私人地址、路径、聊天和网址凭证。请勿上传 `data/`、个人资料备份或完整日志。
         如果涉及未授权访问或隐私泄露，请改用[安全反馈渠道](https://github.com/shui-suan/yiqikan/blob/main/SECURITY.md)。
   - type: input
     id: environment
     attributes:
       label: 使用环境与版本 / Environment and versions
       description: 同看问题请写明两端和独立服务端的版本。扩展问题请写明浏览器。
-      placeholder: Windows 11 x64，双方均为 v0.8.0 双窗口版
+      placeholder: Windows 11 x64，双方均为 v0.13.0 双窗口版，内置 mpv
     validations:
       required: true
+  - type: dropdown
+    id: player
+    attributes:
+      label: 使用的播放器 / Player
+      description: 若两端使用不同播放器，请在复现步骤中分别注明。
+      options:
+        - 内置 mpv
+        - 自选本机 mpv
+        - VLC
+        - MPC-HC
+        - MPC-BE
+        - 独立 mpv 插件
+        - 其他或不涉及播放
   - type: dropdown
     id: connection
     attributes:

@@ -423,6 +423,26 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.request("list"))["damaged"])
         await self.verify(None)
 
+    async def test_desktop_only_activation_regrants_and_switches_without_intermediate_state(self):
+        skin = await self.install(HUNTER, action="activate")
+        await self.verify(skin)
+        await self.request("permissions", id=HUNTER, grants=[])
+        await self.verify(None)
+        await self.verify(await self.install(SLANT))
+        info = await self.request("detail", id=HUNTER)
+        consent = dict(id=HUNTER, version=info["manifest"]["version"],
+                       grants=info["manifest"]["permissions"], sha256=info["sha256"], revision=info["revision"])
+        with self.assertRaises(BridgeError):
+            await self.bridge.command("market.activate", consent, "entry:browser")
+        self.assertFalse(self.events)
+        activated = await self.request("activate", **consent)
+        self.assertFalse(activated["added"])
+        self.assertEqual(activated["revision"], info["revision"] + 1)
+        await self.verify(skin)
+        self.restart()
+        await self.bridge._market().request("_startup", {})
+        await self.verify(skin)
+
     async def test_only_desktop_can_install_and_events_use_plugins_subscription(self):
         with self.assertRaises(BridgeError):
             await self.bridge.command("market.install", {}, "entry:browser")

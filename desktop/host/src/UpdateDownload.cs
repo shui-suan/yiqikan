@@ -41,7 +41,7 @@ namespace Yiqikan
             return row != null && row.TryGetValue(key, out value) ? value : null;
         }
 
-        sealed class Asset
+        internal sealed class Asset
         {
             public string Url, Hash;
             public int Size;
@@ -95,7 +95,7 @@ namespace Yiqikan
             }
         }
 
-        static async Task Copy(HttpClient client, Asset source, Stream output, Action<long, long> progress,
+        internal static async Task Copy(HttpClient client, Asset source, Stream output, Action<long, long> progress,
                                CancellationToken token)
         {
             bool asset = source.Hash != null;

@@ -1,5 +1,7 @@
 # Test10 桌面接入约定
 
+> **历史归档 · Test10**　本文保留当时的版本与操作。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
+
 配合窗口分支的 `docs/TEST10_HOST_API.md` 使用。页面通过 `client.request` 发请求，通过 `client.onEvent` 收取 `{ type, payload }`。以下为联调目标，完成情况以分支实测为准。
 
 ## 观看历史

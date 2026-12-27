@@ -10,7 +10,7 @@ body:
     id: context
     attributes:
       label: 使用场景 / What are you trying to do?
-      description: 你在哪里遇到了不便？如果是文档建议，欢迎附上对应页面。
+      description: 请注明入口和播放器。涉及组件安装、插件或更新时，可补充使用的包类型和想省掉哪一步。文档建议可附对应页面。
       placeholder: 例如，朋友第一次加入房间时，找不到下一步该点哪个按钮。
     validations:
       required: true

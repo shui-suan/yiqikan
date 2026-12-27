@@ -1,0 +1,41 @@
+# 一起看文档
+
+[项目首页](../README.md) · [English](../README_EN.md) · [下载已发布版本](https://github.com/shui-suan/yiqikan/releases/latest) · [安全反馈](../SECURITY.md)
+
+第一次用请从[桌面版使用指南](GUIDE.md)开始。这里的接口说明跟随源码更新。要核对已安装的版本，请在仓库选择对应的版本标签。
+
+## 播放和联机
+
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 选播放器、导入整季、调音画、邀请朋友 | [桌面版使用指南](GUIDE.md) · [PotPlayer 支持边界](POTPLAYER.md) |
+| 让浏览器把视频发到片单 | [Chrome / Edge 扩展与本机桥](../extension/README.md) |
+| 给自己已有的 mpv 装 Lua 插件 | [独立 mpv 插件](mpv-plugin.md) |
+| 诊断组件、检查存档格式、迁移电脑 | [诊断与修复](DOCTOR.md) · [备份和还原个人资料](PROFILE_BACKUP.md) |
+| 自建独立房间服务 | [部署步骤](../packaging/secure-server-guide.txt) · [服务运行与维护](SERVER_OPERATIONS.md) |
+
+## 制作和分享
+
+- [陪看票工坊](REPLAY_STUDIO.md)介绍如何打点、出题和查看回执。
+- [插件市场开发指南](MARKET.md)和[模板](../market/templates/)介绍各类声明式插件、权限与校验。
+- [像素形象规范](AVATAR.md)说明动作、帧和调色板如何对应。
+
+## 开发与排查
+
+- [参与贡献](../CONTRIBUTING.md) · [单项测试](../tests/README.md) · [分组验收](../acceptance/README.md) · [构建与打包](../packaging/BUILD.md)
+- [本机桥协议](BRIDGE_PROTOCOL.md)用于控制本机播放、查询片单和管理插件。窗口消息、原生文件框、应用更新和[组件管理](../desktop/host/README.md#组件管理)由[桌面宿主](../desktop/host/README.md)处理。
+- [房间协议](PROTOCOL.md)说明客户端与服务端之间的同步、能力协商和版本兼容。
+
+## 历史版本与验证记录
+
+旧版说明、接口草案和测试结果按原地址保留。排查旧版本时可按下表回看。
+
+**Test18**　[v0.13.0 放映路线、选集与自选播放器](TEST18_NEXT.md) · [v0.12.0 像素放映厅与形象工坊](TEST18_HALL.md) · [v0.11.0 分 P 与进度条预览](TEST18_PARTS.md) · [v0.10.1 更新提示](TEST18_UPDATE.md) · [v0.10.0 中键与双窗口](TEST18_RELEASE.md) · [缓冲与同步实测](TEST18_SYNC.md) · [性能与回归记录](TEST18_CORE.md)
+
+**Test16**　[v0.9.0 主题与弹幕工坊](TEST16_RELEASE.md)
+
+**Test15**　[插件市场与双窗口](TEST15_RELEASE.md) · [验证记录](TEST15_REPORT.md) · [开发记录](TEST15_PROGRESS.md)
+
+**Test14**　[协作接口](TEST14_API.md) · [宿主接口](TEST14_HOST_API.md)
+
+**Test10**　[客户端约定](TEST10_CLIENT_API.md) · [宿主约定](TEST10_HOST_API.md)

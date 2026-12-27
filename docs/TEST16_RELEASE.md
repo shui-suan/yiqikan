@@ -1,5 +1,7 @@
 # 一起看 v0.9.0（Test16）预览版 · 四款主题、双轨进度条与弹幕工坊
 
+> **历史归档 · Test16**　本文保留当时的版本与操作。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
+
 **[下载 Windows x64 客户端](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.9.0/Yiqikan-v0.9.0-Win64-Online.zip.sha256)** · [与 v0.8.0 比较](https://github.com/shui-suan/yiqikan/compare/v0.8.0...v0.9.0)
 
 **首次启动请先运行 `Setup.cmd`。** 在 Windows 10 / 11 x64 上，把联网便携包完整解压到一个可写的新目录。脚本会从上游下载并校验 mpv 和 yt-dlp，完成后双击 `Yiqikan.exe`。以后可直接运行。需安装 Microsoft Edge WebView2 Runtime。

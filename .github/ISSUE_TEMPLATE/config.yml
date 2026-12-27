@@ -6,3 +6,6 @@ contact_links:
   - name: 桌面版使用指南 · Desktop guide
     url: https://github.com/shui-suan/yiqikan/blob/main/docs/GUIDE.md
     about: 查看联机方式、缺片处理、播放快捷键和安装排查。
+  - name: 文档导航 · Documentation
+    url: https://github.com/shui-suan/yiqikan/blob/main/docs/README.md
+    about: 查找组件诊断、备份恢复、插件示例、协议和旧版说明。

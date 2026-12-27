@@ -1,6 +1,6 @@
 # 参与一起看
 
-[项目首页](README.md) · [English quick start](README_EN.md) · [使用指南](docs/GUIDE.md) · [安全问题](SECURITY.md)
+[项目首页](README.md) · [English quick start](README_EN.md) · [文档导航](docs/README.md) · [使用指南](docs/GUIDE.md) · [安全问题](SECURITY.md)
 
 第一次参与，可以复现一个问题、补充一段安装说明，或和朋友用两台电脑试一次同步播放。做这些事都不用先编译桌面版。
 
@@ -14,7 +14,7 @@
 
 例如，下面这段描述能帮助其他人在相同条件下复测。请用你自己观察到的结果替换示例。
 
-> 两台电脑都是 Windows 11 x64，客户端均为 v0.8.0，通过局域网同看测试片。房主在第 20 秒暂停，预期两端都暂停。房主画面停下，朋友一端继续播放。重复 3 次，出现 1 次。
+> 两台电脑都是 Windows 11 x64，客户端均为 v0.13.0，使用内置 mpv，通过局域网同看测试片。房主在第 20 秒暂停，预期两端都暂停。房主画面停下，朋友一端继续播放。重复 3 次，出现 1 次。
 
 ## 从源码开始
 
@@ -27,13 +27,20 @@ git switch -c fix/queue-history
 python -B -X utf8 acceptance/test_privacy.py
 ```
 
-最后一条命令仅使用 Python 标准库和临时数据，检查隐藏文件名后待机、播放、加载失败三种状态下的响应。看到 `Ran 3 tests` 和 `OK` 即可。无需安装 mpv 或登记浏览器扩展。
+最后一条命令仅使用 Python 标准库和临时数据，检查待机、播放、加载失败、搜索与回收站、桌面本机显示和浏览器订阅之间的隐私边界。输出 `OK` 即通过。无需安装 mpv 或登记浏览器扩展。
 
 ## 代码从哪里看
 
-- **桌面客户端**　[放映窗口](desktop/host/)由 C# 和 WebView2 承载，[界面](desktop/app/ui/)用 JavaScript 和 CSS 编写。[本机客户端](desktop/app/client.js)把操作交给本机桥。打开源码中的 `desktop/app/ui/preview.html` 可切换 9 种模拟状态，预览不连接真实播放器。
-- **播放与房间**　[mpv 入口](scripts/yiqikan/main.lua)启动[伴随程序](scripts/yiqikan/yiqikan_companion.py)。播放和片单逻辑在 [yqk](scripts/yiqikan/yqk/)，同步和弹幕在[内置插件](scripts/yiqikan/yqk/plugins/)，独立服务入口见 [yiqikan_secure_server.py](scripts/yiqikan/yiqikan_secure_server.py)。
-- **扩展与市场**　[浏览器扩展](extension/)通过[本机组件](scripts/yiqikan/native_host.py)通信。只想做一个休息提醒或弹幕预设时，从[市场模板](market/templates/)开始即可，无需改动播放器。
+| 想改什么 | 代码入口 |
+| --- | --- |
+| 窗口、原生文件框、应用更新、组件安装 | [C# 宿主](desktop/host/README.md)接收 `window.*`。下载、校验和备份在宿主侧完成。 |
+| 桌面交互 | [界面](desktop/app/ui/)通过 [client.js](desktop/app/client.js) 调用宿主或本机桥。`desktop/app/ui/preview.html` 提供模拟场景。 |
+| 多播放器、音画工具与字幕 | [播放器适配](scripts/yiqikan/yqk/player_adapter.py)、[播放工具](scripts/yiqikan/yqk/playback_tools.py)、[字幕](scripts/yiqikan/yqk/subtitles.py)、[轨道记忆](scripts/yiqikan/yqk/track_preferences.py)。先检查 `player.capabilities`。 |
+| 片单、分享与直播 | [个人片单](scripts/yiqikan/yqk/queue_store.py)、[选集](scripts/yiqikan/yqk/series.py)、[公开片单](scripts/yiqikan/yqk/public_list.py)、[直播](scripts/yiqikan/yqk/live.py)。 |
+| 房间与异步陪看 | [同步插件](scripts/yiqikan/yqk/plugins/sync.py)、[服务端](scripts/yiqikan/yqk/server.py)、[投票](scripts/yiqikan/yqk/ballot.py)、[路线](scripts/yiqikan/yqk/spire_map.py)、[盲评与接龙](scripts/yiqikan/yqk/social.py)、[陪看票](scripts/yiqikan/yqk/replay_format.py)。 |
+| 其他入口 | [独立 mpv 脚本](scripts/yiqikan/main.lua)启动[伴随程序](scripts/yiqikan/yiqikan_companion.py)。[浏览器扩展](extension/)经[本机转发器](scripts/yiqikan/native_host.py)连接。[加密独立服务](scripts/yiqikan/yiqikan_secure_server.py)可单独部署。 |
+| 插件与离线工坊 | 从[九类模板](market/templates/)和[市场校验器](scripts/yiqikan/yqk/market/schema.py)开始。参见[像素工坊](tools/avatar_studio.html)和[安利票根工坊](tools/replay_studio.html)。 |
+| 诊断与迁移 | [只读诊断及降级](docs/DOCTOR.md)、[资料备份及还原](docs/PROFILE_BACKUP.md)。 |
 
 ## 按改动选择检查
 
@@ -42,18 +49,25 @@ python -B -X utf8 acceptance/test_privacy.py
 | 改动范围 | 先读什么 | 可以先做的检查 |
 | --- | --- | --- |
 | 播放、片单与本机控制 | [本机桥协议](docs/BRIDGE_PROTOCOL.md) | `python -B -X utf8 tests/test_bridge.py` |
+| 外部播放器和播放工具 | [播放功能与兼容](docs/BRIDGE_PROTOCOL.md#播放功能与兼容) | `python -B -X utf8 tests/test_player_adapter.py` 与 `python -B -X utf8 tests/test_playback_tools.py` |
+| 选集与本机导入 | [个人片单](docs/BRIDGE_PROTOCOL.md#桌面多集与个人片单) | `python -B -X utf8 tests/test_series_queue.py` 与 `python -B -X utf8 tests/test_local_inputs.py` |
+| 宿主更新与组件 | [宿主说明](desktop/host/README.md) | 在 Windows 运行 `python -B -X utf8 desktop/host/tests/test_update_worker.py` 和 `python -B -X utf8 desktop/host/tests/test_component_files.py` |
 | 房间同步与重连 | [房间协议](docs/PROTOCOL.md) | `python -B -X utf8 tests/test_integration.py` |
 | 房间状态与隐私 | [同步插件](scripts/yiqikan/yqk/plugins/sync.py) | `python -B -X utf8 tests/test_room_reports.py` |
+| 路线、陪看票和社交活动 | [放映路线](docs/BRIDGE_PROTOCOL.md#放映路线) | `python -B -X utf8 tests/test_spire_map.py`、`python -B -X utf8 tests/test_replay_format.py`、`python -B -X utf8 tests/test_social.py` |
 | 市场插件与索引 | [插件开发指南](docs/MARKET.md) | `python -B -X utf8 tools/build_market.py --check` |
 | 桌面布局与样式 | [桌面界面说明](desktop/app/ui/README.md) | 在本地预览中切换演示场景 |
-| 扩展与片单交互 | [浏览器扩展](extension/README.md) | 用 Node.js 24 运行 `node --test acceptance/bridge.test.mjs` |
+| 扩展与片单交互 | [浏览器扩展](extension/README.md) | 用 Node.js 24 运行 `node --test acceptance/bridge.test.mjs acceptance/browser-send.test.mjs` |
 | 打包脚本与随包说明 | [构建指南](packaging/BUILD.md) | `python -B -X utf8 tests/test_packaging.py` |
 | 文档与下载链接 | [版本发布页](https://github.com/shui-suan/yiqikan/releases) | 对照附件名与界面文字，预览 Markdown，核对相对链接和中英文步骤 |
+
+涉及组件安装、写注册表、升级、还原或存档迁移的检查，请在隔离目录或测试账户运行。确认取消、联网失败和回滚不会影响日用程序与资料。
 
 房间集成测试使用本机服务端和模拟播放器。页面预览使用模拟数据。真实播放、跨机同步和双窗口操作需要单独验证。
 
 - 新增随包后端脚本时，请核对 [backend-files.txt](packaging/backend-files.txt)。
 - 更新已发布的市场插件时，保留旧版本，增加新版本并按[开发指南](docs/MARKET.md)重新生成索引。`--check` 只校验，不写文件。
+- 文档内容变更时，请更新[文档导航](docs/README.md)，保留历史发布页引用的原文件及路径。避免给独立开发包增加包内不存在的相对链接。
 - 扩大检查范围时，可查阅[单项测试](tests/README.md)和[分组验收](acceptance/README.md)。例如，`python -B -X utf8 acceptance/verify.py core` 可以检查后端核心功能，无需桌面安装包。
 
 ## 提交拉取请求

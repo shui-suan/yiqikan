@@ -22,7 +22,7 @@
 }
 ```
 
-也可复制[休息提醒](../market/templates/break.yqk.json)、[弹幕预设](../market/templates/danmaku.yqk.json)、[斜切进度条](../market/templates/seekbar.yqk.json)、[波浪进度条](../market/templates/wavebar.yqk.json)、[主题配色](../market/templates/theme.yqk.json)或[形象](../market/templates/avatar.yqk.json)模板。预设只定义元数据、类型和数字参数。形象包另附一张静态 PNG。宿主不接受 JavaScript、Python、Lua、表达式、外部资源、命令、回调、自定义 HTML 或 CSS。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
+也可复制[休息提醒](../market/templates/break.yqk.json)、[弹幕预设](../market/templates/danmaku.yqk.json)、[斜切进度条](../market/templates/seekbar.yqk.json)、[波浪进度条](../market/templates/wavebar.yqk.json)、[主题配色](../market/templates/theme.yqk.json)、[画面](../market/templates/video.yqk.json)、[音效](../market/templates/audio.yqk.json)、[字幕](../market/templates/subtitle.yqk.json)或[形象](../market/templates/avatar.yqk.json)模板。预设只定义元数据、类型和数字参数。形象包另附一张静态 PNG。宿主不接受 JavaScript、Python、Lua、表达式、外部资源、命令、回调、自定义 HTML 或 CSS。插件无权访问片单、用户身份、视频标题、聊天、播放器文件和网络。旧版 Python 内置插件仍使用原有的可信注册表。
 
 ### 字段
 
@@ -103,7 +103,7 @@
 
 ### 画面色彩预设
 
-[画面模板](../market/templates/video.yqk.json)提供四个必填偏移量，依次控制亮度、对比度、饱和度和伽马。清单只能提交这四个整数。拒绝滤镜字符串、着色器、额外参数和命令。仅支持 `player.capabilities.video_color === true` 的本机 mpv，在 VLC 和 MPC 伴侣模式下保留已安装的设置，不改变画面。新版市场界面需单独接入这一组。
+[画面模板](../market/templates/video.yqk.json)提供四个必填偏移量，依次控制亮度、对比度、饱和度和伽马。清单只能提交这四个整数。拒绝滤镜字符串、着色器、额外参数和命令。仅支持 `player.capabilities.video_color === true` 的本机 mpv，在 VLC 和 MPC 伴侣模式下保留已安装的设置，不改变画面。在「插件市场 → 外观 → 画面」切换预设，点「原画」即可恢复。
 
 | 预设 | 亮度 | 对比度 | 饱和度 | 伽马 |
 | --- | ---: | ---: | ---: | ---: |
@@ -141,7 +141,7 @@ python -B tools/build_market.py --validate market/templates/break.yqk.json
 
 ### 从模板创建可安装的插件
 
-以下命令在独立目录中创建八种示例插件。导入时要使用支持相应类型的客户端。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
+以下命令在独立目录中创建九种示例插件。导入时要使用支持相应类型的客户端。若同名版本已存在，命令会保留原文件。发布前请改用自己的标识、署名和参数，写明插件用途及更新记录。
 
 ```powershell
 python -B tools/build_market.py --root my-market --new break --id studio.hourly --name "整点休息" --author "Studio"
@@ -168,7 +168,7 @@ python -B tools/build_market.py --root my-market --check
 3. 审核生成差异，包括作者归属、所有版本、权限与更新说明。审核后才可按仓库权限流程发布。生成工具只在本机写入文件，不调用 Git，也不会上传。
 4. 新客户端手动刷新时固定读取 `https://raw.githubusercontent.com/shui-suan/yiqikan/main/market/index.v3.json`。仅当服务返回 404 时回退读取 `index.v2.json`。由维护者把该文件发布到仓库 main 后，在线刷新才会拿到新内容。私有部署需在可信宿主源码的 `catalog.py` 中调整固定来源并重新构建，不允许插件传入下载地址。
 
-完整目录 `index.v3.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。形象、音效和字幕预设只进入 v3。`index.v2.json` 保留两类进度条、主题、弹幕和提醒，避免图片大小超出旧版限制。v0.9.0 读取混合目录时会先核对元数据、摘要和标识冲突，再跳过未知的 `wavebar`，继续展示支持的插件。给原有的 `seekbar` 多加字段会使 v0.9.0 拒绝整个目录。构建工具、离线导入和安装仍严格拒绝不支持的类型。
+完整目录 `index.v3.json` 沿用 schema 1 和 API 1，历史对照优先使用上次发布的完整目录。形象、音效、字幕和画面预设只进入 v3。`index.v2.json` 保留两类进度条、主题、弹幕和提醒，避免图片大小超出旧版限制。v0.9.0 读取混合目录时会先核对元数据、摘要和标识冲突，再跳过未知的 `wavebar`，继续展示支持的插件。给原有的 `seekbar` 多加字段会使 v0.9.0 拒绝整个目录。构建工具、离线导入和安装仍严格拒绝不支持的类型。
 
 若仓库中有休息提醒或弹幕预设，生成器会把这两类另存为兼容目录 `index.json`。请勿手工把新类型加入兼容目录，v0.8.0 遇到未知类型会拒绝整份索引。
 
@@ -177,12 +177,10 @@ python -B tools/build_market.py
 python -B tools/build_market.py --check
 ```
 
-以下回归测试和桌面验收需要完整源码、mpv 与测试素材。独立开发包不含这些文件。
+下面的验证需要完整源码。用 Python 3.13 或更新版本运行第一条命令即可检查索引和六组市场测试，包含九种模板安装、权限变更和失败回滚。真实播放器测试还需准备 mpv 与测试视频。独立开发包不含这些验收程序。
 
 ```powershell
-python -B tests/test_market_tools.py
-python -B tests/test_market.py
-python -B tests/test_market_seekbar.py
+python -B acceptance/verify.py market
 python -B tests/test_danmaku.py
 $env:YQK_WATCH_TEST = "1"
 python -B acceptance/test_player.py
@@ -258,6 +256,25 @@ python -B acceptance/test_player.py
 
 默认取第 1 行中间的正面静止格。空白时回退到有可见像素的格子。长边最多 48 像素，极长的文字占用较大时缩到最多 40 像素，每页仍为 12 项，不提高 64 KiB 的通信限制。图片由已校验的本机包或目录生成，不读取外部路径、不联网、不发送给房间。已安装条目显示当前版本，更新和回退后会随版本切换。
 
+### 确认一次并启用
+
+桌面端读取 `market.detail` 或用 `market.inspect` 预览离线包，然后展示插件、作者、版本、用途和全部所需权限。如果 `active_other` 有值，同时说明启用会停用哪一款。用户取消时不发写请求。
+
+当列表或详情顶层的 `can_activate` 为 `true` 且用户已明确同意全部权限时，发送一次 `market.activate`。以下是从用户刚刚确认的详情 `info` 组装载荷的例子。`sourceText` 仅用于离线导入，须沿用预览时的原始 JSON 文本。
+
+```js
+function activationFor(info, sourceText) {
+  const { id, version, permissions } = info.manifest
+  const payload = { id, version, sha256: info.sha256, revision: info.revision, grants: permissions }
+  if (sourceText !== undefined) payload.package = sourceText
+  return payload
+}
+```
+
+- 首次安装与同槽替换在一次写入中完成，返回 `{"id":"studio.hourly","enabled":true,"added":true,"revision":1}`。重新授权并启用当前版本时 `added` 为 `false`，保留原参数和回退副本。启用形象只加入衣柜，穿上共享仍须单独确认。启用弹幕预设不会代开内置弹幕。
+- `revision` 必须是确认时读到的整数，`sha256` 是规范化清单的摘要。权限不完整、多报或重复会返回 `INVALID_PACKAGE`。收到 `STALE` 或 `CONFLICT` 时请重新读取和核对，不能自动重试。不同版本须单独走更新或回退。校验或写入失败时不提交任何修改。
+- 旧桥没有 `can_activate` 时，首次安装沿用 `market.install`，已授权的插件用 `market.toggle`。单独保存权限的 `market.permissions` 和 `market.configure` 继续保留原语义，补授权后需主动启用。
+
 ### 操作
 
 `revision` 由读取结果返回。界面写操作应携带该值，发生 `STALE` 时先重新读取，禁止自动重放。
@@ -279,6 +296,7 @@ python -B acceptance/test_player.py
 | `market.avatars` | 不传参数。只列已授权且启用的形象。`items` 按图像摘要去重，各项含 `id`、`name`、`author`、`art`。 |
 | `market.avatar` | 通过 `id` 读取当前可用形象的 `png`、`name` 和 `art`。停用、撤权或卸载后不可再读取。两项也返回 `revision` 和 `issue`。 |
 | `market.inspect` | `package` 为离线 JSON 文本，返回预览，未确认不会安装。 |
+| `market.activate` | 必填 `id`、`version`、`sha256`、`revision` 和 `grants`，离线导入附 `package`。确认后安装或重新启用当前版本。 |
 | `market.install` | `id`、`version`、`sha256`、`grants`，离线时另附 `package`。明确同意全部所需权限后生效。 |
 | `market.toggle` | `id` 与布尔值 `enabled`。 |
 | `market.settings` | `id` 和完整 `settings`。回到默认值时取消该字段的自定义覆盖。 |

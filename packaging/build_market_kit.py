@@ -54,9 +54,12 @@ def build(destination):
             z.extractall(folder)
         out = folder / KIT
         run(out, "--check", "--against", "market/index.v3.json")
+        subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "tools/avatar_example.py",
+                        "guest.png", "--character", "capybara"], cwd=out, check=True, timeout=30)
         for kind in TEMPLATES:
             pid = "studio." + kind
-            run(out, "--root", "trial", "--new", kind, "--id", pid, "--name", kind, "--author", "Studio")
+            art = ("--png", "guest.png") if kind == "avatar" else ()
+            run(out, "--root", "trial", "--new", kind, "--id", pid, "--name", kind, "--author", "Studio", *art)
             run(out, "--validate", f"trial/packages/{pid}/1.0.0.yqk.json")
         run(out, "--root", "trial")
         run(out, "--root", "trial", "--check")

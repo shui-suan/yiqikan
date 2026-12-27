@@ -33,6 +33,23 @@ class CatalogToolTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0 if ok else 2, proc.stdout + proc.stderr)
         return proc.stdout if ok else proc.stderr
 
+    def test_avatar_example_exports_valid_walk_and_action_sheets_without_overwrite(self):
+        for character, height in (("conductor", 192), ("capybara", 576), ("astronaut", 576)):
+            with self.subTest(character=character):
+                png = self.folder / f"角色 {character}.png"
+                command = [sys.executable, "-I", "-B", "-X", "utf8", str(ROOT / "tools/avatar_example.py"), png]
+                if character != "conductor":
+                    command += ["--character", character]
+                subprocess.run(command, cwd=self.folder, check=True, timeout=10)
+                raw = png.read_bytes()
+                self.assertEqual(int.from_bytes(raw[20:24], "big"), height)
+                pid = "studio." + character
+                self.run_tool("--new", "avatar", "--id", pid, "--name", character, "--author", "Studio", "--png", png)
+                self.run_tool("--validate", self.root / "packages" / pid / "1.0.0.yqk.json")
+                png.write_bytes(b"previous art")
+                self.assertEqual(subprocess.run(command, cwd=self.folder, capture_output=True, timeout=10).returncode, 2)
+                self.assertEqual(png.read_bytes(), b"previous art")
+
     def test_templates_load_from_index_and_offline(self):
         offline = Market(self.folder / "offline")
         templates = {"break": "休息一下", "danmaku": "轻松弹幕", "seekbar": "斜切外观",
@@ -47,8 +64,10 @@ class CatalogToolTests(unittest.TestCase):
             data = path.read_text(encoding="utf-8")
             info, _ = offline.dispatch("inspect", {"package": data})
             self.assertEqual(info["manifest"]["name"], name)
-            offline.dispatch("install", dict(id=pid, version="1.0.0", package=data, sha256=info["sha256"],
-                                             grants=info["manifest"]["permissions"]))
+            result, _ = offline.dispatch("activate", dict(id=pid, version="1.0.0", package=data,
+                                                          sha256=info["sha256"], revision=info["revision"],
+                                                          grants=info["manifest"]["permissions"]))
+            self.assertEqual(result, dict(id=pid, enabled=True, added=True, revision=info["revision"] + 1))
         self.assertFalse(self.index.exists())
         self.assertFalse(self.full.exists())
         self.run_tool()

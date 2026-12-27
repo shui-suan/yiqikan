@@ -64,6 +64,7 @@ def input_files(deps):
 HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/PlayerChoice.cs", "src/Program.cs",
         "src/ReplayFile.cs", "src/FolderPicker.cs",
         "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/Hall.cs", "src/UpdateNotice.cs",
+        "src/Components.cs", "src/ComponentFiles.cs", "src/BrowserLink.cs", "src/FirstPlayer.cs",
         "src/UpdateDownload.cs", "src/UpdateInstall.cs", "src/UpdateWorker.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")
 
 
@@ -308,7 +309,7 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--server-only", action="store_true")
-    mode.add_argument("--online", type=online_name, metavar="vX.Y.Z", help="联网便携包，首次运行 Setup.cmd 准备播放组件")
+    mode.add_argument("--online", type=online_name, metavar="vX.Y.Z", help="联网便携包，首次打开可选播放器，也可使用 Setup.cmd")
     parser.add_argument("--dual", action="store_true", help="桌面包默认启用独立面板和放映窗")
     args = parser.parse_args()
     if sys.version_info < (3, 13):

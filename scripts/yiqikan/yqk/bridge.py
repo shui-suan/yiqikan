@@ -25,6 +25,7 @@ from functools import partial
 from . import plugin as plugins_
 from . import queue_store
 from . import comments
+from . import components
 from . import subtitles
 from .common import (APP_VERSION, BridgeError, as_number, as_pos, fmt_time, item_label, now,
                      live_page, room_title, web_label, without_paths)
@@ -192,6 +193,7 @@ class Bridge:
         self._caption_files = {}
         self._danmaku_visible = None
         self._deno_warned = False
+        self._managed_deno = None
         self._queue_stamp = None
         self.control = None
         if control:
@@ -207,6 +209,11 @@ class Bridge:
             self.mpv.send_nowait("request_log_messages", "error")
             if "yiqikan-desktop-" in str(self.mpv.path):
                 await self.playback_tools.start()
+                if os.environ.get("YQK_DESKTOP_YTDLP"):
+                    try:
+                        await components.refresh(self, "deno", startup=True)
+                    except (BridgeError, OSError):
+                        log.warning("optional runtime unavailable")
         # Each observer has its own request ID. Queue the registrations together,
         # then wait for all replies before starting the event consumer.
         await asyncio.gather(*(self.mpv.observe(prop) for prop in OBSERVED))
@@ -1126,8 +1133,10 @@ class Bridge:
         host = host_of(url)
         if self._deno_warned or not (host.endswith("youtube.com") or host == "youtu.be"):
             return
-        found = shutil.which("deno")
-        if not found:
+        found = self._managed_deno
+        if found is None:
+            found = shutil.which("deno")
+        if not found and self._managed_deno is None:
             opts = await self.mpv.get("script-opts") or {}
             ytdl = opts.get("ytdl_hook-ytdl_path", "") if isinstance(opts, dict) else ""
             if ytdl:
@@ -1135,8 +1144,9 @@ class Bridge:
                 found = any(os.path.isfile(os.path.join(d, n)) for n in ("deno.exe", "deno"))
         if not found:
             self._deno_warned = True
-            self.sys("看 YouTube 需要 deno：到 github.com/denoland/deno/releases 下载 deno.exe，"
-                     "放到 yt-dlp.exe 同一个文件夹（详见 README）", "error")
+            self.sys("部分 YouTube 视频需要 Deno，请到插件中心的组件页安装或修复。"
+                     if os.environ.get("YQK_DESKTOP_YTDLP") else
+                     "部分 YouTube 视频需要 Deno，请按说明安装到 yt-dlp 所在目录。", "error")
 
     # ================================================================ playing
     def trusted(self, uri):
@@ -1529,6 +1539,10 @@ class Bridge:
         """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
         for it. Raises BridgeError."""
         local_names = origin == "entry:desktop" and getattr(self, "_local_names", False)
+        if kind == "components.reload":
+            if origin != "entry:desktop" or set(payload) != {"id"}:
+                raise BridgeError("FORBIDDEN", "仅限桌面宿主刷新组件。")
+            return {"active": await components.refresh(self, payload["id"])}
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot(local_names=local_names)}

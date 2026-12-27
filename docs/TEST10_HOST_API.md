@@ -1,5 +1,7 @@
 # Test10 底层接口约定（Claude 负责实现）
 
+> **历史归档 · Test10**　本文保留当时的版本与操作。当前用法请看[文档导航](README.md)和[使用指南](GUIDE.md)。
+
 页面通过现有的 `client.request(type, payload)` 和 `client.onEvent` 使用下面这些能力。页面永远拿不到本机路径和令牌，这条不变。
 
 ## 一、观看历史（后端本机桥）

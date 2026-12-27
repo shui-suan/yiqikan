@@ -13,16 +13,17 @@
 - Windows 10 / 11
 - mpv 0.38 或更新
 - **Python 3.8 或更新**，安装时勾选 **Add Python to PATH**。只用标准库，不用 `pip install` 任何东西
-- 看 YouTube 还需要 **deno**（见下文）
+- 在线播放需要 mpv 能找到 `yt-dlp.exe`。YouTube 可能还需要 `deno.exe`，参见[在线播放](#在线播放)。
 
 ## 安装
 
 1. 把本仓库整个文件夹放到 `mpv.exe` 所在目录下，文件夹可命名为 `yiqikan_plugin`。以下安装路径均相对于该 mpv 目录。
-2. 双击 `install.bat`。它会：
+2. 先关闭 mpv，用普通用户身份双击 `install.bat`。安装程序会执行以下操作。
    - 把 `scripts\yiqikan` 复制到 `portable_config\scripts\yiqikan`；
    - 第一次安装时，把配置模板复制到 `portable_config\script-opts\yiqikan.conf`（已有就不覆盖；新增的配置项不写也有默认值）；
    - 如果有旧的 `bilibili_danmaku.lua`，问你要不要改名停用（插件自带的弹幕支持分P，旧脚本不支持；两个都开会出现两层弹幕）。
-3. 打开 mpv，按回车，粘贴一个视频网址。
+   - 检查 Python 并提示在线播放组件是否在 mpv 目录。安装脚本不下载这些组件。最后询问是否登记当前用户的 Chrome / Edge 本机桥。
+3. 打开 mpv，按回车，输入 `/help` 复核安装。在线播放可用后再粘贴视频网址。
 
 如需卸载，先在已登记的脚本目录运行 `python register_host.py --remove` 取消浏览器登记（未登记可跳过）。关闭 mpv，备份个人配置，再移除 `portable_config\scripts\yiqikan` 文件夹。面板的登录数据另存于 `portable_config\yiqikan-browser`，请勿公开分享。
 
@@ -42,7 +43,7 @@
 ## 旧版面板
 
 默认不启动。按 **Alt+p** 打开或隐藏；想每次自动打开，把 `panel` 加进配置里的 `plugins`。
-它只显示房间里的内容，以后会被浏览器侧边栏取代。
+面板管理房间内容。浏览器扩展则有自己的侧边栏，可管理个人待播列表。
 
 - 在面板里可以加入或自己开房间、聊天、管理房间片单、去 B站 / YouTube 选片、看评论。
 - 位置 `panel_dock`：`right`（mpv 右边，默认）、`left`（左边）、`inside`（盖在 mpv 里面）；也可以输入 `/panel left` 当场换。
@@ -98,7 +99,7 @@ Syncplay 的旧写法 `/qa`、`/qas`、`/qs`、`/qd`、`/ql`、`/r`、`/rd` 也�
 
 - 手动安装脚本的默认配置会分享**文件名**、大小和时长等信息。房间片单不包含本机完整路径。
 - 每个人在自己的 `media_dirs`（会找子文件夹）和最近打开过文件的文件夹里按文件名找。找不到会提示，放好后输入 `/rescan`。
-- 如要隐藏文件名，请在各端统一设置 `filename_privacy = hash`。浏览器侧边栏也会显示隐私别名。桌面便携版默认已开启这一设置。
+- 如要隐藏文件名，请在各端统一设置 `filename_privacy = hash`。浏览器侧边栏也会显示隐私别名。桌面便携版默认使用 `hash` 对外分享，同时在本机显示可解析的纯文件名。`desktop_filenames = no` 只改变桌面本机显示。
 - 在房间里把文件拖进 mpv，**默认只有你自己看**，别人看不到文件名；想一起看就输入 `/share`。
   喜欢以前那样拖进来就一起放：`share_opened_files = yes`（只分享打开的那一个，一起拖进来的其他文件不会分享）。
 
@@ -109,11 +110,10 @@ Syncplay 的旧写法 `/qa`、`/qas`、`/qs`、`/qd`、`/ql`、`/r`、`/rd` 也�
 - 按 `v` 或面板上的「弹幕」按钮开关。
 - 房间聊天会作为弹幕飘过画面上方（`chat_danmaku = no` 可关）。
 
-## YouTube
+## 在线播放
 
-- 播放还是交给 mpv 自带的 yt-dlp。新版 yt-dlp 需要 **deno** 才能完整支持 YouTube：
-  到 <https://github.com/denoland/deno/releases> 下载 `deno-x86_64-pc-windows-msvc.zip`，
-  解压出 `deno.exe`，放到 `yt-dlp.exe` 同一个文件夹（通常就是 mpv 文件夹）。没放的话，放 YouTube 时插件会提示。
+- 独立 mpv 由内置的 `ytdl_hook` 调用外部解析器。请从 [yt-dlp 发布页](https://github.com/yt-dlp/yt-dlp/releases)获取对应平台的可执行文件，核对校验值后，把 `yt-dlp.exe` 放在 `mpv.exe` 旁或使用已有的受信任配置。
+- YouTube 解析需要 JavaScript 运行时时，Windows x64 可从 [Deno 发布页](https://github.com/denoland/deno/releases)获取 `deno-x86_64-pc-windows-msvc.zip`，核验后将 `deno.exe` 放在 `yt-dlp.exe` 旁。更新组件后重开 mpv。桌面便携版使用随包配置，其[组件管理](../desktop/host/README.md#组件管理)与此脚本分开。
 - 需要代理时，在配置里写 `proxy = http://127.0.0.1:端口`，会同时用于 yt-dlp、旧版面板和弹幕下载。
 
 ## 开服务器
@@ -126,7 +126,7 @@ Syncplay 的旧写法 `/qa`、`/qas`、`/qs`、`/qd`、`/ql`、`/r`、`/rd` 也�
 
 - 浏览器里确认「允许这个网站」只管那一次、那一个网站。b23.tv 短链接先看它跳到哪里再决定要不要问你，看不出来也会问。
 - 房间里任何人都能往列表里加网址，mpv 会去打开它，所以只有 `trusted_domains` 里的网站会被自动打开。
-  本地文件条目只有文件名，插件只会在你的媒体文件夹里找。
+  同看本地文件时只交换匹配信息，不上传视频。接收端在自己的媒体目录等本机位置查找。
 - 面板里的网站（B站、YouTube 等）只能做两件事：把视频加入列表、切换面板页面。聊天、控制播放、开服务器这些只有插件自己的房间页能做；网站的脚本也拿不到和插件通信的接口。
 - 面板浏览器开着一个只监听本机（127.0.0.1）的调试端口，插件靠它控制面板。本机的其他程序理论上也能连上它，所以面板浏览器用的是单独的配置目录，和你平时的 Edge 分开。
 

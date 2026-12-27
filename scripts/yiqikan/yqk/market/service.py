@@ -13,7 +13,7 @@ from .state import BLOCKED, LocalState, enable, make_release, metadata, options
 
 PAGE = 12
 THEME_PRESETS = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink", "yiqikan.velvet")
-ACTIONS = ("install", "update", "toggle", "permissions", "settings", "configure",
+ACTIONS = ("activate", "install", "update", "toggle", "permissions", "settings", "configure",
            "rollback", "uninstall", "repair")
 
 
@@ -304,6 +304,28 @@ def _install(action, pid, payload, catalog, state):
     enable(state, pid, item["enabled"])
 
 
+def _activate(pid, payload, catalog, state):
+    """Commit exactly one reviewed release and its grants under the store lock."""
+    required = {"id", "version", "sha256", "grants", "revision"}
+    if (set(payload) - {"package"} != required or type(payload["revision"]) is not int
+            or ("package" in payload and not isinstance(payload["package"], str))):
+        bad("请重新查看插件和所需权限")
+    row = state["installed"].get(pid)
+    if row is None:
+        _install("install", pid, payload, catalog, state)
+    else:
+        # A newer catalog entry, a previous release, or a same-ID offline package
+        # cannot turn an enable request into an implicit upgrade or replacement.
+        current = metadata(row)
+        if payload["version"] != current["version"] or payload["sha256"] != row["release"]["sha256"]:
+            conflict()
+        if "package" in payload and s.digest(_package(payload["package"], catalog)) != payload["sha256"]:
+            conflict()
+        row["grants"] = s.permissions(current["kind"], payload["grants"], required=True)
+        enable(state, pid, True)
+    return {"id": pid, "added": row is None, "enabled": True}
+
+
 def _change(action, payload, catalog, state):
     if action == "repair":
         if payload.get("confirm") is not True:
@@ -311,6 +333,8 @@ def _change(action, payload, catalog, state):
         return
     pid = s.identifier(payload.get("id"))
     rows = state["installed"]
+    if action == "activate":
+        return _activate(pid, payload, catalog, state)
     if action in ("install", "update"):
         _install(action, pid, payload, catalog, state)
         return
@@ -398,9 +422,13 @@ class Market:
             return result, state
         catalog, warnings = self.catalog.load()
         if action in ACTIONS:
-            state = self.local.transaction(lambda data: _change(action, payload, catalog, data),
-                                           payload.get("revision"), repair=action == "repair")
-            return {"revision": state["revision"]}, state
+            result = {}
+
+            def change(data):
+                result.update(_change(action, payload, catalog, data) or {})
+
+            state = self.local.transaction(change, payload.get("revision"), repair=action == "repair")
+            return dict(result, revision=state["revision"]), state
         state, issue = self.local.load(reuse=True)
         if action == "list":
             if self.summaries[0] is not catalog:
@@ -411,7 +439,7 @@ class Market:
             result = _detail(local["id"], state, catalog, payload, local)
         else:
             result = _detail(s.identifier(payload.get("id")), state, catalog, payload)
-        result.update(revision=state["revision"], api=s.API, damaged=bool(issue),
+        result.update(revision=state["revision"], api=s.API, can_activate=True, damaged=bool(issue),
                       issue=issue, blocked=BLOCKED.get(issue), warnings=warnings)
         # The response must not give the caller a mutable reference into a
         # previously verified package, including the nested permission array.

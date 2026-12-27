@@ -31,7 +31,9 @@
 | VLC | 独立窗口 + 一起看小面板 | 同步本机影片，给蓝牙耳机调声音早晚 |
 | MPC-HC / MPC-BE | 独立窗口 + 一起看小面板 | 用熟悉的渲染设置看本机影片，切换音轨 |
 
-可以在「偏好设置 → 播放器」换播放器，重启后生效。选本机播放器可跳过 mpv 下载。**所有模式都需要安装脚本校验 yt-dlp**。外部播放器请从一起看打开影片，面板只显示能用的功能。
+可以在「偏好设置 → 播放器」换播放器，重启后生效。选本机播放器可跳过 mpv 下载。外部播放器请从一起看打开影片，面板只显示能用的功能。
+
+**从源码构建的新版**能直接打开 `Yiqikan.exe`，首次使用时选已有播放器，或下载内置 mpv 并选装在线解析器。上方 v0.13.0 下载包仍按原说明运行 `Setup.cmd`。
 
 - **追一整季**　把文件夹拖进窗口，按集数加入个人片单。用 mpv 时，粘贴带标题的分享文案或 BV 号，核对链接后点「选集…」。支持 B 站分 P、番剧、合集和 YouTube 公开播放列表，每次最多选 200 集。
 - **找回一句台词**　按 `J` 换音轨或调整声音、字幕时间。旧字幕乱码时点「换编码」，原文件保持不变。点小旗看章节，`PageUp` / `PageDown` 切章。
@@ -118,6 +120,6 @@
 | [插件开发包 · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [插件规范](docs/MARKET.md) |
 | [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.13.0/Yiqikan-Danmaku-Studio.zip.sha256) | [离线导入](market/README.md#弹幕工坊) |
 
-[从源码构建](packaging/BUILD.md) · [参与开发](CONTRIBUTING.md) · [分组测试](acceptance/README.md) · [历史版本](https://github.com/shui-suan/yiqikan/releases)
+[文档导航](docs/README.md) · [从源码构建](packaging/BUILD.md) · [参与开发](CONTRIBUTING.md) · [分组测试](acceptance/README.md) · [历史版本](https://github.com/shui-suan/yiqikan/releases)
 
 [反馈问题](https://github.com/shui-suan/yiqikan/issues/new/choose)时请附上两端版本、连接方式和复现步骤，先隐去私人信息。安全问题请按[安全指南](SECURITY.md)私下报告。项目代码采用 [GPL-3.0](LICENSE)，随包组件见[第三方许可与来源](packaging/THIRD_PARTY.md)。
