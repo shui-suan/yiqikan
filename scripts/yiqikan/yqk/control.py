@@ -23,7 +23,11 @@ log = logging.getLogger("yiqikan.control")
 PROTOCOL = 1
 TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event": "plugins",
          "state.snapshot": "plugins", "appearance.updated": "plugins", "sleep.updated": "playback",
-         "ui.toast": "toast", "history.updated": "history", "bookmark.updated": "playback"}
+         "ui.toast": "toast", "history.updated": "history", "bookmark.updated": "playback",
+         "replay.updated": "playback", "replay.cue": "playback"}
+# A 64 KiB local JSON ticket can grow when encoded inside another JSON
+# message. This exception is never available to a room or a browser entry.
+REPLAY_FRAME = 512 * 1024
 MAX_PENDING_BYTES = 1024 * 1024
 
 
@@ -95,7 +99,7 @@ def parse(line):
     """Returns the request, or raises BridgeError."""
     try:
         msg = json.loads(line.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise BridgeError("BAD_REQUEST", "看不懂的消息")
     if not isinstance(msg, dict):
         raise BridgeError("BAD_REQUEST", "看不懂的消息")
@@ -118,11 +122,11 @@ class Session:
         self.topics = set()
         self.seq = 0
 
-    def send(self, obj):
+    def send(self, obj, *, limit=MAX_LINE):
         data = frame(obj)
-        if len(data) > MAX_LINE:
+        if len(data) > limit:
             data = _fit_snapshot(obj, data)
-        if len(data) > MAX_LINE:
+        if len(data) > limit:
             log.error("message too long: %s %s bytes", obj.get("type") or obj.get("id"), len(data))
             if obj.get("kind") != "res":
                 return
@@ -142,7 +146,8 @@ class Session:
                 data = dict(data, snapshot=_display_snapshot(data["snapshot"]))
             elif kind == "queue.list" or kind.startswith("queue.trash."):
                 data = _display_page(data)
-        self.send(answer(rid, data))
+        limit = REPLAY_FRAME if self.desktop and kind == "replay.export" else MAX_LINE
+        self.send(answer(rid, data), limit=limit)
 
     def event(self, kind, payload):
         if self.display_queue:
@@ -168,12 +173,12 @@ class ControlServer:
             self.endpoint = "\\\\.\\pipe\\" + name
             loop = asyncio.get_running_loop()
             self.server = (await loop.start_serving_pipe(
-                lambda: asyncio.StreamReaderProtocol(asyncio.StreamReader(limit=MAX_LINE), self._client),
+                lambda: asyncio.StreamReaderProtocol(asyncio.StreamReader(limit=REPLAY_FRAME), self._client),
                 self.endpoint))[0]
         else:
             os.makedirs(self.bridge.store.dir, exist_ok=True)
             self.endpoint = os.path.join(self.bridge.store.dir, name + ".sock")
-            self.server = await asyncio.start_unix_server(self._client, path=self.endpoint, limit=MAX_LINE)
+            self.server = await asyncio.start_unix_server(self._client, path=self.endpoint, limit=REPLAY_FRAME)
             os.chmod(self.endpoint, 0o600)
         runtime.register(self.bridge.store.dir, {
             "v": PROTOCOL, "instance_id": self.bridge.instance_id, "pid": os.getpid(),
@@ -205,7 +210,7 @@ class ControlServer:
     def broadcast(self, kind, payload):
         topic = TOPIC.get(kind)
         for s in self.sessions:
-            if topic in s.topics and (kind != "bookmark.updated" or s.desktop):
+            if topic in s.topics and (s.desktop or kind not in ("bookmark.updated", "replay.updated", "replay.cue")):
                 s.event(kind, payload)
 
     async def _client(self, reader, writer):
@@ -234,7 +239,12 @@ class ControlServer:
         """False closes the connection."""
         rid = None
         try:
+            if len(line) > MAX_LINE and (not s.desktop or len(line) > REPLAY_FRAME):
+                raise BridgeError("BAD_REQUEST", "消息太长了")
             msg = parse(line)
+            if len(line) > MAX_LINE and (msg.get("origin") != "entry:desktop" or
+                                         msg.get("type") not in ("replay.import", "replay.export")):
+                raise BridgeError("BAD_REQUEST", "消息太长了")
             rid = msg.get("id")
             if not s.known:
                 payload = msg.get("payload")

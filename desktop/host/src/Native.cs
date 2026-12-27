@@ -2,11 +2,28 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Yiqikan
 {
     static class Native
     {
+        [StructLayout(LayoutKind.Sequential)]
+        struct FileInfoByHandle
+        {
+            public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoByHandle info);
+
+        public static bool SingleLink(System.IO.FileStream stream)
+        {
+            FileInfoByHandle info;
+            return GetFileInformationByHandle(stream.SafeFileHandle, out info) && info.Links == 1;
+        }
+
         public const int WM_DPICHANGED = 0x02E0;
         public const int WM_GETMINMAXINFO = 0x0024;
         public const int RGN_OR = 2, RGN_DIFF = 4;

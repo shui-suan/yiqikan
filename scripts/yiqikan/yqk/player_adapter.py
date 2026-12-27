@@ -20,7 +20,7 @@ def capabilities(engine):
                 quality=embedded, brightness=embedded, danmaku=embedded,
                 online_video=embedded, sleep_fade=embedded,
                 room=True, seek=True, rate=True, source_offset=True,
-                bookmarks=True, sleep_timer=True, volume=True)
+                bookmarks=True, replay=True, sleep_timer=True, volume=True)
 
 
 class MpvAdapter(MpvIpc):
@@ -51,6 +51,7 @@ class ExternalAdapter:
         self._start = 0.
         self._errors = 0
         self._deadline = None
+        self.confirmed_position = None  # Replay waits for the decoder, not the requested seek position.
 
     async def _start_player(self):
         remote = self._create()
@@ -111,7 +112,7 @@ class ExternalAdapter:
         if self._media is None:
             return
         self._deadline = None
-        self._media = self._pending = None
+        self._media = self._pending = self.confirmed_position = None
         self._emit("end-file", playlist_entry_id=self._entry, reason=reason)
         for field in ("path", "time-pos", "duration", "file-size", "playlist-pos", "playlist/0/id"):
             self._update(field, None)
@@ -193,6 +194,7 @@ class ExternalAdapter:
             if self._state["eof-reached"]:
                 await self._load(self._media, "start=%f" % max(0., pos))
                 return
+            self.confirmed_position = None
             await self._remote.seek(max(0., pos))
             self._emit("seek")
             self._update("time-pos", max(0., pos))
@@ -256,6 +258,7 @@ class ExternalAdapter:
             self._emit("playback-restart")
             return
         if not data["loaded"] and not data["ended"]:
+            self.confirmed_position = None
             # A stop/close from the native window is not a natural EOF.
             # Tolerate a short transient during seeks before detaching.
             if self._deadline is None:
@@ -265,10 +268,17 @@ class ExternalAdapter:
             return
         self._deadline = None
         if data["ended"]:
+            self.confirmed_position = self._state.get("duration")
             self._update("time-pos", self._state.get("duration"))
             self._update("eof-reached", True)
             self._update("pause", True)
         elif data["loaded"]:
+            # A paused scrub in the native window does not pass through
+            # _command("seek"). Only use the existing decoder status sample.
+            if (self.confirmed_position is not None and self._state["pause"] and data["paused"]
+                    and self.confirmed_position != data["position"]):
+                self._emit("paused-scrub", playlist_entry_id=self._entry)
+            self.confirmed_position = data["position"]
             self._update("time-pos", data["position"])
             self._update("eof-reached", False)
             self._update("pause", data["paused"])

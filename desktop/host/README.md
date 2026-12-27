@@ -43,7 +43,7 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 
 ## 页面和窗口怎么说话
 
-页面用 `chrome.webview.postMessage({id, type, payload})` 发请求，收到 `{id, ok, data, error}`；推送是 `{event: true, type, payload}`。`window.*` 由窗口处理，其他请求原样转给本机桥（协议见 `docs/BRIDGE_PROTOCOL.md`），但裸 mpv 命令一律拒绝。页面只能来自 `https://ui.yiqikan.example/`（映射到 `ui` 文件夹），不能跳去外部网站、开新窗口、下载文件或申请权限。
+页面用 `chrome.webview.postMessage({id, type, payload})` 发请求，收到 `{id, ok, data, error}`；推送是 `{event: true, type, payload}`。`window.*` 由窗口处理，其余已放行的请求转给本机桥（协议见 `docs/BRIDGE_PROTOCOL.md`）。网页不能发送裸 mpv 命令，也不能直接读写本机文件。页面只能来自 `https://ui.yiqikan.example/`（映射到 `ui` 文件夹），不能跳去外部网站、开新窗口、下载文件或申请权限。
 
 | 请求 | 参数 | 作用 |
 |---|---|---|
@@ -63,6 +63,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
 | `window.open_substitute` | `{room_session, room_item_id}`，两项都用字符串 | 为房间当前缺失影片选择一部本机视频。宿主把所选路径直接交给本机同步插件，网页不能传路径或直接调用 `room.substitute` / `substitute`。确认返回 `{substitute: true}`，等待播放状态就绪。取消返回 `{cancelled: true}` |
 | `window.save_text` | `{text}`，来自 `bookmark.export` 的 `markdown` | 用系统保存框另存 UTF-8 票根，默认文件名 `Yiqikan.md`，上限 64 KiB。只允许本机普通 `.md` 文档，替换已有文档前需确认。只返回 `{saved, cancelled}` |
+| `window.open_replay` | `{entry, offset?}` | 选择一份 `.yqk-replay.json` 票根。`offset` 按秒计，范围为 ±600。成功时返回 `{entry, rev, loaded, offset, count, quizzes, reactions, cancelled: false}`，取消只返回 `{cancelled: true}`。 |
+| `window.save_replay` | `{entry, mode: "create", events?, include_bookmarks?, include_notes?}` 或 `{entry, mode: "receipt", rev}` | 另存分享票根或自己的回执，默认文件名 `Yiqikan.yqk-replay.json`。成功返回 `{saved: true, cancelled: false, count}`，取消返回 `{saved: false, cancelled: true}`。 |
 | `window.drop` | `{mode, to?}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取；`to` 是片单里的零基插入位置。画面因拖放挖空的话顺便恢复 |
 | `window.compact` | `{on, height?}` | 收成面板或展开播放器。`height` 只是面板默认高度，用户拖过面板边框后不再生效 |
 | `window.panel_move` / `window.panel_resize` | `{edge?: "bottom" 或 "top"}` | 按住页面上的标题区或拖动条时调用，交给系统移动窗口或拖边框 |
@@ -82,6 +84,14 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 
 最小示例在 `demo/`：`host-client.js` 包装成 `client.request(type, payload)` 和 `client.onEvent(fn)`，`demo.js` 演示画面跟随占位元素。
 
+## 本机回放票根
+
+使用当前影片的整数 `entry`。创建票根时，传入自编 `events` 或明确选择 `include_bookmarks: true`，也可同时使用。默认不附加书签备注，只有包含书签时才能开启 `include_notes`。导出回执要传入当前轨道的 `rev`，只保存截至当前进度已解锁的原轨事件和本人的反应。票根是明文 JSON，直接查看文件可以读到答案。播放时由本机桥按时间逐步揭晓，网页收不到整份文件或未到时间的答案。
+
+宿主只接受用户在系统对话框里选择的本机普通文件，拒绝网络盘、链接和设备路径。文件限 64 KiB 以内的 UTF-8 文本，含 1 至 200 个事件。宿主直接将原文交给本机桥校验，导出时由桥生成原文，宿主确认覆盖后在同一目录原子替换。页面不能传入文件路径或原文，也不能直接调用 `replay.import`、`replay.export` 或其别名。取消操作不会创建文件或替换已有票根。
+
+两个窗口共用一个文件框。等待用户操作时应暂停页面请求超时，不要自动重试。`BUSY` 表示另一个文件框尚未关闭。`STALE_MEDIA` 或 `STALE_REPLAY` 表示当前影片、连接或票根版本已变，请刷新状态后让用户重新选择。`INVALID_REPLAY` 表示文件编码、大小或内容不符合规范。
+
 ## 窗口大小
 
 播放器大小和面板高度只在用户拖边框松手时记下，存在数据目录的 `window.json`。收起、展开、贴边被挤小、换屏缩放都不改它。无边框面板最下面 4 px 可以拖高度。每次窗口尺寸变化都会在 `desktop.log` 里写一行原因（收起、展开、用户拖动、最大化、换屏缩放、系统……），排查「窗口自己变大小」时先看这里。在 `desktop.json` 里写 `"windows": "dual"` 可以把面板和放映窗分成两个窗口（Test14 试验中，默认关闭），约定见 `docs/TEST14_HOST_API.md`。
@@ -99,6 +109,8 @@ mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或�
 选片和保存都要等待用户在系统窗口中确认。不要给这两个请求设固定的页面超时，也不要自动重试。选片开始时保存当前的 `room_session` 和 `String(current.id)`。确认时若已换片或重连，丢弃旧选择，重新读取房间状态。替代片源仅供当前成员临时跟播。`window.drop` 的 `room` 模式会加入公共片单，不能用于选择替代片源。
 
 在仓库根目录运行 `python -B desktop/host/tests/test_local_files.py`，使用临时目录、回环房间和两个真实 mpv 验证缺片替代及票根保存。加 `--dual` 可从小面板选片，再从放映窗保存票根。测试会短暂打开系统文件框，只向本次测试进程的窗口发送消息。可单独运行 `python -B desktop/host/tests/test_window.py --dispatch` 检查参数和写入保护。
+
+在仓库根目录运行 `python -B desktop/host/tests/test_replay_files.py`，用临时数据和真实播放器检查导入、创建、回执、取消、剧透保护及文件上限。加 `--dual` 可验证双窗互斥。测试会打开系统文件框，请在空闲桌面上运行。
 
 在宿主目录运行 `python tests/test_window.py --updates` 可离线检查版本及附件筛选。加 `--live` 会用 v0.9.0 作为对照查询 GitHub 并验证通知链接，不打开浏览器。
 

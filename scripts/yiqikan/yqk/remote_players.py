@@ -519,10 +519,15 @@ class _Mpc(_Child):
         # Ask for the actual path on every new load, including manual opens.
         if self.loaded and self._verified is None:
             await self._send(0xA0003003)  # GETPLAYLIST
-        if self.loaded and self._verified is not True:
-            return self._changed()
-        if self.loaded and not self.duration:
+        if self.loaded and self._verified and not self.duration:
             await self._send(0xA0003002)  # GETNOWPLAYING
+        # STATE can arrive between the request and its playlist reply.
+        # A missing reply is not a confirmed switch. Report no media until
+        # verified and let the adapter's bounded load/stop timeout apply.
+        if self.loaded and self._verified is not True:
+            result = self._changed()
+            result["changed"] = self._verified is False
+            return result
         return dict(position=self.position, duration=self.duration, paused=self.paused,
                     rate=self.rate, volume=self.volume, muted=self.muted,
                     ended=self.ended, loaded=self.loaded)

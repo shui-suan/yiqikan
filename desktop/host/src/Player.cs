@@ -261,6 +261,8 @@ namespace Yiqikan
         public Action<bool> Changed;
         bool subscribed;
         public bool Ready { get { return link != null && subscribed; } }
+        // A reconnect on the same Bridge object starts a new media-entry namespace.
+        public object Session { get { return Ready ? link : null; } }
 
         public Bridge(string dir) { dataDir = dir; }
 
@@ -365,7 +367,9 @@ namespace Yiqikan
             }
             string id = "d" + (++seq);
             var msg = Json.Obj("v", 1, "kind", "req", "id", id, "type", type, "origin", "entry:desktop", "payload", payload);
-            byte[] frame = LinePipe.Encode(msg, MaxFrame);
+            // The 64 KiB document can expand up to six-fold inside a JSON string.
+            bool replay = type == "replay.import" || type == "replay.export";
+            byte[] frame = LinePipe.Encode(msg, replay ? 512 * 1024 : MaxFrame);
             var done = waiting[id] = new TaskCompletionSource<object>();
             if (!await p.Write(frame))
             {

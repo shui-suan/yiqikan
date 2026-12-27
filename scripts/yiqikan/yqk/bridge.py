@@ -151,6 +151,7 @@ class Bridge:
         self._needs_title = False
         self._quality = QualitySwitch(self)
         self.sleep_timer = SleepTimer(self)
+        self.replay = None  # lazy, desktop-only local timeline
         self._quality_reopen_after = 0.0
         self.market = None
         self._market_file = os.path.join(self.store.dir, "market", "installed.json")
@@ -206,6 +207,8 @@ class Bridge:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
         self.sleep_timer.close()
+        if self.replay:
+            self.replay.clear()
         self._quality.reset()
         log.info("mpv closed, shutting down")
         self._history(end=True)
@@ -513,6 +516,10 @@ class Bridge:
     # ============================================================== mpv events
     async def _on_mpv(self, e):
         name = e.get("event")
+        if name == "paused-scrub":
+            if self.replay and e.get("playlist_entry_id") == self.entry:
+                self.replay.wake(seek=True)
+            return
         if self._removed_entries is not None:
             # stop can complete before the queue has drained even start-file.
             # Neither a late file-loaded nor an EOF may restore or advance it.
@@ -531,6 +538,11 @@ class Bridge:
         attempt = self.loading and self.loading.get("watch")
         if attempt and await attempt.consume(self, e):
             return
+        if self.replay and self.replay.track:
+            if name == "start-file" or (name == "end-file" and e.get("playlist_entry_id", self.entry) == self.entry):
+                self.replay.clear()
+            elif name == "property-change" and e.get("name") in ("pause", "eof-reached", "paused-for-cache"):
+                self.replay.wake()
         if self._previews and name in ("start-file", "end-file"):
             self._previews.clear()
         if name == "property-change":
@@ -622,6 +634,8 @@ class Bridge:
             self._push_playback()
         elif name == "seek":
             self._seek_started = now()
+            if self.replay:
+                self.replay.wake(seek=True)
             had_buffer = self._buffered_until is not None
             self._clear_buffer()
             if had_buffer:
@@ -629,6 +643,8 @@ class Bridge:
         elif name == "playback-restart":
             self._seek_started = None
             self.frame_ready = True        # also after seeks; the page only waits after start-file
+            if self.replay:
+                self.replay.wake()
         elif name == "file-loaded":
             if not await self._on_file_loaded():
                 return
@@ -934,6 +950,8 @@ class Bridge:
             self.toast("warn", "影片已移入回收站，播放器未确认停止，请检查播放状态。")
             return
         self.sleep_timer.media_changed()
+        if self.replay:
+            self.replay.clear()
         self._removed_entries = retired
         self._history(end=True)
         # Give plugins the confirmed stop once, while the entry still matches.
@@ -1442,9 +1460,14 @@ class Bridge:
         if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith(("control.audio_", "control.sub")) or kind in (
                 "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
             raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器不提供这项功能，请在播放器中操作或切回 mpv")
-        if kind.startswith(("bookmark.", "sleep.")) or kind in ("control.audio_tracks", "control.audio_track"):
+        if kind.startswith(("bookmark.", "sleep.", "replay.")) or kind in ("control.audio_tracks", "control.audio_track"):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            if kind.startswith("replay."):
+                if self.replay is None:
+                    from .replay_session import ReplaySession
+                    self.replay = ReplaySession(self)
+                return await self.replay.command(kind[7:], payload)
             if kind.startswith("bookmark."):
                 return await self._bookmark(kind[9:], payload)
             if kind.startswith("sleep."):
@@ -1598,6 +1621,8 @@ class Bridge:
         raise BridgeError("BAD_REQUEST", "不认识的请求：%s" % kind)
 
     async def _mark_live(self):
+        if self.replay:
+            self.replay.clear()
         self.sleep_timer.media_changed()
         self.live_window.live = True
         self.live_window.pause(self.m.get("pause"))

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Text;
 using Yiqikan;
@@ -135,12 +137,128 @@ class DispatchChecks
         else Console.WriteLine("SKIP: hard links unavailable");
     }
 
+    static void ReplayRequests()
+    {
+        const string open = "window.open_replay", save = "window.save_replay";
+        foreach (var name in new[] { " replay.import ", "replay.export", "IMPORT", "ExPoRt", "replay_import", "replay_export" })
+        {
+            Reject(() => MainWindow.CheckWebRequest(name, Json.Obj()), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("action", name)), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("plugin_id", "Replay", "action", name)), "BAD_REQUEST");
+        }
+        MainWindow.CheckWebRequest("plugin.call", Json.Obj("plugin_id", "hall", "action", "import"));
+        MainWindow.CheckWebRequest("bookmark.export", Json.Obj());
+        MainWindow.CheckWebRequest("replay.answer", Json.Obj());
+        MainWindow.CheckWebRequest(open, Json.Obj("entry", 1, "offset", -600));
+        MainWindow.CheckWebRequest(save, Json.Obj("entry", 1, "mode", "receipt", "rev", 0));
+        MainWindow.CheckWebRequest(save, Json.Dict(Json.Parse(
+            "{\"entry\":1,\"mode\":\"create\",\"events\":[{\"kind\":\"note\",\"text\":\"你好\",\"at\":1}]}")));
+        foreach (var bad in new[] { Json.Obj(), Json.Obj("entry", "1"), Json.Obj("entry", false),
+            Json.Obj("entry", 1, "offset", 601), Json.Obj("entry", 1, "offset", "2"),
+            Json.Obj("entry", 1, "path", "file"), Json.Obj("entry", 1, "text", "{}") })
+            Reject(() => MainWindow.CheckWebRequest(open, bad), "BAD_REQUEST");
+        foreach (var bad in new[] { Json.Obj("entry", 1, "mode", "receipt"),
+            Json.Obj("entry", 1, "mode", "receipt", "rev", -1),
+            Json.Obj("entry", 1, "mode", "receipt", "rev", 3, "path", "x"),
+            Json.Obj("entry", 1, "mode", "create", "include_notes", true),
+            Json.Obj("entry", 1, "mode", "create", "events", new object[201]),
+            Json.Obj("entry", 1, "mode", "create", "events", "[]"),
+            Json.Obj("entry", 1, "mode", "create", "text", "x"),
+            Json.Obj("entry", 1, "mode", "create", "include_bookmarks", true, "Path", "x") })
+            Reject(() => MainWindow.CheckWebRequest(save, bad), "BAD_REQUEST");
+    }
+
+    static void Replays(string dir)
+    {
+        ReplayRequests();
+        string path = Path.Combine(dir, "追番 🎬.yqk-replay.json");
+        const string body = "{\"format\":\"yiqikan.replay\",\"version\":1,\"events\":[{\"at\":2,\"kind\":\"note\",\"text\":\"🎊\"}]}";
+        var open = Json.Obj("entry", 6, "offset", .25);
+        var save = Json.Obj("entry", 6, "mode", "create", "include_bookmarks", true);
+        int calls = 0, count = 1;
+        bool active = true, lose = false;
+        string document = body;
+        Func<string, Dictionary<string, object>, Task<object>> backend = (kind, args) => {
+            calls++;
+            Check(!args.ContainsKey("path") && !Json.Text(args).Contains(dir), "file path in bridge call");
+            if (lose) active = false;
+            if (kind == "replay.import")
+            {
+                Check(Json.Str(args, "text") == document && Json.Num(args, "offset", -1) == .25, "import mismatch");
+                return Task.FromResult<object>(Json.Obj("entry", 6, "count", count, "loaded", true, "rev", 3,
+                    "quizzes", new object[0], "text", document, "answer", "private"));
+            }
+            Check(kind == "replay.export" && Json.Text(args) == Json.Text(save), "export payload");
+            return Task.FromResult<object>(Json.Obj("entry", 6, "count", count, "text", document));
+        };
+        Func<bool, string, bool, Dictionary<string, object>> transfer = (writing, filename, confirm) =>
+            Json.Dict(ReplayFile.Transfer(writing, writing ? save : open, backend, () => active,
+                () => filename, () => confirm).GetAwaiter().GetResult());
+        foreach (bool writing in new[] { true, false })
+        {
+            var cancel = transfer(writing, null, false);
+            Check(Json.Bool(cancel, "cancelled") && !Json.Bool(cancel, "saved"), "cancelled picker");
+            foreach (string bad in new[] { "", path + ".md", @"C:\nul.yqk-replay.json", path + ":s.yqk-replay.json",
+                @"\\server\share\file.yqk-replay.json", @"\\?\C:\file.yqk-replay.json",
+                Path.Combine(dir, "a", "..", "test.yqk-replay.json"), "relative.yqk-replay.json" })
+                Reject(() => transfer(writing, bad, true), "INVALID_PATH");
+        }
+        Check(calls == 0, "invalid selection called bridge");
+        active = false;
+        Reject(() => transfer(true, path, true), "STALE_MEDIA");
+        active = true;
+        lose = true;
+        Reject(() => transfer(true, path, true), "STALE_MEDIA");
+        Check(!File.Exists(path), "saved after reconnect");
+        active = true;
+        lose = false;
+        var saved = transfer(true, path, false);
+        Check(saved.Count == 3 && Json.Bool(saved, "saved") && Json.Num(saved, "count", 0) == 1, "export result");
+        Check(Encoding.UTF8.GetString(File.ReadAllBytes(path)) == body, "exact UTF8 export");
+        Check(Json.Bool(transfer(true, path, false), "cancelled"), "declined overwrite");
+        var loaded = transfer(false, path, false);
+        Check(Json.Bool(loaded, "loaded") && Json.Num(loaded, "rev", 0) == 3 &&
+            !loaded.ContainsKey("text") && !loaded.ContainsKey("answer") && !open.ContainsKey("text"), "private import");
+        count = 201;
+        Reject(() => transfer(true, path, true), "INVALID_REPLAY");
+        count = 1;
+        document = body + new string(' ', 65536 - Encoding.UTF8.GetByteCount(body));
+        transfer(true, path, true);
+        Check(new FileInfo(path).Length == 65536 && Json.Bool(transfer(false, path, true), "loaded"), "64KiB");
+        document += "a";
+        Reject(() => transfer(true, path, true), "INVALID_REPLAY");
+        Check(new FileInfo(path).Length == 65536, "oversize failed to preserve original");
+        File.AppendAllText(path, "a");
+        int before = calls;
+        Reject(() => transfer(false, path, false), "INVALID_REPLAY");
+        File.WriteAllBytes(path, new byte[] { 255, 254, 123, 125 });
+        Reject(() => transfer(false, path, false), "INVALID_REPLAY");
+        Check(calls == before, "read invalid data");
+        string link = Path.Combine(dir, "link.yqk-replay.json");
+        if (CreateHardLink(link, path, IntPtr.Zero))
+        {
+            Reject(() => transfer(false, link, false), "INVALID_PATH");
+            Reject(() => transfer(true, path, true), "INVALID_PATH");
+            File.Delete(link);
+        }
+        if (CreateSymbolicLink(link, path, 2) || CreateSymbolicLink(link, path, 0))
+        {
+            try
+            {
+                Reject(() => transfer(false, link, false), "INVALID_PATH");
+                Reject(() => transfer(true, link, true), "INVALID_PATH");
+            }
+            finally { File.Delete(link); }
+        }
+        Console.WriteLine("PASS replay file gate, frame limit, import privacy, overwrite, cancellation and reconnect");
+    }
+
     static void Main()
     {
         SubstituteRequests();
         string dir = Path.Combine(Path.GetTempPath(), "yqk-dispatch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        try { Tickets(dir); }
+        try { Tickets(dir); Replays(dir); }
         finally
         {
             foreach (string file in Directory.GetFiles(dir)) File.Delete(file);

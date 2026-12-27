@@ -36,6 +36,35 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["playlist_entry_id"], 1)
         self.assertIsNone(await self.p.get("path"))
 
+    async def test_mpc_delayed_playlist_is_neither_playable_nor_a_different_file(self):
+        from yqk.remote_players import _Mpc
+        p = _Mpc("mpc")
+        p._send = AsyncMock()
+        p._target = "film"
+        p._update(0x50000001, "2")
+        p._update(0x50000003, "private|120")
+        pending = await p.status()
+        self.assertFalse(pending["changed"] or pending["loaded"] or pending["duration"])
+        p._update(0x50000006, "film|0")
+        self.assertTrue((await p.status())["loaded"])
+        p._update(0x50000006, "other|0")
+        self.assertTrue((await p.status())["changed"])
+
+    async def test_native_scrub_is_local_and_only_fires_on_change(self):
+        await self.open()
+        await self.p._sample()
+        self.native.status.return_value = dict(self.ready, paused=True)
+        await self.p._sample()
+        self.events.clear()
+        self.native.status.return_value = dict(self.ready, paused=True, position=12)
+        await self.p._sample()
+        await self.p._sample()
+        self.assertEqual(self.p.confirmed_position, 12)
+        self.assertEqual(self.events, [dict(event="paused-scrub", playlist_entry_id=1)])
+        self.native.status.return_value = dict(self.ready, position=13)
+        await self.p._sample()
+        self.assertEqual(len(self.events), 1)
+
     async def test_capability_boundary(self):
         cfg = Config({"plugins": "sync,hall,danmaku"})
         b = Bridge("yiqikan-desktop-test", cfg, data_dir=str(self.root))

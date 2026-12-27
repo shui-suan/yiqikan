@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Microsoft.Win32.SafeHandles;
 
 namespace Yiqikan
 {
@@ -37,16 +36,6 @@ namespace Yiqikan
                 default: return null;
             }
         }
-
-        [StructLayout(LayoutKind.Sequential)]
-        struct FileInfoByHandle
-        {
-            public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
-            public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-        }
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoByHandle info);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern bool GetBinaryType(string path, out uint type);
@@ -76,10 +65,9 @@ namespace Yiqikan
                 if (path != full && (path.IndexOf('~') < 0 || (!directory &&
                     !Path.GetFileName(full).Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)))) return false;
                 if (directory) return true;
-                FileInfoByHandle info;
                 using (var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    if (!GetFileInformationByHandle(input.SafeFileHandle, out info) || info.Links != 1) return false;
+                    if (!Native.SingleLink(input)) return false;
                     // 与 Setup 一样，只读文件头确认 Win32 / Win64。程序来源由用户在本机核实。
                     uint type;
                     return !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||

@@ -24,8 +24,8 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 | `market` | 双版本静态索引、插件生命周期、外观事件、模板及本地 HTTPS 传输。需要 OpenSSL，可使用 Git for Windows 附带版本 |
 | `room` | 本机房间传输、正常及双向各 120ms 延迟的集成测试、严格多端场景。播放器为模拟实例 |
 | `web` | 浏览器扩展桥和桌面页面。使用 Node.js 24、Edge 和本地 `playwright-core` |
-| `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含双端 HTTP 断流恢复、多轨切换和一分钟提醒 |
-| `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控与文件框 |
+| `player` | 包内 mpv 运行 Lua 测试环境、原生通信、真实播放器与本地桥，含双端 HTTP 断流恢复、多轨切换、回放票根的双端隔离和一分钟提醒 |
+| `host` | 包内窗口程序配合源码页面和本机测试桥，含尺寸、显示缩放、手势、播控、回放票根导入导出与文件框 |
 | `dual` | 双窗口成品的启动、房间、市场、插件安装和授权、主题与进度条外观切换、列表容量、分享和子进程异常退出 |
 | `single` | 单窗口成品的拖放、同看、回收站、独立服务、端口映射及本机 HTTP 播放、失败重试 |
 | `upgrade` | 加 `--dual dist/dual --previous 旧包目录`，读取 Test15 或 Test14 Dock4 原始 ZIP 和校验文件，只使用临时生成的旧数据 |
@@ -222,3 +222,9 @@ python -B desktop/host/tests/test_engine_session.py --player "$env:YQK_TEST_VLC"
 ~~~
 
 `test_engine_room.py` 在本机生成测试片，逐个让外部播放器加入 mpv 房主的房间，检查播放、暂停、跳转、私人校准、书签和睡前暂停。附加 `--previous <v0.12.0 源码目录>` 可用旧房主和旧服务端复测。时间差采样来自播放器进度接口，不能据此判断公网延迟或逐帧误差。最后两条分别通过实际 WebView2 页面和独立宿主入口验证，改用其他引擎时给 `--player` 指定相应主程序。
+
+## 幽灵票根复测
+
+`core` 包含 `test_replay_format.py`、`test_replay.py` 和 `test_replay_session.py`。`player` 中的 `test_replay_playback.py` 在临时目录生成测试片，运行真实 mpv、本地桥、两个桌面会话和浏览器会话，再用两个独立 mpv 检查同房隐私。`host` 中的 `desktop/host/tests/test_replay_files.py` 使用真文件框，单跑时加 `--dual` 还可测双窗互斥。
+
+另测外部伴侣时，把 `YQK_MPV` 设为可信 mpv 的绝对路径以生成测试片，按需设置 `YQK_TEST_VLC`、`YQK_TEST_MPC_HC`、`YQK_TEST_MPC_BE` 指向相应受信任的程序，再运行 `python -B -X utf8 acceptance/test_replay_playback.py --external`。只测试有路径的引擎。验证时会打开独立窗口并执行暂停拖动，不使用用户的媒体和存档。用例会检查揭晓前的两端消息、未完成回执、跨窗作答、偏移、重放、长消息与换片。

@@ -677,6 +677,11 @@ namespace Yiqikan
         // 只检查网页入口。带本机路径的调用只能由原生文件框构建，不能经网页转发。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
+            if (ReplayFile.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
+                ReplayFile.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
+                throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出票根");
+            if (type == "window.open_replay" || type == "window.save_replay")
+                ReplayFile.Validate(type, payload);
             if (type == "control.subtitle_file")
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
             if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
@@ -873,6 +878,7 @@ namespace Yiqikan
                     players["builtin_active"] = settings.Mpv == settings.BundledMpv;
                     players["fallback"] = settings.Fallback;
                     return players;
+                case "window.open_replay": case "window.save_replay":
                 case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
@@ -887,14 +893,22 @@ namespace Yiqikan
         {
             // 两个页面共用一个模态文件框。先返回 WebMessageReceived，避免 WebView2 回调重入。
             if (fileDialogOpen) throw new AppError("BUSY", "请先完成已打开的文件选择");
+            object session = bridge == null ? null : bridge.Session;
             fileDialogOpen = true;
             string[] files;
             try
             {
                 await Task.Yield();
                 if (closing || IsDisposed)
-                    return type == "window.save_text" ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);
+                    return type == "window.save_text" || type == "window.save_replay"
+                        ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);
                 var owner = DialogOwner(fromPanel);
+                if (type == "window.open_replay" || type == "window.save_replay")
+                {
+                    if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+                    return await ReplayFile.Dialog(owner, type, p, bridge.Request,
+                        () => !closing && !IsDisposed && bridge != null && session == bridge.Session);
+                }
                 if (type == "window.choose_player")
                     return await PlayerChoice.Choose(owner, settings.Data, settings.BundledMpv, p);
                 if (type == "window.save_text") return TicketFile.Save(owner, p);
@@ -923,6 +937,7 @@ namespace Yiqikan
                 }
             }
             catch (AppError) { throw; }
+            catch (BridgeFailure) { throw; }
             catch (Exception) { throw new AppError("DIALOG_FAILED", "无法打开系统文件选择框，请重试"); }
             finally { fileDialogOpen = false; }
 

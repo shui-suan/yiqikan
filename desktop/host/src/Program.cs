@@ -178,16 +178,19 @@ namespace Yiqikan
             return bytes;
         }
 
-        static bool CheckDestination(string path)
+        internal static bool CheckDestination(string path, string extension = ".md", bool reading = false)
         {
-            var invalid = new AppError("INVALID_PATH", "请选择本机文件夹中的普通 .md 文档");
-            if (!Path.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                path.Length < 4 || path[1] != ':' || path[2] != '\\' || path.IndexOf(':', 2) >= 0 ||
-                path != Path.GetFullPath(path)) throw invalid;
+            var invalid = new AppError("INVALID_PATH", "请选择本机文件夹中的普通 " + extension + " 文档");
+            if (string.IsNullOrEmpty(path) || path.Length > 259 ||
+                !path.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(path, @"\A[A-Za-z]:\\") ||
+                path.IndexOf(':', 2) >= 0 ||
+                System.Text.RegularExpressions.Regex.IsMatch(path, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]")) throw invalid;
             DriveType drive = new DriveInfo(path.Substring(0, 3)).DriveType;
             if (drive != DriveType.Fixed && drive != DriveType.Removable && drive != DriveType.Ram) throw invalid;
             string dir = path.Substring(0, 3), folder = Path.GetDirectoryName(path);
-            foreach (string part in path.Substring(3).Split('\\'))
+            var parts = path.Substring(3).Split('\\');
+            foreach (string part in parts)
             {
                 if (part.Length == 0 || part[0] == '.' || part != part.TrimEnd(' ', '.') ||
                     part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
@@ -195,18 +198,46 @@ namespace Yiqikan
                         @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$",
                         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                     throw invalid;
+            }
+            foreach (string part in parts)
+            {
                 dir = Path.Combine(dir, part);
                 if (dir == path) break;
                 var flags = File.GetAttributes(dir);
-                if ((flags & FileAttributes.ReparsePoint) != 0 ||
+                if ((flags & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline)) != 0 ||
+                    (flags & FileAttributes.Directory) == 0 ||
                     (dir == folder && (flags & (FileAttributes.Hidden | FileAttributes.System)) != 0)) throw invalid;
             }
+            // GetFullPath may expand 8.3 directory names. Inspect the components before expansion.
+            string full = Path.GetFullPath(path);
+            if (path != full && (path.IndexOf('~') < 0 ||
+                !Path.GetFileName(path).Equals(Path.GetFileName(full), StringComparison.OrdinalIgnoreCase))) throw invalid;
             FileAttributes attributes;
             try { attributes = File.GetAttributes(path); }
             catch (FileNotFoundException) { return false; }
-            if ((attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly |
-                FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) throw invalid;
+            if ((!reading && (attributes & FileAttributes.ReadOnly) != 0) ||
+                (attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.Device |
+                FileAttributes.Offline | FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) throw invalid;
             return true;
+        }
+
+        internal static void WriteAtomic(string path, bool replace, byte[] bytes)
+        {
+            // 同目录写完再替换。取消或写入失败时保留原文档，不截断硬链接指向的文件。
+            string temp = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
+            bool created = false;
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    file.Write(bytes, 0, bytes.Length);
+                }
+                if (replace) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+                created = false;
+            }
+            finally { if (created) File.Delete(temp); }
         }
 
         internal static object SaveWith(Dictionary<string, object> p, Func<string> choose, Func<bool> confirm)
@@ -220,21 +251,7 @@ namespace Yiqikan
                 bool replace = CheckDestination(path);
                 if (replace && !confirm()) return cancelled;
                 if (replace && !CheckDestination(path)) throw new IOException();
-                // 同目录写完再替换。取消或写入失败时保留原文档，不截断硬链接指向的文件。
-                string temp = Path.Combine(Path.GetDirectoryName(path), Path.GetRandomFileName());
-                bool created = false;
-                try
-                {
-                    using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    {
-                        created = true;
-                        file.Write(bytes, 0, bytes.Length);
-                    }
-                    if (replace) File.Replace(temp, path, null);
-                    else File.Move(temp, path);
-                    created = false;
-                }
-                finally { if (created) File.Delete(temp); }
+                WriteAtomic(path, replace, bytes);
                 return Json.Obj("saved", true, "cancelled", false);
             }
             catch (AppError) { throw; }

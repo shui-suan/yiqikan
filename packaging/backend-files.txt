@@ -33,6 +33,9 @@ yqk/media.py
 yqk/mpvipc.py
 yqk/player_adapter.py
 yqk/remote_players.py
+yqk/replay.py
+yqk/replay_format.py
+yqk/replay_session.py
 yqk/netclient.py
 yqk/panel.py
 yqk/plugin.py

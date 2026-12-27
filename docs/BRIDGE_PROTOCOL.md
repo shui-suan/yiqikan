@@ -546,3 +546,39 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
 
 [VLC 控制接口](https://raw.githubusercontent.com/videolan/vlc/3.0.x/share/lua/intf/modules/httprequests.lua)使用随机回环端口和每次启动生成的口令，发送请求前核对监听进程。口令通过 VLC 启动参数传递，不写入应用日志。[MPC-HC](https://github.com/clsid2/mpc-hc/blob/2.8.7/src/mpc-hc/MpcApi.h) 和 [MPC-BE](https://raw.githubusercontent.com/Aleksoid1978/MPC-BE/1.9.3/src/apps/mplayerc/mpcapi.h) 使用各自的 `/slave` 窗口消息，按进程核对所属窗口，不必启用 Web 服务器。MPC 会话复制所选程序和限定的运行库至临时目录，使用单独的 INI。不要假定能沿用个人滤镜、热键或进度。VLC 使用独立配置和视频窗口，MPC 的状态只能反映一起看最近发出的倍速指令。外部播放器的读数精度受版本和封装影响，不保证逐帧同步。另见 [PotPlayer 调研](POTPLAYER.md)。
+
+## 幽灵回放票根
+
+仅当 `player.capabilities.replay` 为真且当前为已就绪、有片长的点播时显示入口。mpv 和外部伴侣均按本机播放器确认的进度触发，同一实例双窗共用一条轨道，不向房间广播。切片、转直播或卸载会清空轨道、作答和反应。需保留时先导出回执。
+
+每个请求都传当前影片的整数 `entry`。导入、调整偏移和卸载会更新整数 `rev`，后续操作使用最新值。票根偏移 `offset` 为 ±600 秒内的数，默认 0。**本机时间 = 票根时间 + offset**，调整它不改变播放进度或房间校准值。
+
+| 请求 | 参数（省略 entry） | 结果 |
+| --- | --- | --- |
+| `window.open_replay` | `{offset?}` | 系统文件框导入，返回当前状态及 `cancelled: false`。取消仅返回 `{cancelled: true}`。无效文件不替换现有轨道。 |
+| `window.save_replay` | `{mode: "create", events?, include_bookmarks?, include_notes?}` | 自编事件和当前影片书签可合用。两开关默认关闭，仅含书签时可选附带备注。可疑备注整条省略，保留时间点及「书签」或「高能」标签。 |
+| `window.save_replay` | `{mode: "receipt", rev}` | 保存当前进度已解锁的原事件与已记录反应，含已揭晓题目的作答。无可导出事件时报错。 |
+| `replay.get` | `{}` | 查询当前状态。 |
+| `replay.offset` / `replay.unload` | `{rev, offset}` / `{rev}` | 调整偏移或卸载，返回新状态。 |
+| `replay.answer` | `{rev, id, choice}` | 返回 `{entry, rev, item: {id, choice}}`。同题同选项可重复提交，不能改选。容量已满仍可作答，`item` 额外带 `recorded: false` 时该选择不会写入回执。 |
+| `replay.react` | `{rev, text, highlight?}` | 在当前票根时间记录吐槽或高能，返回 `{entry, rev, item}`，`item` 为新增事件。原轨与反应合计不得超限。 |
+
+两个保存请求均返回 `{saved, cancelled}`，成功附 `count`。文件选择、读取和原子写入由[桌面宿主](../desktop/host/README.md)完成。网页不能提交文件路径、导入原文或直接调用宿主内部的 `replay.import` / `replay.export`。
+
+订阅 `playback`。仅桌面收到 `replay.updated` 状态和 `replay.cue` 事件，丢弃旧影片或旧版本的消息。
+
+- 状态为 `{entry, rev, loaded}`，载入后另含 `offset`、原事件数 `count`、已记录反应数 `reactions` 和当前可见题目 `quizzes`。题目含 `{kind: "quiz", id, at, text, options, reveal_at, choice}`，未作答时 `choice` 为 null。
+- 事件为 `{entry, rev, cue}`。普通事件随带整数 `id`，延迟吐槽到解锁时才下发。猜题只在 `kind: "reveal"` 时附 `answer`。跳转后只补落点附近的事件及仍开放的题目，倒回再经过可重新触发。展示文字请用纯文本，`pause_prompt` 仅提示，不自动暂停。
+- `STALE_MEDIA` 或 `STALE_REPLAY` 时重新取状态，不自动重发。直播返回 `LIVE_STREAM`，票根格式、容量或作答无效返回 `INVALID_REPLAY`。
+
+### 文件格式 v1
+
+`.yqk-replay.json` 是明文 UTF-8 JSON，直接阅读文件可看到答案。原文和规范化结果均不超过 64 KiB，含 1 至 200 个事件。不接受重复键、未知字段、脚本、链接或路径。
+
+```json
+{"format":"yiqikan.replay","version":1,"events":[{"kind":"quiz","at":30,"text":"谁先到？","options":["小猫","小狗"],"answer":1,"reveal_at":42},{"kind":"note","at":34,"text":"猜中了！","unlock_at":42}]}
+```
+
+- 每项必填 `kind`、`at` 和单行纯文本 `text`（1 至 120 字）。时间用 0 至 604800 秒，按毫秒取整，按 `at` 稳定排序后从 1 分配 `id`。
+- `highlight`、`pause_prompt` 无附加字段。`note` 可加晚于 `at` 的 `unlock_at`。
+- `quiz` 还须提供 2 至 6 个各 1 至 60 字的单行选项 `options`、整数 `answer` 和晚于 `at` 的 `reveal_at`。答案和作答均用零基选项序号。同一时刻最多 4 道题处于 `[at, reveal_at)`。

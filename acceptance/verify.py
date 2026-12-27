@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
-quality recovery room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
+quality recovery replay replay_format replay_session room_actions room_clock room_files room_hall room_reports seek_burst sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
 
 
 def programs(group, env):
@@ -61,6 +61,7 @@ def programs(group, env):
         yield accept("watch_cache")
         yield accept("sleep_timer")
         yield accept("bookmarks")
+        yield accept("replay_playback")
         yield accept("source_alignment")
         yield accept("tracks")
         yield accept("room_live")
@@ -69,6 +70,7 @@ def programs(group, env):
         yield accept("preview")
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
     if group == "host":
+        yield "replay_files", [*PY, "desktop/host/tests/test_replay_files.py"], {}
         yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
         yield "setup_engines", [*PY, "tests/test_setup_engines.py"], {"YIQIKAN_TEST_MPV": env["YQK_MPV"]}
         yield "window", [*PY, "desktop/host/tests/test_window.py"], {}
