@@ -290,8 +290,10 @@
   top: calc(50% - var(--yqk-topbar-h) / 2);
   top: round(down, 50% - var(--yqk-topbar-h) / 2 + 0.05px, 1px);
 }
-.cinema.idle :is(.yqk-header,.yqk-deck,.yqk-side,.yqk-stage-banner,#yqk-seek-public-row,#yqk-side-ear) { display: none !important; }
-.cinema.idle .yqk-toast-bar { top: 0; }
+.cinema.idle :is(.yqk-deck,.yqk-side,.yqk-stage-banner,#yqk-seek-public-row) { display: none !important; }
+/* 收着的时候：碰上沿只露顶栏，碰两侧只露锁和拉耳 */
+.cinema.idle:not(.show-top) #yqk-header, .cinema.idle:not(.show-locks) #yqk-side-ear { display: none !important; }
+.cinema.idle:not(.show-top) .yqk-toast-bar { top: 0; }
 .cinema.mini :is(.yqk-header,.yqk-titleline,.yqk-stage-banner,.yqk-side,#yqk-seek-public-row,#yqk-side-ear,#yqk-btn-quality,#yqk-btn-brightness,
                  #yqk-btn-sub,#yqk-btn-wide,#yqk-btn-rate,#yqk-btn-fs,#yqk-btn-back10,#yqk-btn-fwd10) { display: none !important; }
 .cinema.mini .yqk-deck { gap: 0; padding: 0 10px 3px; }

@@ -106,8 +106,9 @@
   const RAW = { compression: 0, voice: 0, bass: 0, ceiling: 0 }, PLAIN = { size: 38, outline: 1.65, position: 100, background: 0 };
   const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
-  function mount(root, { client, esc, builtin, enabled, togglePlugin, chooseAvatar, wearing, closeIcon, focusId, lacks = () => "" }) {
-    let view = hinted() || lastView, filter = "all", query = "";
+  function mount(root, { client, esc, builtin, enabled, togglePlugin, chooseAvatar, wearing, closeIcon, focusId, parts = null, lacks = () => "" }) {
+    const views = parts ? [...VIEWS, ["parts", "组件"]] : VIEWS;      // 宿主管得了组件才有这一页
+    let partsView = null, view = hinted(views) || (views.some(([key]) => key === lastView) ? lastView : "appearance"), filter = "all", query = "";
     let offset = 0, page, detail, preview, revision, busy = false, dead = false;
     let queryTimer, serial = 0, lastFocus, dirty = false, stale = false, draft, sample;
     let items = new Map(), picked = {}, room = 24;         // 这一页的全部条目、各位置点了还没装的那款、形象先摆多少
@@ -129,7 +130,7 @@
       <button type="button" class="yqk-btn quiet icon sm" data-act="drawer-close" aria-label="关闭">${closeIcon}</button>
     </div>
     <div class="mk-nav" role="group" aria-label="插件分类">
-      ${VIEWS.map(([key, name]) => btn("tab", name, "quiet", `data-tab="${key}"`)).join("")}
+      ${views.map(([key, name]) => btn("tab", name, "quiet", `data-tab="${key}"`)).join("")}
     </div>
     <div class="mk-jump" role="group" aria-label="跳到" hidden>
       ${SHELVES.map(([slot, title]) => btn("jump", title, "quiet", `data-slot="${slot}"`)).join("")}
@@ -209,7 +210,7 @@
       jumps.hidden = subpage || view !== "appearance";
       $('[data-mk="back"]').hidden = !subpage;
       $('[data-mk="find"]').hidden = subpage || view === "search";
-      $('[data-mk="refresh"]').hidden = $('[data-mk="import"]').hidden = subpage;
+      $('[data-mk="refresh"]').hidden = $('[data-mk="import"]').hidden = subpage || view === "parts";
       $("h3").textContent = !subpage ? "插件市场" : preview ? "确认离线包" :
         settingsFirst() ? detail.manifest.name : "插件详情";
       motion.swap($(".mk-nav"), () => root.querySelectorAll("[data-tab]").forEach(el =>
@@ -506,6 +507,12 @@
       dirty = stale = false;
       draft = null;
       chrome(false);
+      partsView?.destroy();
+      partsView = null;
+      if (view === "parts") {                               // 组件不归插件桥管，播放器没连上也打得开
+        partsView = parts.mount(content);
+        return;
+      }
       const slow = setTimeout(() => { if (seq === serial && !keepPosition) content.innerHTML = '<p class="mk-meta">正在读取本机索引…</p>'; }, 160);
       try {
         let parts;
@@ -695,7 +702,7 @@
       } else if (d.damaged) {
         action = `<span class="mk-warning">${esc(d.blocked || "请先返回列表修复插件存档")}</span>`;
       } else if (!d.installed) {
-        action = btn("install", "允许并安装", "mk-install");
+        action = d.can_activate ? btn("activate", viewOf(obj.kind) === "appearance" ? "允许并使用" : obj.kind === "avatar" ? "允许并放进衣柜" : "允许并启用", "mk-install") : btn("install", "允许并安装", "mk-install");
       } else if (current && preview) {
         action = btn("current", "同一版本已安装，查看设置", "plain");
       } else if (current) {
@@ -703,7 +710,7 @@
         if (obj.kind === "avatar" && d.enabled && chooseAvatar && enabled("hall"))
           action += btn("wear","穿上","mk-install");
         if (!d.needs_grant || d.enabled) action += btn("toggle", d.enabled ? "停用" : viewOf(obj.kind) === "appearance" ? "使用" : "启用", d.enabled ? "plain" : "mk-install");
-        else action += '<small>授予本机权限后可启用</small>';
+        else action += d.can_activate ? btn("activate", viewOf(obj.kind) === "appearance" ? "允许并使用" : "允许并启用", "mk-install") : '<small>授予本机权限后可启用</small>';
       } else if (update) {
         action = btn("update", "更新到 " + obj.version, "mk-install");
       } else if (preview) {
@@ -732,7 +739,7 @@
         ${figure ? '<p class="mk-costume-note">安装后可在放映厅的衣柜里换上。只有穿进房间，朋友才能看到这张形象图。</p>' : ""}
         ${direct || figure ? "" : sample}
         ${!current ? compare(configLabel, compareSettings ? d.installed_settings : null, d.settings) : ""}
-        ${!current ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
+        ${!current || d.can_activate && d.needs_grant && !d.enabled ? `<p class="mk-note">${glyph("shield")}<span>所需权限<br>${describe(obj)}</span></p>` : ""}
         ${d.active_other && !d.enabled ? `<p class="mk-warning">使用后会换下「${esc(d.active_other)}」</p>` : ""}
         ${obj.kind === "avatar" && !enabled("hall") ?
           `<div class="mk-warning mk-dependency">已停用放映厅。${btn("enable-hall", "开启放映厅", "plain")}</div>` : ""}
@@ -760,6 +767,8 @@
       revision = d.revision;
       preview = raw;
       detail = d;
+      partsView?.destroy();
+      partsView = null;
       chrome(true);
       renderDetail();
       content.scrollTop = keepPosition ? top : 0;
@@ -774,7 +783,7 @@
       await request(action, { id, revision, ...args });
       if (dead) return;
       if (leave || !detail) await list(true);
-      else await show(id, undefined, !preview && !["install", "update", "rollback"].includes(action));
+      else await show(id, undefined, !preview && !["install", "activate", "update", "rollback"].includes(action));
       if (!status.classList.contains("mk-error")) setStatus(message, false, true);
     }
     async function change(fn) {
@@ -811,7 +820,7 @@
       }
     }
     function changed(update) {
-      if (dead) return;
+      if (dead || partsView) return;
       if (update?.reason === "catalog") {
         // Browsing an installed version or inspecting a local file does not
         // depend on the catalog. Installing still verifies the pinned digest.
@@ -870,7 +879,7 @@
       if (!dead) await show(null, null, false, data);
     }
     function selectTab(next) {
-      const order = VIEWS.map(([key]) => key), side = Math.sign(order.indexOf(next) - order.indexOf(view));
+      const order = views.map(([key]) => key), side = Math.sign(order.indexOf(next) - order.indexOf(view));
       view = next;
       if (next !== "search") lastView = next;
       query = $('input[type="search"]').value = "";
@@ -1010,15 +1019,16 @@
         case "quick-toggle":
           return modify("toggle", { id: row.id, enabled: !row.enabled }, `「${row.name}」${row.enabled ? "已停用" : "已启用"}`);
         case "install":
+        case "activate":                                   // 权限刚在这一页写明白了，点一下就装好并用上
         case "update": {
           const args = { version: obj.version, sha256: detail.sha256 };
-          if (action === "install") args.grants = obj.permissions;
+          if (action !== "update") args.grants = obj.permissions;
           if (preview) {
             args.package = preview;
             view = lastView = viewOf(obj.kind);            // 导入的装好以后，返回就到它那一页
           }
           const installed = obj.kind === "avatar" ? "已加入衣柜，在放映厅换上" : "已安装并启用";
-          return modify(action, args, action === "install" ? installed : "版本已更新");
+          return modify(action, args, action === "update" ? "版本已更新" : installed);
         }
         case "toggle": return modify("toggle", { enabled: !detail.enabled }, detail.enabled ? "已停用" : "已启用");
         case "defaults":
@@ -1138,7 +1148,7 @@
     // 另一扇窗换了衣服，或者从衣柜点「去市场」。正在改设置时不打断。
     function outside(e) {
       if (dead || detail || busy) return;
-      if (e.key === HINT && e.newValue) selectTab(hinted() || view);
+      if (e.key === HINT && e.newValue) selectTab(hinted(views) || view);
       else if (e.key === "yqk.closet.v1" && view === "avatars") list(true);
     }
     global.addEventListener("storage", outside);
@@ -1158,7 +1168,9 @@
           e.preventDefault();
           return true;
         }
-        if (e.key === "Escape" && pendingLeave) {
+        if (e.key === "Escape" && partsView?.back()) {
+          // 正问着要不要装，先收起那一句
+        } else if (e.key === "Escape" && pendingLeave) {
           cancelLeave();
         } else if (e.key === "Escape" && $(".mk-confirm")) {
           change(() => click($('.mk-confirm [data-mk="cancel"]')));
@@ -1186,6 +1198,7 @@
       },
       changed,
       builtinsChanged() {
+        if (partsView) return void (hasHall = enabled("hall"), hasDanmaku = enabled("danmaku"));
         if (!detail) renderNative();
         if (hasHall !== enabled("hall")) {
           hasHall = enabled("hall");
@@ -1212,15 +1225,16 @@
         clearTimeout(queryTimer);
         clearTimeout(fade);
         global.removeEventListener("storage", outside);
+        partsView?.destroy();
         for (const one of [sample, ...live.values()]) one?.destroy();
       }
     };
   }
-  function hinted() {
+  function hinted(views) {
     try {
       const at = localStorage.getItem(HINT);
       if (at) localStorage.removeItem(HINT);
-      return VIEWS.some(([key]) => key === at) && at;
+      return views.some(([key]) => key === at) && at;
     } catch (_) { return ""; }
   }
   global.YqkMarket = { mount, open: view => { try { localStorage.setItem(HINT, view); } catch (_) { /* 只是翻到哪一页，记不下来也不要紧 */ } } };

@@ -154,7 +154,7 @@
   async function request(type, payload = {}) {
     // The panel must remain reachable even while the playback bridge reconnects.
     if (type === "window.panel_visible" || type === "window.state" || type === "window.go" ||
-        type === "window.open_update" || type === "window.update_auto" ||
+        /^window\.(?:open_update|update_(?:auto|start|install|cancel)|components|component_(?:install|cancel|remove))$/.test(type) ||      // 更新和组件归宿主管
         type === "window.players" || type === "window.choose_player") return send(type, payload);      // 播放器没起来时也能换一个
     if (["window.fullscreen", "window.wide", "window.pip"].includes(type)) {
       const state = await send(type, { on: !!payload.enabled });
@@ -439,7 +439,7 @@
       emit("window.key", p);
       if (p.key === "click") document.activeElement?.blur();
       if (p.key === "chat") document.getElementById("yqk-chat-input")?.focus();
-    } else if (online || m.type === "ui.toast") {
+    } else if (online || m.type === "ui.toast" || /^window\.(?:update|component)_progress$/.test(m.type)) {
       bridgeEvent(m.type, p);
     }
   });

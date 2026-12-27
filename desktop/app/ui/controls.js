@@ -11,7 +11,7 @@
     const abort = new AbortController();
     const on = (node, name, fn, opts = {}) =>
       node.addEventListener(name, fn, { ...opts, signal: abort.signal });
-    let menu = "", idleTimer, meterTimer, volHoverTimer, dragging = false, activeMode = "", soundIcon;
+    let menu = "", idleTimer, lockTimer, meterTimer, volHoverTimer, dragging = false, activeMode = "", soundIcon;
     let holding = null, arrow = null, hintAt = 0, rateScope = "personal";
     let focusButton, qualityRequest = 0, hadPlayback = false;
     let subtitleEntry;
@@ -110,17 +110,27 @@
     let lockWanted = false, canLock = false, wasVisible;
     try { lockWanted = localStorage.getItem("yqk-locked") === "1"; } catch {}
 
-    // Only hide during viewing. Explicit decisions and in-progress input always win.
-    function wake() {
-      clearTimeout(idleTimer);
-      if (canLock && !shell.classList.contains("show-locks")) {
+    // 两侧的锁和拉耳，过一会儿自己收，不管上下栏在不在。
+    function sides() {
+      clearTimeout(lockTimer);
+      if (!canLock) return;
+      if (!shell.classList.contains("show-locks")) {
         shell.classList.add("show-locks");
         layout();
       }
-      if (!activeMode && !canLock) return;
+      lockTimer = setTimeout(() => {
+        shell.classList.remove("show-locks");
+        layout();
+      }, 2500);
+    }
+    // Only hide during viewing. Explicit decisions and in-progress input always win.
+    function wake() {
+      clearTimeout(idleTimer);
+      sides();
+      if (!activeMode) return;
       if (!st.locked) untuck();
-      if (activeMode && !st.locked && shell.classList.contains("idle")) {
-        shell.classList.remove("idle");
+      if (!st.locked && shell.classList.contains("idle")) {
+        shell.classList.remove("idle", "show-top");
         layout();
         // 顶栏和播控栏的方框立即到位，宿主按它挖洞，只让里面的内容滑入。
         const motion = window.YqkMotion;
@@ -132,6 +142,34 @@
       }
       idleTimer = setTimeout(hide, 2500);
     }
+    /** 碰到上沿：收着的时候只露顶栏，进度条那一排不跟着出来。 */
+    function peekTop() {
+      if (st.locked || !shell.classList.contains("idle")) return st.locked ? sides() : wake();
+      clearTimeout(idleTimer);
+      untuck();
+      if (!shell.classList.contains("show-top")) {
+        shell.classList.add("show-top");
+        layout();
+        for (const el of $("#yqk-header").children) window.YqkMotion?.enter(el, { y: -6 });
+      }
+      idleTimer = setTimeout(hide, 2500);
+    }
+    /** 鼠标在画面上动：靠近下沿才叫出播控，两侧只露锁和拉耳，中间不打扰。旧宿主不报位置，动一下就算。 */
+    function near(p) {
+      if (!activeMode || p.bottom === undefined || p.bottom) wake();
+      else if (p.top && !st.pip) peekTop();
+      else if (p.left || p.right || st.locked) sides();
+    }
+    // 网页自己量的时候，和宿主用同一把尺
+    const zone = (at, all, most, part) => all - at <= Math.min(most, all * part);
+    const zones = e => ({ bottom: zone(e.clientY, innerHeight, 96, .25), top: zone(innerHeight - e.clientY, innerHeight, 56, .2),
+      left: zone(innerWidth - e.clientX, innerWidth, 56, .2), right: zone(e.clientX, innerWidth, 56, .2) });
+    const HANDS = "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-side-ear,.yqk-edge-lock,#yqk-notices,.yqk-toast-bar";
+    function over(e) {
+      // 手在露出来的控件上，就一直留着
+      if (e.pointerType !== "mouse" || (!shell.classList.contains("idle") && e.target.closest?.(HANDS))) wake();
+      else near(zones(e));
+    }
     // 上下栏收起：宿主先让画面把栏盖过去，盖严了再真正撤掉它们，中途动鼠标就原路退回。
     let tuckTimer = 0, tucked = null;
     function tuck(done) {
@@ -142,7 +180,8 @@
         done();
         layout();
       };
-      if (!activeMode || shell.classList.contains("idle") || !window.YqkMotion || window.YqkMotion.off()) return finish();
+      const bare = shell.classList.contains("idle") && !shell.classList.contains("show-top");
+      if (!activeMode || bare || !window.YqkMotion || window.YqkMotion.off()) return finish();
       tucked = finish;
       shell.classList.add("tucking");
       layout();
@@ -156,10 +195,6 @@
       layout();
     }
     function hide() {
-      if (shell.classList.contains("show-locks")) {
-        shell.classList.remove("show-locks");
-        layout();
-      }
       if (st.locked) return;
       if (!activeMode || !st.playback.loaded || !st.connected) return;
       // 鼠标还指着进度条时等预览回来。失焦会清掉 is-aimed，指针离开也不再等。
@@ -170,7 +205,10 @@
       }
       shell.classList.remove("peek");
       updateSideButton();
-      tuck(() => shell.classList.add("idle"));
+      tuck(() => {
+        shell.classList.add("idle");
+        shell.classList.remove("show-top");
+      });
     }
     let occupants = 0;
     function update() {
@@ -190,7 +228,10 @@
         canLock = enableLocks;
         paintLock();
         if (canLock) wake();
-        else shell.classList.remove("show-locks");
+        else {
+          clearTimeout(lockTimer);
+          shell.classList.remove("show-locks");
+        }
         layout();
       }
       // 面板页没有画面。它也收得到放映窗的全屏、铺满状态，但不能跟着换成影院排版。
@@ -200,7 +241,7 @@
         activeMode = nextMode;
         close();
         untuck();
-        shell.classList.remove("peek", "idle");
+        shell.classList.remove("peek", "idle", "show-top");
         shell.classList.toggle("cinema", !!activeMode);
         shell.classList.toggle("mini", !!st.pip);
         pip.title = st.pip ? "还原窗口（P）" : "画中画（P）";
@@ -324,7 +365,7 @@
         st.fullscreen = p.enabled;
         update();
       } else if (type === "window.pointer" && p.active) {
-        wake();
+        near(p);
       } else if (type === "window.gesture") {
         gesture(p);
       } else if (type === "window.key") {
@@ -1256,7 +1297,7 @@
     const letGo = () => { cancelArrow(); endHold(); };
     on(window, "blur", letGo);
     on(document, "visibilitychange", () => { if (document.hidden) letGo(); });
-    on(shell, "pointermove", wake);
+    on(shell, "pointermove", over);
     on(window, "resize", place);
     const plates = deck.querySelectorAll(".yqk-play-group");
     function fitFloor() {
@@ -1317,6 +1358,7 @@
       size.disconnect();
       abort.abort();
       clearTimeout(idleTimer);
+      clearTimeout(lockTimer);
       clearTimeout(tuckTimer);
       clearTimeout(meterTimer);
       clearTimeout(volHoverTimer);

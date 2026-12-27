@@ -622,3 +622,19 @@
 .mk-tones { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-top: 12px; }
 .mk-tones .mk-tone { height: 112px; }
 .mk-tones b { position: absolute; left: 7px; bottom: 6px; padding: 1px 7px; border-radius: 6px; background: rgba(12, 12, 18, .72); color: #fff; font-size: 11px; font-weight: 500; }
+
+/* 组件：每项一行，正在装的在行里走进度，要确认的也在行里问 */
+.pt-list .mk-view { cursor: default; }
+.yqk-market .pt-list .mk-view:hover strong { color: inherit; }
+.pt-row .mk-part { color: var(--mk-muted); background: var(--yqk-surface-input); }
+.pt-row.ready .mk-part { color: var(--mk-ink); background: var(--mk-tint); }
+.pt-ok { font-size: 11px; color: var(--mk-muted); white-space: nowrap; }
+.pt-more { grid-column: 1 / -1; padding-left: 48px; }
+.pt-more:not(:has(> :not([hidden]))) { display: none; }
+.pt-more > [hidden] { display: none; }
+.yqk-market .pt-more p { padding: 0; }
+.yqk-market .pt-said { margin: 7px 0 0; font-size: var(--yqk-fs-sm); line-height: 1.6; color: var(--yqk-text-secondary); overflow-wrap: anywhere; }
+.pt-run { margin-top: 9px; }
+.pt-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 9px 11px; border-radius: 9px; background: var(--yqk-warn-soft); font-size: var(--yqk-fs-sm); line-height: 1.6; }
+.pt-ask > span { flex: 1 0 100%; }
+@container market (max-width: 295px) { .pt-more { padding-left: 0; } }

@@ -1,6 +1,6 @@
-# 一起看桌面 UI（`desktop/app/ui/` · Test15）
+# 一起看桌面 UI（`desktop/app/ui/`）
 
-本目录为桌面版前端正式页面模块，遵循 [BRIDGE_PROTOCOL.md](../../../docs/BRIDGE_PROTOCOL.md) 与 [TEST14_API.md](../../../docs/TEST14_API.md)。
+桌面正式页面通过 [client.js](../client.js) 与[本机桥](../../../docs/BRIDGE_PROTOCOL.md)和[窗口宿主](../../host/README.md)通信。旧接口说明保留在[历史文档](../../../docs/README.md)中。
 
 ## 文件清单
 - `market.js` 和 `market.css` 通过现有插件抽屉管理[声明式插件市场](../../../docs/MARKET.md)。静态预览没有真实桌面桥，安装验收使用 `acceptance/test_desktop_market.py`。
@@ -55,7 +55,7 @@
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
-  { unmount, refresh, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, go, openJoinWithInvite, openUrlWithValue }
+  { unmount, refresh, isSwitching, hall, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, go, openJoinWithInvite, dropUrl, folderImported, askFolder, openUrlWithValue }
   ```
 - `mock-client.js` & `preview.html`：独立离线演示入口（正式 `desktop/app/index.html` 不引入）。
 
@@ -66,7 +66,7 @@
 - 收放动画由宿主裁切窗口完成。`client.js` 给上下栏的洞标上 `edge: "top" | "bottom"`，收起时页面先加 `.tucking` 并保留 190 毫秒，再换成 `.idle` 或 `.locked`。上下栏本身不要写位移动画。
 - 插件、设置、回收站等功能页只在面板里打开。放映窗请求时通过 `window.go` 转给面板，不再自己开一份侧栏。全屏或需要携带内容时，才在画面右侧用浮动卡片显示。
 
-## Test14 新增与升级能力
+## 播控、回看与房间权限
 
 - **按需双进度条与控权清晰化**：单人或同看保持清爽单轨；房间内回看/偏离同影片时自动展开「房间进度」副轨（主轨切换冷蓝个人态），播控栏右侧清晰区分「房间同看 / 仅房主可控 / 仅个人进度」，支持按住 `Shift` 拖主轨或按 `Shift+←/→` 仅调个人进度。
 - **一级静音与个人/房间双倍速**：点击喇叭图标直接切换静音，悬停平滑展开音量滑条（含 `#adjust-volume`）；倍速弹窗在房间内提供「个人倍速 / 房间倍速」分段切换，房间倍速受 `can_control` 权限与 `2×` 上限约束。
@@ -79,7 +79,7 @@
   - 个人回收站（`trash.*`）与房间回收站（`room.trash_*`）独立管理，条目不展示本机路径，支持按钮恢复或直接拖回片单，清空前需二次确认，房间回收站永久删除/清空仅限房主。
 - **偏好设置与播完行为**：新增设置抽屉（`drawer-settings`），支持配置播完行为（`stay` / `compact` / `next`，仅 `compact` 在片尾 1.2s 自动收起）、房间开播跟随（`ready` / `always` / `manual`）、独立面板吸附侧（`window.panel_dock`）与界面外观。
 
-## Test11 桌面窗口
+## 桌面窗口
 
 - 未播放时使用宽 360 逻辑像素的无标题栏面板。空片单高 416，按内容调整到 360～700。底部 `#yqk-quick` 提供打开文件、链接、存片单、外观和插件入口。
 - 小面板与播放器共用 `theme.css` 里的一套颜色，不再单独配色。
@@ -98,7 +98,7 @@
   - `client.js` 接管原生文件拖放时，调用 `ui.setDropState({ active, side, scope })` 在窗口底部显示固定分区。高亮和松手使用同一个 `ui.resolveDropTarget(x, y)`，返回 `play`、`queue`、`room` 或 `none`。拖入个人或房间片单可指定插入位置，垃圾桶不接收外部文件。
   - `ui.js` 监听 `window.drag` `{ active }` 事件：`active: true` 时自动以 80ms 超时取 `window.snapshot` 垫在 `.yqk-drag-backdrop`（位于 `#yqk-drop-zone` 之下且不拦截拖放事件），`active: false` / 断线 / 换片立即释放，确保挖空期间画面不发黑。
 
-### 2. 与后端和客户端对齐的接口（遵循 `docs/TEST10_HOST_API.md` & `docs/TEST10_CLIENT_API.md`）
+### 2. 本机桥与界面事件
 - **观看历史**：
   - `hello` / `state.snapshot` 附带 `snapshot.history: { enabled, items }`；事件 `history.updated` 载荷同 `history.list`。
   - 首页「继续观看」只取第一条 `!done && pos > 0` 的记录；`enabled: false` 整体隐藏；从播放回选片或展开历史时按需请求 `history.list { limit: 50 }`，不按秒重建。
@@ -121,4 +121,4 @@
 市场形象只提供静态图，不提供 DOM、脚本或 CSS。不要在组件中下载外部图片、发送完整衣柜或把试穿状态写入成员表。切换会话或撤权后丢弃旧异步结果。调试请运行 `node --test acceptance/wardrobe.cjs` 和 `node --test acceptance/avatar-market.cjs`。
 
 ## 独立预览演示步骤
-打开 `preview.html#home-resume` 可预览窄窗续播。打开 `preview.html` 默认展示房间同看，顶部可切换 9 种状态（含「续播首页」「房间大厅」）以及「自动 / 浅色 / 深色」三档外观。
+打开 `preview.html#home-resume` 可预览窄窗续播。打开 `preview.html` 默认展示房间同看，顶部可切换 10 种状态（含「续播首页」「房间大厅」「房间看直播」）以及「自动 / 浅色 / 深色」三档外观。

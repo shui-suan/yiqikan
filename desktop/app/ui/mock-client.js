@@ -393,6 +393,41 @@
     const DEFAULTS = () => ({ delay: 0, view: { aspect: "original", rotation: 0 }, loop: { a: null, b: null } });
     /** 房间里有没有默契加速，count 是别人按着几个。 */
     function setNitro(n) { sim.nitro = n; pushRoom(); }
+    // 应用内更新和组件下载：照宿主的阶段走一遍，下载分几步报
+    const nap = ms => new Promise(done => setTimeout(done, ms));
+    function setUpdates(more) {
+      sim.updates = { current: "v0.13.0", enabled: true, available: "v0.14.0", version: null, phase: "idle", received: 0, total: 0, cancellable: false, error: null, ...more };
+      emit("window.presentation", { updates: { ...sim.updates } });
+    }
+    async function runUpdate(install) {
+      const u = sim.updates, tell = more => { Object.assign(u, more); emit("window.update_progress", { ...u }); };
+      for (let i = 0; i <= 8 && u.phase === "downloading"; i++) { await nap(90); if (u.phase === "downloading") tell({ total: 50331648, received: 6291456 * i }); }
+      if (u.phase !== "downloading") return tell({ phase: "cancelled", cancellable: false });
+      tell({ phase: "preparing", cancellable: false });
+      await nap(120);
+      tell({ phase: install ? "installing" : "ready", cancellable: !install });
+    }
+    function setParts(more) {
+      sim.parts = more && { engine: "mpv", builtin_active: true, resolver_source: "missing", task: { id: null, phase: "idle", received: 0, total: 0, cancellable: false, error: null, active: false, restart_required: false }, ...more,
+        items: [["mpv", "0.41.0"], ["yt-dlp", "2026.12.08"], ["deno", "2.9.10"]].map(([id, version]) => ({ id, version, status: id === "mpv" ? "installed" : "missing", ...more.items?.[id] }))
+          .concat({ id: "browser", status: "missing", chrome: "missing", edge: "missing", can_remove: false, ...more.items?.browser }) };
+      emit("window.presentation", { components: !!sim.parts });
+    }
+    async function runPart(id) {
+      const t = sim.parts.task, tell = more => { Object.assign(t, more); emit("window.component_progress", { ...t }); }, item = sim.parts.items.find(x => x.id === id);
+      await nap(40);
+      if (id === "browser") tell({ phase: "registering", cancellable: false });
+      else {
+        for (let i = 0; i <= 6 && t.phase !== "cancelling"; i++) { tell({ phase: "downloading", total: 18874368, received: 3145728 * i }); await nap(80); }
+        if (t.phase === "cancelling") return tell({ phase: "cancelled", cancellable: false });
+        tell({ phase: "verifying", cancellable: false });
+      }
+      await nap(80);
+      item.status = "installed";
+      if (id === "browser") Object.assign(item, { chrome: "registered", edge: "registered", can_remove: true });
+      if (id === "yt-dlp") sim.parts.resolver_source = "bundled";
+      tell({ phase: "done", active: id !== "mpv" && id !== "browser", restart_required: id === "mpv" });
+    }
     /** 预览用哪个播放器。传空的就是没有这项功能的旧宿主。 */
     function setEngine(engine) {
       sim.engine = engine;
@@ -722,6 +757,25 @@
         sim.langs = sim.langs || { audio: "", subtitle: "" };
         for (const k of ["audio", "subtitle"]) if (k in p) sim.langs[k] = p[k].toLowerCase();
         return { ...sim.langs };
+      }
+      if (type.startsWith("window.update_") && type !== "window.update_auto") {
+        const u = sim.updates;
+        if (!u?.phase) throw { code: "BAD_REQUEST", message: "不认识的请求：" + type };
+        if (type === "window.update_cancel") { if (!u.cancellable) throw { code: "UPDATE_STATE", message: "更新状态已变化，请重新查看。" }; u.phase = u.phase === "ready" ? "cancelled" : "cancelling"; u.cancellable = false; }
+        else if (type === "window.update_install") { u.phase = "installing"; u.cancellable = false; }
+        else { Object.assign(u, { version: p.version, phase: "downloading", received: 0, total: 0, cancellable: true, error: null }); void runUpdate(p.install === true); }
+        return { ...u };
+      }
+      if (type.startsWith("window.component")) {
+        if (!sim.parts) throw { code: "BAD_REQUEST", message: "不认识的请求：" + type };
+        const t = sim.parts.task, item = sim.parts.items.find(x => x.id === p.id);
+        if (type === "window.components") return JSON.parse(JSON.stringify(sim.parts));
+        if (type === "window.component_cancel") { t.phase = "cancelling"; t.cancellable = false; return { ...t }; }
+        if (type === "window.component_remove") { Object.assign(item, { status: "missing", chrome: "missing", edge: "missing", can_remove: false }); return { ...t }; }
+        if (item.status === "mismatch" && !p.replace) throw { code: "COMPONENT_REPLACE", message: "这里已经有另一个文件，确认后才会替换。" };
+        Object.assign(t, { id: p.id, phase: "checking", received: 0, total: 0, cancellable: p.id !== "browser", error: null, active: false, restart_required: false });
+        void runPart(p.id);
+        return { ...t };
       }
       if (type === "window.players") {
         if (!sim.players) throw { code: "BAD_REQUEST", message: "不认识的请求：window.players" };
@@ -1804,6 +1858,8 @@
       setNitro,
       setBallot,
       setRoute,
+      setUpdates,
+      setParts,
       setChapters,
       hall: "",               // 由预览页打开放映厅
       request: request,

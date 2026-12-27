@@ -170,3 +170,18 @@
 .bal-win.flip { animation: balFlip .5s cubic-bezier(.2, .9, .3, 1.2); }
 @keyframes balFlip { 0% { transform: perspective(600px) rotateX(-88deg); opacity: 0; } 100% { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .bal-win.flip { animation: none; } }
+
+/* 更新和组件共用的进度条。不知道要多久时，一小截来回走 */
+.up-bar { position: relative; height: 6px; border-radius: 3px; background: var(--yqk-surface-input); overflow: hidden; }
+.up-bar i { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--yqk-accent); transition: width .25s linear; }
+.up-bar.busy i { width: 34% !important; transition: none; animation: upSlide 1.3s ease-in-out infinite alternate; }
+@keyframes upSlide { from { transform: translateX(0); } to { transform: translateX(194%); } }
+.up-body { display: flex; flex-direction: column; gap: 12px; flex: 1 1 0; min-height: 0; overflow-y: auto; outline: none; }
+.up-run[hidden] { display: none; }
+:is(.up-run, .pt-run) p { display: flex; justify-content: space-between; gap: 8px; margin: 7px 0 0; padding: 0; font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
+.up-said { margin: 0; font-size: var(--yqk-fs-sm); line-height: 1.6; color: var(--yqk-text-secondary); }
+.up-said:empty { display: none; }
+:is(.up-said, .pt-said).bad { color: var(--yqk-danger, #d9534f); }
+.yqk-update .sp-foot .yqk-btn { flex: 1 1 auto; }
+.yqk-update .sp-foot .yqk-btn.primary { flex: 1 0 100%; }
+@media (prefers-reduced-motion: reduce) { .up-bar i { transition: none; } .up-bar.busy i { animation: none; } }

@@ -178,6 +178,7 @@
       playedOpen: { room: false, personal: false },
       prefs: readStoredPrefs(client),
       updates: null,
+      components: false,                                   // 宿主管不管组件下载。旧宿主没有这个字段
       view: role === "player" ? "player" : "home", // "home"（选片/房间大厅） | "player"（大画面放映）
       theme: readStoredTheme(),
       sideTab: "room",       // "room" | "list"
@@ -303,7 +304,7 @@
     let navHtml = "";
     const trashSeen = {};
     let marketView = null;
-    let libraryView = null, seriesView = null, ballotView = null, routeView = null, groupNames = [];
+    let libraryView = null, seriesView = null, ballotView = null, routeView = null, updateView = null, groupNames = [];
     const ability = name => st.player?.capabilities?.[name] === true;            // 旧宿主没写的当作没有
     const findButton = global.YqkLibrary ?
       '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
@@ -1215,6 +1216,10 @@
       // an obsolete address by offering to retry a superseded request.
       if (err?.interrupted) return;
       const message = err?.message || fallback;
+      if (["MISSING_YTDLP", "SERIES_TOOL"].includes(err?.code) && parts?.on()) {
+        if (st.drawer?.type === "url") closeDrawer();
+        return showToast("warn", "打开网页视频还缺一个解析组件，装上就能放", FIX);
+      }
       if (!st.connected || !["LOAD_FAILED", "LOAD_TIMEOUT", "FILE_NOT_FOUND"].includes(err?.code)) {
         showToast("error", message);
         return;
@@ -1327,6 +1332,16 @@
     const routes = global.YqkSpire?.create({ st, client, call: syncCall, icon, label: itemLabel, notify: showToast,
       changed() { if (!showPlayerStage()) renderLanding(); },
       play(scope, id) { closeDrawer(); return scope === "room" ? handleAction("pick-room", { dataset: { id: String(id) } }) : requestQueueSelect(id); } });
+    // 应用内更新和组件下载。都是宿主在做，页面只报进度
+    const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
+    const parts = global.YqkParts?.create({ st, client });
+    const FIX = { act: "drawer-parts", label: "去装上" };
+    function paintUpdate() {
+      const btn = root.querySelector("#yqk-quick [data-act=open-update]"), word = btn?.querySelector("span"), text = updater?.label();
+      if (!word || !text || word.textContent === text) return;
+      word.textContent = text;
+      btn.classList.toggle("going", text !== "更新");       // 面板窄的时候平时只留图标，下载中换成数字
+    }
     /** 房间路线换了一步：开局和轮到自己动手时叫一声，定下一部时放映厅里一起打 call。 */
     function takeRoute(next) {
       const old = st.room.spire;
@@ -1849,9 +1864,11 @@
           st.role = payload.role;
           changed = true;
         }
+        if ("components" in payload) st.components = payload.components === true;
         if ("updates" in payload) {
           const old = st.updates;
           st.updates = payload.updates;
+          updater?.changed();
           if (old?.available !== st.updates?.available || old?.enabled !== st.updates?.enabled) {
             renderHeader();
             if (st.drawer?.type === "settings" && old?.enabled !== st.updates?.enabled) renderDrawer(true);
@@ -1884,10 +1901,16 @@
         // Keep edits in the open popover intact. The next open sees both windows' changes.
         const dm = pluginById("danmaku");
         if (dm && dm.enabled && payload.data?.settings) dm.ui = payload.data;
+      } else if (type === "window.update_progress") {
+        st.updates = payload;                              // 一秒来好几次，只改数字
+        updater?.changed();
+        paintUpdate();
+      } else if (type === "window.component_progress") {
+        parts?.took(payload);
       } else if (type === "ui.toast") {
         // 房间广播可能晚于删除回执。保留发起者的撤销入口，仍及时展示警告和错误。
         if (st.toast?.action?.act === "undo-trash" && (!payload.level || payload.level === "info")) return;
-        showToast(payload.level || "info", payload.text || "");
+        showToast(payload.level || "info", payload.text || "", /需要 Deno/.test(payload.text) && parts?.on() ? FIX : undefined);
       } else if (type === "window.drag") {
         if (payload.active) boom.abort();
         const active = Boolean(payload.active) && !st.drawer && !st.locked;
@@ -2374,12 +2397,13 @@
         if ((previous?.dataset.value || null) !== update) {
           previous?.remove();
           if (update) {
-            const label = esc("更新到 " + update + " · 在 GitHub 查看版本说明和下载");
+            const label = esc("更新到 " + update + (updater?.can() ? "" : " · 在 GitHub 查看版本说明和下载"));
             quick.insertAdjacentHTML("beforeend",
               '<button type="button" class="yqk-btn sm primary" data-act="open-update" data-value="' + esc(update) +
               '" title="' + label + '" aria-label="' + label + '">' + icon("download", 15) + '<span>更新</span></button>');
           }
         }
+        paintUpdate();
         return;
       }
       quick.replaceChildren();
@@ -3424,6 +3448,7 @@
       if (d.type === "library") return '<section class="yqk-library" aria-label="检索个人影片"></section>';
       if (d.type === "ballot") return '<section class="yqk-library yqk-ballot" aria-label="投票选片"></section>';
       if (d.type === "route") return '<section class="yqk-library yqk-route" aria-label="放映路线"></section>';
+      if (d.type === "update") return '<section class="yqk-library yqk-update" aria-label="更新一起看"></section>';
       if (d.type === "series") return '<section class="yqk-library yqk-series" aria-label="选集"></section>';
 
       if (d.type === "plugins") {
@@ -3486,6 +3511,8 @@
               ? '<div class="yqk-pref-group">' +
                   '<div class="yqk-pref-title">自动检查更新 · ' + esc(st.updates.current) + '</div>' +
                   seg("pref-updates", st.updates.enabled ? "on" : "off", [["on", "开启"], ["off", "关闭"]]) +
+                  (updater?.can() && st.updates.enabled && st.updates.available
+                    ? '<button type="button" class="yqk-btn plain wide" data-act="open-update" data-value="' + esc(st.updates.available) + '">' + icon("download", 14) + '更新到 ' + esc(st.updates.available) + '</button>' : "") +
                   '<small class="yqk-pref-hint">从 GitHub 检查公开版本，含预览版。有新版时在面板右下角提示，不会自动下载。</small>' +
                 '</div>'
               : "") +
@@ -3602,6 +3629,12 @@
         routeView = null;
         elDrawer.classList.remove("library-drawer");
       }
+      if (updateView) {
+        if (st.drawer?.type === "update") return;
+        updateView.destroy();
+        updateView = null;
+        elDrawer.classList.remove("library-drawer");
+      }
       if (seriesView) {
         if (st.drawer?.type === "series" && st.drawer === seriesView.of) return;
         seriesView.destroy();
@@ -3675,6 +3708,11 @@
         routeView = routes.mount(elDrawer.querySelector(".yqk-route"), st.drawer.scope || "personal");
         return;
       }
+      if (st.drawer.type === "update" && updater) {
+        elDrawer.classList.add("library-drawer");
+        updateView = updater.mount(elDrawer.querySelector(".yqk-update"));
+        return;
+      }
       if (st.drawer.type === "series" && global.YqkSeries) {
         elDrawer.classList.add("library-drawer");
         seriesView = Object.assign(global.YqkSeries.mount(elDrawer.querySelector(".yqk-series"), {
@@ -3698,7 +3736,7 @@
         elDrawer.classList.add("market-drawer");
         marketView = global.YqkMarket.mount(elDrawer.querySelector(".yqk-market"), {
           client, esc, builtin: buildPluginsListHtml, enabled: isPluginEnabled, togglePlugin,
-          chooseAvatar: hall?.chooseMarket, wearing: hall?.worn, lacks: engine.lacks,
+          chooseAvatar: hall?.chooseMarket, wearing: hall?.worn, lacks: engine.lacks, parts: parts?.on() ? parts : null,
           closeIcon: icon("close", 15), focusId: st.drawer.focusId
         });
         return;
@@ -4495,6 +4533,10 @@
         case "drawer-invite":
           openDrawer({ type: "invite" });
           return;
+        case "drawer-parts":
+          global.YqkMarket?.open("parts");
+          await openScreen("market");
+          return;
         case "drawer-plugins":
           if (st.drawer && st.drawer.type === "plugins") { closeDrawer(); return; }
           openDrawer({ type: "plugins" });
@@ -4602,6 +4644,7 @@
         case "pref-updates":
         case "open-update":
           if (!st.updates || target.disabled) return;
+          if (act === "open-update" && updater?.can()) return openDrawer({ type: "update" });
           target.disabled = true;
           try {
             if (act === "open-update") await client.request("window.open_update", { version: valAttr });
@@ -5490,6 +5533,7 @@
         if (seriesView) seriesView.destroy();
         if (ballotView) ballotView.destroy();
         if (routeView) routeView.destroy();
+        if (updateView) updateView.destroy();
         clearTimeout(endTimer);
         retryOpen = null;
         clearTimeout(toastTimer);
