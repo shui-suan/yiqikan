@@ -257,7 +257,7 @@ async def _audio(bridge, kind, payload, entry, path):
         await _current(bridge, entry, path)
         if switching and selected != track:
             raise BridgeError("AUDIO_FAILED", "播放器未确认音轨切换")
-        if switching:
+        if switching and getattr(bridge, "engine", "mpv") == "mpv":
             await track_preferences.remember(bridge, "audio", tracks[track])
         ids = list(tracks)[:128]
         if selected in tracks and selected not in ids:

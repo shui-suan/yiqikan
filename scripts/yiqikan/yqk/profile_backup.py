@@ -35,6 +35,7 @@ LIMITS = {
     "plugins/danmaku/settings.json": preferences.MAX_BYTES,
     "window.json": preferences.MAX_BYTES,
     "track-preferences.json": preferences.MAX_BYTES,
+    "playback-preferences.json": preferences.MAX_BYTES,
 }
 MANIFEST = "manifest.json"
 MAX_ARCHIVE = 24 * MIB
@@ -205,6 +206,10 @@ def _validate(name, raw):
                     _media(row)
             _check(len({row["id"] for row in rows}) == len(rows))
             return {"items": len(rows)}
+        if name == "playback-preferences.json":
+            from .playback_tools import valid_preferences
+            _check(valid_preferences(obj))
+            return {}
         if name == "track-preferences.json":
             from .track_preferences import valid_settings
             _check(valid_settings(obj))

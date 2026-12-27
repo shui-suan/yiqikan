@@ -19,15 +19,15 @@ import json
 import logging
 import os
 import secrets
-import stat
 import sys
 import time
 
 from urllib.parse import quote, unquote
-from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLimit, as_int, as_number, bare_filename, clean_text,
+from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLimit, as_int, as_number, clean_text,
                       hall_act, hall_look, now, room_title)
 from .. import room_transport as transport
 from ..media import desktop_label, host_of
+from ..local_video import local_video as _local_video
 from .hall import RoomArt
 from .. import ballot, preferences, social, spire_map
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
@@ -38,48 +38,44 @@ ROOM = "main"                   # a window opens one room per server
 ENTER_TIMEOUT = 15.0
 CHAT_LOG = 200
 SUBSTITUTE_TIMEOUT = 4.0
-VIDEO_EXTENSIONS = frozenset((".mkv", ".mp4", ".webm", ".avi", ".mov", ".flv", ".ts", ".m2ts",
-                              ".wmv", ".m4v", ".mpg", ".mpeg", ".rmvb", ".ogv"))
 OTHER_NETS = [ipaddress.ip_network(n) for n in
               ("100.64.0.0/10",             # Tailscale
                "25.0.0.0/8", "26.0.0.0/8")]  # Hamachi, Radmin VPN
 PROXY_NET = ipaddress.ip_network("198.18.0.0/15")   # Clash and the like, leads nowhere
-
-
-def _local_video(path):
-    """Validate a desktop choice without resolving URLs, playlists, UNC or linked paths."""
-    if (not isinstance(path, str) or not 1 <= len(path) <= 4096 or not os.path.isabs(path)
-            or path.replace("\\", "/").startswith("//")
-            or os.path.splitext(path)[1].lower() not in VIDEO_EXTENSIONS):
-        return None
-    drive, tail = os.path.splitdrive(path)
-    parts = tail.replace("/", os.sep).split(os.sep)[1:]
-    if not parts or not all(bare_filename(p) for p in parts):
-        return None
-    root = drive + os.sep
-    if os.name == "nt":
-        import ctypes
-        # Drive letters can also point at network shares. Don't stat those.
-        if (len(drive) != 2 or not drive[0].isascii() or not drive[0].isalpha() or drive[1] != ":"
-                or os.path.isreserved(path)
-                or ctypes.windll.kernel32.GetDriveTypeW(root) not in (2, 3, 5, 6)):
-            return None
-    try:
-        for part in parts:
-            root = os.path.join(root, part)
-            info = os.lstat(root)
-            if (stat.S_ISLNK(info.st_mode)
-                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                return None
-    except (OSError, ValueError):
-        return None
-    return root if stat.S_ISREG(info.st_mode) and info.st_size else None
+GLOBAL6 = ipaddress.ip_network("2000::/3")
+ULA6 = ipaddress.ip_network("fc00::/7")
+TAILNET6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
 
 def usable(addr):
     """Legacy invitations without TLS are limited to trusted local networks."""
-    return (not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast)
+    return (addr.version == 4 and not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast)
             and addr not in PROXY_NET and (addr.is_private or any(addr in n for n in OTHER_NETS)))
+
+
+def _network_kind(addr):
+    """YQK4 listeners only. Keep this aligned with MainWindow.RoomNetworkKind."""
+    if addr.version == 6:
+        if addr.scope_id is not None or not (addr in GLOBAL6 or addr in ULA6):
+            return None
+        return "vpn" if addr in TAILNET6 else "lan"
+    if usable(addr):
+        return "vpn" if any(addr in n for n in OTHER_NETS) else "lan"
+    return None
+
+
+def _host_ip(address, mode):
+    if not isinstance(address, str) or "%" in address:
+        raise ValueError
+    if address.startswith("[") and address.endswith("]"):
+        ip = ipaddress.IPv6Address(address[1:-1])
+    else:
+        ip = ipaddress.ip_address(address)
+    # The loopback v6 address is allowed only when supplied explicitly. Never
+    # offer it in a shareable network list or choose it for another machine.
+    if _network_kind(ip) or str(ip) == "::1" or (mode == "map" and str(ip) == "127.0.0.1"):
+        return ip
+    raise ValueError
 
 
 def networks():
@@ -87,9 +83,10 @@ def networks():
     from .sync import local_addresses
     found = []
     for addr in local_addresses():
-        if addr.version == 4 and usable(addr):
-            kind = "vpn" if any(addr in n for n in OTHER_NETS) else "lan"
-            found.append({"address": str(addr), "name": str(addr), "kind": kind})
+        kind = _network_kind(addr)
+        if kind:
+            label = str(addr) if addr.version == 4 else ("公网 IPv6" if addr in GLOBAL6 else "内网 IPv6")
+            found.append({"address": str(addr), "name": label, "kind": kind})
     return found
 
 
@@ -237,6 +234,8 @@ class RoomApi:
             return await self._secure_entry(mode, dest, dest, key, name, room)
 
         address = args.get("address")
+        if address is not None and not isinstance(address, str):
+            raise BridgeError("NO_NETWORK", "请选择有效的本机地址")
         port = 0
         if mode == "map":
             address = address or "127.0.0.1"
@@ -247,15 +246,17 @@ class RoomApi:
             public = None if external is None or (isinstance(external, str) and not external.strip()) else transport.endpoint(external)
         if mode == "lan" and not address:
             found = await asyncio.get_running_loop().run_in_executor(None, networks)
-            address = next((n["address"] for n in found if n["kind"] == "lan"), None)
-            if not address and found:
-                address = found[0]["address"]
+            # Public IPv6 must be chosen explicitly, even on an IPv6-only PC.
+            # Preserve the old IPv4 default before trying a private IPv6.
+            safe = [n for n in found if ipaddress.ip_address(n["address"]) not in GLOBAL6]
+            if not safe and found:
+                raise BridgeError("NO_NETWORK", "只找到公网 IPv6，请确认网络环境后手动选择本机地址")
+            if safe:
+                address = min(safe, key=lambda n: (":" in n["address"], n["kind"] != "lan"))["address"]
         try:
-            ip = ipaddress.IPv4Address(address)
-            if not usable(ip) and not (mode == "map" and str(ip) == "127.0.0.1"):
-                raise ValueError
+            ip = _host_ip(address, mode)
         except (ValueError, TypeError):
-            raise BridgeError("NO_NETWORK", "请选择本机的局域网或虚拟网卡 IPv4 地址") from None
+            raise BridgeError("NO_NETWORK", "请选择本机的局域网、虚拟网卡或可用 IPv6 地址") from None
 
         code = transport.new_key()
         srv = Server()
@@ -266,7 +267,7 @@ class RoomApi:
             if port:
                 raise BridgeError("ROOM_FAILED", "本地端口 %d 无法使用，请确认端口未被占用、网卡在线" % port) from e
             raise BridgeError("ROOM_FAILED", "无法在所选地址开房，请检查网卡是否在线") from e
-        local = "%s:%d" % (ip, srv.port)
+        local = ("[%s]:%d" if ip.version == 6 else "%s:%d") % (ip, srv.port)
         self.local_server, self.local_server_password = srv, ""
         try:
             return await self._secure_entry(mode, local, public if mode == "map" else local, code, name, room)

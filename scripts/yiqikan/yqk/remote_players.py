@@ -45,7 +45,9 @@ def validate_media(uri):
     mapped network drives, reparse points, playlists, URLs and command text.
     """
     error = ValueError("此播放器仅支持本机音视频文件")
-    if (not isinstance(uri, str) or not uri.isprintable() or uri != uri.strip()
+    # Windows permits CJK full-width spaces. Keep the filename unchanged,
+    # and continue to reject controls, newlines and invisible format markers.
+    if (not isinstance(uri, str) or not uri.replace("\u3000", " ").isprintable() or uri != uri.strip()
             or uri.startswith(("\\", "//")) or "|" in uri):
         raise error
     path = Path(uri)
@@ -143,6 +145,7 @@ class _Vlc(_Child):
         self._playing = False
         self._target = self._item = None
         self._duration = 0.0
+        self._seek_sample = self._precise_length = None
         self._auth = None
 
     async def start(self):
@@ -230,14 +233,24 @@ class _Vlc(_Child):
         active = self._target is not None and data["state"] in ("playing", "paused")
         duration = max(0.0, float(data.get("length", 0)))
         position = max(0.0, float(data.get("time", 0)))
-        # VLC 3 floors 'time' and 'length' but returns a fractional position.
+        # VLC 3 floors 'time' and 'length'. A paused, exact whole-second
+        # seek gives us a fractional position at a known time. Only accept
+        # lengths consistent with both fields and the player's current item.
         fraction = float(data.get("position", -1))
-        if duration and 0 <= fraction <= 1:
-            position = max(position, duration * fraction)
         loaded = active and (duration > 0 or position > 0 or fraction > 0)
         if loaded:
             if not await self._verify(data.get("currentplid")):
                 return self._changed()
+            if duration and 0 <= fraction <= 1:
+                if (self._seek_sample and data["state"] == "paused"
+                        and position == self._seek_sample and fraction > 0):
+                    estimate = self._seek_sample / fraction
+                    if duration <= estimate < duration + 1:
+                        self._precise_length = estimate
+                self._seek_sample = None
+                if self._precise_length and duration <= self._precise_length < duration + 1:
+                    duration = self._precise_length
+                position = max(position, duration * fraction)
             self._playing = True
             self._duration = duration
         ended = self._playing and data["state"] == "stopped"
@@ -251,16 +264,42 @@ class _Vlc(_Child):
                     ended=ended, loaded=loaded)
 
     async def set_paused(self, paused):
+        self._seek_sample = None
         await self._command("pl_forcepause" if paused else "pl_forceresume")
+
+    async def audio_delay(self, value=None):
+        async def read():
+            data = await self._command()
+            if (not self._target or data.get("state") not in ("playing", "paused")
+                    or not await self._verify(data.get("currentplid"))):
+                raise ConnectionError("影片已切换")
+            result = data.get("audiodelay")
+            if type(result) not in (int, float) or not math.isfinite(result):
+                raise ConnectionError("此版本 VLC 不提供声音延迟读数")
+            return result
+
+        current = await read()
+        if value is None:
+            return current
+        if type(value) not in (int, float) or not -10 <= value <= 10:
+            raise ValueError("无效的声音延迟")
+        await self._command("audiodelay", val="%.3f" % value)
+        actual = await read()
+        if abs(actual - value) > .001:
+            raise ConnectionError("播放器未确认延迟调整")
+        return actual
 
     async def seek(self, seconds):
         seconds = _number(seconds)
+        self._seek_sample = None
         # Lua's parsetime("12.34") means 34s. Percentages accept decimals.
         if self._duration and not seconds.is_integer():
             value = "%.7f%%" % min(100, seconds * 100 / self._duration)
         else:
             value = str(round(seconds))
         await self._command("seek", val=value)
+        if seconds.is_integer():
+            self._seek_sample = seconds
 
     async def set_rate(self, rate):
         await self._command("rate", val=str(_number(rate)))
@@ -272,6 +311,7 @@ class _Vlc(_Child):
         self._playing = False
         self._target = self._item = None
         self._duration = 0.0
+        self._seek_sample = self._precise_length = None
         await self._command("pl_stop")
         await self._command("pl_empty")
 
@@ -417,6 +457,25 @@ if os.name == "nt":
                 await _worker(self.join, 2)
 
 
+def _mpc_audio(value):
+    # Never forward a stream title: filenames and arbitrary metadata are
+    # common. Only recognize known short language codes, not free text.
+    if value in ("-1", "-2"):
+        return []
+    parts = re.split(r"(?<!\\)\|", value)
+    if not 2 <= len(parts) <= 129 or not re.fullmatch(r"[0-9]{1,3}", parts[-1]):
+        return None
+    current = int(parts.pop())
+    if current >= len(parts):
+        return None
+    tracks = []
+    for i, label in enumerate(parts):
+        lang = re.search(r"[\[(](jpn|eng|zho|chi|cmn|yue|kor|deu|fra|spa|rus|ita|por)[\])]", label, re.I)
+        tracks.append(dict(type="audio", id=i+1, selected=i == current,
+                           lang=lang[1].lower() if lang else ""))
+    return tracks
+
+
 class _Mpc(_Child):
     def __init__(self, path):
         super().__init__(path)
@@ -432,6 +491,7 @@ class _Mpc(_Child):
         self.rate = 1.0
         self._target = None
         self._verified = None
+        self._audio = None
 
     async def start(self):
         if os.name != "nt":
@@ -487,6 +547,8 @@ class _Mpc(_Child):
                 self.ended = False
         elif command == 0x50000003:  # NOWPLAYING, metadata may contain escaped |
             self.duration = _number(value.rsplit("|", 1)[-1].replace(",", "."))
+        elif command == 0x50000005:  # AUDIOTRACKS
+            self._audio = _mpc_audio(value)
         elif command == 0x50000006:  # PLAYLIST: files | selected index
             parts = value.split("|")
             self._verified = (len(parts) >= 2 and parts[-1] == "0"
@@ -535,8 +597,44 @@ class _Mpc(_Child):
     async def set_paused(self, paused):
         await self._send(0xA0000005 if paused else 0xA0000004)
 
+    async def audio_tracks(self, target=None):
+        async def read():
+            self._audio = None
+            await self._send(0xA0003001)  # GETAUDIOTRACKS
+            if not self.loaded or not self._verified or self._audio is None:
+                raise ConnectionError("播放器没有可确认的音轨列表")
+            return self._audio
+
+        tracks = await read()
+        if target is not None:
+            if type(target) is not int or not 1 <= target <= len(tracks):
+                raise ValueError("无效的音轨编号")
+            await self._send(0xA0002004, str(target - 1))  # SETAUDIOTRACK, zero-based
+            tracks = await read()
+            if target > len(tracks) or not tracks[target - 1]["selected"]:
+                raise ConnectionError("播放器未确认切换音轨")
+        return tracks
+
     async def seek(self, seconds):
-        await self._send(0xA0002000, "%.3f" % _number(seconds))
+        target = _number(seconds)
+        await self._send(0xA0002000, "%.3f" % target)
+        # HC occasionally consumes a paused SETPOSITION just after a rate
+        # change without sending NOTIFYSEEK or moving the playhead. Recheck
+        # the actual graph before retrying. Never replay over a manual seek,
+        # a new file, or a resume. An accepted seek needs no extra polling.
+        if self.loaded and self._verified and self.paused and abs(self.position - target) > .15:
+            previous = self.position
+            for delay in (.04, .10):
+                await asyncio.sleep(delay)
+                if not (self.loaded and self._verified and self.paused):
+                    break
+                await self._send(0xA0003004)
+                if (not self.loaded or not self._verified or not self.paused
+                        or abs(self.position - previous) > .005):
+                    break
+                await self._send(0xA0002000, "%.3f" % target)
+                if abs(self.position - target) <= .15:
+                    break
         self.ended = False
 
     async def set_rate(self, rate):

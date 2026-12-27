@@ -145,6 +145,7 @@ class CatchupMixin:
         if (self._chase or not self._same_video() or str(args.get("id")) != str(self.current)
                 or pos is None or not math.isfinite(pos) or pos - self._projected() <= TOLERANCE):
             raise BridgeError("BAD_REQUEST", "请在同一部影片且个人进度领先时使用")
+        await self._stop_private_loop()
         self._chase = Replay(self.current, self.bridge.entry, self.user_speed,
                              waiting=True, was_paused=bool(self.m.get("pause")))
         await self._set_pause(True)
@@ -170,6 +171,7 @@ class CatchupMixin:
             self._review_sample(pos)
             if self._review and self._review["eta"] is None:
                 raise BridgeError("BAD_REQUEST", "房间已达追赶上限，请使用立即同步")
+            await self._stop_private_loop()
             self._chase = Replay(self.current, self.bridge.entry, self.user_speed)
             await self._chase_step(self._chase, start=True)
         return self.get_ui_state()
@@ -179,7 +181,16 @@ class CatchupMixin:
         self._review_sample(await self.mpv.get("time-pos"))
         return self.get_ui_state()
 
+    async def _stop_private_loop(self):
+        if not getattr(self, "_desktop", False):
+            return
+        tools = getattr(self.bridge, "playback_tools", None)
+        if tools is not None and type(tools.loop_entry) is int:
+            await tools.clear_loop()
+
     async def _end_chase(self, reason="", joining=False):
+        if joining:
+            await self._stop_private_loop()
         ch, self._chase = self._chase, None
         self._review = None
         room_rate = self.rs.get("rate", 1.0)

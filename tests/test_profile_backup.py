@@ -57,6 +57,7 @@ class ProfileTests(unittest.TestCase):
         self.write("plugins/sync/profile.json", {"name": "个人昵称"})
         self.write("plugins/danmaku/settings.json", {"area": 0.8, "size": 40})
         self.write("window.json", {"panel_h": 620, "dock": "left", "check_updates": False})
+        self.write("playback-preferences.json", {"v": 1, "hwdec": "no"})
         self.write("track-preferences.json", {"v": 1, "audio": "jpn", "subtitle": "zh", "items": [
             {"key": "a" * 64, "audio": {"id": 2, "tag": "d" * 64}}]})
         self.write("player.json", {"engine": "vlc", "path": r"C:\player-secret\vlc.exe"})
@@ -289,6 +290,7 @@ class ProfileTests(unittest.TestCase):
                            ("history.json", {"items": [{"kind": "file", "local_path": "x"}]}),
                            ("bookmarks.json", {"items": [{"note": "private"}]}),
                            ("track-preferences.json", {"v": 1, "path": "secret"}),
+                           ("playback-preferences.json", {"v": 1, "hwdec": "unknown"}),
                            ("market/installed.json", {"revision": 1, "schema": 1, "installed": {"x": {}}}),
                            ("plugins/danmaku/settings.json", {"size": 800}),
                            ("plugins/sync/profile.json", {"name": "a", "password": "secret"}),

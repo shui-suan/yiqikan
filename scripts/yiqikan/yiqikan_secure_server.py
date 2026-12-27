@@ -105,6 +105,10 @@ class SecureServer(Server):
     async def start(self, host, port, tls):
         if not tls:
             raise ValueError("TLS required")
+        # CLI accepts both the bare socket address and the bracketed spelling
+        # used in invitations. Never silently turn a malformed host into '*'.
+        if host and host.startswith("[") and host.endswith("]"):
+            host = str(ipaddress.IPv6Address(host[1:-1]))
         loop = asyncio.get_running_loop()
         addresses = await loop.getaddrinfo(host or None, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
         try:

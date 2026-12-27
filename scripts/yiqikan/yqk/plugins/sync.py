@@ -1255,6 +1255,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _apply(self, cause):
         if not self._on_current():
             return
+        await self._stop_private_loop()
         if self._room_live():
             await self._apply_live(cause)
             return
@@ -1645,11 +1646,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self.sys("和服务器断开了，正在重连…（%s）" % text, "error")
             else:
                 log.info("connect failed: %s", text)
-        elif kind == "auth_failed":
+        elif kind in ("auth_failed", "ipv6_denied"):
             self.last_error = "连接失败：%s" % text
             self.sys("连接失败：%s" % text, "error")
             if self._entering:
-                await self._enter_failed(BridgeError("AUTH_FAILED", self.last_error))
+                code = "IPV6_DENIED" if kind == "ipv6_denied" else "AUTH_FAILED"
+                await self._enter_failed(BridgeError(code, self.last_error))
             else:
                 await self._disconnect(quiet=True)
         self._changed()

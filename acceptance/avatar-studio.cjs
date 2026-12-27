@@ -88,7 +88,13 @@ test("本地裁图、量化、参考与互动不污染插件，四向底稿可�
   const adjust = (id,n)=>p.locator(id).evaluate((el,v)=>{
     el.value=v; el.dispatchEvent(new Event("input",{bubbles:true}));
   },n);
+  // This test makes 24 real downloads. Space out clicks so Edge does not
+  // suppress part of the burst on fast machines. Keep the event timeout.
+  let nextDownload = 0;
   const download = async id=>{
+    const delay = nextDownload - performance.now();
+    if (delay > 0) await new Promise(resolve=>setTimeout(resolve,delay));
+    nextDownload = performance.now()+180;
     const waiting = p.waitForEvent("download");
     await p.click(id);
     return fs.readFileSync(await (await waiting).path());

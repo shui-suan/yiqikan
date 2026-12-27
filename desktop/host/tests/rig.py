@@ -86,7 +86,7 @@ def pid_of(h):
 
 
 async def file_dialog(app, path=None, while_open=None):
-    """只向测试进程的文件框发送消息。打开和另存为的文件名控件编号可能不同。"""
+    """只向测试进程的文件框发送消息。打开、另存为和文件夹选择框的输入控件编号可能不同。"""
     for _ in range(120):
         await asyncio.sleep(.08)
         dialog = next((h for h in windows() if pid_of(h) == app.proc.pid
@@ -94,7 +94,7 @@ async def file_dialog(app, path=None, while_open=None):
         if not dialog:
             continue
         edit = next((h for h in windows(dialog) if class_of(h) == "Edit"
-                     and u.GetDlgCtrlID(w.HWND(h)) in (1148, 1001) and u.IsWindowVisible(h)), None)
+                     and u.GetDlgCtrlID(w.HWND(h)) in (1148, 1001, 1152) and u.IsWindowVisible(h)), None)
         if not edit:
             continue
         if while_open:
@@ -107,10 +107,18 @@ async def file_dialog(app, path=None, while_open=None):
             u.SendMessageW(edit, 0x000D, len(value), ctypes.addressof(value))
             assert value.value == str(path)
         assert u.PostMessageW(dialog, 0x111, 1 if path is not None else 2, 0)
+        # In a folder picker the first OK may enter the directory. Confirm
+        # only after the picker has selected the requested test folder.
+        entering = path is not None and u.GetDlgCtrlID(w.HWND(edit)) == 1152
         for _ in range(75):
             await asyncio.sleep(.08)
             if not u.IsWindowVisible(dialog):
                 return
+            if entering and pid_of(dialog) == pid_of(edit) == app.proc.pid:
+                u.SendMessageW(edit, 0x000D, len(value), ctypes.addressof(value))
+                if value.value == os.path.basename(path):
+                    assert u.PostMessageW(dialog, 0x111, 1, 0)
+                    entering = False
         raise AssertionError("本进程的文件框收到选择后没有关闭")
     raise AssertionError("没有找到测试进程的文件名输入框")
 

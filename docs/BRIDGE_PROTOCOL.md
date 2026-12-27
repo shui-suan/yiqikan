@@ -545,7 +545,11 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `room`、`seek`、`rate`、`volume`、`source_offset`、`bookmarks`、`sleep_timer` | 支持 | 支持本机文件 |
 | `embedded_video`、`hall`、`brightness`、`preview_frames` | 支持 | 仅面板和外部窗口 |
 | `online_video`、`live`、`quality` | 支持 | 不支持 |
-| `audio_tracks`、`audio_filter`、`video_color`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
+| `folder_import` | 支持 | 支持 |
+| `audio_tracks` | 支持 | 仅 MPC-HC、MPC-BE，按整数 ID 选轨，换片重查 |
+| `audio_delay` | 支持 | 仅 VLC |
+| `hwdec`、`chapters`、`video_view`、`frame_step`、`ab_loop`、`share_text` | 支持 | 不支持 |
+| `audio_filter`、`video_color`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
 
 外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
 
@@ -676,7 +680,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 | 请求 | 返回及约束 |
 | --- | --- |
-| `control.skip_intro {entry,seconds?,scope?,room_session?,room_item_id?}` | 从当前位置前进 1 至 600 秒，默认 90 秒，不自动识别片头。`scope` 默认为 `personal`，明确选择 `room` 时需有控制权限且正在同看。有房间时两种范围均须校验会话和当前条目的字符串 ID。返回 `{entry,scope,undo}`。拒绝直播、未知时长或跳到片尾及以后的请求。 |
+| `control.skip_intro {entry,seconds?,smart?,scope?,room_session?,room_item_id?}` | 默认跳 90 秒。省略秒数或传 90 时默认开启 `smart`，在 mpv 的片头章节内优先跳到下一章，否则前进指定的 1 至 600 秒。传 `smart:false` 固定按秒跳。`scope` 默认为 `personal`，明确选择 `room` 时需有控制权限且正在同看。有房间时两种范围均须校验会话和当前条目的字符串 ID。返回 `{entry,scope,undo,chapter,target}`，`chapter` 表示命中章节，`target` 表示跳到的秒数。拒绝直播、未知时长或跳到片尾及以后的请求。 |
 | `control.seek_state {entry}` | 返回 `{entry,undo}`。桌面 `control.seek` 或 `bookmark.jump` 成功后也可查，原请求响应结构保持不变。 |
 | `control.undo_seek {entry,undo_id}` | 只使用本机签发的一次性凭据，不能传目标位置。返回 `{entry,scope}`。个人撤回保持个人回看。公共请求仍待房间确认，最终位置以房间更新为准。 |
 
@@ -841,3 +845,28 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - `path` 每层确定后追加一项。`selected` 是入选片单 ID，`skipped` 只在岔路记录另一个 ID。`reward` 在观看中为 `null`，确认完成后普通、岔路、盲盒分别获得 `star` 星章、`compass` 罗盘、`moon` 月石。`relics` 为总计。收藏仅作纪念，不授予播放器控权。
 - 战报仅使用通过白名单的公开短片名。本地文件、标记 `local_no_export` 的条目、无法匹配及不合规的标题显示「影片已隐藏」。战报无链接、路径、原始 ID 和投稿人。使用纯文本展示，分享前由用户核对内容。
 - 碰到 `STALE_ROOM` 或 `STALE_SPIRE` 请重新读取状态并让用户确认。`SPIRE_ACTIVE` 表示已有未完成的路线。`SPIRE_PHASE` 表示阶段不符，`SPIRE_SPECTATOR` 表示本轮旁观，`SPIRE_EMPTY` 表示还缺票或盲盒候选，`SPIRE_FULL` 表示达到投稿限制。`NO_SPIRE` 时隐藏联机入口。`SPIRE_MISSING` 表示影片不再可用。`PLAYLIST_FULL` 时先腾出空间，再由房主确认。服务器会再次校验权限与状态。
+
+## 播放功能与兼容
+
+以下为开发版 Windows 桌面接口。新页面从 `hello.snapshot.player.capabilities` 逐项判断。无字段即隐藏，外部播放器不按引擎名猜功能。只有硬解配置可无片调用。其余播放请求带当前 `playback.entry` 整数，换片后丢弃旧响应，`STALE_MEDIA` 时刷新，勿重发旧条目的操作。
+
+| 能力 | 请求和返回 | 可用范围 |
+| --- | --- | --- |
+| `hwdec` | `control.hwdec {}` 查询，传 `{mode:"auto-safe"}`、`{mode:"d3d11va"}` 或 `{mode:"no"}` 立即应用。返回 `{mode,active}` | mpv。默认安全自动。写入本机 `playback-preferences.json` 并纳入资料备份。画面稳定后重查实际解码，`active:null` 表示未知，`"no"` 表示软解。指定 D3D11VA 后驱动仍可能回退 |
+| `audio_delay` | `control.audio_delay {entry}` 查询。二选一加 `step`（±0.05 或 ±0.1）或 `reset:true`，返回 `{entry,delay}` | mpv、VLC。单位秒，正值声音晚，调整范围 ±10 秒。只在本机播放器生效，换片后重查 |
+| `chapters` | `control.chapters {entry}` 返回 `{entry,chapters:[{index,start,title}],current,intro_end}`。最多读取前 160 项，索引从 0 开始，尚未到首章时为 −1 | mpv 点播。时间为秒，标题只用纯文本渲染。仅当前位置落在明确的片头章节且存在下一章时返回正文起点，否则为 null |
+| `chapters` | `control.chapter {entry,index}` 或 `{entry,direction:"previous"}` / `"next"`，返回 `{entry,index,start,scope:"personal",undo}` | 个人跳转，在房间会切为个人回看。无相邻章节返回 `NO_CHAPTER`。不把章节名发给朋友 |
+| `video_view` | `control.video_view {entry}` 查询。每次加一个参数，`aspect` 取 `original`、`16:9`、`4:3`、`21:9`，`rotation` 取 0、90、180、270。返回 `{entry,aspect,rotation}` | mpv。旋转为绝对角度，转一次传当前值加 90 再对 360 取余。换片复原，未知自定义比例可能返回 null |
+| `frame_step` | `control.frame_step {entry,step:1}` 或 `step:-1`，返回 `{entry,step}`，实际位置等播放事件 | mpv 可跳转视频。暂停后步进，限单人或个人回看 |
+| `ab_loop` | `control.ab_loop {entry}` 查询，附 `a,b` 从 A 开始循环，附 `clear:true` 取消。返回 `{entry,a,b,available}`，未设置时两点均为 null | mpv。两点为非负秒数，间隔至少 0.1 秒，B 不超过片长。跟随房间时不可设置，回房、追赶和换片时清空 |
+| `audio_tracks` | 沿用 `control.audio_tracks {}`、`control.audio_track {entry,id}`，按返回的正整数轨号切换，成功后按 `selected` 刷新 | mpv、MPC-HC、MPC-BE。MPC 不保存单片轨道记忆。外部播放器的字幕选择和微调仍用其原生菜单 |
+
+**跳片头**　沿用 `control.skip_intro` 和现有房间会话校验、十秒撤销。默认 90 秒优先识别当前 OP、Opening、片头、オープニング等章节，其他自定秒数默认按秒跳。可传布尔 `smart` 覆盖策略。没有可靠章节或不在片头内时回退原逻辑。返回值新增 `chapter`（是否命中）与 `target`（秒）。需明确选全房间且有控权才能带大家一起跳。
+
+**整季导入**　`folder_import` 为真时调用 `window.open_folder {}`，将其加入原生窗口免超时名单。取消返回 `{cancelled:true}`，成功返回 `{cancelled:false,added,duplicates,total,rev}`。仅追加个人片单，按 `queue.updated` 刷新，不开播。只扫描本层，最多 4096 个目录项、200 个有效视频，超限整批取消。网页不能传路径，也不能调用宿主私有的 `queue.import_folder`。
+
+**分享文案**　`share_text` 为真时将分享文案或 BV 号交给 `link.extract {text}`，最多 8192 字符。仅将返回的 `{url,host,short}` 中的 url 送入原有链接确认流程。支持 B 站分 P、b23.tv、YouTube 和 Twitch 等。纯网址、签名直链和邀请码走原流程。提取不联网，短链展开后仍须确认不受信任的最终域。不要自动确认或把整段文案存作片名。
+
+**IPv6**　`window.networks` 和 `room.networks` 保留 `{name,address,kind}`。建房的 `address` 可传裸 IPv6 或带方括号的 IPv6。地址带端口时写成 `[地址]:端口`。局域网自动选择优先 IPv4，不自动用公网 IPv6。链路本地、组播和回环不列入。仅开发环境手动指定 `::1` 进行本机验收。沿用 YQK4 和 TLS-PSK。
+
+**失败处理**　参数无效为 `BAD_REQUEST`，端不支持为 `PLAYER_UNSUPPORTED`，禁止调用为 `FORBIDDEN`，播放器未确认或重连为 `PLAYER_UNAVAILABLE`。直播无时间轴为 `LIVE_STREAM`，不可定位为 `NOT_SEEKABLE`，需先个人回看为 `PERSONAL_ONLY`。目录相关错误包括 `BUSY`、`DIALOG_FAILED`、`INVALID_FOLDER`、`FOLDER_LIMIT`、`NO_VIDEOS`、`TIMEOUT`、`STORAGE_ERROR`。多链接为 `MULTIPLE_LINKS`，无法识别为 `INVALID_MEDIA`。首次 IPv6 连接被操作系统拒绝为 `IPV6_DENIED`，无合适网卡为 `NO_NETWORK`。

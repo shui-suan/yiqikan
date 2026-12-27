@@ -71,6 +71,9 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(b.mpv, MpvIpc)
         self.assertTrue(all(b.snapshot()["player"]["capabilities"].values()))
         for name in ("vlc", "mpc-hc", "mpc-be"):
+            self.assertEqual(capabilities(name)["audio_tracks"], name != "vlc")
+            self.assertEqual(capabilities(name)["audio_delay"], name == "vlc")
+            self.assertFalse(capabilities(name)["sub_delay"])
             self.assertFalse(capabilities(name)["online_video"])
             self.assertFalse(capabilities(name)["track_preferences"])
             self.assertFalse(capabilities(name)["subtitle_encoding"])
@@ -115,6 +118,27 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events[-1]["reason"], "stop")
         self.assertIsNone(await self.p.get("path"))
         self.assertNotIn("secret", repr(self.events))
+
+    async def test_external_audio_only_on_verified_media(self):
+        await self.open()
+        self.assertIsNone(await self.p.get("audio-delay"))
+        self.native.audio_delay.assert_not_called()
+        await self.p._sample()
+        self.native.audio_delay.return_value = .05
+        self.assertTrue(await self.p.set("audio-delay", .05))
+        self.assertEqual(await self.p.get("audio-delay"), .05)
+        self.assertFalse(await self.p.set("file-local-options/aid", 2))
+        self.native.audio_tracks.assert_not_called()
+        self.p.engine = "mpc-hc"
+        self.native.audio_tracks.return_value = [dict(id=1, selected=True), dict(id=2, selected=False)]
+        self.assertEqual(len(await self.p.command("get_property", "track-list")), 2)
+        self.assertEqual(await self.p.get("aid"), 1)
+        self.assertTrue(await self.p.set("file-local-options/aid", 2))
+        self.assertEqual(await self.p.get("aid"), 2)
+        await self.p.command("stop")
+        self.assertIsNone(await self.p.get("aid"))
+        self.assertFalse(await self.p.set("file-local-options/aid", 1))
+        self.assertFalse(await self.p.set("audio-delay", .05))
 
     async def test_replacement_and_late_state(self):
         await self.open()

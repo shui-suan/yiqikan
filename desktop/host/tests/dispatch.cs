@@ -33,6 +33,25 @@ class DispatchChecks
         throw new Exception("expected " + code);
     }
 
+    static void FolderRequests()
+    {
+        MainWindow.CheckWebRequest("window.open_folder", Json.Obj());
+        foreach (string raw in new[] { "path", "Path", "mode", "room_session", "files", "directory" })
+            Reject(() => MainWindow.CheckWebRequest("window.open_folder", Json.Obj(raw, null)), "BAD_REQUEST");
+        foreach (string type in new[] { "queue.import_folder", " Queue.Import_Folder ", "import_folder" })
+        {
+            Reject(() => MainWindow.CheckWebRequest(type, Json.Obj()), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("plugin.call",
+                Json.Obj("action", type, "plugin_id", "queue")), "BAD_REQUEST");
+        }
+        var reply = Json.Obj("added", 2, "total", 3, "duplicates", 1, "rev", 4, "path", @"C:\private");
+        var data = Json.Dict(MainWindow.FolderResult(reply));
+        Check(data.Count == 5 && !Json.Text(data).Contains("private") &&
+            Json.Num(data, "added", -1) == 2 && !Json.Bool(data, "cancelled"), "private folder result");
+        reply["added"] = @"C:\private";
+        Reject(() => MainWindow.FolderResult(reply), "BAD_REQUEST");
+    }
+
     static void SubstituteRequests()
     {
         const string session = "abcdef0123456789abcdef01";
@@ -356,9 +375,23 @@ class DispatchChecks
         Console.WriteLine("PASS list dialog limits, selection, isolation, redaction and atomic overwrite");
     }
 
+    static void NetworkAddresses()
+    {
+        Func<string, bool, string> kind = (s, vpn) => MainWindow.RoomNetworkKind(System.Net.IPAddress.Parse(s), vpn);
+        foreach (string bad in new[] { "::", "::1", "fe80::1%2", "ff02::1", "fec0::1",
+                                       "::ffff:10.0.0.1", "fd00::1%5", "169.254.1.2", "127.0.0.1" })
+            Check(kind(bad, true) == null, "unusable room interface");
+        foreach (string addr in new[] { "240e::1", "fd00::2", "fc01::abcd", "192.168.2.1" })
+            Check(kind(addr, false) == "lan" && kind(addr, true) == "vpn", "IPv4 + IPv6 selection");
+        Check(kind("fd7a:115c:a1e0::42", false) == "vpn" && kind("100.64.0.1", false) == "vpn", "overlay");
+        Console.WriteLine("PASS IPv6 public, ULA, VPN and scope filtering");
+    }
+
     static void Main()
     {
+        NetworkAddresses();
         SubstituteRequests();
+        FolderRequests();
         string dir = Path.Combine(Path.GetTempPath(), "yqk-dispatch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try { Tickets(dir); Replays(dir); PublicLists(dir); }

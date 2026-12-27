@@ -35,6 +35,7 @@ from .history import Bookmarks, History, id_of, item_for, key_of, media_id
 from .live import LiveWindow, RECOVERY_INTERVAL, expose_variants, failure_hint, probe_before_start
 from .mpvipc import MpvError, sample_position
 from .player_adapter import MpvAdapter, capabilities
+from .playback_tools import COMMANDS as TOOL_COMMANDS, PlaybackTools
 from .quality import QualitySwitch
 from .sleep_timer import SleepTimer
 from .seek_undo import SeekUndo
@@ -154,6 +155,7 @@ class Bridge:
         self._quality = QualitySwitch(self)
         self.sleep_timer = SleepTimer(self)
         self.seek_undo = SeekUndo(self)
+        self.playback_tools = PlaybackTools(self)
         self._spire = None  # in-memory solo route, independent of any room
         self.replay = None  # lazy, desktop-only local timeline
         self._quality_reopen_after = 0.0
@@ -201,6 +203,8 @@ class Bridge:
         await self.mpv.connect()
         if self.engine == "mpv":
             self.mpv.send_nowait("request_log_messages", "error")
+            if "yiqikan-desktop-" in str(self.mpv.path):
+                await self.playback_tools.start()
         # Each observer has its own request ID. Queue the registrations together,
         # then wait for all replies before starting the event consumer.
         await asyncio.gather(*(self.mpv.observe(prop) for prop in OBSERVED))
@@ -643,6 +647,7 @@ class Bridge:
         if name == "start-file":
             subtitles.clear(self)
             self.seek_undo.clear()
+            self.playback_tools.loop_entry = None  # mpv restores file-local A/B points itself
             if not self.loading:
                 self._cancel_short("换成了别的视频")
             self.item_id = None
@@ -663,6 +668,7 @@ class Bridge:
             self._played_retry = None
             self._push_playback()
         elif name == "seek":
+            self._quality.sought()
             self._seek_started = now()
             if self.replay:
                 self.replay.wake(seek=True)
@@ -1068,6 +1074,8 @@ class Bridge:
         self._push_playback()
 
     async def _on_tick(self):
+        if self.playback_tools.loop_entry is not None and self._owned():
+            await self.playback_tools.clear_loop()
         attempt = self.loading and self.loading.get("watch")
         if attempt and attempt.wait_until and now() > attempt.wait_until:
             await attempt.retry(self)
@@ -1503,7 +1511,12 @@ class Bridge:
         if kind.startswith("browser.series.") and origin == "entry:browser-ext":
             from .browser_series import browser_series
             return browser_series(self, kind, payload)
-        if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith(("control.audio_", "control.sub")) or kind in (
+        if kind in TOOL_COMMANDS:
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            return await self.playback_tools.command(kind, payload)
+        if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith("control.sub") or
+                (kind.startswith("control.audio_") and not self.capabilities.get("audio_tracks")) or kind in (
                 "control.track_preferences", "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
             raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器不提供这项功能，请在播放器中操作或切回 mpv")
         if kind == "control.track_preferences":
@@ -1585,7 +1598,7 @@ class Bridge:
             if "sync" in self.plugins:
                 self.plugins["sync"].follow_pref = follow
             return {"end": end, "follow": follow}
-        if kind == "queue.labels" or kind.startswith(("series.", "queue.public.")):
+        if kind in ("queue.labels", "queue.import_folder", "link.extract") or kind.startswith(("series.", "queue.public.")):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             if self._lists is None:

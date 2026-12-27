@@ -22,7 +22,7 @@ class Files(unittest.TestCase):
     def test_local_only(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root).resolve()
-            media = folder / "一 部+%#影片.MkV"
+            media = folder / "一 部+%#影片　猫と私.MkV"
             media.touch()
             self.assertEqual(players.validate_media(str(media)), str(media))
             playlist = folder / "x.m3u8"
@@ -161,6 +161,117 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                 await player.close()
         proc.terminate.assert_called_once()
 
+    async def test_vlc_delay_requires_matching_item_and_readback(self):
+        player = players.create_remote("vlc", "vlc.exe")
+        player._item = "1"
+        player._target = "file:///test.mkv"
+        data = dict(state="paused", currentplid=1, audiodelay=.05)
+        calls = []
+
+        async def command(cmd=None, **kwargs):
+            if cmd:
+                calls.append((cmd, kwargs))
+            return data
+
+        player._command = command
+        self.assertEqual(await player.audio_delay(), .05)
+        for value in (float("nan"), True, 11, "-1", -11):
+            with self.assertRaises(ValueError):
+                await player.audio_delay(value)
+        self.assertFalse(calls)
+        with self.assertRaises(ConnectionError):
+            await player.audio_delay(-.05)
+        self.assertEqual(calls, [("audiodelay", {"val": "-0.050"})])
+        data["currentplid"] = 2
+        with self.assertRaises(ConnectionError):
+            await player.audio_delay(.05)
+        self.assertEqual(len(calls), 1)
+
+    async def test_vlc_fractional_length_needs_a_consistent_paused_anchor(self):
+        player = players.create_remote("vlc", "vlc.exe")
+        player._item, player._target = "1", "file:///test.mkv"
+        data = dict(state="paused", currentplid=1, time=16, length=42, position=16 / 42.534)
+        calls = []
+
+        async def command(cmd=None, **kwargs):
+            if cmd:
+                calls.append(kwargs)
+            return data
+
+        player._command = command
+        await player.seek(16)
+        self.assertAlmostEqual((await player.status())["duration"], 42.534)
+        await player.seek(31.75)
+        self.assertAlmostEqual(float(calls[-1]["val"].rstrip("%")), 31.75 * 100 / 42.534)
+        await player.stop()
+        self.assertIsNone(player._precise_length)
+        player._item, player._target = "1", "file:///other.mkv"
+        data["state"] = "playing"
+        await player.seek(16)
+        self.assertEqual((await player.status())["duration"], 42)
+
+    async def test_mpc_audio_ignores_titles_and_confirms_switch(self):
+        player = players.create_remote("mpc-be", "mpc-be64.exe")
+        player.loaded = player._verified = True
+        current = 0
+        calls = []
+
+        async def send(cmd, arg=""):
+            if cmd == 0xA0003001:
+                player._update(0x50000005, r"private\|track [jpn]|C:\private\xx (zho)|" + str(current))
+            else:
+                calls.append((cmd, arg))
+
+        player._send = send
+        tracks = await player.audio_tracks()
+        self.assertEqual([t["lang"] for t in tracks], ["jpn", "zho"])
+        self.assertNotIn("private", str(tracks))
+        for value in (True, 0, 3, "1"):
+            with self.assertRaises(ValueError):
+                await player.audio_tracks(value)
+        self.assertFalse(calls)
+        with self.assertRaises(ConnectionError):
+            await player.audio_tracks(2)
+        self.assertEqual(calls, [(0xA0002004, "1")])
+        current = 1
+        self.assertTrue((await player.audio_tracks(2))[1]["selected"])
+        player._verified = None
+        with self.assertRaises(ConnectionError):
+            await player.audio_tracks(2)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(players._mpc_audio("-2"), [])
+        for malformed in ("", "x|1", "x|-1", "x|" * 129 + "0", "x|not-a-number"):
+            self.assertIsNone(players._mpc_audio(malformed))
+
+    async def test_mpc_paused_seek_rechecks_dropped_command_without_overwriting_manual_changes(self):
+        player = players.create_remote("mpc-hc", "mpc-hc64.exe")
+        for case in ("normal", "lost", "manual", "new-item", "resume", "never-confirmed"):
+            player.paused = player.loaded = player._verified = True
+            player.position = 5.35
+            seek_count = 0
+
+            async def send(cmd, arg=""):
+                nonlocal seek_count
+                if cmd == 0xA0002000:
+                    seek_count += 1
+                    if case == "normal" or (case == "lost" and seek_count == 2):
+                        player._update(0x50000008, arg)
+                elif cmd == 0xA0003004:
+                    if case == "manual":
+                        player._update(0x50000007, "8.5")
+                    elif case == "new-item":
+                        player._update(0x50000001, "1")
+                    elif case == "resume":
+                        player._update(0x50000002, "0")
+
+            player._send = send
+            await player.seek(11)
+            self.assertEqual(seek_count, {"lost": 2, "never-confirmed": 3}.get(case, 1), case)
+            if case in ("normal", "lost"):
+                self.assertEqual(player.position, 11)
+            if case == "manual":
+                self.assertEqual(player.position, 8.5)
+
     async def test_mpc_messages(self):
         player = players.create_remote("mpc-be", "mpc-be64.exe")
         sent = []
@@ -223,7 +334,7 @@ class Native(unittest.IsolatedAsyncioTestCase):
         if not path:
             self.skipTest("Optional native executable not configured")
         with tempfile.TemporaryDirectory() as root:
-            media = Path(root).resolve() / "中文 +%#.wav"
+            media = Path(root).resolve() / "中文　猫と私 +%#.wav"
             with wave.open(str(media), "wb") as stream:
                 stream.setparams((2, 2, 44100, 0, "NONE", "not compressed"))
                 stream.writeframes(bytes(44100 * 4 * 12))

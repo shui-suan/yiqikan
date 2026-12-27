@@ -711,6 +711,23 @@ class QueueStore:
                 rows.append(dict(id=key, **_labels(item)))
         return dict(rev=data["rev"], items=rows)
 
+    def add_folder(self, prepared):
+        """Append one scanned season atomically. Reimporting a folder keeps existing items."""
+        with self._batch_edit() as data:
+            items = data["items"]
+            known = {os.path.normcase(it["local_path"]) for it in items if it["kind"] == "file"}
+            added = 0
+            for item in prepared:
+                key = os.path.normcase(item["local_path"])
+                if key in known:
+                    continue
+                if len(items) >= MAX_ITEMS:
+                    raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个，本次未添加" % MAX_ITEMS)
+                known.add(key)
+                items.append(item)
+                added += 1
+        return dict(added=added, duplicates=len(prepared) - added, total=len(items), rev=data["rev"])
+
     def add_batch(self, rows, *, group="", tags=()):
         """Append selected public videos once, atomically, without changing playback."""
         from .public_list import MAX_ITEMS as BATCH_LIMIT, public_url, safe_title

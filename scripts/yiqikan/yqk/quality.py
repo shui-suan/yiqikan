@@ -33,6 +33,7 @@ class QualitySwitch:
             self._delay.cancel()
             self._delay = None
         self.entry = self.active = self.queued = self.good = None
+        self.recent = None
         self.allowed = set()
         self.network = self.restoring = False
 
@@ -141,7 +142,34 @@ class QualitySwitch:
             self.baseline = self.b.pos
             self.sample_at = self.advances = 0
 
+    def sought(self):
+        # A new seek can itself starve the cache at an unrelated position.
+        self.recent = None
+
+    def _watch_recent(self):
+        # A few seconds of cached frames can pass CONFIRM even if the next
+        # range read is wedged. Keep only track ids and timing, without
+        # holding new quality choices or polling mpv for extra properties.
+        entry, selected, good, since, allowed = self.recent
+        b = self.b
+        if (b.entry != entry or b.m.get("vid") != selected or b.loading
+                or b.m.get("pause") or b.m.get("eof-reached") or b.seek_stalled
+                or now() - since >= STALL):
+            self.recent = None
+        elif b.m.get("paused-for-cache"):
+            self.recent = None
+            self.entry, self.active, self.good = entry, selected, good
+            self.allowed = allowed
+            self.network = True
+            # Preserve the original recovery budget, but a late cache pause
+            # must last at least four seconds before we change tracks.
+            self.since = max(since, now() - STALL / 2)
+            self.baseline = b.pos
+            self.sample_at = self.advances = 0
+
     async def tick(self):
+        if self.recent:
+            self._watch_recent()
         if self.active is None:
             return
         b = self.b
@@ -179,9 +207,13 @@ class QualitySwitch:
                 self.restoring = False
                 await self._select(target)
             elif (stable or (selected and paused)) and self.queued is None:
+                recent = None
                 if self.restoring:
                     b.toast("info", "已恢复到上一个可播放的画质")
+                elif self.network and stable and not paused and self.good and self.active != self.good:
+                    recent = (self.entry, self.active, self.good, self.since, self.allowed)
                 self.reset()
+                self.recent = recent
             elif elapsed >= limit:
                 # Let the next one-second poll confirm a just-resumed stream.
                 if self.advances == 1 and elapsed < limit + 2:

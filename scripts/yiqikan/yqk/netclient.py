@@ -97,6 +97,14 @@ class NetClient:
             except (OSError, ConnectionError, asyncio.TimeoutError,
                     asyncio.IncompleteReadError, ValueError) as e:
                 if not self.stopped:
+                    # A local policy can deny even ::1 before TLS starts. Don't
+                    # misreport it as an invalid invitation or wait for timeout.
+                    # Keep normal retries for a previously connected guest.
+                    if (isinstance(e, PermissionError) and not self._has_joined
+                            and self.tls is not None and ":" in self.host):
+                        self.on_status("ipv6_denied", "系统拒绝了 IPv6 连接，请检查本机网络权限，或改用 IPv4 邀请")
+                        self.stopped = True
+                        break
                     self.on_status("disconnected", str(e) or e.__class__.__name__)
             finally:
                 self.connected = False

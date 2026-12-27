@@ -4,6 +4,7 @@ import secrets
 
 from .common import BridgeError, as_pos, now
 from .mpvipc import MpvError
+from .playback_tools import intro_end
 
 
 def _room(bridge):
@@ -92,7 +93,7 @@ class SeekUndo:
                 self.clear()
                 return dict(entry=entry, scope=state["scope"])
             if name == "control.skip_intro" and not args.keys() - {
-                    "entry", "seconds", "scope", "room_session", "room_item_id"}:
+                    "entry", "seconds", "scope", "room_session", "room_item_id", "smart"}:
                 return await self._skip(args, room, entry, path)
         except (asyncio.TimeoutError, MpvError):
             raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认跳转，请检查当前进度") from None
@@ -102,7 +103,8 @@ class SeekUndo:
         b = self.bridge
         delta = as_pos(args.get("seconds", 90))
         scope = args.get("scope", "personal")
-        if delta is None or not 1 <= delta <= 600 or scope not in ("room", "personal"):
+        smart = args.get("smart", delta == 90)
+        if type(smart) is not bool or delta is None or not 1 <= delta <= 600 or scope not in ("room", "personal"):
             raise BridgeError("BAD_REQUEST", "请选择 1 至 600 秒及有效的跳转范围")
         if room:
             room._check_session(args)
@@ -124,12 +126,27 @@ class SeekUndo:
         else:
             before = as_pos(await asyncio.wait_for(b.mpv.get("time-pos"), .5))
             duration = as_pos(b.m.get("duration"))
-        if before is None or not duration or before + delta >= duration:
+        if before is None or not duration:
             raise BridgeError("BAD_REQUEST", "片长未知或剩余时间不足，请缩短跳转秒数")
+        target = None
+        if smart and getattr(b, "engine", None) == "mpv":
+            offset = room.source_offset if scope == "room" else 0.
+            rows = await b.playback_tools.chapter_rows()
+            target = intro_end(rows, before + offset)
+            if target is not None:
+                if not await asyncio.wait_for(b._native_entry_matches(entry, path), .5):
+                    raise BridgeError("STALE_MEDIA", "影片已切换，请重新确认")
+                delta = target - offset - before
+        if before + delta >= duration:
+            raise BridgeError("BAD_REQUEST", "剩余时间不足，请缩短跳转秒数")
         if scope == "room":
-            room._room_seek(dict(mode="relative", pos=delta))
+            if target is not None:
+                room._room_seek(dict(mode="absolute", pos=target))
+            else:
+                room._room_seek(dict(mode="relative", pos=delta))
             self.record_room(room)
         else:
             await b._jump_local(entry, path, before + delta)
             self.record_local(before)
-        return dict(entry=entry, scope=scope, undo=self.state())
+        return dict(entry=entry, scope=scope, undo=self.state(), chapter=target is not None,
+                    target=target if target is not None else before + delta)

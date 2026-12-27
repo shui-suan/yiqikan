@@ -3,6 +3,8 @@
 Set YQK_MPV and one or more of YQK_TEST_VLC, YQK_TEST_MPC_HC, YQK_TEST_MPC_BE
 to trusted executable paths. Run python -B acceptance/test_engine_room.py.
 Use --previous <v0.12.0 source tree> for an older host and server.
+Use --multitrack <sample.mkv> for a 40+ second local fixture with two
+audio tracks. It will be copied under a mixed CJK/full-width-space filename.
 """
 import argparse
 import asyncio
@@ -10,6 +12,7 @@ from contextlib import asynccontextmanager
 import json
 import os
 from pathlib import Path
+import shutil
 import statistics
 from tempfile import TemporaryDirectory
 
@@ -69,7 +72,30 @@ async def landed(host, guest, expected, local=None):
     raise AssertionError((expected, local, a, b))
 
 
-async def exercise(host, guest, room, clip):
+async def local_audio(host, guest, room):
+    rev, entry = room.rev, guest.entry
+    if guest.engine == "vlc":
+        saved = await host.mpv.get("audio-delay")
+        for args, expected in ((dict(step=.05), .05), (dict(step=-.1), -.05), (dict(reset=True), 0.)):
+            await submit(guest, "control.audio_delay", entry=entry, **args)
+            assert abs(await guest.mpv.get("audio-delay") - expected) < .001
+        assert await host.mpv.get("audio-delay") == saved
+        print("VLC delay confirmed +50ms, -50ms, reset", flush=True)
+    else:
+        original = await host.mpv.get("aid")
+        before = await submit(guest, "control.audio_tracks")
+        assert len(before["tracks"]) == 2, before
+        for track in (2, 1, 2):
+            await submit(guest, "control.audio_track", entry=entry, id=track)
+            confirmed = await submit(guest, "control.audio_tracks")
+            assert [t["id"] for t in confirmed["tracks"] if t["selected"]] == [track]
+            assert "path" not in str(confirmed)
+            assert await host.mpv.get("aid") == original
+        print(guest.engine, "audio 2, 1, 2 confirmed", flush=True)
+    assert room.rev == rev and room.paused
+
+
+async def exercise(host, guest, room, clip, *, multitrack=False):
     owner, peer = host.plugins["sync"], guest.plugins["sync"]
     await owner.on_call("add", {"input": str(clip), "play": True})
     await until(lambda: host.frame_ready and guest.frame_ready and owner._on_current()
@@ -80,6 +106,9 @@ async def exercise(host, guest, room, clip):
     await until(lambda: room.paused and host.m["pause"] and guest.m["pause"])
     await submit(host, "control.seek", scope="room", pos=8)
     await landed(host, guest, 8)
+    if multitrack:
+        await local_audio(host, guest, room)
+        await landed(host, guest, 8)
     await submit(host, "control.play", scope="room")
     await until(lambda: not room.paused and not guest.m["pause"] and (host.pos or 0) > 8.65)
     samples = []
@@ -123,18 +152,23 @@ async def exercise(host, guest, room, clip):
     print("ok", guest.engine, "room pause, seek, resume, local offset, private bookmark and sleep", flush=True)
 
 
-async def run(kind, exe, owner_cls, server_cls):
+async def run(kind, exe, owner_cls, server_cls, multitrack=None):
     with TemporaryDirectory(prefix="yqk-engine-room-") as folder:
         root = Path(folder).resolve()
         media = root / "media"
         media.mkdir()
-        make_clip(media)
+        if multitrack:
+            clip = media / "第 02 話　ネコたち [中文] ✨ #A%20 & 予告 (HD).mkv"
+            shutil.copyfile(multitrack, clip)
+        else:
+            make_clip(media)
+            clip = media / "test.mkv"
         server = server_cls()
         await server.start(host="127.0.0.1", port=0)
         try:
             async with client(root, "owner", server.port, bridge=owner_cls) as (host, _), \
                     external(root, server.port, kind, exe) as guest:
-                await exercise(host, guest, server.rooms["test"], media / "test.mkv")
+                await exercise(host, guest, server.rooms["test"], clip, multitrack=bool(multitrack))
         finally:
             await server.stop()
 
@@ -143,6 +177,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", choices=ENGINES)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--multitrack", type=Path)
     args = parser.parse_args()
     versions = (Bridge, Server)
     if args.previous:
@@ -153,4 +188,4 @@ if __name__ == "__main__":
     if not kinds or not all(configured[kind] for kind in kinds):
         parser.error("Set the corresponding YQK_TEST_* executable path")
     for engine in kinds:
-        asyncio.run(run(engine, configured[engine], *versions))
+        asyncio.run(run(engine, configured[engine], *versions, multitrack=args.multitrack))

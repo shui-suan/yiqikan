@@ -16,12 +16,15 @@ def capabilities(engine):
     embedded = engine == "mpv"
     return dict(embedded_video=embedded, hall=embedded, audio_filter=embedded,
                 video_color=embedded, subtitle_style=embedded, sub_delay=embedded, subtitles=embedded,
-                audio_tracks=embedded, track_preferences=embedded, subtitle_encoding=embedded,
+                audio_tracks=embedded or engine in ("mpc-hc", "mpc-be"), audio_delay=embedded or engine == "vlc",
+                track_preferences=embedded, subtitle_encoding=embedded,
                 preview_frames=embedded, live=embedded,
                 quality=embedded, brightness=embedded, danmaku=embedded,
                 online_video=embedded, sleep_fade=embedded,
                 room=True, seek=True, rate=True, source_offset=True, seek_undo=True, room_diagnostics=True,
                 bookmarks=True, replay=True, sleep_timer=True, volume=True,
+                hwdec=embedded, chapters=embedded, video_view=embedded, frame_step=embedded,
+                ab_loop=embedded, folder_import=True, share_text=embedded,
                 series=embedded, public_lists=True, queue_labels=True)
 
 
@@ -96,6 +99,11 @@ class ExternalAdapter:
         self._emit("property-change", name=name, data=self._state.get(name))
 
     async def get(self, name, default=None):
+        if name == "audio-delay" and self.engine == "vlc":
+            try:
+                return await self.command("get_property", name)
+            except MpvError:
+                return default
         return self._state.get(name, default)
 
     async def set(self, name, value):
@@ -116,7 +124,7 @@ class ExternalAdapter:
         self._deadline = None
         self._media = self._pending = self.confirmed_position = None
         self._emit("end-file", playlist_entry_id=self._entry, reason=reason)
-        for field in ("path", "time-pos", "duration", "file-size", "playlist-pos", "playlist/0/id"):
+        for field in ("path", "time-pos", "duration", "file-size", "playlist-pos", "playlist/0/id", "aid"):
             self._update(field, None)
         self._update("seekable", False)
         self._update("eof-reached", False)
@@ -178,6 +186,21 @@ class ExternalAdapter:
             raise MpvError("外部播放器没有响应") from None
 
     async def _command(self, op, args):
+        if self._remote and self._media and not self._pending:
+            if self.engine == "vlc":
+                if op == "get_property" and args == ("audio-delay",):
+                    return await self._remote.audio_delay()
+                if op == "set_property" and args[0] == "audio-delay":
+                    return await self._remote.audio_delay(args[1])
+            if self.engine in ("mpc-hc", "mpc-be"):
+                if op == "get_property" and args == ("track-list",):
+                    tracks = await self._remote.audio_tracks()
+                    self._update("aid", next((t["id"] for t in tracks if t["selected"]), None))
+                    return tracks
+                if op == "set_property" and args[0] == "file-local-options/aid":
+                    await self._remote.audio_tracks(args[1])
+                    self._update("aid", args[1])
+                    return
         if op == "loadfile":
             return await self._load(args[0], args[3] if len(args) > 3 else "")
         if op == "stop":

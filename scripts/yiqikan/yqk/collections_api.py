@@ -35,6 +35,8 @@ class Collections:
     def close(self):
         if self.resolver:
             self.resolver.close()
+        for task in self._pending:
+            task.cancel()
         self._previews.clear()
 
     def _remember(self, source, rows, session=None):
@@ -113,6 +115,27 @@ class Collections:
 
     def command(self, kind, args):
         b = self.b
+        if kind == "link.extract":
+            from .share_text import extract
+            require(args.keys() == {"text"})
+            return extract(args["text"])
+        if kind == "queue.import_folder":
+            from .local_video import scan_folder
+            require(args.keys() == {"path"} and type(args["path"]) is str)
+
+            async def ingest():
+                loop = asyncio.get_running_loop()
+                try:
+                    rows = await asyncio.wait_for(loop.run_in_executor(None, scan_folder, args["path"]), 12)
+                except asyncio.TimeoutError:
+                    raise BridgeError("TIMEOUT", "读取超时，请尝试较小的文件夹") from None
+                # A timed out worker only scans. Commit only while this request still owns the result.
+                result = b.store.add_folder(rows)
+                if result["added"]:
+                    b._queue_changed()
+                return result
+
+            return self._background(ingest)
         if kind == "queue.labels":
             result = b.store.labels(args)
             if "group" in args or "tags" in args:

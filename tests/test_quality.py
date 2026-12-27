@@ -257,6 +257,46 @@ class QualityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(q.entry)
         self.assertEqual(b.mpv.command.await_count, 1)
 
+    async def test_cached_opening_can_end_after_initial_confirmation(self):
+        b, q = self.online()
+        with patch("yqk.quality.NETWORK_DELAY", 0):
+            await self.choose(8)
+        self.select(8)
+        start = q.since
+        with patch("yqk.quality.now") as clock:
+            for elapsed in (1.65, 2.65):
+                clock.return_value = start + elapsed
+                b.pos += 1.
+                await q.tick()
+            self.assertIsNone(q.active)
+            self.assertIsNotNone(q.recent)
+            b.m["paused-for-cache"] = True
+            clock.return_value = start + 3.65
+            await q.tick()
+            self.assertEqual(q.good, 7)
+            self.assertFalse(q.restoring)
+            self.assertIn(9, q.allowed)
+            clock.return_value = start + 8.65
+            await q.tick()
+            self.assertTrue(q.restoring)
+            b.mpv.command.assert_awaited_with("set_property", "vid", 7)
+
+    async def test_recent_quality_guard_never_crosses_a_seek_pause_or_entry(self):
+        b, q = self.online()
+        for event in ("seek", "pause", "entry", "deadline"):
+            b.entry = 29
+            b.m.update({"paused-for-cache": True, "pause": event == "pause"})
+            q.recent = (29, 7, 8, 1., {7, 8})
+            if event == "seek":
+                q.sought()
+            if event == "entry":
+                b.entry = 30
+            with patch("yqk.quality.now", return_value=10. if event == "deadline" else 5.):
+                await q.tick()
+            self.assertIsNone(q.recent)
+            self.assertIsNone(q.active)
+        b.mpv.command.assert_not_awaited()
+
     async def test_network_stall_while_paused_keeps_last_request(self):
         b, q = self.online()
         b.recover_quality = AsyncMock(return_value=True)

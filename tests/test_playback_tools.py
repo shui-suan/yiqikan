@@ -1,0 +1,178 @@
+"""Playback-only desktop controls never forward a local operation to the room."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
+from yqk.bridge import Bridge
+from yqk.common import BridgeError, MAX_LINE, encode
+from yqk.config import Config
+from yqk.mpvipc import MpvError
+from yqk.playback_tools import PlaybackTools, COMMANDS, chapters, intro_end
+from yqk.player_adapter import capabilities
+
+
+class Playback(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.b = b = Bridge("yiqikan-desktop-demo", Config({}), data_dir=tmp.name)
+        self.state = {"playlist-pos": 0, "playlist/0/id": 53, "time-pos": 20, "path": "clip",
+                      "seekable": True, "audio-delay": 0., "video-rotate": 0, "hwdec-current": "no",
+                      "chapter-list": [{"title": "序章", "time": 0}, {"title": "OP1", "time": 20},
+                                       {"title": "正文", "time": 92.5}]}
+        b.entry, b.frame_ready, b.pos = 53, True, 20
+        b.m.update(path="clip", duration=360, vid=1)
+        b.mpv.get = AsyncMock(side_effect=self.state.get)
+
+        async def write(name, value):
+            self.state[name.removeprefix("file-local-options/")] = value
+            return True
+
+        async def cmd(op, *args, **opts):
+            if op == "set_property":
+                await write(*args)
+        b.mpv.set = AsyncMock(side_effect=write)
+        b.mpv.command = AsyncMock(side_effect=cmd)
+        self.settings = Path(b.playback_tools.config)
+
+    async def request(self, op, **kw):
+        if op != "hwdec":
+            kw.setdefault("entry", 53)
+        return await self.b.command("control." + op, kw, "entry:desktop")
+
+    async def deny(self, code, op, **kw):
+        with self.assertRaises(BridgeError) as e:
+            await self.request(op, **kw)
+        self.assertEqual(e.exception.code, code)
+
+    async def test_only_desktop_and_stale_click(self):
+        for name in COMMANDS:
+            with self.assertRaises(BridgeError) as err:
+                await self.b.command(name, {}, "entry:browser-ext")
+            self.assertEqual(err.exception.code, "FORBIDDEN")
+        for entry in [True, 54, "53", -1]:
+            await self.deny("STALE_MEDIA", "audio_delay", step=.05, entry=entry)
+        self.state["playlist/0/id"] = 99
+        await self.deny("STALE_MEDIA", "video_view", rotation=90)
+        self.b.mpv.command.assert_not_awaited()
+        self.b.mpv.set.assert_not_awaited()
+
+    async def test_decoder_local_preference_and_failed_save(self):
+        await self.b.playback_tools.start()
+        self.assertEqual(self.state["hwdec"], "auto-safe")
+        self.assertFalse(self.settings.exists())
+        for bad in ("cuda", True, [], None, "no --script=oops"):
+            await self.deny("BAD_REQUEST", "hwdec", mode=bad)
+        self.assertEqual(await self.request("hwdec", mode="d3d11va"), dict(mode="d3d11va", active="no"))
+        new = PlaybackTools(self.b)
+        await new.start()
+        self.assertEqual(new.decoder, "d3d11va")
+        self.settings.write_text('{"v":2}', encoding="utf8")
+        await self.deny("STORAGE_ERROR", "hwdec", mode="no")
+        self.assertEqual(self.state["hwdec"], "d3d11va")
+        self.assertEqual(json.loads(self.settings.read_text()), {"v": 2})
+
+    async def test_audio_delay_bounds_and_reset(self):
+        for delta in (-.1, -.05, .05, .1):
+            self.assertEqual((await self.request("audio_delay", step=delta))["delay"], delta)
+            self.assertEqual((await self.request("audio_delay", reset=True))["delay"], 0)
+        for args in ({"step":True}, {"step":.2}, {"step":float("inf")}, {"reset":1},
+                     {"step":.1, "reset":True}, {"raw":"volume"}):
+            await self.deny("BAD_REQUEST", "audio_delay", **args)
+        self.state["audio-delay"] = 10.
+        await self.deny("BAD_REQUEST", "audio_delay", step=.05)
+
+    async def test_only_chapter_opening_no_cold_open_or_false_prefix(self):
+        for title in ("OP", "Opening Credits", "片頭曲", "【ＯＰ】", "オープニング"):
+            self.state["chapter-list"][1]["title"] = title
+            rows = chapters(self.state["chapter-list"], 200)
+            self.assertIsNone(intro_end(rows, 19))
+            self.assertIsNone(intro_end(rows, 92.5))
+            self.assertEqual(intro_end(rows, 21), 92.5)
+        for name in ("Opera", "OPPO", "ED", "人物介绍", "opinion"):
+            self.state["chapter-list"][1]["title"] = name
+            self.assertIsNone(intro_end(chapters(self.state["chapter-list"], 200), 20))
+        rows = chapters([None, {}, {"time": True}, {"time": -5},
+                         {"time": 7, "title": "https://example.com/private"}, {"time": 7}], 30)
+        self.assertEqual(rows, [dict(index=0, start=7, title="章节 1")])
+        rows = chapters([{"time":i, "title":"🌙"*1024} for i in range(500)], 400)
+        self.assertLess(len(encode(dict(chapters=rows))), MAX_LINE-1024)
+
+    async def test_chapters_navigation_and_smart_skip(self):
+        state = await self.request("chapters")
+        self.assertEqual((state["current"], state["intro_end"]), (1, 92.5))
+        self.assertEqual((await self.request("chapter", direction="next"))["start"], 92.5)
+        self.assertEqual((await self.request("chapter", direction="previous"))["start"], 0)
+        self.assertEqual((await self.request("chapter", index=1))["start"], 20)
+        await self.deny("NO_CHAPTER", "chapter", index=3)
+        await self.deny("BAD_REQUEST", "chapter", index=True)
+        for kwargs, expected in (({}, 92.5), ({"seconds":70}, 90), ({"smart":False}, 110)):
+            result = await self.request("skip_intro", **kwargs)
+            self.assertEqual(result["target"], expected)
+            self.assertIsNotNone(result["undo"])
+        self.state["chapter-list"] = None
+        self.assertFalse((await self.request("skip_intro"))["chapter"])
+
+    async def test_room_op_uses_offset_and_no_chapter_on_wire(self):
+        r = self.b.plugins["sync"] = Mock()
+        r._in_room.return_value = r._on_current.return_value = True
+        r._room_live.return_value = False
+        r._current_item.return_value = {"dur": 350}
+        r.current, r.source_offset, r.pending_ctl = 7, 5., None
+        r._room_position.return_value = 15.
+        await self.request("skip_intro", room_item_id="7", scope="room")
+        # _room_seek converts an absolute *local* target to room time exactly once.
+        r._room_seek.assert_called_once_with({"mode":"absolute", "pos":92.5})
+        self.b.mpv.command.assert_not_awaited()
+
+    async def test_frame_and_loop_guard(self):
+        for kw in ({"a":0,"b":.001}, {"a":True,"b":2}, {"a":4,"b":2}, {"a":0,"b":361},
+                   {"a":0,"b":float("nan")}, {"clear":"yes"}):
+            await self.deny("BAD_REQUEST", "ab_loop", **kw)
+        await self.deny("BAD_REQUEST", "frame_step", step=True)
+        with patch.object(self.b, "_owned", return_value=True):
+            await self.deny("PERSONAL_ONLY", "ab_loop", a=1, b=2)
+            await self.deny("PERSONAL_ONLY", "frame_step", step=1)
+        self.b.live_window.live = True
+        for op in ("chapters","chapter","frame_step","ab_loop"):
+            await self.deny("LIVE_STREAM", op)
+        self.b.mpv.command.assert_not_awaited()
+
+    async def test_partial_loop_write_rolled_back_and_next_file(self):
+        original = self.b.mpv.command.side_effect
+
+        async def fail(op, *args, **opts):
+            if args == ("file-local-options/ab-loop-b", 2.):
+                raise MpvError("timeout")
+            return await original(op, *args, **opts)
+        self.b.mpv.command.side_effect = fail
+        await self.deny("PLAYER_UNAVAILABLE", "ab_loop", a=1., b=2.)
+        self.assertEqual(self.state["ab-loop-a"], "no")
+        self.assertEqual(self.state["ab-loop-b"], "no")
+        await self.request("ab_loop", a=0, b=1)
+        await self.b._on_mpv(dict(event="start-file", playlist_entry_id=54))
+        self.assertIsNone(self.b.playback_tools.loop_entry)
+
+    async def test_engine_capabilities_and_view_values(self):
+        for kw in (dict(aspect="0:0"), dict(rotation=90.5), dict(rotation=False), dict(aspect={})):
+            await self.deny("BAD_REQUEST","video_view", **kw)
+        self.assertEqual((await self.request("video_view", aspect="21:9"))["aspect"], "21:9")
+        self.state["option-info/video-aspect-override/default-value"] = -2
+        self.assertEqual((await self.request("video_view", aspect="original"))["aspect"], "original")
+        self.assertEqual(self.state["video-aspect-override"], -2)
+        for engine in ("mpc-be","mpc-hc","vlc"):
+            self.b.engine, self.b.capabilities = engine, capabilities(engine)
+            for op in ("video_view","hwdec","chapters","frame_step","ab_loop"):
+                await self.deny("PLAYER_UNSUPPORTED",op)
+            if engine == "vlc":
+                self.assertEqual((await self.request("audio_delay",step=.05))["delay"],.05)
+            else:
+                await self.deny("PLAYER_UNSUPPORTED","audio_delay")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

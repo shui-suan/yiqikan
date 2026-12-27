@@ -683,6 +683,8 @@ namespace Yiqikan
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出");
             var document = LocalDocument.For(type);
             if (document != null) document.Validate(type, payload);
+            if (type == "window.open_folder" && payload.Count != 0)
+                throw new AppError("BAD_REQUEST", "请通过本机目录选择框选择文件夹");
             if (type == "control.subtitle_file")
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
             if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
@@ -721,7 +723,7 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
-                if (LocalDocument.For(type) != null && msg.ContainsKey("payload") &&
+                if ((LocalDocument.For(type) != null || type == "window.open_folder") && msg.ContainsKey("payload") &&
                     !(msg["payload"] is Dictionary<string, object>))
                     throw new AppError("BAD_REQUEST", "文件选择参数必须是对象");
                 CheckWebRequest(type, payload);
@@ -756,6 +758,30 @@ namespace Yiqikan
             Post(reply, fromPanel ? Pages.Panel : Pages.Player);
         }
 
+        // Strictly unicast. A link-local scope ID has no meaning on another PC.
+        internal static string RoomNetworkKind(System.Net.IPAddress ip, bool vpn)
+        {
+            var a = ip.GetAddressBytes();
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (ip.ScopeId != 0 || ((a[0] & 0xe0) != 0x20 && (a[0] & 0xfe) != 0xfc))
+                    return null;
+                // Tailscale fd7a:115c:a1e0::/48 also works on a renamed adapter.
+                if (a[0] == 0xfd && a[1] == 0x7a && a[2] == 0x11 && a[3] == 0x5c &&
+                    a[4] == 0xa1 && a[5] == 0xe0) vpn = true;
+            }
+            else if (ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                bool overlay = (a[0] == 100 && a[1] >= 64 && a[1] <= 127) || a[0] == 25 || a[0] == 26;
+                bool local = a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31)
+                             || (a[0] == 192 && a[1] == 168);
+                if (!(overlay || local)) return null;
+                vpn |= overlay;
+            }
+            else return null;
+            return vpn ? "vpn" : "lan";
+        }
+
         // Only the local desktop UI receives interface names. The backend validates
         // the selected address again and binds to one address, never to all of them.
         static object NetworkChoices()
@@ -775,14 +801,13 @@ namespace Yiqikan
                 foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
                 {
                     var ip = unicast.Address;
-                    if (ip.AddressFamily != AddressFamily.InterNetwork) continue;
-                    var a = ip.GetAddressBytes();
-                    bool overlay = (a[0] == 100 && a[1] >= 64 && a[1] <= 127) || a[0] == 25 || a[0] == 26;
-                    bool local = a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31)
-                                 || (a[0] == 192 && a[1] == 168);
-                    if (!(overlay || local) || !seen.Add(ip.ToString())) continue;
-                    entries.Add(Json.Obj("name", name, "address", ip.ToString(),
-                                         "kind", vpn || overlay ? "vpn" : "lan"));
+                    string kind = RoomNetworkKind(ip, vpn);
+                    if (kind == null || unicast.DuplicateAddressDetectionState != DuplicateAddressDetectionState.Preferred ||
+                        !seen.Add(ip.ToString())) continue;
+                    string label = name;
+                    if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+                        label += (ip.GetAddressBytes()[0] & 0xe0) == 0x20 ? "（公网 IPv6）" : "（内网 IPv6）";
+                    entries.Add(Json.Obj("name", label, "address", ip.ToString(), "kind", kind));
                 }
             }
             return Json.Obj("networks", entries);
@@ -884,6 +909,7 @@ namespace Yiqikan
                     return players;
                 case "window.open_replay": case "window.save_replay":
                 case "window.open_list": case "window.save_list":
+                case "window.open_folder":
                 case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
@@ -917,6 +943,16 @@ namespace Yiqikan
                 }
                 if (type == "window.choose_player")
                     return await PlayerChoice.Choose(owner, settings.Data, settings.BundledMpv, p);
+                if (type == "window.open_folder")
+                {
+                    if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+                    var folder = FolderPicker.Show(owner.Handle);
+                    if (folder == null) return Json.Obj("cancelled", true);
+                    if (closing || IsDisposed || bridge == null || bridge.Session != session)
+                        throw new AppError("PLAYER_UNAVAILABLE", "播放器已重新连接，请重新选择文件夹");
+                    var reply = await bridge.Request("queue.import_folder", Json.Obj("path", folder));
+                    return FolderResult(Json.Dict(reply));
+                }
                 if (type == "window.save_text") return TicketFile.Save(owner, p);
                 using (var d = new OpenFileDialog { RestoreDirectory = true })
                 {
@@ -957,6 +993,19 @@ namespace Yiqikan
                                 "room_item_id", Json.Str(p, "room_item_id"), "path", files[0]);
             await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync", "action", "room.substitute", "args", args));
             return Json.Obj("substitute", true);
+        }
+
+        internal static object FolderResult(Dictionary<string, object> reply)
+        {
+            var result = Json.Obj("cancelled", false);
+            foreach (var key in new[] { "added", "duplicates", "total", "rev" })
+            {
+                double n = Json.Num(reply, key, -1);
+                if (n < 0 || n != Math.Floor(n))
+                    throw new AppError("BAD_REQUEST", "无法确认导入结果，请检查我的片单");
+                result[key] = n;
+            }
+            return result;
         }
 
         static bool HasSubtitle(IList<string> files)

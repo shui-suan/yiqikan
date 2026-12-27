@@ -24,7 +24,7 @@ DEFAULT_TIMEOUT = 900  # The desktop-ui browser suite alone can take more than f
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar ballot spire_map spire_client social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
-public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks verify"""
+public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks local_inputs playback_tools verify"""
 
 
 def programs(group, env):
@@ -62,6 +62,7 @@ def programs(group, env):
         yield accept("room_stall")
         yield accept("sync_jitter")
         yield accept("seek_undo")
+        yield accept("playback_tools")
         yield accept("nitro")
         yield accept("ballot")
         yield accept("spire")
@@ -84,6 +85,7 @@ def programs(group, env):
         yield "real_mpv", accept("player")[1], {"YQK_QUALITY_TEST": "1", "YQK_WATCH_TEST": "1"}
     if group == "host":
         yield "public_lists", [*PY, "desktop/host/tests/test_public_lists.py"], {}
+        yield "folder_picker", [*PY, "desktop/host/tests/test_folder_picker.py"], {}
         yield "replay_files", [*PY, "desktop/host/tests/test_replay_files.py"], {}
         yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
         yield "setup_engines", [*PY, "tests/test_setup_engines.py"], {"YIQIKAN_TEST_MPV": env["YQK_MPV"]}
