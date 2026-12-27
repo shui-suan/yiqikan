@@ -74,11 +74,22 @@
     let bedShape = "", bedText = null;
     const flag = $("#yqk-btn-marks");
     flag.hidden = true;
-    const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() {
-      flag.hidden = !marks.on();
-      if (flag.hidden && menu === "marks") close();
+    // 小旗按钮管三页：书签、章节、陪看票。有哪页才摆哪页。
+    let book = "marks";
+    const pages = () => [marks?.on() && "marks", chapters?.on() && "chapters", replay?.on() && "replay"].filter(Boolean);
+    function booked() {
+      flag.hidden = !marks?.on() && !chapters?.on();
+      const tip = (chapters?.on() ? "书签和章节" : "书签") + " · 按 B 直接插眼";
+      if (flag.title !== tip) { flag.title = tip; flag.setAttribute("aria-label", tip); }
+      if (inBook(menu) && !pages().includes(menu)) close();
+      else if (inBook(menu)) tabs();
       mini();
-    }, jumped: (from, to) => jump?.seeked(from, to) });
+    }
+    const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown: () => booked(),
+      jumped: (from, to) => jump?.seeked(from, to) });
+    const chapters = window.YqkChapters?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() { booked(); opening(); },
+      landed(from, to, undo, name) { if (jump) jump.landed(to, undo, name); else notice("跳到 " + (name || fmtTime(to))); } });
+    const tune = window.YqkTune?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place() });
     const align = window.YqkAlign?.create({ st, client, notice, showToast });
     let low = false;                                       // 横幅是默契加速的那条
     const cues = $("#yqk-cues"), undoBar = $("#yqk-undo"), intro = $("#yqk-btn-intro");
@@ -86,7 +97,7 @@
       shown() { st.ghost = Boolean(replay?.loaded()); flag.classList.toggle("riding", st.ghost); hall()?.update(); },
       seen: () => st.role === "panel" ? Boolean(st.companion) : st.view === "player",
       speak: (kind, text) => Boolean(hall()?.ghost?.(kind, text)) });
-    const jump = window.YqkJump?.create({ st, client, fmt: fmtTime, root: undoBar, notice, showToast, laid: placeUndo });
+    const jump = window.YqkJump?.create({ st, client, fmt: fmtTime, root: undoBar, notice, showToast, laid: placeUndo, intro: () => chapters?.intro() ?? null, past: () => Boolean(chapters?.past()) });
     const nitro = window.YqkNitro?.create({ st, client, icon, shell, showToast, party: () => hall()?.party?.(),
       banner(text) { if (holding) return; low = Boolean(text); boost.textContent = text; boost.hidden = !text; placeBoost(); layout(); } });
     const net = window.YqkNetcheck?.create({ st, client, icon, showToast });
@@ -249,6 +260,8 @@
       }
       paintSleep();
       marks?.watch();
+      chapters?.watch();
+      tune?.watch();
       mini();
       replay?.watch();
       jump?.watch();
@@ -393,6 +406,8 @@
       panel.hidden = true;
       panel.replaceChildren();
       marks?.close();
+      chapters?.close();
+      tune?.close();
       align?.close();
       replay?.close();
       jump?.close();
@@ -508,6 +523,7 @@
     }
     // 音轨：打开字幕这组菜单时才问一次，不到两条就不占位置。
     async function readAudio(data) {
+      if (st.player?.capabilities?.audio_tracks === false) return;                // 这种播放器查不到音轨
       const asked = st.playback.entry;
       try {
         const info = data || await client.request("control.audio_tracks", {});
@@ -520,13 +536,13 @@
     }
     const voices = () => audio.entry === st.playback.entry && audio.tracks.length > 1 ? audio.tracks : [];
     function paintAudio() {
-      const tab = panel.querySelector("[data-action=audio]"), host = panel.querySelector("#audio-list"), list = voices();
-      if (tab && tab.hidden === !!list.length) tab.hidden = !list.length;
+      const tab = panel.querySelector("[data-action=audio]"), host = panel.querySelector("#audio-list"), list = voices(), some = Boolean(list.length || tune?.can.delay());
+      if (tab && tab.hidden === some) tab.hidden = !some;
       if (!host) return;
-      if (!list.length) { host.textContent = "这部片子只有一条音轨"; return place(); }
+      if (!list.length) { host.innerHTML = "<small>这部片子只有一条音轨</small>"; return place(); }
       const names = list.map((t, i) => tongue(t.language) || "音轨 " + (i + 1));
       const at = host.contains(document.activeElement) && document.activeElement.dataset.voice;
-      host.innerHTML = '<div class="tool-sub-tracks" role="group" aria-label="音轨"></div><small>' + (st.room.active ? "只换自己这边的声音，" : "") + '换片后恢复默认。</small>';
+      host.innerHTML = '<div class="tool-sub-tracks" role="group" aria-label="音轨"></div><small>' + (st.room.active ? "只换自己这边的声音，" : "") + (st.player?.capabilities?.track_preferences ? "这部片子下次还用这条。" : "换片后恢复默认。") + '</small>';
       list.forEach((t, i) => {
         const b = document.createElement("button"), same = names.slice(0, i).filter(n => n === names[i]).length;      // 同一种语言有好几条时编上号
         b.type = "button";
@@ -690,12 +706,15 @@
       const skip = Boolean(jump?.early()) && st.role !== "panel";
       if (intro.hidden === skip) intro.hidden = !skip;
       if (!skip) { if (menu === "intro") close(); return; }
-      const go = intro.firstElementChild, tip = st.room.active ? "跳过片头，选自己跳还是大家一起跳" : "往后跳 " + jump.seconds() + " 秒，跳错了能撤销";
+      const go = intro.firstElementChild, { found, text } = jump.tip(), tip = st.room.active ? (found ? text.split("，")[0] : "跳过片头") + "，选自己跳还是大家一起跳" : text;
       if (go.title !== tip) { go.title = tip; go.setAttribute("aria-label", tip); }
+      go.classList.toggle("lit", found);
     }
     /** 每秒一次的进度只走这里：题目的倒计时、片头按钮、弹层里写着的时刻。 */
     function tick() {
       marks?.watch();
+      chapters?.watch();
+      tune?.watch();
       replay?.watch();
       opening();
     }
@@ -709,23 +728,30 @@
     }
     // 外部播放器没有放映窗，这三样从小面板的按钮下面打开
     // 诊断在哪种播放器的小面板里都能看
-    const co = () => st.role === "panel", inBook = kind => kind === "marks" || kind === "replay";
+    const co = () => st.role === "panel", inBook = kind => kind === "marks" || kind === "chapters" || kind === "replay";
+    /** 书签弹层上面那排页签。只有一页时就写标题。 */
+    function tabs() {
+      const list = pages(), row = panel.querySelector(".book-tabs"), names = { marks: "书签", chapters: "章节", replay: "陪看票" };
+      if (!row || row.dataset.pages === list.join()) return;
+      row.dataset.pages = list.join();
+      row.innerHTML = list.length > 1 ? '<div class="tool-seg tool-caption-tabs">' + list.map(kind => option('data-action="' + kind + '"', names[kind], kind === menu)).join("") + '</div>' : "<strong>" + names[menu] + "</strong>";
+    }
     const anchor = kind => [...shell.querySelectorAll('[data-tool="' + (inBook(kind) ? "marks" : kind) + '"]')].find(b => b.offsetWidth);
     function show(kind, fresh = false) {
       if (co() ? !anchor(kind) : st.view !== "player" || (kind === "hall" && (!hall()?.enabled || seat?.hidden))) return;
       const same = kind === menu;
       close();
-      if (same && !fresh || kind === "align" && !align?.on() || kind === "replay" && !replay?.on() || kind === "net" && !net?.on() || kind === "intro" && !jump?.on()) return;
+      if (same && !fresh || kind === "align" && !align?.on() || kind === "replay" && !replay?.on() || kind === "chapters" && !chapters?.on() || kind === "net" && !net?.on() || kind === "intro" && !jump?.on()) return;
       menu = kind;
       const textTracks = kind === "danmaku" || kind === "subtitles" || kind === "audio" || kind === "align";
       focusButton = co() || kind === "net" ? anchor(kind) : textTracks ? sub : inBook(kind) ? flag : $("#yqk-btn-" + kind);
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
       panel.classList.toggle("is-marks", inBook(kind));
-      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅", align: "片源校准", replay: "陪看票", intro: "跳过片头", net: "连接诊断" };
+      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", chapters: "章节", audio: "声音", volume: "音量", brightness: tune?.can.view() ? "画面" : "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅", align: "片源校准", replay: "陪看票", intro: "跳过片头", net: "连接诊断" };
       let body;
       if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
-      else if (["marks", "replay", "intro", "net"].includes(kind)) body = '<div class="' + kind + '-box" tabindex="-1"></div>';
+      else if (["marks", "chapters", "replay", "intro", "net"].includes(kind)) body = '<div class="' + kind + '-box" tabindex="-1"></div>';
       else if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
       else if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
@@ -739,31 +765,33 @@
           '<button type="button" data-action="catchup" hidden class="yqk-btn primary sm"></button>' +
           '<div class="tool-rates">' + speeds.map(n => option('data-rate="' + n + '"', n + "×",
           Math.abs(n - st.playback.rate) < .01)).join("") + '</div>' +
-          (st.room.active ? '<small class="tool-rate-meta yqk-num"></small>' : "");
+          (st.room.active ? '<small class="tool-rate-meta yqk-num"></small>' : "") + '<div class="play-box" tabindex="-1"></div>';
       } else if (kind === "volume" || kind === "brightness") {
         const sound = kind === "volume";
         body = slider(kind, sound ? "播放器音量" : "视频亮度", sound ? 0 : -100, 100, 0, sound ? "%" : "") +
           '<div class="tool-row"><small>' + (sound ? "点击图标静音 · 右半边滚轮" : "在画面左半边滚动滚轮") +
-          '</small><button class="yqk-btn sm plain" data-action="reset"></button></div>';
+          '</small><button class="yqk-btn sm plain" data-action="reset"></button></div>' + (sound ? "" : '<div class="picture-box" tabindex="-1"></div>');
       } else if (kind === "quality") body = '<div id="quality-rows">正在读取片源…</div>';
       else if (kind === "subtitles") {
         subtitleEntry = st.playback.entry;
         body = '<div id="subtitle-list">正在读取字幕…</div>';
       } else if (kind === "audio") {
         subtitleEntry = st.playback.entry;
-        body = '<div id="audio-list"></div>';
+        body = (st.player?.capabilities?.audio_tracks === false ? "" : '<div id="audio-list"></div>') + '<div class="sound-box" tabindex="-1"></div>';
       } else if (kind === "align") body = '<div class="align-box" tabindex="-1"></div>';
       else if (kind === "hall") body = hall().menu();
       else body = danmaku();
-      const title = inBook(kind) && replay?.on() ? '<div class="tool-seg tool-caption-tabs">' + option('data-action="marks"', "书签", kind === "marks") + option('data-action="replay"', "陪看票", kind === "replay") + '</div>' :
+      if (kind === "marks" || kind === "chapters") book = kind;
+      const title = inBook(kind) ? '<div class="book-tabs"></div>' :
         textTracks && !co() ? '<div class="tool-seg tool-caption-tabs">' +
         option('data-action="danmaku"', "弹幕", kind === "danmaku") +
         option('data-action="subtitles"', "字幕", kind === "subtitles") +
-        option('data-action="audio"' + (voices().length ? "" : " hidden"), "音轨", kind === "audio") +
+        option('data-action="audio" title="音轨和声音早晚"' + (voices().length || tune?.can.delay() ? "" : " hidden"), "声音", kind === "audio") +
         (align ? option('data-action="align" title="我的片源和房间差几秒"' + (align.on() ? "" : " hidden"), "校准", kind === "align") : "") + '</div>' : '<strong>' + titles[kind] + '</strong>';
       panel.innerHTML = '<div class="tool-row">' + title +
         '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">' + icon("close", 14) + '</button></div>' + body;
-      panel.setAttribute("aria-label", textTracks ? "弹幕、字幕、音轨和校准" : titles[kind]);
+      panel.setAttribute("aria-label", textTracks && !co() ? "弹幕、字幕、声音和校准" : titles[kind]);
+      tabs();
       panel.hidden = false;
       if (kind === "hall") hall().bind(panel);
       else for (const input of panel.querySelectorAll("input[type=range]")) {
@@ -771,6 +799,10 @@
         paint(input);
       }
       if (kind === "marks") marks.open(panel.querySelector(".marks-box"));
+      if (kind === "chapters") chapters.open(panel.querySelector(".chapters-box"));
+      if (kind === "rate") tune?.openPlay(panel.querySelector(".play-box"));
+      if (kind === "brightness") tune?.openPicture(panel.querySelector(".picture-box"));
+      if (kind === "audio") tune?.openSound(panel.querySelector(".sound-box"));
       if (kind === "align") align.open(panel.querySelector(".align-box"));
       if (kind === "replay") replay.open(panel.querySelector(".replay-box"));
       if (kind === "intro") jump.open(panel.querySelector(".intro-box"));
@@ -928,10 +960,10 @@
         const at = side => co() ? "left:12px;bottom:64px" : (side ? "right:" + Math.round(innerWidth - s.right + 14) : "left:" + Math.round(s.left + 14)) + "px;" + high;
         const put = style => { if (undoBar.dataset.at !== style) { undoBar.dataset.at = style; undoBar.style.cssText = style; } };
         put(at(false));
-        // 鼠标还停在进度条左边时，那里正显示画面预览，挪到右边去。预览的画面伸在文字框外面，要一起算
+        // 左边正显示画面预览，或者从书签、章节的弹层里点着跳，就挪到右边去。预览的画面伸在文字框外面，要一起算
         const tip = shell.querySelector(".yqk-seek-tip"), a = undoBar.getBoundingClientRect();
-        if (tip?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && [tip, ...tip.querySelectorAll("*")].map(el => el.getBoundingClientRect())
-          .some(t => t.width && t.left < a.right + 8 && t.right > a.left - 8 && t.top < a.bottom + 8 && t.bottom > a.top - 8)) put(at(true));
+        const taken = [...(tip?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? [tip, ...tip.querySelectorAll("*")] : []), ...(menu ? [panel] : [])];
+        if (taken.map(el => el.getBoundingClientRect()).some(t => t.width && t.left < a.right + 8 && t.right > a.left - 8 && t.top < a.bottom + 8 && t.bottom > a.top - 8)) put(at(true));
       }
       layout();
     }
@@ -1000,7 +1032,7 @@
       }
       if (k === "l") {
         if (!e.repeat) setLocked(!st.locked);
-      } else if (st.locked && [" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "end", "b", "f", "w", "p", "m", "j", "v"].includes(k)) {
+      } else if (st.locked && ([" ", "arrowleft", "arrowright", "arrowup", "arrowdown", "end", "pageup", "pagedown", "b", "f", "w", "p", "m", "j", "v"].includes(k) || /^(Comma|Period|Bracket|Backslash)/.test(e.code) && !e.shiftKey)) {
         if (!e.repeat) lockedHint();
       } else if (st.playback.live && (k === "arrowleft" || k === "arrowright" || k === "end")) {
         if (e.repeat) { /* 按着不放也只说一次 */ }
@@ -1030,6 +1062,10 @@
         if (!e.repeat) toggleVisibility().catch(fail);
       } else if (k === "b" && st.playback.loaded) {
         if (!e.repeat) marks?.quick(e.shiftKey);
+      } else if ((k === "pageup" || k === "pagedown") && chapters?.on()) {
+        if (!e.repeat) chapters.go(k === "pageup" ? "previous" : "next");
+      } else if (st.playback.loaded && tune?.key(e)) {
+        /* 逐帧和循环的键，tune.js 已经办了 */
       } else if (k === "arrowup" || k === "arrowdown") {
         step(e.shiftKey ? "brightness" : "volume", k === "arrowup" ? 1 : -1);
       } else return false;
@@ -1066,8 +1102,10 @@
       } else if (kind === "intro-go") {
         e.target.closest("button").blur();
         if (st.room.active) show("intro"); else jump.skip();
-      } else show(kind);
+      } else show(kind !== "marks" ? kind : pages().includes(book) ? book : pages()[0] || kind);
     });
+    /** 鼠标点过的按钮不留焦点，接着按空格照样是暂停。 */
+    const ease = target => { if (!target.matches(":focus-visible")) target.closest("[tabindex='-1']")?.focus({ preventScroll: true }); };
     // 默契加速要按着：移开、切走、松手在窗口外都算松开
     on(shell, "pointerdown", e => {
       const b = e.button === 0 && e.target.closest("[data-nitro]");
@@ -1082,6 +1120,7 @@
       const input = e.target;
       if (menu === "sleep") return timer.typing(input.value);
       if (menu === "marks") return marks.typing(input.value);
+      if (menu === "chapters") return;
       if (menu === "replay") return replay.typing(input);
       if (menu === "intro") return jump.typing(input);
       if (menu === "align") return;
@@ -1094,6 +1133,8 @@
       if (!target) return;
       if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
       if (menu === "marks" && (target.dataset.mark || target.dataset.markAct)) { marks.click(target); return; }
+      if (target.dataset.chapter) { ease(target); if (target.getAttribute("aria-disabled") !== "true") await chapters.go(target.dataset.chapter); return; }
+      if (target.dataset.tune) { ease(target); tune.click(target); return; }
       if (target.dataset.voice) { await pickAudio(target); return; }
       if (target.dataset.replay) { replay.click(target); return; }
       if (target.dataset.intro) { if (await jump.click(target)) close(); return; }
@@ -1120,7 +1161,7 @@
       try {
         if (target.closest("#subtitle-list")) { await editSubtitles(target); return; }
         switch (target.dataset.action) {
-          case "danmaku": case "subtitles": case "audio": case "align": case "marks": case "replay":
+          case "danmaku": case "subtitles": case "audio": case "align": case "marks": case "chapters": case "replay":
             if (menu !== target.dataset.action) show(target.dataset.action);
             break;
           case "overlay": await toggleVisibility(); break;
@@ -1265,8 +1306,9 @@
       document.activeElement?.blur();
       timer.own(e.target);
     });
-    return { event, update, tick, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, align, replay, jump, net, nitro, destroy() {
+    return { event, update, tick, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", marks, chapters, tune, align, replay, jump, net, nitro, destroy() {
       marks?.destroy();
+      chapters?.destroy();
       replay?.destroy();
       jump?.destroy();
       nitro?.destroy();

@@ -15,8 +15,10 @@
   }
   const nameOf = it => it.title || (/bilibili/.test(it.url) ? "B 站 " + (/BV\w+|av\d+|ep\d+|ss\d+/.exec(it.url)?.[0] || "视频") + (/[?&]p=(\d+)/.exec(it.url) ? " · P" + /[?&]p=(\d+)/.exec(it.url)[1] : "") : "YouTube " + (/v=([\w-]+)/.exec(it.url)?.[1] || "视频"));
 
-  function mount(root, { st, icon, call, notify }) {
+  function mount(root, { st, client, icon, call, notify }) {
     let closed = false, waiting = "", sure = null, timer = 0, shown = "", url = "", title = "", secret = true;
+    const share = () => st.player?.capabilities?.share_text === true;
+    let take = null;
     const now = () => st.room.active ? st.room.ballot : null, host = () => Boolean(st.room.isHost || st.room.hosting);
     root.innerHTML = `<div class="lib-head"><strong class="ser-title">投票选片</strong><button type="button" class="yqk-btn quiet icon" aria-label="关闭" title="关闭 (Esc)" data-act="drawer-close">${icon("close", 15)}</button></div><div class="bal-body" tabindex="-1"></div>`;
     const body = root.querySelector(".bal-body");
@@ -49,8 +51,12 @@
         if (!b.eligible) say("这一轮你进来之前就开始了，先看着，下一轮就能参加。");
         else if (b.submitted == null) {
           const f = make("form", "bal-form"), more = make("button", "mark-more", "匿名，开牌才知道是我");
-          f.innerHTML = `<input class="yqk-input" name="url" type="url" required spellcheck="false" autocomplete="off" aria-label="想看的视频链接" placeholder="塞一部想看的：B 站或 YouTube 链接"><input class="yqk-input" name="title" maxlength="60" autocomplete="off" aria-label="给它起个名" placeholder="给它起个名，可以不填">`;
+          f.innerHTML = `<input class="yqk-input" name="url" type="${share() ? "text" : "url"}" inputmode="url" required spellcheck="false" autocomplete="off" aria-label="想看的视频链接" placeholder="塞一部想看的：B 站或 YouTube 链接"><input class="yqk-input" name="title" maxlength="60" autocomplete="off" aria-label="给它起个名" placeholder="给它起个名，可以不填">`;
           f.elements.url.value = url; f.elements.title.value = title;
+          const said = make("small", "bal-said");
+          said.setAttribute("role", "status");
+          take = global.YqkLinks.accept(f.elements.url, { client, on: share, say(text) { said.textContent = text; } });
+          f.elements.url.after(said);
           more.type = "button"; more.dataset.bal = "secret"; more.setAttribute("role", "checkbox"); more.setAttribute("aria-checked", String(secret));
           const go = make("button", "yqk-btn primary sm", "塞进去"); go.disabled = Boolean(waiting);
           const row = make("div", "ser-row"); row.append(more, go); f.append(row);
@@ -91,9 +97,11 @@
       else if (op === "pick" || op === "ban") send(op, { id });
       else send(op);
     }
-    function submit(e) {
+    async function submit(e) {
       e.preventDefault();
-      const clean = tidy(e.target.elements.url.value), name = e.target.elements.title.value.trim();
+      const { elements } = e.target, got = await take();
+      if (!got || closed) return;
+      const clean = tidy(got), name = elements.title.value.trim();
       send("submit", { url: clean, ...(name ? { title: name } : {}), anonymous: secret });
     }
     body.addEventListener("click", click);

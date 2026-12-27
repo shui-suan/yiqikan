@@ -71,6 +71,24 @@ async def check_page(panel, engine, fallback):
     await click(panel, "#yqk-tools [data-action=close]")
     await panel.js("{const s=q('.yqk-co-seek');s.value=30;s.dispatchEvent(new Event('change'))}")
     await panel.until("Math.abs(last.pos-30)<4", 8)
+    can = await panel.js("((c)=>[c.audio_delay===true,c.audio_tracks===true])(window.caps)")
+    assert await panel.js("!!q('.yqk-co-tools [data-tool=audio]')") == any(can), can
+    if any(can):
+        await click(panel, ".yqk-co-tools [data-tool=audio]")
+        if can[0]:                                           # VLC 能调声音早晚，数由播放器报回来
+            await panel.until("q('.sound-box output')?.textContent==='0 秒'", 6)
+            for _ in range(2):
+                await click(panel, '[data-tune=delay][data-value="0.1"]')
+            await panel.until("q('.sound-box output').textContent==='晚 0.2 秒'", 6)
+            await shot(panel, "声音-" + engine)
+            await click(panel, '[data-tune=delay][data-value="0"]')
+            await panel.until("q('.sound-box output').textContent==='0 秒'", 6)
+        if can[1]:                                           # MPC 能换音轨
+            await panel.until("!/正在/.test(q('#audio-list')?.textContent||'正在')", 6)
+            await shot(panel, "声音-" + engine)
+        assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('#yqk-tools').getBoundingClientRect())")
+        await click(panel, "#yqk-tools [data-action=close]")
+        print("通过  小面板上的声音工具：", "声音早晚" if can[0] else "音轨")
     ticket = Path(os.environ.get("YQK_TEST_OPEN") or Path(panel.config).parent / "票.yqk-replay.json")
     ticket.write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": [{"kind": "note", "at": 31, "text": "朋友在这里说"},
         {"kind": "quiz", "at": 33, "text": "猜一猜", "options": ["甲", "乙"], "answer": 0, "reveal_at": 50}]}, ensure_ascii=False), encoding="utf-8")
@@ -140,6 +158,7 @@ async def run(panel, choice, fallback=False):
             assert player.mpv_window()
         else:
             assert not rig.u.IsWindowVisible(player.hwnd)
+        await panel.js("window.caps=" + json.dumps(state["capabilities"]))
         await check_page(panel, engine, fallback)
         table = children(panel.proc.pid)
         executable = Path(choice["path"]).name.lower()

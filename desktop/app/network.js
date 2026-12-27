@@ -17,6 +17,27 @@
       '</div><div class="net-fields"></div><p class="yqk-drawer-note net-hint"></p></fieldset>';
   }
 
+  /** 网址里的 IPv6 要用方括号包起来，不然分不清哪段是端口。写错了在框边说，不等建房失败。 */
+  function checkEndpoint(input) {
+    const look = () => {
+      const text = input.value.trim().replace(/^tcp:\/\//i, "");
+      input.setCustomValidity(/^[\da-f:.]*:[\da-f:.]*:[\da-f:.]*$/i.test(text) ? "IPv6 地址要加方括号，例如 [2409:8a00::1]:18999" : "");
+    };
+    input.addEventListener("input", look);
+    look();
+  }
+  /** 地址和网络的问题写在表单里，照着改就行，不会一闪就没。改动任何一项就收起。返回假的由外面照常提示。 */
+  function explain(form, err) {
+    const line = form.querySelector(".yqk-form-alert"), spot = { NO_NETWORK: "address", BAD_ENDPOINT: "external", IPV6_DENIED: "address" }[err?.code];
+    if (!line || !spot || !form.isConnected) return false;
+    line.textContent = err.message;
+    const clear = () => { line.textContent = ""; for (const name of ["input", "change", "submit"]) form.removeEventListener(name, clear); };
+    for (const name of ["input", "change", "submit"]) form.addEventListener(name, clear);
+    line.scrollIntoView({ block: "nearest" });
+    form.elements[spot]?.focus({ preventScroll: true });
+    return true;
+  }
+
   function bind(form, client) {
     const fields = form.querySelector(".net-fields");
     const hint = form.querySelector(".net-hint");
@@ -49,7 +70,15 @@
         input.addEventListener("input", label);
         label();
       }
+      if (form.elements.external) checkEndpoint(form.elements.external);
+      form.elements.address?.addEventListener("change", reach);
       updateOptions();
+    }
+    /** 选了 IPv6 就说清楚谁连得上。 */
+    function reach() {
+      const kind = mode(), picked = form.elements.address?.value || "";
+      hint.textContent = kind === "map" || !picked.includes(":") ? notes[kind] : /^f[cd]/i.test(picked) ? "这是内网的 IPv6，朋友要和你在同一个局域网或虚拟网络里。" :
+        "朋友那边也要有公网 IPv6，路由器和防火墙要放行这台电脑。连不上就换别的地址，或者改用端口映射。";
     }
     function updateOptions() {
       const select = form.elements.address;
@@ -67,6 +96,7 @@
       const suggested = ordered.find(n => n.kind === kind);
       if (previous && Array.from(select.options).some(o=>o.value===previous)) select.value = previous;
       else if (kind === "vpn" && suggested) select.value = suggested.address;
+      reach();
       if (kind === "vpn" && loaded && !ordered.length) hint.textContent = "没有找到可用网卡。请先连接虚拟网络，再重新打开建房窗口。";
     }
     function refresh() {
@@ -97,5 +127,5 @@
     }
     return out;
   }
-  global.YqkNetwork = { markup, bind, read, modes };
+  global.YqkNetwork = { markup, bind, read, modes, checkEndpoint, explain };
 })(window);
