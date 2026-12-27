@@ -308,39 +308,32 @@
     return done;
   }
 
-  // ---------------------------------------------------------------- 摸头的手
-  // 掌心朝下，从旁边横着伸过来，不往上翘，免得伸进画面。袖子是摸的人衣服的颜色，一眼看得出是谁的手
-  const HAND = [
-    "........LLLLLLLLLLL..LLLLLLLLL.",
-    ".....LLLsssssssssssLLwwcccccccL",
-    "....LsshhhsssssssssssswwccccccL",
-    "...LsshhsssssssssssssswwccccCCL",
-    "..LssssssssssssssssssswwccccCCL",
-    "..LsssssssssssssssSSSSwwcccCCCL",
-    "..LsssLssssLssssLsssLSSwwCCCCL.",
-    "..LsssLssssLssssLsssLLLLLLLLL..",
-    "..LsssLssssLssssLsssL..........",
-    "..LSssLSsssLSsssLSssL..........",
-    "...LLL.LLLL.LLLL.LLL..........."];
+  // ---------------------------------------------------------------- 手
+  // 都是单独飘着的一小只，不连胳膊。颜色取自那个人的皮肤（或毛）和袖子，一眼看得出是谁的。
+  // s 皮肤、h 亮处、S 暗处和指缝、c C 袖子、w 袖边、p 肉垫、k 笔杆、g G 笔尖的光。
+  const HANDS = {
+    // 从斜上方搭在头上，袖口在右上角。从左边来的就镜像
+    pat: ["...........LLLL..", ".........LLcccCL.", "........LwcccccCL", "....LLLLLwwcccCL.", "..LLsssssssswwL..", ".LshhssssssssL...", "LshhssssssssSL...", "LsssssssssssSL...", "LssSssSssSssSL...", "LssSssSssSssL....", ".LsSLsSLsSLsL....", "..LL.LL.LL.LL...."],
+    patPaw: ["...........LLL...", ".........LLsssL..", "........LssssssL.", "....LLLLsssssSSL.", "..LLsssssssssSL..", ".LshhssssssssSL..", "LshhsssssssssSL..", "LssssssssssssSL..", "LsssSsssSsssSSL..", "LsssSsssSsssSL...", ".LssSsssSssSL....", "..LLLLLLLLLL....."],
+    // 去抓光点的手。拿激光笔的那只从椅背后面举起来，最下面一行往下接一小截，被椅背挡住
+    grab: ["....LL.LL....", "...LssLssLL..", "...LssLssLsL.", "...LssLssLsL.", ".LLLssSssSsL.", "LssLsssssssL.", "LsssssssssSL.", ".LssssssssSL.", "..LssssssSL..", "...LssssSL...", "...LwwwwwL...", "...LccccCL...", "....LLLLL...."],
+    grabPaw: ["....LLLLL....", "..LLssLssLL..", ".LsppLLLppsL.", "LssppsssppssL", "LppsssPsssppL", "LppssPPPssppL", "LsssPPPPPsssL", "LsssPPPPPsssL", ".LsssPPPssSL.", ".LssssssssSL.", "..LLssssSLL..", "....LLLLL...."],
+    pen: ["......G......", ".....LgL.....", ".....LkL.....", ".....LkL.....", "...LLLkLLL...", "..LsssksssL..", "..LsSssSssL..", "..LsSssSsSL..", "...LSSSSSL...", "...LwwwwwL...", "...LccccCL...", "...LccccCL...", "...LccccCL..."],
+  };
+  const GRIP = { pat: [7, 0], grab: [6, 5], pen: [6, 0] };  // 手上的哪一格算落点
   const hands = new Map();
-  function handOf(tint, skin = "#ffe3d3") {
-    const key = tint.map(v => v >> 3).join() + skin;
+  /** paint 是 YqkCast.paint 给的那份。返回能打光的一片，原图在 .c。 */
+  function handOf(kind, { animal, fur, skin, sleeve, glow = [255, 110, 100] }) {
+    const s = animal ? fur : skin, cloth = animal ? fur : sleeve, key = [kind, !!animal, ...s, ...cloth, ...glow].map(v => typeof v === "number" ? v >> 2 : v).join();
     if (hands.has(key)) return hands.get(key);
-    if (hands.size > 40) hands.clear();
-    const c = canvas(HAND[0].length, HAND.length), g = c.getContext("2d"), dark = tint.map(v => v * .72), s = hex(skin), map = { L: [58, 34, 52], s, h: s.map(v => v + (255 - v) * .6), S: [s[0] * .94, s[1] * .8, s[2] * .77], c: tint, C: dark, w: [250, 246, 240] };
-    HAND.forEach((row, y) => [...row].forEach((ch, x) => { const v = map[ch]; if (v) { g.fillStyle = "rgb(" + v.map(n => n | 0).join() + ")"; g.fillRect(x, y, 1, 1); } }));
-    hands.set(key, c);
-    return c;
-  }
-  /** 邻座伸过来的胳膊：从袖口平着出去，弯下来接到肩膀。坐标是屏幕像素，一格 P。 */
-  function arm(g, P, x0, y0, x1, y1, tint) {
-    const dx = (x1 - x0) / P, dy = (y1 - y0) / P, n = ceil(abs(dx) + abs(dy)) + 1, dark = tint.map(v => v * .72);
-    const at = i => { const q = i / n * PI / 2; return [x0 + round(dx * sin(q)) * P, y0 + round(dy * (1 - cos(q))) * P]; };
-    for (const [size, color, lift] of [[7, [58, 34, 52], 0], [5, dark, 0], [3, tint, -1]]) {
-      const r = (size - 1) / 2;
-      g.fillStyle = "rgb(" + color.map(v => v | 0).join() + ")";
-      for (let i = 0; i <= n; i++) { const [x, y] = at(i); g.fillRect(x - r * P, y + (lift - r + 1) * P, size * P, (size - 2) * P); g.fillRect(x - (r - 1) * P, y + (lift - r) * P, (size - 2) * P, size * P); }
-    }
+    if (hands.size > 60) hands.clear();
+    const art = animal && HANDS[kind + "Paw"] || HANDS[kind], c = canvas(art[0].length, art.length), g = c.getContext("2d"), white = q => s.map(v => v + (255 - v) * q);
+    const dim = animal ? s.map((v, i) => v * .8 + [0, 0, 8][i]) : [s[0] * .9, s[1] * .74, s[2] * .72], pad = [255, 150, 165];
+    const map = { L: s.map((v, i) => v * .34 + [0, 0, 14][i]), s, h: white(.6), S: dim, c: cloth, C: animal ? dim : cloth.map(v => v * .72), w: animal ? s : [250, 246, 240], p: pad, P: pad, k: [74, 68, 98], g: glow, G: glow.map(v => v + (255 - v) * .7) };
+    art.forEach((row, y) => [...row].forEach((ch, x) => { const v = map[ch]; if (v) { g.fillStyle = "rgb(" + v.map(n => n | 0).join() + ")"; g.fillRect(x, y, 1, 1); } }));
+    const done = Object.assign(partOf(c), { c });
+    hands.set(key, done);
+    return done;
   }
   /** 一下一下地拍：手往下落多少格、脑袋压扁多少格。 */
   const PAT = [[0, 0], [4, 3], [6, 5], [4, 3], [1, 1]];
@@ -441,9 +434,9 @@
       if (full && ready) { row = act + 4; col = calm ? 1 : PLAY[id](m.act.t, beat); }
       else if (m.walk && m.walk.t >= 0) col = PLAY.walk(m.walk.t);
       else if (!calm && act >= 0) col = floor(m.act.t * 6) % 2 ? 0 : 2;            // 只画了四个朝向：原地踏两步
-      if (!s.extra && row === 0 && (id === "petted" || m.press > 0) && s.present[13]) { row = 4; col = 1; }      // 别人画的没有眯眼那格，借大笑的
+      if (!s.extra && row === 0 && (id === "petted" || m.press > 0 || m.cozy > 0) && s.present[13]) { row = 4; col = 1; }      // 别人画的没有眯眼那格，借大笑的
       if (s.extra && row === 0 && !m.act?.id?.match(/wave/)) {                      // 自带形象多三格：眯眼、眨眼、打盹
-        if (id === "petted" || m.press > 0) { row = 12; col = 0; } else if (m.state === "doze" || m.nap > .6) { row = 12; col = 2; } else if (!calm && (t + m.phase * 3) % 3.7 < .12) { row = 12; col = 1; }
+        if (id === "petted" || m.press > 0 || m.cozy > 0) { row = 12; col = 0; } else if (m.state === "doze" || m.nap > .6) { row = 12; col = 2; } else if (!calm && (t + m.phase * 3) % 3.7 < .12) { row = 12; col = 1; }
       }
       const mess = m.mess > t, flat = cellOf(s, sheets.cell(s, row, col)), c = mess ? messy(flat) : flat, idle = !m.act && !m.walk && !calm;
       const breathe = idle && sin(t * 1.9 + m.phase) > .25 ? 1 : 0, press = m.press || 0;
@@ -461,5 +454,5 @@
     return { actor, zoom, cellOf };
   }
 
-  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, arm, troupe, canvas, hex, BAYER };
+  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, GRIP, troupe, canvas, hex, BAYER };
 })(window);

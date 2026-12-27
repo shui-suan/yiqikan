@@ -619,10 +619,12 @@
       if (pen || ring || held || applied === "off" || !st.playback.loaded || st.locked || hidden) return;
       const stroke = pen = { last: null, sent: 0, wait: [], timer: setInterval(flush, 80),
         item: st.room.currentItemId, session: st.room.session, rev: st.room.clock?.rev, share: pointing() };
+      shell.classList.add("hall-pen");
       track(true, false).then(at => { if (pen === stroke) draw(at); });
     }
     function draw(at) {
       if (!pen || !at || !pic) return;
+      if (lure(at)) return;
       const x = (at.x - box.x - pic.x) / pic.w, y = (at.y - box.y - pic.y) / pic.h;
       const p = [+clamp(x, 0, 1).toFixed(4), +clamp(y, 0, 1).toFixed(4)];
       if (pen.last && Math.abs(p[0] - pen.last[0]) < .0004 && Math.abs(p[1] - pen.last[1]) < .0004) return;
@@ -643,15 +645,45 @@
         call("room.act", { a: "point", pts, on: true, room_item_id: pen.item, room_revision: pen.rev }).catch(() => {});
       }
     }
+    /** 抬笔：这一笔到此为止，朋友那边的光点也收掉。 */
+    function lift() {
+      const { shared, item, session, rev } = pen;
+      Object.assign(pen, { last: null, wait: [], shared: false });
+      tell({ t: "point", from: myName(), pts: [], on: false, mine: true });
+      if (shared && session === st.room.session && item === st.room.currentItemId) call("room.act", { a: "point", pts: [], on: false, room_item_id: item, room_revision: rev }).catch(() => {});
+    }
+    /** 坐后排时，光点滑到座位那边就不算指画面了：变成逗猫的红点，停在头上变成手，按住左键就能揉。
+     *  贴近看时小人就在画面角上，指那里还是激光笔。 */
+    function lure(at) {
+      const x = at.x - box.x, y = at.y - box.y, who = hit(at), low = applied === "room" && y > pic.y + pic.h;
+      if (low !== !!pen.low) {
+        if (low) lift(); else tell({ t: "lure", from: myName(), on: false });
+        pen.low = low;
+      }
+      if (!low) return false;
+      const over = who && who.name !== myName() && Math.abs(x - who.x) < who.r * .55 && y < who.y + who.r * .2 ? who.name : "";
+      tell({ t: "lure", from: myName(), on: true, x: Math.round(x), y: Math.round(y), over });
+      if (!over) tease(x);
+      return true;
+    }
+    /** 在朋友身边晃，隔一会儿告诉房间一声，他那边也会看到小人在扑。旧版收到会当作不认识的动作。 */
+    let teased = 0;
+    function tease(x) {
+      if (!inRoom() || !st.room.hall || now() - teased < 1600) return;
+      const who = spots.filter(s => s.name !== myName() && !isCat(s.name) && Math.abs(s.x - x) < s.r * 1.5).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+      if (!who || !seated(who.name)) return;
+      teased = now();
+      call("room.act", { a: "tease", to: who.name }).catch(() => {});
+    }
     function endPen(finish = false) {
       if (!pen) return;
       if (finish && pen.wait.length) flush();           // 快点 Q 也能让朋友看到
-      const { timer, shared, item, session, rev } = pen;
-      clearInterval(timer);
+      clearInterval(pen.timer);
+      lift();
+      if (pen.low) tell({ t: "lure", from: myName(), on: false });
       pen = null;
-      track(false);
-      tell({ t: "point", from: myName(), pts: [], on: false, mine: true });
-      if (shared && session === st.room.session && item === st.room.currentItemId) call("room.act", { a: "point", pts: [], on: false, room_item_id: item, room_revision: rev }).catch(() => {});
+      shell.classList.remove("hall-pen");
+      if (!rub?.live) track(false);
     }
 
     // ---------------------------------------------------------------- 按住揉头
@@ -662,6 +694,7 @@
       const mine = rub = { to: name, pointer, live: false, beat: 0, timer: setTimeout(() => {       // 点一下就松开的不算，箭头也不用藏
         if (rub !== mine) return;
         mine.live = true;
+        if (pen?.low) { pen.low = false; tell({ t: "lure", from: myName(), on: false }); }      // 揉着的时候红点让给手
         shell.classList.add("hall-rub");
         track(true, false).then(at => { if (rub === mine) stroke(at); });
         mine.beat = setInterval(() => { if (seated(mine.to) && applied !== "off") act("pat", mine.to); else endRub(); }, 900);
@@ -684,7 +717,8 @@
       if (!live) return;
       shell.classList.remove("hall-rub");
       tell({ t: "rub", from: myName(), x: null });
-      if (!pen && !ring && !held) track(false);
+      if (pen) draw(mouse);
+      else if (!ring && !held) track(false);
     }
 
     // ---------------------------------------------------------------- 手势
@@ -695,7 +729,7 @@
       if (ring && stay) { aim(at); closeRing(true); return swallow = true; }
       if (ticketShown()) { tell({ t: "ticket", title: "" }); return swallow = true; }
       const who = hit(at);
-      if (!who) return false;
+      if (!who || pen?.low && who.name === myName()) return swallow = !!pen?.low;      // 按着 Q 在座位间逗猫，点空了不算暂停
       if (who.name === myName()) openMenu();
       else if (throwing) act("popcorn", who.name);
       else { act("pat", who.name); startRub(who.name, pointer); }
@@ -732,7 +766,7 @@
     });
     on(stage, "wheel", e => { if (onWall(e) && e.target === stage && e.deltaY && !e.ctrlKey) { e.preventDefault(); pass("wheel", e); } }, { passive: false });
     on(document, "contextmenu", e => { if (applied !== "off" && onWall(e)) e.preventDefault(); });
-    const moved = at => { mouse = at; if (ring) aim(at); if (pen) draw(at); if (rub) stroke(at); };
+    const moved = at => { mouse = at; if (ring) aim(at); if (pen && !rub?.live) draw(at); if (rub) stroke(at); };
     let hover = false;
     on(global, "pointermove", e => {
       moved({ x: e.clientX, y: e.clientY });
@@ -839,6 +873,7 @@
         if (!mine && pointing() && (d.on === false || Array.isArray(d.pts))) tell({ t: "point", from: d.from, pts: d.pts || [], on: d.on !== false });
         return;
       }
+      if (d.a === "tease") { if (!mine && d.to) tell({ t: "tease", from: d.from, to: d.to }); return; }
       if (!Object.hasOwn(ACTS, d.a)) return;                              // 新版本才有的动作，不认识就算了
       const t = now();
       while (echo.length && t - echo[0].at > 6000) echo.shift();
@@ -895,8 +930,8 @@
         <div class="hall-picks" role="group" aria-label="形象">${KINDS.map(kind => `<button type="button" data-hall-kind="${kind}" title="${CAST[kind].name}" aria-label="${CAST[kind].name}" aria-pressed="${look.kind === kind}"><canvas></canvas></button>`).join("")}</div>
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
         ${closet.menu()}
-        <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔</span></div>
-        <small>${withCat() ? "按住团子的头可以一直揉，它还会追 Q 的光点" : "按住朋友的头可以一直揉<br>按住 Shift 点朋友，或指着朋友按 <b>5</b>，传爆米花"}</small>`;
+        <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔、逗猫</span></div>
+        <small>${withCat() ? "按住 Q 移到座位上，光点能逗团子，停在头上变成手，按住左键揉" : "按住 Q 移到座位上能逗朋友，停在头上变成手，按住左键揉<br>按住 Shift 点朋友，或指着朋友按 <b>5</b>，传爆米花"}</small>`;
     }
     /** 菜单里换座位、换形象。拖颜色时边拖边变，松手再告诉房间。 */
     function bind(panel) {

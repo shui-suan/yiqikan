@@ -372,8 +372,8 @@
         g.drawImage(sheet.img,sx,sy,w,24,left*q,(foot-cut)*q,w*q,24*q);
         g.drawImage(sheet.img,sx,sy+24+squash,w,h-24-squash,left*q,(foot-cut+24)*q,w*q,(h-24-squash)*q);
         if (pat > 0 || held) {
-          const hand = X.handOf([240,140,110]), beat = X.PAT[Math.floor(tick/1.2) % 5];
-          g.drawImage(hand,(W/2-11+Math.round(Math.sin(tick/1.6)*2))*q,(foot-h-12+beat[0])*q,hand.width*q,hand.height*q);
+          const hand = X.handOf("pat",{skin:X.hex("#ffe3d3"),sleeve:[240,140,110]}).c, beat = X.PAT[Math.floor(tick/1.2) % 5];
+          g.drawImage(hand,(W/2-X.GRIP.pat[0]+Math.round(Math.sin(tick/1.6)*2))*q,(foot-h-12+beat[0])*q,hand.width*q,hand.height*q);
         }
       }
       let clock = setInterval(draw,62);

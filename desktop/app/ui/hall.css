@@ -4,7 +4,7 @@
 .hall-room .yqk-stage { background: #07070b; }
 .hall-room #video-slot { border-radius: 3px; }
 .hall-pet .yqk-stage, .hall-pet #video-slot { cursor: grab; }
-.hall-rub, .hall-rub * { cursor: none !important; }
+.hall-rub, .hall-rub *, .hall-pen .yqk-stage, .hall-pen #video-slot { cursor: none !important; }
 .hall-room .yqk-slot-empty.is-loading > * { visibility: hidden; }      /* 片名写在幕布上 */
 
 .hall { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; user-select: none; color: #f3f1ee; transition: opacity .22s; }

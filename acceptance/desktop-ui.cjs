@@ -4326,6 +4326,94 @@ const benchOf = async (p, names) => {
   await p.clock.runFor(2600);                              // 等人走进来坐下
 };
 
+hallCheck("按住 Q 滑到座位上就是逗猫：不算指画面，朋友那边知道在逗谁，停在头上变成手，按住左键接着揉", async p => {
+  const at = await (await p.waitForFunction(() => { const m = who("阿屿"), b = document.querySelector(".hall").getBoundingClientRect(); return m.spot && !m.act && { x: b.left + m.spot.head[0], y: b.top + m.spot.head[1], top: b.top + m.spot.top[1], mine: b.left + who("小明").spot.head[0] }; })).jsonValue();
+  const paused = () => p.evaluate(() => YqkPreview.app.getState().playback.paused), was = await paused(), gap = (at.y - at.top) / 12, way = at.x > at.mine ? 1 : -1;
+  await p.waitForTimeout(300);
+  await p.mouse.move(420, 320);
+  await p.keyboard.down("q");
+  await p.mouse.move(480, 340, { steps: 6 });
+  await p.waitForFunction(() => sent.some(s => s.a === "point" && s.on) && who("小明").pen > .5);      // 指画面时自己举着笔
+  await p.mouse.move(at.x + way * 17 * gap, at.y, { steps: 8 });
+  await p.waitForFunction(() => who("阿屿").hunt && sent.at(-1).a === "tease");
+  const list = await p.evaluate(() => sent.map(s => s.a === "point" ? s.on : s.a + s.to));
+  assert.deepEqual([list.at(-2), list.at(-1), list.slice(0, -2).every(v => v === true)], [false, "tease阿屿", true], "先抬笔再逗：" + JSON.stringify(list));
+  assert.equal(await p.locator(".hall-pen").count(), 1);
+  await p.waitForFunction(() => who("阿屿").caught?.n > 0, null, { timeout: 6000 });                    // 停着不动，早晚被抓到
+  await p.mouse.click(at.x + way * 60 * gap, at.y);
+  await p.waitForTimeout(300);
+  assert.equal(await paused(), was, "按着 Q 点空了不暂停");
+  // 停在头上：手先悬着，按下才揉，松开又悬着
+  await p.mouse.move(at.x, at.top + 5 * gap, { steps: 5 });
+  await p.waitForFunction(() => who("阿屿").hope > .1 && who("阿屿").sign?.text === "按住左键揉");
+  assert.equal(await p.evaluate(() => sent.some(s => s.a === "pat")), false);
+  await p.mouse.down();
+  await p.waitForSelector(".hall-rub", { state: "attached" });
+  await p.mouse.move(at.x + 24, at.y, { steps: 5 });
+  await p.waitForFunction(() => who("小明").act?.id === "pat" && who("小明").act.rub > .3 && who("阿屿").press > 0);
+  await p.mouse.move(at.x, at.top + 5 * gap);
+  await p.mouse.up();
+  await p.waitForFunction(() => !who("小明").act && who("阿屿").hope > .1, null, { timeout: 4000 });
+  assert.equal(await p.locator(".hall-rub").count(), 0);
+  // 回到画面上又是激光笔，松开 Q 全收掉
+  await p.evaluate(() => { sent.length = 0; });
+  await p.mouse.move(500, 320, { steps: 4 });
+  await p.waitForFunction(() => sent.some(s => s.a === "point" && s.on) && !who("阿屿").hunt);
+  await p.mouse.move(at.x + way * 17 * gap, at.y, { steps: 3 });
+  await p.waitForFunction(() => who("阿屿").hunt);
+  await p.keyboard.up("q");
+  await p.waitForFunction(() => !who("阿屿").hunt && !who("小明").pen && !document.querySelector(".hall-pen"));
+  assert(await p.evaluate(() => sent.filter(s => s.a === "tease").length <= 2 && sent.every(s => s.a !== "point" || s.pts.every(q => q.every(n => n >= 0 && n <= 1)))));
+});
+
+hallCheck("朋友逗我，我的小人会去抓，逗人的举着笔；自己发出去的不演第二遍，换片就收", async p => {
+  await p.waitForFunction(() => who("小明").spot && who("阿屿").spot && !who("阿屿").act);
+  await p.evaluate(() => room("room.act", { from: "小明", a: "tease", to: "阿屿" }));
+  await p.waitForTimeout(120);
+  assert.equal(await p.evaluate(() => !!who("阿屿").hunt), false);
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "tease", to: "小明" }));
+  await p.waitForFunction(() => who("小明").hunt && who("阿屿").pen > .5);
+  assert.deepEqual(await p.evaluate(() => [who("小明").act, who("阿屿").act, sent.length]), [null, null, 0]);
+  await p.evaluate(() => YqkPreview.app.hall.stage.tell({ t: "clear-points" }));
+  await p.waitForFunction(() => !who("小明").hunt && !who("阿屿").pen);
+  await p.evaluate(() => room("room.act", { from: "阿屿", a: "tease", to: "小明" }));
+  await p.waitForFunction(() => who("小明").hunt);
+  await p.waitForFunction(() => !who("小明").hunt, null, { timeout: 4000 });
+});
+
+hallCheck("手都是单独飘着的一小只：比头小得多，颜色随人，也跟着银幕光变，不拖胳膊", async p => {
+  await benchOf(p, "甲乙丙");
+  const size = await p.evaluate(() => { const c = YqkPixel.handOf("pat", who("小明").paint); return [c.w, c.h, typeof YqkPixel.arm]; });
+  assert(size[0] <= 18 && size[1] <= 12 && size[2] === "undefined", JSON.stringify(size));
+  const seen = await p.evaluate(() => {
+    const hue = m => { const c = YqkPixel.handOf("pat", m); return [...c.c.getContext("2d").getImageData(5, 6, 1, 1).data].slice(0, 3); };
+    return [hue(YqkCast.paint({ kind: "mochi", hue: 200 })), hue(YqkCast.paint({ kind: "cap", hue: 92 }))];
+  });
+  assert.notDeepEqual(seen[0], seen[1]);
+  // 摸的人和被摸的人之间，从手下面到椅背上面什么都没有
+  const between = () => p.evaluate(() => {
+    const c = bench.box.querySelector(".hall-row"), k = c.width / parseFloat(c.style.width), top = parseFloat(c.style.top) || 0, a = bench.actors.get("甲"), b = bench.actors.get("乙"), mid = (a.x + b.x) / 2;
+    const y0 = Math.round((b.spot.top[1] + 14 * k - top) * k), y1 = Math.round((b.spot.left[1] - top) * k), d = c.getContext("2d").getImageData(Math.round((mid - 2) * k), y0, Math.max(1, Math.round(4 * k)), Math.max(1, y1 - y0)).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++;
+    return n;
+  });
+  await p.clock.runFor(400);
+  const rest = await between();
+  await p.evaluate(() => does("甲", "pat", "乙"));
+  await p.clock.runFor(800);
+  assert(await p.evaluate(() => bench.actors.get("乙").press > 0));
+  assert(await between() <= rest + 4, "两个人中间还拖着胳膊");
+  const tone = async rgb => {                              // 银幕换个颜色，手也跟着变
+    await p.evaluate(rgb => { bench.tell({ t: "light", rgb: Array.from({ length: 180 }, (_, i) => rgb[i % 3]) }); does("甲", "pat", "乙"); }, rgb);
+    await p.clock.runFor(900);
+    return p.evaluate(() => { const [r, , b] = bench.actors.get("甲").gloves.pat.c.getContext("2d").getImageData(5, 6, 1, 1).data; return r - b; });
+  };
+  const warm = await tone([230, 60, 30]), cold = await tone([30, 80, 230]);
+  assert(warm > cold + 8, warm + " / " + cold);
+  await p.clock.resume();
+});
+
 hallCheck("画面留给影片：做动作、丢东西、摸头、喊话最多碰到画面底边的 4%", async p => {
   await benchOf(p, "甲乙丙");
   await p.evaluate(() => {
@@ -4570,6 +4658,22 @@ hallCheck("自己看默认不打扰，按 H 才进来，旁边坐着猫；减少
   await p.waitForFunction(() => YqkPreview.app.hall.view === "front");
   assert.equal(await p.evaluate(() => flew), 0);
   assert.equal(await p.locator("#yqk-hall-quick").isVisible(), false);
+});
+
+hallCheck("一个人看时按住 Q 逗团子，抓到就记数，什么也不往外发", async (p, act, choose) => {
+  await choose("solo");
+  await p.keyboard.press("h");
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "room" && who("团子")?.spot && !who("团子").walk);
+  await p.waitForTimeout(350);
+  const at = await p.evaluate(() => { const m = who("团子"), b = document.querySelector(".hall").getBoundingClientRect(); return { x: b.left + m.spot.head[0], y: b.top + m.spot.head[1], g: (m.spot.head[1] - m.spot.top[1]) / 12 }; });
+  await p.mouse.move(at.x + 15 * at.g, at.y);
+  await p.keyboard.down("q");
+  await p.waitForFunction(() => who("团子").caught?.n > 0 && who("我").pen === 1, null, { timeout: 6000 });
+  await p.mouse.move(at.x, at.y - 8 * at.g);
+  await p.waitForFunction(() => who("团子").cozy > 0, null, { timeout: 3000 });      // 等不及，自己蹭上来
+  await p.keyboard.up("q");
+  await p.waitForFunction(() => !who("团子").hunt);
+  assert.deepEqual(await p.evaluate(() => sent), []);
 });
 
 test("正式页面和透明层是两张网页，用频道接上，坐标、动作和关闭都对得上", async t => {
