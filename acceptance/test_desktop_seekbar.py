@@ -2,6 +2,7 @@
 import asyncio
 import tempfile
 
+from test_desktop_dual import WAKE
 from test_desktop_market import (action, button, change, open_market, pages, released,
                                  rig, snap, tap)
 from test_desktop_upgrade import call
@@ -104,6 +105,8 @@ async def check(panel, player, expected, theme=None, *, wave=None, initial=False
     wanted = [False, 0, "", "", ""]
     if wave:
         wanted = [True, 1, str(wave["hue"]), str(wave["mine"]), f"{wave['tint'] * 100:g}%"]
+        # 操作面板时放映窗会自动收起播控栏，先在放映页唤回它，再等真实波形画出来。
+        await player.js(WAKE)
         await wave_drawn(player, "#yqk-deck")
     assert painted == wanted, (painted, wanted)
 

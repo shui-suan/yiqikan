@@ -177,7 +177,12 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 
 > 标注 `【第一批】` 的接口为 Phase 1 首批联调必实现最小集合（覆盖 `OPEN / QUEUE / STATE` 闭环）；其余接口在协议 v1 中同步定稿，留给后续迭代无痛启用。
 
+Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票根)、[替代片源](#缺片时使用本机替代片源)、[片源校准](#片源校准)和[睡前定时](#睡前定时与本机播放)。
+
 #### A. 握手与订阅
+
+桌面宿主在首次鉴权的 `hello` 和后续桥请求中均标记 `origin: "entry:desktop"`。浏览器转接会话不能靠第二次握手或改写来源取得桌面权限。下文 `window.*` 文件对话框由 Windows 宿主处理，桥和房间不接收这类请求。
+
 | `type` | 阶段 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
 | `hello` | 【第一批】 | `{ "token?", "client": "yiqikan-ext/0.1.0", "capabilities": ["sidepanel"] }` | 校验本地 Token（扩展经 Native Messaging 连接时无需自带 `token`，由 `native_host.py` 读取 `runtime.json` 代为注入；直连管道客户端须自带 `token`）。**若本机未运行 `mpv`，不得自动拉起 `mpv`**，返回 `{ "mode": "standby\|live", "mpv_running": bool, "instance_id?", "bridge_version", "snapshot" }`（其中 `snapshot.queue` 为分页首页）。 |
@@ -220,24 +225,32 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 | `comments.list` | 桌面 | `{ "entry": 1, "after": 0, "refresh": false }` | 仅用户点开当前 B 站或 AcFun 影片的评论时联网。使用 `playback.updated.comments.entry`，返回 `items`（最多 12 条，各有作者、正文和可选的 3 条以内公开回复）和原站 `url`。若有 `next`，以它作为下次的 `after` 读取更多，最多 120 条。首批结果在本片内复用 60 秒，可手动刷新。失败返回 `unavailable`，不清空已读内容。换片后旧回复作废。 |
 | `control.quality` | 桌面 | `{ "entry": 1, "id": 2 }` | 切换当前片源的视频轨。换片后原选择失效。 |
 | `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
-| `control.subtitles` | 仅桌面 | `{}` | 读取本机字幕轨。回传 `{entry,visible,delay,tracks}`，只含数字轨号、语言、编码及选择状态。 |
-| `control.subtitle` | 仅桌面 | `{entry,id}` 或 `{entry,visible}` 或 `{entry,delay}` | 单独选择主字幕、切换显隐或设置本片偏移秒数（−30 到 30）。不会修改弹幕或房间状态。 |
+| `control.audio_tracks` | Windows 桌面 | `{}` | 返回 `{entry,tracks}`，每条含 `id,selected,language,codec`。 |
+| `control.audio_track` | Windows 桌面 | `{"entry":7,"id":2}` | 按整数轨号切换本片音轨。返回同上，以 `selected` 为准。 |
+| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks}`。每条在音轨的四个字段外另含 `secondary,external`，列表排除托管的弹幕轨。 |
+| `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | `entry` 外每次只传一项。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
 | `control.subtitle_file` | 仅宿主 | `{entry,path}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
+
+音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只对本片生效，不改房间或音效预设。
+
+只有 `can_delay:true` 时显示字幕微调。正数延后，负数提前。`step` 的绝对值为 0.001–1 秒，按播放器当前值依次累加。`delay` 和调整结果限 ±30 秒，精度 1 毫秒。副轨弹幕时间不变。`NO_SUBTITLE` 要求先选主字幕，`SUBTITLE_BUSY` 表示轨道占用。仅能用主轨显示弹幕时，主轨已有延迟也会阻止挂载弹幕。遇到 `AUDIO_FAILED` 或 `SUBTITLE_FAILED` 重新读取轨道状态。
 
 #### D. 插件管理与命名空间透传
 | `type` | 阶段 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
-| `market.list` | 桌面 | `{"section":"appearance","category":"subtitle","settings":true}` | 当前页按需返回每项的预览参数。读 `slots` 判断当前启用的音效、字幕等单选项。[市场桥请求](MARKET.md#桥请求)列出全部分类和权限规则。 |
+| `market.list` | 桌面 | `{"section":"appearance","category":"subtitle","settings":true}` | 音效用 `category:"audio"`。当前页返回各项的 `settings`，`slots.audio` 和 `slots.subtitle` 分别给出启用项 `{id,kind,name}`，未启用时省略。 |
 | `plugin.list` | 【第一批】 | `{}` | 返回已注册插件列表、启用状态、UI 状态快照。 |
 | `plugin.toggle` | 【第一批】 | `{ "plugin_id": "sync", "enabled": true }` | 热启用或停用指定插件（关闭后其状态与 OSD 图层自动清理，**绝不清空个人队列**）。 |
 | `plugin.call` | 桌面 | `{ "plugin_id": "danmaku", "action": "settings", "args": { "size": 46, "area": 0.75, "opacity": 0.85, "duration": 9 } }` | 支持部分更新。本机保存，正在播放 B 站视频时重载弹幕。 |
 | `plugin.call` | 后续 | `{ "plugin_id": "sync", "action": "share_item\|connect\|...", "args": { ... } }` | 向指定插件转发专属操作（如同步插件显式分享某一条个人片单 `share_item`，或连房/聊天/开服）。 |
 
+音效（`audio.filter`）和字幕样式（`subtitle.style`）各可启用一款，由本机应用。字幕预设只调整普通文字主字幕，保留 ASS、SSA、图形字幕和弹幕样式。收到 `plugin.event` 的 `plugin_id:"market"`、`name:"changed"` 后重读相应列表。参数和权限见[插件市场](MARKET.md#桥请求)。
+
 ---
 
 ### 3.4 核心推送事件与队列动态分页结构（Bridge → Client）
 
-为严格保证任意单条 JSON 帧 ≤ 64 KB（65,536 字节，即使包含 1000 字符长 URL 与长中文标题），所有快照、变更事件与 `queue.list` 响应均采用**条数上限 50 + 整帧 UTF-8 字节 ≤ 48 KB（49,152 字节）双重约束的动态分页对象**：
+快照和变更事件中的个人片单以及 `queue.list` 响应均采用动态分页，**每页最多 50 条**。分页安全预算为 48 KB，桥按 40 KB 的条目预算提前分页，为其他字段预留空间。整帧上限为 64 KB（65,536 字节）。
 
 ```json
 {
@@ -253,9 +266,10 @@ Test15 增加仅桌面本机可用的 [market.* 请求和变更事件](MARKET.md
 | `type` | `payload` 要点 | 触发时机 |
 |---|---|---|
 | `state.snapshot` | `{ "mode": "standby\|live", "mpv_running": bool, "playback", "queue": <动态分页首页>, "current_id", "driver", "plugins", "history", "appearance", "sleep" }` | 握手完成、由 `standby` 切换至 `live` 或断线重连时下发。旧版快照可缺少 `appearance`。 |
-| `appearance.updated` | `{ "seekbar": null, "theme": null }`，启用时分别为六个和四个数字组成的对象 | 仅发给本机 `plugins` 订阅者。事件和快照中的 `appearance` 总是同时包含两项，`null` 只恢复对应项目的默认值。旧客户端可能缺少 `theme`。见[外观参数](MARKET.md#进度条外观)。 |
+| `appearance.updated` | `{"seekbar":null,"wavebar":null,"theme":null}` | 本机 `plugins` 订阅者按这三项完整替换快照中的 `appearance`，`null` 表示对应项未启用。音效和字幕预设不在此事件内。 |
 | `sleep.updated` | 同 `sleep.get` | 本机 `playback` 订阅者收到定时状态和剩余整秒变化。 |
-| `playback.updated` | `{ "paused", "live", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
+| `bookmark.updated` | `{"entry":7}` | 仅向订阅 `playback` 的桌面会话推送。增删成功后，仍在播放同一条目的窗口重读 `bookmark.list`。 |
+| `playback.updated` | `{ "entry", "paused", "live", "pos", "dur", "rate", "buffering", "buffered_until", "title", "item_id", "origin", "ts", "ready", "has_video", ... }` | 播放、暂停、跳转、加载或每秒心跳时推送。`ready` 表示本次换片后第一帧已出（纯音频加载完即为真，拖动进度不复位）。`has_video` 表示当前文件有画面。 |
 | `history.updated` | 同 `history.list` | 观看历史新增、看完、删除、清空时推送；只换位置不推。控制会话订阅主题 `history`。 |
 | `queue.updated` | `{ "rev", "total", "offset": 0, "limit": 50, "has_more", "items": [...], "current_id" }` | 个人队列任意增删改切项时推送首页（按 UTF-8 ≤ 48 KB 动态截断）；侧边栏以 `offset = items.length` 调用 `queue.list` 按需拉取后续页。 |
 | `plugin.event` | `{ "plugin_id": "sync", "name": "members_updated", "data": { ... } }` | 插件向侧边栏主动推送自身状态（如房间成员、聊天记录、弹幕数）。 |
@@ -401,6 +415,60 @@ class BridgePlugin:
 - Windows 桌面调用 `control.live_edge`。传当前本机 `entry`，跟房播放还必须传本机 `room_session` 和字符串形式的 `room_item_id`。不接受网址、路径、`scope` 或其他字段。后端再次核对 mpv 当前条目和已确认的源。操作仅重开当前设备，房主控制模式下普通成员也可操作，无须取得公共播控权。换片、重连、非直播或房间暂停时分别返回 `STALE_MEDIA`、`STALE_ROOM`、`NOT_LIVE`、`LIVE_PAUSED`。房间回复 `handled_by: "sync"` 表示已接受，实际起播须看新 `entry` 的 `ready`。个人播放在载入后回复 `status: "loaded"`。
 - 直播暂停达到 3 秒后继续播放会尝试重开。已起播的直播连续缓冲达到 3 秒，恢复后可自动回到最新。如果旧分片始终没有返回，播放器会在这 3 秒后检查本机缓存，只在读取器缺数据、没有可用前向缓存、缓存终点和字节数连续 3 秒不变时尝试重开。两种自动恢复共享 30 秒冷却，主动暂停、换片、换轨或房间失联时不强制重开。手动操作不受冷却限制。具体画面取决于平台提供的分片。
 
+## 本机书签与观影票根
+
+`bookmark.*` 仅供 Windows 桌面端操作当前已就绪、时长已知的点播。每次都传本机 `playback.entry`（整数），不传片单编号、房间参数、路径或网址。换片、重连或收到 `STALE_MEDIA` 时丢弃旧结果，不自动重发。旧桥不支持 `bookmark.list` 时隐藏入口。
+
+| 请求 | `payload` 示例 | 成功时的 `data` |
+| --- | --- | --- |
+| `bookmark.list` | `{"entry":7}` | `{entry,items,limit,warning?}`，按时间升序，`limit` 为单片上限。 |
+| `bookmark.add` | `{"entry":7,"pos":83.125,"note":"伏笔","highlight":true}` | `{entry,item}`。后三项可省，省略 `pos` 时采样本机当前进度。 |
+| `bookmark.remove` | `{"entry":7,"id":"b_…"}` | 删除指定书签，返回更新后的列表。 |
+| `bookmark.jump` | `{"entry":7,"id":"b_…"}` | `{entry,pos}`，仅跳到本片已存的时间点。 |
+| `bookmark.export` | `{"entry":7,"include_notes":false}` | `{entry,filename,markdown}`，建议文件名固定为 `Yiqikan.md`。 |
+
+- 单条为 `{id,pos,note,highlight}`。`pos` 为本机秒数，须非负，取整到毫秒前后均须小于片长。`note` 默认空字符串，限单行、80 字符且 UTF-8 不超过 240 字节，界面按纯文本显示。`highlight` 为布尔值，默认 `false`。
+- 本机 `bookmarks.json` 按媒体标识摘要区分影片，明文保存备注。关闭或清空观看历史不影响书签。每片最多 80 条，整库最多 2000 条，超限返回 `BOOKMARK_FULL`。没有 `bookmark.edit`。桌面端修改备注或高能标记时先新增、再删除原记录，需要空位。两步间失败可能保留两条，应刷新列表。
+- 跟房时只有跳转会转为个人回看，房主也不会带动其他人。播放器明确拒绝跳转时仍跟房，跳转已发出但确认超时时留在个人模式。书签、备注和跳转目标不发给房间。
+- 直播返回 `LIVE_STREAM`，时长未知返回 `PLAYER_UNAVAILABLE`，不支持跳转返回 `NOT_SEEKABLE`。`BOOKMARK_NOT_FOUND` 时重读列表，`STORAGE_BUSY` 时稍后重试。展示 `warning` 中的损坏提示，导出遇到损坏记录会返回 `STORAGE_ERROR`。
+
+### 预览与保存
+
+票根默认只列筛选后的片名、书签或高能序号和 `HH:MM:SS.mmm`。隐藏本地文件名、使用替代片源或标题不安全时，片名用「本机影片」。只有用户主动勾选后才以布尔值 `include_notes:true` 重新导出。桥会转义 HTML 和 Markdown 特殊字符，整条隐藏疑似包含路径、网址、凭据或邀请码的备注。过滤无法识别所有个人信息，分享前应让用户预览。导出本身不写文件、不复制、不发消息。
+
+桌面页面将返回的 `markdown` 原样传给宿主 `window.save_text` 的 `text`。仅可另带 `name:"Yiqikan.md"`。首行须为 `# 一起看 · 观影票根`，保存为 UTF-8 无 BOM，最多 65,536 字节。用户在系统框选择本机普通 `.md` 文件并确认覆盖，页面不能传入或取回路径。成功返回 `{"saved":true,"cancelled":false}`，取消或拒绝覆盖返回 `{"saved":false,"cancelled":true}`。`INVALID_TEXT` 时重新导出，`INVALID_PATH` 时重选目标，`SAVE_FAILED` 时检查目录和文件占用。
+
+## 缺片时使用本机替代片源
+
+Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息。只在已连接、`current.kind` 为 `file`、`missing.id` 等于 `current.id` 且 `loading` 为假时提供选片。`room.rescan` 仍用于查找原版。
+
+1. 点击时记下 `room_session`（24 位小写十六进制）和 `room_item_id`（`String(current.id)`，1–19 位无前导零的正整数）。页面只向宿主 `window.open_substitute` 传这两项。选片和保存共用原生文件框，双窗重复打开会收到 `BUSY`。等待用户选择时不设页面超时，不重复提交。
+2. 宿主将这两个标识和所选单个文件的 `path` 交给 `plugin.call` 的 `sync / room.substitute`。页面直接调用 `room.substitute` 或 `substitute` 会被拒绝。`window.drop` 和 `window.open_files` 不提供替代模式。桥拒绝网址、相对路径、网络共享、网络映射盘、符号链接及重解析点，异步检查文件前后都复核当前缺片。
+3. 取消只返回 `{"cancelled":true}`。`{"substitute":true}` 仅表示已受理，不能覆盖房间状态。等房间 `substitute` 为真、`loading` 为假且本机 `playback.ready` 为真再校准。`INVALID_MEDIA`、`LOAD_FAILED` 或 `LOAD_TIMEOUT` 时提示检查文件或磁盘。遇 `STALE_ROOM`、`STALE_MEDIA` 时刷新上下文，丢弃旧选择。
+
+临时关联只留在本机内存，换片、另开影片、离房或重连时解除并将偏移归零。替代文件不加入片单、搜索目录或自动观看历史，不能用「分享当前播放」发到房间。主动添加的书签按替代文件单独保存。房间仍使用原条目和公共时间，不接收替代文件的名称、路径、大小、时长或校准值。
+
+### 片源校准
+
+同看或个人回看房间当前点播时，桌面端可调用 `plugin.call`。无需公共播控权。使用当前会话、房间条目和本机 `entry`，示例为打板对齐。
+
+```json
+{"plugin_id":"sync","action":"room.source_offset","args":{"room_session":"0123456789abcdef01234567","room_item_id":"8","entry":17,"calibrate":true}}
+```
+
+三个标识外只传以下一项。偏移和步进均为数字秒，输入和结果限 ±600 秒，精度 1 毫秒。成功返回房间状态并恢复同看，无需另发公共跳转或回房请求。
+
+| 参数 | 行为 |
+| --- | --- |
+| `offset:5` | 设为 +5 秒。房间第 8 秒对应本机第 13 秒。 |
+| `step:-0.1` | 在当前偏移上减 100 毫秒，步进绝对值最小 0.001 秒。 |
+| `reset:true` | 归零，保留当前替代文件。 |
+| `calibrate:true` | 以本机当前进度减去房间当前进度。可先让房间暂停在易辨认的画面，本机单独回看到同一帧，稳定后提交。只校正常量时间差。 |
+
+房间状态的 `source_offset` 为本机偏移秒数，`playback.room_pos` 为公共进度，`playback.pos` 已换算为本机目标，不要再加偏移。本机 `playback.updated.pos` 是实际进度。`control.seek` 的绝对位置仍用本机秒数，相对跳转只传增量，公共播控仍受房间权限限制。目标早于本机片头时等待，替代版先结束不会触发全房切集，房主使用替代版时可能需要手动切集。
+
+旧桥缺少 `substitute` 或 `source_offset` 时隐藏对应入口。直播、不可跳转、时长未知分别返回 `LIVE_STREAM`、`NOT_SEEKABLE`、`PLAYER_UNAVAILABLE`。遇 `BUSY` 等待同步或缓冲结束，打板需重新确认画面。遇 `STALE_ROOM` 或 `STALE_MEDIA` 不自动重发。已发跳转但确认超时时留在个人模式。
+
 ## 睡前定时与本机播放
 
 Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初值，订阅 `playback` 接收 `sleep.updated`。缺少字段时隐藏入口。命令结果和事件均为完整状态。示例为剩余 12 秒、已开始渐弱的 30 分钟倒计时。
@@ -410,11 +478,11 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 ```
 
 - `sleep.get` 传 `{}`。设置或撤销可带最近的整数 `rev`。新设、替换、取消、结束或本集重新绑定会变更版本，倒计时走秒不变更。应同时处理同一版本的剩余秒数和渐弱状态变化。收到 `STALE_TIMER` 时重新读取并提示，避免覆盖另一窗口的新设置。重新连接后以新快照为准。
-- `sleep.set` 传 `{"mode":"countdown","seconds":1800,"fade_seconds":15,"rev":2}`。时长为 1–86400 整秒，渐弱为 0–60 整秒且不能超过总时长，省略时取 15 秒与总时长中较短者，设 0 关闭渐弱。剩余时间向上取整。暂停、缓冲、切集和直播期间仍计时。末段仅降低本机 mpv 的增益，取消、替换或暂停后恢复。用户调节的音量和静音状态保留。不支持增益时照常到点暂停。
+- `sleep.set` 传 `{"mode":"countdown","seconds":1800,"fade_seconds":15,"rev":2}`。时长为 1–86400 整秒，渐弱为 0–60 整秒且不能超过总时长，省略时取 15 秒与总时长中较短者，设 0 关闭渐弱。剩余时间向上取整。暂停、缓冲、切集和直播期间仍计时。末段仅降低本机 mpv 的增益，取消、替换或定时结束后恢复。用户调节的音量和静音状态保留。不支持增益时照常到点暂停。
 - `sleep.set` 也可传 `{"mode":"episode","entry":7,"rev":2}`。`entry` 必须取本机 `playback.entry`，不使用片单或房间编号。仅限已就绪、有正时长且未结束的点播。设置后手动换片或移除会取消，切画质触发的原片恢复可保留。跟房时若朋友先切到下一集，本机可留下看完旧集。
 - `sleep.cancel` 传 `{"rev":3}` 或 `{}`。未启用时重复取消无副作用。未启用时 `mode` 为 `null`，只有本集模式返回非空 `entry`。非倒计时状态的 `seconds` 和 `fade_seconds` 为 0，`remaining_seconds` 为 `null`。
 - `STALE_MEDIA` 表示影片切换、未就绪或已结束，`NO_EPISODE` 表示直播或未知时长，可引导使用倒计时。参数错误、额外的房间参数等返回 `BAD_REQUEST`，非本机桌面调用返回 `FORBIDDEN`。无效请求保留原设置。
-- 全机当前播放实例只有一项定时，不落盘、不随房间广播。到点后跟房者转为自己看并暂停，本机不触发连播。其他成员按房间原策略继续。恢复时可继续个人播放或手动回到房间。界面无需另发暂停或设置音量的命令。
+- 同一播放实例的两个窗口共用一项定时，不占用音效预设槽位，不落盘、不随房间广播。到点后跟房者转为自己看并暂停，本机不触发连播。其他成员按房间原策略继续。恢复时可继续个人播放或手动回到房间。界面无需另发暂停或设置音量的命令。
 
 ## 在线切轨与重复打开
 

@@ -51,11 +51,21 @@ async def check(app):
         await asyncio.sleep(.045)
         send(0x202)
 
+    async def plain_wheel(x, delta):
+        # The host reads the desktop's current Shift/Ctrl state, not the bits in
+        # our posted message. Wait for a plain wheel gesture without sending keys.
+        for _ in range(100):
+            if not any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x10, 0x11)):
+                send(0x20a, x, delta)
+                return
+            await asyncio.sleep(.05)
+        raise AssertionError("Shift or Ctrl still held during unmodified wheel test")
+
     async def wheel():
         start = await app.js("[last.brightness,last.volume]")
-        send(0x20a, .2, 120)
+        await plain_wheel(.2, 120)
         await app.until("last.brightness===" + str(start[0] + 5), 3)
-        send(0x20a, .8, -120)
+        await plain_wheel(.8, -120)
         await app.until("last.volume===" + str(start[1] - 5), 3)
         assert await app.js("last.brightness===" + str(start[0] + 5))
         assert await app.js("gestures.at(-2).x<0.5 && gestures.at(-1).x>0.5")

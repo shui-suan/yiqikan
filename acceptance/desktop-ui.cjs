@@ -4524,6 +4524,8 @@ hallCheck("坐后排时锁和拉耳是墙上的方牌子，贴近看换回圆的
 });
 
 hallCheck("散场小票有全场合影，按 C 复制成图片，只含票面上的内容", async p => {
+  // 进厅过渡结束后才会安排首次提示。等它排在散场小票前，避免覆盖复制成功提示。
+  await p.waitForSelector(".hall-fly", { state: "detached" });
   await p.evaluate(() => {
     window.copied = [];                                    // 不碰系统剪贴板
     Object.defineProperty(navigator, "clipboard", { value: { write: async items => { copied.push(await items[0].getType("image/png")); } } });

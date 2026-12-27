@@ -4,8 +4,6 @@
 不碰系统剪贴板。保存窗口会显示出来，加 --dialog 才走一遍，只发窗口消息，不动鼠标和键盘。
 """
 import asyncio
-import ctypes
-from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -13,7 +11,7 @@ import sys
 import tempfile
 
 import test_hall_peers as peers
-from test_desktop_dual import click, drag
+from test_desktop_dual import click, drag, rig
 from test_tracks import bilingual
 
 ROWS = "Array.from(document.querySelectorAll('.mark-go'),b=>Array.from(b.children,x=>x.textContent).join(' '))"
@@ -39,43 +37,21 @@ async def open_tool(page, sel):
 
 async def save(player, folder, text):
     """第一次取消，第二次存下来，核对文件和票根原文一字不差。"""
-    user, out = ctypes.WinDLL("user32"), folder / "票根 测试.md"
-    user.SendMessageW.argtypes = user.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_void_p)
-    walk = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-    def find(parent, match):
-        got = []
-
-        def see(hwnd, _):
-            name, title, pid = ctypes.create_unicode_buffer(99), ctypes.create_unicode_buffer(99), wintypes.DWORD()
-            user.GetClassNameW(hwnd, name, 99)
-            user.GetWindowTextW(hwnd, title, 99)
-            user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value == player.proc.pid and match(name.value, title.value, user.GetDlgCtrlID(hwnd)):
-                got.append(hwnd)
-            return True
-
-        user.EnumChildWindows(wintypes.HWND(parent), walk(see), 0) if parent else user.EnumWindows(walk(see), 0)
-        return got
-
-    for press in (2, 1):                    # IDCANCEL、IDOK
-        await click(player, "[data-mark-act=save]")
-        for _ in range(60):
-            await asyncio.sleep(.1)
-            box = find(None, lambda name, title, _: name == "#32770" and title == "保存观影票根")
-            edit = box and find(box[0], lambda name, _, key: name == "Edit" and key == 1001)
-            if edit:
-                break
-        assert edit, "没有等到保存窗口"
-        await asyncio.sleep(.4)
-        path = ctypes.create_unicode_buffer(str(out))
-        user.SendMessageW(edit[0], 0x000C, 0, ctypes.cast(path, ctypes.c_void_p))
-        user.PostMessageW(box[0], 0x0111, press, None)
-        if press == 1:
-            await player.until("document.body.innerText.includes('票根已保存')", 6)
-        else:
-            await asyncio.sleep(.6)
-            assert not out.exists() and not await player.js("document.body.innerText.includes('票根已保存')")
+    out = folder / "票根 测试.md"
+    await player.js("""window.saveReplies=[];
+        chrome.webview.addEventListener('message', ({data:m})=>{
+          if(m.ok && typeof m.data?.saved==='boolean' && typeof m.data.cancelled==='boolean')
+            saveReplies.push(m.data);
+        })""")
+    await click(player, "[data-mark-act=save]")
+    await rig.file_dialog(player)
+    await player.until("saveReplies.length===1", 5)
+    assert await player.js("saveReplies[0]") == {"saved": False, "cancelled": True}
+    assert not out.exists() and not await player.js("document.body.innerText.includes('票根已保存')")
+    await click(player, "[data-mark-act=save]")
+    await rig.file_dialog(player, out)
+    await player.until("saveReplies.length===2 && document.body.innerText.includes('票根已保存')", 6)
+    assert await player.js("saveReplies[1]") == {"saved": True, "cancelled": False}
     assert out.read_bytes() == text.encode("utf-8")
     print("通过  保存窗口能取消，存下的文件和票根原文一致，UTF-8 不带 BOM")
 
@@ -132,10 +108,26 @@ async def bookmarks(host, player, guest, viewer):
     assert not any(word in text for word in ("主角", "面板", "SyncCheck", "观影小屋", "小橘", "\\")), text
     # 只问宿主认不认识，空内容不会打开保存窗口
     assert await player.js("hallRequest('window.save_text',{text:''}).catch(e=>e.message)") == "INVALID_TEXT"
+    notes = "q('[data-mark-act=notes]')?.getAttribute('aria-checked')"
+    assert await player.js(notes) == "false"
+    await click(player, "[data-mark-act=notes]")
+    await player.until(notes + "==='true' && q('.mark-ticket').innerText.includes('主角第一次变身')", 4)
+    await click(player, "[data-mark-act=copy]")
+    await player.until("copied.length===2", 3)
+    rich = await player.js("copied[1]")
+    assert "主角第一次变身" in rich and "面板这边加的" in rich
+    assert not any(word in rich for word in ("SyncCheck", "观影小屋", "小橘", "\\"))
     if "--dialog" in sys.argv:
-        await save(player, Path(host.config).parent, text)
+        await save(player, Path(host.config).parent, rich)
+    await click(player, "[data-mark-act=back]")
+    await click(player, "[data-mark-act=ticket]")
+    await player.until(notes + "==='false' && !q('.mark-ticket em')", 4)
+    await click(player, "[data-mark-act=copy]")
+    await player.until("copied.length===3", 3)
+    assert await player.js("copied[2]") == text
     assert await viewer.js("!room.private && !last.paused && !room.playback.paused")
-    print("通过  跳书签只动自己，票根不带备注、片名、房间和昵称，复制走本机，朋友继续放映")
+    assert await viewer.js("hallRequest('bookmark.list',{entry:last.entry}).then(p=>p.items.length)") == 0
+    print("通过  票根明确勾选才附备注，重开不附带，跳书签时朋友继续播放且未收到书签")
 
 
 async def tracks(host, player, viewer):
