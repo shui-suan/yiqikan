@@ -106,6 +106,10 @@ async def bookmarks(host, player, guest, viewer):
     await host.js("hallRequest('bookmark.add',{entry:last.entry,pos:20,note:'面板这边加的'})")
     await player.until(FLAGS + "===4", 4)
     await shot(player, "flags")
+    await shot(host, "panel")
+    title = "q('.panel-grip span')"
+    assert await host.js("%s.textContent==='观影小屋' && %s.scrollWidth<=%s.clientWidth && "
+                         "q('.panel-room [data-act=mode-solo]').offsetWidth>0" % (title, title, title)), "the room name is cut"
     assert not await viewer.js("!!q('.yqk-flags i')"), "bookmarks leaked to the other viewer"
     assert await viewer.js("hallRequest('bookmark.list',{entry:last.entry}).then(p=>p.items.length)") == 0
     print("通过  按钮和按键都能插眼，写备注时停在那一刻，另一窗口的改动即时出现，朋友那边没有")
