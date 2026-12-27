@@ -193,7 +193,7 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `type` | 阶段 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
 | `open` | 【第一批】 | `{ "input": "<url或本地路径>", "title?", "start_pos?": 0.0, "driver?": "auto\|mpv\|browser", "add_to_queue?": true, "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 校验域名白名单（陌生域名且 `trust_once` 非真，或短链接展开后最终域名与 `trust_host` 不一致时，直接返回 `UNTRUSTED_DOMAIN` + `host`，不启 `mpv`）。校验通过后按需拉起桥与 `mpv` 加载，**必须等待本次请求所对应的具体媒体触发 `mpv` `file-loaded` 确认加载成功后才返回 `{ "ok": true, "data": { "status": "loaded", "item_id", "driver": "mpv" } }`**（后端须使用异步挂起 Future 并绑定具体播放请求，被新切片顶替时旧请求必须失败不得误确认，且**严禁在串行 `_dispatch` 中同步阻塞 `Companion.queue`**）；若加载失败或超时（建议 25 秒），返回 `LOAD_FAILED` / `LOAD_TIMEOUT`，**入口据此决定是否暂停原网页视频**。 |
-| `queue.library` | 仅限桌面 | `query` 最多 128 字，`kind`（all/file/url）、`status`（all/played/unplayed）、`sort`（manual/newest/oldest/title）、`trash`、`offset`、`limit`、`labels`、`group`、`tag` 均可选 | 只读取本机个人片单或回收站。返回 `rev, total, count, offset, has_more, items`。total 是匹配数，count 是原列表大小。筛选和排序在分页前完成。默认返回 id、kind、title、host、played、time、index，使用原始 ID 操作。分组和标签见[桌面多集与个人片单](#桌面多集与个人片单)。time 为添加或移出时的 Unix 秒数。查询不会匹配隐藏文件名、请求参数、本机路径或调用方令牌。 |
+| `queue.library` | 仅限桌面 | `query` 最多 128 字，`kind`（all/file/url）、`status`（all/played/unplayed）、`sort`（manual/newest/oldest/title）、`trash`、`offset`、`limit`、`labels`、`group`、`tag` 均可选 | 只读取本机个人片单或回收站。返回 `rev, total, count, offset, has_more, items`。total 是匹配数，count 是原列表大小。筛选和排序在分页前完成。默认返回 id、kind、title、host、played、time、index，使用原始 ID 操作。分组和标签见[桌面多集与个人片单](#桌面多集与个人片单)。time 为添加或移出时的 Unix 秒数。个人文件只匹配桌面能看到的名称，不搜索目录、隐藏字段、请求参数或调用方令牌。 |
 | `queue.list` | 【第一批】 | `{ "offset?": 0, "limit?": 50 }` | 动态分页读取个人待播队列（单页条数上限 **50**，且后端须按实际 UTF-8 序列化字节数动态截断，确保整帧 ≤ **48 KB** 安全线、绝对不超过 64 KB）；返回 `{ "rev", "total", "offset", "limit", "has_more", "items": [...] }`，实际返回 `len(items)` 允许小于 `limit`，客户端以 `offset + len(items)` 继续翻页。 |
 | `queue.add` | 【第一批】 | `{ "items": [{ "input", "client_item_id?", "title?", "start_pos?", "driver?" }], "select?": false, "insert_next?": false }` | 静默加入个人待播队列（**不打断当前正在播放的视频，不启 `mpv`**）。**收发双端单批上限均为 50 条**，发送方须按实际 UTF-8 字节数动态分批（单帧 ≤ **48 KB**），后端收到超过 50 条必须拒绝返回 `BAD_REQUEST`。若某条校验失败，本批不写入并在 `error.index` 返回出错条目下标（0-based），**入口必须仅隔离该错误条目，继续迁移同批其余合法条目**。**去重规则统一按 `client_item_id` 幂等去重**（相同 `client_item_id` 跳过插入并返回原 `id`）；**不得仅按 `uri` 覆写合并**，同一视频的不同 `start_pos` 须保留为独立条目。返回 `{ "ids": [...], "deduped": [...], "total", "rev" }`。 |
 | `queue.select` | 【第一批】 | `{ "id": "it_001", "trust_once?": false, "trust_host?": "<确认的最终域名>" }` | 切换并加载个人队列中的指定项（若 `mpv` 未运行则按需拉起，同样遵循域名白名单与 `trust_host` 最终域名校验、异步等待 `file-loaded` 及返回 `status: "loaded"` 语义；未收到 `loaded` 视为失败）。 |
@@ -202,7 +202,7 @@ Windows 桌面端另见[本机书签与观影票根](#本机书签与观影票�
 | `queue.next` / `queue.prev` | 后续 | `{}` | 切个人队列下一项 / 上一项。 |
 | `queue.clear` | 【第一批】 | `{}` | 清空个人队列（`standby` 与 `live` 态均可操作）。 |
 | `media.pick_local` | 后续 | `{ "play?": false }` | 由本机桥弹出系统文件选择框（绕过浏览器沙箱限制），将用户选中的本地文件加入队列或立即播放。 |
-| `history.list` | 桌面 | `{ "limit?": 20 }` | 本机观看历史，最多 50 条，按最后观看时间排序。返回 `{ "enabled", "items": [{ "id", "title", "kind", "host?", "pos", "dur", "updated", "done" }] }`，不含路径和完整网址，标题遵守 `filename_privacy`。只存在本机数据目录的 `history.json`，不进房间。 |
+| `history.list` | 桌面 | `{ "limit?": 20 }` | 本机观看历史，最多 50 条，按最后观看时间排序。返回 `{ "enabled", "items": [{ "id", "title", "kind", "host?", "pos", "dur", "updated", "done" }] }`，不含目录和完整网址。本机文件标题同桌面个人片单。只存在本机数据目录的 `history.json`，不进房间。 |
 | `history.resume` | 桌面 | `{ "id": "h_…", "trust_once?", "trust_host?" }` | 从记录位置往前 2 秒接着放（看完的从头放），语义同 `open`，不加进片单，域名确认规则也和 `open` 一样。 |
 | `history.remove` / `history.clear` | 桌面 | `{ "id": "h_…" }` / `{}` | 删除一条 / 清空，返回同 `history.list`。删掉正在放的这部后，这次播放不再写回。 |
 
@@ -394,6 +394,12 @@ class BridgePlugin:
 ## Test15 的桌面片单视图
 
 本地连接的首次 `hello` 可在 `payload` 中传入 `"queue_view": "display"`。选择对整条连接有效，后续的 `hello.snapshot.queue`、`queue.list`、`queue.trash.*`、`queue.updated` 和 `state.snapshot.queue` 只发送展示字段。网页条目给出 `host` 和 `title`，省略 `uri` 和 `client_item_id`。桌面端点播、恢复、主动分享均通过条目 ID 请求，原始网址和查询参数留存于本机数据。未指定时保留浏览器扩展需要的既有本地协议。该视图用于减少本机页面能看到的信息，不改变房间内主动分享完整网址的规则。
+
+### 开发版个人文件名
+
+首次握手身份为 `entry:desktop` 的桌面宿主连接默认启用 `desktop_filenames=yes`。旧配置缺少此项时同样启用。片单、搜索、回收站和观看历史的 `title` 显示文件名（含扩展名），不带目录。播放快照和推送仅在有本机显示名时附带 `playback.local_title`。收到新播放状态时应清空旧值，显示使用 `local_title || title`。替代片源不提供本机显示名。
+
+`filename_privacy=hash` 继续控制共享代号。房间按 ID 分享，个人片单的 `name` 仍是代号。散场小票用 `playback.title`，不得用 `local_title`。浏览器、插件、公开片单和战报均不使用本机显示名。单独传入 `queue_view=display` 无法获得桌面身份。要连本机也隐藏，请同时设置 `desktop_filenames=no` 和 `filename_privacy=hash`。
 
 ## Test15 双窗口的分享确认
 
@@ -863,7 +869,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 **跳片头**　沿用 `control.skip_intro` 和现有房间会话校验、十秒撤销。默认 90 秒优先识别当前 OP、Opening、片头、オープニング等章节，其他自定秒数默认按秒跳。可传布尔 `smart` 覆盖策略。没有可靠章节或不在片头内时回退原逻辑。返回值新增 `chapter`（是否命中）与 `target`（秒）。需明确选全房间且有控权才能带大家一起跳。
 
-**整季导入**　`folder_import` 为真时调用 `window.open_folder {}`，将其加入原生窗口免超时名单。取消返回 `{cancelled:true}`，成功返回 `{cancelled:false,added,duplicates,total,rev}`。仅追加个人片单，按 `queue.updated` 刷新，不开播。只扫描本层，最多 4096 个目录项、200 个有效视频，超限整批取消。网页不能传路径，也不能调用宿主私有的 `queue.import_folder`。
+**整季导入**　`folder_import` 为真时调用 `window.open_folder {}`，将其加入原生窗口免超时名单。取消返回 `{cancelled:true}`，成功返回 `{cancelled:false,added,duplicates,total,rev}`。仅追加个人片单，按 `queue.updated` 刷新，不开播。只扫描本层，最多 4096 个目录项、200 个有效视频，超限整批取消。网页不能传路径，也不能调用宿主私有的 `queue.import_folder`。拖入一个目录时用 `window.drop {mode:"folder"}`，随消息附带系统提供的单个 File 对象，成功返回同样统计并附 `folder:true`。目录从任意落点只加入个人片单，混合拖入时拒绝整批。
 
 **分享文案**　`share_text` 为真时将分享文案或 BV 号交给 `link.extract {text}`，最多 8192 字符。仅将返回的 `{url,host,short}` 中的 url 送入原有链接确认流程。支持 B 站分 P、b23.tv、YouTube 和 Twitch 等。纯网址、签名直链和邀请码走原流程。提取不联网，短链展开后仍须确认不受信任的最终域。不要自动确认或把整段文案存作片名。
 

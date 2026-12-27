@@ -25,6 +25,8 @@ DEFAULTS = {
     # local files
     "media_dirs": "",
     "filename_privacy": "raw",
+    # Personal view only. Keep existing portable filename_privacy=hash for sharing.
+    "desktop_filenames": "yes",
     # remember where you stopped (history.json next to the personal list, never sent to a room)
     "watch_history": "yes",
     # in a room, a file opened directly in mpv: no = only for yourself (use

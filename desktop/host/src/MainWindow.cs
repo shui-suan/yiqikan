@@ -675,7 +675,7 @@ namespace Yiqikan
                    name.Equals("substitute", StringComparison.OrdinalIgnoreCase);
         }
 
-        // 只检查网页入口。带本机路径的调用只能由原生文件框构建，不能经网页转发。
+        // 只检查网页入口。本机路径只取自原生文件框或系统拖入的文件对象。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
             if (LocalDocument.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
@@ -685,6 +685,10 @@ namespace Yiqikan
             if (document != null) document.Validate(type, payload);
             if (type == "window.open_folder" && payload.Count != 0)
                 throw new AppError("BAD_REQUEST", "请通过本机目录选择框选择文件夹");
+            if (type == "window.drop")
+                foreach (string key in payload.Keys)
+                    if (key != "mode" && key != "entry" && key != "to" && key != "room_session")
+                        throw new AppError("BAD_REQUEST", "请直接拖入文件或单个文件夹");
             if (type == "control.subtitle_file")
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
             if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
@@ -712,36 +716,26 @@ namespace Yiqikan
             object id = Json.Get(msg, "id");
             string type = Json.Str(msg, "type") ?? "";
             var payload = Json.Dict(Json.Get(msg, "payload"));
-            var dropped = new List<string>();
-            if (type == "window.drop")
-            {
-                EndDrag();
-                if (e.AdditionalObjects != null)
-                    foreach (object o in e.AdditionalObjects)
-                        if (o is CoreWebView2File) dropped.Add(((CoreWebView2File)o).Path);
-            }
+            if (type == "window.drop") EndDrag();
             object data = null, error = null;
             try
             {
-                if ((LocalDocument.For(type) != null || type == "window.open_folder") && msg.ContainsKey("payload") &&
+                if ((LocalDocument.For(type) != null || type == "window.open_folder" || type == "window.drop") && msg.ContainsKey("payload") &&
                     !(msg["payload"] is Dictionary<string, object>))
                     throw new AppError("BAD_REQUEST", "文件选择参数必须是对象");
                 CheckWebRequest(type, payload);
-                if (type == "window.drop" && (HasSubtitle(dropped) || Json.Str(payload, "mode") == "subtitle"))
-                    data = await OpenSubtitle(dropped, Json.Get(payload, "entry"));
-                else if (type == "window.drop" && Json.Str(payload, "mode") == "room")
+                if (type == "window.drop")
                 {
-                    if (dropped.Count == 0 || dropped.Count > 20)
-                        throw new AppError("INVALID_MEDIA", "请一次拖入 1 到 20 个视频文件");
-                    if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
-                    // Only WebView2-provided files; paths stay between the host and local bridge.
-                    var args = Json.Obj("files", dropped, "room_session", Json.Get(payload, "room_session"));
-                    int to = DropIndex(payload);
-                    if (to >= 0) args["to"] = to;
-                    data = await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync",
-                        "action", "room.add_files", "args", args));
+                    var dropped = new List<string>();
+                    if (e.AdditionalObjects != null)
+                        foreach (object o in e.AdditionalObjects)
+                        {
+                            var file = o as CoreWebView2File;
+                            if (file == null) throw new AppError("INVALID_MEDIA", "请直接拖入文件或单个文件夹");
+                            dropped.Add(file.Path);
+                        }
+                    data = await DropFiles(dropped, payload);
                 }
-                else if (type == "window.drop") data = await Open(dropped, Json.Str(payload, "mode") != "queue", DropIndex(payload));
                 else if (type.StartsWith("window.")) data = await OnWindowRequest(type, payload, fromPanel);
                 else if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
                 else data = await bridge.Request(type, payload);
@@ -950,8 +944,7 @@ namespace Yiqikan
                     if (folder == null) return Json.Obj("cancelled", true);
                     if (closing || IsDisposed || bridge == null || bridge.Session != session)
                         throw new AppError("PLAYER_UNAVAILABLE", "播放器已重新连接，请重新选择文件夹");
-                    var reply = await bridge.Request("queue.import_folder", Json.Obj("path", folder));
-                    return FolderResult(Json.Dict(reply));
+                    return await ImportFolder(folder);
                 }
                 if (type == "window.save_text") return TicketFile.Save(owner, p);
                 using (var d = new OpenFileDialog { RestoreDirectory = true })
@@ -995,7 +988,13 @@ namespace Yiqikan
             return Json.Obj("substitute", true);
         }
 
-        internal static object FolderResult(Dictionary<string, object> reply)
+        async Task<Dictionary<string, object>> ImportFolder(string folder)
+        {
+            var reply = await bridge.Request("queue.import_folder", Json.Obj("path", folder));
+            return FolderResult(Json.Dict(reply));
+        }
+
+        internal static Dictionary<string, object> FolderResult(Dictionary<string, object> reply)
         {
             var result = Json.Obj("cancelled", false);
             foreach (var key in new[] { "added", "duplicates", "total", "rev" })
@@ -1039,6 +1038,54 @@ namespace Yiqikan
         {
             double to = Json.Num(p, "to", -1);
             return to >= 0 && to <= 100000 ? (int)to : -1;
+        }
+
+        // 先检查整批再分流，防止混拖时部分入队。目录名也可能以 .srt 或 .mkv 结尾。
+        internal static bool IsFolderDrop(IList<string> files, string mode)
+        {
+            foreach (string path in files)
+            {
+                var flags = Native.LocalAttributes(path, allowOptical: true);
+                if (!flags.HasValue)
+                    throw new AppError("INVALID_FOLDER", "请拖入本机普通文件或文件夹，不能使用链接或共享目录");
+                if ((flags.Value & FileAttributes.Directory) != 0)
+                {
+                    if (files.Count != 1) throw new AppError("INVALID_FOLDER", "请单独拖入一个视频文件夹");
+                    return true;
+                }
+                string extension = Path.GetExtension(path).ToLowerInvariant();
+                if (extension == ".lnk" || extension == ".url")
+                    throw new AppError("INVALID_MEDIA", "请直接拖入文件或文件夹，不能使用快捷方式");
+            }
+            if (mode == "folder") throw new AppError("INVALID_FOLDER", "请单独拖入一个视频文件夹");
+            return false;
+        }
+
+        async Task<object> DropFiles(IList<string> files, Dictionary<string, object> payload)
+        {
+            var session = bridge == null ? null : bridge.Session;
+            if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+            string mode = Json.Str(payload, "mode");
+            bool folder = await Task.Run(() => IsFolderDrop(files, mode));
+            if (closing || IsDisposed || bridge == null || bridge.Session != session)
+                throw new AppError("PLAYER_UNAVAILABLE", "播放器已重新连接，请重新拖入");
+            if (folder)
+            {
+                // 所有落点均只追加至我的片单，不打开、不向房间发送目录。
+                var result = await ImportFolder(files[0]);
+                result["folder"] = true;
+                return result;
+            }
+            if (HasSubtitle(files) || mode == "subtitle")
+                return await OpenSubtitle(files, Json.Get(payload, "entry"));
+            int to = DropIndex(payload);
+            if (mode != "room") return await Open(files, mode != "queue", to);
+            if (files.Count == 0 || files.Count > 20)
+                throw new AppError("INVALID_MEDIA", "请一次拖入 1 到 20 个视频文件");
+            var args = Json.Obj("files", files, "room_session", Json.Get(payload, "room_session"));
+            if (to >= 0) args["to"] = to;
+            return await bridge.Request("plugin.call", Json.Obj("plugin_id", "sync",
+                "action", "room.add_files", "args", args));
         }
 
         /// <summary>路径只在这里用，网页看不到。play：第一个马上放，其余进待播列表。to：插到待播列表的这个位置。</summary>
@@ -1410,7 +1457,16 @@ namespace Yiqikan
         async void OnSurfaceDrop(string[] files, bool play)
         {
             EndDrag();
-            try { await Open(files, play); }
+            try
+            {
+                var result = Json.Dict(await DropFiles(files, Json.Obj("mode", play ? "play" : "queue")));
+                if (Json.Bool(result, "folder"))
+                {
+                    string text = "我的片单新增 " + result["added"] + " 个视频";
+                    if (Json.Num(result, "duplicates", 0) > 0) text += "，跳过 " + result["duplicates"] + " 个重复项";
+                    Send("ui.toast", Json.Obj("level", "info", "text", text));
+                }
+            }
             catch (Exception x)
             {
                 Log.Write("drop: " + x.Message);

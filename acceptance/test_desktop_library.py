@@ -50,18 +50,19 @@ async def test(app, store, last_id):
     assert "01" in await app.js("q('.lib-row strong').textContent")
     assert store.load()["items"][-1]["id"] == last_id
     await step(app, "reset", 30)
-    # The portable build hides local names by default. Neither the name nor a
-    # user-supplied title should be discoverable through a match count.
-    await search(app, "SyncCheck", 0)
+    # Search the visible basename, never an arbitrary saved title or parent folder.
+    await search(app, "SyncCheck", 1)
+    assert await app.js("q('.lib-row strong').textContent") == "SyncCheck.mkv"
+    await search(app, "media/", 0)
     await search(app, "同步", 0)
     await app.js("""(()=>{let i=q('.lib-find input');i.dispatchEvent(new CompositionEvent('compositionstart'));
-        i.value='隐藏';i.dispatchEvent(new InputEvent('input',{isComposing:true}));})()""")
+        i.value='ＳｙｎｃＣｈｅｃｋ';i.dispatchEvent(new InputEvent('input',{isComposing:true}));})()""")
     await asyncio.sleep(.2)
     assert await app.js("!q('.lib-row')")
     await app.js("q('.lib-find input').dispatchEvent(new CompositionEvent('compositionend'))")
     await loaded(app, 1)
     assert await app.js("q('.lib-row').dataset.libId") == last_id
-    print("通过  64 条跨页查找、状态过滤、排序不改原列表、中文输入法、匿名模式隐藏名称")
+    print("通过  64 条跨页查找、状态过滤、排序不改原列表、输入法、仅按文件名检索")
     await step(app, "remove", 0)
     assert len(list(Path(app.data).glob("queue.broken-*.json"))) == 1
     await step(app, "trash", 1)

@@ -256,7 +256,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
         "cache-secs=15\ndemuxer-max-bytes=64MiB\ndemuxer-max-back-bytes=8MiB\n"
         "script-opts=ytdl_hook-ytdl_path=./yt-dlp.exe,yiqikan-bili-tune=yes\n", encoding="utf-8")
     (conf / "script-opts/yiqikan.conf").write_text(
-        "plugins=sync\nfilename_privacy=hash\nshare_opened_files=no\nonly_trusted_domains=yes\n"
+        "plugins=sync\nfilename_privacy=hash\ndesktop_filenames=yes\nshare_opened_files=no\nonly_trusted_domains=yes\n"
         "auto_connect=no\nserver_autostart=no\nroom=放映室\n", encoding="utf-8")
     settings = {"ui": "interface", "mpv": "app/mpv.exe", "mpv_config": "app/portable_config",
                 "data": "data", "title": "一起看 · " + VERSION + " · 像素放映厅", "app_version": app_version(scripts)}

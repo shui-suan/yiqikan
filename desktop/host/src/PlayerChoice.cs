@@ -18,8 +18,6 @@ namespace Yiqikan
         static readonly string[] Names = { "mpv.exe", "vlc.exe", "mpc-hc.exe", "mpc-hc64.exe",
             "mpc-be.exe", "mpc-be64.exe", "mpvnet.exe", "mpv.net.exe" };
         static readonly byte[] SessionKey = Guid.NewGuid().ToByteArray();
-        static readonly Regex Device = new Regex(@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         public static string ConfigFile(string data) { return Path.Combine(data, "player.json"); }
 
@@ -44,21 +42,9 @@ namespace Yiqikan
         {
             try
             {
-                if (string.IsNullOrEmpty(path) || path.Length > 259 || !Regex.IsMatch(path, @"^[A-Za-z]:\\") ||
-                    path.IndexOf(':', 2) >= 0 || Regex.IsMatch(path, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]")) return false;
-                string current = path.Substring(0, 3);
-                var drive = new DriveInfo(current).DriveType;
-                if (drive != DriveType.Fixed && drive != DriveType.Removable && drive != DriveType.Ram) return false;
-                // 逐层检查，不能先对完整路径调用 File.Exists 穿过联接点。
-                foreach (string part in path.Substring(3).Split('\\'))
-                {
-                    if (part.Length == 0 || part != part.TrimEnd(' ', '.') || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                        Device.IsMatch(part.Split('.')[0].TrimEnd())) return false;
-                    current = Path.Combine(current, part);
-                    var flags = File.GetAttributes(current);
-                    if ((flags & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline)) != 0 ||
-                        flags.HasFlag(FileAttributes.Directory) != (directory || current != path)) return false;
-                }
+                if (path == null || path.Length > 259) return false;
+                var flags = Native.LocalAttributes(path);
+                if (!flags.HasValue || flags.Value.HasFlag(FileAttributes.Directory) != directory) return false;
                 // GetFullPath expands valid 8.3 components (e.g. TEMP under ADMINI~1).
                 // Check the expanded name too, after rejecting links and traversal.
                 var full = Path.GetFullPath(path);

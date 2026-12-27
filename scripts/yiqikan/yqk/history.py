@@ -20,7 +20,7 @@ import unicodedata
 
 from .common import BridgeError, as_number, as_pos, room_title, without_paths
 from .media import host_of, is_url, normalize_url
-from .queue_store import file_lock, personal_json, preserve_damaged, public_label, read_personal, write_json
+from .queue_store import file_lock, local_filename, personal_json, preserve_damaged, public_label, read_personal, write_json
 
 log = logging.getLogger("yiqikan.history")
 
@@ -129,7 +129,7 @@ class History:
         return _order(items) != before
 
     # ---------------------------------------------------------- for the page
-    def public(self, e):
+    def public(self, e, *, local_names=False):
         out = {"id": e["id"], "kind": e["kind"], "pos": round(float(e["pos"]), 1),
                "dur": round(float(e["dur"]), 1), "updated": int(e["updated"]), "done": bool(e.get("done"))}
         if e["kind"] == "url":
@@ -138,12 +138,14 @@ class History:
             title = e.get("title") or ""
             out["host"] = host
             out["title"] = (title if title and without_paths(title) == title and "://" not in title else host)[:200]
+        elif local_names and (name := local_filename(e.get("local_path"))):
+            out["title"] = name
         else:
             out["title"] = public_label({"kind": "file", "name": e.get("name") or "", "title": e.get("title")},
                                         self.privacy)[:200]
         return out
 
-    def page(self, limit=PAGE):
+    def page(self, limit=PAGE, *, local_names=False):
         if not self.enabled:
             return {"enabled": False, "items": []}
         try:
@@ -154,7 +156,7 @@ class History:
             items, rejected = self._read()
         except BridgeError as exc:
             return {"enabled": True, "items": [], "warning": exc.message}
-        out = {"enabled": True, "items": [self.public(e) for e in items[:limit]]}
+        out = {"enabled": True, "items": [self.public(e, local_names=local_names) for e in items[:limit]]}
         if rejected is not None:
             out["warning"] = "已跳过损坏的观看记录。下次保存前会在数据目录备份原文件。"
         return out

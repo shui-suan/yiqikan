@@ -1,7 +1,9 @@
 // Win32 的声明都放在这里。
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
 namespace Yiqikan
@@ -22,6 +24,43 @@ namespace Yiqikan
         {
             FileInfoByHandle info;
             return GetFileInformationByHandle(stream.SafeFileHandle, out info) && info.Links == 1;
+        }
+
+        static readonly Regex Device = new Regex(@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern FileAttributes GetFileAttributes(string path);
+
+        // 逐层检查，不能先对完整路径调用 Directory.Exists 穿过联接点或访问共享目录。
+        public static FileAttributes? LocalAttributes(string path, bool allowOptical = false)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || path.Length > 4096 || !Regex.IsMatch(path, @"^[A-Za-z]:\\") ||
+                    path.IndexOf(':', 2) >= 0 || Regex.IsMatch(path, @"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]")) return null;
+                string current = path.Substring(0, 3);
+                var drive = new DriveInfo(current).DriveType;
+                if (drive != DriveType.Fixed && drive != DriveType.Removable && drive != DriveType.Ram &&
+                    !(allowOptical && drive == DriveType.CDRom)) return null;
+                foreach (string part in path.Substring(3).Split('\\'))
+                {
+                    if (part.Length == 0 || part != part.TrimEnd(' ', '.') || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                        Device.IsMatch(part.Split('.')[0].TrimEnd())) return null;
+                    current = Path.Combine(current, part);
+                    // 长路径前缀仅在已检查的本机盘符与分量前添加，不接收外部传入的设备路径。
+                    var flags = current.Length > 259 ? GetFileAttributes(@"\\?\" + current) : File.GetAttributes(current);
+                    if (flags == (FileAttributes)(-1) ||
+                        (flags & (FileAttributes.ReparsePoint | FileAttributes.Device | FileAttributes.Offline)) != 0) return null;
+                    if (current == path) return flags;
+                    if ((flags & FileAttributes.Directory) == 0) return null;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+            catch (NotSupportedException) { }
+            return null;
         }
 
         public const int WM_DPICHANGED = 0x02E0;

@@ -67,7 +67,7 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.save_replay` | `{entry, mode: "create", events?, include_bookmarks?, include_notes?}` 或 `{entry, mode: "receipt", rev}` | 另存分享票根或自己的回执，默认文件名 `Yiqikan.yqk-replay.json`。成功返回 `{saved: true, cancelled: false, count}`，取消返回 `{saved: false, cancelled: true}`。 |
 | `window.open_list` | `{}` | 从系统文件框打开一份 `.yqk-list.json`，仅返回预览 `{cancelled: false, token, count, items: [{index, title, url}]}`。取消返回 `{cancelled: true}`。 |
 | `window.save_list` | `{ids?: string[]}` | 将个人片单中选定的公开视频另存为 UTF-8 文档，默认文件名 `Yiqikan.yqk-list.json`。成功返回 `{saved: true, cancelled: false, count, skipped}`，取消返回 `{saved: false, cancelled: true}`。 |
-| `window.drop` | `{mode, to?}`，附带拖进来的 File 对象 | 同上，路径由窗口自己取；`to` 是片单里的零基插入位置。画面因拖放挖空的话顺便恢复 |
+| `window.drop` | `{mode, to?, entry?, room_session?}`，附带拖进来的 File 对象 | 宿主从系统附件取路径。`to` 是片单里的零基插入位置。单个目录用 `mode:"folder"`，返回 `{folder:true,cancelled:false,added,duplicates,total,rev}`。其他落点的单目录也只追加个人片单。混拖多个目录或目录和文件时整批拒绝。 |
 | `window.compact` | `{on, height?}` | 收成面板或展开播放器。`height` 只是面板默认高度，用户拖过面板边框后不再生效 |
 | `window.panel_move` / `window.panel_resize` | `{edge?: "bottom" 或 "top"}` | 按住页面上的标题区或拖动条时调用，交给系统移动窗口或拖边框 |
 | `window.layout_reset` | | 忘掉记下的播放器大小和面板高度 |

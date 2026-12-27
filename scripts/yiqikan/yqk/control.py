@@ -210,11 +210,15 @@ class ControlServer:
     def listening(self, topic):
         return any(topic in s.topics for s in self.sessions)
 
-    def broadcast(self, kind, payload):
+    def broadcast(self, kind, payload=None, *, view=None):
+        """Only the authenticated first hello can choose the desktop view."""
         topic = TOPIC.get(kind)
+        views = {} if view else None
         for s in self.sessions:
             if topic in s.topics and (s.desktop or kind not in DESKTOP_EVENTS):
-                s.event(kind, payload)
+                if view and s.desktop not in views:
+                    views[s.desktop] = view(local_names=s.desktop)
+                s.event(kind, views[s.desktop] if view else payload)
 
     async def _client(self, reader, writer):
         s = Session(writer)

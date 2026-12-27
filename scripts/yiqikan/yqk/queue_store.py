@@ -21,8 +21,8 @@ import tempfile
 import time
 import unicodedata
 
-from .common import (MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, clean_text, item_label, validate_item,
-                     web_label, without_paths)
+from .common import (MAX_FILENAME, MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, bare_filename, clean_text,
+                     item_label, validate_item, web_label, without_paths)
 from .media import desktop_label, host_of, is_url, normalize_url, privacy_name
 
 log = logging.getLogger("yiqikan.queue")
@@ -259,6 +259,23 @@ def public_item(item, privacy="raw"):
 
 def public_label(item, privacy="raw"):
     return item_label(public_item(item, privacy))
+
+
+def local_filename(path):
+    """Only a basename of a local target. Never trust a supplied title or media tag."""
+    if not isinstance(path, str) or not os.path.isabs(path) or path.startswith(("//", "\\\\")):
+        return ""
+    name = os.path.basename(path)
+    return name if bare_filename(name) else ""
+
+
+def _row(item, privacy, local_names):
+    row = public_item(item, privacy)
+    if local_names and item["kind"] == "file":
+        title = local_filename(item.get("local_path"))
+        if title:
+            row["title"] = title
+    return row
 
 
 def _fold(value):
@@ -501,7 +518,7 @@ class QueueStore:
     def get(self, item_id):
         return next((it for it in self.load()["items"] if it["id"] == item_id), None)
 
-    def page(self, offset=0, limit=PAGE_ITEMS, data=None, trash=False):
+    def page(self, offset=0, limit=PAGE_ITEMS, data=None, trash=False, *, local_names=False):
         """Part of the list, small enough for one message."""
         data = data or self._snapshot()
         items = data["trash" if trash else "items"]
@@ -510,9 +527,9 @@ class QueueStore:
         out, size = [], 0
         for it in items[offset:offset + limit]:
             if trash:
-                it = dict(public_item(it["item"], self.privacy), deleted_at=it["deleted_at"])
+                it = dict(_row(it["item"], self.privacy, local_names), deleted_at=it["deleted_at"])
             else:
-                it = public_item(it, self.privacy)
+                it = _row(it, self.privacy, local_names)
             size += len(json.dumps(it, ensure_ascii=False).encode("utf-8"))
             if out and size > PAGE_BYTES:
                 break
@@ -523,7 +540,7 @@ class QueueStore:
             result["warning"] = data["warning"]
         return result
 
-    def search(self, payload):
+    def search(self, payload, *, local_names=False):
         """Desktop-only, read-only view. Search only strings visible to the user.
 
         Never infer a match from a private filename, local path, signed URL,
@@ -544,9 +561,10 @@ class QueueStore:
         privacy = self.privacy
 
         def label(item):
-            public = public_item(item, privacy)
+            public = _row(item, privacy, local_names)
             site = host_of(public["uri"]) if item["kind"] == "url" else ""
-            title = clean_text(public.get("title"), MAX_TITLE)
+            limit = MAX_FILENAME if local_names and item["kind"] == "file" else MAX_TITLE
+            title = clean_text(public.get("title"), limit)
             if not title or is_url(title):
                 title = (site or "在线视频") if item["kind"] == "url" else (
                     item_label({"kind": "file", "name": public.get("name") or ""}) or "本地影片")
@@ -577,7 +595,7 @@ class QueueStore:
             if source not in ("url", "file") or not isinstance(item.get("id"), str):
                 continue
             if need_label:
-                key = (section, privacy, i)
+                key = (section, privacy, local_names, i)
                 view = memo.get(key) if memo is not None else None
                 if view is None:
                     title, site = label(item)
@@ -842,13 +860,13 @@ class QueueStore:
             data["items"] = []
             data["current_id"] = None
 
-    def trash(self, kind, payload):
+    def trash(self, kind, payload, *, local_names=False):
         if kind == "queue.trash.list":
             data = self._snapshot()
         else:
             with self._edit() as data:
                 self._edit_trash(data, kind, payload.get("id"))
-        page = self.page(payload.get("offset"), payload.get("limit"), data, trash=True)
+        page = self.page(payload.get("offset"), payload.get("limit"), data, trash=True, local_names=local_names)
         if payload.get("paged") is True:
             return page
         return {"items": page["items"], "total": page["total"]}

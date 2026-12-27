@@ -61,12 +61,13 @@ async def run(app, scale):
     await app.until("document.querySelector('#yqk-seek')?.max > 30")
     await app.until("Number(document.querySelector('#yqk-seek').value) >= 1")
     assert not await app.js("Boolean(window.YqkMockClient)")
-    assert not await app.js(r"/SyncCheck\.mkv|[A-Za-z]:\\/.test(document.body.innerText)")
+    await app.until(r"/SyncCheck\.mkv/.test(document.body.innerText)")
+    assert not await app.js(r"/[A-Za-z]:\\/.test(document.body.innerText)")
     assert float(await app.js("devicePixelRatio")) == scale
     initial = await fit(app)
     l, t, r, b = initial
     assert app.shot().colors(l + 5, t + 5, r - l - 10, b - t - 10) > 6
-    print("通过  正式页启动、隐藏文件名、真实画面位置和内容", scale, initial)
+    print("通过  正式页启动、仅显示本机文件名、真实画面位置和内容", scale, initial)
     if scale != 1:
         return
 
@@ -172,8 +173,9 @@ async def run(app, scale):
     await pick(app, "#yqk-drawer [data-act=pick-file-play]", local)
     await app.until("pickedItem()?.classList.contains('chosen')")
     await fit(app)
-    assert not await app.js("document.body.innerText.includes('本地测试')")
-    print("通过  系统文件选择框取消、只加入、立即播放、隐藏副片文件名")
+    assert await app.js("pickedItem().textContent.includes('本地测试 副片.mkv')")
+    assert not await app.js(r"/[A-Za-z]:\\/.test(document.body.innerText)")
+    print("通过  系统文件选择框取消、只加入、立即播放、仅显示副片文件名")
 
 
 async def main():

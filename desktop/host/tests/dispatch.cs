@@ -36,6 +36,9 @@ class DispatchChecks
     static void FolderRequests()
     {
         MainWindow.CheckWebRequest("window.open_folder", Json.Obj());
+        MainWindow.CheckWebRequest("window.drop", Json.Obj("mode", "folder", "entry", null, "to", 0));
+        foreach (string key in new[] { "path", "Path", "folder", "directory", "files", "args" })
+            Reject(() => MainWindow.CheckWebRequest("window.drop", Json.Obj("mode", "folder", key, @"C:\private")), "BAD_REQUEST");
         foreach (string raw in new[] { "path", "Path", "mode", "room_session", "files", "directory" })
             Reject(() => MainWindow.CheckWebRequest("window.open_folder", Json.Obj(raw, null)), "BAD_REQUEST");
         foreach (string type in new[] { "queue.import_folder", " Queue.Import_Folder ", "import_folder" })
@@ -50,6 +53,37 @@ class DispatchChecks
             Json.Num(data, "added", -1) == 2 && !Json.Bool(data, "cancelled"), "private folder result");
         reply["added"] = @"C:\private";
         Reject(() => MainWindow.FolderResult(reply), "BAD_REQUEST");
+    }
+
+    static void FolderDrops(string dir)
+    {
+        string season = Path.Combine(dir, "Season 1.srt"), link = Path.Combine(dir, "alias");
+        Directory.CreateDirectory(season);
+        try
+        {
+            string video = Path.Combine(season, "EP01.mkv");
+            File.WriteAllText(video, "test");
+            foreach (string mode in new[] { "play", "queue", "subtitle", "room", "folder" })
+                Check(MainWindow.IsFolderDrop(new[] { season }, mode), "misclassified directory");
+            Check(!MainWindow.IsFolderDrop(new[] { video }, "play"), "misclassified video");
+            Reject(() => MainWindow.IsFolderDrop(new[] { video }, "folder"), "INVALID_FOLDER");
+            Reject(() => MainWindow.IsFolderDrop(new[] { video, season }, "room"), "INVALID_FOLDER");
+            foreach (string path in new[] { null, "", "relative", @"\\server\share", @"\\.\PhysicalDrive0", @"\\?\" + season,
+                @"C:\NUL", dir + @"\..", dir + ":stream", dir + @"\LPT1.mp4", "https://example.org" })
+                Reject(() => MainWindow.IsFolderDrop(new[] { path }, "play"), "INVALID_FOLDER");
+            if (CreateSymbolicLink(link, dir, 3) || CreateSymbolicLink(link, dir, 1))
+            {
+                try
+                {
+                    Reject(() => MainWindow.IsFolderDrop(new[] { link }, "folder"), "INVALID_FOLDER");
+                    Reject(() => MainWindow.IsFolderDrop(new[] { Path.Combine(link, "Season 1.srt") }, "room"), "INVALID_FOLDER");
+                }
+                finally { Directory.Delete(link); }
+            }
+            else Console.WriteLine("SKIP: directory symlinks unavailable");
+            Console.WriteLine("PASS native drop dispatch, path privacy, mixed files and invalid paths");
+        }
+        finally { Directory.Delete(season, true); }
     }
 
     static void SubstituteRequests()
@@ -394,7 +428,7 @@ class DispatchChecks
         FolderRequests();
         string dir = Path.Combine(Path.GetTempPath(), "yqk-dispatch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        try { Tickets(dir); Replays(dir); PublicLists(dir); }
+        try { FolderDrops(dir); Tickets(dir); Replays(dir); PublicLists(dir); }
         finally
         {
             foreach (string file in Directory.GetFiles(dir)) File.Delete(file);

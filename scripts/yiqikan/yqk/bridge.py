@@ -132,6 +132,8 @@ class Bridge:
         # Don't hold the shared playback, room and chat queue for the three
         # seconds a standalone importer can afford to wait for another writer.
         self.store = QueueStore(data_dir, cfg.str("filename_privacy"), lock_timeout=.04)
+        self._local_names = ("yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
+                             and cfg.bool("desktop_filenames"))
         self._bookmarks = Bookmarks(self.store.dir, lock_timeout=.04)
         self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"),
                                lock_timeout=.04)
@@ -371,6 +373,14 @@ class Bridge:
     def emit_entry(self, kind, payload):
         if self.control:
             self.control.broadcast(kind, payload)
+
+    def _emit_view(self, kind, build):
+        # Keep the private display projection out of public events. Build at
+        # most one version per audience, even with both desktop windows open.
+        if self._local_names and self.control:
+            self.control.broadcast(kind, view=build)
+        else:
+            self.emit_entry(kind, build(local_names=False))
 
     # ================================================================ plugins
     def _market(self):
@@ -1393,7 +1403,7 @@ class Bridge:
         self._comment_task = asyncio.ensure_future(read())
         return self._comment_task
 
-    def playback_state(self):
+    def playback_state(self, *, local_names=False):
         def num(v):
             return round(v, 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         path = self.m.get("path")
@@ -1414,7 +1424,7 @@ class Bridge:
         brightness = num(self.m.get("brightness"))
         if self.market and self.market.presets:
             brightness = self.market.presets.baseline("brightness", brightness)
-        return {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
+        state = {"title": title[:200], "paused": bool(self.m.get("pause")) if path else True,
                 "comments": {"platform": src[0], "entry": self.entry} if src else None,
                 "live": bool(path and self.live_window.live),
                 "pos": num(self.pos), "dur": None if self.live_window.live else num(self.m.get("duration")),
@@ -1429,20 +1439,28 @@ class Bridge:
                 "ended": bool(path and self.m.get("eof-reached") and not self.loading),
                 "ready": bool(path) and self.frame_ready, "has_video": self.m.get("vid") is not False,
                 "item_id": self.item_id, "origin": self._last_origin, "ts": int(time.time())}
+        # title is also printed on the shareable cinema ticket. Do not
+        # overwrite it with the private label, even for a desktop subscriber.
+        if local_names and path and not self.is_substitute() and not is_url(path):
+            label = queue_store.local_filename(path)
+            if label:
+                state.update(local_title=label, kind="file")
+        return state
 
     def public_queue(self):
         return [queue_store.public_item(it, self.store.privacy) for it in self.store.load()["items"]]
 
-    def snapshot(self):
+    def snapshot(self, *, local_names=False):
         return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
-                "bridge_version": APP_VERSION, "playback": self.playback_state(), "queue": self.store.page(),
+                "bridge_version": APP_VERSION, "playback": self.playback_state(local_names=local_names),
+                "queue": self.store.page(local_names=local_names),
                 "current_id": self.item_id, "driver": self.engine,
                 "player": {"engine": self.engine, "capabilities": dict(self.capabilities)},
                 "plugins": self.plugin_states(),
                 "sleep": self.sleep_timer.state(),
                 "appearance": self.market.appearance() if self.market else {
                     "seekbar": None, "wavebar": None, "theme": None},
-                "history": self.history.page()}
+                "history": self.history.page(local_names=local_names)}
 
     def _history(self, force=False, ended=False, end=False):
         """Keep the watch history up to date; tell the page only when its list changes."""
@@ -1458,7 +1476,7 @@ class Bridge:
         else:
             return
         if changed:
-            self.emit_entry("history.updated", h.page())
+            self._emit_view("history.updated", h.page)
         failures = session.get("failures", 0)
         if not failures:
             session.pop("warned", None)
@@ -1469,11 +1487,11 @@ class Bridge:
 
     def _push_playback(self):
         if self.control and self.control.listening("playback"):
-            self.emit_entry("playback.updated", self.playback_state())
+            self._emit_view("playback.updated", self.playback_state)
 
     def _push_snapshot(self):
         if self.control and self.control.listening("plugins"):
-            self.emit_entry("state.snapshot", self.snapshot())
+            self._emit_view("state.snapshot", self.snapshot)
 
     def _mark_personal_played(self):
         # A paused first frame, a buffered load and room-owned playback do not count.
@@ -1499,15 +1517,17 @@ class Bridge:
         for i, it in enumerate(data["items"]):
             if it["id"] == self.item_id:
                 self.item_index = i
-        self.emit_entry("queue.updated", dict(self.store.page(data=data), current_id=self.item_id))
+        self._emit_view("queue.updated", lambda local_names: dict(
+            self.store.page(data=data, local_names=local_names), current_id=self.item_id))
 
     # ======================================================= requests (entries)
     async def command(self, kind, payload, origin):
         """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
         for it. Raises BridgeError."""
+        local_names = origin == "entry:desktop" and getattr(self, "_local_names", False)
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
-                    "bridge_version": APP_VERSION, "snapshot": self.snapshot()}
+                    "bridge_version": APP_VERSION, "snapshot": self.snapshot(local_names=local_names)}
         if kind.startswith("browser.series.") and origin == "entry:browser-ext":
             from .browser_series import browser_series
             return browser_series(self, kind, payload)
@@ -1613,7 +1633,8 @@ class Bridge:
 
             async def search():
                 try:
-                    return await asyncio.get_running_loop().run_in_executor(None, self.store.search, payload)
+                    return await asyncio.get_running_loop().run_in_executor(
+                        None, partial(self.store.search, payload, local_names=local_names))
                 except BridgeError as err:
                     return err
                 except Exception:
@@ -1626,16 +1647,17 @@ class Bridge:
         if kind in queue_store.TRASH_REQUESTS:
             if origin != "entry:desktop":
                 raise BridgeError("FORBIDDEN", "只能从本机播放器管理回收站")
-            res = queue_store.handle(self.store, kind, payload)
+            res = self.store.trash(kind, payload, local_names=local_names)
             if kind == "queue.trash.restore":
                 self._queue_changed()
             return res
-        if kind in ("queue.list", "queue.add", "queue.remove", "queue.move", "queue.clear"):
+        if kind == "queue.list":
+            return self.store.page(payload.get("offset"), payload.get("limit"), local_names=local_names)
+        if kind in ("queue.add", "queue.remove", "queue.move", "queue.clear"):
             res = queue_store.handle(self.store, kind, payload)
             if kind in ("queue.remove", "queue.clear"):
                 await self._personal_removed(payload["id"] if kind == "queue.remove" else None)
-            if kind != "queue.list":
-                self._queue_changed()
+            self._queue_changed()
             if kind == "queue.remove":
                 res["trash_id"] = payload.get("id")
             if kind == "queue.add" and payload.get("select"):
@@ -1649,11 +1671,12 @@ class Bridge:
                     return asyncio.ensure_future(selected())
             return res
         if kind == "history.list":
-            return self.history.page(payload.get("limit", HISTORY_PAGE))
+            return self.history.page(payload.get("limit", HISTORY_PAGE), local_names=local_names)
         if kind in ("history.remove", "history.clear"):
             res = self.history.remove(payload.get("id")) if kind == "history.remove" else self.history.clear()
-            self.emit_entry("history.updated", res)
-            return res
+            personal = self.history.page(local_names=True) if self._local_names and res["items"] else res
+            self._emit_view("history.updated", lambda local_names: personal if local_names else res)
+            return personal if local_names else res
 
         # everything below changes what is playing: plugins may take it over
         if kind == "control.live_edge":
