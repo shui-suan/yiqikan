@@ -1873,6 +1873,8 @@ h1, h2, h3, p { margin: 0; }
   pointer-events: none;
 }
 .is-panel-only :is(.yqk-hero-title, .yqk-mini-actions) { grid-column: 1 / -1; }
+.yqk-sleep-chip { gap: 4px; margin-left: auto; color: var(--yqk-accent) !important; }
+.yqk-sleep-chip[hidden] { display: none; }
 .role-panel.in-room .yqk-landing { padding-block: 5px; }
 .role-panel.in-room .yqk-landing-wrap { gap: 6px; }
 .role-panel.in-room .yqk-list-section { gap: 3px; }

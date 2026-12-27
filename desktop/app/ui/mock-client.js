@@ -68,6 +68,7 @@
       docked: "right",
       panelVisible: true,
       prefs: { end: "stay", follow: "ready" },
+      sleep: { rev: 0, active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false },
       queueRev: 1,
       queue: [],
       trash: [],
@@ -266,6 +267,7 @@
         mode: sim.playback.loaded ? "live" : "standby",
         mpv_running: sim.playback.loaded,
         playback: Object.assign({}, sim.playback),
+        sleep: Object.assign({}, sim.sleep),
         queue: queuePage(0, 50),
         history: { enabled: true, items: sim.history.map(function (x) { return Object.assign({}, x); }) },
         current_id: sim.currentId,
@@ -325,6 +327,17 @@
       if (tickTimer) return;
       tickTimer = setInterval(function () {
         if (!sim.connected) return;
+        if (sim.sleep.mode === "countdown") {
+          const left = sim.sleep.remaining_seconds - 1;
+          if (left > 0) sim.sleep = Object.assign({}, sim.sleep, { remaining_seconds: left, fading: left <= sim.sleep.fade_seconds });
+          else {
+            sim.sleep = { rev: sim.sleep.rev + 1, active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false };
+            sim.playback.paused = true;                    // 和后端一样：只停自己，房间里的朋友继续
+            pushPlayback();
+            if (sim.room.active) { sim.room.following = false; pushRoom(); }
+          }
+          emit("sleep.updated", Object.assign({}, sim.sleep));
+        }
         if (sim.room.active && !sim.room.room_paused && sim.room.room_item) {
           sim.room.room_pos = Math.min(sim.room.room_item.dur || 600, sim.room.room_pos + (sim.room.room_rate || 1));
           if (sim.room.wait_sync && sim.room.room_pos >= sim.playback.pos - 0.3) {
@@ -760,6 +773,16 @@
           pushPlayback();
         }, 700);
         return { status: "loaded" };
+      }
+      if (type.startsWith("sleep.")) {
+        const now = sim.sleep, set = function (next) { sim.sleep = Object.assign({ active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false }, next, { rev: now.rev + 1 }); emit("sleep.updated", Object.assign({}, sim.sleep)); };
+        if (p.rev !== undefined && p.rev !== now.rev) throw { code: "STALE_TIMER", message: "定时设置已变化，请刷新后重试" };
+        if (type === "sleep.cancel" && now.active) set({});
+        if (type === "sleep.set" && p.mode === "episode") {
+          if (p.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "影片已切换或尚未就绪" };
+          set({ active: true, mode: "episode", entry: p.entry });
+        } else if (type === "sleep.set") set({ active: true, mode: "countdown", seconds: p.seconds, remaining_seconds: p.seconds, fade_seconds: p.fade_seconds });
+        return Object.assign({}, sim.sleep);
       }
       if (type === "control.toggle_pause") {
         sim.playback.paused = !sim.playback.paused;

@@ -34,6 +34,7 @@
       button("volume", "sound", "点击静音（M）· 悬停调节音量 · 画面右半边滚轮") +
       button("brightness", "sun", "亮度 · 画面左半边滚轮") +
       '<button type="button" data-tool="quality" id="yqk-btn-quality" class="yqk-btn quiet sm yqk-num" title="清晰度">清晰度</button>');
+    rate.insertAdjacentHTML("afterend", button("sleep", "sleep", "睡前定时"));
     sub.insertAdjacentHTML("afterend", button("pip", "mini", "画中画（P）") + button("wide", "cinema", "宽屏（W）"));
     // Keep overlays beside the slot. A child of the slot would hide the entire native video.
     // data-float：宿主照着样子贴在画面上，见 floats.js。
@@ -62,6 +63,9 @@
     const wide = $("#yqk-btn-wide");
     const quality = $("#yqk-btn-quality");
     const seat = $("#yqk-btn-hall");
+    const bed = $("#yqk-btn-sleep");
+    const timer = window.YqkSleep?.create({ st, client, got(state) { st.sleep = state; sleepChanged(); }, redraw() { bedShape = ""; paintSleep(); } });
+    let bedShape = "", bedText = null;
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
     const fail = err => showToast("error", err?.message || "暂时无法调节");
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
@@ -218,6 +222,7 @@
         seat.classList.toggle("lit", !seat.hidden && hall().choice !== "off");
         if (seat.hidden && menu === "hall") close();
       }
+      paintSleep();
       if (menu === "volume" || menu === "brightness") refreshSlider();
       if (menu === "rate") {
         const c = st.room.catchup;
@@ -287,14 +292,45 @@
       return true;
     }
 
+    // 睡前定时：按钮上写还剩多久，弹层开着时每秒只改数字。旧后端没有这一项，按钮就不出现。
+    function paintSleep() {
+      bed.hidden = !timer || !st.sleep;
+      if (bed.hidden) { if (menu === "sleep") close(); return; }
+      const text = timer.label();
+      if (text !== bedText) {
+        bedText = text;
+        bed.classList.toggle("lit", !!text);
+        bed.innerHTML = icon("sleep", 19) + (text ? '<span class="yqk-num">' + text + '</span>' : "");
+      }
+      const tip = timer.tip();
+      if (bed.title !== tip) { bed.title = tip; bed.setAttribute("aria-label", tip); }
+      if (menu !== "sleep") return;
+      const box = panel.querySelector(".sleep-box"), shape = timer.shape(), at = document.activeElement;
+      const fresh = shape !== bedShape && !box.contains(at?.closest("input"));
+      if (fresh) {
+        // 键盘操作的留在原来那一项上。鼠标点的不留，不然接着按空格想暂停，会又点一次。
+        const held = box.contains(at), key = held && at.matches(":focus-visible") && at.dataset.sleep;
+        bedShape = shape;
+        box.innerHTML = timer.html();
+        if (held) (key && box.querySelector(`[data-sleep="${key}"]`) || box).focus({ preventScroll: true });
+      }
+      if (timer.tick(box) || fresh) place();
+    }
+    function sleepChanged() {
+      paintSleep();
+      shell.dispatchEvent(new Event("yqk-sleep"));
+    }
     function place() {
       if (!menu) return;
-      if (menu === "keys") {                               // 速查卡摆在画面正中
-        const s = $("#yqk-stage").getBoundingClientRect(), room = s.height - 24;
-        panel.style.maxHeight = Math.max(120, room) + "px";
+      panel.style.maxWidth = "";
+      if (menu === "keys") {                               // 速查卡摆在画面正中，不压播控栏
+        const s = $("#yqk-stage").getBoundingClientRect(), d = deck.getBoundingClientRect();
+        const high = (d.height && d.top > s.top ? Math.min(s.bottom, d.top) : s.bottom) - s.top;
+        panel.style.maxWidth = s.width - 24 + "px";
+        panel.style.maxHeight = Math.max(120, high - 24) + "px";
         panel.style.bottom = "auto";
         panel.style.left = Math.round(s.left + (s.width - panel.offsetWidth) / 2) + "px";
-        panel.style.top = Math.round(s.top + Math.max(12, (s.height - panel.offsetHeight) / 2)) + "px";
+        panel.style.top = Math.round(s.top + Math.max(12, (high - panel.offsetHeight) / 2)) + "px";
         return layout();
       }
       const r = focusButton.getBoundingClientRect();
@@ -527,9 +563,10 @@
       focusButton = textTracks ? sub : $("#yqk-btn-" + kind);
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
-      const titles = { keys: "快捷键和手势", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
+      const titles = { keys: "快捷键和手势", sleep: "睡前定时", volume: "音量", brightness: "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅" };
       let body;
-      if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
+      if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
+      else if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
       else if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
         const scopeBar = st.room.active
@@ -563,7 +600,7 @@
       panel.setAttribute("aria-label", textTracks ? "字幕与弹幕" : titles[kind]);
       panel.hidden = false;
       if (kind === "hall") hall().bind(panel);
-      else for (const input of panel.querySelectorAll("input")) {
+      else if (kind !== "sleep") for (const input of panel.querySelectorAll("input")) {
         input.dataset.initial = input.value;
         paint(input);
       }
@@ -823,6 +860,7 @@
     });
     on(panel, "input", e => {
       const input = e.target;
+      if (menu === "sleep") return timer.typing(input.value);
       if (input.type !== "range" || menu === "hall") return;
       paint(input);
       if (menu === "brightness" || menu === "volume") adjust(menu, +input.value);
@@ -830,6 +868,7 @@
     on(panel, "click", async e => {
       const target = e.target.closest("button");
       if (!target) return;
+      if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
       if (target.dataset.rateScope) {
         rateScope = target.dataset.rateScope === "room" ? "room" : "personal";
         update();
@@ -980,7 +1019,13 @@
       for (const part of deck.querySelectorAll("[data-hall-hole]:not(.yqk-seek-tip)")) size.observe(part);
     }
     paintLock();
-    return { event, update, key, toggleSide, show, close, lockedHint, destroy() {
+    on(panel, "submit", e => {
+      if (!e.target.matches(".sleep-own")) return;
+      e.preventDefault();
+      document.activeElement?.blur();
+      timer.own(e.target);
+    });
+    return { event, update, key, toggleSide, show, close, lockedHint, sleepChanged, sleepLabel: () => timer?.label() || "", destroy() {
       letGo();
       size.disconnect();
       abort.abort();

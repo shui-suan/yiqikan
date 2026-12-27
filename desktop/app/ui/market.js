@@ -2,10 +2,10 @@
  * All metadata is displayed as text. No external images, scripts or URLs. */
 (function (global) {
   "use strict";
-  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题", avatar: "形象" };
+  const titles = { break: "健康", danmaku: "弹幕", seekbar: "进度条", wavebar: "进度条", theme: "主题", audio: "音效", subtitle: "字幕", avatar: "形象" };
   const permissions = {
     "playback.clock": "累计本机观看时长", "ui.notice": "显示休息提醒", "danmaku.style": "调整本机弹幕样式",
-    "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色",
+    "audio.filter": "调整本机播放的声音", "subtitle.style": "调整本机字幕样式", "ui.seekbar": "更换本机进度条外观", "ui.theme": "更换本机界面配色",
     "hall.avatar": "添加到放映厅衣柜"
   };
   const fields = {
@@ -16,9 +16,14 @@
     tint: ["配色强度", 0, 100, 1, "%"], height: ["展开高度", 4, 10, .5, "像素"],
     sway: ["起伏幅度", 0, 100, 1, "%"], speed: ["流动速度", .2, 2.5, .1, "倍"], tangle: ["缭乱程度", 0, 100, 1, "%"],
     slant: ["斜切角度", 0, 45, 1, "°"], trail: ["残影时长", 0, 1.5, .05, "秒"],
+    compression: ["压低突响", 0, 100, 1, "%"], voice: ["人声", -4, 4, .5, " dB"], bass: ["低音", -6, 6, .5, " dB"], ceiling: ["最响到", -12, 0, .5, " dB"],
+    outline: ["描边粗细", 0, 5, .1, ""], position: ["上下位置", 75, 100, 1, "%"], background: ["黑底浓度", 0, 100, 1, "%"],
     vivid: ["鲜艳程度", 0, 100, 1, "%"], base: ["底色", 0, 360, 1, "°"], wash: ["底色浓度", 0, 100, 1, "%"]
   };
+  const LIMITS = { subtitle: { size: [24, 72] } };          // 同名参数，不同类型的范围不一样
   const paths = {
+    audio: '<path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4"/>',
+    subtitle: '<rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M6.5 15.5h6m2.5 0h2.5M6.5 12h2.5m2.5 0h6"/>',
     break: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Zm13 1h1.5a3 3 0 1 1 0 6H17M3 22h16M7 6V3m4 3V2m4 4V3"/>',
     danmaku: '<rect x="2.5" y="4" width="19" height="16" rx="4"/><path d="M6 9h6m3 0h3M6 13h2m3 0h7M6 16h8"/>',
     seekbar: '<path d="M6 5h15l-3 6H3Zm8 0-3 6M5 15.5h11L14.2 19H3.3Z"/>',
@@ -46,7 +51,7 @@
   };
   // 按用途分三页。外观的每个位置同时只用一款，两种进度条共用一个位置。形象可以装很多套。
   const VIEWS = [["appearance", "外观"], ["avatars", "形象"], ["features", "功能"]];
-  const SHELVES = [["theme", "主题", "默认配色"], ["seekbar", "进度条", "默认样式"], ["danmaku", "弹幕", "默认样式"]];
+  const SHELVES = [["theme", "主题", "默认配色"], ["seekbar", "进度条", "默认样式"], ["subtitle", "字幕", "默认样式"], ["danmaku", "弹幕", "默认样式"], ["audio", "音效", "原声"]];
   const FILTERS = [["all", "全部"], ["installed", "已安装"], ["updates", "有更新"]];
   const FEW = 7;                                           // 一个位置先摆几款，再多就收起来
   const barKinds = ["seekbar", "wavebar"];
@@ -60,7 +65,8 @@
   const choice = (key, label, selected) =>
     `<option value="${key}"${key === selected ? " selected" : ""}>${label}</option>`;
   const describe = obj => obj.permissions.map(k => permissions[k]).join(" · ");
-  const scale = key => fields[key][4] === "%" ? 100 : 1;
+  // 按百分比显示的，多数存的是 0 到 1，字幕位置直接存百分数。
+  const scale = key => fields[key][4] === "%" && key !== "position" ? 100 : 1;
   const formatted = (k, value) => Math.round(value * scale(k) * 100) / 100 + fields[k][4];
   // 配色强度为 0 时颜色跟随主题，不列出用不到的色相。
   const params = settings => Object.keys(fields)
@@ -78,6 +84,24 @@
     return `<section class="mk-params"><b>${label}</b>${rows.join("")}
       ${same.length ? `<small>保持不变 · ${same.join(" · ")}</small>` : ""}</section>`;
   }
+  // 声音画成一排频段：左边低音，中间人声，右边高音。压得越狠越齐，虚线是最响能到哪。只是示意，不是测量。
+  const BANDS = [.6, .8, .7, .5, .4, .54, .76, .62, .46, .32, .44, .28, .2, .24];
+  function spectrum(v) {
+    const roof = 1 + v.ceiling / 12 * .5;
+    return `<span class="mk-roof" style="bottom:${(roof * 100).toFixed(1)}%"></span>` + BANDS.map((h, i) => {
+      const lift = i < 4 ? v.bass / 6 * .34 : i < 9 ? v.voice / 4 * .26 : 0, x = .46 + (h - .46) * (1 - .72 * v.compression) + lift;
+      return `<i${lift > 0 ? ' class="up"' : ""} style="height:${(Math.max(.07, Math.min(x, roof)) * 100).toFixed(1)}%"></i>`;
+    }).join("");
+  }
+  // 字幕按画面高度的比例画，和 mpv 一样以 720 行为准。grow 是小样里放大几倍，不然看不清。
+  function caption(el, v, high, grow = 1) {
+    const at = n => (n / 720 * high * grow).toFixed(2) + "px";
+    el.style.setProperty("--cap-size", at(v.size));
+    el.style.setProperty("--cap-line", at(v.outline * 2));
+    el.style.setProperty("--cap-up", ((100 - v.position) / 100 * high + 34 / 720 * high).toFixed(1) + "px");
+    el.style.setProperty("--cap-back", v.background);
+  }
+  const RAW = { compression: 0, voice: 0, bass: 0, ceiling: 0 }, PLAIN = { size: 38, outline: 1.65, position: 100, background: 0 };
   const minutes = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 
   function mount(root, { client, esc, builtin, enabled, togglePlugin, chooseAvatar, wearing, closeIcon, focusId }) {
@@ -105,6 +129,9 @@
     <div class="mk-nav" role="group" aria-label="插件分类">
       ${VIEWS.map(([key, name]) => btn("tab", name, "quiet", `data-tab="${key}"`)).join("")}
     </div>
+    <div class="mk-jump" role="group" aria-label="跳到" hidden>
+      ${SHELVES.map(([slot, title]) => btn("jump", title, "quiet", `data-slot="${slot}"`)).join("")}
+    </div>
     <div class="mk-filters" hidden>
       <label class="mk-search">${glyph("search", 15)}<input type="search" aria-label="搜索插件或作者" aria-keyshortcuts="Control+F" maxlength="128" placeholder="搜索插件或作者"></label>
       ${btn("unfind", "取消", "quiet")}
@@ -119,7 +146,7 @@
       ${btn("save-leave", "保存并离开", "mk-install")}
     </div>
     <div class="mk-content"></div>`;
-    const content = $(".mk-content"), status = $(".mk-status");
+    const content = $(".mk-content"), status = $(".mk-status"), jumps = $(".mk-jump");
     const prompt = $(".mk-leave");
     let notice = 0, fade;
     // 浮在底边，不挤动列表。做成了的消息过一会儿自己收起，出错的留着。
@@ -177,6 +204,7 @@
     function chrome(subpage) {
       $(".mk-nav").hidden = subpage || view === "search";
       $(".mk-filters").hidden = subpage || view !== "search";
+      jumps.hidden = subpage || view !== "appearance";
       $('[data-mk="back"]').hidden = !subpage;
       $('[data-mk="find"]').hidden = subpage || view === "search";
       $('[data-mk="refresh"]').hidden = $('[data-mk="import"]').hidden = subpage;
@@ -257,25 +285,31 @@
         data = await request("list", { group_themes: true, ...args, offset: at });
         if (!Array.isArray(data?.items)) throw new Error("请在桌面版中使用插件市场");
         at += data.items.length;
-        rows.push(...data.items.flatMap(item => item.presets || item));
+        rows.push(...data.items.flatMap(item => item.presets ? item.presets.map(row => ({ ...row, bundled: true })) : item));
       } while (data.items.length && at < data.total && rows.length < most);
       return { ...data, items: rows, rest: Math.max(0, data.total - at) };
     }
     const reads = {
-      appearance: () => Promise.all(SHELVES.map(([slot]) => pull({ section: "appearance", category: slot }))),
+      // 旧后端不认识音效和字幕，那两组就不摆。
+      appearance: () => Promise.all(SHELVES.map(([slot]) => pull({ section: "appearance", category: slot, settings: true }).catch(err => {
+        if (err?.code === "BAD_REQUEST" && ["audio", "subtitle"].includes(slot)) return null;
+        throw err;
+      }))),
       avatars: () => Promise.all([pull({ section: "avatars", filter: "installed", thumbnails: true }), pull({ section: "avatars", thumbnails: true }, room)]),
       features: () => Promise.all([pull({ section: "features" })]),
       search: () => Promise.all([request("list", { query, filter, offset, thumbnails: true })])
     };
     const nameOf = (row, says) => `data-id="${esc(row.id)}" aria-label="${esc(row.name)}，${says}" title="${esc(row.name)} · ${says}"`;
-    const group = (title, note, body, more = "") => `<section class="mk-shelf" aria-label="${title}">
+    const group = (title, note, body, more = "", slot = "") => `<section class="mk-shelf" aria-label="${title}"${slot ? ` data-shelf="${slot}"` : ""}>
       <div class="mk-section-head"><h4>${title}</h4><small>${note}</small>${more}</div>${body}</section>`;
 
     // 外观：一个位置一组，每格画的就是它真正的样子。点一下就换，没装的先在下面说明白再装。
     const looks = {
       theme: '<span class="mk-look mk-scheme" aria-hidden="true"><i></i><i></i><i></i></span>',
       seekbar: '<span class="mk-look mk-track" inert aria-hidden="true"><span class="yqk-seek-stack"><input type="range" class="yqk-range" style="--v:62%;--buf:84%"></span></span>',
-      danmaku: '<span class="mk-look mk-film" aria-hidden="true"><b>前方高能</b><b>哈哈哈哈哈</b><b>来了来了</b></span>'
+      danmaku: '<span class="mk-look mk-film" aria-hidden="true"><b>前方高能</b><b>哈哈哈哈哈</b><b>来了来了</b></span>',
+      subtitle: '<span class="mk-look mk-film mk-caption" aria-hidden="true"><b>那颗星星真亮</b></span>',
+      audio: '<span class="mk-look mk-eq" aria-hidden="true"></span>'
     };
     function card(slot, row) {
       const state = !row.compatible ? "bad" : row.enabled ? "on" : !row.installed ? "new" : row.needs_grant ? "grant" : "off";
@@ -289,16 +323,17 @@
     }
     function shelves() {
       return SHELVES.map(([slot, title, none], n) => {
-        const rows = page.parts[n].items.slice().sort((a, b) => b.compatible - a.compatible || !!b.settings - !!a.settings || (a.settings ? 0 : a.id < b.id ? -1 : 1));
+        if (!page.parts[n]) return "";
+        const rows = page.parts[n].items.slice().sort((a, b) => b.compatible - a.compatible || !!b.bundled - !!a.bundled || (a.bundled ? 0 : a.id < b.id ? -1 : 1));
         const now = rows.find(row => row.enabled), offered = rows.find(row => row.id === picked[slot] && !row.installed);
         const shown = opened.has(slot) ? rows : rows.filter((row, i) => i < FEW || row.installed || row === offered);
-        const plain = `<div class="mk-card is-${slot} is-plain" data-keep="plain-${slot}" data-state="${now ? "off" : "on"}">${slot === "seekbar" ? '<span class="mk-look mk-track" aria-hidden="true"><i></i></span>' : looks[slot]}
-          <button type="button" class="mk-pick" data-mk="plain" data-slot="${slot}" aria-pressed="${!now}" aria-label="${title}用默认的" title="换回默认"><strong>默认</strong></button>
+        const plain = `<div class="mk-card is-${slot} is-plain" data-keep="plain-${slot}" data-plain="${slot}" data-state="${now ? "off" : "on"}">${slot === "seekbar" ? '<span class="mk-look mk-track" aria-hidden="true"><i></i></span>' : looks[slot]}
+          <button type="button" class="mk-pick" data-mk="plain" data-slot="${slot}" aria-pressed="${!now}" aria-label="${title}用默认的" title="换回${none}"><strong>${slot === "audio" ? "原声" : "默认"}</strong></button>
           <span class="mk-flag" aria-hidden="true">${glyph("check", 11)}</span></div>`;
         const tune = now && !page.damaged ? btn("settings", glyph("adjust", 14) + "调整", "quiet mk-tune", `data-id="${esc(now.id)}" aria-label="调整${esc(now.name)}"`) : "";
         return group(title, now ? esc(now.name) : none, `<div class="mk-cards" role="group" aria-label="选择${title}">${plain}${shown.map(row => card(slot, row)).join("")}</div>` +
           (opened.has(slot) || rows.length > shown.length ? btn("expand", opened.has(slot) ? "收起" : `展开全部 ${rows.length} 款`, "quiet mk-expand", `data-slot="${slot}"`) : "") + (offered ? offer(offered) : "") +
-          (now && slot === "danmaku" && !enabled("danmaku") ? `<p class="mk-warning mk-dependency">内置弹幕关着，这套样式先不生效。${btn("enable-danmaku", "开启内置弹幕", "plain")}</p>` : ""), tune);
+          (now && slot === "danmaku" && !enabled("danmaku") ? `<p class="mk-warning mk-dependency">内置弹幕关着，这套样式先不生效。${btn("enable-danmaku", "开启内置弹幕", "plain")}</p>` : ""), tune, slot);
       }).join("");
     }
     const offer = row => `<div class="mk-offer" data-market-id="${esc(row.id)}"><p>${esc(row.description)}</p>
@@ -387,6 +422,10 @@
       const seq = serial;
       for (const [node, sample] of live) if (!node.isConnected) { sample.destroy(); live.delete(node); }
       for (const img of content.querySelectorAll(".mk-face img")) img.decode().then(() => crisp(img, img.naturalWidth, img.naturalHeight), () => img.replaceWith(symbolNode("avatar")));
+      for (const [slot, draw] of [["audio", node => drawEq(node, RAW)], ["subtitle", node => caption(node, PLAIN, 44, 3.1)]]) {
+        const node = content.querySelector(`[data-plain="${slot}"]:not([data-look])`);
+        if (node) { node.dataset.look = "plain"; draw(node); }
+      }
       for (const node of content.querySelectorAll(".mk-card[data-market-id]")) {
         const row = items.get(node.dataset.marketId);
         let settings = row.settings;
@@ -396,6 +435,8 @@
         if (!settings || !node.isConnected || node.dataset.look === key) continue;
         node.dataset.look = key;
         if (row.kind === "theme") global.YqkAppearance?.theme(node, settings);
+        else if (row.kind === "audio") drawEq(node, settings);
+        else if (row.kind === "subtitle") caption(node, settings, 44, 3.1);
         else if (row.kind === "danmaku") {
           node.style.setProperty("--dm-size", settings.size);
           node.style.setProperty("--dm-opacity", settings.opacity);
@@ -407,6 +448,7 @@
         }
       }
     }
+    const drawEq = (node, v) => { node.querySelector(".mk-eq").innerHTML = spectrum(v); };
     const symbolNode = kind => { const box = document.createElement("template"); box.innerHTML = glyph(kind, 28); return box.content; };
     // 像素图按屏幕像素的整数倍放，点才一样大。
     function crisp(el, w, h) {
@@ -414,9 +456,24 @@
       el.style.width = w * n / k + "px";
       el.style.height = h * n / k + "px";
     }
+    // 外观页组多了要往下翻，上面那排小标签点一下跳过去，翻到哪组哪个亮。
+    // 靠底的组翻不到顶上，所以刚点的一直亮着，自己再翻才重新认。
+    let aim = "";
+    function follow() {
+      if (jumps.hidden) return;
+      const all = [...content.querySelectorAll("[data-shelf]")], top = content.getBoundingClientRect().top + 16;
+      const end = content.scrollTop > 0 && content.scrollTop + content.clientHeight >= content.scrollHeight - 2;
+      const now = aim || (end ? all.at(-1) : all.filter(el => el.getBoundingClientRect().top <= top).at(-1) || all[0])?.dataset.shelf;
+      for (const el of jumps.children) {
+        const on = String(el.dataset.slot === now);
+        if (el.getAttribute("aria-current") !== on) el.setAttribute("aria-current", on);
+      }
+    }
+    content.addEventListener("scroll", follow, { passive: true });
+    for (const kind of ["wheel", "pointerdown", "keydown"]) content.addEventListener(kind, () => { aim = ""; }, { passive: true });
     function renderPage(keepPosition) {
       const top = content.scrollTop;
-      items = new Map(page.parts.flatMap(part => part.items).map(row => [row.id, row]));
+      items = new Map(page.parts.flatMap(part => part ? part.items : []).map(row => [row.id, row]));
       const issue = page.blocked ? esc(page.blocked) : `插件存档损坏，已隔离异常记录。${btn("repair", "备份并修复")}`;
       repaint((page.damaged ? `<div class="mk-warning">${issue}</div>` : "") +
         page.warnings.map(w => `<p class="mk-warning">${esc(w)}</p>`).join("") +
@@ -430,6 +487,9 @@
         el.querySelector("small").textContent = all.length ? sum({ all: "total", installed: "installed", updates: "updates" }[el.dataset.filter]) : "";
       }
       content.scrollTop = keepPosition ? top : 0;
+      if (view === "appearance") SHELVES.forEach((_, n) => { jumps.children[n].hidden = !page.parts[n]; });
+      if (!keepPosition) aim = "";
+      follow();
       dress();
       renderClock(page.clock, true);
     }
@@ -447,7 +507,7 @@
         for (let n = 0; n < 3; ++n) {
           parts = await reads[view]();
           if (dead || seq !== serial) return;
-          if (parts.every(part => part?.revision === parts[0]?.revision)) break;
+          if (parts.every(part => !part || part.revision === parts[0]?.revision)) break;
         }
         if (!Array.isArray(parts[0]?.items)) throw new Error("请在桌面版中使用插件市场");
         if (view === "search" && !parts[0].items.length && offset) { offset = 0; return list(); }
@@ -461,8 +521,8 @@
         fail(err);
       } finally { clearTimeout(slow); }
     }
-    function slider(key, settings) {
-      const [name, min, max, step, unit] = fields[key];
+    function slider(key, settings, kind) {
+      const [name, low, high, step, unit] = fields[key], [min, max] = LIMITS[kind]?.[key] || [low, high];
       const val = Math.round(settings[key] * scale(key) * 100) / 100;
       return `<label class="mk-slider${["hue", "mine", "base"].includes(key) ? " is-hue" : ""}"><span>${name}</span>
         <input type="range" name="${key}" min="${min}" max="${max}" step="${step}" value="${val}" aria-label="${name}" aria-valuetext="${val}${unit}">
@@ -537,6 +597,10 @@
         <i class="mk-rail"></i>
         <span class="yqk-btn sm primary">继续播放</span><span class="yqk-btn sm plain">加入片单</span><em>自己看</em>
       </div><small class="mk-tint-note">当前是${getComputedStyle(root).colorScheme === "dark" ? "深色" : "浅色"}外观下的效果，另一种外观会自动换成对应的深浅。</small>`;
+      if (kind === "audio") return `<div class="mk-sound" aria-hidden="true"><div class="mk-eq"></div><div class="mk-eq-names"><span>低音</span><span>人声</span><span>高音</span></div></div>
+        <small class="mk-tint-note">示意图，虚线是最响能到哪。只改这台电脑播放的声音，朋友听到的不变，系统音量也不动。</small>`;
+      if (kind === "subtitle") return `<div class="mk-screen mk-caption" aria-hidden="true"><b>那颗星星真亮。<br>旁边的人也看见了吗？</b></div>
+        <small class="mk-tint-note">画面下半截的样子，大小按比例。只改普通文字字幕，自带样式的字幕、图形字幕和弹幕保持原样。同时显示双语字幕时先不生效。</small>`;
       if (!barKinds.includes(kind) || !global.YqkSeekbar) return "";
       return `<div class="mk-bars">
         <div class="yqk-seek-stack" inert aria-hidden="true">
@@ -549,6 +613,9 @@
     function paintPreview(values) {
       const card = $(".mk-tint"), box = $(".mk-bars"), kind = detail?.manifest.kind;
       if (card) global.YqkAppearance.theme(card, values);
+      const eq = $(".mk-sound .mk-eq"), screen = $(".mk-screen");
+      if (eq) eq.innerHTML = spectrum(values);
+      if (screen) caption(screen, values, (screen.clientHeight || 166) * 1.6);      // 只摆画面下面一大半，字才看得清
       if (!box) return;
       if (sample?.box !== box) {
         sample?.destroy();
@@ -570,7 +637,7 @@
       const perms = m.permissions.map(key => `<label><input type="checkbox" value="${key}" ${d.grants.includes(key) ? "checked" : ""}>${permissions[key]}</label>`);
       const controls = m.kind === "avatar" ? "" : `<div class="mk-section"><div class="mk-section-head"><h4>插件设置</h4>${btn("defaults", "恢复默认", "quiet")}</div>
         ${intervals}
-        <div class="mk-values">${Object.keys(fields).filter(key => Object.hasOwn(d.settings, key)).map(key => slider(key, d.settings)).join("")}</div>
+        <div class="mk-values">${Object.keys(fields).filter(key => Object.hasOwn(d.settings, key)).map(key => slider(key, d.settings, m.kind)).join("")}</div>
         <div class="mk-buttons">${btn("save", "保存设置", "plain", "disabled")}</div>
       </div>`;
       return `${controls}<div class="mk-section"><h4>本机权限</h4><div class="mk-grants">${perms.join("")}</div>
@@ -838,6 +905,14 @@
           offset = 0;
           return list();
         case "reset": return selectTab("search");
+        case "jump": {
+          const shelf = content.querySelector(`[data-shelf="${slot}"]`);
+          if (!shelf) return;
+          aim = slot;
+          shelf.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+          if (target.matches(":focus-visible")) shelf.querySelector(".mk-pick")?.focus({ preventScroll: true });     // 键盘按下去的，焦点跟着进那一组
+          return follow();
+        }
         case "expand":
           if (!opened.delete(slot)) opened.add(slot);
           renderPage(true);
@@ -847,9 +922,9 @@
           room += 24;
           return list(true);
         case "plain": {
-          const now = page.parts.flatMap(part => part.items).find(r => r.enabled && slotOf(r.kind) === slot);
+          const now = [...items.values()].find(r => r.enabled && slotOf(r.kind) === slot);
           picked[slot] = null;
-          return now ? modify("toggle", { id: now.id, enabled: false }, "已换回默认") : renderPage(true);
+          return now ? modify("toggle", { id: now.id, enabled: false }, slot === "audio" ? "已换回原声" : "已换回默认") : renderPage(true);
         }
         case "pick":
           if (row.installed && row.compatible && !row.needs_grant && !page.damaged) {

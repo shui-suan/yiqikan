@@ -174,6 +174,31 @@ async def presets(panel, player):
     assert not (await call(player, "market.detail", id="yiqikan.night"))["enabled"]
     print("通过  主题按真实配色排开，点选不自动安装，装过的一点就换，参数各自保留，「默认」换回来")
 
+    quiet, voice, caption = ('.mk-card[data-market-id="yiqikan.%s"]' % name for name in ("quiet", "dialogue", "captions"))
+    for card in (quiet, caption, voice):
+        await tap(panel, card + " .mk-pick")
+        await button(panel, "quick")
+        await ready(panel, card + '[data-state="on"]')
+    await ready(panel, quiet + '[data-state="off"]')
+    slots = (await call(player, "market.list"))["slots"]
+    assert slots["audio"]["id"] == "yiqikan.dialogue" and slots["subtitle"]["id"] == "yiqikan.captions", slots
+    await inspect(panel, "sound-and-captions")
+    await tap(panel, caption + " [data-mk=detail]")
+    await change(panel, "[name=position]", 88, "input")
+    await change(panel, "[name=background]", 45, "input")
+    await inspect(panel, "caption-settings")
+    await button(panel, "save")
+    saved = (await call(player, "market.detail", id="yiqikan.captions"))["settings"]
+    assert saved == {"size": 42, "outline": 2.6, "position": 88, "background": .45}, saved
+    await button(panel, "back")
+    await tap(panel, quiet + " .mk-pick")
+    await ready(panel, quiet + '[data-state="on"]')
+    await tap(panel, ".mk-card.is-audio [data-mk=plain]")
+    await ready(panel, '.mk-card.is-audio.is-plain[data-state="on"]')
+    slots = (await call(player, "market.list"))["slots"]
+    assert "audio" not in slots and slots["subtitle"]["id"] == "yiqikan.captions", slots
+    print("通过  音效和字幕互不影响，同组一点就换，滑条按各自的单位保存，可换回原声")
+
 
 async def slow_catalog(panel, player):
     """Hold only the network reply. All plugin operations use the actual local bridge."""

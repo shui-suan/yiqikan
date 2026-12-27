@@ -78,6 +78,7 @@ def programs(group, env):
         yield accept("hall_peers")
         yield accept("desktop_wardrobe")
         yield desktop("live")
+        yield desktop("sleep")
     if group == "single":
         yield desktop("browse", "--zip")
         yield desktop("drop")

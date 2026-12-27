@@ -565,3 +565,47 @@
 .mk-figure small { display: block; margin-block: 4px 9px; }
 .mk-figure select { max-width: 100%; min-width: min(100%, 86px); }
 .yqk-market .mk-costume-note { margin-top: 8px; font-size: 12px; color: var(--mk-muted); }
+
+/* 音效：一排频段。抬高的几条用强调色，虚线是最响能到哪 */
+.mk-eq { position: relative; display: flex; align-items: flex-end; gap: 3px; }
+.mk-card .mk-eq { height: 34px; }
+.mk-eq i { flex: 1; min-width: 0; border-radius: 1.5px 1.5px 0 0; background: color-mix(in srgb, var(--yqk-text) 34%, transparent); transition: height .16s var(--yqk-curve-out); }
+.mk-eq i.up { background: var(--mk-ink); }
+.mk-roof { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed color-mix(in srgb, var(--mk-ink) 70%, transparent); }
+.mk-sound { margin-top: 12px; padding: 14px 16px 8px; border: 1px solid var(--yqk-line); border-radius: 10px; background: var(--yqk-surface-input); }
+.mk-sound .mk-eq { height: 92px; gap: 5px; }
+.mk-eq-names { display: grid; grid-template-columns: 4fr 5fr 5fr; margin-top: 6px; font-size: 11px; color: var(--mk-muted); text-align: center; }
+/* 字幕：大小、描边、位置和黑底都按画面比例来 */
+.mk-caption b {
+  position: absolute;
+  left: 50%;
+  bottom: var(--cap-up);
+  width: max-content;
+  max-width: 96%;
+  translate: -50% 0;
+  padding: 0 .28em;
+  font: 600 var(--cap-size)/1.32 var(--yqk-font-sans);
+  text-align: center;
+  color: #fff;
+  opacity: 1;
+  text-shadow: none;
+  -webkit-text-stroke: var(--cap-line) #000;
+  paint-order: stroke fill;
+  background: rgb(0 0 0 / var(--cap-back));
+}
+.mk-card .mk-caption b { left: 50%; top: auto; }
+.mk-screen {
+  position: relative;
+  margin-top: 12px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 71% 62%, #fff3cf 0 7%, #ffd79a55 7.5% 15%, transparent 26%),
+    linear-gradient(#1b2342, #4a4168 42%, #b5706a 70%, #f0c58a 84%, #c99a74);
+}
+/* 外观页的跳转标签，在滚动区外面，不用铺底色。窗口太矮时让给内容 */
+.mk-jump { display: flex; flex-shrink: 0; gap: 2px; padding: 6px calc(var(--mk-gutter) - 4px) 0; }
+.yqk-market .mk-jump .yqk-btn { flex: 1; height: 24px; min-height: 0; padding: 0 4px; border-radius: 99px; font-size: 11.5px; color: var(--mk-muted); }
+.yqk-market .mk-jump .yqk-btn[aria-current=true] { background: var(--mk-tint); color: var(--mk-ink); font-weight: 600; }
+@media (max-height: 480px) { .mk-jump { display: none; } }

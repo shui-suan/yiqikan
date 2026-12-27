@@ -184,6 +184,7 @@
       wide: false,
       pip: false,
       locked: false,
+      sleep: null,           // 睡前定时，后端给的完整状态
       drawer: null,          // null | { type: "open"|"url"|"trust"|"create"|"join"|"invite"|"share"|"leave"|"disable_sync"|"plugins"|"settings"|"trash", ... }
       toast: null,
       loadingLabel: "",
@@ -1573,6 +1574,7 @@
     function applySnapshot(snap) {
       if (!snap || typeof snap !== "object") return;
       if (snap.playback) applyPlayback(snap.playback);
+      st.sleep = snap.sleep && typeof snap.sleep.active === "boolean" ? snap.sleep : null;      // 旧后端没有睡前定时
       if (snap.queue !== undefined) st.queue = normalizeQueuePage(snap.queue);
       if (snap.current_id !== undefined) st.currentId = snap.current_id;
       applyHistory(snap.history || { enabled: false, items: [] });
@@ -1724,6 +1726,8 @@
           updateLandingPlaybackText();
         }
         hall?.update();
+      } else if (type === "sleep.updated") {
+        if (st.sleep && typeof payload?.active === "boolean") { st.sleep = payload; tools.sleepChanged(); }
       } else if (type === "appearance.updated") {
         applyAppearance(payload || {});
       } else if (type === "queue.updated") {
@@ -2499,6 +2503,7 @@
         const playerOpen = wantPlayerStage();
         const glyph = st.playback.paused ? "play" : "pause", live = st.playback.live;
         const skip = (act, text, title, cls) => live ? "" : '<button type="button" class="yqk-btn quiet ' + cls + 'yqk-num" data-act="' + act + '" title="' + title + '">' + text + '</button>';
+        const bed = '<button type="button" class="yqk-btn quiet sm yqk-sleep-chip" data-act="sleep-cancel" title="睡前定时，点一下取消"' + (tools.sleepLabel() ? "" : " hidden") + '>' + icon("sleep", 14) + '<span class="yqk-num">' + tools.sleepLabel() + '</span></button>';
         const latest = live && !st.playback.ended ? '<button type="button" class="yqk-btn quiet sm" data-act="ctrl-live" title="跳到最新画面，只影响自己">回到最新</button>' : "";
         blocks.push(
           '<section class="yqk-mini-bar' + (isPanelOnly ? " is-panel-only" : "") + '">' +
@@ -2515,7 +2520,7 @@
                       : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
                     skip("ctrl-back10", "-5", "后退 5 秒", "sm ") +
                     '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
-                    skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest
+                    skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest + bed
                   : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '回到大画面</button>') +
               '</div>' +
             '</div>' +
@@ -4528,6 +4533,16 @@
           catch (err) { showToast("error", (err && err.message) || "暂停/播放失败"); }
           return;
         case "ctrl-live": return goLive();
+        case "sleep-cancel":
+          if (!st.sleep?.active) return;
+          try {
+            st.sleep = await client.request("sleep.cancel", { rev: st.sleep.rev });
+            showToast("info", "已取消睡前定时");
+          } catch (err) {
+            showToast("error", err?.code === "STALE_TIMER" ? "定时刚被另一扇窗改过，请看清楚再取消" : err?.message || "没能取消定时");
+          }
+          tools.sleepChanged();
+          return;
         // 正在看片就弹在画面上，否则用抽屉。再按一次收起
         case "open-keys":
           if (st.drawer?.type === "keys") closeDrawer();
@@ -5142,6 +5157,13 @@
       }
     }
 
+    // 面板上的定时小标，每秒最多改一次字。
+    elShell.addEventListener("yqk-sleep", () => {
+      const chip = elLanding.querySelector(".yqk-sleep-chip"), text = tools.sleepLabel();
+      if (!chip) return;
+      if (chip.hidden === !!text) chip.hidden = !text;
+      if (chip.lastElementChild.textContent !== text) chip.lastElementChild.textContent = text;
+    });
     root.addEventListener("click", onRootClick);
     document.addEventListener("keydown", onKeyDown);
     // 按下中键默认会进入自动滚动，拦掉。松开才算一次，拆开后整层都在 body 上，所以听 document。
