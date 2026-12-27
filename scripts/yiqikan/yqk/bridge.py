@@ -19,6 +19,8 @@ import re
 import secrets
 import shutil
 import time
+from collections import deque
+from functools import partial
 
 from . import plugin as plugins_
 from . import queue_store
@@ -44,6 +46,7 @@ OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
             "volume", "mute", "brightness", "height", "vid", "secondary-sub-visibility"]
 IDLE_MEDIA = {"path": None, "duration": None, "file-size": None, "media-title": None,
               "height": None, "vid": None, "eof-reached": False, "paused-for-cache": False}
+SUBSTITUTE_ENTRY = "user-data/yiqikan-substitute-entry"
 LOAD_TIMEOUT = 25.0            # the browser pauses its own video after our answer
 LINK_TIMEOUT = 8.0
 LINK_WORKERS = 4
@@ -138,6 +141,10 @@ class Bridge:
         self.entry = None               # mpv's number for the file it is opening / playing
         self._removed_entries = None    # suppress queued mpv events until the next start-file
         self._share_source = None       # (mpv id, confirmed path, original target), never serialized
+        # A late load can outlive its room. Keep only opaque player ids here,
+        # independent of the room's short-lived substitute binding.
+        self._substitute_entries = deque(maxlen=16)
+        self._substitute_pending = None
         self._needs_title = False
         self._quality = QualitySwitch(self)
         self.sleep_timer = SleepTimer(self)
@@ -650,6 +657,23 @@ class Bridge:
             entry = self._redirects[entry]
         return entry
 
+    def mark_substitute(self, entry, target):
+        if type(entry) is int:
+            self._substitute_entries.append(entry)
+            # The Python side can restart while mpv keeps the current file.
+            # Remember only its mpv id, never the path, room or calibration.
+            self.mpv.send_nowait("set_property", SUBSTITUTE_ENTRY, entry)
+        else:
+            # Older loadfile replies and lost acknowledgements carry no id.
+            self._substitute_pending = media_id(key_of(item_for(target)))
+
+    def is_substitute(self):
+        if self.entry is not None and self.entry in self._substitute_entries:
+            return True
+        path = self.m.get("path")
+        return bool(self._substitute_pending and path and not is_url(path)
+                    and self._substitute_pending == media_id(key_of(item_for(path))))
+
     def is_load(self, ld, path):
         """Is the file that has just been loaded the one `ld` asked for?"""
         if ld.get("entry") is not None and self.entry is not None:
@@ -670,6 +694,9 @@ class Bridge:
                 return False
         path = await self.mpv.get("path")
         self.m["path"] = path
+        if self._substitute_pending and self.is_substitute() and type(self.entry) is int:
+            self.mark_substitute(self.entry, path)
+            self._substitute_pending = None
         await self._check_title()
         self._overlays.clear()             # mpv drops external tracks with the file
         self._danmaku_visible = None
@@ -696,11 +723,11 @@ class Bridge:
         if ld is not None:
             self._remember_item(ld)
             self._settle(ld, {"status": "loaded", "item_id": self.item_id, "driver": "mpv"})
-        elif not self._owned():
+        elif not self._owned() and not self.is_substitute():
             self._match_item(path)
         if self._owned():
             self.item_id = None            # a room is in charge of this one
-        if not self.live_window.live:
+        if not self.live_window.live and not self.is_substitute():
             self.history.begin(ld["item"] if ld is not None else item_for(path) if path else None,
                                self.m.get("media-title"))
         if self.m.get("vid") is False:
@@ -768,9 +795,13 @@ class Bridge:
             pos = await self.mpv.get("time-pos")
             index = await self.mpv.get("playlist-pos")
             entry = await self.mpv.get("playlist/%d/id" % index) if type(index) is int and index >= 0 else None
+            marked = await self.mpv.get(SUBSTITUTE_ENTRY) if type(entry) is int else None
             if await self.mpv.get("path") != path:
                 return
-            self._match_item(path, prefer_current=True)
+            if type(marked) is int and marked == entry:
+                self._substitute_entries.append(entry)
+            else:
+                self._match_item(path, prefer_current=True)
             if self.entry is None and type(entry) is int and type(pos) in (int, float):
                 self.entry = entry
                 self.m["path"] = path
@@ -780,7 +811,7 @@ class Bridge:
                 await self.live_window.identify(self.mpv, path)
                 if self.live_window.live:
                     await self._mark_live()
-                elif self.history.enabled:
+                elif self.history.enabled and not self.is_substitute():
                     # Only resume an existing record. A deleted record must stay deleted.
                     try:
                         item = item_for(path)
@@ -814,6 +845,8 @@ class Bridge:
         if e.get("reason") == "redirect" and e.get("playlist_insert_id") is not None:
             if len(self._redirects) > 50:
                 self._redirects.clear()
+            if e.get("playlist_entry_id") in self._substitute_entries:
+                self.mark_substitute(e["playlist_insert_id"], None)
             self._redirects[e.get("playlist_entry_id")] = e["playlist_insert_id"]
             return
         if e.get("reason") != "redirect":
@@ -1295,6 +1328,8 @@ class Bridge:
         src = self._comment_source()
         if not path:
             title = ""
+        elif self.is_substitute():
+            title = "本机替代片源"
         elif is_url(path):
             title = web_label(path, title)
         elif self.store.privacy == "hash":
@@ -1432,11 +1467,17 @@ class Bridge:
             await (self.enable_plugin if payload.get("enabled") else self.disable_plugin)(pid, remember=True)
             return {"plugins": self.plugin_states()}
         if kind == "plugin.call":
-            p = self.plugins.get(str(payload.get("plugin_id") or ""))
+            pid = str(payload.get("plugin_id") or "")
+            action = str(payload.get("action") or "")
+            method = action[5:] if action.startswith("room.") else action
+            if pid == "sync" and method in ("substitute", "source_offset"):
+                if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                    raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            p = self.plugins.get(pid)
             if p is None:
                 raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件，或者没有启用")
             args = payload.get("args")
-            return await p.on_call(str(payload.get("action") or ""), args if isinstance(args, dict) else {}) or {}
+            return await p.on_call(action, args if isinstance(args, dict) else {}) or {}
         if kind == "desktop.preferences" and origin == "entry:desktop":
             end, follow = payload.get("end", "stay"), payload.get("follow", "ready")
             if end not in ("stay", "next", "compact") or follow not in ("manual", "always", "ready"):
@@ -1587,9 +1628,11 @@ class Bridge:
     async def _bookmark(self, action, args):
         """Only the current VOD can be addressed. Never accept a path or room ID."""
         fields = {"list": (), "add": ("pos", "note", "highlight"), "remove": ("id",),
-                  "jump": ("id",), "export": ()}
+                  "jump": ("id",), "export": ("include_notes",)}
         if action not in fields or set(args) - {"entry", *fields[action]}:
             raise BridgeError("BAD_REQUEST", "无效的书签操作或参数")
+        if action == "export" and type(args.get("include_notes", False)) is not bool:
+            raise BridgeError("BAD_REQUEST", "请明确是否附带书签备注")
         if action in ("jump", "remove") and not isinstance(args.get("id"), str):
             raise BridgeError("BAD_REQUEST", "请选择当前影片的书签")
         entry = args.get("entry")
@@ -1635,11 +1678,12 @@ class Bridge:
                         or any(re.search(r"[@#]|\?(?!p=[0-9]{1,6}$)", url)
                                for url in (source, path))):
                     title = ""
-            elif self.store.privacy == "hash":
+            elif self.store.privacy == "hash" or self.is_substitute():
                 title = ""
             else:
                 title = os.path.splitext(os.path.basename(source))[0]
-            text = await loop.run_in_executor(None, store.ticket, key, title)
+            export = partial(store.ticket, key, title, include_notes=args.get("include_notes", False))
+            text = await loop.run_in_executor(None, export)
             return {"entry": entry, "filename": "Yiqikan.md", "markdown": text}
         if action == "jump":
             mark = await loop.run_in_executor(None, store.get, key, args["id"])

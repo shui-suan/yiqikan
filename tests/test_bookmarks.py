@@ -135,6 +135,41 @@ class BookmarksTest(unittest.TestCase):
         self.assertLess(out.index("00:00:00.001"), out.index("01:00:21.123"))
         for leak in ("secret", "SECRET", "YQK4", "x" * 43, "00:00:05.670", self.key, mark["id"]):
             self.assertNotIn(leak, out)
+            self.assertNotIn(leak, self.store.ticket(self.key, "影片", include_notes=True))
+
+    def test_ticket_notes_are_opt_in_and_plain_text(self):
+        note = "伏笔：<b>惊喜</b> & **敲黑板** [回看](这里) | @friend"
+        self.store.add(self.key, 42, note, highlight=True)
+        self.store.add(self.key, 43)
+        self.store.add(self.key, 44, "回到 12:34 用 1.5 倍速。留意对白")
+        self.store.add(self.key, 45, "It's a quote. #24")
+        self.store.add(self.other, 44, "不属于这里")
+        plain = self.store.ticket(self.key, "测试")
+        self.assertEqual(plain, self.store.ticket(self.key, "测试", include_notes=False))
+        self.assertNotIn("伏笔", plain)
+        rich = self.store.ticket(self.key, "测试", include_notes=True)
+        self.assertIn(r"高能 01 · 伏笔：&lt;b&gt;惊喜&lt;/b&gt; &amp; \*\*敲黑板\*\* \[回看\]\(这里\) \| \@friend", rich)
+        self.assertIn("书签 02\n", rich)
+        self.assertIn("回到 12:34 用 1.5 倍速。留意对白", rich)
+        self.assertIn(r"It&#x27;s a quote. \#24", rich)
+        self.assertNotIn("不属于这里", rich)
+        self.assertEqual(self.store.page(self.key)["items"][0]["note"], note)
+        for bad in (0, 1, [], {}, "true", None):
+            with self.assertRaises(BridgeError) as failure:
+                self.store.ticket(self.key, "测试", include_notes=bad)
+            self.assertEqual(failure.exception.code, "BAD_REQUEST")
+
+    def test_notes_suppress_entire_sensitive_fragments(self):
+        for note in (r"路径 C:\Users\SECRET x\episode", "文件 /home/me/SECRET", "共享 \\\\NAS\\SECRET",
+                     "ＹＱＫ４－local SECRET", "1.2.3.4:1111 SECRET", "host.example/watch?auth=SECRET",
+                     "https://site.test/v?token=SECRET", "file%3A%2FSECRET", "[点开](javascript:SECRET)",
+                     "token=SECRET", "邀请码 SECRET", "h\u200dttps：／／safe。example／SECRET",
+                     "token = SECRET", "password: SECRET", "Authorization: Bearer SECRET"):
+            self.store.add(self.key, 1, note)
+        rich = self.store.ticket(self.key, "测试", include_notes=True)
+        self.assertNotIn("SECRET", rich)
+        self.assertNotIn("Users", rich)
+        self.assertIn("已隐藏", rich)
 
     def test_unsafe_title_is_replaced_whole(self):
         for value in (None, 42, [], "x" * 121, r"标题 C:\private\clip.mkv", r"\\NAS\movies",

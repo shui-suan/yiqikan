@@ -125,7 +125,7 @@ class CatchupMixin:
             return
         self._review = None
         if self._same_video() and pos is not None and math.isfinite(pos):
-            gap = self._expected() - pos
+            gap = self._projected() - pos
             if gap > TOLERANCE:
                 rate, eta = plan(gap, self.rs["paused"], self.m["duration"] - self._expected(),
                                  room_rate=self.rs.get("rate", 1.0))
@@ -143,7 +143,7 @@ class CatchupMixin:
         self._need_room()
         pos = await self.mpv.get("time-pos")
         if (self._chase or not self._same_video() or str(args.get("id")) != str(self.current)
-                or pos is None or not math.isfinite(pos) or pos - self._expected() <= TOLERANCE):
+                or pos is None or not math.isfinite(pos) or pos - self._projected() <= TOLERANCE):
             raise BridgeError("BAD_REQUEST", "请在同一部影片且个人进度领先时使用")
         self._chase = Replay(self.current, self.bridge.entry, self.user_speed,
                              waiting=True, was_paused=bool(self.m.get("pause")))
@@ -165,7 +165,7 @@ class CatchupMixin:
             raise BridgeError("BAD_REQUEST", "请在房间同一部影片里回看，或选择立即同步")
         if self._chase is None:
             pos = await self.mpv.get("time-pos")
-            if pos is None or not math.isfinite(pos) or self._expected() - pos < -TOLERANCE:
+            if pos is None or not math.isfinite(pos) or self._projected() - pos < -TOLERANCE:
                 raise BridgeError("BAD_REQUEST", "当前没有落后，或视频尚未就绪")
             self._review_sample(pos)
             if self._review and self._review["eta"] is None:
@@ -227,7 +227,7 @@ class CatchupMixin:
                 await self._end_chase("影片尚未就绪，已取消等待")
                 self._changed()
                 return
-            lead = pos - self._expected()
+            lead = pos - self._projected()
             if lead <= TOLERANCE:
                 await self._back()
                 self.ctx.toast("info", "已恢复房间同看")
@@ -240,7 +240,7 @@ class CatchupMixin:
         ch.suspended = bool(self._hold is not None or (self.m.get("pause") and not start)
                             or self.m.get("paused-for-cache")
                             or pos is None or not math.isfinite(pos))
-        gap = self._expected() - pos if pos is not None and math.isfinite(pos) else None
+        gap = self._projected() - pos if pos is not None and math.isfinite(pos) else None
         if ch.suspended:
             ch.revision = None
             if self._review:
