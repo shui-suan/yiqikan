@@ -104,6 +104,9 @@ check("播控收起后只留灯带，唤醒后银幕与座位不移动", async p
   assert.equal(idle.right, null);
   assert(idle.floor && idle.floor.height <= 6, "收起后保留约 3 像素高的地面灯带挖孔");
   await p.mouse.move(120, 220);
+  await p.waitForTimeout(150);
+  assert.equal(await p.locator("#yqk-shell.cinema.idle").count(), 1, "在银幕中间动不叫醒播控");
+  await p.mouse.move(120, 766 - 40);
   await p.waitForSelector("#yqk-shell.cinema:not(.idle)");
   await p.waitForTimeout(350);
   const back = await holes(p);
@@ -222,7 +225,7 @@ check("最窄窗口八人坐满时，按钮、状态牌和提示不挡脸，菜�
     const actors = [...YqkPreview.app.hall.stage.actors.values()];
     return actors.length === 8 && actors.every(a => a.spot && !a.walk);
   }, undefined, { timeout: 8000 });
-  await p.mouse.move(200,140);
+  await p.mouse.move(200, p.viewportSize().height - 30);
   const {left, right, screen} = await holes(p);
   assert(left && right && left.right < right.left, "提示未盖住按钮");
   assert(Math.max(left.bottom, right.bottom) < screen.top + screen.height * .35);

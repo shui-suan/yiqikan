@@ -1,12 +1,13 @@
-/* 放映路线：从片单里挑几部排成三到五层的路，画成一张羊皮纸地图，从下往上一层一层爬。
- * 走到哪、几票、抽中谁都由后端说了算，这里只画图和发话。定了哪部不等于开播，看没看完也由人来点。
- * 没开的盲盒只知道里面有几部。房间里点了先等房间回话，不自己先改。
+/* 放映路线：片单里挑几部排成三到五层的路，画成一张羊皮纸地图，从下往上一层一层爬。
+ * 点开就有一条排好的。一个人看，点哪部就放哪部，自己放完就上一层。
+ * 走到哪、几票、抽中谁都由后端说了算，这里只画图和发话。房间里由房主推进，正在放的没放完不打断，定下来的排到下一位。
  */
 (function (global) {
   "use strict";
-  const MIN = 3, MAX = 12, STEP = 88, HEAD = 40, FOOT = 34; // 挑几部；地图一层多高，顶上和底下各留多少
-  const KIND = { watch: "放映", fork: "岔路", blind: "盲盒" }, RELIC = { star: "星章", compass: "罗盘", moon: "月石" };
+  const MIN = 3, MAX = 12, QUICK = 6;                        // 挑几部；替人排好的那条最多六部
+  const KIND = { watch: "放映", fork: "岔路", blind: "盲盒" }, RELIC = { star: "星章", compass: "罗盘", moon: "月石" }, PRIZE = { watch: "star", fork: "compass", blind: "moon" };
   const make = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text != null) el.textContent = text; return el; };
+  const mix = list => { const out = [...list]; for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; };
 
   // 地图上的墨线图标，24×24
   const INK = {
@@ -29,25 +30,44 @@
     return `<svg class="sp-px px-${name}" viewBox="0 0 11 11" width="${size}" height="${size}" shape-rendering="crispEdges" aria-hidden="true">${Object.entries(runs).map(([k, d]) => `<path class="${k}" d="${d.join("")}"/>`).join("")}</svg>`;
   }
 
-  /** call(动作, 参数) 发给房间，label(影片) 取片名，play(范围, 编号) 去放它，changed() 列表上的入口要重画。 */
-  function create({ st, client, call, icon, label, notify, play, changed }) {
+  // 地图上只写认得出来的那一截：不要扩展名、画质标签和开头的压制组。全名悬停能看到
+  const TAG = /\s*[[【(（](?=[^\]】)）]*(?:\d{3,4}[pi]\b|[xh]\.?26[45]|hevc|\bavc\b|\baac\b|flac|\d+ ?bit|\bweb|\bbd|内嵌|内封|[简繁][体中日繁]|\bch[st]\b|\bjp[st]c\b|\b[0-9a-f]{8}\b))[^\]】)）]*[\]】)）]/gi;
+  function brief(name) {
+    const bare = name.replace(/\.(?:mkv|mp4|m4v|webm|avi|mov|wmv|flv|m2ts|ts|rmvb)$/i, "");
+    const cut = bare.replace(TAG, "").replace(/^\[(?!第?\d+[话集回]?\])[^\]]*\]\s*(?=[^\s[]|\[[^\]]*\]\s*\[)/, "").trim();
+    return cut.length > 1 ? cut : bare;
+  }
+
+  /** call(动作, 参数) 发给房间，label(影片) 取片名，play(范围, 编号, 还是不是它) 去放，changed() 列表上的入口要重画，passed(状态) 一个人看完了一层。 */
+  function create({ st, client, call, icon, label, notify, play, changed, passed }) {
     let mine = null, asking = false, view = null;            // mine 是一个人走的路线。没问到就是 null，入口不出现
-    const names = new Map();                                 // 排过的片名先记着，片单翻页或者移走以后还写得出来
+    let busy = "", warn = null, told = "";                   // 一次只做一件事，地图关了也接着做完；told 是片尾已经报过的那一层
+    const names = new Map(), waits = new Set(), last = {};   // 排过的片名先记着，片单翻页或者移走以后还写得出来；last 是上回画的样子，看哪些是刚变的
     const inRoom = scope => scope === "room";
     const state = scope => inRoom(scope) ? st.room.active && st.room.spire || null : mine;
-    const items = scope => inRoom(scope) ? st.room.playlist || [] : st.queue.items;
+    const idOf = (scope, it) => inRoom(scope) ? Number(it.id) : String(it.id);
+    const items = scope => (inRoom(scope) ? st.room.playlist || [] : st.queue.items).filter(it => !inRoom(scope) || Number.isSafeInteger(Number(it.id)) && Number(it.id) > 0);
     const boss = scope => !inRoom(scope) || Boolean(st.room.isHost || st.room.hosting);
-    const walking = s => s?.phase === "choosing" || s?.phase === "watching";
+    const walking = s => s?.phase === "choosing" || s?.phase === "watching", layer = s => s.layers[s.level - 1];
+    /** 这一层定了哪部。还没定就是 null。 */
+    const bound = s => s?.phase === "watching" ? s.path[s.level - 1].selected : null;
+    const current = scope => String((inRoom(scope) ? st.room.currentItemId : st.currentId) ?? "");
+    /** 眼下没有片子在放，或者已经放到头。 */
+    const free = scope => !current(scope) || (inRoom(scope) ? st.room.clock?.ended === true : !st.playback.loaded || Boolean(st.playback.ended));
+    /** 这部眼下怎样："on" 正在放，"end" 放到头了，空的就是没在放。 */
+    const airing = (scope, id) => String(id) !== current(scope) || !inRoom(scope) && !st.playback.loaded ? "" : free(scope) ? "end" : "on";
     const key = (scope, id) => (inRoom(scope) ? st.room.session : "me") + ":" + id;
     const title = (scope, id) => names.get(key(scope, id)) || "片单里没有这部了";
     const learn = scope => { for (const it of items(scope)) names.set(key(scope, it.id), label(it)); };
     const ask = (scope, op, more = {}) => inRoom(scope) ? call("room.spire", { op, room_session: st.room.session, ...more }) : client.request("spire.session", { op, ...more });
 
     function took(next) {
-      if (JSON.stringify(next) === JSON.stringify(mine)) return;
+      const old = mine;
+      if (JSON.stringify(next) === JSON.stringify(old)) return;
       mine = next;
       view?.changed("personal");
       changed();
+      if (old?.phase === "watching" && next?.path[old.level - 1]?.reward) passed(next);
     }
     /** 一个人的路线只在内存里，打开时问一次。旧后端不认识就当没有。 */
     async function refresh(scope = "personal") {
@@ -61,146 +81,217 @@
       try { const got = await ask(scope, "get"); if (got?.phase) took(got); } catch (_) { took(null); } finally { asking = false; }
     }
 
-    /** 列表上面那条细入口。没排的时候只占一行字。 */
+    /** 哪一项正占着，说清楚，再给个去处理的按钮。 */
+    function why(scope, err) {
+      if (err?.code === "BALLOT_OPEN") return { text: "投票选片还开着，先开牌或取消，再走路线。", go: ["act", "drawer-ballot", "去看投票"] };
+      if (/^CHAIN/.test(err?.code)) return { text: "大家正在接龙，先结束接龙，再走路线。", go: boss(scope) && st.room.chain?.round ? ["sp", "unchain", "结束接龙"] : null };
+      return { text: err?.message || "没有成功，请再试一次" };
+    }
+    /** 等房间把新的一步发回来。换了房间或者等不到就算没成，按钮都还在，绝不自己重发。 */
+    const heard = moved => new Promise(done => {
+      const room = st.room.session, end = ok => { waits.delete(look); clearTimeout(timer); done(ok); };
+      const look = () => { if (st.room.session !== room) end(false); else if (moved(state("room"))) end(true); };
+      const timer = setTimeout(end, 2500, false);
+      waits.add(look);
+      look();
+    });
+    /** 走一步，新状态回来才算成。 */
+    async function step(scope, op, more = {}) {
+      const s = state(scope), was = JSON.stringify(s), stays = op === "pick" || op === "submit";
+      if (!s || busy) return false;
+      let ok = false;
+      busy = op; warn = null;
+      view?.paint();
+      try {
+        const got = await ask(scope, op, { round: s.round, ...more });
+        if (inRoom(scope)) ok = await heard(now => stays ? JSON.stringify(now) !== was : now?.round !== s.round);
+        else { ok = true; took(got); }
+      } catch (err) {
+        if (/^STALE/.test(err?.code)) { warn = { text: "这一层刚变过，看看新的再点。" }; await refresh(scope); } else warn = why(scope, err);
+        if (!view) notify("warn", warn.text);
+      }
+      busy = "";
+      view?.paint();
+      return ok;
+    }
+    const show = (scope, id) => play(scope, id, () => bound(state(scope)) === id);
+    /** 一口气走到开播：只有一部的那层没什么可选，直接定下。本来就在放的不动它，房间里上一部没放完也不打断。 */
+    async function go(scope, op, more) {
+      if (op && !await step(scope, op, more)) return;
+      const s = state(scope);
+      if (s?.phase === "choosing" && layer(s).kind === "watch" && !await step(scope, "resolve")) return;
+      const id = bound(state(scope));
+      if (id != null && airing(scope, id) !== "on" && (!inRoom(scope) || free(scope))) show(scope, id);
+    }
+    /** 一个人看，片子自己放到头就算过了这一层，每层只报一次。房间里看没看完由房主说。 */
+    function ended() {
+      const id = bound(mine);
+      if (id == null || busy || st.role === "player" || told === mine.round || String(id) !== current("personal") || st.room.active && st.room.following) return;
+      told = mine.round;
+      step("personal", "complete");
+    }
+
+    /** 列表上面那条细入口，平时只占一行字。片子不够也留着，说清楚还差几部。 */
     function strip(scope) {
-      const s = state(scope), live = walking(s);
-      if (!s || !live && s.phase !== "finished" && (items(scope).length < MIN || !boss(scope))) return "";
-      const kind = live ? s.layers[s.level - 1].kind : "fork";
-      const text = live ? `放映路线 · 第 ${s.level} 层，共 ${s.layers.length} 层` : s.phase === "finished" ? "路线走完了" : "今晚怎么排";
-      const note = !live ? s.phase === "finished" ? "看看战报" : "挑几部排成一条路线" : s.phase === "watching" ? "正在看这一层" : kind === "fork" ? "二选一" : kind === "blind" ? "等着开盲盒" : "这一层待定";
-      return `<button type="button" class="sp-strip${live ? " live" : ""}" data-act="drawer-route" data-scope="${scope}">${pixel(live ? { watch: "star", fork: "compass", blind: "moon" }[kind] : s.phase === "finished" ? "star" : "compass")}<b>${text}</b><small>${note}</small>${icon("right", 13)}</button>`;
+      const s = state(scope), lack = MIN - items(scope).length;
+      const row = (cls, act, art, text, note) => `<button type="button" class="sp-strip${cls}" data-act="${act}" data-scope="${scope}">${pixel(art)}<b>${text}</b><small>${note}</small>${icon("right", 13)}</button>`;
+      if (walking(s)) {
+        const { kind } = layer(s);
+        return row(" live", "drawer-route", PRIZE[kind], `放映路线 · 第 ${s.level} / ${s.layers.length} 层`, s.phase === "watching" ? "正在看这一层" : { fork: "二选一", blind: "等着开盲盒", watch: "接着放下一部" }[kind]);
+      }
+      if (s?.phase === "finished") return row("", "drawer-route", "star", "路线走完了", "看看战报");
+      if (!s || !boss(scope)) return "";
+      return lack > 0 ? row(" short", inRoom(scope) ? "drawer-url" : "drawer-open", "compass", "今晚怎么排", `再加 ${lack} 部就能排`) : row("", "drawer-route", "compass", "今晚怎么排", "点开就有一条路线");
     }
 
     function mount(root, scope) {
-      let closed = false, picks = [], draft = null, held = null, open = false, again = false;       // 挑片和预览
-      let waiting = "", sure = false, warn = null, timer = 0, shown = "", before = null, report = null;
-      let url = "", name = "", take = null, session = st.room.session, seen = false;
-      const share = () => st.player?.capabilities?.share_text === true, now = () => state(scope), mineToRun = () => boss(scope);
-      const current = () => String((inRoom(scope) ? st.room.currentItemId : st.currentId) ?? "");
-      const idOf = it => inRoom(scope) ? Number(it.id) : String(it.id), fits = id => !inRoom(scope) || Number.isSafeInteger(id) && id > 0;
-      root.innerHTML = `<div class="lib-head"><strong class="ser-title"></strong><button type="button" class="yqk-btn quiet icon" aria-label="关闭" title="关闭 (Esc)" data-act="drawer-close">${icon("close", 15)}</button></div><div class="sp-body" tabindex="-1"></div><div class="sp-foot"></div>`;
-      const head = root.querySelector(".ser-title"), body = root.querySelector(".sp-body"), foot = root.querySelector(".sp-foot");
-      const btn = (op, text, cls = "plain", off = false) => { const b = make("button", "yqk-btn sm " + cls, text); b.type = "button"; b.dataset.sp = op; b.disabled = Boolean(waiting) || off; return b; };
-      const say = (text, cls = "bal-say") => make("p", cls, text);
+      let closed = false, draft = null, held = null, picks = null, open = false, again = false, asked = false;       // 排线：草稿、拿起来等着换的那部、自己挑的
+      let sure = false, shown = "", report = null, road = null, seen = "", url = "", name = "", take = null, session = st.room.session;
+      const room = inRoom(scope), share = () => st.player?.capabilities?.share_text === true;
+      warn = null;
+      root.innerHTML = `<div class="lib-head"><strong class="ser-title"></strong><span class="sp-shelf"></span><button type="button" class="yqk-btn quiet icon" aria-label="关闭" title="关闭 (Esc)" data-act="drawer-close">${icon("close", 15)}</button></div><div class="sp-body" tabindex="-1"></div><div class="sp-foot"></div>`;
+      const head = root.querySelector(".ser-title"), rack = root.querySelector(".sp-shelf"), body = root.querySelector(".sp-body"), foot = root.querySelector(".sp-foot");
+      const btn = (op, text, cls = "plain", off = false) => { const b = make("button", "yqk-btn sm " + cls, text); b.type = "button"; b.dataset.sp = op; b.disabled = Boolean(busy) || off; return b; };
+      const say = text => make("p", "bal-say", text);
 
       // ------------------------------------------------ 地图：开场在最下面，压轴在最上面
-      const wide = () => Math.min(360, Math.max(232, body.clientWidth - 4));
-      /** 这一层的节点横着摆在哪。单个的左右错开一点，像手画的。 */
-      const lanes = (kind, i, w) => kind === "fork" ? [w * .13 + (i % 2) * 6, w * .6 + (i % 2) * 6] : [w * [.36, .44, .33, .42, .38][i]];
-      const level = (i, n) => HEAD + (n - 1 - i) * STEP + 22;
-      /** 第 i 层走的是哪一边。还没定就是 null。 */
-      const went = (layers, s, i) => { const step = s?.path[i]; return !step ? null : layers[i].kind === "fork" ? layers[i].ids.indexOf(step.selected) : 0; };
-      function wires(layers, s, w, h) {
-        const n = layers.length;
-        let d = "";
-        for (let i = 0; i < n - 1; i++) {
-          const from = went(layers, s, i), to = went(layers, s, i + 1), y = level(i, n) - 25, z = level(i + 1, n) + (i + 1 === n - 1 ? 31 : 25);
-          lanes(layers[i].kind, i, w).forEach((x, a) => lanes(layers[i + 1].kind, i + 1, w).forEach((v, b) => {
-            const cls = from != null && a !== from || to != null && b !== to ? "miss" : to != null ? "on" : from != null && s.path[i].reward ? "next" : "", bend = (a + b + i) % 2 ? 7 : -7;
-            d += `<path class="${cls}" d="M${x.toFixed(1)} ${y}Q${((x + v) / 2 + bend).toFixed(1)} ${(y + z) / 2} ${v.toFixed(1)} ${z}"/>`;
-          }));
-        }
-        return `<svg class="sp-wires" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><filter id="sp-rough" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="4"/></filter><g filter="url(#sp-rough)">${d}</g></svg>`;
-      }
-      function spot({ ink, text, sub, cls = "", op, value, pressed }) {
-        const el = make(op ? "button" : "div", "sp-node " + cls), mark = make("i"), words = make("span"), b = make("b", "", text);
-        if (op) { el.type = "button"; el.dataset.sp = op; el.dataset.value = value; el.disabled = Boolean(waiting); if (pressed != null) el.setAttribute("aria-pressed", String(pressed)); }
+      function spot({ ink, text, full, sub, cls = "", op, value, pressed }) {
+        const el = make(op ? "button" : "div", "sp-node " + cls), mark = make("i");
+        if (op) { el.type = "button"; el.dataset.sp = op; el.disabled = Boolean(busy); if (value != null) el.dataset.value = value; if (pressed != null) el.setAttribute("aria-pressed", String(pressed)); }
+        if (full) el.title = full;
         mark.innerHTML = `<svg class="sp-ink" viewBox="0 0 24 24" aria-hidden="true">${INK[ink]}</svg>` + (/\b(on|mine)\b/.test(cls) ? RING : /\bmiss\b/.test(cls) ? CROSS : "");
-        b.title = text;
-        words.append(b, make("small", "", sub));
-        el.append(mark, words);
+        el.append(mark, make("b", "", text));
+        if (sub) el.append(make("small", "", sub));
         return el;
       }
       function chart(layers, s) {
-        const n = layers.length, w = wide(), h = HEAD + (n - 1) * STEP + 44 + FOOT, map = make("div", "sp-map"), at = s && s.phase !== "finished" ? s.level - 1 : -1, choosing = s?.phase === "choosing", voting = choosing && s.eligible;
-        map.style.cssText = `width:${w}px;height:${h}px`;
-        map.innerHTML = wires(layers, s, w, h);
-        layers.forEach((layer, i) => {
-          const { kind, ids } = layer, step = s?.path[i], end = i === n - 1, row = make("div", "sp-layer" + (end ? " end" : "") + (i === at ? " now" : step?.reward ? " done" : s ? " later" : "")), xs = lanes(kind, i, w);
-          const fresh = step && before?.phase === "choosing" && before.level === i + 1 && s.phase === "watching";       // 刚定下来，圈是现画上去的
-          const place = i === 0 ? "开场" : end ? "压轴" : "接着放", got = step?.reward ? "拿到" + RELIC[step.reward] : step ? "这一层看它" : "", film = end ? "last" : "film";
-          const chosen = id => ({ ink: film, text: title(scope, id), sub: got, cls: "on" + (fresh ? kind === "blind" ? " flip" : " hit" : "") });
-          const put = (k, spec) => { const el = spot(spec), left = xs[k] - 24; el.style.cssText = `left:${left.toFixed(1)}px;top:${level(i, n) - 24}px;width:${((kind === "fork" && !k ? w * .55 : w - 6) - left).toFixed(1)}px`; row.append(el); };
+        const map = make("div", "sp-map"), n = layers.length, run = boss(scope), choosing = s?.phase === "choosing", was = last[scope];
+        const cut = new Map([...layers.flatMap(l => l.ids), ...(s?.path || []).map(x => x.selected)].map(id => [id, brief(title(scope, id))])), twin = id => [...cut.values()].filter(t => t === cut.get(id)).length > 1;
+        const film = (id, more) => ({ text: twin(id) ? title(scope, id) : cut.get(id), full: title(scope, id), ...more });       // 截短以后撞名的，还写全名
+        map.innerHTML = '<svg class="sp-wires" aria-hidden="true"></svg>';
+        map.style.setProperty("--n", n);
+        layers.forEach(({ kind, ids }, i) => {
+          const step = s?.path[i], end = i === n - 1, here = walking(s) && i === s.level - 1, ink = end ? "last" : "film", row = make("div", `sp-layer ${kind}` + (end ? " end" : "") + (here ? " now" : s && !step ? " later" : ""));
+          let all;
+          if (step) {                                        // 走过的画个圈，没走的那条划掉
+            const fresh = was?.phase === "choosing" && was.level === i + 1 && s.phase === "watching", got = film(step.selected, { ink, cls: "on" + (fresh ? kind === "blind" ? " flip" : " hit" : "") });
+            const air = airing(scope, step.selected);
+            if (here) Object.assign(got, air ? { sub: air === "on" ? "正在放" : "放完了" } : room ? { sub: free(scope) ? "还没放" : "排在下一位" } : { sub: "点它就放", op: "play", cls: got.cls + " hot" });
+            all = kind === "fork" ? ids.map(id => id === step.selected ? got : film(id, { ink, cls: "miss" })) : [got];
+          } else if (!s) {                                   // 还在排：点两部换位置
+            all = kind === "blind" ? [{ ink: "ask", text: end ? "压轴盲盒" : "盲盒", sub: ids.length ? `${ids.length} 部里抽一部` : "大家匿名塞" }]
+              : ids.map((id, k) => film(id, { ink, op: "swap", value: i + ":" + k, cls: held === i + ":" + k ? "mine" : "", sub: i ? "" : airing(scope, id) === "on" ? "正在放" : "从这里开始" }));
+          } else if (kind === "blind") {
+            all = [here ? { ink: "ask", cls: "hot", text: s.pool ? `盒里有 ${s.pool} 部` : "盒子还空着", ...(run && s.pool ? { op: "resolve", sub: room ? "点开看看是哪部" : "点开就放" } : {}) } : { ink: "ask", text: end ? "压轴盲盒" : "盲盒" }];
+          } else if (kind === "fork" && here) {              // 一个人点了就走这边；房间里点一下是投票
+            all = ids.map((id, k) => film(id, room ? { ink, cls: s.picked === k + 1 ? "mine" : "hot", sub: `${s.votes[k]} 票` + (s.picked === k + 1 ? "，你投的" : ""), ...(s.eligible ? { op: "pick", value: k + 1, pressed: s.picked === k + 1 } : {}) } : { ink, cls: "hot", sub: "点它就放", op: "take", value: k + 1 }));
+          } else all = ids.map(id => film(id, here ? { ink, cls: "hot", ...(room ? {} : { sub: "点它就放", op: "resolve" }) } : { ink }));
           row.setAttribute("role", "group");
           row.setAttribute("aria-label", `第 ${i + 1} 层，${KIND[kind]}`);
-          if (kind === "fork") ids.forEach((id, k) => put(k, step ? step.selected === id ? chosen(id) : { ink: film, text: title(scope, id), sub: "没走的岔路", cls: "miss" }
-            : i === at && voting ? { ink: film, text: title(scope, id), sub: inRoom(scope) ? `${s.votes[k]} 票` + (s.picked === k + 1 ? "，你投的" : "") : s.picked === k + 1 ? "选了这边" : "点它走这边", op: "pick", value: k + 1, pressed: s.picked === k + 1, cls: s.picked === k + 1 ? "mine" : "hot" }
-            : { ink: film, text: title(scope, id), sub: i === at && inRoom(scope) ? s.votes[k] + " 票" : k ? "右边" : "左边", ...(s ? { cls: i === at ? "hot" : "" } : { op: "swap", value: i + ":" + k, cls: held === i + ":" + k ? "mine" : "" }) }));
-          else if (kind === "watch") put(0, step ? chosen(ids[0]) : { ink: film, text: title(scope, ids[0]), sub: place, ...(s ? { cls: i === at ? "hot" : "" } : { op: "swap", value: i + ":0", cls: held === i + ":0" ? "mine" : "" }) });
-          else put(0, step ? chosen(step.selected) : i === at && choosing ? { ink: "ask", cls: "hot", text: s.pool ? `盒里有 ${s.pool} 部` : "盒子还空着", sub: "开了才知道是哪部" }
-            : { ink: "ask", text: end ? "压轴盲盒" : "盲盒", sub: s ? "爬到这层再开" : ids.length ? `${ids.length} 部里抽一部` : "大家投，开了才知道" });
+          row.append(...all.map(spot));
+          if (kind === "fork") row.children[1].before(make("em", "", step ? "" : "或"));
+          else row.style.marginLeft = [-18, 22, -30, 26, 0][i] + "px";       // 单个的左右错开一点，像手画的
           map.append(row);
         });
-        if (s?.phase === "finished") map.append(make("span", "sp-seal" + (before && before.phase !== "finished" ? " stamp" : ""), "登顶"));
+        if (s?.phase === "finished") map.append(make("span", "sp-seal" + (was && was.phase !== "finished" ? " stamp" : ""), "登顶"));
+        road = { layers, s };
         return map;
       }
-      /** 顶上的遗物架：每层一格，过了那层就亮起来。 */
+      /** 第 i 层走的是哪一边。还没定就是 null。 */
+      const went = ({ layers, s }, i) => { const step = s?.path[i]; return !step ? null : layers[i].kind === "fork" ? layers[i].ids.indexOf(step.selected) : 0; };
+      /** 线照节点落在哪来画，片名写一行还是两行都接得上。 */
+      function trace() {
+        const map = !closed && body.querySelector(".sp-map"), w = map?.clientWidth, h = map?.clientHeight;
+        if (!w || !road) return;
+        const rows = [...map.querySelectorAll(".sp-layer")].map(row => [...row.querySelectorAll(".sp-node")].map(n => ({ x: n.firstChild.offsetLeft + n.firstChild.offsetWidth / 2, top: n.firstChild.offsetTop - 3, foot: n.offsetTop + n.offsetHeight + 3 })));
+        let d = "";
+        for (let i = 0; i < rows.length - 1; i++) {
+          const from = went(road, i), to = went(road, i + 1);
+          rows[i].forEach((a, j) => rows[i + 1].forEach((b, k) => {
+            const cls = from != null && j !== from || to != null && k !== to ? "miss" : to != null ? "on" : from != null && road.s.path[i].reward ? "next" : "", bend = (a.top - b.foot) * (rows[i].length > 1 && rows[i + 1].length > 1 ? .12 : .55);       // 岔路接岔路画成直的叉，不然几条线糊在一起
+            d += `<path class="${cls}" d="M${a.x} ${a.top}C${a.x} ${a.top - bend} ${b.x} ${b.foot + bend} ${b.x} ${b.foot}"/>`;
+          }));
+        }
+        const svg = map.firstChild;
+        svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+        svg.innerHTML = `<filter id="sp-rough" filterUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h}"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="4"/></filter><g filter="url(#sp-rough)">${d}</g>`;
+      }
+      /** 标题旁边的遗物架：每层一格，过了那层就亮起来。 */
       function shelf(s) {
-        const el = make("div", "sp-shelf");
-        s.layers.forEach((layer, i) => {
-          const kind = { watch: "star", fork: "compass", blind: "moon" }[layer.kind], own = Boolean(s.path[i]?.reward), slot = make("span", own ? before && before.level === i + 1 && !before.path[i]?.reward ? "own gain" : "own" : "");
+        const was = last[scope];
+        return s.layers.map((l, i) => {
+          const kind = PRIZE[l.kind], own = Boolean(s.path[i]?.reward), slot = make("span", own ? was?.level === i + 1 && !was.path[i]?.reward ? "own gain" : "own" : "");
           slot.innerHTML = pixel(kind);
           slot.title = own ? `第 ${i + 1} 层拿到的${RELIC[kind]}` : `过了第 ${i + 1} 层拿${RELIC[kind]}`;
-          el.append(slot);
+          return slot;
         });
-        return el;
       }
 
       // ------------------------------------------------ 几个样子
-      function choosing(parts, acts) {
-        const list = items(scope).filter(it => fits(idOf(it))), box = make("div", "sp-picks");
-        head.textContent = "今晚怎么排";
-        if (list.length < MIN) return parts.push(say(`片单里至少要有 ${MIN} 部才排得成路线。`));
-        parts.push(say("按想看的顺序点。第一部开场，中间两两分岔，剩下的进问号。"));
-        for (const it of [...list].sort((a, b) => Boolean(a.played) - Boolean(b.played))) {
-          const id = idOf(it), at = picks.indexOf(id), b = make("button", "sp-pick");
-          b.type = "button"; b.dataset.sp = "add"; b.dataset.value = id; b.setAttribute("aria-pressed", String(at >= 0));
-          b.disabled = Boolean(waiting) || at < 0 && picks.length >= MAX;
+      /** 不用挑就有一条：正在放的打头，没看过的照片单顺序接上。random 是「换一条」。 */
+      function ready(random) {
+        const all = items(scope), now = all.find(it => airing(scope, it.id) === "on"), rest = all.filter(it => it !== now), fresh = rest.filter(it => !it.played), pool = fresh.length + (now ? 1 : 0) < MIN ? rest : fresh;
+        return [...(now ? [now] : []), ...(random ? mix(pool) : pool)].slice(0, QUICK).map(it => idOf(scope, it));
+      }
+      function choosing(parts, talk, acts) {
+        const box = make("div", "sp-picks");
+        head.textContent = "自己挑";
+        parts.push(say("按想看的顺序点。第一部开场，中间两两分岔，剩下的进盲盒。"));
+        for (const it of [...items(scope)].sort((a, b) => Boolean(a.played) - Boolean(b.played))) {
+          const id = idOf(scope, it), at = picks.indexOf(id), b = make("button", "sp-pick");
+          b.type = "button"; b.dataset.sp = "add"; b.dataset.value = id; b.title = label(it); b.setAttribute("aria-pressed", String(at >= 0));
+          b.disabled = Boolean(busy) || at < 0 && picks.length >= MAX;
           b.append(make("i", "yqk-num", at < 0 ? "" : at + 1), make("span", "", label(it)), make("small", "", it.played ? "看过" : ""));
           box.append(b);
         }
         parts.push(box);
-        acts.push(btn("lucky", "替我挑", "quiet"), btn("plan", picks.length < MIN ? `挑了 ${picks.length} 部，至少 ${MIN} 部` : `排成路线（${picks.length} 部）`, "primary", picks.length < MIN));
+        acts.push(btn("none", "清空", "quiet", !picks.length), btn("plan", picks.length < MIN ? `挑了 ${picks.length} 部，至少 ${MIN} 部` : `排好了（${picks.length} 部）`, "primary", picks.length < MIN));
       }
-      function preview(parts, acts, talk) {
-        head.textContent = "先看看这条路";
+      function preview(parts, talk, acts) {
+        const first = draft[0].ids[0];
+        head.textContent = "今晚怎么排";
         parts.push(chart(draft.map(l => l.kind === "blind" && open ? { kind: "blind", ids: [] } : l), null));
-        talk.push(say(held ? "再点一部，和它换位置。" : "点两部可以换位置。盲盒里是哪部，开了才知道。"));
-        if (inRoom(scope)) { const b = make("button", "mark-more", "盲盒留空，让大家匿名往里塞"); b.type = "button"; b.dataset.sp = "open"; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(open)); talk.push(b); }
-        acts.push(btn("back", "重新挑", "quiet"), btn("shuffle", "换个顺序"), btn("start", "出发", "primary"));
+        talk.push(say(held ? "再点一部，和它换位置。" : airing(scope, first) === "on" ? "从正在放的走起。点两部可以换位置。" : room && !free(scope) ? "第一部会排到下一位。点两部可以换位置。" : "出发就放第一部。点两部可以换位置。"));
+        if (room) { const b = make("button", "mark-more", "盲盒留空，让大家匿名往里塞"); b.type = "button"; b.dataset.sp = "open"; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(open)); talk.push(b); }
+        acts.push(btn("mine", "自己挑", "quiet"), btn("other", "换一条"), btn("start", "出发", "primary"));
       }
-      function drop(talk, s) {                              // 房间盲盒：每人塞一部，照旧只收公开的播放页
+      function drop(talk, s) {                               // 房间盲盒：每人塞一部，照旧只收公开的播放页
         if (!s.eligible) return;
         if (s.submitted) return talk.push(say("你的已经塞进去了，开盒前谁也看不到是哪部。"));
-        const f = make("form", "bal-form"), said = make("small", "bal-said"), go = make("button", "yqk-btn primary sm", "塞进去");
+        const f = make("form", "bal-form"), said = make("small", "bal-said"), send = make("button", "yqk-btn primary sm", "塞进去");
         f.innerHTML = `<input class="yqk-input" name="url" type="${share() ? "text" : "url"}" inputmode="url" required spellcheck="false" autocomplete="off" aria-label="想看的视频链接" placeholder="匿名塞一部：B 站或 YouTube 链接"><input class="yqk-input" name="title" maxlength="60" autocomplete="off" aria-label="给它起个名" placeholder="给它起个名，可以不填">`;
         f.elements.url.value = url; f.elements.title.value = name;
         said.setAttribute("role", "status");
         take = global.YqkLinks.accept(f.elements.url, { client, on: share, say(text) { said.textContent = text; } });
-        f.elements.url.after(go, said);
-        go.disabled = Boolean(waiting);
+        f.elements.url.after(send, said);
+        send.disabled = Boolean(busy);
         talk.push(f);
       }
-      function walk(parts, acts, talk, s) {
-        const { kind } = s.layers[s.level - 1], step = s.path[s.level - 1], run = mineToRun(), room = inRoom(scope);
-        head.textContent = `第 ${s.level} 层，共 ${s.layers.length} 层`;
-        parts.push(shelf(s), chart(s.layers, s));
+      function walk(parts, talk, acts, s) {
+        const { kind } = layer(s), run = boss(scope), top = s.level === s.layers.length;
+        head.textContent = `第 ${s.level} / ${s.layers.length} 层`;
+        parts.push(chart(s.layers, s));
         if (room && !s.eligible) talk.push(say("你进来之前就开局了，这一轮先旁观。"));
+        if (run) acts.push(btn("cancel", sure ? "确定不走了？" : "不走了", sure ? "danger" : "quiet"));
         if (s.phase === "watching") {
-          const on = String(step.selected) === current();
-          talk.push(say(on ? "正在放这部。看完了再往下走，路线不会自己前进。" : room ? "已经排到下一位，现在放的不受影响。" : "定好了，什么时候放由你。"));
-          if (run) acts.push(btn("cancel", sure ? "确定不走了？" : "不走了", sure ? "danger" : "quiet"), ...(on ? [] : [btn("play", "现在放", room && current() ? "plain" : "primary")]), btn("complete", s.level === s.layers.length ? "看完了，收工" : "看完了，往下走", on ? "primary" : "plain"));
-          else talk.push(say("看完以后，由房主点下一层。"));
+          const air = airing(scope, bound(s)), idle = !air && free(scope);
+          talk.push(say(!room ? air ? "放完自己上一层，想提前走就点看完了。" : "这一层定的是它，点一下就放。" : !air ? idle ? "定好了，等着开场。" : "已经排到下一位，现在放的不受影响。" : run ? "看完了由你往上走，路线不会自己前进。" : "看完以后，由房主点下一层。"));
+          if (!run) return;
+          if (!air) acts.push(btn("play", "现在放", !room || idle ? "primary" : "plain"));
+          acts.push(btn("complete", top ? "看完了，收工" : !room && s.layers[s.level].kind === "watch" ? "看完了，接着放" : "看完了，下一层", air ? "primary" : "plain"));
           return;
         }
         if (kind === "blind" && room) drop(talk, s);
         else if (kind === "fork" && room && s.eligible) talk.push(say("点一边就算投票，可以改。票数一样走左边。"));
-        if (run) acts.push(btn("cancel", sure ? "确定不走了？" : "不走了", sure ? "danger" : "quiet"), btn("resolve", kind === "fork" ? room ? "按票数走" : "走这边" : kind === "blind" ? "开盲盒" : "就看这部", "primary", kind === "fork" ? !(s.votes[0] + s.votes[1]) : kind === "blind" ? !s.pool : false));
-        else if (kind !== "blind" || s.submitted || !s.eligible) talk.push(say(kind === "fork" ? "大家投好以后，由房主来定。" : kind === "blind" ? "等房主开盒。" : "等房主确定这一层。"));
+        else if (!room) talk.push(say(kind === "fork" ? "选一部，点了就放。" : kind === "blind" ? "抽到哪部就放哪部。" : "这一层只有一部。"));
+        if (!run) { if (kind !== "blind" || s.submitted || !s.eligible) talk.push(say(kind === "fork" ? "大家投好以后，由房主来定。" : kind === "blind" ? "等房主开盒。" : "等房主确定这一层。")); }
+        else if (kind === "blind") acts.push(btn("resolve", "开盲盒", "primary", !s.pool));
+        else if (kind === "watch") acts.push(btn("resolve", room ? "就看这部" : "放这部", "primary"));
+        else if (room) acts.push(btn("resolve", "按票数走", "primary", !(s.votes[0] + s.votes[1])));
       }
-      function finish(parts, acts, talk, s) {
-        head.textContent = "今晚的路线走完了";
-        parts.push(shelf(s), chart(s.layers, s));
+      function finish(parts, talk, acts, s) {
+        head.textContent = "走完了";
+        parts.push(chart(s.layers, s));
         if (report == null) { report = ""; ask(scope, "report").then(got => { report = String(got?.markdown || ""); paint(); }, err => { report = null; warn = { text: err?.message || "战报没读出来" }; paint(); }); }
         if (report) {                                        // 战报只当文字显示
           const card = make("div", "sp-report");
@@ -208,70 +299,53 @@
           parts.push(card);
           if (report.includes("影片已隐藏")) talk.push(say("本机文件和没有片名的，战报里都写成「影片已隐藏」。"));
         }
-        if (mineToRun()) acts.push(btn("again", "再排一条", "quiet"));
+        if (boss(scope)) acts.push(btn("again", "再排一条", "quiet", items(scope).length < MIN));
         acts.push(btn("copy", "复制战报", "primary", !report));
       }
 
       function paint() {
         if (closed) return;
         learn(scope);
-        const s = now(), mark = JSON.stringify([s, picks, draft, held, open, again, waiting, sure, warn, report, mineToRun(), current(), wide(), s && (walking(s) ? [...s.layers.flatMap(l => l.ids), ...s.path.map(x => x.selected)].map(id => title(scope, id)) : items(scope).map(it => [it.id, label(it), it.played]))]);
+        const s = state(scope), list = items(scope), mark = JSON.stringify([s, picks, draft, held, open, again, busy, sure, warn, report, boss(scope), current(scope), free(scope), s && (walking(s) ? [...s.layers.flatMap(l => l.ids), ...s.path.map(x => x.selected)].map(id => title(scope, id)) : list.map(it => [it.id, label(it), it.played]))]);
         if (mark === shown) return;
         shown = mark;
-        const f = foot.querySelector("form"), parts = [], acts = [], talk = [], top = body.scrollTop;
+        const f = foot.querySelector("form"), parts = [], talk = [], acts = [], top = body.scrollTop;
+        road = null;
         if (f) { url = f.elements.url.value; name = f.elements.title.value; }
-        if (warn) { const box = make("div", "sp-warn"); box.setAttribute("role", "alert"); box.append(make("span", "", warn.text)); if (warn.act) box.append(warn.act()); parts.push(box); }
-        if (!s) { head.textContent = "放映路线"; parts.push(say(inRoom(scope) ? "这个房间还不能走放映路线。" : "现在还不能排路线，等播放器连上再试。")); }
-        else if (walking(s)) walk(parts, acts, talk, s);
-        else if (s.phase === "finished" && !again) finish(parts, acts, talk, s);
-        else if (!mineToRun()) { head.textContent = "放映路线"; parts.push(say("等房主排今晚的路线。排好以后，岔路大家投票，盲盒每人能匿名塞一部。")); }
-        else if (draft) preview(parts, acts, talk);
-        else choosing(parts, acts);
+        if (warn) { const box = make("div", "sp-warn"); box.setAttribute("role", "alert"); box.append(make("span", "", warn.text)); if (warn.go) { const b = make("button", "yqk-btn sm plain", warn.go[2]); b.type = "button"; b.dataset[warn.go[0]] = warn.go[1]; box.append(b); } parts.push(box); }
+        if (!s) { head.textContent = "放映路线"; parts.push(say(room ? "这个房间还不能走放映路线。" : "现在还不能排路线，等播放器连上再试。")); }
+        else if (walking(s)) walk(parts, talk, acts, s);
+        else if (s.phase === "finished" && !again) finish(parts, talk, acts, s);
+        else if (!boss(scope)) { head.textContent = "放映路线"; parts.push(say("等房主排今晚的路线。排好以后，岔路大家投票，盲盒每人能匿名塞一部。")); }
+        else if (list.length < MIN) { head.textContent = "今晚怎么排"; parts.push(say(`再加 ${MIN - list.length} 部，就能排出一条路线。`)); }
+        else if (picks) choosing(parts, talk, acts);
+        else if (draft) preview(parts, talk, acts);
+        else { head.textContent = "今晚怎么排"; if (!asked) { asked = true; queueMicrotask(() => plan(ready())); } }
         const on = root.contains(document.activeElement) && document.activeElement, was = on && [on.name, on.dataset?.sp, on.dataset?.value];
+        rack.replaceChildren(...(s?.layers.length && !again ? shelf(s) : []));
         body.replaceChildren(...parts);
         foot.replaceChildren(...talk, ...acts);
         foot.hidden = !foot.firstChild;
+        trace();
         if (on) (was[0] && foot.querySelector(`[name="${was[0]}"]`) || was[1] && [...root.querySelectorAll(`[data-sp="${was[1]}"]`)].find(x => !x.disabled && x.dataset.value === was[2]) || body).focus({ preventScroll: true });
         body.scrollTop = top;
-        if (walking(s) && (!seen || before?.level !== s.level)) { const spot = body.querySelector(".now .sp-node"), map = spot?.closest(".sp-map"); if (spot) body.scrollTop = map.offsetTop - body.offsetTop + spot.offsetTop - body.clientHeight / 2; seen = true; }
-        before = s;
+        const row = body.querySelector(".sp-layer.now, .sp-layer"), at = road && (s && !again ? s.round && s.phase + s.level : "draft");       // 换了一层就把那层挪到眼前，草稿从开场看起
+        if (row && at && at !== seen) { body.scrollTop = s?.phase === "finished" && !again ? 0 : row.parentElement.offsetTop - body.offsetTop + row.offsetTop - (body.clientHeight - row.offsetHeight) / 2; seen = at; }
+        if (!busy) last[scope] = s;
       }
 
-      /** 哪一项正占着，说清楚，再给个去处理的按钮。 */
-      function why(err) {
-        const link = (act, text) => () => { const b = make("button", "yqk-btn sm plain", text); b.type = "button"; b.dataset.act = act; return b; };
-        if (err?.code === "BALLOT_OPEN") return { text: "投票选片还开着，先开牌或取消，再走路线。", act: link("drawer-ballot", "去看投票") };
-        if (/^CHAIN/.test(err?.code)) return { text: "大家正在接龙，先结束接龙，再走路线。", ...(mineToRun() && st.room.chain?.round ? { act: () => btn("unchain", "结束接龙") } : {}) };
-        return { text: err?.message || "没有成功，请再试一次" };
-      }
-      async function send(op, more = {}) {
-        const s = now();
-        if (!s || waiting) return;
-        waiting = op; sure = false; warn = null;
-        paint();
-        clearTimeout(timer);
-        timer = setTimeout(() => { waiting = ""; paint(); }, 2500);                          // 等不到也别一直灰着
-        try {
-          const got = await ask(scope, op, { round: s.round, ...more });
-          if (op === "submit") { url = name = ""; foot.querySelector("form")?.reset(); }
-          if (!inRoom(scope)) { waiting = ""; took(got); }
-        } catch (err) {
-          if (closed) return;
-          waiting = "";
-          if (/^STALE/.test(err?.code)) { warn = { text: "这一层刚变过，看看新的再点。" }; await refresh(scope); } else warn = why(err);
-          shown = "";
-        }
-        paint();
-      }
       async function plan(ids) {
-        waiting = "plan"; warn = null; paint();
-        try { const got = await ask(scope, "plan", { ids }); if (closed) return; draft = got.layers; held = null; }
-        catch (err) { if (closed) return; draft = null; warn = why(err); if (err?.code === "SPIRE_MISSING") picks = picks.filter(id => items(scope).some(it => idOf(it) === id)); }
-        waiting = "";
-        body.scrollTop = 0;
+        if (busy || closed) return;
+        busy = "plan"; warn = null; seen = ""; paint();
+        try { draft = (await ask(scope, "plan", { ids })).layers; held = picks = null; }
+        catch (err) { warn = why(scope, err); draft = null; picks = ids.filter(id => items(scope).some(it => idOf(scope, it) === id)); }
+        busy = "";
         paint();
       }
-      const mix = list => { const out = [...list]; for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; };
+      async function start() {
+        await go(scope, "start", { layers: draft.map(l => l.kind === "blind" && open && room ? { kind: "blind", ids: [] } : l) });
+        if (!closed && draft && items(scope).length >= MIN && draft.some(l => l.ids.some(id => !items(scope).some(it => idOf(scope, it) === id)))) { const said = warn; await plan(ready()); warn = said && { text: "有一部刚离开片单，重新排了一条。" }; paint(); }
+      }
       function swap(at) {
         if (held == null || held === at) { held = held === at ? null : at; return paint(); }
         const [a, i] = held.split(":").map(Number), [b, k] = at.split(":").map(Number), next = draft.map(l => ({ ...l, ids: [...l.ids] }));
@@ -283,50 +357,52 @@
         try { await client.request("window.copy_text", { text: report }); notify("ok", "战报已复制"); }
         catch (_) { notify("warn", "没能复制，请选中文字自己复制"); }
       }
-      function click(e) {
+      async function click(e) {
         const t = e.target.closest("[data-sp]"), op = t?.dataset.sp, value = t?.dataset.value;
         if (!t || t.disabled) return;
-        if (op === "add") { const id = inRoom(scope) ? Number(value) : value, at = picks.indexOf(id); if (at >= 0) picks.splice(at, 1); else if (picks.length < MAX) picks.push(id); warn = null; paint(); }
-        else if (op === "lucky") { const all = items(scope).filter(it => fits(idOf(it))), fresh = all.filter(it => !it.played); picks = mix(fresh.length >= MIN ? fresh : all).slice(0, 6).map(idOf); paint(); }
+        if (op !== "cancel") sure = false;
+        if (op === "add") { const id = room ? Number(value) : value, at = picks.indexOf(id); if (at >= 0) picks.splice(at, 1); else if (picks.length < MAX) picks.push(id); paint(); }
+        else if (op === "none") { picks = []; paint(); }
+        else if (op === "mine") { picks = draft.flatMap(l => l.ids); held = null; body.scrollTop = 0; paint(); }
         else if (op === "plan") plan(picks);
-        else if (op === "shuffle") plan(picks = mix(picks));
-        else if (op === "back") { draft = held = null; paint(); }
+        else if (op === "other") plan(ready(true));
         else if (op === "swap") swap(value);
         else if (op === "open") { open = !open; paint(); }
-        else if (op === "start") send("start", { layers: draft.map(l => l.kind === "blind" && open && inRoom(scope) ? { kind: "blind", ids: [] } : l) });
-        else if (op === "pick") send("pick", { choice: Number(value) });
-        else if (op === "cancel" && !sure) { sure = true; paint(); }
-        else if (op === "play") { const s = now(); play(scope, s.path[s.level - 1].selected); }
-        else if (op === "again") { again = true; picks = []; draft = warn = null; body.scrollTop = 0; paint(); }
+        else if (op === "start") start();
+        else if (op === "take") { if (await step(scope, "pick", { choice: Number(value) })) go(scope, "resolve"); }
+        else if (op === "pick") step(scope, "pick", { choice: Number(value) });
+        else if (op === "cancel") { if (sure) { sure = false; step(scope, "cancel"); } else { sure = true; paint(); } }
+        else if (op === "play") show(scope, bound(state(scope)));
+        else if (op === "again") { again = true; asked = false; draft = warn = null; paint(); }
         else if (op === "copy") copy();
         else if (op === "unchain") call("room.chain", { op: "cancel", room_session: st.room.session, round: st.room.chain?.round }).then(() => { warn = null; paint(); }, err => { warn = { text: err?.message || "没能结束接龙" }; paint(); });
-        else send(op);
+        else go(scope, op);
       }
       async function submit(e) {
         e.preventDefault();
         const called = e.target.elements.title, got = await take();
         if (!got || closed) return;
         const text = called.value.trim();
-        send("submit", { url: global.YqkBallot.tidy(got), ...(text ? { title: text } : {}) });
+        if (await step(scope, "submit", { url: global.YqkBallot.tidy(got), ...(text ? { title: text } : {}) })) { url = name = ""; }
       }
       root.addEventListener("click", click);
       root.addEventListener("submit", submit);
-      const watcher = new ResizeObserver(() => requestAnimationFrame(paint));       // 面板拉宽拉窄，地图跟着重画
+      const watcher = new ResizeObserver(() => requestAnimationFrame(trace));       // 面板拉宽拉窄，线跟着重画
       watcher.observe(root);
       refresh(scope);
-      paint();
-      return view = { scope,
+      view = { scope, paint,
         changed(where) {
           if (where && where !== scope) return;
-          if (inRoom(scope) && session !== st.room.session) { session = st.room.session; picks = []; draft = held = report = warn = null; again = open = false; }      // 换了房间，草稿作废
-          const s = now();
-          if (where) { waiting = ""; clearTimeout(timer); }
-          if (walking(s)) { picks = []; draft = held = report = null; again = false; }
+          if (room && session !== st.room.session) { session = st.room.session; draft = held = picks = report = warn = null; again = open = asked = false; }       // 换了房间，草稿作废
+          if (walking(state(scope))) { draft = held = picks = report = null; again = asked = false; }
           paint();
         },
-        destroy() { closed = true; view = null; watcher.disconnect(); clearTimeout(timer); root.removeEventListener("click", click); root.removeEventListener("submit", submit); } };
+        destroy() { closed = true; view = null; watcher.disconnect(); root.removeEventListener("click", click); root.removeEventListener("submit", submit); } };
+      paint();
+      return view;
     }
-    return { strip, mount, refresh, took, live: scope => walking(state(scope)), changed: where => view?.changed(where) };
+    return { strip, mount, refresh, took, ended, live: scope => walking(state(scope)),
+      changed(where) { for (const look of [...waits]) look(); view?.changed(where); } };
   }
-  global.YqkSpire = { create, pixel };
+  global.YqkSpire = { create, pixel, brief };
 })(window);

@@ -1331,7 +1331,17 @@
 
     const routes = global.YqkSpire?.create({ st, client, call: syncCall, icon, label: itemLabel, notify: showToast,
       changed() { if (!showPlayerStage()) renderLanding(); },
-      play(scope, id) { closeDrawer(); return scope === "room" ? handleAction("pick-room", { dataset: { id: String(id) } }) : requestQueueSelect(id); } });
+      play(scope, id, still) {                               // 马上去放，地图多留一会儿，看得清定了哪部、开出了什么
+        const map = st.drawer;
+        setTimeout(() => { if (map?.type === "route" && st.drawer === map && still()) closeDrawer(); }, 900);
+        return scope === "room" ? handleAction("pick-room", { dataset: { id: String(id) } }) : requestQueueSelect(id);
+      },
+      passed(s) {                                            // 一个人把片子看到头：手上没别的事就把地图摊开，正忙着只叫一声
+        if (!st.playback.ended || st.role === "player" && !st.fullscreen) return;
+        const top = s.phase === "finished", on = document.activeElement;
+        if (st.role !== "player" && !st.drawer && !on?.matches("input, textarea, select")) return openDrawer({ type: "route", scope: "personal" });
+        if (st.drawer?.type !== "route") showToast("ok", top ? "路线走完了" : `第 ${s.level - 1} 层看完了`, { act: "drawer-route", scope: "personal", label: top ? "看战报" : "选下一部" });
+      } });
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
     const parts = global.YqkParts?.create({ st, client });
@@ -1781,6 +1791,7 @@
         const previous = st.playback;
         const previousItem = previous.item_id;
         applyPlayback(payload);
+        if (previous.ended !== st.playback.ended || wasLoaded !== st.playback.loaded) queueMicrotask(() => { if (!previous.ended && st.playback.ended) routes?.ended(); routes?.changed(); });
         if (st.playback.loading || (!wasLoaded && st.playback.loaded) ||
             (st.playback.item_id && previousItem !== st.playback.item_id)) discardRetry();
         if (!wasLoaded && st.playback.loaded && st.view === "home" && !st.room.waiting &&
@@ -2782,6 +2793,7 @@
               ? '<button type="button" class="yqk-btn quiet sm yqk-empty-trash" data-act="drawer-trash" data-scope="personal">' +
                   icon("trash", 13) + '回收站中有 ' + trashTotal + ' 部已移出影片</button>'
               : "") +
+            (routes?.strip(scope) || "") +
           '</section>'
         );
       } else {

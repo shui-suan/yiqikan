@@ -171,7 +171,7 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   await p.selectOption(".mk-figure select", "0");
   await p.waitForTimeout(600);
   await snap("fitting");
-  await action("install");
+  await action("activate");                                // 说明和许可就在这一页，点一次就装好放进衣柜
   await p.waitForSelector(".mk-grants");
   assert.equal(await p.locator('[data-mk="defaults"]').count(), 0);
   assert.deepEqual((await request("avatars")).items.map(m => m.id), [id]);

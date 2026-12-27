@@ -1570,6 +1570,7 @@ h1, h2, h3, p { margin: 0; }
 .compact .yqk-landing-wrap { gap: 14px; }
 .compact .yqk-landing-wrap:has(.yqk-empty-hero) { min-height: 100%; justify-content: center; }
 .compact .yqk-empty-hero { padding: 0; gap: 28px; }
+.compact .yqk-empty-hero:has(.sp-strip) { gap: 18px; }
 .panel-pick { background: transparent; border: 0; display: grid; justify-items: center; gap: 6px; cursor: pointer; font-size: 13px; color: var(--yqk-text-secondary); }
 .panel-pick h1 { font-size: 25px; font-weight: 600; letter-spacing: .03em; }
 .panel-mark { height: 54px; width: 54px; display: grid; place-items: center; border-radius: 18px; background: var(--yqk-surface-card); box-shadow: 0 4px 18px #1c1e220d; transition: transform .18s; }

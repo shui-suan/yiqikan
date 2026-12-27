@@ -226,7 +226,7 @@
         owner: sim.room.owner || "",
         trash_count: (sim.room.trash || []).length,
         playback: sim.room.room_item
-          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos + sim.offset, room_pos: sim.room.room_pos, rate: sim.room.room_rate || 1, ts: Date.now() / 1000 } : null,
+          ? { paused: !!sim.room.room_paused, pos: sim.room.room_pos + sim.offset, room_pos: sim.room.room_pos, rate: sim.room.room_rate || 1, ts: Date.now() / 1000, ...(sim.room.room_ended === sim.room.current_id ? { ended: true } : {}) } : null,
         name: sim.room.name,
         me: sim.room.me,
         invite: sim.room.invite,
@@ -378,7 +378,8 @@
         pushRoomList();
       }
       if (more && more !== true) {
-        const { host, ...rest } = more;                      // host 换不换我当房主
+        const { host, ended, ...rest } = more;               // host 换不换我当房主，ended 是房间里正在放的这部放到头了
+        if (ended) sim.room.room_ended = sim.room.current_id;
         if (host !== undefined) sim.room.is_host = sim.room.hosting = host;
         Object.assign(sim.route.s, rest);
       }
