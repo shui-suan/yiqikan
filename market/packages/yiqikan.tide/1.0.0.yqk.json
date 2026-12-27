@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "yiqikan.tide",
+  "version": "1.0.0",
+  "name": "月汐双弦",
+  "author": "一起看",
+  "description": "两缕冰蓝色波纹缓缓交叠，个人回看时下方浮出一条琥珀色飘带。跳转后余光停留 0.6 秒。",
+  "changes": "起伏幅度 68%，波纹以 0.5 倍速度流动，不加散丝。播放速度保持不变。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "wavebar",
+  "permissions": [
+    "ui.seekbar"
+  ],
+  "defaults": {
+    "hue": 190,
+    "mine": 32,
+    "tint": 1,
+    "sway": 0.68,
+    "speed": 0.5,
+    "tangle": 0,
+    "trail": 0.6
+  }
+}

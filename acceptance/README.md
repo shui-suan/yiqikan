@@ -39,6 +39,10 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 
 每个组可单独运行。`--verbose` 显示完整测试输出，可能包含测试路径。可选的 `--report` 须指向新文件，包含测试程序、状态、耗时以及所用压缩包的 SHA-256。中断后看 `running`，重新执行对应组时改用另一文件名。`complete` 只表示执行结束。请同时检查退出码与每行 `status`，有失败或跳过都会返回非零。程序数量与单项断言数分开统计。
 
+验收入口在 Windows 上为每个测试程序分配单独的作业对象，程序结束、超时或验收进程中断时会收回该程序启动的子进程。浏览器原生主机测试额外模拟浏览器的独立生命周期，脱离浏览器的播放器仍由外层作业管理。如果系统拒绝分配作业对象，当前验收会停止。每个程序默认最多运行 900 秒，可用 `--timeout 秒数` 调整。超时会单独标为 `timeout` 并使整批验收返回非零。
+
+单独复查 WebView2 启动失败时，在隔离的非输入桌面上按宿主测试方式设置 `YQK_TEST_BIN` 和 `YQK_MPV`，执行 `python -B -X utf8 desktop/host/tests/test_startup_failure.py`。测试在临时副本中放置空加载器，检查两种窗口模式下错误对话框未关闭时播放器已经退出。脚本会拒绝在当前输入桌面上运行。
+
 ## 双窗性能复测
 
 在 Windows 上设置 `YQK_RELEASES` 指向双窗口 ZIP 及校验文件所在目录，运行 `python -B -X utf8 acceptance/measure_desktop.py --runs 5 --seconds 8 --out dist/perf.json`。每轮使用全新临时配置，计时从创建客户端进程到面板操作入口挂载，及本地投放事件到播放页收到首帧就绪。两段静置 1.5 秒后分别采样 8 秒。内存为本次测试进程树的私有提交总量，CPU 为相对一个逻辑核的使用率。调试接口和计时探针仅作用于临时副本。

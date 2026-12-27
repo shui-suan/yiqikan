@@ -130,10 +130,10 @@ async def presets(panel, player):
     night, matcha = ('.mk-card[data-market-id="yiqikan.%s"]' % name for name in ("night", "matcha"))
     await turn(panel, "appearance")
     ids = await panel.js("Array.from(q('.mk-shelf').querySelectorAll('.mk-card[data-market-id]'), e=>e.dataset.marketId)")
-    assert ids == ["yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink"], ids
+    assert ids == ["yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink", "yiqikan.velvet"], ids
     # Every card wears its own colours before anything is installed.
     inks = await panel.js("Array.from(q('.mk-shelf').querySelectorAll('.mk-card'), e=>getComputedStyle(e).getPropertyValue('--yqk-accent'))")
-    assert len(set(inks)) == 5, inks
+    assert len(set(inks)) == len(ids) + 1, inks
     await tap(panel, matcha + " .mk-pick")
     await inspect(panel, "themes")
     await ready(panel, '.mk-offer[data-market-id="yiqikan.matcha"]')

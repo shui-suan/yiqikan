@@ -58,7 +58,11 @@ namespace Yiqikan
                 }
                 return;
             }
-            Application.Run(new MainWindow(s));
+            var main = new MainWindow(s);
+            Application.Run(main);
+            // 先断开桥、停掉播放器，再等用户确认错误，避免对话框期间继续播放或自动重启。
+            if (main.StartupError != null)
+                MessageBox.Show(main.StartupError, "一起看", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

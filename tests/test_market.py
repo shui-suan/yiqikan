@@ -22,7 +22,7 @@ from yqk.plugin import PluginContext
 
 REST = "yiqikan.break"
 STYLE = "yiqikan.danmaku"
-THEMES = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink")
+THEMES = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink", "yiqikan.velvet")
 INDEX = (ROOT / "market/index.v3.json").read_bytes()
 CATALOG = s.parse_index(INDEX)
 
@@ -204,15 +204,15 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(full["total"], len(CATALOG))
         self.assertEqual(full["sections"]["features"], dict(total=1, installed=1, enabled=1, updates=1))
         self.assertEqual(full["sections"]["avatars"], dict(total=7, installed=2, enabled=2, updates=0))
-        self.assertEqual(full["sections"]["appearance"], dict(total=16, installed=3, enabled=2, updates=0))
+        self.assertEqual(full["sections"]["appearance"], dict(total=18, installed=3, enabled=2, updates=0))
         self.assertEqual(set(full["slots"]), {"theme", "break", "seekbar"})
         self.assertEqual(full["slots"]["seekbar"]["id"], "yiqikan.wilds")
         self.assertEqual(full["slots"]["seekbar"]["name"], full["active"]["wavebar"])
         self.assertEqual(full["capacity"]["plugins"]["used"], 4)
         self.assertEqual(full["capacity"]["avatars"]["used"], 2)
-        self.assertEqual(self.cmd("list", section="appearance", group_themes=True)["total"], 13)
+        self.assertEqual(self.cmd("list", section="appearance", group_themes=True)["total"], 14)
         bars = self.cmd("list", section="appearance", category="seekbar")
-        self.assertEqual(bars["total"], 3)
+        self.assertEqual(bars["total"], 4)
         self.assertTrue(all((x["slot"], x["activation"]) == ("seekbar", "slot") for x in bars["items"]))
         subset = self.cmd("list", section="avatars", query="no-match", offset=12)
         self.assertEqual(subset["items"], [])
@@ -651,7 +651,7 @@ class StoreTests(unittest.TestCase):
 
     def test_theme_card_search_is_opt_in_and_does_not_mutate_summaries(self):
         plain = self.cmd("list", category="theme")
-        self.assertEqual(plain["total"], 4)
+        self.assertEqual(plain["total"], len(THEMES))
         for query in ("主题", "配色", "内置主题", "主题配色"):
             grouped = self.cmd("list", category="theme", group_themes=True, query=query)
             self.assertEqual(grouped["total"], 1)
@@ -672,7 +672,7 @@ class StoreTests(unittest.TestCase):
             self.cmd("list", group_themes=1)
 
     def test_theme_card_preserves_per_package_state_and_filters(self):
-        _, matcha, pink, _ = THEMES
+        matcha, pink = THEMES[1:3]
         self.install(matcha, "1.0.0")
         colors = dict(self.cmd("detail", id=matcha)["settings"], hue=20, wash=0)
         self.cmd("settings", id=matcha, settings=colors)
@@ -712,7 +712,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(tuple(r["id"] for r in card["presets"]), THEMES[1:])
 
     def test_theme_card_does_not_split_across_pages(self):
-        # Put one preset in the last slot and the other three on the next page.
+        # Put one preset in the last slot and the remaining presets on the next page.
         prefix = sorted(CATALOG).index(min(THEMES))
         size = self.cmd("list")["page_size"]
         # Pad to the next boundary, even if the catalog already spans a page.
@@ -722,8 +722,8 @@ class StoreTests(unittest.TestCase):
         self.market.catalog.cache.parent.mkdir()
         self.market.catalog.cache.write_bytes(s.build_index(extra))
         first = self.cmd("list", group_themes=True, offset=offset)
-        self.assertEqual(first["total"], count + len(CATALOG) - 3)
-        self.assertEqual(len(first["items"][-1]["presets"]), 4)
+        self.assertEqual(first["total"], count + len(CATALOG) - len(THEMES) + 1)
+        self.assertEqual(len(first["items"][-1]["presets"]), len(THEMES))
         self.assertLess(len(frame(first)), MAX_LINE - 500)
         self.install(THEMES[2], "1.0.0")
         self.assertEqual(self.cmd("list", group_themes=True, offset=offset)["items"][-1]["id"], THEMES[2])

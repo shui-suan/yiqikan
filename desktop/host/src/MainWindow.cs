@@ -336,6 +336,7 @@ namespace Yiqikan
         Player player;
         Bridge bridge;
         bool playerRunning, closing, closed, controlPageReady;
+        internal string StartupError { get; private set; }
 
         bool fullscreen, pip, wide, normalWide;
         bool compact, panelPinned;
@@ -449,9 +450,9 @@ namespace Yiqikan
             {
                 if (closing || IsDisposed) return;
                 Log.Write("webview: " + x);
-                MessageBox.Show(this, x is WebView2RuntimeNotFoundException
+                StartupError = x is WebView2RuntimeNotFoundException
                     ? "这台电脑缺少 Microsoft Edge WebView2 运行时，请到微软官网安装后再打开。"
-                    : "界面打不开：" + x.Message, "一起看", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    : "界面打不开：" + x.Message;
                 QuitApplication();
                 return;
             }

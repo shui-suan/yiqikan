@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.velvet",
+  "version": "1.0.0",
+  "name": "暮金剧院",
+  "author": "一起看",
+  "description": "深色模式下，香槟金按钮点亮暗紫色的放映窗和侧栏。切到浅色模式，底色转为淡藤紫。",
+  "changes": "主色 84°，鲜艳程度 78%，底色 297°，底色浓度 100%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 84,
+    "vivid": 0.78,
+    "base": 297,
+    "wash": 1
+  }
+}

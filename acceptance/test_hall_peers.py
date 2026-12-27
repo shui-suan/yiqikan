@@ -75,7 +75,8 @@ async def join(host, player, guest, viewer, settings):
     await action(host, "drawer-share-current")
     await action(host, "share-now")
     await guest.until("room.waiting && !!q('#yqk-stage-banner.waiting [data-act=room-back]')?.offsetWidth", 8)
-    await player.until("room.current && !room.private && last.ready", 8)
+    # First selection: wait for the matching room clock, not just the playlist.
+    await player.until("room.current && !room.private && !room.loading && last.ready && room.playback?.rev>0", 8)
     if await player.js("room.playback.paused"):
         await action(player, "ctrl-toggle")
     await player.until("!last.paused && last.pos>.5", 6)

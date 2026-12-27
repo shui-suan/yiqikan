@@ -12,7 +12,7 @@ from .catalog import Catalog
 from .state import BLOCKED, LocalState, enable, make_release, metadata, options
 
 PAGE = 12
-THEME_PRESETS = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink")
+THEME_PRESETS = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink", "yiqikan.velvet")
 ACTIONS = ("install", "update", "toggle", "permissions", "settings", "configure",
            "rollback", "uninstall", "repair")
 

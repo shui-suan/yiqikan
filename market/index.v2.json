@@ -267,6 +267,61 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "起伏幅度 68%，波纹以 0.5 倍速度流动，不加散丝。播放速度保持不变。",
+        "defaults": {
+          "hue": 190,
+          "mine": 32,
+          "speed": 0.5,
+          "sway": 0.68,
+          "tangle": 0,
+          "tint": 1,
+          "trail": 0.6
+        },
+        "description": "两缕冰蓝色波纹缓缓交叠，个人回看时下方浮出一条琥珀色飘带。跳转后余光停留 0.6 秒。",
+        "id": "yiqikan.tide",
+        "kind": "wavebar",
+        "name": "月汐双弦",
+        "permissions": [
+          "ui.seekbar"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "999f345a9b6cf198f4afd5c3f0b42311d1a0297ce2f7842e4656c81f46bc0657"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 84°，鲜艳程度 78%，底色 297°，底色浓度 100%。",
+        "defaults": {
+          "base": 297,
+          "hue": 84,
+          "vivid": 0.78,
+          "wash": 1
+        },
+        "description": "深色模式下，香槟金按钮点亮暗紫色的放映窗和侧栏。切到浅色模式，底色转为淡藤紫。",
+        "id": "yiqikan.velvet",
+        "kind": "theme",
+        "name": "暮金剧院",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "4d6847810906350d6320277a2dfd9aca9482f0789c9c6e63e0801aede46675dd"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "首版加入波浪进度条、跳转残影和缓冲变色。暂停后波浪逐渐静止。",
         "defaults": {
           "hue": 146,

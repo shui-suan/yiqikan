@@ -240,7 +240,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "for pid in ('yiqikan.break', 'yiqikan.danmaku', 'yiqikan.hunter', 'yiqikan.slant',\n"
                     "            'yiqikan.night', 'yiqikan.matcha', 'yiqikan.sakura', 'yiqikan.ink', 'yiqikan.wilds',\n"
                     "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora',\n"
-                    "            'yiqikan.capybara', 'yiqikan.astronaut',\n"
+                    "            'yiqikan.capybara', 'yiqikan.astronaut', 'yiqikan.velvet', 'yiqikan.tide',\n"
                     "            'yiqikan.quiet', 'yiqikan.dialogue', 'yiqikan.cinema', 'yiqikan.captions', 'yiqikan.large-text',\n"
                     "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film'):\n"
                     "    if not any(map(schema.compatible, index[pid].values())):\n"

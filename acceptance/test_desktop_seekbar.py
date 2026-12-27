@@ -11,6 +11,7 @@ from test_desktop_upgrade import call
 HUNTER = "yiqikan.hunter"
 SLANT = "yiqikan.slant"
 WILDS = "yiqikan.wilds"
+TIDE = "yiqikan.tide"
 WAVE = dict(hue=146, mine=48, tint=1, sway=.95, speed=1, tangle=.6, trail=1)
 NIGHT = "yiqikan.night"
 MATCHA = "yiqikan.matcha"
@@ -57,16 +58,18 @@ async def check_theme(view, theme, initial):
         assert colors == view.original_colors, (colors, view.original_colors)
 
 
-async def wave_drawn(view, parent):
-    # 等实际画出绿色线条，空画布或只画了灰色背景轨道都不能通过。
+async def wave_drawn(view, parent, *, tide=False):
+    # 区分冰蓝双弦和绿色荒野，空画布或只画了灰色背景轨道都不能通过。
     await view.until("""(() => {
         const c = q('%s canvas.yqk-wave');
         if (!c?.offsetWidth || !c.width || !c.height || getComputedStyle(c).pointerEvents!=='none') return false;
         const pixels = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-        for (let i=0; i<pixels.length; i+=4)
-            if (pixels[i+3]>110 && pixels[i+1]>pixels[i]+25) return true;
+        for (let i=0; i<pixels.length; i+=4) {
+            const r=pixels[i], g=pixels[i+1], b=pixels[i+2];
+            if (pixels[i+3]>110 && g>r+25 && (%s ? b>g : g>b)) return true;
+        }
         return false;
-    })()""" % parent, 5)
+    })()""" % (parent, "true" if tide else "false"), 5)
 
 
 async def check(panel, player, expected, theme=None, *, wave=None, initial=False, snapshot=False):
@@ -114,9 +117,10 @@ async def check(panel, player, expected, theme=None, *, wave=None, initial=False
 async def exercise_wavebar(panel, player, hunter, theme, height):
     await open_market(panel, "appearance")
     bars = ".mk-card.is-seekbar[data-market-id]"
-    await panel.until("document.querySelectorAll('%s').length===3" % bars, 5)
+    await panel.until("document.querySelectorAll('%s').length===4" % bars, 5)
     rows = await panel.js("Array.from(document.querySelectorAll('%s'), el=>el.dataset.marketId)" % bars)
-    assert set(rows) == {HUNTER, SLANT, WILDS}, rows
+    assert set(rows) == {HUNTER, SLANT, WILDS, TIDE}, rows
+    await wave_drawn(panel, '[data-market-id="yiqikan.tide"]', tide=True)
     row = '[data-market-id="yiqikan.wilds"]'
     assert await panel.js("q('" + row + "').dataset.state==='new'")
     await wave_drawn(panel, row)
@@ -148,10 +152,10 @@ async def exercise_wavebar(panel, player, hunter, theme, height):
     await check(panel, player, None, theme, wave=custom)
     await button(panel, "back")
     await wave_drawn(panel, row)
-    assert await panel.js("!q('.mk-bars') && document.querySelectorAll('.yqk-market .yqk-wave').length===1")
+    assert await panel.js("!q('.mk-bars') && document.querySelectorAll('.yqk-market .yqk-wave').length===2")
     assert await panel.js("q('" + row + "').style.getPropertyValue('--wave-hue')==='164'"), "the card shows the saved colour"
     await action(panel, "drawer-close")
-    print("通过  进度条分类三款，荒野血条预览、试跳转、确认替换、七项设置与双窗保存")
+    print("通过  进度条分类四款，荒野血条预览、试跳转、确认替换、七项设置与双窗保存")
 
     await call(player, "market.toggle", id=HUNTER, enabled=True)
     await check(panel, player, hunter, theme)

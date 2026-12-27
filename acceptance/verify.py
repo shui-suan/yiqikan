@@ -20,6 +20,7 @@ from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
+DEFAULT_TIMEOUT = 900  # The desktop-ui browser suite alone can take more than five minutes.
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar ballot spire_map spire_client social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
@@ -164,6 +165,17 @@ def record(path, report):
         partial.unlink(missing_ok=True)
 
 
+def run_program(cmd, *, cwd, env, timeout, browser=False):
+    if os.name == "nt":
+        if __package__:
+            from .windows_job import run as guarded_run
+        else:
+            from windows_job import run as guarded_run
+        return guarded_run(cmd, cwd=cwd, env=env, timeout=timeout, browser=browser)
+    return subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, timeout=timeout,
+                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+
+
 def run(args, temp, report):
     groups = set(args.groups)
     env = {k: v for k, v in os.environ.items() if not k.startswith("YQK_")}
@@ -200,8 +212,22 @@ def run(args, temp, report):
             record(args.report, report)
             t = time.monotonic()
             print(f"{group}/{name}", end=" ", flush=True)
-            result = subprocess.run(cmd, cwd=ROOT, env={**scope, **extra}, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+            limit = getattr(args, "timeout", DEFAULT_TIMEOUT)
+            browser = (group, name) == ("player", "native_host")
+            child_env = {**scope, **extra}
+            if browser:
+                # The native host test creates a portable mpv which can outlive
+                # its browser. Let the outer driver clean it after job teardown.
+                child_env.update(TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp))
+            try:
+                result = run_program(cmd, cwd=ROOT, env=child_env, timeout=limit, browser=browser)
+            except subprocess.TimeoutExpired as err:
+                report["results"].append(dict(group=group, name=name, status="timeout", exit=None,
+                                              seconds=round(time.monotonic() - t, 3)))
+                print("timeout", limit, "s", flush=True)
+                if err.stdout:
+                    print(err.stdout.decode("utf-8", "replace"), flush=True)
+                continue
             elapsed = round(time.monotonic() - t, 3)
             skipped = re.search(r"OK \(skipped=[1-9]|^ℹ skipped [1-9]|mpv not found, second part skipped",
                                 result.stdout, re.M)
@@ -223,7 +249,10 @@ def main():
         parser.add_argument("--" + option, type=lambda s: Path(s).resolve(), help="含 ZIP 和校验文件的目录")
     parser.add_argument("--report", type=Path, help="新建不含路径和原始日志的 JSON 进度报告")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="单个测试程序超时秒数（默认 %(default)s）")
     args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error("超时秒数必须为正数")
     if sys.version_info < (3, 13):
         parser.error("验收工具需要 Python 3.13 或以上版本")
     report = dict(groups=list(dict.fromkeys(args.groups)), sha256={}, results=[], complete=False)

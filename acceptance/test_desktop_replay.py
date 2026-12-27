@@ -39,7 +39,7 @@ async def ticket(host, player, viewer, folder, pipe):
         source.write_text(json.dumps({"format": "yiqikan.replay", "version": 1, "events": TICKET}, ensure_ascii=False), encoding="utf-8")
     count = len(json.loads(source.read_text(encoding="utf-8"))["events"])
     await player.js("hallRequest('control.pause',{scope:'room'})")
-    await player.until("last.paused", 5)
+    await player.until("last.paused && room.playback.paused", 5)
     await player.js("""window.stage=[];window.stageLine=new BroadcastChannel('yqk.hall');
         stageLine.onmessage=({data:m})=>{if(m.t==='say'||m.t==='seats')stage.push(m)}""")
     await open_tool(player, "#yqk-btn-marks")
@@ -48,9 +48,30 @@ async def ticket(host, player, viewer, folder, pipe):
     await player.until("!!q('[data-replay=save]') && q('.replay-box').innerText.includes('共 %d 条')" % count, 8)
     await player.until("stage.some(m=>m.t==='seats'&&m.list.some(s=>s.name==='陪看'&&s.ghost))", 4)
     await click(player, "#yqk-tools [data-action=close]")
+    # The seek response acknowledges dispatch only. Start the cue test once
+    # the public clock, replay cursor and paused decoder agree on the landing.
+    # An import inside the first cue's landing band may already have spoken.
+    await player.js("""stage.length=0; window.ticketEvents=[];
+        chrome.webview.addEventListener('message',({data:m})=>{
+            if(m.type==='replay.updated' && m.payload.loaded) ticketEvents.push('loaded');
+            if(m.type==='replay.cue') ticketEvents.push(m.payload.cue.kind);
+        })""")
+    previous = await player.js("room.playback.rev")
     await player.js("hallRequest('control.seek',{pos:.2,mode:'absolute',scope:'room'})")
+    await player.until(f"room.playback.rev>{previous} && room.playback.paused && "
+                       "Math.abs(room.playback.pos-.2)<.05 && last.paused && !last.buffering && "
+                       "Math.abs(last.pos-.2)<.15 && ticketEvents.includes('loaded')", 5)
+    pts = await pipe.get("time-pos")
+    assert pts is not None and abs(pts - .2) < .15, pts
+    print("ticket seek confirmed, decoder PTS", pts)
     await player.js("hallRequest('control.play',{scope:'room'})")
-    await player.until("stage.some(m=>m.t==='say'&&m.from==='陪看'&&m.text.includes('占个座'))", 6)
+    try:
+        await player.until("ticketEvents.includes('note') && "
+                           "stage.some(m=>m.t==='say'&&m.from==='陪看'&&m.text.includes('占个座'))", 6)
+    except AssertionError:
+        print("ticket delivery", await pipe.get("time-pos"),
+              await player.js("[last.paused,room.playback.paused,room.playback.rev,ticketEvents,stage.map(m=>m.t),problems]"))
+        raise
     assert await player.js("document.querySelectorAll('.cue').length") == 0
     await shot(player, "说话", .5)
     await player.until("!!q('.cue.is-quiz')", 5)

@@ -318,8 +318,29 @@ class App:
         with open(self.config, "w", encoding="utf-8") as f:
             json.dump(dict(self.settings, browser_arguments=extra), f)
         self.proc = subprocess.Popen([os.path.join(host_bin(), "Yiqikan.exe"), "--debug", "--config", self.config] + self.args)
+        # A caller may not enter its cleanup block until start() returns.
+        # In particular a failed WebView leaves no usable HWND or CDP session.
+        try:
+            return await self._attach()
+        except BaseException:
+            try:
+                if self.cdp:
+                    self.cdp.close()
+                    self.cdp = None
+            finally:
+                self._stop_process()
+            raise
+
+    def _stop_process(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(timeout=5)
+
+    async def _attach(self):
         for _ in range(60):
             await asyncio.sleep(0.1)
+            if self.proc.poll() is not None:
+                raise AssertionError("网页创建前宿主已退出：" + self.log())
             try:
                 pages = json.load(urllib.request.urlopen("http://127.0.0.1:%d/json" % self.port, timeout=1))
             except OSError:
@@ -376,7 +397,7 @@ class App:
                 if self.proc.poll() is not None:
                     return
                 await asyncio.sleep(0.1)
-            self.proc.kill()
+            self._stop_process()
 
 
 def idle_seconds():

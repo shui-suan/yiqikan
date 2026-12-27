@@ -71,7 +71,7 @@ test("本地裁图、量化、参考与互动不污染插件，四向底稿可�
   const p = await browser.newPage({viewport:{width:1360,height:860}, locale:"zh-CN", colorScheme:"light",
     offline:true, reducedMotion:"no-preference"});
   const errors = [];
-  p.on("pageerror",e=>errors.push(e.message));
+  p.on("pageerror",e=>errors.push(e.stack || e.message));
   await p.route(/^https?:/,r=>{ errors.push("Unexpected network"); return r.abort(); });
   p.setDefaultTimeout(6000);
   t.after(async()=>{ await browser.close(); assert.deepEqual(errors,[]); });
@@ -168,6 +168,20 @@ test("本地裁图、量化、参考与互动不污染插件，四向底稿可�
   await adjust("#brightness",4);
   const draft = await canvas();
   assert(await p.evaluate(()=>photo.draft.some(Boolean) && photo.draft[0]===0));
+  // A queued click can run after the current frame's timestamp. Reproduce
+  // that first frame explicitly so PAT cannot be indexed at -1.
+  await p.evaluate(()=>{
+    const previousTime = performance.now()-1;
+    const raf = window.requestAnimationFrame;
+    const button = document.getElementById("pat");
+    let first;
+    window.requestAnimationFrame = cb=>{ first=cb; return 1; };
+    try {
+      button.click();
+      first(previousTime);
+      button.click();
+    } finally { window.requestAnimationFrame=raf; }
+  });
   await p.click("#pat");
   await p.waitForSelector("#fx");
   const hand = await canvas("#fx");

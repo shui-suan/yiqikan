@@ -15,6 +15,39 @@ from test_desktop_browse import drag
 from test_desktop_room import action, click, connection, fit, released, rig
 
 
+async def call(panel, command, **args):
+    expr = """([type,payload])=>new Promise((resolve,reject)=>{
+        const id='upgrade-'+Math.random(), handler=({data:r})=>{
+            if(r.id!==id) return;
+            chrome.webview.removeEventListener('message',handler);
+            clearTimeout(timeout);
+            if(r.ok===false || r.error) reject(new Error(type+':'+(r.error?.code||'failed')));
+            else resolve(r.data);
+        };
+        const timeout=setTimeout(()=>reject(new Error(type+' timed out')),9000);
+        chrome.webview.addEventListener('message',handler);
+        chrome.webview.postMessage({id,type,payload});
+    })"""
+    return await panel.js("(" + expr + ")(" + json.dumps([command, args]) + ")")
+
+
+async def waiting_clock(guest):
+    # room_updated is edge-triggered. The last pushed position can remain at
+    # zero indefinitely while everyone is watching normally. Verify the event
+    # AND read the guest's current server-backed clock through the real bridge.
+    await guest.until("room.waiting && room.playback && !room.playback.paused", 8)
+    selection = await guest.js("[room.room_session, room.current.id]")
+    while True:
+        plugins = (await call(guest, "plugin.list"))["plugins"]
+        state = next(p["ui"] for p in plugins if p["plugin_id"] == "sync")
+        assert [state["room_session"], state["current"]["id"]] == selection
+        assert state["waiting"] and not state["playback"]["paused"]
+        if state["playback"]["pos"] > .3:
+            print("waiting guest clock", state["playback"]["pos"], "last event", await guest.js("room.playback.pos"))
+            return
+        await asyncio.sleep(.1)
+
+
 def seen_rect(hwnd):
     # Compare visible edges, excluding invisible resize borders.
     rect = wintypes.RECT()
@@ -525,10 +558,13 @@ async def together(host, player, guest, settings):
         await action(host, "drawer-share-current")
         await action(host, "share-now")
         await guest.until("room.waiting && !!q('#yqk-stage-banner.waiting [data-act=room-back]')?.offsetWidth", 8)
-        await player.until("room.current && !room.private && last.ready", 8)
+        # This is the first selection in a new room. The playlist arrives
+        # before its clock, and the previous local video is still ready.
+        # A toggle carrying revision zero is correctly rejected by the server.
+        await player.until("room.current && !room.private && !room.loading && last.ready && room.playback?.rev>0", 8)
         if await player.js("room.playback.paused"):
             await action(player, "ctrl-toggle")
-        await guest.until("room.waiting && !room.playback.paused && room.playback.pos>0.3", 8)
+        await asyncio.wait_for(waiting_clock(guest), timeout=8)
         await player.until("!last.paused && last.pos>0.5")
         assert not rig.u.IsWindowVisible(viewer.hwnd)
         assert await guest.js("!last.dur && q('#yqk-chat-input').value==='草稿保留'")

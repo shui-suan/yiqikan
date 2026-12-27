@@ -17,8 +17,10 @@ from yqk.market.service import Market
 
 HUNTER = "yiqikan.hunter"
 WILDS = "yiqikan.wilds"
+TIDE = "yiqikan.tide"
 SLANT = "yiqikan.slant"
 NIGHT = "yiqikan.night"
+VELVET = "yiqikan.velvet"
 MATCHA = "yiqikan.matcha"
 INDEX = (ROOT / "market/index.v3.json").read_bytes()
 OLD_INDEX = (ROOT / "market/index.json").read_bytes()
@@ -71,7 +73,18 @@ class CatalogTests(unittest.TestCase):
         known = {k: v for k, v in s.PERMISSIONS.items() if k != "wavebar"}
         with patch.object(s, "PERMISSIONS", known):
             old = s.parse_index(INDEX, skip_unknown=True)
-            self.assertEqual(old, {k: v for k, v in PACKAGES.items() if k != WILDS})
+            self.assertEqual(old, {k: v for k, v in PACKAGES.items() if k not in (WILDS, TIDE)})
+
+    def test_velvet_and_tide_share_declarative_releases_across_compatible_feeds(self):
+        v2 = s.parse_index((ROOT / "market/index.v2.json").read_bytes())
+        for pid, kind, permission in ((VELVET, "theme", "ui.theme"), (TIDE, "wavebar", "ui.seekbar")):
+            with self.subTest(pid=pid):
+                package = s.package((ROOT / "market/packages" / pid / "1.0.0.yqk.json").read_bytes())
+                self.assertEqual(package, PACKAGES[pid]["1.0.0"])
+                self.assertEqual(v2[pid], PACKAGES[pid])
+                self.assertEqual(package["kind"], kind)
+                self.assertEqual(package["permissions"], [permission])
+                self.assertTrue(s.compatible(package))
 
     def test_theme_only_accepts_four_bounded_numbers_and_one_permission(self):
         theme = PACKAGES[NIGHT]["1.0.0"]
@@ -180,7 +193,7 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         await self.verify(None, False)
         self.assertIsNone(self.bridge.market)
         found = await self.request("list", category="seekbar")
-        self.assertEqual({row["id"] for row in found["items"]}, {SLANT, HUNTER, WILDS})
+        self.assertEqual({row["id"] for row in found["items"]}, {SLANT, HUNTER, WILDS, TIDE})
         await self.install("yiqikan.break")
         self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 1)
         hunter = await self.install(HUNTER)
@@ -210,7 +223,7 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wavebar_switch_restart_revoke_and_downgrade(self):
         single = await self.request("list", category="wavebar")
-        self.assertEqual([r["id"] for r in single["items"]], [WILDS])
+        self.assertEqual([r["id"] for r in single["items"]], [TIDE, WILDS])
         night = await self.install(NIGHT)
         await self.verify(None, theme=night)
         hunter = await self.install(HUNTER)
@@ -249,6 +262,25 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.load()[0]["schema"], 3)
         await self.verify(hunter, False, theme=night)
 
+    async def test_tide_replaces_wilds_without_resetting_velvet_or_upgrading_storage(self):
+        theme = await self.install(VELVET)
+        self.assertEqual(theme, dict(hue=84, vivid=.78, base=297, wash=1))
+        await self.verify(None, theme=theme)
+        wilds = await self.install(WILDS)
+        await self.verify(None, theme=theme, wavebar=wilds)
+        tide = await self.install(TIDE)
+        self.assertEqual(tide, dict(hue=190, mine=32, tint=1, sway=.68, speed=.5, tangle=0, trail=.6))
+        await self.verify(None, theme=theme, wavebar=tide)
+        self.assertFalse((await self.request("detail", id=WILDS))["enabled"])
+        self.assertEqual(self.bridge.market.service.local.load()[0]["schema"], 4)
+        self.restart()
+        await self.bridge._market().request("_startup", {})
+        await self.verify(None, theme=theme, wavebar=tide)
+        await self.request("toggle", id=WILDS, enabled=True)
+        await self.verify(None, theme=theme, wavebar=wilds)
+        await self.request("toggle", id=VELVET, enabled=False)
+        await self.verify(None, wavebar=wilds)
+
     async def test_conflicting_enabled_bars_in_storage_are_isolated(self):
         hunter = await self.install(HUNTER)
         await self.verify(hunter)
@@ -266,7 +298,7 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_themes_share_events_with_bars_but_not_activation_or_permissions(self):
         themes = await self.request("list", category="theme")
-        self.assertEqual({r["name"] for r in themes["items"]}, {"夜航", "抹茶", "樱粉", "墨白"})
+        self.assertEqual({r["name"] for r in themes["items"]}, {"夜航", "抹茶", "樱粉", "墨白", "暮金剧院"})
         self.assertEqual((await self.request("list", category="theme", query="夜航"))["total"], 1)
         night = await self.install(NIGHT)
         await self.verify(None, theme=night)

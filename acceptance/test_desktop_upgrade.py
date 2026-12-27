@@ -11,26 +11,10 @@ import shutil
 import subprocess
 import tempfile
 
-from test_desktop_dual import click, pages, released, rig
+from test_desktop_dual import call, click, pages, released, rig
 
 STYLE = dict(size=44, area=0.35, duration=8, opacity=0.72)
 ALIAS = "上一版观众"
-
-
-async def call(panel, command, **args):
-    expr = """([type,payload])=>new Promise((resolve,reject)=>{
-        const id='upgrade-'+Math.random(), handler=({data:r})=>{
-            if(r.id!==id) return;
-            chrome.webview.removeEventListener('message',handler);
-            clearTimeout(timeout);
-            if(r.ok===false || r.error) reject(new Error(type+':'+(r.error?.code||'failed')));
-            else resolve(r.data);
-        };
-        const timeout=setTimeout(()=>reject(new Error(type+' timed out')),9000);
-        chrome.webview.addEventListener('message',handler);
-        chrome.webview.postMessage({id,type,payload});
-    })"""
-    return await panel.js("(" + expr + ")(" + json.dumps([command, args]) + ")")
 
 
 async def old(panel):
