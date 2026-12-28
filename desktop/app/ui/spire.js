@@ -328,7 +328,7 @@
       const on = bound(s), run = boss(scope), room = inRoom(scope), n = on != null ? s.level - 1 : i, l = on != null ? { kind: "watch", ids: [on] } : s.layers[i];
       if (on != null && airing(scope, on)) return null;      // 刚放完，等着算过了这一站
       learn(scope);
-      const pick = room && l.kind === "fork", auto = !room && st.prefs.end === "next" && l.kind !== "watch";
+      const pick = room && l.kind === "fork", auto = !room && st.prefs.end === "next" && on == null;       // 已经定下却没放成的不自己重试
       const opt = (id, k) => {
         const it = find(scope, id), tap = pick ? s.eligible : run, note = [about(it), l.ids.some(x => x !== id && title(scope, x) === title(scope, id)) && it ? `片单第 ${items(scope).indexOf(it) + 1} 条` : "", pick ? `${s.votes[k]} 票` + (s.picked === k + 1 ? "，你投的" : "") : ""].filter(Boolean).join(" · ");
         return `<button type="button" class="sp-opt${pick && s.picked === k + 1 ? " mine" : ""}" data-act="route-${on != null ? "play" : "go"}" data-scope="${scope}" data-id="${esc(id)}" title="${esc(title(scope, id))}"${tap ? "" : " disabled"}><b>${esc(brief(title(scope, id)))}</b><small>${esc(note)}</small></button>`;
@@ -351,7 +351,7 @@
       place();
       laid();
     }
-    const say = () => { const at = card.querySelector(".sp-wait"); if (at) at.textContent = `${left} 秒后${card.querySelector(".sp-ask") ? "自动开盒" : "放左边这部"}`; };
+    const say = () => { const at = card.querySelector(".sp-wait"); if (at) at.textContent = `${left} 秒后${card.querySelector(".sp-ask") ? "自动开盒" : card.querySelector(".sp-opts em") ? "放左边这部" : "接着放"}`; };
     /** 设了连播就不干等着。鼠标在选项上动是还在想，先停住。 */
     function count() {
       if (card.hidden) return clearInterval(timer);

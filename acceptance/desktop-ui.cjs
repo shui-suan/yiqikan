@@ -5724,6 +5724,23 @@ check("放映路线：片子放完，下一站摆在画面上选，只报一次�
   await p.waitForFunction(() => sent("window.copy_text").length === 1);
   assert.match(await p.evaluate(() => sent("window.copy_text")[0].text), /^# 今晚的放映路线\n[\s\S]*<b>雨夜<\/b>/);
   assert.equal(await ops("complete"), 4);
+  // 正在放的这部不在片单里：放完也接得上第一站。没放成的不自己反复重试
+  await onRoute(p, "off");
+  await p.waitForFunction(() => !document.querySelector(".sp-way"));
+  await p.evaluate(async list => {
+    const { mock, app } = YqkPreview, s = app.getState();
+    await mock.request("queue.add", { items: ["甲", "乙", "丙"].map((title, i) => ({ input: `https://www.bilibili.com/video/BV1xx411c8m${i}/`, title })) });
+    mock.hostEvent("queue.updated", { items: s.queue.items, current_id: null, rev: s.queue.rev + 1 });
+    stub["queue.select"] = () => Promise.reject({ code: "LOAD_FAILED", message: "没有打开" });
+  }, list);
+  await p.waitForFunction(() => YqkPreview.app.getState().currentId == null);
+  const tried = await p.evaluate(() => played().length);
+  await onRoute(p, "on");
+  await nextCard(p);
+  assert.match(await p.innerText("#yqk-next"), /接下来\s*1 \/ \d\s*\d 秒后接着放/);
+  await p.waitForFunction(tried => played().length === tried + 1, tried);
+  await p.waitForTimeout(900);
+  assert.equal(await p.evaluate(() => played().length), tried + 1, "没放成就停下，不自己反复试");
 });
 
 check("放映路线：拖一部到哪一站就换上去，盲盒能多塞，正在放的不动，移走的自动补上，不够三部说差几部", async (p, act, choose) => {
