@@ -86,6 +86,25 @@ async function download(page) {
   return text;
 }
 
+async function drop(page, raw, zone = "#stage", expected = "ok") {
+  const seq = await page.locator("#status").getAttribute("data-seq");
+  await page.locator(zone).evaluate((el, source) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([source], "本机私密片名.yqk-replay.json", { type: "application/json" }));
+    el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  }, raw);
+  await page.waitForFunction(([old, state]) => {
+    const { seq, state: current } = document.querySelector("#status").dataset;
+    return seq !== old && current === state;
+  }, [seq, expected]);
+}
+
+async function checkShift(page, wanted) {
+  const text = await download(page);
+  assert.deepEqual(python('print(json.dumps(fmt.loads(data)["events"]))', text), wanted);
+  return text;
+}
+
 async function add(page, event) {
   await page.click("[data-kind='" + event.kind + "']");
   await page.fill("#at", String(event.at));
@@ -134,6 +153,98 @@ print(json.dumps([doc["events"], fmt.dumps(rp.receipt())]))
   assert.match(compare, /我选了 B · 白猫/);
   assert.match(compare, /答对了/);
   assert.deepEqual(JSON.parse(await download(page)).events, sample);
+});
+
+studio("从桌面书签生成草稿，拖入后补猜题、平移、再导出并由 Python 播放", async page => {
+  const draft = python("print(json.dumps(fmt.dumps(fmt.build([], data, include_notes=True))))", [
+    { pos: 1, highlight: true, note: highlight.text }, { pos: 7, note: "https://example.test/private" },
+  ]);
+  const hidden = { kind: "note", at: 7, text: "书签" };
+  await drop(page, draft);
+  await drop(page, ticket([{ ...highlight, text: "<script>" }]), "#timeline", "error");
+  await checkShift(page, [highlight, hidden]);
+  await add(page, quiz);
+  await add(page, note);
+  await page.click("#shiftToggle");
+  await page.fill("#shiftInput", "+2.375");
+  assert.match(await page.innerText("#shiftSpan"), /00:03\.375.+00:09\.375/);
+  await page.press("#shiftInput", "Enter");
+  const actual = await checkShift(page, [
+    { ...highlight, at: 3.375 }, { ...quiz, at: 4.375, reveal_at: 8.375 },
+    { ...note, at: 5.375, unlock_at: 7.375 }, { ...hidden, at: 9.375 },
+  ]);
+  assert.deepEqual(python(`
+rp = Replay(fmt.loads(data))
+rp.tick(0)
+rp.tick(3.375)
+question, = rp.tick(4.375)
+assert "answer" not in question and question["kind"] == "quiz"
+assert rp.tick(7.374) == []
+print(json.dumps([rp.tick(7.375)[0]["text"], rp.tick(8.375)[0]["answer"]]))
+`, actual), [note.text, 1]);
+  if (sampleDir) fs.writeFileSync(path.join(sampleDir, "书签加猜题.yqk-replay.json"), actual);
+  await page.click("#undo");
+  await checkShift(page, [highlight, quiz, note, hidden]);
+});
+
+studio("平移在零点和七天处整体止步，保留毫秒间隔，微调不累计误差", async page => {
+  const q = { ...quiz, at: .001, reveal_at: .002 };
+  const n = { ...note, at: 604799.998, unlock_at: 604799.999 };
+  await upload(page, ticket([q, n]));
+  await page.click("#shiftToggle");
+  await page.click('[data-ms="-1000"]');
+  await checkShift(page, [{ ...q, at: 0, reveal_at: .001 }, { ...n, at: 604799.997, unlock_at: 604799.998 }]);
+  await page.click('[data-ms="-100"]');
+  assert.match(await page.innerText("#status"), /开头/);
+  await page.fill("#shiftInput", "1");
+  assert.match(await page.innerText("#shiftInfo"), /0\.002 秒/);
+  await page.click("#shiftApply");
+  await checkShift(page, [{ ...q, at: .002, reveal_at: .003 }, { ...n, at: 604799.999, unlock_at: 604800 }]);
+  await page.click('[data-ms="100"]');
+  assert.match(await page.innerText("#status"), /上限/);
+  await page.fill("#shiftInput", "−0.001");
+  await page.click("#shiftApply");
+  await checkShift(page, [q, n]);
+  for (const invalid of ["", "Infinity", "NaN", "+0", "-.0005", "-1e-3", "0x2", "1:20"]) {
+    await page.fill("#shiftInput", invalid);
+    assert.ok(await page.isDisabled("#shiftApply"), invalid);
+  }
+  await upload(page, ticket(sample));
+  await page.click("#shiftToggle");
+  for (let i = 0; i < 4; i++) {
+    await page.click('[data-ms="100"]');
+    await page.click('[data-ms="-100"]');
+  }
+  await checkShift(page, sample);
+});
+
+studio("平移不覆盖编辑区和回执，跟进已选事件，窄屏不挤出控件", async page => {
+  await upload(page, ticket(sample));
+  await page.click("#events [data-edit='1']");
+  await page.click("#shiftToggle");
+  await page.fill("#text", "还在写");
+  await page.click('[data-ms="1000"]');
+  assert.match(await page.innerText("#status"), /保存或重置/);
+  assert.equal(await page.inputValue("#text"), "还在写");
+  await page.click("#cancel");
+  await upload(page, ticket(sample), "ok", "#receiptFile");
+  await page.click('[data-ms="1000"]');
+  assert.match(await page.innerText("#status"), /收起回执/);
+  await page.click("#closeCompare");
+  await page.click("#events [data-edit='1']");
+  await page.click('[data-ms="1000"]');
+  assert.equal(await page.inputValue("#at"), "00:03.000");
+  assert.equal(await page.inputValue("#revealAt"), "00:07.000");
+  await page.click("#undo");
+  assert.equal(await page.inputValue("#at"), "00:02.000");
+  await page.click("#addOption");
+  await page.click('[data-ms="1000"]');
+  assert.equal(await page.locator("#options input[type=text]").count(), 3);
+  assert.match(await page.innerText("#status"), /保存或重置/);
+  await page.click("#cancel");
+  await page.setViewportSize({ width: 340, height: 740 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await checkShift(page, sample);
 });
 
 studio("六个选项与长 Unicode 文本导出后仍保留序号、毫秒和字符", async page => {
@@ -214,7 +325,7 @@ studio("离线预演按时间解锁吐槽和答案，拖动回看不会提前给
   assert.doesNotMatch(await overlay.innerText(), /答对|答案|看窗边的小爪子/);
 });
 
-studio("载入本地 WebM，在播放位置打点，导出票根不携带视频或本地文件名", async page => {
+studio("载入本地 WebM，在播放位置打点，拖入票根保留视频，按片长限制平移，不导出文件名", async page => {
   const media = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 160;
@@ -251,6 +362,33 @@ studio("载入本地 WebM，在播放位置打点，导出票根不携带视频�
   const [event] = python('print(json.dumps(fmt.loads(data)["events"]))', await download(page));
   assert.equal(event.text, "就在这里");
   assert.ok(Math.abs(pos - event.at) < 0.002, JSON.stringify({ pos, event }));
+  await drop(page, ticket([{ ...quiz, at: .01, reveal_at: .05 }]));
+  assert.ok(await page.isVisible("#video"));
+  // Chromium can give MediaRecorder blobs an infinite duration until fully read.
+  await page.evaluate(() => Object.defineProperty(document.querySelector("#video"), "duration", { value: .4567 }));
+  await page.click("#shiftToggle");
+  await page.click('[data-ms="1000"]');
+  await checkShift(page, [{ ...quiz, at: .416, reveal_at: .456 }]);
+  await drop(page, ticket(sample));
+  await page.click("#shiftToggle");
+  await page.click('[data-ms="-100"]');
+  assert.match(await page.innerText("#status"), /比影片长/);
+  await checkShift(page, sample);
+});
+
+studio("整票平移后若超出规范化字节上限，仍能导出原稿", async page => {
+  const many = Array.from({ length: 200 }, () => ({ ...highlight, at: 1, text: "猫".repeat(80) }));
+  for (const e of many) {
+    const spare = 65536 - Buffer.byteLength(ticket(many)) - 400; // 1 → 1.0 in Python.
+    if (spare <= 2) break;
+    e.text += "云".repeat(Math.min(40, Math.floor(spare / 3)));
+  }
+  await upload(page, ticket(many));
+  await page.click("#shiftToggle");
+  await page.fill("#shiftInput", "1000");
+  await page.click("#shiftApply");
+  assert.match(await page.innerText("#status"), /64 KiB/);
+  await checkShift(page, many);
 });
 
 studio("四题同开与临界揭晓、毫秒舍入和规范化后的字节上限按 Python 处理", async page => {

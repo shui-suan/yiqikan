@@ -361,9 +361,11 @@ class Room:
 
 
 class Server:
-    OWNER_GRACE = 0  # Only the standalone TLS listener opts in.
-
-    def __init__(self, password="", motd="", empty_room_ttl=1800):
+    def __init__(self, password="", motd="", empty_room_ttl=1800, *, max_rooms=MAX_ROOMS):
+        if type(max_rooms) is not int or max_rooms < 1:
+            raise ValueError("invalid room limit")
+        self.max_rooms = max_rooms
+        self.owner_grace = 0  # Only the standalone TLS listener opts in.
         self.password = password or ""
         self.motd = motd or ""
         self.empty_room_ttl = empty_room_ttl
@@ -437,7 +439,7 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            continuity = {"owner_grace": self.OWNER_GRACE} if self.OWNER_GRACE else {}
+            continuity = {"owner_grace": self.owner_grace} if self.owner_grace else {}
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
@@ -500,7 +502,7 @@ class Server:
         room = clean_text(msg.get("room"), MAX_ROOM) or "default"
         sid = clean_text(msg.get("sid"), 64)
         key = msg.get("resume_key")
-        if self.OWNER_GRACE and sid and isinstance(key, str) and len(key) == 64 and all(
+        if self.owner_grace and sid and isinstance(key, str) and len(key) == 64 and all(
                 c in "0123456789abcdef" for c in key):
             conn.resume_key = key
         conn.hall = msg.get("hall") is True
@@ -515,12 +517,15 @@ class Server:
         conn.art = msg.get("art") is True
         return self._join(conn, name, room, sid)
 
+    def _room_available(self):
+        if len(self.rooms) >= self.max_rooms:
+            self._cleanup_rooms(force=True)
+        return len(self.rooms) < self.max_rooms
+
     def _join(self, conn, name, room_name, sid):
         room = self.rooms.get(room_name)
         if room is None:
-            if len(self.rooms) >= MAX_ROOMS:
-                self._cleanup_rooms(force=True)
-            if len(self.rooms) >= MAX_ROOMS:
+            if not self._room_available():
                 self._error(conn, "too_many_rooms", "服务器房间数已满")
                 return False
             room = Room(room_name)
@@ -528,7 +533,7 @@ class Server:
         self._expire_owner(room, now())
         event = {"kind": "join", "name": name}
         old = room.members.get(name)
-        if self.OWNER_GRACE and sid:
+        if self.owner_grace and sid:
             # A stale connection can still be in members before EOF arrives.
             # Never let legacy negotiation bypass the binding for a protected SID.
             for peer in room.members.values():
@@ -622,13 +627,13 @@ class Server:
 
     def _connection_lost(self, conn):
         member = conn.member
-        if (not self.OWNER_GRACE or not conn.resume_key or member is None
+        if (not self.owner_grace or not conn.resume_key or member is None
                 or member.room.owner is not member or getattr(self, "stopping", False)):
             self._leave(conn)
             return
         room = member.room
         t = now()
-        room.owner_until = t + self.OWNER_GRACE
+        room.owner_until = t + self.owner_grace
         conn.member = None
         member.conn = _ReservedOwner(member)
         member.ready = member.pointing = False
@@ -1327,6 +1332,10 @@ class Server:
         room_name = clean_text(msg.get("room"), MAX_ROOM)
         if not room_name or room_name == m.room.name:
             return
+        # Do not strand a connected client or hand over ownership when a
+        # new room is refused. A sole member releases their slot by moving.
+        if room_name not in self.rooms and not self._room_available() and len(m.room.members) > 1:
+            return self._error(m.conn, "too_many_rooms", "服务器房间数已满")
         conn, name, sid = m.conn, m.name, m.sid
         self._leave(conn)
         if not self._join(conn, name, room_name, sid):
@@ -1609,9 +1618,11 @@ class Server:
 
     def _cleanup_rooms(self, force=False):
         t = now()
-        ttl = 0 if force else self.empty_room_ttl
         for name, room in list(self.rooms.items()):
-            if not room.members and room.empty_since is not None and t - room.empty_since >= ttl:
+            if force:
+                # Admission can run after a grace deadline but before the next tick.
+                self._expire_owner(room, t)
+            if not room.members and room.empty_since is not None and (force or t - room.empty_since >= self.empty_room_ttl):
                 del self.rooms[name]
 
 

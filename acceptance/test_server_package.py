@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/yiqikan"))
-from yqk.common import APP_VERSION
+from yqk.common import APP_VERSION, PROTO_VERSION, decode, encode
 from yqk.netclient import NetClient
 from yqk.room_transport import context
 
@@ -35,12 +35,18 @@ async def daemon(folder, build):
     probe = await asyncio.to_thread(subprocess.run, [*cmd, "--preflight", "--port", str(port)],
                                     cwd=folder, capture_output=True, timeout=8)
     assert probe.returncode == 0 and not probe.stderr
-    assert json.loads(probe.stdout) == dict(status="ready", version=APP_VERSION, python313=True,
-                                           tls13_psk=True, key_file="new", bind="ready", health_interval=True)
+    expected = dict(status="ready", version=APP_VERSION, python313=True, tls13_psk=True,
+                    key_file="new", bind="ready", health_interval=True)
+    assert json.loads(probe.stdout) == expected
+    cmd.extend(["--port", str(port), "--host-grace", "7", "--max-rooms", "1"])
+    probe = await asyncio.to_thread(subprocess.run, [*cmd, "--preflight", "--json"],
+                                    cwd=folder, capture_output=True, timeout=8)
+    assert probe.returncode == 0 and not probe.stderr
+    assert json.loads(probe.stdout) == {**expected, "host_grace": 7, "max_rooms": 1}
     assert not (folder / "yiqikan-room.key").exists()
-    print("PASS secure ZIP: PSK handshake in memory, temporary bind, no key created")
+    print("PASS secure ZIP: legacy and JSON preflight, temporary bind, no key created")
     proc = await asyncio.create_subprocess_exec(
-        *cmd, "--port", str(port), "--health-interval", "1", cwd=folder, stdout=asyncio.subprocess.PIPE)
+        *cmd, "--health-interval", "1", cwd=folder, stdout=asyncio.subprocess.PIPE)
     try:
         first = await asyncio.wait_for(proc.stdout.readline(), 8)
         assert str(port).encode() in first
@@ -75,6 +81,15 @@ def last(messages, kind):
 async def verify(folder, build):
     async with daemon(folder, build) as (port, code, output), AsyncExitStack() as stack:
         host, a = await stack.enter_async_context(connect(port, code, "房主", True, reviews=True, relay=True))
+        reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port, ssl=context(code)), 5)
+        try:
+            assert decode(await asyncio.wait_for(reader.readline(), 5))["owner_grace"] == 7
+            writer.write(encode(dict(t="hello", v=PROTO_VERSION, room="full", name="blocked")))
+            assert decode(await asyncio.wait_for(reader.readline(), 5))["code"] == "too_many_rooms"
+        finally:
+            writer.close()
+            await asyncio.wait_for(writer.wait_closed(), 5)
+        print("PASS secure ZIP: negotiated 7 s grace, second room refused at configured limit 1")
         guest, b = await stack.enter_async_context(connect(port, code, "投稿人", True, reviews=True))
         old, legacy = await stack.enter_async_context(connect(port, code, "旁观", False))
         assert host.send(dict(t="pl_add", select=True, items=[

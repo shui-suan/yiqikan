@@ -643,6 +643,9 @@
 .mark-empty, .mark-warn { margin: 0; font-size: var(--yqk-fs-sm); line-height: 1.65; color: var(--yqk-text-secondary); }
 .mark-warn { padding: 7px 9px; border-radius: 7px; background: var(--yqk-warn-soft); color: var(--yqk-text); }
 .mark-foot { min-height: 26px; }
+.mark-replay { padding-top: 10px; border-top: 1px solid var(--yqk-line-subtle); flex-wrap: wrap; }
+.mark-replay + .mark-replay-hint { text-wrap: pretty; }
+.mark-replay:has([aria-checked=true]) + .mark-replay-hint { color: var(--yqk-text-secondary); }
 .mark-body > small { line-height: 1.6; }
 /* 票根：一张小纸票，中间一道撕口。 */
 .mark-ticket {

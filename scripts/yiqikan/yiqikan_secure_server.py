@@ -30,10 +30,11 @@ except ImportError:
     raise
 
 from yqk.room_transport import context, key_bytes, new_key, port_number
-from yqk.server import Server
+from yqk.server import MAX_ROOMS, Server
 
 
 SERVICE = "一起看 v" + APP_VERSION + " 加密房间服务"
+DEFAULT_HOST_GRACE = 18
 
 
 def load_code(path):
@@ -104,13 +105,22 @@ class Admission:
             self.cooldown[key] = (now() + self.BURST / self.RATE, bucket)
 
 
+def valid_grace(seconds):
+    return type(seconds) is int and 0 <= seconds <= 60
+
+
+def valid_room_limit(limit):
+    return type(limit) is int and 1 <= limit <= Admission.TOTAL
+
+
 class SecureServer(Server):
     """Standalone only. Embedded LAN servers keep the existing asyncio listener."""
 
-    OWNER_GRACE = 18.0  # Negotiated host continuity only on this TLS listener.
-
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *, host_grace=DEFAULT_HOST_GRACE, max_rooms=MAX_ROOMS):
+        if not valid_grace(host_grace) or not valid_room_limit(max_rooms):
+            raise ValueError("invalid standalone server limits")
+        super().__init__(max_rooms=max_rooms)
+        self.owner_grace = host_grace
         self.gate = Admission()
         self.started = now()
         self.listeners = []
@@ -317,16 +327,23 @@ def preflight(options):
     interval = 0 <= options.health_interval <= 3600
     key = probe_key(options.key_file)
     bind = probe_bind(options.host, options.port)
-    ok = runtime and tls and interval and key in ("new", "valid") and bind == "ready"
+    grace = valid_grace(options.host_grace)
+    rooms = valid_room_limit(options.max_rooms)
+    ok = runtime and tls and interval and grace and rooms and key in ("new", "valid") and bind == "ready"
+    # Keep the old probe's exact shape. Never echo a rejected argument.
+    limits = {}
+    if options.json or not grace or not rooms:
+        limits = dict(host_grace=options.host_grace if grace else None,
+                      max_rooms=options.max_rooms if rooms else None)
     emit(dict(status="ready" if ok else "unavailable", version=APP_VERSION, python313=runtime,
-              tls13_psk=tls, key_file=key, bind=bind, health_interval=interval))
+              tls13_psk=tls, key_file=key, bind=bind, health_interval=interval, **limits))
     return 0 if ok else 1
 
 
 class ServerParser(argparse.ArgumentParser):
     def error(self, message):
         # Invalid types and unknown flags normally echo arbitrary command-line input.
-        if "--preflight" in sys.argv[1:]:
+        if "--preflight" in sys.argv[1:] or "--json" in sys.argv[1:]:
             emit(dict(status="invalid_arguments", version=APP_VERSION))
             self.exit(2)
         super().error(message)
@@ -334,8 +351,9 @@ class ServerParser(argparse.ArgumentParser):
 
 async def run(options):
     port = port_number(options.port)
+    server = SecureServer(host_grace=getattr(options, "host_grace", DEFAULT_HOST_GRACE),
+                          max_rooms=getattr(options, "max_rooms", MAX_ROOMS))
     tls = context(load_code(options.key_file), server=True)
-    server = SecureServer()
     await server.start(host=options.host, port=port, tls=tls)
     previous = {}
     loop = asyncio.get_running_loop()
@@ -372,7 +390,7 @@ async def run(options):
 
 
 def main():
-    ap = ServerParser(description=SERVICE)
+    ap = ServerParser(description=SERVICE, allow_abbrev=False)
     ap.add_argument("--host", default="127.0.0.1", help="监听地址，默认只在本机运行")
     ap.add_argument("--port", default=8999, type=int, help="TCP 监听端口，默认 8999")
     ap.add_argument("--key-file", type=Path, default=Path("yiqikan-room.key"), help="连接码文件，首次启动自动生成")
@@ -380,10 +398,21 @@ def main():
     checks.add_argument("--check", action="store_true", help="只检查本机加密运行环境，不监听、不访问连接码文件")
     checks.add_argument("--preflight", action="store_true",
                         help="离线预检加密握手、连接码配置与监听端口，短暂试绑定后退出")
+    ap.add_argument("--json", action="store_true", help="与 --preflight 同用，在脱敏 JSON 中列出宽限秒数和房间上限")
+    ap.add_argument("--host-grace", type=int, default=DEFAULT_HOST_GRACE,
+                    help="房主意外断线保留秒数（0–60，默认 %(default)s，0 关闭）")
+    ap.add_argument("--max-rooms", type=int, default=MAX_ROOMS,
+                    help=f"最大并发房间数（1–{Admission.TOTAL}，默认 %(default)s）")
     ap.add_argument("--health-interval", type=int, default=0, help="每隔多少秒输出脱敏 JSON 摘要，0 为关闭")
     options = ap.parse_args()
     if options.preflight:
         return preflight(options)
+    if options.json:
+        ap.error("--json 仅用于 --preflight")
+    if not valid_grace(options.host_grace):
+        ap.error("--host-grace 仅支持 0 到 60 秒")
+    if not valid_room_limit(options.max_rooms):
+        ap.error(f"--max-rooms 仅支持 1 到 {Admission.TOTAL} 间房")
     if not 0 <= options.health_interval <= 3600:
         ap.error("--health-interval 仅支持 0 到 3600 秒")
     if options.check:

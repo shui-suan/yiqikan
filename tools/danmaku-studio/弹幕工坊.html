@@ -5,18 +5,16 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>一起看 · 弹幕工坊</title>
 <style>
-:root { color-scheme:light dark; --paper:#f6f5f0; --surface:#fffefa; --ink:#222529; --sub:#626160; --line:#dfded8; --orange:#be5121; --soft:#ffefe3; --accent:#ce5d27 }
-@media(prefers-color-scheme:dark) {
-  :root { --paper:#191a1d; --surface:#24262a; --ink:#f7f3ec; --sub:#c3c0ba; --line:#414246; --orange:#ffac77; --soft:#432e24; --accent:#ee8651 }
-}
+:root { color-scheme:light; --paper:#f8f6f1; --surface:#fffefa; --ink:#222529; --sub:#68645c; --line:#e3dfd7; --orange:#af4719; --soft:#ffefe3; --accent:#ce5d27; --rail:#ebe6dd; --shadow:#4c2a0810 }
+:root[data-theme=dark] { color-scheme:dark; --paper:#17191d; --surface:#21242b; --ink:#f7f3ec; --sub:#b7bbc5; --line:#373b45; --orange:#ffac77; --soft:#422f28; --accent:#f69a63; --rail:#30343e; --shadow:#0a0d1638 }
 * { box-sizing:border-box }
-body { margin:0 auto; max-width:1170px; padding:0 4%; font:15px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif; color:var(--ink); background:var(--paper) }
+body { margin:0 auto; width:92%; max-width:1136px; font:15px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif; color:var(--ink); background:var(--paper) }
 header,.row,button { display:flex; align-items:center; gap:9px }
-header { height:83px; border-bottom:1px solid var(--line); font-weight:700; font-size:18px; gap:12px }
-header small { font-size:13px; font-weight:400; color:var(--sub); margin-left:auto }
+header { height:76px; border-bottom:1px solid var(--line); font-weight:700; font-size:18px; gap:12px }
+header small { font-size:12px; font-weight:400; color:var(--sub) }
 header span { height:18px; width:1px; margin:0 3px; background:var(--line) }
 header b { font-weight:500; font-size:16px }
-main { display:grid; grid-template-columns:minmax(0,1fr) 335px; gap:36px; padding:34px 0 16px }
+main { display:grid; grid-template-columns:minmax(0,1fr) 328px; gap:36px; padding:28px 0 }
 section { min-width:0 }
 h1,h2,p { margin:0 }
 h1,h2 { font-size:19px; font-weight:650 }
@@ -24,10 +22,30 @@ button,input { font:inherit; color:inherit; min-width:0 }
 button { cursor:pointer; background:none; padding:6px 10px; font-weight:500; border:1px solid var(--line); border-radius:9px; justify-content:center }
 button:hover { border-color:var(--orange); color:var(--orange) }
 :focus-visible { outline:3px solid var(--orange); outline-offset:3px }
-#toggle { margin-left:auto; background:var(--surface); font-size:13px }
+.segments { display:flex; background:var(--rail); border-radius:11px; padding:3px; gap:1px; margin-left:auto }
+.segments button { font-size:13px; padding:5px 11px; gap:6px; border:0; color:var(--sub); border-radius:8px }
+.segments button[aria-pressed=true] { background:var(--surface); color:var(--ink); box-shadow:0 1px 5px #14141b1c; font-weight:600 }
+.segments button:hover { color:var(--orange) }
+#scenes button::before { content:""; width:11px; height:11px; border-radius:50%; border:1px solid #7772 }
+[data-scene=dark]::before { background:linear-gradient(145deg,#161e43,#616aa0) }
+[data-scene=light]::before { background:linear-gradient(145deg,#92dcff,#fff8db) }
+[data-scene=vivid]::before { background:linear-gradient(145deg,#6339f6,#f53385,#ffb54f) }
+#toggle { background:var(--surface); font-size:13px }
 #toggle svg { fill:currentColor }
 #toggle[aria-pressed=true] .play,#toggle[aria-pressed=false] .pause { display:none }
-#stage { display:block; width:100%; margin:14px 0; border-radius:15px; overflow:hidden; background:#3b5169 }
+#stage { display:block; width:100%; margin:14px 0 11px; border-radius:15px; overflow:hidden; background:#3b5169;
+  --zenith:#101739; --middle:#383975; --rim:#8c6597; --mist:#efac97; --sun:#fffbda;
+  --ray:#ffdc8b; --haze:#ffe7b1; --far:#665785; --mid:#444579; --cape:#35355c;
+  --surf:#8b7ca1; --water:#4b507f; --deep:#191f46; --coast:#1c213d; --rocks:#0f142b; --tower:#f3c194; --red:#c5524e }
+#stage[data-scene=light] {
+  --zenith:#96d2fa; --middle:#cceffc; --rim:#fff0c5; --mist:#ffdda4; --sun:#fffdf5;
+  --ray:#fff5c7; --haze:#fff; --far:#93bbbf; --mid:#71a5ad; --cape:#518296;
+  --surf:#9fdfe3; --water:#5eb9cf; --deep:#227692; --coast:#285569; --rocks:#17394f; --tower:#fff8e3; --red:#dd5542 }
+#stage[data-scene=vivid] {
+  --zenith:#5520e4; --middle:#dd258a; --rim:#ff7925; --mist:#ffe528; --sun:#fff58f;
+  --ray:#ffbb00; --haze:#ffd58e; --far:#d53675; --mid:#862aa7; --cape:#521c95;
+  --surf:#fb579c; --water:#6334e5; --deep:#14116b; --coast:#291766; --rocks:#100d40; --tower:#fff2d8; --red:#fe332e }
+#stage:not([data-scene=dark]) #stars { display:none }
 #stage text { font-weight:700; paint-order:stroke; stroke:#101824; stroke-width:3.2; stroke-linejoin:round }
 .caption { justify-content:space-between; color:var(--sub); font-size:13px; flex-wrap:wrap; gap:4px }
 #count { color:var(--ink); font-weight:600 }
@@ -36,7 +54,17 @@ button:hover { border-color:var(--orange); color:var(--orange) }
 #presets small { font-size:12px; font-weight:400; color:var(--sub) }
 #presets button[aria-pressed=true] { color:var(--orange); border-color:var(--accent); background:var(--soft) }
 p,footer { color:var(--sub); font-size:13px }
-aside { border:1px solid var(--line); border-radius:18px; padding:22px 24px; background:var(--surface); box-shadow:0 7px 28px #29140005; align-self:start }
+aside { min-width:0; border:1px solid var(--line); border-radius:18px; padding:22px 24px; background:var(--surface); box-shadow:0 7px 28px var(--shadow); align-self:start }
+#import { margin-top:16px; width:100%; padding:10px; font-size:14px; border-style:dashed; background:var(--paper); gap:6px }
+#import svg { color:var(--orange); flex:none }
+#import small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--sub); max-width:55% }
+#import.loaded { border-style:solid; gap:8px }
+#import.loaded small { order:1; flex:1; max-width:none; color:var(--ink); text-align:left }
+#import.loaded span { order:2; color:var(--orange); font-weight:600 }
+#import:hover { border-color:var(--accent); background:var(--soft) }
+#drop { position:fixed; inset:12px; background:var(--surface); opacity:.96; border-radius:18px; border:2px dashed var(--accent); font-weight:600; font-size:20px; color:var(--orange); pointer-events:none }
+#drop:not([hidden]) { display:grid; place-content:center; text-align:center }
+#drop small { font-weight:400; font-size:14px; color:var(--sub) }
 #reset { margin-left:auto; font-size:13px; border:0; color:var(--orange); padding:3px 4px }
 #settings { padding:3px 0 18px; border-bottom:1px solid var(--line); margin-bottom:16px }
 label { display:block; font-size:14px }
@@ -44,79 +72,105 @@ label { display:block; font-size:14px }
 output { float:right; color:var(--orange); font-variant-numeric:tabular-nums; font-weight:600 }
 input[type=range] { display:block; width:100%; margin:6px 0 0; height:18px; accent-color:var(--accent); cursor:pointer }
 #name { width:100%; margin:8px 0 14px; background:var(--paper); border:1px solid var(--line); border-radius:9px; padding:8px 11px }
-#export { width:100%; background:#bf5223; color:white; border:none; padding:10px; font-weight:600 }
-#export:hover { background:#aa471d }
+#export { width:100%; background:var(--orange); color:var(--surface); border:none; padding:10px; font-weight:600 }
+#export:hover { filter:brightness(1.08) }
 #message { margin:10px 0 0; text-align:center; font-size:12px; overflow-wrap:anywhere }
 #message.error { color:var(--orange) }
 footer { border-top:1px solid var(--line); padding:17px 0 32px; line-height:2 }
 footer strong { color:var(--ink); margin-right:10px }
-@media(max-width:910px) {
+@media(max-width:1020px) {
   main { grid-template-columns:minmax(0,1fr) 285px; gap:20px }
   aside { padding:18px }
+  #scenes button { padding:5px 7px; font-size:12px }
 }
-@media(max-width:760px) {
+@media(max-width:845px) {
   header { height:65px; gap:8px }
-  header small { font-size:12px }
+  header small { display:none }
   main { grid-template-columns:1fr; padding-top:22px }
   #presets { gap:6px; margin-top:15px }
   #presets button { padding:10px 2px; font-size:14px }
   #presets small { font-size:11px }
 }
-@media(max-width:390px) { header small { display:none } }
+@media(max-width:500px) {
+  header { gap:6px; font-size:15px }
+  header b { font-size:14px }
+  header > svg { width:25px }
+  .segments button { padding:5px 8px; font-size:12px }
+  .preview { flex-wrap:wrap }
+  #toggle { margin-left:auto }
+  #scenes { order:1; width:100% }
+  #scenes button { flex:1 }
+  #theme svg {display:none}
+  .caption { font-size:12px }
+}
 </style>
 <header>
   <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#d96b38"/><path fill="white" d="M10 8q0-1.6 1.6-.7l13 7.8q1.5 1 0 1.8l-13 7.8q-1.6.9-1.6-.7z"/></svg>
   一起看<span></span><b>弹幕工坊</b><small>离线制作 · 插件 API 1</small>
+  <div class="segments" id="theme" role="group" aria-label="工坊外观">
+    <button data-theme="light"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/><path d="M8 1v1m0 12v1M1 8h1m12 0h1M3 3l.8.8m8.4 8.4.8.8M3 13l.8-.8m8.4-8.4.8-.8"/></svg>暖昼</button>
+    <button data-theme="dark"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M14 10A6.4 6.4 0 0 1 6 2a6.4 6.4 0 1 0 8 8Z"/></svg>暮夜</button>
+  </div>
 </header>
 <main>
   <section>
-    <div class="row">
+    <div class="row preview">
       <h1>排版预览</h1>
+      <div class="segments" id="scenes" role="group" aria-label="预览背景">
+        <button data-scene="dark">暗场</button>
+        <button data-scene="light">亮场</button>
+        <button data-scene="vivid">高饱和</button>
+      </div>
       <button id="toggle" aria-pressed="false">
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path class="play" d="M3 1 13 7 3 13Z"/><path class="pause" d="M2 1h4v12H2zm6 0h4v12H8z"/></svg>
         <span>试看滚动</span>
       </button>
     </div>
-    <svg id="stage" viewBox="0 0 1920 1080" role="img" aria-label="海边灯塔的插画，上方显示弹幕位置，下方显示字幕示例">
+    <svg id="stage" data-scene="dark" viewBox="0 0 1920 1080" role="img" aria-label="海边灯塔的插画，上方显示弹幕位置，下方显示字幕示例">
       <defs>
         <linearGradient id="sky" x2="0" y2="1">
-          <stop stop-color="#39516d"/><stop offset=".4" stop-color="#ae8291"/><stop offset=".76" stop-color="#fbab7d"/><stop offset="1" stop-color="#ffdf98"/>
+          <stop stop-color="var(--zenith)"/><stop offset=".4" stop-color="var(--middle)"/><stop offset=".76" stop-color="var(--rim)"/><stop offset="1" stop-color="var(--mist)"/>
         </linearGradient>
         <linearGradient id="sea" x2="0" y2="1">
-          <stop stop-color="#c58c81"/><stop offset=".22" stop-color="#92788a"/><stop offset="1" stop-color="#273d57"/>
+          <stop stop-color="var(--surf)"/><stop offset=".22" stop-color="var(--water)"/><stop offset="1" stop-color="var(--deep)"/>
         </linearGradient>
-        <radialGradient id="glow"><stop stop-color="#ffdc8b"/><stop offset="1" stop-color="#ffbf65" stop-opacity="0"/></radialGradient>
+        <radialGradient id="glow"><stop stop-color="var(--ray)"/><stop offset="1" stop-color="var(--ray)" stop-opacity="0"/></radialGradient>
+        <linearGradient id="beam"><stop stop-color="#fff2c9" stop-opacity="0"/><stop offset="1" stop-color="#fff2c9" stop-opacity=".42"/></linearGradient>
         <path id="pine" d="M0 0 -9 -10 -45 -8 -28 -37 -44 -36 -18 -70 -32 -63 -16 -106 -20 -100 0 -176 19 -100 14 -104 32 -63 17 -70 43 -36 28 -37 45 -8 8 -10 6 0Z"/>
       </defs>
       <path fill="url(#sky)" d="M0 0H1920V690H0Z"/>
+      <g id="stars" fill="white" opacity=".75">
+        <path d="M184 190l4 12 12 4-12 4-4 12-4-12-12-4 12-4zm857-84 4 12 12 4-12 4-4 12-4-12-12-4 12-4zm631 191 3 10 11 3-11 4-3 11-4-11-11-4 11-3z"/>
+        <circle cx="134" cy="61" r="3"/><circle cx="506" cy="222" r="4"/><circle cx="771" cy="79" r="3"/><circle cx="1624" cy="134" r="4"/><circle cx="1201" cy="235" r="3"/><circle cx="1764" cy="76" r="3"/>
+      </g>
       <circle cx="702" cy="522" r="490" fill="url(#glow)"/>
-      <circle cx="702" cy="522" r="115" fill="#fff1b5"/>
-      <path fill="#ffe7b1" opacity=".45" d="M0 290l420 18 15 9 143 8-305 4L0 317zM1100 196l820-49v25l-402 23-75 15zM854 450l217-5 91-14 317-6-286 23zM375 533h518l-105 7H399z"/>
-      <path fill="#a5747a" d="M0 432l155 39 49-4 219 94 37-7 138 47 111 14 86 20 163-67 60-4 156-71 93 16 134-55 120-15 399-91v370H0Z"/>
-      <path fill="#745974" d="M0 499l126 20 94 50 75 16 54 24 123 24 38 40 332-8 223-54 102-51 77-7 207-65 469-83v320H0Z"/>
-      <path fill="#4a455f" d="M0 555l95 44 77 14 62 27 90 10 44 28-368 10zM961 674l123-30 134-66 120-6 208-59 374-16v211z"/>
+      <circle cx="702" cy="522" r="115" fill="var(--sun)"/>
+      <path fill="var(--haze)" opacity=".45" d="M0 290l420 18 15 9 143 8-305 4L0 317zM1100 196l820-49v25l-402 23-75 15zM854 450l217-5 91-14 317-6-286 23zM375 533h518l-105 7H399z"/>
+      <path fill="var(--far)" d="M0 432l155 39 49-4 219 94 37-7 138 47 111 14 86 20 163-67 60-4 156-71 93 16 134-55 120-15 399-91v370H0Z"/>
+      <path fill="var(--mid)" d="M0 499l126 20 94 50 75 16 54 24 123 24 38 40 332-8 223-54 102-51 77-7 207-65 469-83v320H0Z"/>
+      <path fill="var(--cape)" d="M0 555l95 44 77 14 62 27 90 10 44 28-368 10zM961 674l123-30 134-66 120-6 208-59 374-16v211z"/>
       <path fill="url(#sea)" d="M0 673h1920v407H0Z"/>
       <g fill="#ffda8e">
         <path d="M480 676h449l-122 7H541zm82 24 282-2-75 7H572zm-89 33 394-7-117 10H512zM595 762h151l104 6-287 2zm-110 42h238l50 9H584z"/>
         <path opacity=".55" d="M345 839h322l-56 8H389zm335 1h193l-147 7zM298 887l333-6-75 9-87 3zm441 20 299 5-148 6-178-5zM440 943l232-7 51 5-197 7z"/>
       </g>
       <g stroke="#ffd6a8" stroke-linecap="round" opacity=".46" stroke-width="4"><path d="M60 705h168m814 10h234m-945 68h124m547 8h102M79 821h253m-89 92h100m480-192h87m122 141h219M37 877h110"/></g>
-      <g fill="#323247">
+      <g fill="var(--coast)">
         <path d="M0 753l120 17 51-17 113 13 62 39H0zM1024 844l65-83 30 2 56-53 16-72 57-42 77 4 148-46 55 5 144-47 248 8v544l-634-133-112-82z"/>
         <use href="#pine" transform="translate(1603 560) scale(.65)"/><use href="#pine" transform="translate(1680 538) scale(.9)"/><use href="#pine" transform="translate(1777 548) scale(1.25)"/><use href="#pine" transform="translate(1884 534) scale(1.4)"/>
       </g>
       <g transform="translate(1376 243)">
-        <path fill="#ffe0a3" d="M-30 72h61l24 277h-110z"/>
-        <path fill="#dc6341" d="M-33 101h66l6 61h-76zm-10 118h86l5 60h-96z"/>
+        <path fill="var(--tower)" d="M-30 72h61l24 277h-110z"/>
+        <path fill="var(--red)" d="M-33 101h66l6 61h-76zm-10 118h86l5 60h-96z"/>
         <path fill="#572d45" opacity=".5" d="M-6 72h37l24 277H-5L8 118Z"/>
         <path fill="#293046" d="M-47 66h94v16h-94zM-36 2h72v67h-72zM-53 5 0-31 55 5zM-3-49h6v30H-3zM-13 302h18v40h-18zM-8 182h11v20H-8z"/>
         <path fill="#ffe889" d="M-30 11h22v42h-22zm28 0h16v42H-2z"/>
-        <path fill="#fff2c9" opacity=".2" d="M-30 11l-428-6v104l428-56z"/>
+        <path fill="url(#beam)" d="M-30 11l-428-6v104l428-56z"/>
         <path fill="#ffd9a6" d="M32 280h104v60H32z"/>
         <path fill="#ad4e3f" d="M18 285 52 250h66l38 35z"/>
         <path fill="#3a3245" d="M94 292h20v31H94zm-41 0h14v19H53z"/>
       </g>
-      <path fill="#192835" d="M0 901l111 49 92 28 171 30 133 72H0zm1920-328-122 97-60 63-87 11-71 67-69 10-50 92-187 26-123 67-296 38-80 36h1145z"/>
+      <path fill="var(--rocks)" d="M0 901l111 49 92 28 171 30 133 72H0zm1920-328-122 97-60 63-87 11-71 67-69 10-50 92-187 26-123 67-296 38-80 36h1145z"/>
       <path d="M895 329q19-9 40 12 12-23 39-26m38 71q13-11 28 3 18-20 34-18M789 249q11-6 24 3 9-15 24-16" stroke="#4c374b" stroke-width="6" fill="none"/>
       <text x="960" y="997" font-size="48" fill="#fff" text-anchor="middle">等灯塔亮起来，我们就回家。</text>
       <g id="comments" fill="white"></g>
@@ -131,13 +185,18 @@ footer strong { color:var(--ink); margin-right:10px }
   </section>
   <aside>
     <div class="row"><h2>样式设置</h2><button id="reset">还原参数</button></div>
+    <input type="file" id="file" accept=".yqk.json" hidden>
+    <button id="import" aria-label="导入弹幕预设">
+      <svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="M10 13V3M6 7l4-4 4 4M3 12v5h14v-5"/></svg>
+      <span>导入预设</span><small>或拖入 .yqk.json</small>
+    </button>
     <div id="settings">
       <label>字号 <output for="size"></output><input id="size" type="range" min="20" max="80"></label>
       <label>顶部区域 <output for="area"></output><input id="area" type="range" min="10" max="100"></label>
       <label>滚动时长 <output for="duration"></output><input id="duration" type="range" min="4" max="20" step="0.5"></label>
       <label>不透明度 <output for="opacity"></output><input id="opacity" type="range" min="10" max="100"></label>
     </div>
-    <label>插件名称<input id="name" maxlength="40" value="我的双行弹幕" autocomplete="off"></label>
+    <label>插件名称<input id="name" maxlength="80" value="我的双行弹幕" autocomplete="off"></label>
     <button id="export">
       <svg width="17" height="17" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg>
       导出插件
@@ -145,35 +204,53 @@ footer strong { color:var(--ink); margin-right:10px }
     <p id="message" role="status">只申请弹幕样式权限，文件保存在本机</p>
   </aside>
 </main>
-<footer><strong>怎么用</strong>打开一起看 → 插件市场 → 离线导入 → 选择导出的 .yqk.json → 允许并安装。<br>适用于一起看 v0.8.0 起支持弹幕预设的版本。需开启内置 B 站弹幕。每次只能启用一个弹幕预设，停用后恢复内置设置。</footer>
+<div id="drop" hidden>松开导入弹幕预设<small>单个 .yqk.json 文件，最大 8 KiB</small></div>
+<footer><strong>怎么用</strong>打开一起看 → 插件市场 → 离线导入 → 选择导出的 .yqk.json → 允许并使用。<br>需开启内置 B 站弹幕。每次只能启用一款弹幕预设，停用后恢复内置设置。</footer>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+// 外观与模拟片源各自独立。换背景不重新生成弹幕，方便对比同一时刻的文字。
+function tabs(id,key,host,initial) {
+  const options = $(id).querySelectorAll("button");
+  function activate(value) {
+    host.dataset[key] = value;
+    for(const button of options) button.setAttribute("aria-pressed",button.dataset[key] === value);
+  }
+  for(const button of options) button.onclick = () => activate(button.dataset[key]);
+  activate(initial);
+}
+tabs("theme","theme",document.documentElement,matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+tabs("scenes","scene",$("stage"),"dark");
 const controls = [...document.querySelectorAll("#settings input")];
+const fields = ["size","area","duration","opacity"];
+const scale = [1,100,1,100];
 const presets = {
-  duo: [50,12,9,80], sofa: [72,25,12,95], base: [38,40,10,65]
+  duo: {size:50,area:.12,duration:9,opacity:.8},
+  sofa: {size:72,area:.25,duration:12,opacity:.95},
+  base: {size:38,area:.4,duration:10,opacity:.65}
 };
 const buttons = [...document.querySelectorAll("#presets button")];
 const samples = ["这个镜头好美","刚好赶上日落","好想去海边","等一个亮灯","听见海浪了","前方高能","这里的配乐好听","云的颜色好温柔","又看了一遍","这段我喜欢","一起去看海吧","海风吹过来了"];
-let selected, playing = false;
+let original, values, suggested, playing = false, ticket = 0;
 const formName = $("name");
-const values = () => controls.map(input => input.valueAsNumber);
+const display = (n) => Number(n.toFixed(4));
 const note = $("message").textContent;
 function status(message=note, error=false) {
   $("message").textContent = message;
   $("message").classList.toggle("error",error);
 }
 function draw() {
-  const [size,area,duration,opacity] = values();
+  const {size,area,duration,opacity} = values;
   controls.forEach((input, i) => {
-    input.previousElementSibling.value = input.value + [" 号","%"," 秒","%"][i];
+    const n = values[fields[i]] * scale[i];
+    input.previousElementSibling.value = display(n) + [" 号","%"," 秒","%"][i];
   });
   buttons.forEach(b => b.setAttribute("aria-pressed",
-    presets[b.dataset.key].every((v,i) => v === controls[i].valueAsNumber)));
+    fields.every(k => presets[b.dataset.key][k] === values[k])));
   // 与 to_ass 一致，按 1080 高的虚拟画布、1.2 倍行距计算，模拟 Python 的浮点整除。
-  const pitch = size * 1.2, limit = 1080 * (area / 100);
+  const pitch = size * 1.2, limit = 1080 * area;
   const rows = Math.max(1, Math.round((limit - limit % pitch) / pitch));
-  $("count").textContent = "顶部 " + area + "% · " + rows + " 行 · " + duration + " 秒滚过";
+  $("count").textContent = "顶部 " + display(area*100) + "% · " + rows + " 行 · " + display(duration) + " 秒滚过";
   const group = $("comments");
   group.replaceChildren();
   group.setAttribute("font-size", size);
@@ -181,7 +258,7 @@ function draw() {
   for(let i=0; i<rows; i++) {
     const text = document.createElementNS(group.namespaceURI,"text");
     text.textContent = samples[i % samples.length];
-    text.setAttribute("opacity",opacity/100);
+    text.setAttribute("opacity",opacity);
     text.setAttribute("y",Math.floor(i*pitch) + size);
     const width = text.textContent.length * size;
     // 静态预览中整句留在画面内，开始滚动时沿用同一位置。
@@ -197,18 +274,39 @@ function draw() {
   }
   status();
 }
-function choose(button) {
-  if (!selected || formName.value === "我的" + selected.firstChild.textContent) {
-    formName.value = "我的" + button.firstChild.textContent;
-  }
-  selected = button;
-  controls.forEach((input, i) => { input.value = presets[button.dataset.key][i]; });
+// 导入文件可能包含非整百分比及非半秒时长，保留未编辑参数的原始精度。
+function reset() {
+  ticket++;
+  values = {...original};
+  controls.forEach((input,i) => {
+    const n = values[fields[i]] * scale[i], step = i === 2 ? .5 : 1;
+    input.step = Math.abs(n / step - Math.round(n / step)) < 1e-10 ? step : "any";
+    input.value = n;
+  });
   draw();
 }
+function setPreset(name,defaults,imported) {
+  if (imported || !suggested || formName.value === suggested) formName.value = name;
+  suggested = name;
+  original = defaults;
+  $("import").classList.toggle("loaded",imported);
+  $("import").querySelector("span").textContent = imported ? "更换" : "导入预设";
+  const hint = $("import").querySelector("small");
+  hint.textContent = imported ? "已载入 · " + name : "或拖入 .yqk.json";
+  hint.title = imported ? name : "";
+  reset();
+}
+function choose(button) {
+  setPreset("我的" + button.firstChild.textContent,presets[button.dataset.key],false);
+}
 buttons.forEach(button => button.onclick = () => choose(button));
-$("settings").oninput = draw;
-formName.oninput = () => status();
-$("reset").onclick = () => choose(selected);
+controls.forEach((input,i) => input.oninput = () => {
+  ticket++;
+  values[fields[i]] = input.valueAsNumber / scale[i];
+  draw();
+});
+formName.oninput = () => { ticket++; status(); };
+$("reset").onclick = reset;
 $("toggle").onclick = () => {
   playing = !playing;
   $("toggle").setAttribute("aria-pressed",playing);
@@ -216,15 +314,89 @@ $("toggle").onclick = () => {
   draw();
 };
 choose(buttons[0]);
+
+function validText(text,max) {
+  return typeof text === "string" && text.trim() && [...text].length <= max && !/[\p{C}<>\u2028\u2029]/u.test(text);
+}
+function exact(obj,keys) {
+  return obj && typeof obj === "object" && !Array.isArray(obj) &&
+    Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k));
+}
+function parsePreset(text) {
+  const doc = JSON.parse(text);
+  // JSON.parse 会折叠同名键与 1.0。按 token 复核，和市场的严格整数规则一致。
+  const tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g);
+  const stack = [];
+  for(let i=0;i<tokens.length;i++) {
+    const part = tokens[i];
+    if(part === "{" || part === "[") stack.push(new Set());
+    if(part === "}" || part === "]") stack.pop();
+    if(stack.length > 2) return null;
+    if(tokens[i+1] !== ":") continue;
+    const key = JSON.parse(part), seen = stack.at(-1);
+    if(seen.has(key)) return null;
+    seen.add(key);
+    if(["schema","min","max","size"].includes(key) && !/^\d+$/.test(tokens[i+2])) return null;
+  }
+  if(!exact(doc,["schema","id","version","name","author","description","changes","api","kind","permissions","defaults"]) ||
+    doc.schema !== 1 || doc.kind !== "danmaku" || !Array.isArray(doc.permissions) ||
+    doc.permissions.length !== 1 || doc.permissions[0] !== "danmaku.style" ||
+    typeof doc.id !== "string" || !/^[a-z][a-z0-9-]{1,23}\.[a-z][a-z0-9-]{1,30}$/.test(doc.id) ||
+    typeof doc.version !== "string" || !/^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}$/.test(doc.version) ||
+    !validText(doc.name,40) || !validText(doc.author,48) || !validText(doc.description,240) || !validText(doc.changes,240) ||
+    !exact(doc.api,["min","max"]) || doc.api.min !== 1 || doc.api.max < 1 || doc.api.max > 9999 ||
+    !exact(doc.defaults,fields)) return null;
+  for(const [i,key] of fields.entries()) {
+    const n = doc.defaults[key], input = controls[i];
+    if(!Number.isFinite(n) || n < input.min / scale[i] || n > input.max / scale[i]) return null;
+  }
+  return {name:doc.name.trim(), defaults:doc.defaults};
+}
+async function importFiles(files) {
+  const id = ++ticket;
+  if(files.length !== 1 || !/\.yqk\.json$/i.test(files[0].name))
+    return status("请一次选择一份 .yqk.json 弹幕预设。",true);
+  const file = files[0];
+  if(!file.size || file.size > 8192) return status("文件为空或超过 8 KiB。",true);
+  try {
+    const data = await file.arrayBuffer();
+    if(id !== ticket) return;
+    const doc = parsePreset(new TextDecoder("utf-8",{fatal:true}).decode(data));
+    if(!doc) return status("需要符合 API 1 的弹幕预设，当前参数已保留。",true);
+    setPreset(doc.name,doc.defaults,true);
+    status("已载入名称和样式，导出不会改动原文件。");
+  } catch {
+    if(id === ticket) status("读取失败，请检查文件是否为 UTF-8 JSON。",true);
+  }
+}
+$("import").onclick = () => $("file").click();
+$("file").onchange = e => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if(files.length) importFiles(files);
+};
+document.ondragover = e => {
+  e.preventDefault();
+  if(e.dataTransfer.types.includes("Files")) {
+    e.dataTransfer.dropEffect = "copy";
+    $("drop").hidden = false;
+  }
+};
+document.ondragleave = e => { if(!e.relatedTarget) $("drop").hidden = true; };
+document.ondrop = e => {
+  e.preventDefault();
+  $("drop").hidden = true;
+  if(e.dataTransfer.files.length) importFiles(e.dataTransfer.files);
+};
 $("export").onclick = async () => {
   const name = formName.value.trim();
-  if (!name || name.length > 40 || /[\p{C}<>\u2028\u2029]/u.test(name)) {
+  if (!validText(name,40)) {
     status("请填写 1 到 40 个字，去掉尖括号和隐藏字符",true);
     formName.focus();
     return;
   }
-  const [size,area,duration,opacity] = values();
-  const defaults = {size, duration, area:area/100, opacity:opacity/100};
+  const {size,area,duration,opacity} = values;
+  const defaults = {size, duration, area, opacity};
   const btn = $("export");
   btn.disabled = true;
   try {
@@ -235,7 +407,7 @@ $("export").onclick = async () => {
     const plugin = {
       schema:1, id, version:"1.0.0", name, author:"本地制作",
       description:"弹幕工坊导出的本机样式。请先开启内置 B 站弹幕。密集时会跳过排不下的弹幕。",
-      changes:size+" 号字，顶部 "+area+"% 区域，滚动 "+duration+" 秒，不透明度 "+opacity+"%。",
+      changes:size+" 号字，顶部 "+display(area*100)+"% 区域，滚动 "+display(duration)+" 秒，不透明度 "+display(opacity*100)+"%。",
       api:{min:1,max:1}, kind:"danmaku", permissions:["danmaku.style"], defaults
     };
     const file = new Blob([JSON.stringify(plugin,null,2)+"\n"],{type:"application/json"});

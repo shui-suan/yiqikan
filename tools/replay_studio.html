@@ -106,6 +106,15 @@ header{min-height:81px;gap:12px;flex-wrap:wrap;padding-block:15px}
 #meter div{height:100%;background:var(--hot);width:0}
 #timeline,#compare{margin-top:16px}
 .panelbar{padding:16px 20px;border-bottom:1px solid var(--line);gap:12px;flex-wrap:wrap}
+#timeline .grow{min-width:65px}
+#shiftToggle[aria-expanded=true]{background:var(--pressed);border-color:var(--accent);color:var(--accent)}
+#shiftPanel{display:flex;align-items:center;gap:12px 22px;flex-wrap:wrap;background:var(--inset);padding:14px 20px;border-bottom:1px solid var(--line)}
+#shiftSummary{flex:1 1 265px;display:grid;gap:2px}
+#shiftSpan{font-size:13px;font-variant-numeric:tabular-nums}
+#shiftInput{max-width:115px;text-align:right;background:var(--surface);font-variant-numeric:tabular-nums}
+#quickShift{gap:5px}
+#quickShift button{padding:8px;width:59px;font-variant-numeric:tabular-nums}
+#shiftInfo[data-state=limit]{color:var(--accent)}
 .emptyList{padding:30px 16px;text-align:center;color:var(--mute)}
 .emptyList svg{display:block;width:26px;height:26px;margin:auto auto 8px}
 .emptyList button{display:flex;margin:14px auto 0;padding:6px 12px;font-size:13px;color:var(--accent)}
@@ -144,6 +153,8 @@ main{padding-inline:18px}.workspace{gap:14px;grid-template-columns:minmax(0,1.5f
 main{padding:0 11px}header{gap:7px;min-height:0}.brand{font-size:14px}h1{font-size:16px}
 header .actions{width:100%;margin:0;justify-content:flex-end}header .actions button{flex:auto}
 .panelbar{padding:12px;gap:7px}#types button{flex-direction:column}
+#shiftPanel{padding:12px;gap:10px}#quickShift,#shiftForm{width:100%}#quickShift button,#shiftForm button,#shiftInput{flex:1}
+#timeline .grow{flex-basis:calc(100% - 60px)}
 .row{grid-template-columns:1fr 70px auto auto;padding:8px;gap:4px}.row .words{grid-column:1/-1;grid-row:2;padding:0 7px}
 .compareRow{grid-template-columns:1fr 1fr}.compareRow>*{padding:8px}.compareRow>:first-child{grid-column:1/-1;font-size:12px}
 #transport .flex{flex-wrap:wrap}#timeBox{font-size:12px}#empty small,#filmTag,.narrowHide{display:none}
@@ -241,11 +252,23 @@ header .actions{width:100%;margin:0;justify-content:flex-end}header .actions but
 <small>预演中的作答不会写入票根。提示只展示文字，影片照常播放。</small>
 </section>
 </div>
-<div id="status" role="status" aria-live="polite" data-seq="0">按 M 记下这一秒，写完再加到时间轴。没有影片也可以模拟播放。</div>
+<div id="status" role="status" aria-live="polite" data-seq="0">按 M 打点，或拖入书签导出的 .yqk-replay.json 继续加猜题。没有影片也可以模拟播放。</div>
 <section class="panel" id="timeline">
 <div class="flex panelbar"><h2>时间轴</h2><div class="grow"><small id="count">0 / 200</small><div id="meter" style="max-width:100px"><div></div></div></div>
 <button id="undo" hidden>撤销删除</button>
+<button id="shiftToggle" data-icon="shift" aria-controls="shiftPanel" aria-expanded="false" disabled>整体平移</button>
 <button id="readReceipt" data-icon="receipt">对照回执</button></div>
+<div id="shiftPanel" hidden>
+<div id="shiftSummary"><strong id="shiftSpan"></strong><small id="shiftInfo" aria-live="polite"></small></div>
+<div id="quickShift" class="flex" role="group" aria-label="整票微调，单位秒">
+<button data-ms="-1000" aria-label="提前 1 秒">−1</button><button data-ms="-100" aria-label="提前 0.1 秒">−0.1</button>
+<button data-ms="100" aria-label="延后 0.1 秒">+0.1</button><button data-ms="1000" aria-label="延后 1 秒">+1</button>
+</div>
+<div id="shiftForm" class="flex">
+<input id="shiftInput" aria-label="平移秒数，负数提前，正数延后" aria-describedby="shiftInfo" maxlength="12" placeholder="例如 +2.5" autocomplete="off" spellcheck="false"><span>秒</span>
+<button id="shiftApply" class="primary">应用</button>
+</div>
+</div>
 <div id="events"></div>
 </section>
 <section id="compare" class="panel" hidden>
@@ -283,6 +306,7 @@ const glyphs={
   quiz:'M12 22A10 10 0 1 1 12 2A10 10 0 1 1 12 22M9 9A3 3 0 1 1 13 12Q12 12 12 14M12 17V17.5',
   pause_prompt:'M12 22A10 10 0 1 1 12 2A10 10 0 1 1 12 22M10 9V15M14 9V15',
   stamp:'M5 21V3Q9 1 13 4Q17 6 20 4V14Q17 16 13 14Q9 11 5 13',
+  shift:'M2 12H22M7 7L2 12L7 17M17 7L22 12L17 17M12 4V8M12 16V20',
   plus:'M12 4V20M4 12H20',remove:'M6 6L18 18M6 18L18 6',
   edit:'M4 20L5 15L17 3L21 7L9 19ZM14 6L18 10',
   delete:'M3 6H21M9 6V3H15V6M6 6L7 21H17L18 6M10 11V16M14 11V16',
@@ -318,7 +342,7 @@ function failed(err){
 
 // Mirrors replay_format.py. Validate before any data is shown, and again at export.
 const types={note:'吐槽',highlight:'高能',quiz:'猜题',pause_prompt:'提示'};
-const letters='ABCDEF', limit=65536;
+const letters='ABCDEF', limit=65536, maxSeconds=604800;
 function checkText(text,max=120){
   requireThat(typeof text==='string'&&[...text].length<=max&&
     !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Cf}]/u.test(text.replace(/\u200d/g,'')),
@@ -330,7 +354,7 @@ function checkText(text,max=120){
   return text.trim();
 }
 function seconds(n){
-  requireThat(Number.isFinite(n)&&n>=0&&n<=604800,'时间须为 0 至 604800 秒。');
+  requireThat(Number.isFinite(n)&&n>=0&&n<=maxSeconds,'时间须为 0 至 604800 秒。');
   const ms=n*1000, before=Math.floor(ms);
   return (ms-before===.5&&before%2===0?before:Math.round(ms))/1000;
 }
@@ -405,7 +429,7 @@ function stamp(t,ms=true){
   return (h?pad(h)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)+(ms?'.'+pad(n%1000,3):'');
 }
 
-let events=[],receipt=null,removed=null,dirty=false,formEdited=false;
+let events=[],receipt=null,undo=null,dirty=false,formEdited=false;
 let kind='note',editing=-1,locked=false;
 let time=0,playing=false,preview=false,mediaURL='',lastTick=0;
 const video=$('video'), answers=new Map();
@@ -416,7 +440,10 @@ function setKind(k){
   $('textLabel').textContent={note:'想跟朋友说什么？',highlight:'这个瞬间有什么看点？',quiz:'出一道题',pause_prompt:'想给朋友什么提示？'}[k];
   $('text').placeholder={note:'比如，注意右上角那只猫…',highlight:'比如，接下来的转场超精彩',quiz:'比如，猜猜下一秒会发生什么？',pause_prompt:'比如，可以暂停仔细看看这张图'}[k];
 }
-for(const b of $('types').children)b.onclick=()=>setKind(b.dataset.kind);
+for(const b of $('types').children)b.onclick=()=>{
+  if(editing>=0&&kind!==b.dataset.kind)formEdited=true;
+  setKind(b.dataset.kind);
+};
 function setLock(value=true){
   locked=value;
   $('lockInfo').textContent=locked?'已定点':'跟随播放';
@@ -431,6 +458,7 @@ function setOptions(texts=['',''],answer=0){
     label.append(radio,letters[i]); text.type='text'; text.value=value;
     text.placeholder='选项 '+letters[i]+'，最多 60 字';
     const remove=button('移除选项 '+letters[i],()=>{
+      formEdited=true;
       const opts=options(),current=selected();
       opts.splice(i,1);
       setOptions(opts,current===i?0:current-(current>i?1:0));
@@ -442,7 +470,7 @@ function setOptions(texts=['',''],answer=0){
 }
 const options=()=>Array.from($('options').querySelectorAll('[type=text]'),el=>el.value);
 const selected=()=>Array.from($('options').querySelectorAll('[type=radio]')).findIndex(el=>el.checked);
-$('addOption').onclick=()=>{ setOptions([...options(),''],selected()); $('options').lastChild.querySelector('[type=text]').focus(); };
+$('addOption').onclick=()=>{ formEdited=true;setOptions([...options(),''],selected()); $('options').lastChild.querySelector('[type=text]').focus(); };
 $('composer').oninput=()=>{
   formEdited=true;
   setLock();
@@ -450,6 +478,7 @@ $('composer').oninput=()=>{
   $('unlockFields').hidden=!$('unlockToggle').checked;
 };
 $('stamp').onclick=()=>{
+  if(editing>=0)formEdited=true;
   if(mediaURL&&video.readyState)time=video.currentTime;
   setLock(); $('at').value=stamp(time); $('text').focus();
 };
@@ -479,7 +508,7 @@ $('save').onclick=()=>{
     const list=events.slice(),updated=editing!==-1;
     list.splice(updated?editing:list.length,updated?1:0,e);
     events=ticket(list).events;
-    dirty=true;removed=null;
+    dirty=true;undo=null;
     fill(); renderList();
     report((updated?'已更新':'已加入')+' · '+stamp(e.at)+' · '+types[e.kind]+'。');
   }catch(err){failed(err);}
@@ -488,9 +517,92 @@ function badge(k){
   const b=node('span','','label');
   b.dataset.color=k; b.append(icon(k),types[k]); return b;
 }
+
+// One delta in integer milliseconds for the entire ticket. Clamping each
+// timestamp separately could make a reveal simultaneous with its question.
+const toMs=t=>Math.round(t*1000);
+const direction=ms=>(ms<0?'提前 ':'延后 ')+Math.abs(ms)/1000+' 秒';
+function bounds(){
+  const first=toMs(events[0].at), last=Math.max(...events.map(e=>toMs(e.reveal_at??e.unlock_at??e.at)));
+  const end=mediaURL&&Number.isFinite(video.duration)&&video.duration>0
+    ? Math.floor(Math.min(maxSeconds,video.duration)*1000+1e-7) : maxSeconds*1000;
+  return {first,last,end};
+}
+function shiftAmount(){
+  const s=$('shiftInput').value.trim().normalize('NFKC').replace('−','-');
+  requireThat(/^[+-]?(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(s),'请输入正负秒数，最多保留三位小数。');
+  return toMs(Number(s));
+}
+function safeDelta(ms,{first,last,end}){
+  requireThat(ms,'请输入非零秒数，负数提前，正数延后。');
+  requireThat(last-first<=end,'时间轴比影片长，请删减事件或移除预览视频。');
+  requireThat(last<=end||last+ms<=end,'已有事件超出片长，整票至少需提前 '+(last-end)/1000+' 秒。');
+  const delta=Math.min(end-last,Math.max(-first,ms));
+  requireThat(delta,ms<0?'第一条已在开头，不能再提前。':'最后一个时间点已到上限，不能再延后。');
+  return delta;
+}
+function showShift(open){
+  $('shiftToggle').setAttribute('aria-expanded',String(open));
+  $('shiftPanel').hidden=!open;
+  $('shiftInput').value='';
+  if(open)previewShift();
+}
+function previewShift(){
+  if($('shiftPanel').hidden||!events.length)return;
+  const span=bounds(), info=$('shiftInfo');
+  let delta=0;
+  info.textContent='负数提前，正数延后。解锁和揭晓一起移动。';
+  info.dataset.state='';
+  $('shiftApply').disabled=true;
+  if($('shiftInput').value.trim()){
+    try{
+      const requested=shiftAmount();
+      delta=safeDelta(requested,span);
+      info.textContent=(delta===requested?'整票将':'受时间边界限制，最多可')+direction(delta)+'，间隔不变。';
+      if(delta!==requested)info.dataset.state='limit';
+      $('shiftApply').disabled=false;
+    }catch(err){info.textContent=err.message;info.dataset.state='limit';}
+  }
+  $('shiftSpan').textContent=(delta?'平移后　':'当前　')+stamp((span.first+delta)/1000)+' — '+stamp((span.last+delta)/1000);
+}
+function canMove(){
+  if(formEdited)report('请先保存或重置编辑区的内容，再调整时间轴。','error');
+  else if(receipt)report('请先收起回执对照，再调整原票时间轴。','error');
+  else return true;
+  return false;
+}
+function shift(requested){
+  if(!events.length||!canMove())return;
+  try{
+    if(requested===undefined)requested=shiftAmount();
+    const delta=safeDelta(requested,bounds());
+    const list=events.map(e=>{
+      const next={...e};
+      for(const field of ['at','unlock_at','reveal_at'])if(Object.hasOwn(e,field))next[field]=(toMs(e[field])+delta)/1000;
+      return next;
+    });
+    const validated=ticket(list).events; // Timestamp digit changes can exceed 64 KiB.
+    undo={before:events};events=validated;dirty=true;
+    $('shiftInput').value='';
+    if(editing>=0)fill(editing);
+    renderList();
+    report((delta===requested?'':'已按时间边界限制幅度。')+'整票已'+direction(delta)+'，解锁和揭晓间隔不变。');
+  }catch(err){failed(err);}
+}
+$('shiftToggle').onclick=()=>showShift($('shiftPanel').hidden);
+$('quickShift').onclick=e=>{if(e.target.dataset.ms)shift(Number(e.target.dataset.ms));};
+$('shiftInput').oninput=previewShift;
+$('shiftInput').onkeydown=e=>{
+  if(!e.isComposing&&e.key==='Enter'){e.preventDefault();e.stopPropagation();$('shiftApply').click();}
+};
+$('shiftApply').onclick=()=>shift();
 function renderList(){
   $('events').replaceChildren(); $('pins').replaceChildren();
-  $('undo').hidden=!removed;
+  $('undo').hidden=!undo;
+  $('undo').textContent=undo?.before?'撤销平移':'撤销删除';
+  $('shiftToggle').disabled=!events.length;
+  if(!events.length)showShift(false);
+  else previewShift();
   $('count').textContent=events.length+' / 200';
   $('meter').firstElementChild.style.width=events.length/2+'%';
   if(!events.length){
@@ -504,7 +616,7 @@ function renderList(){
         {kind:'note',at:3,unlock_at:8,text:'我好像听见了海浪的声音！'},
         {kind:'highlight',at:9,text:'看窗外，日落正好。'}
       ]).events;
-      stop();removed=receipt=null;fill();renderList();setPreview(true);seek(0);start();
+      stop();undo=receipt=null;fill();renderList();setPreview(true);seek(0);start();
       $('deck').scrollIntoView({block:'start'});
     });
     n.append(sample);$('events').append(n);
@@ -524,7 +636,7 @@ function renderList(){
     },'edit');
     edit.dataset.edit=index;
     const del=button('删除',()=>{
-      removed={e,index}; events.splice(index,1);dirty=true;
+      undo={e,index}; events.splice(index,1);dirty=true;
       if(editing===index)fill();
       if(editing>index)editing--;
       renderList();report('事件已删除，可以撤销。');
@@ -540,10 +652,18 @@ function renderList(){
   renderCompare();
 }
 $('undo').onclick=()=>{
-  if(!removed)return;
-  if(editing>=removed.index)editing++;
-  events.splice(removed.index,0,removed.e);
-  removed=null;dirty=true;renderList();report('已恢复删除的事件。');
+  if(!undo)return;
+  const shifted=!!undo.before;
+  if(shifted){
+    if(!canMove())return;
+    events=undo.before;
+    $('shiftInput').value='';
+    if(editing>=0)fill(editing);
+  }else{
+    if(editing>=undo.index)editing++;
+    events.splice(undo.index,0,undo.e);
+  }
+  undo=null;dirty=true;renderList();report(shifted?'已撤销最近一次平移。':'已恢复删除的事件。');
 };
 
 // Local video with a synthetic clock for working without the source.
@@ -627,11 +747,17 @@ $('openVideo').onclick=$('replace').onclick=()=>$('videoFile').click();
 $('videoFile').onchange=event=>{openVideo(event.target.files[0]);event.target.value='';};
 $('stage').ondragover=e=>{e.preventDefault(); $('stage').classList.add('dropping');};
 $('stage').ondragleave=()=>$('stage').classList.remove('dropping');
-$('stage').ondrop=e=>{
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{
   e.preventDefault();$('stage').classList.remove('dropping');
-  openVideo(e.dataTransfer.files[0]);
-};
-for(const event of ['dragover','drop'])document.addEventListener(event,e=>e.preventDefault());
+  const files=e.dataTransfer.files;
+  if(!files.length)return;
+  if(files.length!==1){report('请一次只拖入一份票根或一个视频。','error');return;}
+  const file=files[0];
+  if(/\.json$/i.test(file.name))readTicket(file,false);
+  else if($('stage').contains(e.target))openVideo(file);
+  else report('请拖入 .yqk-replay.json 票根，或把视频拖到放映区。','error');
+});
 
 let previous='';
 function renderPreview(){
@@ -777,14 +903,13 @@ $('new').onclick=()=>{
   if((events.length||formEdited)&&!confirm('新建会清空当前时间轴和输入内容，保留视频。继续吗？'))return;
   stop();
   if(preview)setPreview(false);
-  ++readID;events=[];receipt=removed=null;dirty=false;fill();renderList();seek(0);
+  ++readID;events=[];receipt=undo=null;dirty=false;fill();renderList();seek(0);
   report('已新建空白票根。');
 };
 $('import').onclick=()=>$('ticketFile').click();
 $('readReceipt').onclick=()=>$('receiptFile').click();
 let readID=0;
-async function readTicket(input,isReceipt){
-  const file=input.files[0];input.value='';
+async function readTicket(file,isReceipt){
   if(!file)return;
   const serial=++readID;
   report('正在校验票根…','loading');
@@ -801,13 +926,14 @@ async function readTicket(input,isReceipt){
         report('已保留当前时间轴。');return;
       }
       stop();if(preview)setPreview(false);
-      events=list;receipt=removed=null;dirty=false;fill();renderList();seek(0);
-      report('已打开票根，共 '+events.length+' 个事件。');
+      events=list;receipt=undo=null;dirty=false;showShift(false);fill();renderList();seek(0);
+      report('已打开票根，共 '+events.length+' 个事件。点「猜题」继续编排，或在时间轴调整整票时间。');
     }
   }catch(err){failed(err);}
 }
-$('ticketFile').onchange=e=>readTicket(e.target,false);
-$('receiptFile').onchange=e=>readTicket(e.target,true);
+for(const input of [$('ticketFile'),$('receiptFile')])input.onchange=()=>{
+  readTicket(input.files[0],input.id==='receiptFile');input.value='';
+};
 $('export').onclick=()=>{
   try{
     const {json}=ticket(events);

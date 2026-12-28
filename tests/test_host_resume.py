@@ -137,7 +137,7 @@ class Continuity(unittest.TestCase):
         self.server._on_join(self.host.member, dict(room="moved"))
         self.assertIs(self.r.owner, self.peer.member)
         self.assertFalse(self.r.owner_until)
-        for server, key in ((SecureServer(), None), (Server(), KEY)):
+        for server, key in ((SecureServer(), None), (SecureServer(host_grace=0), KEY), (Server(), KEY)):
             self.server = server
             conn = self.connect(key=key)
             room = conn.member.room
@@ -145,6 +145,37 @@ class Continuity(unittest.TestCase):
             self.server._connection_lost(conn)
             self.assertIs(room.owner, guest.member)
             self.assertFalse(room.owner_until)
+
+    def test_capacity_honors_reservation_until_deadline_and_allows_resume(self):
+        self.server = SecureServer(host_grace=60, max_rooms=1)
+        host = self.connect()
+        room = host.member.room
+        with patch("yqk.server.now", return_value=100):
+            self.server._connection_lost(host)
+        self.assertEqual(room.owner_until, 160)
+        with patch("yqk.server.now", return_value=159.99):
+            blocked = Conn(None, Mock())
+            self.assertFalse(self.server._join(blocked, "G", "other", "B"))
+            self.assertEqual(drain(blocked)[0]["code"], "too_many_rooms")
+            host = self.connect()
+            self.assertIs(room.owner, host.member)
+            self.server._connection_lost(host)
+        with patch("yqk.server.now", return_value=room.owner_until):
+            self.connect(room="other")
+        self.assertEqual(list(self.server.rooms), ["other"])
+
+    def test_failed_move_keeps_owner_and_activity_then_sole_occupant_can_move(self):
+        self.server.max_rooms = 1
+        self.send("ballot", "start")
+        self.server._on_join(self.host.member, {"room": "other"})
+        self.assertEqual(drain(self.host)[-1]["code"], "too_many_rooms")
+        self.assertIs(self.r.owner, self.host.member)
+        self.assertFalse(self.host.closed)
+        self.assertEqual(self.r.ballot.phase, "open")
+        self.server._leave(self.peer)
+        self.server._on_join(self.host.member, {"room": "other"})
+        self.assertEqual(list(self.server.rooms), ["other"])
+        self.assertIs(self.host.member.room, self.server.rooms["other"])
 
     def test_no_guest_left(self):
         self.server._connection_lost(self.peer)

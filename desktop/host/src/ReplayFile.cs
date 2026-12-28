@@ -53,7 +53,21 @@ namespace Yiqikan
             Dictionary<string, object> reply, int count)
         {
             CheckSession(object.Equals(Json.Get(reply, "entry"), Json.Get(p, "entry")));
-            if (save) return Json.Obj("saved", true, "cancelled", false, "count", count);
+            if (save)
+            {
+                var result = Json.Obj("saved", true, "cancelled", false, "count", count);
+                // Optional aggregate bookmark feedback. Never forward a note, file name or ticket body.
+                if (Json.Bool(p, "include_bookmarks"))
+                {
+                    foreach (var key in new[] { "skipped", "merged", "hidden_notes" })
+                    {
+                        object value = Json.Get(reply, key);
+                        if (value is int && (int)value > 0 && (int)value <= MaxItems) result[key] = value;
+                    }
+                    if (Json.Bool(reply, "damaged")) result["damaged"] = true;
+                }
+                return result;
+            }
             if (!Json.Bool(reply, "loaded")) throw Invalid();
             // Only the bridge knows which quizzes may already be shown.
             var summary = Json.Obj("cancelled", false);

@@ -229,11 +229,57 @@ class Sessions(unittest.IsolatedAsyncioTestCase):
         for include in (False, True):
             ticket = await self.request("export", mode="create", include_bookmarks=True, include_notes=include)
             self.assertEqual(ticket["count"], 2)
+            self.assertEqual(ticket.get("hidden_notes", 0), int(include))
             self.assertEqual("旁白" in ticket["text"], include)
             self.assertEqual(loads(ticket["text"])["events"][1]["kind"], "highlight")
             self.assertNotIn("secret", ticket["text"])
             self.assertNotIn("private", ticket["text"])
         self.assertEqual(observer.writer.messages, [])
+
+    async def test_bookmark_draft_merges_by_ms_and_skips_invalid_times(self):
+        add = self.b._bookmarks.add
+        _, key = self.b.bookmark_media(8)
+        add(key, 1, "普通备注")
+        add(key, 1.0004, "高能备注", True)
+        add(key, 1, "不覆盖", True)
+        add(key, 1.001, "下一毫秒")
+        add(key, 2, "＜script＞")
+        add(key, 3, "邀请码 YQK4-secret")
+        add(key, 40, "片尾")
+        add(key, 604801, "格式越界")
+        add("a" * 64, 4, "另一部")
+        before = Path(self.b._bookmarks.path).read_bytes()
+        for notes in (True, False):
+            result = await self.request("export", mode="create", include_bookmarks=True, include_notes=notes)
+            self.assertEqual((result["merged"], result["skipped"], result.get("hidden_notes", 0)),
+                             (2, 2, 2 if notes else 0))
+            events = loads(result["text"])["events"]
+            self.assertEqual([(r["kind"], r["at"], r["text"]) for r in events], [
+                ("highlight", 1, "高能备注" if notes else "高能"),
+                ("note", 1.001, "下一毫秒" if notes else "书签"),
+                ("note", 2, "书签"), ("note", 3, "书签")])
+            self.assertNotIn(key, result["text"])
+        self.assertEqual(before, Path(self.b._bookmarks.path).read_bytes())
+        self.b.m["duration"] = 604802
+        result = await self.request("export", mode="create", include_bookmarks=True)
+        self.assertEqual(result["skipped"], 1)
+
+    async def test_bookmark_draft_empty_damaged_and_switched_media(self):
+        create = dict(mode="create", include_bookmarks=True)
+        await self.reject("INVALID_REPLAY", "export", **create)
+        _, key = self.b.bookmark_media(8)
+        self.b._bookmarks.add(key, 1, "正常")
+        store = Path(self.b._bookmarks.path)
+        data = json.loads(store.read_bytes())
+        data["items"].append(dict(data["items"][0], note="broken\n", id="b_" + "0" * 24))
+        store.write_text(json.dumps(data), encoding="utf8")
+        result = await self.request("export", **create)
+        self.assertTrue(result["damaged"])
+        self.assertEqual(result["count"], 1)
+        self.native["playlist/0/id"] = 10
+        await self.reject("STALE_MEDIA", "export", **create)
+        store.write_bytes(b"{")
+        await self.reject("STORAGE_ERROR", "export", **create)
 
     async def test_background_sampling_stops_on_pause_and_never_repeats(self):
         receiver = await self.connect()

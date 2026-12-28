@@ -144,13 +144,14 @@ def dumps(doc):
     return _validated(doc)[1]
 
 
-def build(events, bookmarks=(), include_notes=False):
+def build(events, bookmarks=(), include_notes=False, *, summary=None):
     """Create a fresh document without copying identity, title or file fields."""
     if type(events) is not list or type(bookmarks) not in (list, tuple) or type(include_notes) is not bool:
         raise ReplayError("票根生成参数不正确")
     if len(events) + len(bookmarks) > MAX_EVENTS:
         raise ReplayError("每张票根最多包含 200 个事件")
     timeline = events.copy()
+    hidden = 0
     for mark in bookmarks:
         if type(mark) is not dict or type(mark.get("highlight", False)) is not bool:
             raise ReplayError("书签格式不正确")
@@ -160,6 +161,9 @@ def build(events, bookmarks=(), include_notes=False):
             try:
                 label = _text(mark["note"])
             except ReplayError:
-                pass  # Suppress the *entire* suspect note, retain just the point.
+                hidden += 1  # Suppress the *entire* suspect note, retain just the point.
         timeline.append(dict(kind="highlight" if high else "note", at=mark.get("pos"), text=label))
-    return _validated(dict(format=FORMAT, version=VERSION, events=timeline))[0]
+    doc = _validated(dict(format=FORMAT, version=VERSION, events=timeline))[0]
+    if summary is not None and hidden:
+        summary["hidden_notes"] = hidden
+    return doc

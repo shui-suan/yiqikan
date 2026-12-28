@@ -3960,6 +3960,39 @@ check("打板：弹层不挡进度条也不会一碰就收，拖到同一幕才�
   assert(tools.top >= 0 && tools.bottom <= (await box(".yqk-seek-stack")).top + 1, JSON.stringify(tools));
 });
 
+check("书签直接导出陪看票，默认不附备注，取消静默，合并与隐藏反馈，旧桥回退", async (p, act, choose) => {
+  await watching(p, choose, "room");
+  await plant(p, [[8, "不要随票发出"], [40, "彩蛋", true]]);
+  await p.click("#yqk-btn-marks");
+  const send = p.locator('[data-mark-act="replay"]'), notes = p.locator('[data-mark-act="with-notes"]');
+  assert.equal(await send.count(), 0);
+  await p.click("#yqk-tools [data-action=close]");
+  await p.evaluate(() => {
+    YqkPreview.mock.setEngine("mpv");
+    stub["window.save_replay"] = d => d.include_notes
+      ? { saved: true, count: 1, hidden_notes: 1, merged: 1, skipped: 1 }
+      : { saved: false, cancelled: true };
+  });
+  await p.click("#yqk-btn-marks");
+  await send.click();
+  const entry = await p.evaluate(() => now().entry);
+  const job = { entry, mode: "create", include_bookmarks: true };
+  assert.deepEqual(await p.evaluate(() => sent("window.save_replay")[0][1]), job);
+  assert.doesNotMatch(await p.innerText("body"), /陪看票已保存/);
+  await notes.click();
+  assert.equal(await notes.getAttribute("aria-checked"), "true");
+  await send.click();
+  await p.waitForFunction(() => document.body.innerText.includes("已隐藏 1 条敏感备注"));
+  assert.match(await p.innerText("body"), /合并 1 条重复书签.*跳过 1 条越界书签/);
+  assert.deepEqual(await p.evaluate(() => sent("window.save_replay")[1][1]), { ...job, include_notes: true });
+  assert.equal(await notes.getAttribute("aria-checked"), "false");
+  await notes.click();
+  await p.click("#yqk-tools [data-action=close]");
+  await p.click("#yqk-btn-marks");
+  assert.equal(await notes.getAttribute("aria-checked"), "false");
+  assert.equal(await p.evaluate(() => sent("room.").length), 0);
+});
+
 check("票根默认不带备注，勾上才带，每次打开都从不带开始，预览还原符号、复制的是原文", async (p, act, choose) => {
   await watching(p, choose, "room");
   await plant(p, [[8, "伏笔 <br> **留意** a\\b"], [40, "", true]]);

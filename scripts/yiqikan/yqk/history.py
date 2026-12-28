@@ -475,6 +475,32 @@ class Bookmarks:
             self._last_page = (key, [i.copy() for i in page["items"]])
         return page
 
+    def replay_rows(self, media, duration, max_seconds):
+        """Keep one point per millisecond, preferring a highlight, then a note.
+
+        Do not include bookmark IDs or metadata from the rest of the store.
+        The replay writer screens the chosen note after explicit opt-in.
+        """
+        page = self.page(media)
+        points, counts = {}, {}
+        if page.get("warning"):
+            if not page["items"]:
+                raise BridgeError("STORAGE_ERROR", "没有可用书签，请先检查本机书签文件")
+            counts["damaged"] = True
+        for mark in page["items"]:
+            pos = mark["pos"]
+            if pos >= duration or pos > max_seconds:
+                counts["skipped"] = counts.get("skipped", 0) + 1
+                continue
+            ms = round(pos * 1000)
+            rank = mark["highlight"], bool(mark["note"])
+            if ms in points:
+                counts["merged"] = counts.get("merged", 0) + 1
+                if rank <= points[ms][0]:
+                    continue
+            points[ms] = rank, dict(pos=pos, highlight=mark["highlight"], note=mark["note"])
+        return [row for _, row in points.values()], counts
+
     def get(self, media, bid):
         _check_media(media)
         return _public_bookmark(_find_mark(self._read()[0], media, bid))

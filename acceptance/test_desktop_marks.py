@@ -56,6 +56,43 @@ async def save(player, folder, text):
     print("通过  保存窗口能取消，存下的文件和票根原文一致，UTF-8 不带 BOM")
 
 
+async def save_replay(host, player, viewer):
+    """Save a draft from the list, without sending private annotations to the peer."""
+    from yqk.replay_format import loads
+    folder = Path(host.config).parent
+    await click(player, "[data-mark-act=back]")
+    for note, hot in [("这条会被合并", False), ("https://example.org/?key=PRIVATE", True)]:
+        await host.js("hallRequest('bookmark.add',{entry:last.entry,pos:25,note:%s,highlight:%s})" %
+                      (json.dumps(note), json.dumps(hot)))
+    await player.until(ROWS + ".length===6", 4)
+    sel = "[data-mark-act=replay]"
+    await player.js("saveReplies.length=0")
+    await click(player, sel)
+    await rig.file_dialog(player)
+    await player.until("saveReplies.length===1", 5)
+    assert await player.js("saveReplies[0]") == {"saved": False, "cancelled": True}
+    for index, include in enumerate((False, True), 1):
+        path = folder / ("带备注.yqk-replay.json" if include else "纯时间.yqk-replay.json")
+        if include:
+            await click(player, "[data-mark-act=with-notes]")
+        await click(player, sel)
+        await rig.file_dialog(player, path)
+        await player.until("saveReplies.length===%d" % (index + 1), 6)
+        reply = await player.js("saveReplies.at(-1)")
+        events = loads(path.read_text(encoding="utf8"))["events"]
+        assert reply["saved"] and reply["count"] == len(events) == len({e["at"] for e in events})
+        assert reply["merged"] == 6 - len(events) and reply.get("hidden_notes", 0) == int(include)
+        assert set(reply) <= {"saved", "cancelled", "count", "merged", "hidden_notes"}
+        assert events[-1] == {"kind": "highlight", "text": "高能", "at": 25}
+        assert ("面板这边加的" in str(events)) == include
+        assert not any(s in str(events) for s in ("PRIVATE", "https", "合并", "SyncCheck", "观影小屋"))
+        assert not await viewer.js("!!q('.yqk-flags i')")
+        if os.environ.get("YQK_SHOTS"):
+            (Path(os.environ["YQK_SHOTS"]) / path.name).write_bytes(path.read_bytes())
+    await shot(player, "saved-replay")
+    print("通过  系统窗口取消、默认导出、带备注导出、脱敏隐藏、同刻高能优先和对端隔离")
+
+
 async def bookmarks(host, player, guest, viewer):
     for p in (player, viewer):
         await p.until("q('#yqk-btn-marks')?.hidden===false", 6)
@@ -96,6 +133,7 @@ async def bookmarks(host, player, guest, viewer):
     times = [row.split()[0] for row in rows]            # 同一秒里的两个书签，文字先后不算数
     assert times == sorted(times) and rows[-1] == "00:20 面板这边加的", rows
     assert await player.js("q('.marks-box').innerText.includes('只有自己跳过去，朋友继续看')")
+    await shot(player, "replay-export")
     await click(player, ".mark-go")
     await player.until("room.private && last.pos<6", 5)
     await click(player, "[data-mark-act=ticket]")
@@ -125,6 +163,8 @@ async def bookmarks(host, player, guest, viewer):
     await click(player, "[data-mark-act=copy]")
     await player.until("copied.length===3", 3)
     assert await player.js("copied[2]") == text
+    if "--dialog" in sys.argv:
+        await save_replay(host, player, viewer)
     assert await viewer.js("!room.private && !last.paused && !room.playback.paused")
     assert await viewer.js("hallRequest('bookmark.list',{entry:last.entry}).then(p=>p.items.length)") == 0
     print("通过  票根明确勾选才附备注，重开不附带，跳书签时朋友继续播放且未收到书签")
@@ -140,7 +180,8 @@ async def tracks(host, player, viewer):
         movie.write_bytes(bilingual(frame.read_bytes()))
         srt.write_text("1\n00:00:00,000 --> 00:00:07,500\n字幕时间测试\n", encoding="utf-8-sig")
         before = await other.get("aid"), await other.get("sub-delay")
-        await player.js("hallRequest('open',{input:%s})" % json.dumps(str(movie)))
+        # Local paths must enter through the native drop channel, never "open".
+        await drag(host, {"items": [], "files": [str(movie)]}, "play")
         await player.until("last.ready && last.dur>7 && last.dur<9", 10)
         await player.js("hallRequest('control.pause',{})")
         await player.until("last.paused && %s===0 && !q('#yqk-btn-marks').hidden" % FLAGS, 5)

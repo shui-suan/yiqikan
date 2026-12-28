@@ -450,6 +450,8 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 两个保存请求均返回 `{saved, cancelled}`，成功附 `count`。文件选择、读取和原子写入由[桌面宿主](https://github.com/shui-suan/yiqikan/blob/v0.15.0/desktop/host/README.md)完成。网页不能提交文件路径、导入原文或直接调用宿主内部的 `replay.import` / `replay.export`。
 
+书签页直接发送 `{entry, mode:"create", include_bookmarks:true}`，仅本次明确勾选时附 `include_notes:true`。桥接按当前影片读本机存档，普通书签转成 `note`，高能转成 `highlight`。同一毫秒的书签合并，高能优先，不合并手写事件。保存成功时可另返 `merged`（合并数）、`skipped`（越界数）、`hidden_notes`（隐藏的备注数）与 `damaged:true`（有损坏记录），缺省按零或假处理。摘要不会写入 v1 文件。
+
 订阅 `playback`。仅桌面收到 `replay.updated` 状态和 `replay.cue` 事件，丢弃旧影片或旧版本的消息。
 
 - 状态为 `{entry, rev, loaded}`，载入后另含 `offset`、原事件数 `count`、已记录反应数 `reactions` 和当前可见题目 `quizzes`。题目含 `{kind: "quiz", id, at, text, options, reveal_at, choice}`，未作答时 `choice` 为 null。

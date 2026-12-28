@@ -1908,6 +1908,13 @@ class Bridge:
                 and await self.mpv.get("playlist/%d/id" % index) == entry
                 and await self.mpv.get("path") == path)
 
+    def bookmark_media(self, entry):
+        # Both ticket formats are bound to the same confirmed playing source.
+        source = self.share_source(entry)
+        if not source or not (os.path.isabs(source) or is_url(source)):
+            raise BridgeError("PLAYER_UNAVAILABLE", "无法识别这部影片")
+        return source, media_id(key_of(item_for(source)))
+
     async def _bookmark(self, action, args):
         """Only the current VOD can be addressed. Never accept a path or room ID."""
         fields = {"list": (), "add": ("pos", "note", "highlight"), "remove": ("id",),
@@ -1927,10 +1934,8 @@ class Bridge:
         duration = as_pos(self.m.get("duration"))
         if not duration:
             raise BridgeError("PLAYER_UNAVAILABLE", "影片时长未知，暂时无法使用书签")
-        source = self.share_source(entry)
+        source, key = self.bookmark_media(entry)
         path = self.m.get("path")
-        if not source or not (os.path.isabs(source) or is_url(source)):
-            raise BridgeError("PLAYER_UNAVAILABLE", "无法识别这部影片")
         if action == "add":
             if "pos" in args:
                 point = as_pos(args["pos"])
@@ -1949,7 +1954,6 @@ class Bridge:
         if not valid:
             raise BridgeError("STALE_MEDIA", "播放器未确认当前影片，请稍后重试")
 
-        key = media_id(key_of(item_for(source)))
         loop = asyncio.get_running_loop()
         store = self._bookmarks
         if action == "export":

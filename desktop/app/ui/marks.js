@@ -158,8 +158,16 @@
       const foot = make("div", "tool-row mark-foot");
       foot.append(make("small", "", "只存在这台电脑"));
       if (broken) foot.insertAdjacentHTML("beforeend", '<button type="button" class="yqk-btn sm plain" data-mark-act="retry">再试一次</button>');
-      else if (items.length) foot.insertAdjacentHTML("beforeend", `<button type="button" class="yqk-btn sm plain" data-mark-act="ticket">${icon("ticket", 15)}导出票根</button>`);
+      else if (items.length) foot.insertAdjacentHTML("beforeend", `<button type="button" class="yqk-btn sm plain" data-mark-act="ticket" title="预览、复制或保存 Markdown 票根">${icon("ticket", 15)}文字票根 .md</button>`);
       body.append(foot);
+      if (!broken && items.length && st.player?.capabilities?.replay === true) {
+        // The checkbox lives only for this list render. A new movie, edit or
+        // reopening the tool must never inherit permission to share notes.
+        const row = make("div", "tool-row mark-replay");
+        row.innerHTML = `<button type="button" class="mark-more" data-mark-act="with-notes" role="checkbox" aria-checked="false">带备注</button>
+          <button type="button" class="yqk-btn sm primary" data-mark-act="replay" title="保存 .yqk-replay.json，可在安利票根工坊里加猜题">${icon("ticket", 15)}导出陪看票</button>`;
+        body.append(row, make("small", "mark-replay-hint", "朋友看到对应时刻才会收到提示。"));
+      }
     }
     // 票根画成一张小纸票。复制和保存的都是后端给的那段 Markdown，这里只照着念。
     function stub(body) {
@@ -258,6 +266,27 @@
       if (!old || old.entry !== entry) return showToast("warn", "影片已经换了，撤销不了");
       return run(async () => { await ask("add", { pos: old.pos, note: old.note, highlight: old.highlight }); showToast("ok", "书签已放回"); load(); });
     }
+    async function saveReplay(target) {
+      if (entry == null || choosing || saving || st.player?.capabilities?.replay !== true) return;
+      const check = target.closest(".mark-replay")?.querySelector("[data-mark-act=with-notes]");
+      if (!check) return;
+      const withNotes = check.getAttribute("aria-checked") === "true";
+      choosing = target.disabled = check.disabled = true;
+      try {
+        const r = await client.request("window.save_replay", { entry, mode: "create", include_bookmarks: true,
+          ...(withNotes ? { include_notes: true } : {}) });
+        if (!r?.saved) return;
+        const result = [`陪看票已保存，共 ${r.count} 个时刻`];
+        if (r.merged) result.push(`合并 ${r.merged} 条重复书签`);
+        if (r.skipped) result.push(`跳过 ${r.skipped} 条越界书签`);
+        if (r.damaged) result.push("已忽略损坏记录");
+        if (r.hidden_notes) result.push(`已隐藏 ${r.hidden_notes} 条敏感备注`);
+        showToast(r.skipped || r.damaged || r.hidden_notes ? "warn" : "ok", result.join(" · "));
+        check.setAttribute("aria-checked", "false");
+        if (check.isConnected) paint();
+      } catch (err) { fail(err); }
+      finally { choosing = target.disabled = check.disabled = false; }
+    }
     const keep = {
       copy: () => client.request("window.copy_text", { text: ticket.markdown }).then(() => showToast("ok", "票根已复制，可以粘贴到别处"), () => showToast("warn", "没能复制，请再试一次")),
       // 保存窗口开着的时候不再发第二次，取消了就安静回来
@@ -272,6 +301,14 @@
       const what = target.dataset.markAct, m = items.find(m => m.id === target.dataset.id);
       if (target.dataset.mark) { settle(target); run(() => jump(target.dataset.mark)); return; }
       if (!what) return;
+      if (what === "with-notes") {
+        const include = target.getAttribute("aria-checked") !== "true";
+        target.setAttribute("aria-checked", String(include));
+        box.querySelector(".mark-replay-hint").textContent = include
+          ? "会带上备注，分享前请自行核对。" : "朋友看到对应时刻才会收到提示。";
+        return;
+      }
+      if (what === "replay") { settle(target); saveReplay(target); return; }
       if (what === "hot") { hot = !hot; form(); field().focus({ preventScroll: true }); return; }
       if (what === "edit" && m) { editing = m; text = m.note; hot = m.highlight; paint(); field().focus({ preventScroll: true }); return; }
       if (what === "cancel") { clear(); paint(); box.focus({ preventScroll: true }); return; }

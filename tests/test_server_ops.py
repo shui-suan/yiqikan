@@ -21,6 +21,18 @@ from yqk.room_transport import context, new_key
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_limits_are_per_instance(self):
+        first = ops.SecureServer(host_grace=4, max_rooms=1)
+        second = ops.SecureServer()
+        self.assertEqual((first.owner_grace, first.max_rooms), (4, 1))
+        self.assertEqual((second.owner_grace, second.max_rooms), (18, 200))
+        self.assertEqual(ops.Server().owner_grace, 0)
+        for key, values in (("max_rooms", [0, True, 2.5, ops.Admission.TOTAL + 1]),
+                            ("host_grace", [-1, 61, 0.1, False])):
+            for value in values:
+                with self.assertRaises(ValueError):
+                    ops.SecureServer(**{key: value})
+
     def test_nat_and_ipv6(self):
         gate = ops.Admission()
         with patch.object(ops, "now", return_value=1) as clock, patch("yqk.common.now", return_value=1):
@@ -85,8 +97,9 @@ class PreflightTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.key = Path(tmp.name).resolve() / "sensitive.key"
-        self.command = [sys.executable, "-B", "-X", "utf8", str(ROOT / "yiqikan_secure_server.py"),
-                        "--preflight", "--key-file", self.key.name]
+        self.base = [sys.executable, "-B", "-X", "utf8", str(ROOT / "yiqikan_secure_server.py"),
+                     "--key-file", self.key.name]
+        self.command = [*self.base, "--preflight"]
 
     def probe(self, *fields, exitcode):
         result = subprocess.run([*self.command, *fields], cwd=self.key.parent, capture_output=True, timeout=10)
@@ -105,6 +118,13 @@ class PreflightTests(unittest.TestCase):
         status = self.probe("--port", str(port), exitcode=0)
         self.assertEqual(status, dict(status="ready", version=APP_VERSION, python313=True,
                                       tls13_psk=True, key_file="new", bind="ready", health_interval=True))
+        for seconds, rooms in ((0, 1), (60, 512), (61, 1), (18, 0)):
+            valid = seconds <= 60 and rooms >= 1
+            result = self.probe("--port", str(port), "--json", "--host-grace", str(seconds),
+                                "--max-rooms", str(rooms), exitcode=0 if valid else 1)
+            self.assertEqual(result, {**status, "status": "ready" if valid else "unavailable",
+                                      "host_grace": seconds if seconds <= 60 else None,
+                                      "max_rooms": rooms or None})
         self.assertEqual(list(self.key.parent.iterdir()), [])
         original = (new_key() + "\r\n").encode("ascii")
         self.key.write_bytes(original)
@@ -123,6 +143,32 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.key.read_bytes(), original)
         for fields in (("--port", "private-value"), ("--check",), ("--secret-arg",)):
             self.assertEqual(self.probe(*fields, exitcode=2), dict(status="invalid_arguments", version=APP_VERSION))
+
+    def test_preflight_json_limits_and_redaction(self):
+        # Force a known bind failure without using any network resource.
+        self.command.extend(["--json", "--host", "private.host.invalid"])
+        status = self.probe(exitcode=1)
+        self.assertEqual(status, dict(status="unavailable", version=APP_VERSION,
+                                      python313=sys.version_info >= (3, 13), tls13_psk=ops.probe_tls(),
+                                      key_file="new", bind="invalid", health_interval=True,
+                                      host_grace=18, max_rooms=200))
+        for seconds, rooms in ((0, 1), (60, 512), (-1, 0), (61, 513), (4, -1), (99, 50)):
+            result = self.probe("--host-grace", str(seconds), "--max-rooms", str(rooms), exitcode=1)
+            self.assertEqual(result, {**status,
+                                      "host_grace": seconds if 0 <= seconds <= 60 else None,
+                                      "max_rooms": rooms if 1 <= rooms <= 512 else None})
+        for fields in (("--host-grace", "private-value"), ("--max-rooms", "1.25"), ("--unknown",)):
+            self.assertEqual(self.probe(*fields, exitcode=2), dict(status="invalid_arguments", version=APP_VERSION))
+        self.assertFalse(self.key.exists())
+
+    def test_startup_refuses_invalid_options_before_creating_key(self):
+        for fields in (("--json",), ("--host-grace", "-1"), ("--host-grace", "61"),
+                       ("--max-rooms", "0"), ("--max-rooms", "513")):
+            result = subprocess.run([*self.base, *fields],
+                                    cwd=self.key.parent, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(list(self.key.parent.iterdir()))
+            self.assertNotIn(self.key.name.encode(), result.stdout + result.stderr)
 
     def test_python_without_ssl_still_returns_json(self):
         bootstrap = ("import runpy,sys;sys.modules['ssl']=None;sys.path.insert(0,sys.argv[1]);"
@@ -209,6 +255,48 @@ class StandaloneTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.server.stop()
+
+    async def test_tls_capacity_race_and_room_clocks(self):
+        server = ops.SecureServer(host_grace=0, max_rooms=6)
+        await server.start("127.0.0.1", 0, context(self.code, server=True))
+        self.addAsyncCleanup(server.stop)
+        tls = context(self.code)
+
+        async def enter(i, room):
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", server.port, ssl=tls), 5)
+            self.addAsyncCleanup(close, writer)
+            self.assertNotIn("owner_grace", await receive(reader, "welcome"))
+            writer.write(encode(dict(t="hello", v=PROTO_VERSION, name=str(i), room=room)))
+            result = decode(await asyncio.wait_for(reader.readline(), 5))
+            if result["t"] == "error":
+                self.assertEqual(result["code"], "too_many_rooms")
+                return None
+            self.assertEqual(result["t"], "joined")
+            await receive(reader, "room")
+            return room, reader, writer
+
+        results = await asyncio.gather(*(enter(i, f"test-{i}") for i in range(24)))
+        accepted = [item for item in results if item]
+        self.assertEqual(len(accepted), 6)
+        self.assertEqual(server.health()["active_rooms"], 6)
+
+        async def pair(i, room, host, writer):
+            _, peer, _ = await enter(i + 24, room)
+            writer.write(encode(dict(t="pl_add", select=True, items=[dict(kind="file", name=f"{i}.mkv")])))
+            update = await receive(peer, "playlist")
+            self.assertEqual(update["items"][0]["name"], f"{i}.mkv")
+            # Ignore clock messages emitted before the peer joined.
+            await receive(host, "playlist")
+            left, right = await asyncio.gather(receive(host, "sync"), receive(peer, "sync"))
+            self.assertEqual(left, right)
+
+        await asyncio.gather(*(pair(i, *item) for i, item in enumerate(accepted)))
+        self.assertEqual(server.health()["joined"], 12)
+        self.assertEqual(server.health()["errors"], 0)
+        await close(accepted[0][2])
+        self.assertIsNone(await enter(60, "new"))
+        self.assertEqual(server.health()["active_rooms"], 6)
 
     async def test_pre_tls_limits_and_recovery(self):
         server = self.server

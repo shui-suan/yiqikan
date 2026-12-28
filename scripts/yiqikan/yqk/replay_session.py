@@ -8,10 +8,9 @@ from __future__ import annotations
 import asyncio
 
 from .common import BridgeError, as_pos
-from .history import Bookmarks, item_for, key_of, media_id
 from .mpvipc import MpvError
 from .replay import Replay
-from .replay_format import ReplayError, build, dumps, loads
+from .replay_format import MAX_SECONDS, ReplayError, build, dumps, loads
 
 FIELDS = {"get": (), "import": ("text", "offset"), "unload": ("rev",),
           "offset": ("rev", "offset"), "answer": ("rev", "id", "choice"),
@@ -130,18 +129,16 @@ class ReplaySession:
         marks = args.get("include_bookmarks", False)
         if type(notes) is not bool or type(marks) is not bool or (notes and not marks):
             raise BridgeError("BAD_REQUEST", "请明确要导出的书签及备注")
-        rows = []
+        rows, summary = [], {}
         if marks:
-            source = self.b.share_source(self.b.entry)
-            if not source:
+            _, key = self.b.bookmark_media(args["entry"])
+            rows, summary = await asyncio.to_thread(
+                self.b._bookmarks.replay_rows, key, self.b.m["duration"], MAX_SECONDS)
+            if self.b.entry != args["entry"] or not self._ready():
                 raise stale()
-            store = Bookmarks(self.b.store.dir, lock_timeout=.04)
-            key = media_id(key_of(item_for(source)))
-            page = await asyncio.get_running_loop().run_in_executor(None, store.page, key)
-            if page.get("warning"):
-                raise BridgeError("STORAGE_ERROR", "书签有损坏，未导出。可取消附加书签后再试")
-            rows = page["items"]
-        return build(args.get("events", []), rows, notes)
+            if not rows and not args.get("events"):
+                raise ReplayError("这部影片还没有可用的书签，请先在片长范围内插眼")
+        return build(args.get("events", []), rows, notes, summary=summary), summary
 
     async def command(self, action, args):
         b = self.b
@@ -171,7 +168,7 @@ class ReplaySession:
                 # the current session, reactions or an unanswered question.
                 new = Replay(loads(args.get("text")), args.get("offset", 0))
             elif action == "export" and mode == "create":
-                doc = await self._create(args)
+                doc, summary = await self._create(args)
             elif action != "get":
                 self._require(args.get("rev"))
             pos = await self._position()
@@ -194,7 +191,9 @@ class ReplaySession:
                 self.wake()
                 return self.state()
             if action == "export" and mode == "create":
-                return self._export(doc)
+                if args["entry"] != b.entry:
+                    raise stale()
+                return {**self._export(doc), **summary}
             # Invalidate any queued position older than this command.
             self._advance(pos)
             self.wake()

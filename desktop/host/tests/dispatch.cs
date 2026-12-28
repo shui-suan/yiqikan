@@ -350,6 +350,7 @@ class DispatchChecks
         var save = Json.Obj("entry", 6, "mode", "create", "include_bookmarks", true);
         int calls = 0, count = 1;
         bool active = true, lose = false;
+        bool filtered = false;
         string document = body;
         Func<string, Dictionary<string, object>, Task<object>> backend = (kind, args) => {
             calls++;
@@ -362,6 +363,9 @@ class DispatchChecks
                     "quizzes", new object[0], "text", document, "answer", "private"));
             }
             Check(kind == "replay.export" && Json.Text(args) == Json.Text(save), "export payload");
+            if (filtered)
+                return Task.FromResult<object>(Json.Obj("entry", 6, "count", count, "text", document,
+                    "merged", 2, "skipped", 1, "hidden_notes", 1, "damaged", true, "notes", "private"));
             return Task.FromResult<object>(Json.Obj("entry", 6, "count", count, "text", document));
         };
         Func<bool, string, bool, Dictionary<string, object>> transfer = (writing, filename, confirm) =>
@@ -387,6 +391,12 @@ class DispatchChecks
         lose = false;
         var saved = transfer(true, path, false);
         Check(saved.Count == 3 && Json.Bool(saved, "saved") && Json.Num(saved, "count", 0) == 1, "export result");
+        filtered = true;
+        var summary = transfer(true, path, true);
+        Check(summary.Count == 7 && Json.Num(summary, "merged", 0) == 2 && Json.Num(summary, "hidden_notes", 0) == 1 &&
+              Json.Num(summary, "skipped", 0) == 1 && Json.Bool(summary, "damaged") &&
+              !summary.ContainsKey("text") && !summary.ContainsKey("notes"), "redacted export summary");
+        filtered = false;
         Check(Encoding.UTF8.GetString(File.ReadAllBytes(path)) == body, "exact UTF8 export");
         Check(Json.Bool(transfer(true, path, false), "cancelled"), "declined overwrite");
         var loaded = transfer(false, path, false);

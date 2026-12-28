@@ -9,8 +9,8 @@
 请以普通用户将服务端 ZIP 解压到独立私有目录，限制其他用户访问连接码文件。进入含 `yiqikan-room.pyz` 和 `部署说明.txt` 的目录执行以下命令。Windows 可将下文的 `python3` 换成 `python`。
 
 ```sh
-python3 yiqikan-room.pyz --preflight --host 127.0.0.1 --port 8999 --health-interval 30
-python3 yiqikan-room.pyz --host 127.0.0.1 --port 8999 --health-interval 30
+python3 yiqikan-room.pyz --preflight --json --host 127.0.0.1 --port 8999 --health-interval 30 --host-grace 18 --max-rooms 200
+python3 yiqikan-room.pyz --host 127.0.0.1 --port 8999 --health-interval 30 --host-grace 18 --max-rooms 200
 ```
 
 - 第一行做一次[离线预检](#离线预检)，通过后再执行第二行启动服务。两条命令请使用相同的部署账号、工作目录和参数。
@@ -20,7 +20,7 @@ python3 yiqikan-room.pyz --host 127.0.0.1 --port 8999 --health-interval 30
 
 ## 离线预检
 
-在启动前运行 `python3 yiqikan-room.pyz --preflight`。可附正式部署时的 `--host`、`--port`、`--key-file` 和 `--health-interval`。预检短暂监听目标端口后立即释放，不接收或处理客户端数据，不修改连接码和防火墙。实际启动时仍须确认端口未被抢占、目录可写、客户端可以到达服务器。
+在启动前运行 `python3 yiqikan-room.pyz --preflight --json`。可附正式部署时的 `--host`、`--port`、`--key-file`、`--health-interval`、`--host-grace` 和 `--max-rooms`。预检短暂监听目标端口后立即释放，不接收或处理客户端数据，不修改连接码和防火墙。实际启动时仍须确认端口未被抢占、目录可写、客户端可以到达服务器。
 
 输出一行 JSON，不含实际地址、端口、路径或连接码。退出码 0 表示 `ready`，1 表示 `unavailable`。命令行参数格式错误时返回 `invalid_arguments`，退出码 2。
 
@@ -30,6 +30,9 @@ python3 yiqikan-room.pyz --host 127.0.0.1 --port 8999 --health-interval 30
 | `bind` | `ready` 表示可监听。遇到 `in_use` 查占用，`denied` 查权限或端口保留策略，`unavailable` 查网卡。遇到 `invalid` 请填有效 IP 字面量和 1 至 65535 的 TCP 端口。预检不解析域名，IPv6 可带方括号 |
 | `key_file` | `valid` 表示本地普通文件内的连接码合规，`new` 表示文件不存在且父目录通过基本权限检查，首次启动才会创建。遇到 `invalid` 请检查连接码内容和文件大小（最多 256 字节），`unavailable` 请改用能访问的本机目录，避免链接和重解析点 |
 | `health_interval` | 运行摘要间隔须为 0 至 3600 的整数秒 |
+| `host_grace`、`max_rooms` | 加 `--json` 时列出宽限秒数和并发房间上限。越界项返回 `null`，预检失败。默认值分别为 18 和 200 |
+
+自动巡检请同时检查退出码和 `status`，仅在退出码为 0 且状态为 `ready` 时启动。参数解析失败或运行环境缺少 SSL 时，JSON 可能只有部分字段。仅传 `--preflight` 仍输出单行 JSON，两个新参数有效时保留旧字段集合。启动服务时同时去掉 `--preflight` 和 `--json`。
 
 如需在端口已占用或无权访问连接码时单独检查加密环境，可用原有的 `python3 yiqikan-room.pyz --check`。它只构造加密服务上下文，不监听端口、不访问连接码文件，只输出 `version` 与 `status`。
 
@@ -50,7 +53,8 @@ python3 yiqikan-room.pyz --host 127.0.0.1 --port 8999 --health-interval 30
 
 ## 连接上限与停机
 
-- 当房主与独立服务器都支持断线恢复时，服务器检测到意外掉线后为房主保留 18 秒席位。请保持客户端运行，让原会话自动重连。恢复后可继续投票、路线、多人地图和散场盲评。重新输入同一个昵称或复制邀请不能取回席位。超时或房主主动离房后按原规则交接。服务器重启会清空房间，不能借此跨进程恢复。
+- `--host-grace` 接受 0 至 60 的整数秒，默认 18，设为 0 关闭席位保留。当房主与独立服务器都支持断线恢复时，服务器从检测到意外掉线起计时。请保持客户端运行，让原会话自动重连。恢复后可继续投票、路线、多人地图和散场盲评。重新输入同一个昵称或复制邀请不能取回席位。超时、房主主动离房或关闭保留时按原规则交接。服务器重启会清空房间，不能借此跨进程恢复。
+- `--max-rooms` 限制每个服务进程的并发房间数，接受 1 至 512 的整数，默认 200。达到上限时优先回收无人且无保留席位的空房间。仍无空位时新建房间返回 `too_many_rooms`，可等待空位或加入现有房间。此项不会提高总连接数和单房人数限制。
 - 保留中的房主不计入 `joined` 在线连接数，房间仍计入 `active_rooms`。只有一人的房间在这段时间内也可能短暂出现在线人数为零、房间数仍为一的情况。
 - 在执行 TLS 握手前按 TCP 对端限流。IPv4 按单地址，IPv4 映射地址与原 IPv4 合并，IPv6 按 /64 前缀。服务不读取代理转发头。同一 NAT 或隧道代理后面的成员共享额度。
 - 每个来源允许同时 64 条连接，初始可突发 64 次，之后每秒补充 8 次。断开会释放并发槽位，不退回已消耗的连接次数。独立服务全局最多 512 条连接，包含握手中的连接。握手超时为 8 秒。已有房间每房最多 50 人。
@@ -59,4 +63,4 @@ python3 yiqikan-room.pyz --host 127.0.0.1 --port 8999 --health-interval 30
 
 ## 本地验证
 
-在仓库根目录运行 `python3 tests/test_server_ops.py`，覆盖共享出口、IPv6 前缀、限流释放、空闲记录清除、离线预检、端口占用、输出脱敏、信号处理与传统客户端的退出通知。构建独立服务器包后，可运行 `python3 acceptance/test_server_package.py` 验证压缩包里的预检和正常启动。真实加密联机检查需要本机 TLS-PSK 支持，测试使用临时连接码与本机回环端口。
+在仓库根目录运行 `python3 tests/test_server_ops.py`，覆盖共享出口、IPv6 前缀、限流释放、并发创建房间和对时、离线预检、端口占用、输出脱敏、信号处理与传统客户端的退出通知。`python3 tests/test_host_resume.py` 覆盖宽限期内重连、到期交接及房间已满时的切房行为。构建独立服务器包后，可运行 `python3 acceptance/test_server_package.py` 验证压缩包里的两种预检、实际宽限秒数和房间上限。真实加密联机检查需要本机 TLS-PSK 支持，测试使用临时连接码与本机回环端口。
