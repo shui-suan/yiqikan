@@ -277,6 +277,24 @@ namespace Yiqikan
         // A reconnect on the same Bridge object starts a new media-entry namespace.
         public object Session { get { return Ready ? link : null; } }
 
+        // Only the authenticated bridge can identify the video behind a native drop.
+        Dictionary<string, object> capabilities = Json.Obj();
+        public bool Supports(string name) { return Ready && Json.Bool(capabilities, name); }
+        public object VideoEntry { get; private set; }
+
+        void Snapshot(Dictionary<string, object> snapshot)
+        {
+            var player = Json.Dict(Json.Get(snapshot, "player"));
+            capabilities = Json.Dict(Json.Get(player, "capabilities"));
+            Playback(Json.Dict(Json.Get(snapshot, "playback")));
+        }
+
+        void Playback(Dictionary<string, object> state)
+        {
+            VideoEntry = Json.Bool(state, "ready") && Json.Bool(state, "has_video") && !Json.Bool(state, "loading")
+                ? Json.Get(state, "entry") : null;
+        }
+
         public Bridge(string dir) { dataDir = dir; }
 
         /// <summary>等这个 mpv 的伴随程序登记好，然后连上去。</summary>
@@ -303,7 +321,8 @@ namespace Yiqikan
                         token = Json.Str(found, "token");
                         try
                         {
-                            await Request("hello", new Dictionary<string, object>());
+                            var hello = Json.Dict(await Request("hello", Json.Obj()));
+                            Snapshot(Json.Dict(Json.Get(hello, "snapshot")));
                             await Request("subscribe", Json.Obj("topics", new[] { "playback", "queue", "plugins", "toast", "history" }));
                         }
                         catch (Exception e)
@@ -355,6 +374,7 @@ namespace Yiqikan
         void Lost()
         {
             subscribed = false;
+            VideoEntry = null;
             link = null;
             foreach (var t in new List<TaskCompletionSource<object>>(waiting.Values))
                 t.TrySetException(new AppError("PLAYER_UNAVAILABLE", "播放器断开了"));
@@ -398,7 +418,11 @@ namespace Yiqikan
             string kind = Json.Str(d, "kind");
             if (kind == "evt")
             {
-                if (Event != null) Event(Json.Str(d, "type"), Json.Get(d, "payload"));
+                var type = Json.Str(d, "type");
+                var payload = Json.Get(d, "payload");
+                if (type == "playback.updated") Playback(Json.Dict(payload));
+                if (type == "state.snapshot") Snapshot(Json.Dict(payload));
+                if (Event != null) Event(type, payload);
                 return;
             }
             string id = Json.Str(d, "id");

@@ -4,7 +4,9 @@
 
 ## 便携版
 
-双击 `tools\备份个人资料.cmd` 即可备份。默认使用本安装目录的 `data`，不读取其他安装目录。也可在便携版根目录打开 PowerShell，执行下面的命令。
+双击 `tools\备份个人资料.cmd` 即可备份。默认使用本安装目录的 `data`，不读取其他安装目录。若在 `desktop.json` 中改过数据目录，请改用命令行，在子命令后加 `--data-dir` 指定实际目录。
+
+本节命令都在便携包根目录（含 `Yiqikan.exe`）的 PowerShell 中执行。以下命令与双击备份脚本效果相同。
 
 ```powershell
 .\app\python\python.exe -I -B .\tools\backup_profile.py backup
@@ -16,7 +18,7 @@
 .\app\python\python.exe -I -B .\tools\backup_profile.py backup "$HOME\一起看备份.zip"
 ```
 
-在目标安装目录先预览同一份备份。预览不创建目录、锁文件或回滚包，不运行播放器，不读取媒体文件。
+在目标安装目录先预览同一份备份。如果用的是默认备份，请把以下两条命令中的 `$HOME\一起看备份.zip` 换成实际 ZIP 路径。预览不创建目录、锁文件或回滚包，不运行播放器，不读取媒体文件。
 
 ```powershell
 .\app\python\python.exe -I -B .\tools\backup_profile.py preview "$HOME\一起看备份.zip"
@@ -34,7 +36,7 @@
 
 ## 源码版与自定义目录
 
-源码版在项目根目录用 `python -I -B tools/backup_profile.py`，子命令相同。源码版默认使用 `YQK_RUNTIME_DIR` 指定的目录，未设时 Windows 默认使用 `%LOCALAPPDATA%\yiqikan`。两种版本均可在子命令后加 `--data-dir` 明确指定数据目录。修改过 `desktop.json` 的数据位置时，请手动指定。下面的命令只会预览。
+源码版在项目根目录用 `python -I -B tools/backup_profile.py`，子命令相同。默认使用 `YQK_RUNTIME_DIR` 指定的目录。未设置时，Windows 使用 `%LOCALAPPDATA%\yiqikan`，其他系统使用 `$XDG_STATE_HOME/yiqikan` 或 `~/.local/state/yiqikan`。下面的命令只预览恢复到当前目录下的 `data` 会有哪些变化。
 
 ```powershell
 python -I -B tools/backup_profile.py preview "$HOME\一起看备份.zip" --data-dir ".\data"

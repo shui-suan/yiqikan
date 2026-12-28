@@ -680,10 +680,15 @@ namespace Yiqikan
         // 只检查网页入口。本机路径只取自原生文件框或系统拖入的文件对象。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
+            if (LocalMedia.EmptyRequest(type))
+            {
+                if (payload.Count != 0) throw new AppError("BAD_REQUEST", "此操作不接受网页参数");
+                return;
+            }
             if (type.Trim().Equals("components.reload", StringComparison.OrdinalIgnoreCase))
                 throw new AppError("BAD_REQUEST", "只允许宿主刷新组件。");
             if (type.StartsWith("window.component", StringComparison.Ordinal)) Components.Validate(type, payload);
-            if (LocalDocument.Private(type) || (type.Trim().Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
+            if (LocalDocument.Private(type) || (type.Trim().Replace('_', '.').Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
                 LocalDocument.Private(Json.Str(payload, "action"), Json.Str(payload, "plugin_id"))))
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出");
             var document = LocalDocument.For(type);
@@ -694,8 +699,6 @@ namespace Yiqikan
                 foreach (string key in payload.Keys)
                     if (key != "mode" && key != "entry" && key != "to" && key != "room_session")
                         throw new AppError("BAD_REQUEST", "请直接拖入文件或单个文件夹");
-            if (type == "control.subtitle_file")
-                throw new AppError("BAD_REQUEST", "请通过本机文件选择框或拖放加载字幕");
             if ((type.Equals("plugin.call", StringComparison.OrdinalIgnoreCase) &&
                  SubstituteAction(Json.Str(payload, "action"))) ||
                 ((type == "window.drop" || type == "window.open_files") &&
@@ -725,6 +728,8 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
+                if (LocalMedia.EmptyRequest(type) && !(Json.Get(msg, "payload") is Dictionary<string, object>))
+                    throw new AppError("BAD_REQUEST", "参数必须是空对象");
                 if ((LocalDocument.For(type) != null || type == "window.open_folder" || type == "window.drop" ||
                      type.StartsWith("window.component", StringComparison.Ordinal)) && msg.ContainsKey("payload") &&
                     !(msg["payload"] is Dictionary<string, object>))
@@ -744,13 +749,19 @@ namespace Yiqikan
                 }
                 else if (type.StartsWith("window.")) data = await OnWindowRequest(type, payload, fromPanel);
                 else if (bridge == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+                else if (type == "control.screenshot")
+                {
+                    CheckMedia("screenshot");
+                    data = await LocalMedia.Request("screenshot", null, bridge.Request);
+                }
                 else data = await bridge.Request(type, payload);
             }
             catch (AppError x) { error = x.ToDict(); }
             catch (BridgeFailure x) { error = x.Error; }
             catch (Exception x)
             {
-                Log.Write("request " + type + ": " + x);
+                Log.Write("request " + type + ": " + (type == "window.drop" || LocalMedia.EmptyRequest(type)
+                    ? x.GetType().Name : x.ToString()));
                 error = Json.Obj("code", "INTERNAL_ERROR", "message", "出错了（详情见 desktop.log）");
             }
             if (id == null) return;
@@ -936,6 +947,7 @@ namespace Yiqikan
                 case "window.open_replay": case "window.save_replay":
                 case "window.open_list": case "window.save_list":
                 case "window.open_folder":
+                case "window.open_audio": case "window.open_playlist":
                 case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
@@ -946,11 +958,22 @@ namespace Yiqikan
 
         bool fileDialogOpen;
 
+        void CheckMedia(string kind)
+        {
+            if (bridge == null || !bridge.Ready)
+                throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+            string capability = kind == "audio" ? "audio_file" : kind == "playlist" ? "playlist_import" : "screenshot";
+            if (!bridge.Supports(capability)) throw new AppError("UNSUPPORTED", "当前播放器不支持这项操作");
+            if (kind == "audio" && bridge.VideoEntry == null)
+                throw new AppError("NO_VIDEO", "请先打开影片，再加载本地音轨");
+        }
+
         async Task<object> FileRequest(string type, Dictionary<string, object> p, bool fromPanel)
         {
             // 两个页面共用一个模态文件框。先返回 WebMessageReceived，避免 WebView2 回调重入。
             if (fileDialogOpen) throw new AppError("BUSY", "请先完成已打开的文件选择");
             object session = bridge == null ? null : bridge.Session;
+            object entry = bridge == null ? null : bridge.VideoEntry;
             fileDialogOpen = true;
             string[] files;
             try
@@ -982,7 +1005,17 @@ namespace Yiqikan
                 using (var d = new OpenFileDialog { RestoreDirectory = true })
                 {
                     const string video = "*.mkv;*.mp4;*.webm;*.avi;*.mov;*.flv;*.ts;*.m2ts;*.wmv;*.m4v;*.mpg;*.mpeg;*.rmvb;*.ogv";
-                    if (type == "window.open_substitute")
+                    string media = null;
+                    if (type == "window.open_audio" || type == "window.open_playlist")
+                    {
+                        bool audio = type == "window.open_audio";
+                        media = audio ? "audio" : "playlist";
+                        CheckMedia(media);
+                        d.Title = audio ? "为当前影片加载本地音轨" : "导入本地播放列表到我的片单";
+                        d.Filter = audio ? "音轨|" + LocalMedia.Audio : "播放列表|" + LocalMedia.Playlist;
+                        d.DereferenceLinks = false;
+                    }
+                    else if (type == "window.open_substitute")
                     {
                         d.Title = "选择本机替代片源";
                         d.Filter = "本机视频|" + video;
@@ -1001,6 +1034,14 @@ namespace Yiqikan
                     }
                     if (d.ShowDialog(owner) != DialogResult.OK) return Json.Obj("cancelled", true);
                     files = d.FileNames;
+                    if (type == "window.open_files" && Array.Exists(files, f => LocalMedia.Kind(f) == "playlist"))
+                        throw new AppError("BAD_REQUEST", "请通过导入播放列表或单独拖入一份 M3U / M3U8 文件");
+                    if (media != null)
+                    {
+                        if (closing || IsDisposed || bridge == null || bridge.Session != session)
+                            throw new AppError("PLAYER_UNAVAILABLE", "播放器已重新连接，请重新选择文件");
+                        return await DropFiles(files, Json.Obj("mode", media, "entry", entry));
+                    }
                 }
             }
             catch (AppError) { throw; }
@@ -1082,6 +1123,8 @@ namespace Yiqikan
                     throw new AppError("INVALID_FOLDER", "请拖入本机普通文件或文件夹，不能使用链接或共享目录");
                 if ((flags.Value & FileAttributes.Directory) != 0)
                 {
+                    if (mode == "audio" || mode == "playlist")
+                        throw new AppError("BAD_REQUEST", "请选择本机普通文件，不能选择文件夹");
                     if (files.Count != 1) throw new AppError("INVALID_FOLDER", "请单独拖入一个视频文件夹");
                     return true;
                 }
@@ -1097,6 +1140,7 @@ namespace Yiqikan
         {
             var session = bridge == null ? null : bridge.Session;
             if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");
+            var entry = Json.Get(payload, "entry") ?? bridge.VideoEntry;
             string mode = Json.Str(payload, "mode");
             bool folder = await Task.Run(() => IsFolderDrop(files, mode));
             if (closing || IsDisposed || bridge == null || bridge.Session != session)
@@ -1107,6 +1151,18 @@ namespace Yiqikan
                 var result = await ImportFolder(files[0]);
                 result["folder"] = true;
                 return result;
+            }
+            string media = LocalMedia.Route(files, mode, entry != null || bridge.VideoEntry != null);
+            if (media != null)
+            {
+                CheckMedia(media);
+                if (media == "audio" && !object.Equals(entry, bridge.VideoEntry))
+                    throw new AppError("STALE_MEDIA", "影片已切换，请重新选择音轨");
+                // The picker expands 8.3 names, while FileDrop may keep them. Normalize
+                // only after rejecting non-local paths and links, so both identify the same file.
+                var path = files[0];
+                if (path.Contains("~") && path.Length < 260) path = Path.GetFullPath(path);
+                return await LocalMedia.Request(media, path, bridge.Request, bridge.VideoEntry);
             }
             if (HasSubtitle(files) || mode == "subtitle")
                 return await OpenSubtitle(files, Json.Get(payload, "entry"));
@@ -1492,7 +1548,9 @@ namespace Yiqikan
             try
             {
                 var result = Json.Dict(await DropFiles(files, Json.Obj("mode", play ? "play" : "queue")));
-                if (Json.Bool(result, "folder"))
+                if (Json.Bool(result, "audio"))
+                    Send("ui.toast", Json.Obj("level", "info", "text", "已加载本地音轨，只有你能听到"));
+                if (Json.Bool(result, "folder") || Json.Bool(result, "playlist"))
                 {
                     string text = "我的片单新增 " + result["added"] + " 个视频";
                     if (Json.Num(result, "duplicates", 0) > 0) text += "，跳过 " + result["duplicates"] + " 个重复项";
@@ -1501,7 +1559,7 @@ namespace Yiqikan
             }
             catch (Exception x)
             {
-                Log.Write("drop: " + x.Message);
+                Log.Write("drop: " + x.GetType().Name);
                 Send("ui.toast", Json.Obj("level", "error", "text", x is AppError || x is BridgeFailure ? x.Message : "打不开拖进来的文件"));
             }
         }

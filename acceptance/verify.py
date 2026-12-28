@@ -88,6 +88,8 @@ def programs(group, env):
         yield "public_lists", [*PY, "desktop/host/tests/test_public_lists.py"], {}
         yield "folder_picker", [*PY, "desktop/host/tests/test_folder_picker.py"], {}
         yield "folder_drop", [*PY, "desktop/host/tests/test_folder_drop.py"], {}
+        yield desktop("media_drop")
+        yield "desktop_media_drop_dual", desktop("media_drop", "--dual")[1], {}
         yield "replay_files", [*PY, "desktop/host/tests/test_replay_files.py"], {}
         yield "player_choice", [*PY, "desktop/host/tests/test_player_choice.py"], {}
         yield "update_download", [*PY, "desktop/host/tests/test_update_download.py"], {}

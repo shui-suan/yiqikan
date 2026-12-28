@@ -4,7 +4,9 @@
 
 ## 首次部署
 
-使用支持 TLS 1.3 和 TLS-PSK 的 Python 3.13 或更高版本。请以普通用户解压到独立私有目录，限制其他用户访问连接码文件。Windows 可将下文的 `python3` 换成 `python`。
+使用支持 TLS 1.3 和 TLS-PSK 的 Python 3.13 或更高版本。从源码构建时可按[构建说明](../packaging/BUILD.md#只构建房间服务端)单独生成 `dist/Yiqikan-Server-Test18.zip`。
+
+请以普通用户将服务端 ZIP 解压到独立私有目录，限制其他用户访问连接码文件。进入含 `yiqikan-room.pyz` 和 `部署说明.txt` 的目录执行以下命令。Windows 可将下文的 `python3` 换成 `python`。
 
 ```sh
 python3 yiqikan-room.pyz --check

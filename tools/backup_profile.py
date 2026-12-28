@@ -17,7 +17,7 @@ def main(argv=None):
     for name, help_text in (("backup", "生成私密备份"), ("preview", "只读校验并预览影响"),
                             ("restore", "确认恢复并保留回滚备份")):
         cmd = commands.add_parser(name, help=help_text, allow_abbrev=False)
-        cmd.add_argument("--data-dir", help="本机数据目录，便携版默认使用安装目录下的 data")
+        cmd.add_argument("--data-dir", help="便携版默认使用安装目录下的 data，源码版使用 YQK_RUNTIME_DIR 或系统默认数据目录")
         if name == "backup":
             cmd.add_argument("archive", nargs="?", help="新 .zip 文件，默认存到数据目录下的 backups")
         else:

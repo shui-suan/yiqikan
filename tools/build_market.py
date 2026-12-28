@@ -147,7 +147,8 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--root", type=Path, default=ROOT / "market", help="directory containing packages/")
     mode = cli.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="check the full and v0.8.0 catalogs")
+    mode.add_argument("--check", action="store_true",
+                      help="verify index.v3.json, index.v2.json and index.json without writing files")
     mode.add_argument("--validate", type=Path, help="validate a single package without modifying the index")
     mode.add_argument("--new", choices=sorted(schema.PERMISSIONS), help="create one package from a template")
     cli.add_argument("--id", help="author.plugin for --new")

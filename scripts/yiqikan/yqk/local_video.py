@@ -11,11 +11,11 @@ MAX_ENTRIES = 4096
 MAX_VIDEOS = 200
 
 
-def _checked(path, folder=False):
+def _checked(path, folder=False, *, extensions=VIDEO_EXTENSIONS):
     """Validate a desktop choice without resolving URLs, playlists, UNC or linked paths."""
     if (not isinstance(path, str) or not 1 <= len(path) <= 4096 or not os.path.isabs(path)
             or path.replace("\\", "/").startswith("//")
-            or not folder and os.path.splitext(path)[1].lower() not in VIDEO_EXTENSIONS):
+            or not folder and os.path.splitext(path)[1].lower() not in extensions):
         return None
     drive, tail = os.path.splitdrive(path)
     parts = tail.replace("/", os.sep).split(os.sep)[1:]
@@ -26,7 +26,9 @@ def _checked(path, folder=False):
         import ctypes
         # Drive letters can also point at network shares. Don't stat those.
         if (len(drive) != 2 or not drive[0].isascii() or not drive[0].isalpha() or drive[1] != ":"
-                or os.path.isreserved(path)
+                or (os.path.isreserved(path) if hasattr(os.path, "isreserved") else
+                    any(re.fullmatch(r"(?i:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)",
+                                     p.partition(".")[0].rstrip()) for p in parts))
                 or ctypes.windll.kernel32.GetDriveTypeW(root) not in (2, 3, 5, 6)):
             return None
     try:

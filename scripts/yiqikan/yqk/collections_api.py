@@ -119,16 +119,18 @@ class Collections:
             from .share_text import extract
             require(args.keys() == {"text"})
             return extract(args["text"])
-        if kind == "queue.import_folder":
+        if kind in ("queue.import_folder", "queue.import_playlist"):
+            from .local_inputs import scan_playlist
             from .local_video import scan_folder
             require(args.keys() == {"path"} and type(args["path"]) is str)
+            scan = scan_playlist if kind == "queue.import_playlist" else scan_folder
 
             async def ingest():
                 loop = asyncio.get_running_loop()
                 try:
-                    rows = await asyncio.wait_for(loop.run_in_executor(None, scan_folder, args["path"]), 12)
+                    rows = await asyncio.wait_for(loop.run_in_executor(None, scan, args["path"]), 12)
                 except asyncio.TimeoutError:
-                    raise BridgeError("TIMEOUT", "读取超时，请尝试较小的文件夹") from None
+                    raise BridgeError("TIMEOUT", "读取超时，请尝试较小的文件夹或片单") from None
                 # A timed out worker only scans. Commit only while this request still owns the result.
                 result = b.store.add_folder(rows)
                 if result["added"]:
