@@ -60,6 +60,10 @@
 #subtitle-list, #audio-list, .tool-sub-tracks { display: grid; gap: 9px; min-width: 0; }
 .tool-sub-tracks { gap: 3px; max-height: 126px; overflow: auto; }
 .tool-sub-tracks button { justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 28px; }
+/* 一条字幕一行：整行是下面那条，右边的小按钮把它叠到画面上方 */
+.sub-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
+.sub-line [data-second] { min-width: 52px; justify-content: center; padding: 0 8px; font-size: var(--yqk-fs-xs); white-space: nowrap; }
+.sub-line [data-second][aria-pressed=false] { color: var(--yqk-text-muted); }
 #audio-list button { justify-content: space-between; gap: 10px; color: var(--yqk-text); }
 #yqk-tools #audio-list button small { flex: none; font-size: var(--yqk-fs-xs); color: inherit; opacity: .7; }
 /* 中间是现在的偏移，左右各两颗。按钮等宽，数字变长也不推着它们动。 */
@@ -590,7 +594,7 @@
 .chap-nav span { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-sm); }
 .mark-list.chap-list { max-height: 216px; }
 .sound-box .tool-sub-shift { grid-template-columns: 34px 40px minmax(0, 1fr) 40px 34px; gap: 3px; }
-.sound-box output { white-space: nowrap; }
+.sound-box section { display: grid; gap: 9px; } .sound-box output { white-space: nowrap; }
 
 /* 书签弹层 */
 #yqk-btn-marks[hidden] { display: none; }
@@ -725,8 +729,11 @@
 .yqk-intro[hidden] { display: none; }
 .yqk-intro .yqk-btn + .yqk-btn { padding: 0 3px; margin-left: -4px; }
 
-@container (max-width: 790px) { .yqk-intro .yqk-btn + .yqk-btn { display: none; } }
-@container (max-width: 700px) { .yqk-intro { display: none; } }
+#yqk-btn-next { gap: 4px; padding: 0 8px; }
+#yqk-btn-next.lit { background: var(--yqk-accent-soft, color-mix(in srgb, var(--yqk-accent) 14%, transparent)); color: var(--yqk-accent); }
+
+@container (max-width: 790px) { .yqk-intro .yqk-btn + .yqk-btn { display: none; } #yqk-btn-next:not(.lit) span { display: none; } }
+@container (max-width: 700px) { .yqk-intro { display: none; } #yqk-btn-next span { display: none; } }
 
 /* 默契加速 */
 .yqk-nitro { gap: 4px; touch-action: none; user-select: none; }

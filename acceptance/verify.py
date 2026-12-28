@@ -127,9 +127,10 @@ def programs(group, env):
         yield desktop("replay")
         yield desktop("series")
         yield desktop("ballot")
-        yield desktop("route")
+        yield desktop("metro")
         yield desktop("title")
         yield desktop("tools")
+        yield desktop("local")
     if group == "single":
         yield accept("server_package")
         yield accept("portable_doctor")

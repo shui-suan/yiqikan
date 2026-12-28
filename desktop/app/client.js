@@ -57,7 +57,8 @@
       pending.set(id, entry);
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
       if (!["window.open_files", "window.open_subtitle", "window.open_substitute", "window.save_text",
-        "window.choose_player", "window.open_replay", "window.save_replay", "window.open_list", "window.save_list", "window.open_folder"].includes(type)) {
+        "window.choose_player", "window.open_replay", "window.save_replay", "window.open_list", "window.save_list", "window.open_folder",
+        "window.open_audio", "window.open_playlist"].includes(type)) {
         entry.timer = setTimeout(() => settle(id, null,
           failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")),
           { "window.snapshot": 80, "window.light": 2000, "window.track": 2000 }[type] || 50000);
@@ -466,6 +467,11 @@
         room_session: mode === "room" ? state.room.session ?? null : undefined }, files);
       // 目录一律由宿主追加到我的片单。即使网页没认出目录，也先按宿主确认的结果提示。
       if (result.folder === true) return ui.folderImported(result);
+      if (result.playlist === true) return ui.folderImported(result, "这份播放列表");
+      if (result.audio === true) {
+        toast("换成本机音轨了，只有自己听得到");
+        return ui.voiceLoaded();
+      }
       if (mode === "folder") return toast("无法确认导入结果，请检查我的片单", "warn");
       if (result.subtitle) return toast("已加载本地字幕，仅自己可见");
       if (mode === "room") return toast("已加入房间片单");
@@ -476,7 +482,10 @@
       if (result.opened?.status !== "loaded") return toast("播放器未确认加载。", "error");
       if (ui.getState().drawer?.type === "open") ui.closeDrawer();
       await ui.refresh();
-    } catch (err) { toast(err.message, "error"); }
+    } catch (err) {
+      if (/PLAYLIST/.test(err?.code)) return ui.listFailed(err);
+      toast(err.message, "error");
+    }
   }
 
   // 只处理用户主动粘贴的内容。输入框、聊天和正在确认的请求保持原状。

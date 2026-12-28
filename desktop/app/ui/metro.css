@@ -1,0 +1,77 @@
+/* 今晚专线：盖在画面上的整张线路图。白天是浅纸，夜间是深墨，和主题分开记。
+ * 画面是挖出来的，这一块只能淡入，不能带位移。
+ */
+#yqk-metro { --bg: #f5f2ea; --ink: #14161c; --soft: #6f7480; --card: #fff; position: fixed; z-index: 22; overflow: hidden; background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .2s var(--yqk-curve-out); }
+#yqk-metro.night { --bg: #101218; --ink: #f4f3ee; --soft: #8f95a3; --card: #1d2029; }
+#yqk-metro[hidden] { display: none; }
+#yqk-metro > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#yqk-metro .mt-read button[data-id] { position: absolute; left: 0; top: 0; padding: 0; overflow: hidden; border-radius: 14px; background: none; font-size: 1px; color: transparent; pointer-events: none; transition: none; }
+#yqk-metro header, .mt-side, .mt-foot, .mt-film, .mt-ticket, .mt-dim { position: absolute; pointer-events: none; }
+#yqk-metro header { left: 0; top: 0; max-width: 60%; padding: clamp(14px, 3.2%, 34px) 60px 60px clamp(16px, 3%, 48px); background: radial-gradient(100% 100% at 0 0, var(--bg) 46%, color-mix(in srgb, var(--bg) 78%, transparent) 72%, transparent 100%); }
+#yqk-metro header small { display: block; font-size: 13px; font-weight: 500; color: var(--soft); }
+#yqk-metro h2 { margin: 0; font-size: clamp(24px, 2.9vw, 44px); font-weight: 900; line-height: 1.22; letter-spacing: -.015em; }
+#yqk-metro header p { margin: 4px 0 0; font-size: 13px; color: var(--soft); }
+#yqk-metro header p:empty { display: none; }
+#yqk-metro header p b { color: var(--ink); }
+.mt-side { right: clamp(12px, 2.2%, 34px); top: clamp(12px, 3.2%, 32px); display: grid; justify-items: end; gap: 8px; }
+/* 垫一层和纸同色的底：平时看不出来，海报正好在后面时字才看得清 */
+.mt-opts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin: -4px; padding: 4px; border-radius: 20px; background: color-mix(in srgb, var(--bg) 95%, transparent); pointer-events: auto; }
+#yqk-metro button { font: inherit; border: 0; background: none; color: var(--soft); padding: 4px 10px; border-radius: 99px; cursor: pointer; transition: color .15s, background-color .15s, transform .15s; }
+#yqk-metro button:hover { color: var(--ink); }
+#yqk-metro button:active { transform: scale(.96); }
+#yqk-metro button:focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 2px; }
+#yqk-metro button[aria-pressed=true] { background: var(--ink); color: var(--bg); font-weight: 500; }
+#yqk-metro button.ico { padding: 6px; background: none; color: var(--soft); } #yqk-metro button.ico:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+#yqk-metro button.sure { background: var(--yqk-danger); color: #fff; }
+#yqk-metro button svg { display: block; }
+#yqk-metro .big { padding: 12px 28px; font-size: 16px; font-weight: 700; background: var(--ink); color: var(--bg); }
+#yqk-metro .big:hover { color: var(--bg); background: var(--yqk-accent); }
+#yqk-metro .big:disabled { opacity: .4; cursor: default; background: var(--ink); }
+#yqk-metro .big.soft { background: color-mix(in srgb, var(--ink) 12%, var(--bg)); color: var(--ink); }
+#yqk-metro .big.soft:hover { background: var(--ink); color: var(--bg); }
+.mt-clock { display: flex; align-items: baseline; gap: 9px; font-weight: 700; opacity: 0; transition: opacity .25s; }
+.mt-clock b { min-width: 1.2em; text-align: right; font: 700 42px/1 Bahnschrift, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+.mt-clock.on { opacity: 1; }
+.mt-foot { left: 50%; bottom: clamp(16px, 4.6%, 46px); transform: translateX(-50%); display: grid; justify-items: center; gap: 12px; width: max-content; max-width: calc(100% - 28px); }
+.mt-foot > * { pointer-events: auto; }
+.mt-foot p { margin: 0; padding: 6px 16px; border-radius: 99px; background: color-mix(in srgb, var(--bg) 88%, transparent); font-weight: 500; }
+.mt-row, .mt-set, .mt-set span { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; pointer-events: auto; }
+.mt-set { padding: 5px 8px 5px 16px; border-radius: 99px; background: var(--card); box-shadow: 0 10px 30px -14px rgba(12, 14, 22, .4); }
+.mt-set span { gap: 2px; } .mt-set b { min-width: 1.4em; text-align: center; font: 700 17px/1 Bahnschrift, "Segoe UI", sans-serif; }
+.mt-slot form { display: grid; grid-template-columns: minmax(180px, 380px) auto; gap: 8px; padding: 10px; border-radius: 22px; background: var(--card); box-shadow: 0 18px 50px -20px rgba(12, 14, 22, .5); }
+.mt-slot input { min-width: 0; height: 40px; padding: 0 16px; border: 0; border-radius: 99px; outline: 0; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); font: inherit; }
+.mt-slot input:focus { box-shadow: 0 0 0 2px var(--yqk-accent); }
+#yqk-metro .mt-slot button[type=submit] { padding: 0 20px; background: var(--ink); color: var(--bg); font-weight: 700; }
+.mt-slot form > :is(small, div) { grid-column: 1 / -1; } .mt-slot small { padding-left: 14px; color: var(--soft); } .mt-slot small:empty { display: none; } .mt-slot div { display: flex; flex-wrap: wrap; gap: 4px; }
+.mt-dim { inset: 0; background: var(--bg); opacity: 0; transition: opacity .3s; } .mt-dim.on { opacity: .72; }
+.mt-film { left: 50%; top: 50%; width: min(300px, 36%, 44vh); transform: translate(-50%, -46%) scale(.2) rotate(-7deg); opacity: 0; transition: opacity .25s, transform .62s cubic-bezier(.2, 1.35, .35, 1); }
+.mt-film.on { opacity: 1; transform: translate(-50%, -54%); }
+.mt-film canvas { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 34px 80px -18px rgba(12, 14, 22, .55); }
+.mt-film p { margin: 12px 0 0; text-align: center; font-weight: 700; overflow-wrap: anywhere; }
+.mt-ticket { right: clamp(14px, 4%, 70px); bottom: clamp(14px, 5%, 54px); width: min(420px, calc(100% - 28px)); max-height: calc(100% - 130px); overflow: auto; padding: 24px 28px 22px; border-radius: 26px; background: var(--card); box-shadow: 0 30px 80px -24px rgba(12, 14, 22, .45); opacity: 0; visibility: hidden; transform: translateY(40px); transition: opacity .3s, transform .6s cubic-bezier(.2, 1.3, .35, 1), visibility 0s .3s; }
+.mt-ticket.on { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: .5s, .5s, 0s; }
+.mt-ticket h3 { margin: 0 0 10px; font-size: 24px; font-weight: 900; } .mt-ticket ol { margin: 0 0 12px; padding: 0; list-style: none; }
+.mt-ticket li { display: flex; align-items: center; gap: 12px; padding: 5px 0; font-weight: 500; } .mt-ticket li span { min-width: 0; overflow-wrap: anywhere; } .mt-ticket li::before { content: ""; flex: none; width: 13px; height: 13px; border: 4px solid var(--c); border-radius: 50%; } .mt-ticket li small { margin-left: auto; flex: none; color: var(--soft); font-weight: 400; }
+.mt-ticket p { margin: 0 0 14px; font-size: 13px; color: var(--soft); } .mt-ticket .mt-row { justify-content: flex-start; }
+
+/* 小面板里开着的时候 */
+#yqk-metro.slim header { max-width: 100%; padding: 52px 16px 34px; } #yqk-metro.slim h2 { font-size: 24px; }
+#yqk-metro.slim .mt-side { right: 8px; left: 8px; top: 10px; } #yqk-metro.slim .mt-opts button { padding: 4px 8px; font-size: 12.5px; }
+#yqk-metro.slim .mt-foot { width: calc(100% - 24px); } #yqk-metro.slim .mt-slot { width: 100%; } #yqk-metro.slim .mt-slot form { grid-template-columns: minmax(0, 1fr) auto; } #yqk-metro.slim .mt-slot [data-mood] { padding: 4px 9px; }
+#yqk-metro.slim .mt-set { flex-wrap: nowrap; gap: 4px; padding: 5px 6px 5px 12px; font-size: 12.5px; white-space: nowrap; } #yqk-metro.slim .mt-set span { flex-wrap: nowrap; gap: 0; } #yqk-metro.slim .mt-set button { padding: 4px 9px; } #yqk-metro.slim .mt-ticket { right: 14px; padding: 18px 20px; }
+#yqk-metro.slim .mt-film { width: 56%; }
+
+/* 成员下面的一条：走到第几站，一眼看得见 */
+/* 画面很矮的时候：标题收成一行，把地方让给线路 */
+#yqk-metro.short header { padding: 14px 60px 24px 16px; } #yqk-metro.short :is(header small, header p) { display: none; } #yqk-metro.short h2 { font-size: 20px; }
+#yqk-metro.short .mt-foot { bottom: 12px; gap: 6px; } #yqk-metro.short .big { padding: 7px 20px; font-size: 14px; } #yqk-metro.short .mt-side { top: 10px; gap: 0; } #yqk-metro.short .mt-clock b { font-size: 26px; }
+#yqk-metro.short .mt-ticket { top: 48px; bottom: 12px; right: 12px; max-height: none; padding: 16px 20px; }
+
+.mt-strip { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 10px; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--yqk-fill, color-mix(in srgb, currentColor 6%, transparent)); color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background-color .15s; }
+.mt-strip:hover { background: color-mix(in srgb, currentColor 11%, transparent); }
+.mt-strip svg { flex: none; } .mt-strip.on svg { color: var(--yqk-accent); }
+.mt-strip b { flex: none; font-weight: 500; } .mt-strip small { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .7; }
+.mt-dots { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; }
+.mt-dots i { box-sizing: border-box; flex: none; width: 9px; height: 9px; border: 2px solid currentColor; border-radius: 50%; opacity: .4; } .mt-dots i + i { margin-left: 6px; position: relative; } .mt-dots i + i::before { content: ""; position: absolute; right: 100%; top: 50%; width: 6px; height: 2px; margin: -1px 1px 0 0; background: currentColor; }
+.mt-dots .past { background: var(--yqk-accent); border-color: var(--yqk-accent); color: var(--yqk-accent); opacity: 1; } .mt-dots .now { border-color: var(--yqk-accent); color: var(--yqk-accent); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--yqk-accent) 26%, transparent); }
+@media (prefers-reduced-motion: reduce) { .mt-film, .mt-ticket { transition: none; } #yqk-metro { animation: none; } }

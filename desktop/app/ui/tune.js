@@ -1,5 +1,5 @@
-/* 只动自己这边的几样小工具：声音早晚、画面比例和旋转、逐帧、循环一段。
- * 比例和旋转在「画面」里，声音早晚和音轨放一起，逐帧和循环在「倍速」里。
+/* 只动自己这边的几样小工具：声音早晚、夜里小声看、本机音轨、画面比例和旋转、截图、逐帧、循环一段。
+ * 比例、旋转和截图在「画面」里，声音的几样和音轨放一起，逐帧和循环在「倍速」里。
  * 现在是多少都由播放器说了算，这里只发「加减多少、换成哪个」，再把回来的数写上。换了片就作废，重新问。
  */
 (function (global) {
@@ -9,10 +9,10 @@
   const LATE = 10, SHORT = .1;                             // 声音最多错开几秒，循环最短几秒，后端也查
   const FOLLOWING = "跟着房间时用不了，先点「自己看」";
 
-  /** st 是主界面的状态，notice(字) 在画面上闪一句，placed() 弹层高矮变了。 */
-  function create({ st, client, track, fmt, icon, notice, showToast, placed }) {
+  /** st 是主界面的状态，notice(字) 在画面上闪一句，placed() 弹层高矮变了，voices() 重新读一遍音轨。 */
+  function create({ st, client, track, fmt, icon, notice, showToast, placed, voices = () => {} }) {
     let entry = null, turn = 0, stepping = false;
-    let sound = null, delay = 0, line = Promise.resolve();                       // 声音：弹层里的那块、播放器说的数、排着队的加减
+    let sound = null, delay = 0, loud = null, line = Promise.resolve();          // 声音：弹层里的那块、播放器说的数、排着队的加减
     let picture = null, view = null;
     let play = null, a = null, b = null, looping = false, looped = null, band = null, drawn = "";
     let seen = { pos: 0, at: 0 };                                                // 进度一秒才报一次，中间自己接着数
@@ -21,6 +21,7 @@
     const ready = () => { const pb = st.playback; return pb.loaded && pb.ready !== false && Number.isInteger(pb.entry); };
     const tied = () => Boolean(st.room.active && st.room.following);             // 跟着房间放，逐帧和循环会带偏大家
     const can = { delay: () => able("audio_delay") && ready(), view: () => able("video_view") && ready(),
+      loud: () => able("loudness") && ready(), voice: () => able("audio_file") && ready(), shot: () => able("screenshot") && ready() && st.playback.has_video !== false,
       frame: () => able("frame_step") && ready() && !st.playback.live && st.playback.dur > 0, loop: () => able("ab_loop") && ready() && !st.playback.live && st.playback.dur > 0 };
     const ask = (type, args = {}) => client.request("control." + type, { entry: st.playback.entry, ...args });
     const fail = err => showToast(/^(STALE|PERSONAL|NOT_SEEKABLE)/.test(err?.code) ? "warn" : "error", err?.message || "没有调成，请再试一次");
@@ -39,17 +40,24 @@
     };
     function openSound(host) {
       sound = host;
-      host.innerHTML = can.delay() ? `<div class="tool-row"><span>声音早晚</span><button type="button" class="yqk-btn sm plain" data-tune="delay" data-value="0">归零</button></div>
+      loud = null;
+      host.innerHTML = (can.voice() ? '<button type="button" class="yqk-btn quiet" data-tune="voice">加载本机音轨…</button>' : "") +
+        (can.loud() ? '<section><div class="tool-row"><span>夜里小声看</span><button type="button" class="yqk-btn sm" data-tune="loud" aria-pressed="false">…</button></div><small>爆炸、片头曲这类突然的大声会压下来，说话声不变。</small></section>' : "") +
+        (can.delay() ? `<section><div class="tool-row"><span>声音早晚</span><button type="button" class="yqk-btn sm plain" data-tune="delay" data-value="0">归零</button></div>
         <div class="tool-sub-shift" role="group" aria-label="声音早晚">${nudge(-.1)}${nudge(-.05)}<output>…</output>${nudge(.05)}${nudge(.1)}</div>
-        <small>蓝牙耳机里人说话比嘴型慢，就往减调。只改自己这边。</small>` : "";
+        <small>蓝牙耳机里人说话比嘴型慢，就往减调。只改自己这边。</small></section>` : "");
       if (can.delay()) shift();
+      if (can.loud()) hush();
     }
     function paintSound() {
+      const night = sound?.isConnected && sound.querySelector("[data-tune=loud]");
+      if (night && loud != null) { say(night, loud ? "已开启" : "开启"); set(night, "aria-pressed", loud); }
       const out = sound?.isConnected && sound.querySelector("output");
       if (!out) return;
       say(out, delay ? (delay > 0 ? "晚 " : "早 ") + Number(Math.abs(delay).toFixed(3)) + " 秒" : "0 秒");
-      for (const el of sound.querySelectorAll("[data-tune]")) set(el, "aria-disabled", Number(el.dataset.value) ? Math.abs(delay + Number(el.dataset.value)) > LATE + 1e-6 : !delay);
+      for (const el of sound.querySelectorAll("[data-tune=delay]")) set(el, "aria-disabled", Number(el.dataset.value) ? Math.abs(delay + Number(el.dataset.value)) > LATE + 1e-6 : !delay);
     }
+    const drop = what => { if (sound?.isConnected) { sound.querySelector(`[data-tune=${what}]`)?.closest("section").remove(); placed(); } };
     /** 连着按几下，每一下都算数：按顺序发，由播放器在实际的数上加减。不给 step 就只是问一声。 */
     function shift(step) {
       const asked = st.playback.entry;
@@ -63,9 +71,48 @@
         } catch (err) {
           if (asked !== st.playback.entry) return;
           fail(err);
-          if (step == null && sound?.isConnected) { sound.replaceChildren(); placed(); }      // 读不到就别摆一排按了没用的
+          if (step == null) drop("delay");                  // 读不到就别摆一排按了没用的
         }
       });
+    }
+
+    /** 夜里小声看。不给 on 就是问一声现在开没开：它跟着播放器走，换片不变，关掉一起看才还原。 */
+    async function hush(on) {
+      const asked = st.playback.entry;
+      try {
+        const got = await ask("loudness", on == null ? {} : { enabled: on });
+        if (got?.entry !== st.playback.entry) return;
+        loud = got.enabled === true;
+        paintSound();
+        if (on != null) notice(loud ? "突然的大声会压下来" : "声音照原样放");
+      } catch (err) {
+        if (asked !== st.playback.entry) return;
+        if (on != null) return fail(err);
+        drop("loud");
+      }
+    }
+    /** 另外下载的配音、评论音轨。文件在系统窗口里挑，路径不经过网页。 */
+    async function voice() {
+      try {
+        const got = await client.request("window.open_audio", {});
+        if (got?.audio !== true) return;
+        notice("换成本机音轨了，只有自己听得到");
+        voices();
+      } catch (err) { fail(err); }
+    }
+
+    // ------------------------------------------------ 截图：播放器里的原画面，没有字幕、弹幕和界面
+    let snapping = false;
+    async function snap(save) {
+      if (snapping || !can.shot()) return;
+      snapping = true;
+      const copy = !save && st.shotClipboard === true;
+      try {
+        const got = await client.request("control.screenshot", copy ? { clipboard: true } : {});
+        if (copy) notice("这一帧复制好了，去粘贴吧");
+        else showToast("ok", "这一帧存进了数据文件夹的 screenshots：" + got.filename);
+      } catch (err) { showToast(/^(BUSY|NO_VIDEO|STALE)/.test(err?.code) ? "warn" : "error", err?.message || "没能截下这一帧"); }
+      finally { snapping = false; }
     }
 
     // ------------------------------------------------ 画面比例和旋转
@@ -73,7 +120,8 @@
       `<button type="button" class="yqk-btn sm" data-tune="${what}" data-value="${v}" aria-pressed="false">${t}</button>`).join("")}</div></div>`;
     function openPicture(host) {
       picture = host;
-      host.innerHTML = can.view() ? four("aspect", "比例", ASPECTS) + four("rotation", "旋转", TURNS) + "<small>只改自己这边，换片后还原。</small>" : "";
+      host.innerHTML = (can.view() ? four("aspect", "比例", ASPECTS) + four("rotation", "旋转", TURNS) + "<small>只改自己这边，换片后还原。</small>" : "") +
+        (can.shot() ? `<div class="tune-row"><span>截图</span><div class="tool-seg" role="group" aria-label="截这一帧">${st.shotClipboard === true ? '<button type="button" class="yqk-btn sm" data-tune="copy" title="复制这一帧（S）">复制</button>' : ""}<button type="button" class="yqk-btn sm" data-tune="save" title="存成 PNG 图片（Shift + S）">存成图片</button></div></div><small>截的是原画面，不带字幕和弹幕。</small>` : "");
       if (can.view()) look();
     }
     async function look(change) {
@@ -92,7 +140,7 @@
     }
     function paintPicture() {
       if (!picture?.isConnected || !view) return;
-      for (const el of picture.querySelectorAll("[data-tune]")) set(el, "aria-pressed", String(view[el.dataset.tune]) === el.dataset.value);
+      for (const el of picture.querySelectorAll("[data-tune=aspect], [data-tune=rotation]")) set(el, "aria-pressed", String(view[el.dataset.tune]) === el.dataset.value);
     }
 
     // ------------------------------------------------ 逐帧和循环
@@ -199,6 +247,7 @@
         a = b = view = looped = null;
         looping = false;
         delay = 0;
+        loud = null;
         turn++;
         if (sound?.isConnected) openSound(sound);
         if (picture?.isConnected) openPicture(picture);
@@ -215,6 +264,9 @@
       const { tune, value } = target.dataset;
       if (target.getAttribute("aria-disabled") === "true") { if (tied() && play?.contains(target)) notice(FOLLOWING); return; }
       if (tune === "delay") shift(Number(value));
+      else if (tune === "loud") { if (loud != null) hush(!loud); }
+      else if (tune === "voice") voice();
+      else if (tune === "copy" || tune === "save") snap(tune === "save");
       else if (tune === "aspect") look({ aspect: value });
       else if (tune === "rotation") look({ rotation: Number(value) });
       else if (tune === "frame") step(Number(value));
@@ -222,6 +274,7 @@
     }
     /** 认的是键的位置，中文输入法下也一样。返回真表示这里接了。 */
     function key(e) {
+      if (e.code === "KeyS" && can.shot()) { if (!e.repeat) snap(e.shiftKey); return true; }
       if (e.shiftKey) return false;
       const n = { Comma: -1, Period: 1 }[e.code], which = { BracketLeft: "a", BracketRight: "b", Backslash: "clear" }[e.code];
       if (n && can.frame()) step(n);
