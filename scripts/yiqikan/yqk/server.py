@@ -25,6 +25,7 @@ from . import avatar
 from .ballot import Ballot
 from .social import Afterglow, Chain
 from .spire_map import Spire
+from . import coop_map, map_signals
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
@@ -64,6 +65,7 @@ class Conn:
         self.nitro = False
         self.ballot = False
         self.spire = False
+        self.coop = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -239,6 +241,7 @@ class Room:
         self.nitro = Nitro()
         self.ballot = Ballot()
         self.spire = Spire()
+        self.coop = coop_map.CoopMap()
         self.afterglow = Afterglow()
         self.chain = Chain()
         self.ended = False
@@ -344,6 +347,7 @@ class Server:
         self._handlers = {
             "ping": self._on_ping, "report": self._on_report, "ready": self._on_ready,
             "ballot": self._on_ballot, "spire": self._on_spire,
+            "coop": self._on_coop,
             "afterglow": self._on_social, "chain": self._on_social,
             "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
@@ -401,7 +405,7 @@ class Server:
         try:
             nonce = secrets.token_hex(16)
             conn.send({"t": "welcome", "v": PROTO_VERSION, "ballot": True, "spire": True, "nitro": True,
-                       "afterglow": True, "chain": True,
+                       "afterglow": True, "chain": True, "coop": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -422,6 +426,8 @@ class Server:
                 except ValueError:
                     continue
                 handler = self._handlers.get(msg["t"])
+                if msg["t"] == "coop" and len(line) > (1536 if msg.get("op") in map_signals.OPS else 8192):
+                    continue
                 if handler and conn.member is not None:
                     try:
                         handler(conn.member, msg)
@@ -459,6 +465,7 @@ class Server:
         conn.nitro = msg.get("nitro") is True
         conn.ballot = msg.get("ballot") is True and bool(sid)
         conn.spire = msg.get("spire") is True and bool(sid)
+        conn.coop = msg.get("coop") is True and bool(sid)
         conn.afterglow = msg.get("afterglow") is True and bool(sid)
         conn.chain = msg.get("chain") is True and bool(sid)
         conn.art = msg.get("art") is True
@@ -502,6 +509,9 @@ class Server:
             if room.spire.phase != "idle" and getattr(conn, "spire", False) is not True:
                 room.spire.reset()
                 self._publish_spire(room)
+            if room.coop.phase != "idle" and getattr(conn, "coop", False) is not True:
+                room.coop.reset()
+                self._publish_social(room, "coop", conn)
         if old is not None and event is None and old is room.selected_by:
             room.selected_by = m
         t = now()
@@ -514,6 +524,7 @@ class Server:
             # A reconnect with a legacy client cannot retain a seat needing
             # optional controls. Other reconnects keep the same frozen seat.
             self._social_departure(room, old, m is room.owner, conn)
+        self._refresh_coop(room, conn)
         conn.send({"t": "joined", "name": name, "room": room.name})
         snapshot = room.snapshot(t)
         snapshot["seek_undo"] = True
@@ -521,7 +532,7 @@ class Server:
             snapshot["ballot"] = room.ballot.state(m)
         if getattr(conn, "spire", False) is True:
             snapshot["spire"] = room.spire.state(m)
-        for key in ("afterglow", "chain"):
+        for key in ("afterglow", "chain", "coop"):
             if getattr(conn, key, False) is True:
                 snapshot[key] = getattr(room, key).state(m)
         if room.live and getattr(conn, "live", False) is not True:
@@ -530,10 +541,10 @@ class Server:
         # original 1 MiB room frame. Only negotiated activities can spill
         # into immediately following frames; the basic room always goes first.
         pending = []
-        if len(room.items) > 64 and ("chain" in snapshot or "afterglow" in snapshot):
+        if len(room.items) > 64 and any(k in snapshot for k in ("chain", "afterglow", "coop")):
             data = encode(snapshot)
             if len(data) > 16 * MAX_LINE:
-                for key in ("afterglow", "chain"):
+                for key in ("afterglow", "chain", "coop"):
                     if key in snapshot:
                         pending.append({"t": key, key: snapshot[key]})
                         snapshot[key] = True
@@ -570,20 +581,27 @@ class Server:
                 if room.spire.phase != "idle":
                     room.spire.reset()
                     self._publish_spire(room)
+                if room.coop.phase != "idle":
+                    room.coop.reset()
+                    self._publish_social(room, "coop")
                 if room.owner is None:
                     room.control_mode = "free"
+            else:
+                self._refresh_coop(room)
             log.info("%s left room %s", m.name, room.name)
             if room.members:
                 self._broadcast(room, room.members_msg({"kind": "leave", "name": m.name}))
             else:
                 room.empty_since = now()
 
-    def _broadcast(self, room, msg):
+    def _broadcast(self, room, msg, *, exclude=None):
         if room.members:
             # All connections queue the same immutable bytes, even for a full
             # list. A subsequent mutation cannot change an earlier revision.
             data = encode(msg)
             for m in list(room.members.values()):
+                if m.conn is exclude:
+                    continue
                 if room.live and msg.get("t") in ("state", "sync") and getattr(m.conn, "live", False) is not True:
                     legacy = self._legacy_live_state(m, msg)
                     if legacy is not None:
@@ -710,7 +728,8 @@ class Server:
             self._publish_social(room, "afterglow")
         # Keep EOF visible for the host's route decision. Preserve the owner's
         # policy for the next film, even if a follower confirmed this ending.
-        auto_next = owner.get("auto_next") and room.spire.phase not in ("choosing", "watching")
+        auto_next = (owner.get("auto_next") and room.spire.phase not in ("choosing", "watching")
+                     and room.coop.phase not in coop_map.ACTIVE)
         if auto_next and owner.get("repeat") == "single":
             room.pos = 0.0
             cause = "seek"
@@ -1016,6 +1035,8 @@ class Server:
             return self._error(m.conn, "chain_active", "请先结束或取消接龙")
         if m is room.owner and args.get("op") == "start" and room.spire.phase in ("choosing", "watching"):
             return self._error(m.conn, "spire_active", "请先完成或取消放映路线")
+        if m is room.owner and args.get("op") == "start" and room.coop.phase in coop_map.ACTIVE:
+            return self._error(m.conn, "coop_active", "请先完成或取消多人地图")
         try:
             changed = room.ballot.apply(m, args, MAX_ITEMS)
         except BridgeError as exc:
@@ -1040,6 +1061,8 @@ class Server:
         args = msg.copy()
         args.pop("t", None)
         room = m.room
+        if m is room.owner and args.get("op") == "start" and room.coop.phase in coop_map.ACTIVE:
+            return self._error(m.conn, "coop_active", "请先完成或取消多人地图")
         if m is room.owner and args.get("op") == "start" and room.chain.phase == "active":
             return self._error(m.conn, "chain_active", "请先结束或取消接龙")
         if m is room.owner and args.get("op") == "start" and room.ballot.phase == "open":
@@ -1053,6 +1076,60 @@ class Server:
         if changed:
             self._publish_playlist(room, m.name, "spire", False)
         self._publish_spire(room)
+
+    def _refresh_coop(self, room, exclude=None):
+        changed = room.coop.refresh(room, MAX_ITEMS)
+        if changed is not None:
+            if changed:
+                # A reconnect with fewer capabilities can settle a vote.
+                # The joining connection must see joined + snapshot first.
+                self._publish_playlist(room, room.owner.name, "coop", False, exclude=exclude)
+            self._publish_social(room, "coop", exclude)
+
+    def _on_coop(self, m, msg):
+        if getattr(m.conn, "coop", False) is not True or not m.sid:
+            return
+        room = m.room
+        board = room.coop
+        args = {k: v for k, v in msg.items() if k != "t"}
+        op = args.get("op")
+        if op in map_signals.OPS:
+            # Ephemeral traffic never occupies the reliable activity budget.
+            if board.phase not in coop_map.ACTIVE or args.get("round") != board.turn:
+                return
+            try:
+                event = board.signals.make(args, board.layers, board.seat(m))
+            except BridgeError:
+                return
+            if event:
+                packet = {"t": "coop_signal", "signal": event}
+                for peer in room.members.values():
+                    conn = peer.conn
+                    if (getattr(conn, "coop", False) is True and conn.queued_bytes < MAX_LINE
+                            and conn.queue.qsize() < 32):
+                        conn.send(packet)
+            return
+        if not m.spires.allow(now()):
+            return self._error(m.conn, "busy", "地图操作过快，请稍后重试")
+        if op == "start" and m is room.owner:
+            if room.spire.phase in ("choosing", "watching"):
+                return self._error(m.conn, "spire_active", "请先完成或取消放映路线")
+            if room.chain.phase == "active":
+                return self._error(m.conn, "chain_active", "请先结束或取消接龙")
+            if room.ballot.phase == "open":
+                return self._error(m.conn, "ballot_open", "请先揭晓或取消选片投票")
+        try:
+            changed = board.apply(m, args, MAX_ITEMS)
+        except BridgeError as exc:
+            return self._error(m.conn, exc.code.lower(), exc.message)
+        if changed is None:
+            return
+        if changed:
+            self._publish_playlist(room, room.owner.name, "coop", False)
+        if (board.phase == "resting" and room.current == board.path[-2]["selected"]
+                and room.afterglow.start(room, automatic=True)):
+            self._publish_social(room, "afterglow")
+        self._publish_social(room, "coop")
 
     @staticmethod
     def _publish_social(room, kind, exclude=None):
@@ -1083,7 +1160,8 @@ class Server:
             return self._error(m.conn, "busy", "操作过快，请稍后重试")
         room = m.room
         if kind == "chain" and m is room.owner and msg.get("op") == "start":
-            if room.ballot.phase == "open" or room.spire.phase in ("choosing", "watching"):
+            if (room.ballot.phase == "open" or room.spire.phase in ("choosing", "watching")
+                    or room.coop.phase in coop_map.ACTIVE):
                 return self._error(m.conn, "chain_conflict", "请先结束投票或放映路线")
         try:
             changed = getattr(room, kind).apply(m, {k: v for k, v in msg.items() if k != "t"})
@@ -1131,11 +1209,11 @@ class Server:
             mm.popcorn = None
         room.members_dirty = True
 
-    def _publish_playlist(self, room, by, cause, current_changed):
+    def _publish_playlist(self, room, by, cause, current_changed, *, exclude=None):
         room.plrev += 1
         # playlist first, then state: clients drop the old file before they
         # see the new play state
-        self._broadcast(room, room.playlist_msg(by, cause))
+        self._broadcast(room, room.playlist_msg(by, cause), exclude=exclude)
         if current_changed:
             self._broadcast(room, room.state_msg(now(), "load"))
 
@@ -1270,7 +1348,7 @@ class Server:
             return  # a legacy client's end of stream isn't a vote for the next episode
         # Legacy EOF sends autoplay=False from standalone mpv, True from
         # desktop. Both would switch films. Manual next omits the field.
-        if "autoplay" in msg and room.spire.phase in ("choosing", "watching"):
+        if "autoplay" in msg and (room.spire.phase in ("choosing", "watching") or room.coop.phase in coop_map.ACTIVE):
             return
         idx = room.find(room.current) + delta
         if idx >= len(room.items) or idx < 0:

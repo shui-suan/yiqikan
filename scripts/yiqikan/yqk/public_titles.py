@@ -1,30 +1,67 @@
 """Blocking, anonymous metadata lookup for standard public watch pages."""
 from __future__ import annotations
 
+from html.parser import HTMLParser
 from http.client import HTTPSConnection
 import json
+import re
 from urllib.parse import quote, urlsplit
 
-from .common import now
+from .common import live_page, now
 from .danmaku import UA
 from .public_list import public_url, safe_title
 
 
 TIMEOUT = 4
 MAX_BYTES = 128 * 1024
+MAX_HEAD = 32 * 1024
 _BILI = "https://www.bilibili.com/video/"
+_BANGUMI = "https://www.bilibili.com/bangumi/play/"
 _YOUTUBE = "https://www.youtube.com/watch?v="
+_TWITCH = "https://www.twitch.tv/"
+# Separate title-only allowlist. Never expand the public playlist export policy.
+_TWITCH_URL = re.compile(
+    r"(?i:https?://(?:(?:www|m)\.)?twitch\.tv/)([a-zA-Z0-9_]{1,25}|videos/[1-9][0-9]{0,18})/?",
+    re.ASCII)
+_END_HEAD = re.compile(b"</head>", re.IGNORECASE)
 
 
 def public_key(url) -> str:
     """Validate the entire original link before discarding anything."""
     key = public_url(url) or ""
-    if key.startswith(_BILI):
+    if key.startswith((_BILI, _BANGUMI)):
         return key
     # public_url also maps short links, live and embedded players to /watch.
     if key.startswith(_YOUTUBE) and urlsplit(url).path.startswith(("/watch", "/shorts/")):
         return key
+    if isinstance(url, str) and (match := _TWITCH_URL.fullmatch(url)):
+        if match[1].startswith("videos/") or live_page(url):
+            return _TWITCH + match[1].lower()
     return ""
+
+
+class _TwitchHead(HTMLParser):
+    """Read Open Graph fields in a complete head. No DOM, scripts or subrequests."""
+    def __init__(self):
+        super().__init__()
+        self.tags = {}
+        self.inside = self.done = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self.inside = True
+        elif self.inside and tag == "meta":
+            values = dict(attrs)
+            field = values.get("property")
+            if field in ("og:site_name", "og:title", "og:type", "og:url"):
+                if field in self.tags:
+                    raise ValueError
+                self.tags[field] = values.get("content")
+
+    def handle_endtag(self, tag):
+        if tag == "head" and self.inside:
+            self.done = True
+            self.inside = False
 
 
 def _read(host, path):
@@ -46,20 +83,30 @@ def _read(host, path):
         conn.request("GET", path, headers=headers)
         update_timeout()
         with conn.getresponse() as res:
-            if (res.status != 200 or res.headers.get_content_type() != "application/json"
+            html = host == "www.twitch.tv"
+            mime = "text/html" if html else "application/json"
+            if (res.status != 200 or res.headers.get_content_type() != mime
                     or res.getheader("Content-Encoding", "identity").lower() != "identity"
-                    or (res.length or 0) > MAX_BYTES):
+                    or not html and (res.length or 0) > MAX_BYTES):
                 return {}
             body = bytearray()
-            while True:
+            # Twitch's full page can be large. Consume only the bounded head,
+            # never the body or linked scripts, even with chunked transfer.
+            limit = MAX_HEAD if html else MAX_BYTES + 1
+            while len(body) < limit:
                 update_timeout()
-                chunk = res.read1(min(16384, MAX_BYTES + 1 - len(body)))
+                chunk = res.read1(min(16384, limit - len(body)))
                 if not chunk:
                     break
                 body.extend(chunk)
-                if len(body) > MAX_BYTES:
-                    return {}
-            if res.length or now() >= deadline:
+                if html:
+                    end = _END_HEAD.search(body, max(0, len(body) - len(chunk) - 6))
+                    if end:
+                        update_timeout()
+                        parser = _TwitchHead()
+                        parser.feed(body[:end.end()].decode("utf-8"))
+                        return parser.tags if parser.done else {}
+            if html or len(body) > MAX_BYTES or res.length or now() >= deadline:
                 return {}
     finally:
         conn.close()
@@ -89,12 +136,51 @@ def _bili_title(key):
     return safe_title(f"P{number} · {text}", "")
 
 
+def _bangumi_title(key):
+    slug = key[len(_BANGUMI):]
+    season, number = slug.startswith("ss"), slug[2:]
+    field = "season_id" if season else "ep_id"
+    doc = _read("api.bilibili.com", f"/pgc/view/web/season?{field}={number}")
+    if type(doc.get("code")) is not int or doc["code"] != 0:
+        return ""
+    data = doc["result"]
+    name = safe_title(data.get("title"), "")
+    if season:
+        return name if str(data.get("season_id")) == number else ""
+    if not name:
+        return ""
+    # A season can include specials in a separate section. Never substitute
+    # the first video if the requested episode was removed or unavailable.
+    for section in [data, *(data.get("section") or [])]:
+        for episode in section.get("episodes") or []:
+            if str(episode.get("id") or episode.get("ep_id")) != number:
+                continue
+            label = safe_title(episode.get("title"), "")
+            if label.isdecimal():
+                label = f"第{label}集"
+            detail = safe_title(episode.get("long_title"), "")
+            if not label and not detail:
+                return ""
+            pieces = dict.fromkeys(part for part in (label, detail, name) if part)
+            return safe_title(" · ".join(pieces), "")
+    return ""
+
+
 def fetch_title(key) -> str:
     """Run off the event loop. Never surface remote messages or errors."""
     key = public_key(key)
     try:
         if key.startswith(_BILI):
             return _bili_title(key)
+        if key.startswith(_BANGUMI):
+            return _bangumi_title(key)
+        if key.startswith(_TWITCH):
+            tags = _read("www.twitch.tv", "/" + key[len(_TWITCH):])
+            expected = "video.other" if key.startswith(_TWITCH + "videos/") else "profile"
+            if (tags.get("og:site_name") == "Twitch" and tags.get("og:url") == key
+                    and tags.get("og:type") == expected):
+                title = safe_title(tags.get("og:title"), "")
+                return title if title.casefold() != "twitch" else ""
         if key.startswith(_YOUTUBE):
             path = "/oembed?url=" + quote(key, safe="") + "&format=json"
             doc = _read("www.youtube.com", path)

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
 from yqk import queue_titles
 from yqk.bridge import Bridge
 from yqk.config import Config
+from yqk.media import normalize_url
 
 VIDEO = "https://www.bilibili.com/video/BV1qW4y1a7fU/"
 SECOND = VIDEO + "?p=2"
@@ -88,6 +89,41 @@ class Lookup(unittest.IsolatedAsyncioTestCase):
         self.submit()
         await self.drain()
         self.room.net.send.assert_called_once_with(dict(t="pl_title", id=42, title="示例"))
+
+    async def test_twitch_requires_trust_and_matches_exact_published_vod_url(self):
+        uri = "http://m.twitch.tv/videos/335921245/"
+        key = "https://www.twitch.tv/videos/335921245"
+        await self.add(uri)
+        await self.drain()
+        self.fetch.assert_not_called()
+        self.bridge.session_trusted.add("twitch.tv")
+        personal = await self.add(uri)
+        self.lookup.submitted(self.room, uri)
+        self.room.items = [dict(id=10, kind="url", uri=key, by="自己"),
+                           dict(id=11, kind="url", uri=normalize_url(uri), by="自己")]
+        self.lookup.accepted(self.room)
+        await self.drain()
+        self.fetch.assert_called_once_with(key)
+        self.assertEqual(self.store.get(personal)["title"], "示例")
+        self.room.net.send.assert_called_once_with(dict(t="pl_title", id=11, title="示例"))
+
+    async def test_episode_and_channel_unchanged_while_trust_revoked(self):
+        self.bridge.session_trusted.add("twitch.tv")
+        urls = ["https://m.bilibili.com/bangumi/play/ep279768/", "https://www.twitch.tv/TwitchDev/"]
+        personal = []
+        self.room.items.clear()
+        for i, uri in enumerate(urls, 1):
+            personal.append(await self.add(uri))
+            self.lookup.submitted(self.room, uri)
+            self.room.items.append(dict(id=i, kind="url", uri=normalize_url(uri), by="自己"))
+        self.lookup.accepted(self.room)
+        await self.lookup.task
+        self.assertEqual(self.fetch.call_count, 2)
+        self.bridge.session_trusted.clear()
+        await self.drain()
+        self.assertEqual(self.store.get(personal[0])["title"], "示例")
+        self.assertFalse(self.store.get(personal[1]).get("title"))
+        self.room.net.send.assert_called_once_with(dict(t="pl_title", id=1, title="示例"))
 
     async def test_no_request_for_received_playlist_or_stale_add(self):
         self.lookup.accepted(self.room)

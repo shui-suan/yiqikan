@@ -36,6 +36,29 @@ def query(command, state, items, *, local):
     return None
 
 
+def coop_query(command, state, items):
+    """The default draft mirrors the selection. Only an explicit layout branches."""
+    from . import coop_map
+    if command == {"op": "get"}:
+        return state
+    if command == {"op": "report"}:
+        return {"markdown": coop_map.report(state, items)}
+    if command.get("op") != "plan":
+        return None
+    if command.keys() == {"op", "ids"} and isinstance(command["ids"], list) and len(command["ids"]) <= coop_map.MAX_LEVELS:
+        rows = [dict(kind="watch", ids=[i]) for i in command["ids"]]
+    elif command.keys() == {"op", "layers"}:
+        rows = command["layers"]
+    else:
+        rows = None
+    if not coop_map.valid_layers(rows):
+        raise BridgeError("BAD_REQUEST", "请检查地图节点与影片编号")
+    valid = {item["id"] for item in items}
+    if any(i not in valid for row in rows for i in row["ids"]):
+        raise BridgeError("COOP_MISSING", "影片已离开片单，请重新选择")
+    return {"layers": rows}
+
+
 def solo(bridge, command):
     if bridge._spire is None:
         bridge._spire = spire_map.Spire()

@@ -29,7 +29,7 @@ from .. import room_transport as transport
 from ..media import desktop_label, host_of
 from ..local_video import local_video as _local_video
 from .hall import RoomArt
-from .. import ballot, preferences, social, spire_map
+from .. import ballot, coop_map, map_signals, preferences, social, spire_map
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
 log = logging.getLogger("yiqikan.sync")
@@ -125,6 +125,8 @@ class RoomApi:
         self._nitro_limit = RateLimit(4, 3)
         self._ballot = None
         self._spire = None
+        self._coop = None
+        self._coop_signals = map_signals.Signals()
         self._afterglow = self._chain = None
         self._hall_writer = self._my_look = self._room_art = None
         self._art_supported = False
@@ -175,7 +177,7 @@ class RoomApi:
             return await fn(args)
         if "room_session" in args:
             self._check_session(args)
-        if action in ("diagnostics", "ballot", "spire", "afterglow", "chain"):
+        if action in ("diagnostics", "ballot", "spire", "coop", "afterglow", "chain"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -389,6 +391,8 @@ class RoomApi:
             raise BridgeError("CHAIN_ACTIVE", "请先结束或取消接龙")
         if command["op"] == "start" and self._spire and self._spire["phase"] in ("choosing", "watching"):
             raise BridgeError("SPIRE_ACTIVE", "请先完成或取消放映路线")
+        if command["op"] == "start" and self._coop and self._coop["phase"] in coop_map.ACTIVE:
+            raise BridgeError("COOP_ACTIVE", "请先完成或取消多人地图")
         self._tell({"t": "ballot", **command})
         return {"submitted": True}
 
@@ -407,7 +411,37 @@ class RoomApi:
             raise BridgeError("CHAIN_ACTIVE", "请先结束或取消接龙")
         if command["op"] == "start" and self._ballot and self._ballot["phase"] == "open":
             raise BridgeError("BALLOT_OPEN", "请先揭晓或取消选片投票")
+        if command["op"] == "start" and self._coop and self._coop["phase"] in coop_map.ACTIVE:
+            raise BridgeError("COOP_ACTIVE", "请先完成或取消多人地图")
         self._tell({"t": "spire", **command})
+        return {"submitted": True}
+
+    async def _do_coop(self, args):
+        from ..spire_client import coop_query
+        self._check_session(args)
+        if not self._desktop or not self._coop:
+            raise BridgeError("NO_COOP", "本房间不支持多人地图，请更新客户端和房间服务器")
+        command = dict(args)
+        del command["room_session"]
+        answer = coop_query(command, self._coop, self.items)
+        if answer is not None:
+            return answer
+        op = coop_map.check(command, self._coop, self.owner == self.my_name)
+        if op == "start":
+            if self._chain and self._chain["phase"] == "active":
+                raise BridgeError("CHAIN_ACTIVE", "请先结束或取消接龙")
+            if self._ballot and self._ballot["phase"] == "open":
+                raise BridgeError("BALLOT_OPEN", "请先揭晓或取消选片投票")
+            if self._spire and self._spire["phase"] in ("choosing", "watching"):
+                raise BridgeError("SPIRE_ACTIVE", "请先完成或取消放映路线")
+        if op in map_signals.OPS:
+            signal = self._coop_signals.make(command, self._coop["layers"], self._coop["me"])
+            if signal is None:
+                return {"submitted": False}
+            # Drop excess precision so an accepted stroke fits the wire bound.
+            if op == "stroke":
+                command["points"] = signal["points"]
+        self._tell({"t": "coop", **command})
         return {"submitted": True}
 
     async def _do_afterglow(self, args):
@@ -431,7 +465,8 @@ class RoomApi:
         if kind == "chain":
             if op == "start":
                 if (self._ballot and self._ballot["phase"] == "open"
-                        or self._spire and self._spire["phase"] in ("choosing", "watching")):
+                        or self._spire and self._spire["phase"] in ("choosing", "watching")
+                        or self._coop and self._coop["phase"] in coop_map.ACTIVE):
                     raise BridgeError("CHAIN_CONFLICT", "请先结束投票或放映路线")
                 if not any(it["id"] != self.current for it in self.items):
                     raise BridgeError("CHAIN_EMPTY", "请先在房间片单中准备待选影片")
@@ -1042,6 +1077,7 @@ class RoomApi:
                 "boost": self._hold is not None, "nitro": self._nitro_status(),
                 "ballot": self._ballot if self._in_room() else None,
                 "spire": self._spire if self._in_room() else None,
+                "coop": (self._coop or None) if self._in_room() else None,
                 "afterglow": social.summary(self._afterglow) if self._in_room() else None,
                 "chain": social.summary(self._chain) if self._in_room() else None,
                 "private": self.private and self._in_room(), "members": members,

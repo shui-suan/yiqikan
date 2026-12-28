@@ -6,7 +6,7 @@ from collections import OrderedDict
 
 from . import public_titles
 from .common import now, room_title
-from .media import desktop_label
+from .media import desktop_label, normalize_url
 
 LIMIT = 200
 DEFER = .2
@@ -65,8 +65,10 @@ class QueueTitles:
         # session until the server assigns one, never to someone else's add.
         key = self._key(source)
         if key and room._room_session:
-            token = (room._room_session, key)
-            self.expected[token] = now() + 30
+            # The room preserves the exact VOD host, scheme and trailing slash.
+            # Keep the wire identity separate from the single HTTPS lookup key.
+            token = (room._room_session, normalize_url(source))
+            self.expected[token] = (now() + 30, key)
             self.expected.move_to_end(token)
             if len(self.expected) > LIMIT:
                 self.expected.popitem(last=False)
@@ -79,10 +81,10 @@ class QueueTitles:
                 continue
             # Match exactly what our client published. A legacy ?p=1 row
             # must not consume the acknowledgement for a new canonical URL.
-            key = item.get("uri")
-            if not isinstance(key, str):
+            uri = item.get("uri")
+            if not isinstance(uri, str):
                 continue
-            until = self.expected.pop((room._room_session, key), 0)
+            until, key = self.expected.pop((room._room_session, uri), (0, ""))
             if until > now() and not item.get("title"):
                 self._schedule(key, (room._room_session, item["id"]))
 

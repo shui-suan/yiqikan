@@ -472,7 +472,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ### 新入队的公开链接补片名
 
-桌面端把没有标题的标准 B 站 BV、av 播放页（含分 P）或 YouTube watch、Shorts 加入个人或房间片单后，先返回入队结果。仅提交者在本机信任规则允许时，后台向对应站点的固定 HTTPS 接口查询公开视频标识，不携带 Cookie、登录信息、本机路径或私有参数。接收别人片单、恢复旧片单、短链或尚未确认的地址不会触发扫描。请求串行、限速并短时缓存。失败保留站点名，已有片名优先。
+桌面端把没有标题的标准 B 站 BV、av 播放页（含分 P）、番剧单集 ep 和整季 ss、YouTube watch 和 Shorts、Twitch 公开频道和回放页 加入个人或房间片单后，先返回入队结果。仅提交者在本机信任规则允许时，后台向对应站点的固定 HTTPS 接口查询公开视频标识，不携带 Cookie、登录信息、本机路径或私有参数。接收别人片单、恢复旧片单、短链或尚未确认的地址不会触发扫描。Twitch 仍需要用户明确信任。请求串行、限速并短时缓存。失败保留站点名，已有片名优先。
 
 个人端通过 `queue.updated` 通知。房间沿用 `pl_title` 消息，服务端确认后广播，桌面收到 `playlist_updated`。两个事件仍含首页快照，可能额外带有 `title_update: {id, title}`。个人 ID 为字符串，房间 ID 为正整数，标题以纯文本展示。仅当版本连续、总数与已加载首页顺序一致时才增量更新后页，否则以新快照为准。片名变化不切片、不改投票，也不应关闭已打开的分享确认框。
 
@@ -676,6 +676,56 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 成员按开场顺序轮换，自动略过离线席位。每次换棒都会更换 `round`。接片按顺序放到当前影片和已接影片之后。导出只保留安全公开片名，其余显示「影片已隐藏」。接龙与投票选片、放映路线互斥，盲评可并行。
 
 `AFTERGLOW_PHASE`、`AFTERGLOW_SEAT` 分别表示盲评阶段或席位不符。`CHAIN_TURN`、`CHAIN_CHOICE`、`CHAIN_PHASE`、`CHAIN_EMPTY` 分别表示未轮到本人、候选失效、阶段错误或没有待选片。`CHAIN_CONFLICT` 表示有投票或路线正在进行，反向冲突为 `CHAIN_ACTIVE`。
+
+## 多人放映地图
+
+多人地图仅在房主主动开始时生效。普通片单、旧版 `room.spire` 和单人 `spire.session` 保持独立。定案只把胜出影片排在当前影片之后，没有在播影片时放首位。已经在播的影片不移动，其余条目相对顺序不变。
+
+- 桌面端 `plugin.call` 使用 `plugin_id:"sync"`、`action:"room.coop"`。每次请求的 `args` 都要带当前 `room_session`。写操作还要带当前 `coop.round`（16 位小写十六进制），重连、推进、定案后丢弃旧操作。
+- 从同步插件初始快照和 `room_updated`（经桌面 `client.js` 映射为 `room.state`）读取 `coop`，为空就隐藏。收到新状态时完整替换，离房清空。自定义事件 `coop_signal` 走 `plugin.event` 的 `payload.name` 和 `payload.data`。
+- `get`、`plan`、`report` 是本地读取。写入返回 `{submitted:true}` 仅表示发出，以服务器广播为准。不要根据已发投票自行开片、计票或抽签。条目 ID 先从网页字符串转为正安全整数，席位号和选项编号从 1 开始。
+
+```json
+{"plugin_id":"sync","action":"room.coop","args":{"op":"start","room_session":"0123456789abcdef01234567","round":"0123456789abcdef","layers":[{"kind":"watch","ids":[11]},{"kind":"fork","ids":[12,13,14]},{"kind":"rest","ids":[]},{"kind":"blind","ids":[]},{"kind":"finale","ids":[17]}]}}
+```
+
+| op | 附加参数 | 行为 |
+|---|---|---|
+| get | 无 | 返回本机视角完整状态 |
+| plan | ids 或 layers | 按所选 ID 原顺序生成全为 watch 的草案，或校验自定分支，返回 {layers}，不向房间发布 |
+| start | layers | 房主从 idle 或 finished 开启。全图 1–12 站，ID 不能重复，必须来自房间片单 |
+| pick | choice | 岔路投票，可改票。所有在席参与者投同一项自动定案，分歧或有人没投时等房主 resolve |
+| submit | url，可选 title | 盲盒每人一次，沿用匿名投票的标准 B 站或 YouTube 公开页白名单，标题最多 60 字 |
+| resolve | 无 | 房主拍板。正片或终幕选本片，盲盒抽一部；岔路至少一票，按实得票权重抽签 |
+| complete | 无 | 房主确认完成 watching 或结束 resting，进入下一站，最后一站进入 finished |
+| cancel | 无 | 房主清空本局。不回滚已经定案的队列调整 |
+| report | 无 | finished 后本机生成 {markdown}，仅显示合规公开标题及所有未选分支，不含昵称、地址、未揭晓投稿 |
+| stroke / ping / clear | 见下 | 发短暂互动，不等整页刷新 |
+
+每站含 `kind` 和 `ids`。正片 `watch`、压轴 `finale` 各一个 ID，压轴仅限末站。岔路 `fork` 为 2–4 个选项。匿名 `blind` 可空，预置与投稿合计不超过 12，快照只显池大小，未选投稿不公开；原房间片单里的预置影片本来就可见。中场 `rest` 的 ids 为空，不能放首尾或相邻。进入中场时，若上一站命中当前点播影片且房主支持，沿用 `room.afterglow` 开短评，已开启或同片已评不重复；不强制暂停，不自动揭晓。
+
+### 集体决策
+
+- `phase` 依次使用 idle、choosing、watching、resting、finished。开局后 `level` 从 1 起。播放结束时暂停顺序自动连播，等待路线决定；手动播放保留。取消或结束后恢复原偏好。
+- `seats:[{seat,name}]` 是当前参与者，可按名字匹配房间头像。只公开席号，不公开身份令牌。`me` 为自己的席号，旁观者为 null。开局后新成员和旧端不参与，一般退房撤票和未开投稿，原名同身份重连可恢复席位。同一身份直接替换仍在线的连接只保留一份票；房主真正离房或降级则本局清空。
+- `eligible` 控制参与权限。`layers` 为公开地图。岔路 `voters[i]` 给出第 i+1 项席号列表，`votes[i]` 为其票数，`picked` 为本人选择或 null。盲盒使用 `submitted` 与 `pool`。
+- 定案后 `path` 每站记录 `{level,kind,selected,skipped,result}`，中场 selected 为 null，skipped 是所有未选岔路 ID 数组。当前岔路定案时 `result` 与路径最后一项一致，含 `weights,winner,seed,steps,duration_ms`。服务端从全部票中等概率抽一票，零票项不会胜。仅有一项得票时持续时间为 0，直接高亮 winner。分歧时统一用 1800 ms，从零基 `seed % 选项数` 起每步加一取模，走 steps 步，最终亮起 `winner - 1`。每个 round 只演一次，首次进房、重连或恢复窗口直接显示结果。
+
+### 画笔与提醒
+
+仅限本轮在席成员，阶段为 choosing、watching 或 resting。请求只带上下文和表中参数，不接受自填身份、颜色、文本、脚本。超过本机频率时返回 `{submitted:false}`，网络拥挤和服务端限流时可能丢弃，勿重发。
+
+| op | 参数 | 每席每秒 / 突发 | 全房每秒 / 突发 | 收到后 |
+|---|---|---|---|---|
+| stroke | points 为 2–24 对 [x,y]，均为 0–1 有限数 | 10 / 3 | 40 / 10 | 8 秒淡出，按地图内容坐标投影 |
+| ping | level 和 choice；盲盒、中场、单片填 1 | 1 / 2 | 8 / 8 | 1.5 秒波纹 |
+| clear | 无 | 1 / 2 | 8 / 8 | 立即只清发送者 |
+
+`coop_signal` 在原字段上加 `seat,color,ttl_ms,room_session`。席号为 1–50，颜色索引为 (seat−1) mod 8。收端按本机 session、round 再过滤，换局清画布，清掉已离席者的笔迹。服务端不保留笔迹，不为新成员补发。信号参数编码上限 1280 字节，线上整帧最多 1536 字节，事件体最多 768 字节。普通写操作每席每秒 4 次、突发 16 次，与旧放映路线共用。
+
+### 失败与混连
+
+`NO_COOP` 隐藏入口。`STALE_ROOM / STALE_COOP` 重读状态，不能自动补发。`COOP_SPECTATOR / FORBIDDEN` 提示旁观或等房主。`COOP_PHASE / COOP_EMPTY / COOP_FULL / COOP_MISSING` 按当前阶段提示等待、补投、上限或还原影片。`COOP_ACTIVE / SPIRE_ACTIVE / BALLOT_OPEN / CHAIN_ACTIVE / CHAIN_CONFLICT` 先结束冲突活动。`PLAYLIST_FULL / BUSY / BAD_REQUEST` 提示腾位置、稍候或检查参数。异步拒绝沿用房间错误通知。
 
 ## 放映路线
 

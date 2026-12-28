@@ -1639,7 +1639,7 @@ class Bridge:
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
             if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro",
-                                            "ballot", "spire", "afterglow", "chain"):
+                                            "ballot", "spire", "coop", "afterglow", "chain"):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)

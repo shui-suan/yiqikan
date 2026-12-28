@@ -335,6 +335,18 @@ class Spire:
         if item is None:
             raise BridgeError("SPIRE_MISSING", "待选影片已不可用，请还原片单、重新投票或取消路线")
         selected = item["id"]
+        changed = self._stage(room, items, capacity, item, lookup)
+        self.path.append(dict(level=self.level, kind=kind, selected=selected, skipped=skipped, reward=None))
+        self.picks.clear()
+        self.entries.clear()
+        self.phase = "watching"
+        self.turn = secrets.token_hex(8)
+        return changed
+
+    @staticmethod
+    def _stage(room, items, capacity, item, lookup):
+        """Only a confirmed winner can move. Preserve the order of every other film."""
+        selected = item["id"]
         changed = False
         if room is not None and selected != room.current:
             # Atomic staging. A full playlist leaves this vote intact and
@@ -348,9 +360,4 @@ class Spire:
             room.items = staged
             if selected not in lookup:
                 room.next_id += 1
-        self.path.append(dict(level=self.level, kind=kind, selected=selected, skipped=skipped, reward=None))
-        self.picks.clear()
-        self.entries.clear()
-        self.phase = "watching"
-        self.turn = secrets.token_hex(8)
         return changed
