@@ -299,11 +299,22 @@
         const selector = cinema
           ? "#yqk-header,#yqk-deck,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner"
           : (role === "player" ? "#yqk-side," : "") + "#yqk-tools,#yqk-meter,#yqk-boost";
-        // 这几个按钮由宿主贴在画面上，边缘平滑、能半透明。网页里的同款留给没有画面的地方：
-        // 坐后排时画面四周是网页，那里的按钮直接就能用。
+        // 后排的锁和拉耳始终由幕布上的网页绘制。文字展开后可能伸进银幕，
+        // 只裁掉重叠的那一小块，不要在木牌上再贴一份宿主按钮。
+        const rear = shell.classList.contains("hall-room");
         for (const el of shell.querySelectorAll("[data-float]")) {
-          if (closing && el.dataset.float === "ear") continue;      // 和上下栏一起退场
-          const f = over(el) && window.YqkFloats?.face(el, rect.dpr);
+          if (el.dataset.float === "ear") {
+            if (closing) continue;      // 和上下栏一起退场
+            // 木牌本身已经展开文字。保留读屏标签，避免再弹系统白框。
+            if (rear && el.title) el.removeAttribute("title");
+          }
+          const b = over(el);
+          if (!b) continue;
+          if (rear) {
+            rect.holes.push({ x: b.left, y: b.top, width: b.width, height: b.height, radius: 0 });
+            continue;
+          }
+          const f = window.YqkFloats?.face(el, rect.dpr);
           if (f) rect.floats.push(f);
         }
         for (const el of shell.querySelectorAll(selector + ",[data-video-hole]")) {
@@ -343,7 +354,7 @@
     };
     videoUpdate = () => { if (!frame && !transitioning) frame = requestAnimationFrame(recalc); };
     const resize = new ResizeObserver(videoUpdate);
-    for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-tools", "yqk-meter", "yqk-boost"]) {
+    for (const id of ["video-slot", "yqk-header", "yqk-stage-banner", "yqk-toast", "yqk-deck", "yqk-side", "yqk-side-ear", "yqk-tools", "yqk-meter", "yqk-boost"]) {
       const el = document.getElementById(id);
       if (el) resize.observe(el);
     }
@@ -361,6 +372,9 @@
     const wasOnline = online;
     online = !!state.bridge;
     if (state.role) role = state.role;
+    // 以宿主实际显示状态为准。放映窗收起后，仍需在面板边缘把它拉回来。
+    root.classList.toggle("paired-panel", role === "panel" && state.player_visible === true &&
+      (state.docked === "left" || state.docked === "right"));
     if (online && !wasOnline) syncPrefs();
     if (!ui && online) {
       clearTimeout(startupTimer);

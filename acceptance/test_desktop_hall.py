@@ -12,11 +12,11 @@ from pathlib import Path
 import tempfile
 import urllib.request
 
-from test_desktop_dual import docked, fit, pages, released, rig
+from test_desktop_dual import check_panel_handle, docked, fit, pages, released, rig
 from test_desktop_market import open_market
 from test_desktop_room import action
 from test_desktop_upgrade import call
-from test_desktop_preview import hover, move, cleared
+from test_desktop_preview import check_region, hover, move, cleared
 
 URL = "https://ui.yiqikan.example/hall.html"
 MOVE, RIGHT_DOWN, RIGHT_UP = 0x0200, 0x0204, 0x0205
@@ -57,10 +57,10 @@ async def ear(panel, player, hall):
     await hall.until(solid, 2)
     print("通过  侧边拉耳伸出来再缩回去，幕布跟着补上，不留黑块")
 
-    # 鼠标横跨两个 WebView。进入面板把手时，放映窗必须已经开始补回自己的幕布。
+    # 鼠标横跨两个 WebView。面板的收放键在顶栏，不能再跟拉耳挤在一起。
     await docked(panel, player, "right")
     await open_market(panel, "features")
-    await panel.until("!!q('#yqk-dock-ear').offsetWidth", 4)
+    await check_panel_handle(panel, True)
     await move(player, 100, 120)
     side = "q('#yqk-side-ear')"
     dock = "q('#yqk-dock-ear')"
@@ -72,13 +72,48 @@ async def ear(panel, player, hall):
     await move(player, x + 12, y)
     await move(panel, u, v)
     await player.until(f"!{side}.matches(':hover') && {side}.offsetWidth<26", 3)
-    await panel.until(f"{dock}.matches(':hover') && {dock}.offsetWidth>56", 3)
+    await panel.until(f"{dock}.matches(':hover') && {dock}.offsetWidth===26", 3)
     await hall.until(solid, 2)
     await move(panel, u + 158, v)
-    await panel.until(f"!{dock}.matches(':hover') && {dock}.offsetWidth<26", 3)
+    await panel.until(f"!{dock}.matches(':hover') && {dock}.offsetWidth===26", 3)
     assert await hall.js(solid), "从侧边栏移到插件市场后幕布留黑"
     await action(panel, "drawer-close")
-    print("通过  鼠标从放映窗跨到插件市场把手，再移开，两次收起时幕布都完整")
+    print("通过  鼠标从放映窗跨到插件市场顶栏按钮，再移开，幕布完整且接缝只有一个把手")
+
+
+async def narrow_wall(panel, player, hall):
+    """木牌展开到原生银幕内时，只能有一份按钮，收起后须把视频区域还给 mpv。"""
+    k = await player.js("devicePixelRatio")
+    rig.user_resize(player.hwnd, round(786*k), round(642*k))
+    await player.until("innerWidth <= 800 && q('#yqk-shell').classList.contains('hall-room')", 4)
+    await docked(panel, player, "right")
+    await steady(player, layer_page=hall)
+    await check_panel_handle(panel, True)
+    await player.js("q('.yqk-shell').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))")
+    e = "q('#yqk-side-ear')"
+    await player.until(f"!!{e}.offsetWidth", 3)
+    x, y = await player.js(f"(r=>[r.right-4,r.top+r.height/2])({e}.getBoundingClientRect())")
+    for i in range(3):
+        await move(player, x, y)
+        await player.until(f"{e}.matches(':hover') && {e}.offsetWidth>80", 3)
+        # 旧版在展开途中收到一次布局通知，就会在木牌上再画原生灰色箭头。
+        await player.js("q('#yqk-shell').dispatchEvent(new Event('yqk-layout',{bubbles:true}))")
+        overlap, px, py = await player.js(f"""(() => {{
+            const a={e}.getBoundingClientRect(), b=q('#video-slot').getBoundingClientRect();
+            return [b.right-a.left, b.width-8, a.top+a.height/2-b.top];
+        }})()""")
+        assert overlap > 10, overlap
+        point = (round(px*k), round(py*k))
+        await check_region(player, point, cut=True)
+        await asyncio.sleep(.2)
+        assert not rig.floats(player.hwnd), "木牌被重复绘制成原生悬浮按钮"
+        assert await player.js(f"!{e}.title && {e}.getAttribute('aria-label')==='收起侧边栏'")
+        if i == 0:
+            keep(player, "窄幕单拉耳")
+        await move(player, 100, 100)
+        await player.until(f"{e}.offsetWidth < 26", 3)
+        await check_region(player, point, cut=False)
+    print("通过  窄幕连续三次拉耳展开无原生重影，移开后原生银幕复原")
 
 
 async def play_with_cat(player, hall):
@@ -296,6 +331,9 @@ async def exercise(panel):
     await player.until("!!document.querySelector('[data-hall-view=off]')", 3)
     await player.js("document.querySelector('[data-hall-view=off]').click()")
     await hall.until("document.hidden", 4)
+    # 后面的窄幕几何检查只测拉耳，关掉同样会占据右侧画面的座位选择器。
+    await player.js("q('#yqk-tools [data-action=close]')?.click()")
+    await player.until("q('#yqk-tools').hidden", 3)
     assert await steady(player) == full
     await press(player, "h")
     await hall.until("!document.hidden && !!document.querySelector('.hall:not(.off)')", 4)
@@ -304,6 +342,7 @@ async def exercise(panel):
     await hall.until("document.hidden", 4)
     rig.u.ShowWindow(wintypes.HWND(player.hwnd), 4)
     await hall.until("!document.hidden", 4)
+    await narrow_wall(panel, player, hall)
     assert "hall:" not in player.log(), "透明层报过错"
     print("通过  换座位、关掉、再打开，最小化时透明层跟着休息")
 

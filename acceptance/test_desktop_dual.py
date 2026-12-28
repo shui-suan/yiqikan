@@ -92,6 +92,20 @@ async def pages(app):
     return player
 
 
+async def check_panel_handle(panel, expanded):
+    """双开时面板按钮在标题栏，收起后移回接缝。两处都须可见、可点。"""
+    await panel.until("""(() => {
+        const e=q('#yqk-dock-ear'), b=e.getBoundingClientRect(), head=q('#yqk-header').getBoundingClientRect();
+        const hit=(x,y)=>document.elementFromPoint(x,y)?.closest('button');
+        if (e.getAttribute('aria-expanded') !== '%s' || hit(b.x+b.width/2,b.y+b.height/2) !== e) return false;
+        if (e.getAttribute('aria-expanded') === 'false')
+            return b.width===16 && b.height===64 && (b.left===0 || b.right===innerWidth);
+        const x=e.dataset.side==='left'? 6: innerWidth-6;
+        return b.width>=24 && b.height>=24 && b.top>=head.top && b.bottom<=head.bottom &&
+            hit(x,innerHeight/2)!==e && getComputedStyle(e).color !== 'rgba(0, 0, 0, 0)';
+    })()""" % str(expanded).lower(), 4)
+
+
 async def tucked(player):
     """放映窗滑回面板后面约 0.2 秒，之后必须真正隐藏，不能只是隐身。"""
     for _ in range(50):
@@ -295,11 +309,10 @@ async def chrome(panel, player):
         raise AssertionError(("上下栏没有" + ("露出" if shown else "收起"), rig.region(view)))
 
     async def level(ear):
-        """接缝两侧的拉耳同高同大，面板不跟着放映窗换成影院排版。"""
-        k = await panel.js("devicePixelRatio")
-        x, y, wide, tall = await panel.js("(()=>{const r=q('#yqk-dock-ear').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()")
-        top = rig.client(panel.hwnd)[1] + y * k
-        assert abs((top + tall * k / 2) - (ear[2] + ear[4] / 2)) <= 1 and tall == 64 and wide == 16, ("两只拉耳没对齐", top, tall, ear)
+        """接缝只有放映窗侧的拉耳，面板不跟着放映窗换成影院排版。"""
+        await check_panel_handle(panel, True)
+        _, top, _, height = rig.client(player.hwnd)
+        assert abs(top + height / 2 - (ear[2] + ear[4] / 2)) <= 1, ("放映窗拉耳没有居中", top, height, ear)
         assert await panel.js("""(() => {
           const head = q('#yqk-header').getBoundingClientRect(), main = q('#yqk-main').getBoundingClientRect();
           return !q('#yqk-shell').classList.contains('cinema') && head.bottom <= main.top + 1;
@@ -355,9 +368,10 @@ async def chrome(panel, player):
     await click(player, "#yqk-deck [data-act=drawer-open]")
     await panel.until("!!q('#yqk-drawer [data-act=pick-file-play]')?.offsetWidth", 4)
     assert await player.js("!q('#yqk-side').offsetWidth && q('#yqk-drawer').hidden")
-    await panel.until("""(() => {       // 功能页占满面板，拉耳还在
+    await check_panel_handle(panel, True)
+    await panel.until("""(() => {       // 功能页占满面板
       const form = q('#yqk-drawer').getBoundingClientRect();
-      return Math.round(form.left) === 0 && Math.round(form.width) === innerWidth && q('#yqk-dock-ear').offsetWidth === 16;
+      return Math.round(form.left) === 0 && Math.round(form.width) === innerWidth;
     })()""", 2)
     await action(panel, "drawer-close")
     print("通过  放映窗里打开功能页时直接开在旁边的面板，不再重复一份")
@@ -393,6 +407,7 @@ async def empty_player(panel, player):
             await click(panel, "#yqk-dock-ear")
         await panel.until("q('#yqk-dock-ear').getAttribute('aria-expanded')==='false'", 5)
         await tucked(player)
+        await check_panel_handle(panel, False)
         assert rig.u.IsWindowVisible(panel.hwnd)
     print("通过  空闲时可反复用侧边箭头展开、收起，关闭空放映窗后仍可重开")
 
@@ -696,6 +711,7 @@ async def check(panel, guest, tmp):
                 await docked(panel, player, side)
                 edge = "right" if side == "left" else "left"
                 assert await panel.js("!q('#yqk-dock-ear').hidden && q('#yqk-dock-ear').dataset.side==='%s'" % edge)
+                await check_panel_handle(panel, True)
             else:
                 assert await panel.js("q('#yqk-dock-ear').hidden")
             await toggle_panel(panel, player, False)
