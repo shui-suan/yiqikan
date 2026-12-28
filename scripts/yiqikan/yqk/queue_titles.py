@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 
-from . import public_titles
+from . import public_posters, public_titles
 from .common import now, room_title
 from .media import desktop_label, normalize_url
 
@@ -14,7 +14,7 @@ INTERVAL = .75
 
 
 class QueueTitles:
-    """One worker across both lists. Only canonical public video IDs leave the bridge."""
+    """Shared title worker and optional, independent poster prefetch for local adds."""
 
     def __init__(self, bridge):
         self.bridge = bridge
@@ -22,6 +22,8 @@ class QueueTitles:
         self.pending = OrderedDict()
         self.cache = OrderedDict()
         self.task = None
+        self.covers = OrderedDict()
+        self.cover_task = None
         self.not_before = 0
         self.closed = False
 
@@ -29,6 +31,9 @@ class QueueTitles:
         self.closed = True
         if self.task:
             self.task.cancel()
+        if self.cover_task:
+            self.cover_task.cancel()
+        self.covers.clear()
         self.pending.clear()
         self.expected.clear()
         self.cache.clear()
@@ -95,7 +100,7 @@ class QueueTitles:
         if not self.task or self.task.done():
             self.task = asyncio.create_task(self._run())
 
-    def _resolve(self, key, target):
+    def _resolve(self, key, target, *, titled=False):
         session, item_id = target
         room = None
         if session is None:
@@ -105,9 +110,31 @@ class QueueTitles:
             if not room or session != room._room_session or not room._in_room():
                 return None
             item = next((i for i in room.items if i.get("id") == item_id and i.get("by") == room.my_name), None)
-        if (item and item.get("kind") == "url" and not item.get("title")
+        if (item and item.get("kind") == "url" and (titled or not item.get("title"))
                 and not item.get("local_no_export") and self._key(item.get("uri")) == key):
             return room, item
+
+    def _warm(self, key, target):
+        # Never retry a missing metadata lookup for automatic prefetch. Poster
+        # requests for existing rows are handled separately, on explicit demand.
+        if self.closed or not public_titles.cover_source(key, cached_only=True):
+            return
+        self.covers[key] = target
+        if len(self.covers) > 6:
+            self.covers.popitem(last=False)
+        if not self.cover_task or self.cover_task.done():
+            self.cover_task = asyncio.create_task(self._prefetch())
+
+    async def _prefetch(self):
+        while self.covers and not self.closed:
+            key, target = self.covers.popitem(last=False)
+            try:
+                # Session, identity, local origin and trust may have changed
+                # while another file was downloading.
+                if self._resolve(key, target, titled=True):
+                    await asyncio.to_thread(public_posters.fetch, key)
+            except Exception:
+                continue
 
     async def _commit(self, key, targets, value):
         # Back on the serialized bridge queue. IDs can have been removed,
@@ -122,9 +149,11 @@ class QueueTitles:
                 if not title:
                     continue
                 if room:
-                    room.net.send({"t": "pl_title", "id": row["id"], "title": title})
+                    if room.net.send({"t": "pl_title", "id": row["id"], "title": title}):
+                        self._warm(key, target)
                 elif self.bridge.store.fill_title(row["id"], title, expected_uri=row["uri"]):
                     self.bridge._queue_changed({"id": row["id"], "title": desktop_label(row, title)})
+                    self._warm(key, target)
             except Exception:
                 # Optional metadata must never turn into a playback error.
                 continue

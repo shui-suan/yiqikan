@@ -677,9 +677,47 @@ namespace Yiqikan
                    name.Equals("substitute", StringComparison.OrdinalIgnoreCase);
         }
 
+        static void RequireWebLink(Dictionary<string, object> item)
+        {
+            // Do not allow queue.add -> queue.poster to turn a guessed filename
+            // into a local thumbnail. Native picks and drops call the bridge directly.
+            string input = (Json.Str(item, "input") ?? "").Trim(' ', '\n', '\r', '\t');
+            Uri uri;
+            if (!(input.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                  input.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) ||
+                input.Contains("\\") || !Uri.TryCreate(input, UriKind.Absolute, out uri) || uri.Host.Length == 0)
+                throw new AppError("BAD_REQUEST", "本机视频请使用选择文件或拖放");
+        }
+
         // 只检查网页入口。本机路径只取自原生文件框或系统拖入的文件对象。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
+            if (type == "queue.poster")
+            {
+                long number;
+                string key = Json.Str(payload, "room_item_id") ?? "";
+                bool personal = payload.Count == 1 && System.Text.RegularExpressions.Regex.IsMatch(
+                    Json.Str(payload, "id") ?? "", @"\A[a-zA-Z0-9_.-]{1,128}\z");
+                bool room = payload.Count == 2 && System.Text.RegularExpressions.Regex.IsMatch(
+                    Json.Str(payload, "room_session") ?? "", @"\A[a-f0-9]{24}\z") &&
+                    System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[1-9][0-9]{0,15}\z") &&
+                    long.TryParse(key, out number) && number < (1L << 53);
+                if (!personal && !room) throw new AppError("BAD_REQUEST", "请通过片单条目获取封面");
+            }
+            if (type == "open") RequireWebLink(payload);
+            if (type == "queue.add")
+            {
+                var rows = Json.Get(payload, "items") as System.Collections.IList;
+                if (rows == null) throw new AppError("BAD_REQUEST", "需要片单条目");
+                foreach (object row in rows) RequireWebLink(Json.Dict(row));
+            }
+            if (type == "plugin.call" && Json.Str(payload, "plugin_id") == "sync")
+            {
+                string action = Json.Str(payload, "action");
+                if (action == "room.add_files" || action == "add_files")
+                    throw new AppError("BAD_REQUEST", "请直接拖入本机文件");
+                if (action == "room.add" || action == "add") RequireWebLink(Json.Dict(Json.Get(payload, "args")));
+            }
             if (type == "control.screenshot")
             {
                 FrameClipboard.Validate(payload);

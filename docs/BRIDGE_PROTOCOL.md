@@ -685,6 +685,43 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 `AFTERGLOW_PHASE`、`AFTERGLOW_SEAT` 分别表示盲评阶段或席位不符。`CHAIN_TURN`、`CHAIN_CHOICE`、`CHAIN_PHASE`、`CHAIN_EMPTY` 分别表示未轮到本人、候选失效、阶段错误或没有待选片。`CHAIN_CONFLICT` 表示有投票或路线正在进行，反向冲突为 `CHAIN_ACTIVE`。
 
+## 打光选片
+
+桌面端用 `plugin.call` 调同步插件。读初始状态及 `room_updated` 中的 `spotlight`（桌面事件映射为 `room.state`）。缺失或为 `null` 时隐藏。房主点开才开局，旧端仍正常播放，不计票。示例中会话与轮次须换为最新的值。
+
+```json
+{"plugin_id":"sync","action":"room.spotlight","args":{"room_session":"0123456789abcdef01234567","op":"start","round":"0123456789abcdef","ids":[12,15,16]}}
+```
+
+每次均传 `room_session`。除 `get` 外必带 `round`（16 位小写十六进制，开局、定案、清空时变化）。写请求的 `{submitted:true}` 表示已提交。等服务端状态确认，换房或换轮丢弃旧请求，不自动重发。
+
+| op | 其他参数 | 行为 |
+| --- | --- | --- |
+| `get` | 无 | 返回当前打光状态，供重开弹层或时钟尚未同步时重查 |
+| `start` | 可选 `ids` | 房主指定 2–6 个互异的房间条目正整数 ID，排除正在播的影片。省略时优先从顺播下一部开始，余片不足两部时从片单前面补候选 |
+| `pick` | `choice` | 本人照亮第几张，从 1 开始。再次选择会改票 |
+| `resolve` | 无 | 房主提前结算，至少有一票 |
+| `cancel` | 无 | 房主取消本轮或撤掉待播结果 |
+| `cursor` | `x,y` | 画布内归一化坐标 0–1，保留 4 位小数，12 次/秒，750 ms |
+| `stroke` | `points:[[x,y],…]` | 每段 2–24 点，10 次/秒，8000 ms |
+| `clear` | 无 | 只清本人笔迹，1 次/秒 |
+| `pull` | `target` | 本人已选片后邀请在场另一席，2 秒一次，900 ms。对方自行点选才会改票 |
+
+- `phase` 依次为 `idle/open/decided`。开局 10 秒。按 `ids` 查房间片单，桌面 `room.playlist` 的 ID 是字符串，提交候选前转安全整数。`seats:[{seat,name}]` 为本轮席位，`me` 是本人席号或 null，`eligible` 控制交互，`votes` 和 `voters` 分别是每张的票数和席号数组，`picked` 是本人选择或 null。席号从 1 开始，昵称仅按纯文本显示。
+- 至少两席且在席成员全选同一张时立即定案。迟到者旁观，离席撤票，原身份回席可重新选。独立服保房期保留房主席。倒计时到点或提前结算时按有效票数加权抽一张。无人投就回到正常播放策略。
+- `result:{weights,winner,seed,steps,duration_ms}` 由服务端统一给出。分歧时从 `seed % ids.length` 开始，1800 ms 内走 `steps` 格，最终停在 `winner - 1`。只有一个选项得票时无需动画。用 `remaining_ms` 本地递减，按 `round` 去重。时钟未同步时为 null，不要把服务端单调时钟 `until` 当日期。
+- `pending` 是胜出条目 ID。当前片继续播，胜者占下一个位置，保留原片单。若片尾选择自动连播且已到片尾，会等投票和抽签结束再切。选择片尾暂停的房间请依照控权调用 `room.next`。接着回到原顺序，略过已播的胜者。`override` 为真时用 `next_id` 判断下一项，null 表示本轮顺播结束。手动另选、重排、清空会重置顺序，移除候选取消本轮。
+- 瞬时信号由 `plugin.event` 下发，`payload.plugin_id:"sync"`、`payload.name:"spotlight_signal"`，`payload.data` 带 `op,room_session,round,seat,color,ttl_ms` 及动作参数。`pull` 另带发起人的 `choice`。颜色索引为 `(seat-1)%8`。收端按会话、轮次、席号过滤，离席或换局清画布。动作参数上限 1280 字节，线上请求上限 1536 字节，事件体上限 768 字节。客户端被限频返回 `{submitted:false}`，拥塞时允许丢弃，不补发。普通写请求每席每秒 3 次，突发 8 次。
+- 错误处理覆盖 `STALE_ROOM`、`STALE_SPOTLIGHT`、`NO_SPOTLIGHT`、`SPOTLIGHT_ACTIVE/PHASE/EMPTY/MISSING/SPECTATOR`（均带 `SPOTLIGHT_` 前缀）、`FORBIDDEN`、`BAD_REQUEST`。与 `BALLOT_OPEN`、`SPIRE_ACTIVE`、`COOP_ACTIVE`、`CHAIN_ACTIVE` 互斥。服务端拒绝可能异步到达，应重新读取状态。
+
+## 片单封面
+
+当 `player.capabilities.posters` 为真时按需请求 `queue.poster`。该命令直接走桌面桥，个人使用 `{id}`，房间使用 `{room_session, room_item_id:"12"}`（十进制正整数字符串）。不传路径、链接、标题或其他参数。回包保留原标识并附 `image`，取值为 JPEG data URL 或 null。请先画片名卡片，核对条目和会话仍匹配后再给图片赋 `src`。缺图、超时、限频或旧会话时保留文字卡，不自动重试。
+
+- 只对用户本人提交的受信 B 站或 YouTube 公开链接在成功补名后后台预取。其他公开封面按需请求。固定 HTTPS 源，不跟随重定向，不传账户、Cookie 或私有参数，移除附加元数据。外部播放器也支持公开封面。
+- 本地视频由 mpv 独立取帧。房间文件只对本人提交、最近选过、别名唯一且大小相符的影片取图。图片只在本机传给桌面窗口，不随房间广播。禁止网页把路径塞入打开或入队命令。
+- 单张 JPEG 最多 42000 字节。进程内缓存本机 24 张 10 分钟，公开 48 张 30 分钟，取图失败短缓存 45 秒。在途同条目合并，入口每秒 4 次、突发 12，建议只请求可见候选。
+
 ## 多人放映地图
 
 多人地图仅在房主主动开始时生效。普通片单、旧版 `room.spire` 和单人 `spire.session` 保持独立。定案只把胜出影片排在当前影片之后，没有在播影片时放首位。已经在播的影片不移动，其余条目相对顺序不变。

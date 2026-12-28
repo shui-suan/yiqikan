@@ -24,6 +24,9 @@ yqk/ballot.py
 yqk/social.py
 yqk/spire_map.py
 yqk/coop_map.py
+yqk/spotlight.py
+yqk/posters.py
+yqk/public_posters.py
 yqk/map_signals.py
 yqk/lan_rooms.py
 yqk/next_episode.py

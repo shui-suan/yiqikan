@@ -169,6 +169,7 @@ class Bridge:
         self._market_stamp = None
         self._comment_task = None
         self._previews = None
+        self._posters = None
         self._comment_feed = None
         self._library_reads = set()
         self._lists = None  # optional local collection previews
@@ -253,6 +254,8 @@ class Bridge:
         self._clear_buffer()
         if self._previews:
             await self._previews.close()
+        if self._posters:
+            await self._posters.close()
         if self.control:
             await self.control.stop()
         for pid in reversed(list(self.plugins)):
@@ -1633,6 +1636,15 @@ class Bridge:
             if origin != "entry:desktop" or kind.startswith("market._"):
                 raise BridgeError("BAD_REQUEST", "请在桌面端插件市场中操作")
             return self._market().request(kind[7:], payload)
+        if kind == "queue.poster":
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "请在桌面播放器中读取片单封面")
+            if self._posters is None:
+                from .posters import Posters
+                executable = os.path.abspath(os.path.join(self.script_dir, "..", "..", "..", "mpv.exe"))
+                self._posters = Posters((os.environ.get("YQK_DESKTOP_MPV") or executable)
+                                        if self.engine == "mpv" else None)
+            return self._posters.request(self, payload)
         if kind == "playback.preview":
             if self.live_window.live:
                 raise BridgeError("LIVE_STREAM", "直播没有固定时间轴，无法预览历史画面")
@@ -1664,7 +1676,7 @@ class Bridge:
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
-                                            "ballot", "spire", "coop", "afterglow", "chain",
+                                            "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
                                             "discover", "lan_code", "lan_join") or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):

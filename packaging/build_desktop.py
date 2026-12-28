@@ -108,7 +108,7 @@ def make_server(tmp, scripts):
     with ZipFile(pyz, "w", ZIP_DEFLATED) as z:
         z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
         for name in ("__init__.py", "avatar.py", "ballot.py", "spire_map.py", "social.py",
-                     "coop_map.py", "map_signals.py",
+                     "coop_map.py", "map_signals.py", "spotlight.py",
                      "common.py", "room_transport.py", "server.py"):
             z.write(scripts / "yqk" / name, "yqk/" + name)
     subprocess.run([sys.executable, "-I", "-B", str(pyz), "--help"], check=True, stdout=subprocess.DEVNULL)

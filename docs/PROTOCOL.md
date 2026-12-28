@@ -32,7 +32,7 @@ S→C  {"t":"room", ...快照，见下...}
 服务器在 `welcome` 里以布尔值声明支持的扩展，客户端在 `hello` 里仅回传双方支持的字段。未协商的操作不发送。下例只展示能力字段，实际握手还需上文的鉴权和身份字段。
 
 ```json
-{"live":true,"hall":true,"art":true,"nitro":true,"ballot":true,"spire":true,"afterglow":true,"chain":true,"coop":true}
+{"live":true,"hall":true,"art":true,"nitro":true,"ballot":true,"spire":true,"afterglow":true,"chain":true,"coop":true,"spotlight":true}
 ```
 
 | 能力 | 使用规则 |
@@ -42,9 +42,12 @@ S→C  {"t":"room", ...快照，见下...}
 | `nitro` | [默契加速](BRIDGE_PROTOCOL.md#默契加速)要求至少两人且全员支持。请求带 `held`、`item` 和 `round`，使用服务端广播的加速状态。 |
 | `ballot`、`spire` | [投票选片](BRIDGE_PROTOCOL.md#房间投票选片)与[放映路线](BRIDGE_PROTOCOL.md#放映路线)按成员生成状态，不能将一个人的快照复用于其他人。 |
 | `coop` | [多人放映地图](BRIDGE_PROTOCOL.md#多人放映地图)单独协商，旧端不收到地图消息，也不参与投票。 |
+| `spotlight` | [打光选片](BRIDGE_PROTOCOL.md#打光选片)采用独立握手，服务器维护下一部影片的临时选择，不改片单行序。 |
 | `afterglow`、`chain` | [散场盲评与观影接龙](#散场盲评和观影接龙协议-1-可选)只向协商了对应能力的客户端下发。 |
 
-`ballot`、`spire`、`coop`、`afterglow` 和 `chain` 还要求有效的 `sid`。同一房间同一时刻只能运行投票选片、放映路线、多人地图、接龙中的一项。新版成员可以操作，旧版仍接收常规片单与播放状态。盲评、接龙和多人地图的入口取决于客户端版本。
+`ballot`、`spire`、`coop`、`spotlight`、`afterglow` 和 `chain` 还要求有效的 `sid`。同一房间同一时刻只能运行投票选片、放映路线、多人地图、打光、接龙中的一项。旧版仍接收常规片单与播放状态。入口取决于客户端版本。
+
+打光使用 `t:"spotlight"`，请求带 `round,op` 和对应动作参数。服务端按参与者分别发送 `spotlight` 状态。若首次快照只有 `spotlight:true`，等待独立状态帧。临时光标、光绘、清除和邀请走 `t:"spotlight_signal"` 的 `signal`，限频丢弃，不存档。服务端只发送选项条目 ID，客户端通过[本机封面接口](BRIDGE_PROTOCOL.md#片单封面)单独取图。
 
 多人地图使用 `t:"coop"`。客户端提交 `op`、`round` 和对应参数，服务端按接收者单独下发 `coop` 状态。首次进房时若房间快照仅含 `coop:true`，须等紧随其后的独立状态帧。绘画、提醒、清除改用服务端下发的 `t:"coop_signal"` 和 `signal` 对象，短暂展示，不写入快照。限流或发送队列拥挤时允许丢弃，客户端不重发。
 

@@ -26,7 +26,7 @@ from ..diagnostics import SyncDiagnostics
 from ..ballot import read_state as read_ballot
 from .. import social
 from ..spire_map import read_state as read_spire
-from .. import coop_map, map_signals, private_library
+from .. import coop_map, map_signals, private_library, spotlight
 from ..live import expose_variants, probe_before_start
 from ..media import (EXTRACTOR_HINT, FileFinder, host_of, is_short_link, is_url, missing_extractor,
                      normalize_url, privacy_name, same_target)
@@ -1360,6 +1360,16 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             state = read_spire(msg.get("spire"))
             if state:
                 self._spire = state
+        elif t == "spotlight" and self._spotlight is not None and self._in_room():
+            state = spotlight.read_state(msg.get("spotlight"))
+            if state:
+                if state["round"] != self._spotlight.get("round"):
+                    self._light_signals.reset()
+                self._spotlight = state
+        elif t == "spotlight_signal" and self._spotlight and self._in_room():
+            event = spotlight.read_event(msg.get("signal"), self._spotlight)
+            if event:
+                self.ctx.emit_plugin_event("spotlight_signal", dict(event, room_session=self._room_session))
         elif t == "coop" and self._coop is not None and self._in_room():
             state = coop_map.read_state(msg.get("coop"))
             if state:
@@ -1463,6 +1473,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._spire = read_spire(msg.get("spire")) if self._desktop else None
         self._coop_signals.reset()
         self._coop = coop_map.read_state(msg.get("coop")) if self._desktop else None
+        self._light_signals.reset()
+        self._spotlight = spotlight.read_state(msg.get("spotlight")) if self._desktop else None
+        if self._desktop and msg.get("spotlight") is True:
+            self._spotlight = {}
         if self._desktop and msg.get("coop") is True:
             self._coop = {}  # large snapshot: wait for its immediately following activity frame
         self._afterglow = social.initial("afterglow", msg) if self._desktop else None
@@ -1683,6 +1697,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._ballot = None
             self._spire = None
             self._coop = None
+            self._spotlight = None
             self._afterglow = self._chain = None
             self._reset_hall(reconnect=True)
             self.lua("state", {"connected": False})
@@ -1817,6 +1832,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             password = self.cfg.str("password")
         post = self.ctx.post
         incoming = RateLimit(100, 80)
+        gestures = RateLimit(120, 40)
 
         def receive(msg):
             if msg.get("t") == "art":
@@ -1828,6 +1844,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 t = now()
                 if self.bridge.queue.qsize() < 32 and incoming.allow(t):
                     post(self._receive_act, net.writer, msg, t)
+            elif msg.get("t") in ("spotlight_signal", "coop_signal"):
+                if self.bridge.queue.qsize() < 32 and gestures.allow(now()):
+                    post(self._from_socket, net, net.writer, msg)
             else:
                 post(self._from_socket, net, net.writer, msg)
 
@@ -1839,6 +1858,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.ballot = self._desktop
         net.spire = self._desktop
         net.coop = self._desktop
+        net.spotlight = self._desktop
         net.afterglow = net.chain = self._desktop
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
@@ -1862,7 +1882,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if net.writer is not None or msg["t"] not in ("bye", "chat", "error"):
                 return
         await self._on_server(msg)
-        if msg["t"] != "coop_signal":
+        if msg["t"] not in ("coop_signal", "spotlight_signal"):
             self._changed()
 
     async def _disconnect(self, quiet=False):
@@ -1889,6 +1909,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._ballot = None
         self._spire = None
         self._coop = None
+        self._spotlight = None
         self._afterglow = self._chain = None
         self.net.stop()
         self.net = None

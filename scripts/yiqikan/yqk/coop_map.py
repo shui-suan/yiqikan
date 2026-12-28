@@ -245,7 +245,7 @@ class CoopMap(Spire):
         return changed
 
 
-def _valid_result(r, ids, selected):
+def valid_result(r, ids, selected):
     if not isinstance(r, dict):
         return False
     weights, winner, seed = r.get("weights"), r.get("winner"), r.get("seed")
@@ -278,7 +278,7 @@ def _valid_path(data):
         elif selected not in ids:
             return False
         if kind == "fork":
-            if (not _valid_result(step["result"], ids, selected)
+            if (not valid_result(step["result"], ids, selected)
                     or step["skipped"] != [n for n in ids if n != selected]
                     or not all(_id(n, False) for n in step["skipped"])):
                 return False
@@ -286,7 +286,7 @@ def _valid_path(data):
             return False
     if phase == "watching" and path[-1]["kind"] == "fork":
         return (data["result"] == path[-1]["result"]
-                and _valid_result(data["result"], layers[level - 1]["ids"],
+                and valid_result(data["result"], layers[level - 1]["ids"],
                                   path[-1]["selected"]))
     return data["result"] is None
 
@@ -309,44 +309,53 @@ def read_state(data):
           or not data["seats"] or (phase == "resting") != (layers[level - 1]["kind"] == "rest")
           or phase == "finished" and level != len(layers)):
         return None
+    if (type(data["submitted"]) is not bool or not _number(data["pool"], 0, MAX_POOL)
+            or data["submitted"] and (not data["me"] or not data["pool"])):
+        return None
+    row = layers[level - 1] if phase == "choosing" else None
+    n = len(row["ids"]) if row and row["kind"] == "fork" else 0
+    if data["pool"] and (not row or row["kind"] != "blind"):
+        return None
+    return data if valid_votes(data, n) and _valid_path(data) else None
+
+
+def valid_votes(data, n):
+    """Validate the shared public projection of seats and one vote per member."""
+    if not isinstance(data["seats"], list) or len(data["seats"]) > 50:
+        return False
     seats, names = set(), set()
     for person in data["seats"]:
         if not isinstance(person, dict) or person.keys() != {"seat", "name"}:
-            return None
+            return False
         name = person["name"]
         # The server truncates *after* stripping. An internal space may end
         # up at the right boundary of a valid, truncated display name.
         if (not _number(person["seat"], 1, 50) or person["seat"] in seats
                 or not isinstance(name, str) or not 0 < len(name) <= MAX_NAME
                 or not name.strip() or name.rstrip() != clean_text(name, MAX_NAME) or name in names):
-            return None
+            return False
         seats.add(person["seat"])
         names.add(person["name"])
     me = data["me"]
     if ((me is not None and (not _number(me, 1, 50) or me not in seats))
-            or data["eligible"] is not (me is not None) or type(data["submitted"]) is not bool
-            or not _number(data["pool"], 0, MAX_POOL) or data["submitted"] and (not me or not data["pool"])):
-        return None
-    row = layers[level - 1] if phase == "choosing" else None
-    n = len(row["ids"]) if row and row["kind"] == "fork" else 0
-    if data["pool"] and (not row or row["kind"] != "blind"):
-        return None
+            or data["eligible"] is not (me is not None)):
+        return False
     if any(not isinstance(data[k], list) or len(data[k]) != n for k in ("votes", "voters")):
-        return None
+        return False
     seen = set()
     picked = None
     for i, (count, group) in enumerate(zip(data["votes"], data["voters"]), 1):
         if not _number(count, 0, 50) or not isinstance(group, list) or count != len(group):
-            return None
+            return False
         for seat in group:
             if not _number(seat, 1, 50) or seat not in seats or seat in seen:
-                return None
+                return False
             seen.add(seat)
             if seat == me:
                 picked = i
     if data["picked"] != picked or (picked is not None and type(data["picked"]) is not int):
-        return None
-    return data if _valid_path(data) else None
+        return False
+    return True
 
 
 def report(state, items):

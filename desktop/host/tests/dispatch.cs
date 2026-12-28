@@ -190,6 +190,27 @@ class DispatchChecks
         const string session = "abcdef0123456789abcdef01";
         const string picker = "window.open_substitute";
         var ids = Json.Obj("room_session", session, "room_item_id", "42");
+        MainWindow.CheckWebRequest("queue.poster", ids);
+        MainWindow.CheckWebRequest("queue.poster", Json.Obj("id", "it_42"));
+        var link = Json.Obj("input", "https://example.org/video?x=1");
+        MainWindow.CheckWebRequest("open", link);
+        MainWindow.CheckWebRequest("plugin.call", Json.Obj("plugin_id", "sync", "action", "room.add", "args", link));
+        foreach (var invalid in new[] { Json.Obj("room_session", session, "room_item_id", "9007199254740992"),
+            Json.Obj("room_session", session, "room_item_id", 42), Json.Obj("id", "https://example.org/"),
+            Json.Obj("id", "it_42", "uri", "https://example.org/") })
+            Reject(() => MainWindow.CheckWebRequest("queue.poster", invalid), "BAD_REQUEST");
+        MainWindow.CheckWebRequest("queue.add", Json.Dict(Json.Parse(Json.Text(Json.Obj("items", new object[] { link })))));
+        foreach (string source in new[] { @"C:\private.mkv", @"\\host\share\x.mp4", "file:///x", "edl://x", "../x" })
+        {
+            var row = Json.Obj("input", source);
+            Reject(() => MainWindow.CheckWebRequest("queue.poster", Json.Obj("id", source)), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("queue.poster", Json.Obj("id", "it_42", "path", source)), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("open", row), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("queue.add", Json.Obj("items", new object[] { link, row })), "BAD_REQUEST");
+            foreach (string action in new[] { "room.add", "add", "room.add_files", "add_files" })
+                Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("plugin_id", "sync", "action", action,
+                    "args", Json.Obj("input", source, "files", new[] { source }))), "BAD_REQUEST");
+        }
         MainWindow.CheckWebRequest(picker, ids);
         foreach (var invalid in new[] { Json.Obj(), Json.Obj("room_session", session), Json.Obj("room_item_id", "42"),
             Json.Obj("room_session", session, "room_item_id", 42),
