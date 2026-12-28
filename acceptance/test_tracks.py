@@ -6,7 +6,7 @@ import struct
 from tempfile import TemporaryDirectory
 
 from test_room_stall import client, Server, submit, until, Stream
-from test_player import CHECK_VIDEO
+from test_player import CHECK_VIDEO, make_wave
 from yqk import danmaku
 from yqk.common import BridgeError
 
@@ -40,6 +40,55 @@ def bilingual(jpeg):
     return header + element("18538067", info + element("1654ae6b", tracks) + cluster)
 
 
+async def local_media(b, root, ass):
+    m, entry = b.mpv, b.entry
+    audio = make_wave(root / "私人 配音.WAV")
+    state = await submit(b, "control.audio_file", path=audio)
+    assert state == await submit(b, "control.audio_file", entry=entry, path=audio)
+    assert state == await submit(b, "control.audio_tracks")
+    assert len(state["tracks"]) == 3 and state["tracks"][2]["selected"]
+    assert "私人" not in str(state) and str(root) not in str(state)
+    await asyncio.sleep(.2)
+    assert await m.get("audio-params/samplerate") == 8000
+    await submit(b, "control.audio_track", entry=entry, id=1)
+    assert state == await submit(b, "control.audio_track", entry=entry, id=3)
+
+    extra = root / "私人 翻译.srt"
+    extra.write_text("1\n00:00:00,000 --> 00:00:07,000\n译文\n", encoding="utf-8")
+    await submit(b, "control.subtitle_file", entry=entry, path=str(extra))
+    secondary = await m.get("sid")
+    await submit(b, "control.subtitle_file", entry=entry, path=str(root / "source.srt"))
+    primary = await m.get("sid")
+    state = await submit(b, "control.secondary_subtitle", entry=entry, id=secondary)
+    assert not state["secondary_blocked"] and state["secondary_id"] == secondary
+    assert "私人" not in str(state) and "私人" not in str(b.snapshot())
+    await m.command("seek", 2, "absolute+exact")
+    await asyncio.sleep(.2)
+    assert await m.get("sub-text") == "Before" and await m.get("secondary-sub-text") == "译文"
+    try:
+        await b.set_overlay("danmaku/danmaku", str(ass), "弹幕")
+    except BridgeError as err:
+        assert err.code == "SUBTITLE_BUSY"
+    else:
+        raise AssertionError("danmaku replaced bilingual captions")
+    assert await m.get("sid") == primary and await m.get("secondary-sid") == secondary
+    await submit(b, "control.secondary_subtitle", entry=entry, id=None)
+    assert await m.get("sid") == primary and not await m.get("secondary-sid")
+    await b.set_overlay("danmaku/danmaku", str(ass), "弹幕")
+    overlay = await m.get("secondary-sid")
+    state = await submit(b, "control.subtitles")
+    assert state["secondary_blocked"] and state["secondary_id"] is None
+    for target in (None, secondary):
+        try:
+            await submit(b, "control.secondary_subtitle", entry=entry, id=target)
+        except BridgeError as err:
+            assert err.code == "SUBTITLE_BUSY"
+        else:
+            raise AssertionError("secondary subtitle command replaced danmaku")
+        assert await m.get("sid") == primary and await m.get("secondary-sid") == overlay
+    print("ok  bilingual cues, both directions of danmaku exclusion and a local 8000 Hz WAV")
+
+
 async def exercise(b, root):
     m = b.mpv
     await submit(b, "open", input=str(CHECK_VIDEO))
@@ -69,8 +118,7 @@ async def exercise(b, root):
     ass = root / "overlay.ass"
     lines = [(0, 1, 25, 0xff00ff, "Moving Danmaku")]
     ass.write_text(danmaku.to_ass(lines, size=60, opacity=1)[0], encoding="utf-8-sig")
-    await submit(b, "control.subtitle_file", entry=entry, path=str(sub))
-    await b.set_overlay("danmaku/danmaku", str(ass), "弹幕")
+    await local_media(b, root, ass)
 
     async def shot(name, t):
         await m.command("seek", t, "absolute+exact")
@@ -104,6 +152,8 @@ async def exercise(b, root):
     await until(lambda: b.frame_ready and b.entry != entry)
     print("next", await m.get("aid"), await m.get("sub-delay"))
     assert await m.get("aid") == 1 and await m.get("sub-delay") == 0
+    assert len((await submit(b, "control.audio_tracks"))["tracks"]) == 2
+    assert not await m.get("secondary-sid")
     try:
         await submit(b, "control.audio_track", entry=entry, id=2)
     except BridgeError as exc:
@@ -131,16 +181,22 @@ async def in_room(owner, peer, room, url, sub):
     revision = room.rev
     try:
         await submit(peer, "control.audio_track", entry=peer.entry, id=2)
+        await submit(peer, "control.audio_file", path=str(sub.parent / "私人 配音.WAV"))
+        await submit(peer, "control.subtitle_file", entry=peer.entry, path=str(sub.parent / "私人 翻译.srt"))
+        secondary = await peer.mpv.get("sid")
         await submit(peer, "control.subtitle_file", entry=peer.entry, path=str(sub))
+        await submit(peer, "control.secondary_subtitle", entry=peer.entry, id=secondary)
         await submit(peer, "control.subtitle", entry=peer.entry, step=-.25)
         await asyncio.sleep(.55)
     finally:
         b.net.send = real
-    assert await peer.mpv.get("aid") == 2 and await peer.mpv.get("sub-delay") == -.25
+    assert await peer.mpv.get("aid") == 3 and await peer.mpv.get("sub-delay") == -.25
+    assert await peer.mpv.get("secondary-sid") == secondary
     assert await owner.mpv.get("aid") == 1 and await owner.mpv.get("sub-delay") == 0
-    assert not await owner.mpv.get("sid")
+    assert not await owner.mpv.get("sid") and not await owner.mpv.get("secondary-sid")
     assert not any(msg.get("t") in ("ctl", "pl_add", "pl_select") for msg in outgoing)
-    assert all(label not in str(outgoing) for label in (sub.name, "private-code", "sub-delay", "audio_track"))
+    assert all(label not in str(outgoing) for label in (
+        sub.name, "私人", "private-code", "sub-delay", "audio_track", "audio_file", "secondary_subtitle"))
     assert room.rev == revision and not room.paused
     assert b._on_current() and a._on_current() and not b.private
     print("ok  follower changed audio and caption timing locally in a host-only room")

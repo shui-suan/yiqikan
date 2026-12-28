@@ -28,6 +28,13 @@ async def check(app):
     view = u.GetParent(mpv)
     assert view and rig.pid_of(view) == app.proc.pid
 
+    def exposed(fx):
+        # Match the host's real hit test. Posting a move through an unrelated
+        # topmost window must not wake the player behind it.
+        x, y, width, height = rig.client(view)
+        point = w.POINT(x + round(fx * width), y + height // 2)
+        return u.GetAncestor(u.WindowFromPoint(point), 2) == app.hwnd
+
     def send(msg, fx=0.5, delta=0, held=False, modifiers=0, target=view):
         assert rig.pid_of(target) == app.proc.pid
         x, y, width, height = rig.client(target)
@@ -76,6 +83,12 @@ async def check(app):
     no_bars = "!document.querySelector('#yqk-deck').offsetWidth && !document.querySelector('#yqk-header').offsetWidth"
     before_lock = await fit(app)
     await app.until("![...%s].some(el=>el.offsetWidth)" % locks, 5)
+    if not exposed(.02):
+        # Reposition only our test window, preserving size, focus and z-order.
+        if not u.SetWindowPos(app.hwnd, None, 20, 80, 0, 0, 0x15):
+            raise ctypes.WinError()
+        await asyncio.sleep(.2)
+    assert exposed(.02), "test window left edge is covered"
     await app.js("zones.length=0")
     # The ordinary single window keeps its deck visible. Exercise the explicit
     # edge signal, independent of the immersive player's bottom-only policy.
@@ -92,7 +105,9 @@ async def check(app):
     # The side panel occupies the right edge of this single window. With the
     # screen locked, even an interior move must bring back just the locks.
     await app.js("zones.length=0")
-    send(0x200, .72)
+    interior = next((fx for fx in (.72, .5, .34, .22) if exposed(fx)), None)
+    assert interior is not None, "test window interior is covered"
+    send(0x200, interior)
     await app.until("zones.some(p=>p.inside && !p.left && !p.right && !p.bottom && !p.top)", 3)
     await app.until("[...%s].filter(el=>el.offsetWidth).length===2" % locks, 3)
     assert await fit(app) == locked_size and await app.js(no_bars)

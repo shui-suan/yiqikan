@@ -14,9 +14,17 @@ from .mpvipc import MpvError
 
 log = logging.getLogger("yiqikan.subtitles")
 
+AUDIO_EXTENSIONS = {".mka", ".flac", ".aac", ".ac3", ".opus", ".wav", ".mp3",
+                    ".ogg", ".m4a", ".dts", ".eac3", ".wma"}
+
 
 def _busy():
     return BridgeError("SUBTITLE_BUSY", "当前字幕轨已占用，已保留原字幕。请先关闭第二字幕，再加载弹幕。")
+
+
+def _primary_only(track, secondary):
+    if track == secondary:
+        raise BridgeError("SUBTITLE_BUSY", "该轨道正用作第二字幕，请先关闭第二字幕再设为主字幕")
 
 
 async def _tracks(mpv):
@@ -57,8 +65,9 @@ async def attach(mpv, path, title):
         raise _busy()  # this path is already managed by someone else
     override = await mpv.get("secondary-sub-ass-override")
     secondary = override is not None
-    slot = "secondary-sid" if secondary else "sid"
-    if await mpv.get(slot):
+    # Even builds without secondary ASS styling may already have a second
+    # caption. Do not fall back to primary danmaku in that case.
+    if await mpv.get("secondary-sid") or (not secondary and await mpv.get("sid")):
         raise _busy()
     # On older builds danmaku must occupy the primary slot. Never shift it
     # by a delay left over from local captions, or erase the user's setting.
@@ -73,11 +82,11 @@ async def attach(mpv, path, title):
     overlay = Overlay(path, added, secondary, override, visible)
     if secondary:
         try:
-            if await mpv.get(slot):
+            if await mpv.command("get_property", "secondary-sid"):
                 raise _busy()
             # mpv strips \move, \pos and colors from secondary ASS by default.
             await mpv.command("set_property", "file-local-options/secondary-sub-ass-override", "no")
-            await mpv.command("set_property", slot, added)
+            await mpv.command("set_property", "file-local-options/secondary-sid", added)
         except (MpvError, BridgeError):
             await overlay.remove(mpv)
             raise
@@ -147,8 +156,8 @@ async def _load_caption(bridge, tracks, path, requested, secondary):
     old = next((t for t in tracks.values()
                 if same_target(_sidecar(bridge, t) or t.get("external-filename"), path)), None)
     previous = _caption(bridge, old) if old else None
-    if old and old["id"] == secondary:
-        raise _busy()
+    if old:
+        _primary_only(old["id"], secondary)
     if previous and requested == previous.requested:
         await _current(bridge, entry, source)
         await mpv.command("set_property", "file-local-options/sid", old["id"])
@@ -235,29 +244,58 @@ async def _restore(bridge):
         await mpv.command("set_property", "file-local-options/sub-visibility", saved["visible"])
 
 
+async def _audio_tracks(mpv):
+    raw = await mpv.command("get_property", "track-list")
+    if not isinstance(raw, list):
+        raise BridgeError("AUDIO_FAILED", "未能读取音轨，请重试")
+    return _by_type(raw, "audio")
+
+
+def _external_audio(tracks, filename):
+    return next((i for i, t in tracks.items() if isinstance(t.get("external-filename"), str)
+                 and same_target(t["external-filename"], filename)), None)
+
+
 async def _audio(bridge, kind, payload, entry, path):
     mpv = bridge.mpv
     try:
-        switching = kind == "control.audio_track"
-        if not switching and payload:
+        filename = None
+        if kind == "control.audio_file":
+            from .local_inputs import checked_file
+            if set(payload) - {"entry"} != {"path"}:
+                raise BridgeError("BAD_REQUEST", "请选择本机音频文件")
+            filename = await asyncio.get_running_loop().run_in_executor(
+                None, checked_file, payload["path"], AUDIO_EXTENSIONS)
+        elif kind == "control.audio_tracks" and payload:
             raise BridgeError("BAD_REQUEST", "读取音轨无需参数")
-        raw = await mpv.command("get_property", "track-list")
-        if not isinstance(raw, list):
-            raise BridgeError("AUDIO_FAILED", "未能读取音轨，请重试")
-        tracks = _by_type(raw, "audio")
-        if switching:
+        tracks = await _audio_tracks(mpv)
+        track = None
+        if filename:
+            track = _external_audio(tracks, filename)
+            if track is None:
+                await _current(bridge, entry, path)
+                # Add without changing playback until mpv confirms a matching
+                # audio track and the same movie is still current.
+                await mpv.command("audio-add", filename, "auto", "本地音轨")
+                tracks = await _audio_tracks(mpv)
+                track = _external_audio(tracks, filename)
+                if track is None:
+                    raise BridgeError("AUDIO_FAILED", "未找到可播放的音轨，请检查音频格式")
+        elif kind == "control.audio_track":
             track = payload.get("id")
             if set(payload) != {"entry", "id"} or type(track) is not int or track not in tracks:
                 raise BridgeError("BAD_REQUEST", "无效的音轨")
+        if track is not None:
             await _current(bridge, entry, path)
             await mpv.command("set_property", "file-local-options/aid", track)
         selected = await mpv.get("aid")
         if type(selected) is not int:
             selected = None
         await _current(bridge, entry, path)
-        if switching and selected != track:
+        if track is not None and selected != track:
             raise BridgeError("AUDIO_FAILED", "播放器未确认音轨切换")
-        if switching and getattr(bridge, "engine", "mpv") == "mpv":
+        if (kind == "control.audio_track" and getattr(bridge, "engine", "mpv") == "mpv"
+                and not tracks[track].get("external") and not tracks[track].get("external-filename")):
             await track_preferences.remember(bridge, "audio", tracks[track])
         ids = list(tracks)[:128]
         if selected in tracks and selected not in ids:
@@ -292,7 +330,7 @@ async def control(bridge, kind, payload):
     try:
         return await asyncio.wait_for(_control(bridge, kind, payload), 2.)
     except asyncio.TimeoutError:
-        audio = kind in ("control.audio_tracks", "control.audio_track")
+        audio = kind in ("control.audio_tracks", "control.audio_track", "control.audio_file")
         raise BridgeError("AUDIO_FAILED" if audio else "SUBTITLE_FAILED", "读取或切换轨道超时，请重试") from None
 
 
@@ -306,8 +344,7 @@ async def _select(bridge, kind, payload, tracks, secondary):
         target = payload.get("id")
         if keys != {"id"} or type(target) is not int or target not in tracks:
             raise BridgeError("BAD_REQUEST", "无效的字幕轨")
-        if target == secondary:
-            raise _busy()
+        _primary_only(target, secondary)
         path = _sidecar(bridge, tracks[target])
         if not path:
             if "encoding" in payload:
@@ -327,6 +364,32 @@ async def _select(bridge, kind, payload, tracks, secondary):
     return target
 
 
+async def _secondary(bridge, payload, tracks, entry, source):
+    # Hidden danmaku still owns its track. Even an explicit "off" request
+    # must not clear it, or change its visibility / ASS rendering settings.
+    if bridge._overlays:
+        raise BridgeError("SUBTITLE_BUSY", "弹幕正在使用字幕轨，请先停用弹幕再设置第二字幕")
+    target = payload.get("id")
+    if set(payload) != {"entry", "id"} or (
+            target is not None and (type(target) is not int or target not in tracks)):
+        raise BridgeError("BAD_REQUEST", "无效的第二字幕轨")
+    mpv = bridge.mpv
+    if target is not None and target == await mpv.command("get_property", "sid"):
+        raise BridgeError("SUBTITLE_BUSY", "该轨道已用作主字幕，请为第二字幕选择其他轨道")
+    await _current(bridge, entry, source)
+    await mpv.command("set_property", "file-local-options/secondary-sid", target or False)
+    selected = await mpv.command("get_property", "secondary-sid")
+    if target is None:
+        if selected is not False and selected != "no":
+            raise BridgeError("SUBTITLE_FAILED", "播放器未确认关闭第二字幕")
+    elif type(selected) is not int or selected != target:
+        raise BridgeError("SUBTITLE_FAILED", "播放器未确认第二字幕切换")
+    elif await mpv.get("secondary-sub-visibility") is False:
+        await _current(bridge, entry, source)
+        await mpv.command("set_property", "file-local-options/secondary-sub-visibility", True)
+    return target
+
+
 def _display(bridge, track, selected, secondary):
     i = track["id"]
     caption = _caption(bridge, track)
@@ -340,17 +403,20 @@ async def _control(bridge, kind, payload):
     mpv, entry, source = bridge.mpv, bridge.entry, bridge.m.get("path")
     if type(entry) is not int or not source or bridge.loading or bridge._short_open:
         raise BridgeError("PLAYER_UNAVAILABLE", "请先打开影片，再选择轨道")
-    if kind not in ("control.subtitles", "control.audio_tracks") and (
-            type(payload.get("entry")) is not int or payload["entry"] != entry):
+    requires_entry = kind not in ("control.subtitles", "control.audio_tracks") and not (
+        kind == "control.audio_file" and "entry" not in payload)
+    if requires_entry and (type(payload.get("entry")) is not int or payload["entry"] != entry):
         raise BridgeError("STALE_MEDIA", "已切换影片，请重新选择轨道")
-    if kind in ("control.audio_tracks", "control.audio_track"):
+    if kind in ("control.audio_tracks", "control.audio_track", "control.audio_file"):
         return await _audio(bridge, kind, payload, entry, source)
     try:
         primary_overlay = any(not layer.secondary for layer in bridge._overlays.values())
         secondary = await mpv.get("secondary-sid")
         tracks = _local_tracks(bridge, await _tracks(mpv))
         requested = None
-        if kind != "control.subtitles":
+        if kind == "control.secondary_subtitle":
+            secondary = await _secondary(bridge, payload, tracks, entry, source)
+        elif kind != "control.subtitles":
             await _current(bridge, entry, source)
             if primary_overlay:
                 raise BridgeError("SUBTITLE_BUSY", "主字幕轨正用于弹幕，请先停用弹幕再调整字幕")
@@ -385,15 +451,21 @@ async def _control(bridge, kind, payload):
             raise BridgeError("SUBTITLE_FAILED", "播放器未确认字幕切换")
         can_delay = not primary_overlay and selected in tracks and selected != secondary and delay is not None
         caption = _caption(bridge, tracks[selected]) if selected in tracks else None
-        if kind != "control.subtitles" and can_delay:
+        if kind in ("control.subtitle", "control.subtitle_file") and can_delay:
             await track_preferences.remember(bridge, "subtitle", tracks[selected],
                                              original=caption.original if caption else None,
                                              encoding=caption.requested if caption else "auto",
                                              delay=round(delay, 3), visible=visible)
+        if type(secondary) is not int or secondary not in tracks:
+            secondary = None
         ids = list(tracks)[:128]
-        if selected in tracks and selected not in ids:
-            ids[-1] = selected
+        for active in (selected, secondary):
+            if active in tracks and active not in ids:
+                # Keep both choices available, even if the other is at the cutoff.
+                index = -2 if ids[-1] in (selected, secondary) else -1
+                ids[index] = active
         return {"entry": entry, "visible": visible, "can_delay": can_delay, "delay": round(delay or 0, 3),
+                "secondary_id": secondary, "secondary_blocked": bool(bridge._overlays),
                 "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.folder),
                 "tracks": [_display(bridge, tracks[i], selected, secondary) for i in ids]}
     except MpvError:

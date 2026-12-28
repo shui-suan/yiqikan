@@ -86,6 +86,93 @@ class DispatchChecks
         finally { Directory.Delete(season, true); }
     }
 
+    static void MediaRequests(string dir)
+    {
+        foreach (var name in new[] { "window.open_audio", "window.open_playlist", "control.screenshot" })
+        {
+            MainWindow.CheckWebRequest(name, Json.Obj());
+            foreach (var key in new[] { "path", "Path", "entry", "files", "args", "filename", "room_session" })
+                Reject(() => MainWindow.CheckWebRequest(name, Json.Obj(key, dir)), "BAD_REQUEST");
+        }
+        foreach (var name in new[] { "control.audio_file", " CONTROL_AUDIO_FILE ", "audio.file", "audio_file",
+            "queue.import_playlist", " queue_IMPORT_playlist ", "import.playlist", "import_playlist",
+            "subtitle_file", "control.subtitle.file", "screenshot", " control_SCREENSHOT " })
+        {
+            Reject(() => MainWindow.CheckWebRequest(name, Json.Obj("path", dir)), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest(" Plugin.Call ", Json.Obj("action", name)), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("PLUGIN_CALL", Json.Obj("action", name)), "BAD_REQUEST");
+        }
+        Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("action", "control.screenshot")), "BAD_REQUEST");
+        foreach (var mode in new[] { "audio", "playlist" })
+        {
+            Reject(() => MainWindow.CheckWebRequest("window.drop", Json.Obj("mode", mode, "path", dir)), "BAD_REQUEST");
+            Reject(() => MainWindow.IsFolderDrop(new[] { dir }, mode), "BAD_REQUEST");
+            Reject(() => LocalMedia.Route(new string[0], mode, true), "BAD_REQUEST");
+            Reject(() => LocalMedia.Route(new[] { "film.mkv" }, mode, true), "BAD_REQUEST");
+        }
+        string path = Path.Combine(dir, "私有.WaV");
+        File.WriteAllText(path, "sample");
+        try
+        {
+            Check(!MainWindow.IsFolderDrop(new[] { path }, "audio"), "ordinary audio file");
+            var link = Path.Combine(dir, "alias.wav");
+            if (CreateSymbolicLink(link, path, 2) || CreateSymbolicLink(link, path, 0))
+            {
+                try { Reject(() => MainWindow.IsFolderDrop(new[] { link }, "audio"), "INVALID_FOLDER"); }
+                finally { File.Delete(link); }
+            }
+        }
+        finally { File.Delete(path); }
+        foreach (var mode in new[] { "play", "queue", "room" })
+        {
+            foreach (string ext in "mka flac aac ac3 opus wav mp3 ogg m4a dts eac3 wma".Split(' '))
+                Check(LocalMedia.Route(new[] { "voice." + ext.ToUpperInvariant() }, mode, true) == "audio", "audio drop");
+            Check(LocalMedia.Route(new[] { "list.m3U" }, mode, true) == "playlist", "playlist drop");
+            Check(LocalMedia.Route(new[] { "list.M3U8" }, mode, false) == "playlist", "idle playlist");
+            Check(LocalMedia.Route(new[] { path }, mode, false) == (mode == "room" ? "audio" : null), "idle audio");
+            Check(LocalMedia.Route(new[] { "film.mkv", "film2.mp4" }, mode, true) == null, "legacy video batch");
+            foreach (var files in new[] { new[] { path, path }, new[] { path, "film.mkv" }, new[] { "film.mkv", "list.m3u" },
+                new[] { "sub.ass", path }, new[] { path, "list.m3u8" }, new[] { "a.m3u", "b.m3u" } })
+                Reject(() => LocalMedia.Route(files, mode, true), "BAD_REQUEST");
+        }
+        Reject(() => LocalMedia.Route(new[] { path }, "playlist", true), "BAD_REQUEST");
+        Reject(() => LocalMedia.Route(new[] { "a.m3u" }, "audio", true), "BAD_REQUEST");
+        var mapping = new Dictionary<string, string> { { "audio", "control.audio_file" },
+            { "playlist", "queue.import_playlist" }, { "screenshot", "control.screenshot" } };
+        foreach (var pair in mapping)
+        {
+            var response = Json.Obj("added", 1, "duplicates", 0, "total", 2, "rev", 4, "path", path,
+                "filename", "Yiqikan-20261228-124959-012345abcdef.png");
+            Func<string, Dictionary<string, object>, Task<object>> backend = (kind, args) => {
+                Check(kind == pair.Value, "unexpected bridge command");
+                if (kind == "control.screenshot") Check(args.Count == 0, "screenshot parameters");
+                else
+                {
+                    Check(Json.Str(args, "path") == path, "wrong local file");
+                    Check(kind == "control.audio_file" ? args.Count == 2 && object.Equals(args["entry"], 7)
+                        : args.Count == 1, "unsafe bridge payload");
+                }
+                return Task.FromResult<object>(response);
+            };
+            if (pair.Key == "audio")
+                foreach (var entry in new object[] { null, false, "7", 0, -1 })
+                    Reject(() => LocalMedia.Request(pair.Key, path, backend, entry).GetAwaiter().GetResult(), "STALE_MEDIA");
+            var data = Json.Dict(LocalMedia.Request(pair.Key, path, backend, 7).GetAwaiter().GetResult());
+            Check(!Json.Text(data).Contains("yqk-dispatch-"), "unsanitized receipt");
+            if (pair.Key == "screenshot")
+            {
+                Check(data.Count == 1 && data.ContainsKey("filename"), "screenshot receipt");
+                response["filename"] = path;
+                Reject(() => LocalMedia.Request(pair.Key, path, backend).GetAwaiter().GetResult(), "SCREENSHOT_FAILED");
+            }
+            else Check(Json.Bool(data, pair.Key) && data.Count == (pair.Key == "audio" ? 1 : 6), "file receipt");
+            Reject(() => LocalMedia.Request(pair.Key, path, (k, a) => {
+                throw new BridgeFailure(Json.Obj("code", "BAD_REQUEST", "message", path, "detail", dir));
+            }, 7).GetAwaiter().GetResult(), "BAD_REQUEST");
+        }
+        Console.WriteLine("PASS audio, playlist and screenshot routing, aliases, privacy and error redaction");
+    }
+
     static void SubstituteRequests()
     {
         const string session = "abcdef0123456789abcdef01";
@@ -441,7 +528,7 @@ class DispatchChecks
         FolderRequests();
         string dir = Path.Combine(Path.GetTempPath(), "yqk-dispatch-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        try { FolderDrops(dir); Tickets(dir); Replays(dir); PublicLists(dir); }
+        try { FolderDrops(dir); MediaRequests(dir); Tickets(dir); Replays(dir); PublicLists(dir); }
         finally
         {
             foreach (string file in Directory.GetFiles(dir)) File.Delete(file);

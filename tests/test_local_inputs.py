@@ -14,7 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqika
 from yqk.bridge import Bridge
 from yqk.common import BridgeError
 from yqk.config import Config
+from yqk.local_inputs import PLAYLIST_BYTES, scan_playlist
 from yqk.local_video import scan_folder
+from yqk.mpvipc import MpvError
+from yqk.player_adapter import capabilities
 from yqk.share_text import extract
 
 
@@ -77,6 +80,135 @@ class FolderTests(unittest.IsolatedAsyncioTestCase):
         if isinstance(r, BridgeError):
             raise r
         return r
+
+    async def test_playlist_preserves_written_order_and_only_commits_once(self):
+        folder = self.path / "国语"
+        folder.mkdir()
+        for n in (10, 2, 3):
+            (folder / ("EP%d.mkv" % n)).write_bytes(b"x")
+        listing = self.path / "我的片单.M3U8"
+        listing.write_text("#EXTM3U\n#EXTINF:4,private\ufeff\n.\\国语\\EP10.mkv\n国语/EP2.mkv\n"
+                           + str(folder / "EP3.mkv") + "\n国语/EP10.mkv\n", encoding="utf-8-sig")
+
+        async def submit():
+            return await self.request("queue.import_playlist", path=str(listing))
+
+        a, b = await asyncio.gather(submit(), submit())
+        self.assertEqual(sorted((t["added"], t["duplicates"]) for t in (a, b)), [(0, 4), (3, 1)])
+        self.assertEqual(a["rev"], b["rev"])
+        self.assertEqual(set(a), {"added", "duplicates", "rev", "total"})
+        rows = self.b.store.load()["items"]
+        self.assertEqual([r["name"] for r in rows], ["EP10.mkv", "EP2.mkv", "EP3.mkv"])
+        self.assertNotIn("private", str(rows))
+        self.assertFalse(self.b.store.load()["current_id"])
+        self.b.emit_entry.assert_called_once()
+        self.b.mpv.command.assert_not_awaited()
+        legacy = listing.with_suffix(".m3u")
+        legacy.write_text("国语/EP2.mkv\n", encoding="gb18030")
+        self.assertEqual(scan_playlist(str(legacy))[0]["name"], "EP2.mkv")
+
+    async def test_bad_playlist_is_all_or_nothing_and_redacted(self):
+        listing = self.path / "private.m3u8"
+        outside = self.path.parent / "outside.mkv"
+        outside.write_bytes(b"clip")
+        (self.path / "ok.mp4").write_bytes(b"clip")
+        (self.path / "fake.mkv").write_bytes(b"#EXTM3U\nhttps://example.org/private")
+        for row in ("../outside.mkv", str(outside), r".\..\outside.mkv", "file:///outside.mkv",
+                    "https://example.org/private.mp4", r"\\server\private.mkv", r"\\?\C:\private.mkv",
+                    "C:private.mkv", "missing.mp4", "ok.mp4:stream.mp4", "private.m3u8", "fake.mkv",
+                    "NUL.mp4", "private.mp4\x00", "edl://ok.mp4", "private.wav"):
+            listing.write_text("ok.mp4\n" + row, encoding="utf8")
+            with self.subTest(row=row), self.assertRaises(BridgeError) as e:
+                await self.request("queue.import_playlist", path=str(listing))
+            self.assertEqual(e.exception.code, "INVALID_PLAYLIST")
+            self.assertNotIn("private", str(e.exception.as_dict()))
+        self.assertEqual(self.b.store.load()["items"], [])
+        self.b.emit_entry.assert_not_called()
+        self.b.mpv.command.assert_not_awaited()
+
+    def test_hls_is_detected_before_any_media_lookup_and_limits_are_enforced(self):
+        listing = self.path / "show.m3u8"
+        for raw, code in ((b"#EXTM3U\nno.ts\n#EXT-X-ENDLIST", "HLS_PLAYLIST"),
+                          (b"#EXTM3U\n  #ext-x-stream-inf:BANDWIDTH=100\nsub.m3u8", "HLS_PLAYLIST"),
+                          (b"#EXTM3U\n", "INVALID_PLAYLIST"), (b"\xff\xfe\xfe", "INVALID_PLAYLIST"),
+                          (b"x"* (PLAYLIST_BYTES + 1), "PLAYLIST_TOO_LARGE"),
+                          (b"clip.ts\n" * 201, "PLAYLIST_TOO_LARGE")):
+            listing.write_bytes(raw)
+            with patch("yqk.local_inputs._resolve") as resolve, self.assertRaises(BridgeError) as e:
+                scan_playlist(str(listing))
+            resolve.assert_not_called()
+            self.assertEqual(e.exception.code, code)
+
+    async def test_desktop_only_capture_and_no_caller_paths(self):
+        for kind in ("control.screenshot", "control.audio_file", "control.secondary_subtitle", "queue.import_playlist"):
+            with self.assertRaises(BridgeError) as e:
+                await self.b.command(kind, {}, "entry:browser-ext")
+            self.assertEqual(e.exception.code, "FORBIDDEN")
+        for engine in ("vlc", "mpc-hc", "mpc-be"):
+            self.b.engine = engine
+            for key in ("screenshot", "audio_file", "secondary_subtitle"):
+                self.assertFalse(capabilities(engine)[key])
+                with self.assertRaises(BridgeError) as e:
+                    await self.b.command("control."+key, {}, "entry:desktop")
+                self.assertEqual(e.exception.code, "PLAYER_UNSUPPORTED")
+            self.assertTrue(capabilities(engine)["playlist_import"])
+        self.b.engine = "mpv"
+        for args, code in (({"path": str(self.path)}, "BAD_REQUEST"), ({"scope": "room"}, "BAD_REQUEST"),
+                           ({}, "NO_VIDEO")):
+            with self.assertRaises(BridgeError) as e:
+                await self.b.command("control.screenshot", args, "entry:desktop")
+            self.assertEqual(e.exception.code, code)
+        self.b.mpv.command.assert_not_awaited()
+
+    async def test_capture_clean_png_and_redacted_error(self):
+        self.b.m.update(path="private.mkv", vid=1)
+        self.b.frame_ready = True
+        folder = self.path.parent / "screenshots"
+        png = b"\x89PNG\r\n\x1a\n" + bytes(80) + b"\0\0\0\0IEND\xaeB\x60\x82"
+
+        async def write(cmd, path, mode):
+            self.assertEqual((cmd, mode), ("screenshot-to-file", "video"))
+            self.assertEqual(Path(path).parent.parent, folder)
+            Path(path).write_bytes(png)
+
+        async def shot():
+            return await self.b.command("control.screenshot", {}, "entry:desktop")
+
+        self.b.mpv.command.side_effect = write
+        result = await shot()
+        self.assertEqual(set(result), {"filename"})
+        name = result["filename"]
+        self.assertRegex(name, r"^Yiqikan-\d{8}-\d{6}-[0-9a-f]{12}\.png$")
+        self.assertEqual((folder/name).read_bytes(), png)
+        with self.assertRaises(BridgeError) as busy:
+            await shot()
+        self.assertEqual(busy.exception.code, "BUSY")
+        self.b.mpv.command.side_effect = MpvError("private filename")
+        self.b._next_screenshot = 0
+        with self.assertRaises(BridgeError) as e:
+            await shot()
+        self.assertEqual(e.exception.code, "SCREENSHOT_FAILED")
+        self.assertNotIn("private", str(e.exception.as_dict()))
+        self.assertEqual(list(folder.iterdir()), [folder/name])
+
+    async def test_symlinks_cannot_redirect_import_or_capture(self):
+        listing = self.path / "list.m3u"
+        listing.write_text("alias/file.ts", encoding="utf8")
+        outside = self.path.parent / "other"
+        outside.mkdir()
+        (outside/"file.ts").write_bytes(b"clip")
+        try:
+            (self.path/"alias").symlink_to(outside, target_is_directory=True)
+            (self.path.parent/"screenshots").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("symbolic link creation unavailable")
+        with self.assertRaises(BridgeError):
+            scan_playlist(str(listing))
+        self.b.m.update(path="private.mkv", vid=1)
+        self.b.frame_ready = True
+        with self.assertRaises(BridgeError):
+            await self.b.command("control.screenshot", {}, "entry:desktop")
+        self.b.mpv.command.assert_not_awaited()
 
     async def test_order_privacy_atomic_idempotence_and_no_play(self):
         for f in ["EP10.MP4", "EP2.mkv", "EP1.mkv", "EP11.m4v", "not.mkv.txt", "list.m3u8", "audio.mp3"]:

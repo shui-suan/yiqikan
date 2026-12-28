@@ -529,7 +529,7 @@ def main(argv=None):
     parser = Parser(prog="doctor.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("command", nargs="?", choices=["check", "interactive", "preview", "downgrade"],
                         default="check")
-    parser.add_argument("--root", help="便携版根目录，默认使用脚本所在的发行包")
+    parser.add_argument("--root", help="便携包默认检查自身。从源码运行时请指定含 Yiqikan.exe 的便携包根目录")
     parser.add_argument("--data-dir", help="本机数据目录，默认为便携版下的 data")
     parser.add_argument("--target", type=int, choices=TARGETS, help="旧客户端支持的最高插件格式")
     parser.add_argument("--confirm", action="store_true", help="明确确认卸载")

@@ -3,9 +3,10 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'yiqikan'))
 from yqk import subtitles
@@ -36,7 +37,7 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
 
         self.mpv = SimpleNamespace(path="yiqikan-desktop-test", get=AsyncMock(side_effect=self.state.get),
                                    command=AsyncMock(side_effect=command))
-        self.b = SimpleNamespace(mpv=self.mpv, m={"path": "movie"}, entry=17, loading=None,
+        self.b = SimpleNamespace(mpv=self.mpv, engine="mpv", m={"path": "movie"}, entry=17, loading=None,
                                  _short_open=None, _native_entry_matches=AsyncMock(return_value=True),
                                  _overlays={"danmaku": subtitles.Overlay("private.ass", 2, True, None, True)})
 
@@ -105,6 +106,136 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         self.b._native_entry_matches.side_effect = asyncio.TimeoutError()
         await self.rejected("SUBTITLE_FAILED", "subtitles")
         self.assertFalse(self.writes)
+
+    async def test_desktop_only_track_mutations(self):
+        for action, payload in [("control.secondary_subtitle", {"entry": 17, "id": None}),
+                                ("control.audio_file", {"path": "private.mka"})]:
+            for origin in ("entry:panel", "entry:browser-ext", "plugin:sync"):
+                with self.assertRaises(BridgeError):
+                    await Bridge.command(self.b, action, payload, origin)
+            self.mpv.path = "other"
+            with self.assertRaises(BridgeError):
+                await Bridge.command(self.b, action, payload, "entry:desktop")
+            self.mpv.path = "yiqikan-desktop-test"
+            self.b.engine = "vlc"
+            with self.assertRaises(BridgeError) as exc:
+                await Bridge.command(self.b, action, payload, "entry:desktop")
+            self.assertEqual(exc.exception.code, "PLAYER_UNSUPPORTED")
+            self.b.engine = "mpv"
+        self.mpv.command.assert_not_called()
+        self.mpv.get.assert_not_called()
+
+    async def test_audio_file_validation_and_stale_media(self):
+        with TemporaryDirectory() as folder:
+            f = Path(folder) / "private.WAV"
+            f.write_bytes(b"fixture")
+            unsupported = f.with_suffix(".m3u8")
+            unsupported.write_bytes(b"playlist")
+            for path in (None, 1, False, [], {}, "", str(f) + "\0", f.name, folder, str(unsupported),
+                         str(f.with_suffix(".mp3")), "https://example.org/private.ac3", "file:///" + str(f),
+                         r"\\server\share\private.opus", r"\\.\pipe\private.flac", str(f) + ":stream.mp3"):
+                with self.subTest(path=path), self.assertRaises(BridgeError) as err:
+                    await self.call("audio_file", path=path)
+                self.assertNotIn("private", str(err.exception))
+            await self.rejected("BAD_REQUEST", "audio_file", path=str(f), scope="room")
+            await self.rejected("STALE_MEDIA", "audio_file", path=str(f), entry=16)
+            self.mpv.command.assert_not_called()
+            self.b._native_entry_matches.return_value = False
+            await self.rejected("STALE_MEDIA", "audio_file", path=str(f))
+            self.mpv.command.assert_called_once_with("get_property", "track-list")
+
+    async def test_audio_file_confirmed_selection_and_privacy(self):
+        old = self.mpv.command.side_effect
+        loaded = []
+
+        async def command(action, key, *args):
+            if action == "audio-add":
+                loaded.append(key)
+                self.tracks.append(dict(type="audio", id=3, codec="flac", external=True, title="private",
+                                        **{"external-filename": key, "metadata": {"private": key}}))
+                return
+            return await old(action, key, *args)
+
+        self.mpv.command.side_effect = command
+        with TemporaryDirectory() as folder, patch.object(subtitles.track_preferences, "remember") as remember:
+            path = Path(folder) / "private 音轨.FLAC"
+            path.write_bytes(b"fixture")
+            self.b._native_entry_matches.side_effect = [True, False]
+            await self.rejected("STALE_MEDIA", "audio_file", path=str(path))
+            self.assertFalse(self.writes)
+            self.b._native_entry_matches.side_effect = None
+            state = await self.call("audio_file", entry=17, path=str(path))
+            self.assertEqual(state["tracks"][-1], dict(id=3, selected=True, language="", codec="flac"))
+            self.assertEqual(state, await self.call("audio_file", path=str(path)))
+            self.assertEqual(state, await self.call("audio_tracks"))
+            self.assertEqual(state, await self.call("audio_track", entry=17, id=3))
+            self.assertEqual(len(loaded), 1)
+            self.assertNotIn("private", str(state))
+            self.assertNotIn(folder, str(state))
+            remember.assert_not_called()
+
+    async def test_audio_file_no_match_or_failed_ipc(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "private.mka"
+            path.write_bytes(b"fixture")
+            self.mpv.command.side_effect = [self.tracks, None, self.tracks]
+            await self.rejected("AUDIO_FAILED", "audio_file", path=str(path))
+            self.mpv.command.side_effect = [self.tracks, MpvError("private", str(path))]
+            with self.assertRaises(BridgeError) as err:
+                await self.call("audio_file", path=str(path))
+            self.assertEqual(err.exception.code, "AUDIO_FAILED")
+            self.assertNotIn("private", str(err.exception))
+        self.assertFalse(self.writes)
+
+    async def test_secondary_tracks_do_not_replace_danmaku_or_primary(self):
+        self.state["secondary-sub-visibility"] = False
+        state = await self.call("subtitles")
+        self.assertTrue(state["secondary_blocked"])
+        self.assertIsNone(state["secondary_id"])
+        for value in (None, 1, 2):
+            await self.rejected("SUBTITLE_BUSY", "secondary_subtitle", entry=17, id=value)
+        self.assertFalse(self.writes)
+        self.b._overlays.clear()
+        self.state["secondary-sid"] = False
+        await self.rejected("SUBTITLE_BUSY", "secondary_subtitle", entry=17, id=1)
+        await self.rejected("STALE_MEDIA", "secondary_subtitle", entry=18, id=2)
+        await self.rejected("BAD_REQUEST", "secondary_subtitle", entry=17, id=None, scope="room")
+        await self.rejected("BAD_REQUEST", "secondary_subtitle", entry=17)
+        for invalid in (True, False, "2", 2., 0, -1, 7, {}, []):
+            await self.rejected("BAD_REQUEST", "secondary_subtitle", entry=17, id=invalid)
+        self.b._native_entry_matches.return_value = False
+        await self.rejected("STALE_MEDIA", "secondary_subtitle", entry=17, id=2)
+        self.assertFalse(self.writes)
+        self.b._native_entry_matches.return_value = True
+        with patch.object(subtitles.track_preferences, "remember") as remember:
+            state = await self.call("secondary_subtitle", entry=17, id=2)
+            self.assertEqual(state["secondary_id"], 2)
+            self.assertFalse(state["secondary_blocked"])
+            self.assertTrue(state["tracks"][0]["selected"])
+            self.assertTrue(state["tracks"][1]["secondary"])
+            self.assertTrue(self.state["secondary-sub-visibility"])
+            await self.rejected("SUBTITLE_BUSY", "subtitle", entry=17, id=2)
+            for override in (None, "strip"):
+                self.state["secondary-sub-ass-override"] = override
+                with self.assertRaises(BridgeError) as err:
+                    await subtitles.attach(self.mpv, "overlay.ass", "danmaku")
+                self.assertEqual(err.exception.code, "SUBTITLE_BUSY")
+            state = await self.call("secondary_subtitle", entry=17, id=None)
+            self.assertIsNone(state["secondary_id"])
+            self.assertFalse(any(t["secondary"] for t in state["tracks"]))
+            self.assertEqual(self.state["sid"], 1)
+            remember.assert_not_called()
+
+    async def test_secondary_track_bounds_and_player_confirmation(self):
+        self.b._overlays.clear()
+        self.tracks.extend(dict(type="sub", id=i) for i in range(3, 150))
+        self.state.update({"sid": 148, "secondary-sid": 149})
+        result = await self.call("subtitles")
+        self.assertEqual(len(result["tracks"]), 128)
+        self.assertEqual([t["id"] for t in result["tracks"] if t["secondary"]], [149])
+        self.assertEqual([t["id"] for t in result["tracks"] if t["selected"]], [148])
+        self.mpv.command.side_effect = [148, None, 149]
+        await self.rejected("SUBTITLE_FAILED", "secondary_subtitle", entry=17, id=2)
 
     async def test_subtitle_steps_are_based_on_mpv_and_reset(self):
         self.state["sub-delay"] = -.25

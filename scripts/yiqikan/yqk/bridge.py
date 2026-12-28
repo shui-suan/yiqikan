@@ -1546,6 +1546,15 @@ class Bridge:
             if origin != "entry:desktop" or set(payload) != {"id"}:
                 raise BridgeError("FORBIDDEN", "仅限桌面宿主刷新组件。")
             return {"active": await components.refresh(self, payload["id"])}
+        if kind in ("control.audio_file", "control.secondary_subtitle", "control.screenshot"):
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+            if self.engine != "mpv":
+                raise BridgeError("PLAYER_UNSUPPORTED", "请在当前播放器中操作或切回 mpv")
+            if kind == "control.screenshot":
+                from .local_inputs import capture
+                return await capture(self, payload)
+            return await subtitles.control(self, kind, payload)
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot(local_names=local_names)}
@@ -1639,7 +1648,8 @@ class Bridge:
             if "sync" in self.plugins:
                 self.plugins["sync"].follow_pref = follow
             return {"end": end, "follow": follow}
-        if kind in ("queue.labels", "queue.import_folder", "link.extract") or kind.startswith(("series.", "queue.public.")):
+        if kind in ("queue.labels", "queue.import_folder", "queue.import_playlist",
+                    "link.extract") or kind.startswith(("series.", "queue.public.")):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             if self._lists is None:

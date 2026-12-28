@@ -18,6 +18,16 @@ async def exercise(host, peer, room, url, embedded):
     await until(lambda: room.paused and host.m["pause"] and peer.m["pause"] and not sync.pending_ctl)
     rev, frozen = room.rev, peer.pos
     async with desktop(host) as panel:
+        frame = await panel.ask("control.screenshot")
+        assert frame["ok"] and set(frame["data"]) == {"filename"}, frame.get("error")
+        filename = frame["data"]["filename"]
+        assert filename == Path(filename).name and filename.endswith(".png")
+        png = (Path(host.store.dir) / "screenshots" / filename).read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[-8:-4] == b"IEND"
+        assert str(Path(host.store.dir)) not in str(frame) and not (Path(peer.store.dir) / "screenshots").exists()
+        assert room.rev == rev and abs(peer.pos - frozen) < .15
+        print("PASS local video-only PNG, room unchanged", len(png))
+
         async def ask(method, **kw):
             if method != "hwdec":
                 kw["entry"] = host.entry

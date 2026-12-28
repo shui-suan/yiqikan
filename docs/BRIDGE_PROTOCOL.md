@@ -141,13 +141,22 @@
 | `control.sub_visibility` | 可用 | `{ "visible": true }` | 有弹幕时只切弹幕，可附 `overlay: true, entry` 防止延迟操作误关主字幕。 |
 | `control.audio_tracks` | Windows 桌面 | `{}` | 返回 `{entry,tracks}`，每条含 `id,selected,language,codec`。 |
 | `control.audio_track` | Windows 桌面 | `{"entry":7,"id":2}` | 按整数轨号切换本片音轨。返回同上，以 `selected` 为准。 |
-| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks,encoding,converted}`。每条在音轨的四个字段外另含 `secondary,external,can_recode,encoding,converted`，列表排除托管的弹幕轨。 |
+| `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks,encoding,converted}`。支持双字幕时另有 `secondary_id`（整数或 `null`）和 `secondary_blocked`。每条在音轨的四个字段外另含 `secondary,external,can_recode,encoding,converted`，列表排除托管的弹幕轨。 |
+| `control.secondary_subtitle` | 桌面 mpv | `{"entry":7,"id":3}` | 从现有字幕轨选副轨，关闭传 `id:null`。返回完整字幕状态。不可与主轨同号，不改变主字幕延迟。弹幕占用时，连关闭请求也会返回 `SUBTITLE_BUSY`，反向加载弹幕同样不会占掉第二字幕。 |
+| `control.screenshot` | 桌面 mpv | `{}` | 原视频帧，排除字幕和界面。仅写入本机数据目录的 `screenshots/`，只返回 `{filename}`。无画面、连续请求、写入失败分别返回 `NO_VIDEO`、`BUSY`、`SCREENSHOT_FAILED`。 |
+| `control.audio_file` | 仅宿主 | `{entry,path}` | 将亲选的普通本机音轨挂到当前影片并选中，重复加载同一音轨复用原轨。网页用 `window.open_audio {}`，不直传路径。 |
 | `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | 除 `entry` 外每次只传一项，仅 `id` 可同时附带 `encoding` 重读字幕。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
 | `control.subtitle_file` | 仅宿主 | `{entry,path,encoding?}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
 
 音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只影响本机，详见[轨道记忆](#本机轨道记忆与字幕编码)。
 
 只有 `can_delay:true` 时显示字幕微调。正数延后，负数提前。`step` 的绝对值为 0.001–1 秒，按播放器当前值依次累加。`delay` 和调整结果限 ±30 秒，精度 1 毫秒。副轨弹幕时间不变。`NO_SUBTITLE` 要求先选主字幕，`SUBTITLE_BUSY` 表示轨道占用。仅能用主轨显示弹幕时，主轨已有延迟也会阻止挂载弹幕。遇到 `AUDIO_FAILED` 或 `SUBTITLE_FAILED` 重新读取轨道状态。
+
+**原生音轨和播放列表选择**　按 `player.capabilities` 的 `secondary_subtitle`、`audio_file`、`screenshot`、`playlist_import` 决定入口。缺失即隐藏。前 3 项只在 mpv 上使用，导入列表也支持外部播放器。下列两个文件框与已有的字幕文件框一样不设网页超时，取消返回 `{cancelled:true}`。
+
+- `window.open_audio {}` 在本机选择一份 MKA、FLAC、AAC、AC3、Opus、WAV、MP3、OGG、M4A、DTS、EAC3 或 WMA。成功返回 `{audio:true}`，重查 `control.audio_tracks`。等待文件框时换片会收到 `STALE_MEDIA`，不要自动重试。
+- `window.open_playlist {}` 选择一个本地 M3U 或 M3U8，宿主私下请求 `queue.import_playlist {path}`。返回 `{playlist:true,cancelled:false,added,duplicates,total,rev}`，按原有顺序去重后追加至个人片单，不自动播放。支持 UTF-8（含 BOM），M3U 还支持 GB18030。上限 512 KiB、200 条。只接受列表文件所在目录及其子目录内的普通视频。绝对路径也须在该树内。禁止回退上级、网络路径、设备名、目录联接、嵌套列表和网址。忽略注释与标题，不解析其中的链接。HLS 的 `#EXT-X-` 标记返回 `HLS_PLAYLIST`，非法条目返回 `INVALID_PLAYLIST`，超限返回 `PLAYLIST_TOO_LARGE`，整批不入队。
+- 拖放使用 `window.drop` 携带单个原生文件，显式模式为 `audio` 或 `playlist`。无论落点，响应先判断 `audio`、`playlist`，再处理旧版模式回执。播放视频时单独拖入音频按外挂音轨处理，空闲时保留原有音频播放和个人入队。混拖整批拒绝。上述操作都不向房间发消息。
 
 #### D. 插件管理与命名空间透传
 | `type` | 范围 | `payload` 要点 | 行为说明 |

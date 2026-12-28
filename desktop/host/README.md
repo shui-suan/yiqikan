@@ -80,6 +80,9 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
 | `window.fullscreen` | `{on}` | 进出全屏 |
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
+| `window.open_audio` | `{}` | 需要 `audio_file` 能力和已就绪的影片。选择一份本地配音并切换到这条音轨，返回 `{audio:true}`。选取期间换片或重新连接，须重新选择。 |
+| `window.open_playlist` | `{}` | 需要 `playlist_import` 能力。选一份本地 M3U 或 M3U8，按原顺序追加到我的片单，返回 `{playlist:true,cancelled:false,added,duplicates,total,rev}`。不自动开播。 |
+| `control.screenshot` | `{}` | 需要 `screenshot` 能力。仅保存视频帧，返回 `{filename}`，不含目录。网页不能指定文件名或路径。 |
 | `window.open_substitute` | `{room_session, room_item_id}`，两项都用字符串 | 为房间当前缺失影片选择一部本机视频。宿主把所选路径直接交给本机同步插件，网页不能传路径或直接调用 `room.substitute` / `substitute`。确认返回 `{substitute: true}`，等待播放状态就绪。取消返回 `{cancelled: true}` |
 | `window.save_text` | `{text}`，来自 `bookmark.export` 的 `markdown` | 用系统保存框另存 UTF-8 票根，默认文件名 `Yiqikan.md`，上限 64 KiB。只允许本机普通 `.md` 文档，替换已有文档前需确认。只返回 `{saved, cancelled}` |
 | `window.open_replay` | `{entry, offset?}` | 选择一份 `.yqk-replay.json` 票根。`offset` 按秒计，范围为 ±600。成功时返回 `{entry, rev, loaded, offset, count, quizzes, reactions, cancelled: false}`，取消只返回 `{cancelled: true}`。 |
@@ -122,6 +125,12 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 
 两个窗口共用一个文件框。等待用户操作时应暂停页面请求超时，不要自动重试。`BUSY` 表示另一个文件框尚未关闭。`STALE_MEDIA` 或 `STALE_REPLAY` 表示当前影片、连接或票根版本已变，请刷新状态后让用户重新选择。`INVALID_REPLAY` 表示文件编码、大小或内容不符合规范。
 
+### 本地配音与播放列表
+
+两个窗口的系统选框共用一把锁，取消都返回 `{cancelled:true}`。网页不能直接调用 `control.audio_file` 和 `queue.import_playlist`，也不能用插件别名传入路径。文件路径只取自系统选框或拖放附件，拒绝网络共享、设备路径、符号链接和目录联接。
+
+拖入时可用 `window.drop` 的 `audio` 或 `playlist` 模式，返回值与选框成功时相同。即使落在房间片单，播放列表也只加入我的片单，配音只在本机生效。请单独拖一份文件，混拖整批拒绝。正在播放影片时，拖入 MKA、FLAC、AAC、AC3、Opus、WAV、MP3、OGG、M4A、DTS、EAC3 或 WMA 会切换到这条音轨。没有影片时，普通播放区和个人片单仍可直接播放音频或加入待播。要单独播放音频也可以使用 `window.open_files`。
+
 ## 窗口大小
 
 播放器大小和面板高度只在用户拖边框松手时记下，存在数据目录的 `window.json`。收起、展开、贴边被挤小、换屏缩放都不改它。无边框面板最下面 4 px 可以拖高度。每次窗口尺寸变化都会在 `desktop.log` 里写一行原因（收起、展开、用户拖动、最大化、换屏缩放、系统……），排查「窗口自己变大小」时先看这里。双窗便携包在 `desktop.json` 中设置 `"windows": "dual"`，面板和放映窗独立。外部播放器模式仅显示伴侣面板。打包选项见[构建说明](../../packaging/BUILD.md)。
@@ -131,6 +140,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或被强制结束时它们一起结束。mpv 意外退出会自动重开，两分钟内最多三次。
 
 ## 测试
+
+编译宿主后，在仓库根目录运行 `python -B acceptance/test_desktop_media_drop.py --dual` 测试双窗口，去掉 `--dual` 测试单窗口。测试使用临时配置、静音音轨和真实 mpv，验证系统选框、拖放附件、截图、换片失效及路径保护。依赖路径可用 `YQK_MPV`、`YQK_CHECK_VIDEO`、`YQK_TEST_BIN` 指定。
 
 在仓库根目录运行 `python -B desktop/host/tests/test_player_choice.py`。测试在临时目录模拟确认、取消和不响应的程序，检查候选发现、参数过滤、保存和超时清理，不会弹出窗口。可用 `YQK_MPV` 指定可信 mpv 的完整路径，默认只使用 `packaging/deps/mpv.exe`，缺少时跳过真机通信检查。
 
