@@ -101,7 +101,7 @@ async def verify(host, player, guest, viewer):
     item = target["id"]
     row = f'#yqk-landing [data-row-id="{item}"] .yqk-row-title'
     await host.until(f"q('{row}')?.title==={json.dumps(target['label'])}", 5)
-    await click(host, ".mt-strip")
+    await click(host, '[data-act="metro-open"]')
     await says(player, text="今晚专线")
     await press(player, "start")
     await guest.until("room.coop.phase==='watching'", 6)

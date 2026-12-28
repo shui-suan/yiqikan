@@ -3,6 +3,7 @@
   "use strict";
 
   const GLYPHS = {
+    lamp: "M4 9 15 3l5 8-11 6zM8 7l5 8M9 17l-3 4-3-5 3-3M17 15l1 3m3-5 1 1m-9 4v3",
     search: "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0M15.1 15.1 21 21",
     sound: "M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8 M19 5q7 7 0 14",
     muted: "M3 9h4l5-4v14l-5-4H3z M16 9l6 6m0-6l-6 6",

@@ -292,7 +292,7 @@
           if (applied !== "off" && !prefs.met) {
             prefs.met = prefs.told = true;
             save();
-            setTimeout(() => { if (!dead && applied !== "off") showToast("info", inRoom() ? "坐进放映厅了：右键选动作，按住朋友的头可以揉" : "坐进放映厅了：按住团子的头可以揉，按住 Q 用光点逗它"); }, 1500);
+            setTimeout(() => { if (!dead && !covered() && !st.toast && applied !== "off") showToast("info", inRoom() ? "坐进放映厅了：右键选动作，按住朋友的头可以揉" : "坐进放映厅了：按住团子的头可以揉，按住 Q 用光点逗它"); }, 1500);
           }
           if (applied === "off" && line) client.request("window.hall", { on: false }).catch(() => {});
           sync();
@@ -931,7 +931,8 @@
         save();
         const hint = () => {                               // 正说着别的事就让一让，过会儿再说
           if (dead || !available() || applied !== "off" || !playing()) return;
-          if (st.toast) setTimeout(hint, 4000); else showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看");
+          if (st.room.active) return;
+          if (st.toast || covered()) setTimeout(hint, 4000); else showToast("info", "按 H 坐进放映厅，旁边有只猫陪你看");
         };
         setTimeout(hint, 2500);
       }

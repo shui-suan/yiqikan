@@ -98,7 +98,13 @@ async def run(app, scale):
     await app.until("!document.querySelector('#subtitle-list').hasAttribute('aria-busy')")
     await pick(app, choose, local)
     await app.until("!!document.querySelector('#subtitle-list [data-track]')")
-    assert await app.js("!document.body.innerText.includes('私人字幕测试')")
+    assert await app.js(r"""(() => {
+        const body = document.body.cloneNode(true);
+        const row = body.querySelector('#subtitle-list [data-track][aria-pressed=true]');
+        if (!row?.textContent.endsWith('私人字幕测试.srt') || /[\\/]/.test(row.textContent + row.title)) return false;
+        row.remove();
+        return !body.outerHTML.includes('私人字幕测试');
+    })()""")
     for value in (False, True):
         await app.js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'v'}))")
         await app.until("document.querySelector('#subtitle-list [data-action=subtitle-toggle]')" +

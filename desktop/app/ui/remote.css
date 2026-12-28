@@ -1,0 +1,120 @@
+/* 本机网络抽屉使用当前主题的字色与强调色。 */
+.dav-shortcuts { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.lan-offer, .lan-join, .lan-pass, .yqk-vault {
+  --remote-ink: color-mix(in srgb, var(--yqk-text) 35%, var(--yqk-accent));
+  font-size: var(--yqk-fs-sm);
+}
+.lan-offer, .lan-pass {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--yqk-radius-sm);
+  background: var(--yqk-surface-input);
+}
+.lan-offer:has(:checked), .lan-pass { background: var(--yqk-accent-soft); }
+.lan-offer .yqk-check { margin: 0; color: var(--yqk-text); }
+.lan-pass > div, .lan-heading, .dav-title, .dav-path, .dav-pages {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: space-between;
+}
+.lan-pass code {
+  display: block;
+  margin-top: 5px;
+  user-select: all;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.lan-pass small, .lan-offer p, .lan-join p, .lan-list small, .dav-home p, .dav-controls, .dav-files small {
+  display: block;
+  line-height: 1.6;
+  color: var(--yqk-text-secondary);
+  font-size: var(--yqk-fs-xs);
+  margin: 5px 0 0;
+}
+.lan-join { margin: 14px 0 8px; }
+.lan-join p:empty, .dav-status:empty { display: none; }
+.lan-join .yqk-field { margin-top: 10px; }
+.lan-join[aria-busy=true] svg { animation: lan-scan 1s infinite alternate; }
+@keyframes lan-scan { from { opacity: .2; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .lan-join[aria-busy=true] svg { animation: none; } }
+.lan-list {
+  max-height: 155px;
+  display: grid;
+  gap: 4px;
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.lan-list:not(:empty) { margin-top: 8px; }
+.lan-list button, .dav-files .yqk-btn {
+  border: 1px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  padding: 10px;
+  align-items: center;
+  height: auto;
+  text-align: left;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.lan-list button { background: var(--yqk-surface-input); }
+.lan-list button:hover, .dav-files .yqk-btn:hover { background: var(--yqk-surface-pill); }
+.lan-list button[aria-pressed=true], .dav-files .yqk-btn[aria-pressed=true] {
+  background: var(--yqk-accent-soft);
+  border-color: var(--yqk-accent-border);
+}
+.lan-list button:not([aria-pressed=true]) svg:last-child { visibility: hidden; }
+.lan-list span, .dav-files span, .dav-path b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lan-list small, .lan-list b, .dav-controls strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lan-list svg, .dav-files svg, .dav-home svg, .dav-title b svg { color: var(--remote-ink); flex: none; }
+.lan-list small, .dav-files small { margin: 0; }
+.yqk-vault {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  color: var(--yqk-text);
+}
+.dav-title, .dav-path, .dav-status, .dav-pages, .dav-controls { padding: 9px 12px; flex: none; }
+.dav-title b { display: flex; align-items: center; gap: 6px; margin-right: auto; font-size: 14px; }
+.dav-status { font-size: var(--yqk-fs-xs); background: var(--yqk-warn-soft); }
+.yqk-vault[aria-busy=true] .dav-status { background: var(--yqk-accent-soft); }
+.yqk-vault[aria-busy=true] [data-dav] { opacity: .62; cursor: progress; }
+.dav-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+.dav-home { max-width: 270px; text-align: center; margin: auto; padding: 18px; }
+.dav-home h3 { font-size: 15px; margin: 12px 0; }
+.dav-home p { margin: 10px 0; }
+.dav-path, .dav-pages { font-size: var(--yqk-fs-xs); color: var(--yqk-text-secondary); }
+.dav-path { padding-block: 6px; background: var(--yqk-surface-input); }
+.dav-path b { color: var(--yqk-text); font-size: var(--yqk-fs-sm); }
+.dav-files { flex: 1; min-height: 54px; padding: 7px; overflow: auto; overflow-wrap: anywhere; }
+.dav-files .yqk-btn { white-space: nowrap; }
+.dav-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  border-top: 1px solid var(--yqk-line);
+  padding-bottom: 14px;
+  margin-top: 0;
+}
+.dav-controls strong, .dav-controls p { width: 100%; margin: 0; }
+.dav-controls strong { color: var(--yqk-text); font-weight: 500; font-size: var(--yqk-fs-sm); }
+.dav-controls button { flex: 1; }
+#yqk-stage-banner:has([data-act=drawer-vault]) .yqk-banner-actions { flex-wrap: wrap; flex-shrink: 1; }

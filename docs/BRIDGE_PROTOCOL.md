@@ -861,6 +861,8 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | room.discover | `{}` | 未进房时点刷新，约 1.8 秒返回 `{rooms:[{id,room,owner,address,port,version}],expires_in:45}`，最多 48 间，刷新即废弃旧列表。所有名称用纯文本渲染 |
 | room.lan_join | `{id,code,name?}` | 选本次列表的字符串 ID，确认后带私下取得的加入码。成功返回普通房间状态，勿再向访客请求 `room.invitation` |
 
+桌面端 `room.state.has_invitation` 只表明本机当前有没有可取的完整邀请。为 `false` 时跳过 `room.invitation`，仍照常获取片单和聊天。旧桥缺少该字段时保留原来的邀请查询方式。
+
 - `mode:"lan"` 自动选择只考虑合适的局域网 IPv4，不会回落到已识别的组网网卡。即使手填组网地址，也应先切换 `mode:"vpn"` 并明确选择该网卡。未开启发现的老建房流程不变。
 - 看见房名不代表身份可信。仅被动接收应用组播，选房加码后才建立 TLS 1.3-PSK 连接。加入码是 128 位随机凭证，勿改成纯数字 PIN。原有整行邀请仍有效。
 - `BUSY` 等当前刷新完成，`STALE_DISCOVERY` 或握手失败后请重新刷新。遇 `BAD_KEY` 检查粘贴内容，`AUTH_FAILED` 请与房主重新核对。拒绝网页传入目标地址或端口。

@@ -62,6 +62,7 @@
       <button class="preview-btn" data-preset="missing" type="button">8 缺片提示</button>
       <button class="preview-btn" data-preset="disconnected" type="button">9 断线状态</button>
       <button class="preview-btn" data-preset="live" type="button">10 房间看直播</button>
+      <button class="preview-btn" data-preset="shows" type="button">11 打光与专线</button>
     </div>
     <div class="preview-ribbon-left">
       <button class="preview-btn" data-theme-pick="auto" type="button">外观：自动</button>
@@ -92,6 +93,13 @@
   <script src="series.js"></script>
   <script src="ballot.js"></script>
   <script src="kit.js"></script>
+  <link rel="stylesheet" href="spot.css">
+  <link rel="stylesheet" href="remote.css">
+  <script src="covers.js"></script>
+  <script src="spot-light.js"></script>
+  <script src="spot.js"></script>
+  <script src="nearby.js"></script>
+  <script src="vault.js"></script>
   <script src="metro.js"></script>
   <script src="updater.js"></script>
   <script src="parts.js"></script>
@@ -186,6 +194,14 @@
           const curSt = app.getState();
           curSt.loadingLabel = "";
           curSt.lastLoadError = "";
+          if (p === "shows") {
+            mock.loadPreset("room");
+            curSt.view = "player";
+            curSt.sideTab = "room";
+            curSt.folded = false;
+            app.refresh().then(() => mock.demoLights());
+            return;
+          }
 
           if (p === "untrusted") {
             mock.loadPreset("solo");

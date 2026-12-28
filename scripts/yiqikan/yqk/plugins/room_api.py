@@ -1155,6 +1155,7 @@ class RoomApi:
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
                 "lan_discovery": self._desktop,
+                "has_invitation": self._desktop and self._in_room() and bool(self._invitation),
                 "discoverable": self._desktop and bool(getattr(self, "_lan", None) and self._lan.beacon)
                                 and self._in_room() and self.owner == self.my_name,
                 "room_session": self._room_session if self._in_room() else None,

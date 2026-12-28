@@ -245,6 +245,7 @@
         source_offset: sim.offset,
         ...(sim.nitro !== undefined ? { nitro: sim.nitro } : {}),
         ...(sim.coop !== undefined ? { coop: sim.coop && copyOf(sim.coop), afterglow: sim.glow && { ...copyOf(sim.glow), cards: [] } } : {}),
+        ...(sim.lights !== undefined ? { spotlight: sim.lights && copyOf(sim.lights) } : {}),
         ...(sim.ballot !== undefined ? { ballot: sim.ballot && JSON.parse(JSON.stringify(sim.ballot)) } : {}),
         substitute: sim.substitute,
         members: sim.room.members.map(function (m) {
@@ -395,6 +396,56 @@
       return row && null;
     }
     const coopSignal = d => emit("plugin.event", { plugin_id: "sync", name: "coop_signal", data: { round: sim.coop.round, color: (d.seat - 1) % 8, ttl_ms: { stroke: 8000, ping: 1500, clear: 0 }[d.op], room_session: "preview-room-" + roomSeq, ...d } });
+    // 仅在离线预览中模拟同一房间的其他人。始终按房间编号来选，不会真的开网页。
+    const idleLights = () => ({ phase: "idle", round: turnOf(), ids: [], voters: [], votes: [],
+      me: null, seats: [], eligible: false, picked: null, pending: null, override: false, next_id: null });
+    function settleLights(s) {
+      const pool = s.voters.flatMap((v, i) => v.map(() => i + 1));
+      if (!pool.length) { sim.lights = idleLights(); return; }
+      const split = s.votes.filter(Boolean).length > 1, seed = floorRandom(10000), winner = pool[floorRandom(pool.length)];
+      const steps = s.ids.length * 4 + (winner - 1 - seed % s.ids.length + s.ids.length) % s.ids.length;
+      const pending = s.ids[winner - 1];
+      Object.assign(s, { phase: "decided", round: turnOf(), pending, override: true, next_id: pending,
+        remaining_ms: split ? 1800 : 0, result: { winner, weights: s.votes.slice(), seed, steps, duration_ms: split ? 1800 : 0 } });
+    }
+    function castLight(s, seat, choice) {
+      if (s.phase !== "open" || !s.ids[choice - 1]) return;
+      s.voters = s.voters.map((v, i) => [...v.filter(n => n !== seat), ...(i + 1 === choice ? [seat] : [])]);
+      s.votes = s.voters.map(v => v.length);
+      if (s.me === seat) s.picked = choice;
+      if (s.votes.some(n => n === s.seats.length && n >= 2)) settleLights(s);
+    }
+    function setSpotlight(options = {}) {
+      if (options === null) sim.lights = null;
+      else {
+        const { vote, signal, ...changes } = options;
+        const s = sim.lights ||= idleLights();
+        Object.assign(s, changes);
+        if (vote) castLight(s, ...vote);
+        if (signal) return emit("plugin.event", { plugin_id: "sync", name: "spotlight_signal",
+          data: { room_session: makeRoomPayload().room_session, round: s.round, ...signal } });
+      }
+      pushRoom();
+    }
+    function lightDo(a) {
+      const s = sim.lights;
+      if (!s || a.round !== s.round || a.room_session !== makeRoomPayload().room_session) bad("STALE_SPOTLIGHT", "这轮已经结束");
+      if (a.op === "start") {
+        const seats = sim.room.members.map((m, i) => ({ seat: i + 1, name: m.name }));
+        Object.assign(s, { round: turnOf(), phase: "open", seats, me: 1, eligible: true,
+          ids: a.ids, votes: a.ids.map(() => 0), voters: a.ids.map(() => []), remaining_ms: 10000 });
+        const turn = s.round;
+        const later = (callback, ms) => setTimeout(() => {
+          if (s === sim.lights && s.round === turn) { callback(); pushRoom(); }
+        }, ms);
+        if (sim.demoLights) for (const { seat } of seats.slice(1)) later(() => castLight(s, seat, seat - 1), seat * 930);
+        later(() => settleLights(s), 10000);
+      } else if (a.op === "cancel") sim.lights = idleLights();
+      else if (a.op === "pick") castLight(s, s.me, a.choice);
+      else if (a.op === "resolve") settleLights(s);
+      else return;
+      setTimeout(pushRoom, 15);
+    }
     const glowOpen = () => { const w = sim.glow; w.phase = "revealed"; w.round = turnOf(); };
     function glowDo(a) {
       const w = sim.glow;
@@ -1609,6 +1660,11 @@
           pushRoom();
           return makeRoomPayload();
         }
+        if (act === "room.next" && sim.lights?.pending) {
+          const id = String(sim.lights.pending);
+          sim.lights = idleLights();
+          return request("plugin.call", { plugin_id: "sync", action: "room.select", args: { id } });
+        }
         if (act === "room.select") {
           const found = sim.room.playlist.find(function (x) { return x.id === a.id; });
           if (!found) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
@@ -1692,6 +1748,10 @@
           pushRoom();
           pushRoomTrash();
           return { total: 0 };
+        }
+        if (act === "room.spotlight") {
+          lightDo(a);
+          return { submitted: true };
         }
         if (act === "room.coop") {
           if (!sim.coop) throw { code: "NO_COOP", message: "本房间不支持多人地图，请更新客户端和房间服务器" };
@@ -1795,6 +1855,8 @@
 
     // -------------------------------------------------------- 预览场景一键切换（供 preview.html 调用）
     function loadPreset(presetName) {
+      if (sim.demoLights) sim.lights = sim.coop = sim.glow = null;
+      sim.demoLights = false;
       sim.fullscreen = sim.pip = sim.wide = false;
       sim.heldRate = null;
       sim.trash = [];
@@ -1947,6 +2009,14 @@
       setNitro,
       setBallot,
       setCoop,
+      setSpotlight,
+      demoLights() {
+        sim.demoLights = true;
+        sim.room.room_paused = sim.playback.paused = true;
+        tickRoom(); pushPlayback();
+        setCoop({ host: true });
+        setSpotlight();
+      },
       setUpdates,
       setParts,
       setChapters,

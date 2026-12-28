@@ -5,6 +5,7 @@ import ctypes as c
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -117,6 +118,21 @@ async def shot(page, name):
         page.shot().save(str(Path(os.environ["YQK_SHOTS"]) / ("engine-" + name + ".png")))
 
 
+async def check_onward(panel, engine):
+    """Exercise the actual companion panel, including its keyboard handler."""
+    button = ".yqk-mini-actions [data-tool=next]"
+    await panel.until("q('%s')?.title.includes('EP2.mkv')" % button, 8)
+    assert await panel.js("last.local_title==='海上来信 EP1.mkv'")
+    await click(panel, button)
+    await panel.until("last.local_title==='海上来信 EP2.mkv' && last.ready && last.pos>.2 && !last.loading", 14)
+    await panel.until("q('%s')?.title.includes('EP10.mkv')" % button, 8)
+    await shot(panel, "下一集-" + engine)
+    await panel.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',bubbles:true,cancelable:true}))")
+    await panel.until("last.local_title==='海上来信 EP10.mkv' && last.ready && last.pos>.2 && !last.loading", 14)
+    await panel.until("!q('%s')" % button, 8)
+    print("通过", engine, "小面板点下一集到 EP2，按 N 到 EP10，末集收起入口")
+
+
 async def run(panel, choice, fallback=False):
     rig.HOST = panel.host_dir
     assert panel.settings.get("windows") == "dual"
@@ -130,6 +146,10 @@ async def run(panel, choice, fallback=False):
     config.write_text(json.dumps(choice, ensure_ascii=False), encoding="utf-8")
     engine = choice["engine"]
     embedded = engine == "mpv"
+    if not embedded:
+        for n in (1, 2, 10):
+            shutil.copyfile(folder / "media/SyncCheck.mkv", folder / f"media/海上来信 EP{n}.mkv")
+        panel.args = [str(folder / "media/海上来信 EP1.mkv")]
     handles = []
     try:
         await panel.start()
@@ -175,6 +195,8 @@ async def run(panel, choice, fallback=False):
         await panel.until("last.paused && Math.abs(last.pos-20)<1.5", 8)
         await call(panel, "control.play")
         await panel.until("!last.paused && last.pos>21", 8)
+        if not embedded:
+            await check_onward(panel, engine)
     finally:
         try:
             if getattr(panel, "hwnd", None):

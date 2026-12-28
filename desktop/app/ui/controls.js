@@ -564,7 +564,25 @@
       const label = [tongue(t.language), (t.codec || "").toUpperCase(), t.external ? "外接" : ""].filter(Boolean);
       return t.id + " · " + (label.join(" · ") || "字幕轨");
     }
-    // 音轨：打开字幕这组菜单时才问一次，不到两条就不占位置。
+    // 只有桌面桥给出的纯文件名可在选轨行展示。切换消息和画面上的提示仍用轨号或语种。
+    function localTrack(t) {
+      const name = t.local_title;
+      return typeof name === "string" && name && name.trim() === name && !name.endsWith(".") &&
+        !/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(name) &&
+        Array.from(name).length <= 255 ? name : "";
+    }
+    function trackName(button, text, hint) {
+      button.title = text + " · " + hint;
+      // 长文件名保留尾部，方便分辨同一片源的语言后缀。
+      const parts = Array.from(text), span = document.createElement("span");
+      span.className = "tool-track-name";
+      if (parts.length > 15) {
+        span.append(Object.assign(document.createElement("span"), { textContent: parts.slice(0, -10).join("") }),
+          parts.slice(-10).join(""));
+      } else span.textContent = text;
+      button.append(span);
+    }
+    // 打开字幕这组菜单时才问一次。单独加载的本机配音也要能认出文件名。
     async function readAudio(data) {
       if (st.player?.capabilities?.audio_tracks === false) return;                // 这种播放器查不到音轨
       const asked = st.playback.entry;
@@ -577,15 +595,22 @@
       }
       paintAudio();
     }
-    const voices = () => audio.entry === st.playback.entry && audio.tracks.length > 1 ? audio.tracks : [];
+    function voices() {
+      if (audio.entry !== st.playback.entry) return [];
+      const { tracks } = audio;
+      return tracks.length > 1 || (tracks.length === 1 && localTrack(tracks[0])) ? tracks : [];
+    }
     function paintAudio() {
       const tab = panel.querySelector("[data-action=audio]"), host = panel.querySelector("#audio-list"), list = voices(), some = Boolean(list.length || tune?.can.delay());
       if (tab && tab.hidden === some) tab.hidden = !some;
       if (!host) return;
       if (!list.length) { host.innerHTML = "<small>这部片子只有一条音轨</small>"; return place(); }
       const names = list.map((t, i) => tongue(t.language) || "音轨 " + (i + 1));
+      const files = list.map(localTrack);
       const at = host.contains(document.activeElement) && document.activeElement.dataset.voice;
-      host.innerHTML = '<div class="tool-sub-tracks" role="group" aria-label="音轨"></div><small>' + (st.room.active ? "只换自己这边的声音，" : "") + (st.player?.capabilities?.track_preferences ? "这部片子下次还用这条。" : "换片后恢复默认。") + '</small>';
+      const local = list.some((t, i) => t.selected && files[i]);
+      const hint = local ? "本机音轨仅这次加载。" : st.player?.capabilities?.track_preferences ? "这部片子下次还用这条。" : "换片后恢复默认。";
+      host.innerHTML = '<div class="tool-sub-tracks" role="group" aria-label="音轨"></div><small>' + (st.room.active ? "只换自己这边的声音，" : "") + hint + '</small>';
       list.forEach((t, i) => {
         const b = document.createElement("button"), same = names.slice(0, i).filter(n => n === names[i]).length;      // 同一种语言有好几条时编上号
         b.type = "button";
@@ -593,7 +618,11 @@
         b.dataset.voice = String(t.id);
         b.dataset.name = names[i] + (same ? " " + (same + 1) : "");
         b.setAttribute("aria-pressed", String(t.selected));
-        b.append(Object.assign(document.createElement("span"), { textContent: b.dataset.name }), Object.assign(document.createElement("small"), { textContent: (t.codec || "").toUpperCase() }));
+        if (files[i]) {
+          const n = files.slice(0, i).filter(file => file === files[i]).length;
+          trackName(b, files[i] + (n ? " (" + (n + 1) + ")" : ""), b.dataset.name);
+        } else b.append(Object.assign(document.createElement("span"), { textContent: b.dataset.name }));
+        b.append(Object.assign(document.createElement("small"), { textContent: (t.codec || "").toUpperCase() }));
         host.firstElementChild.append(b);
       });
       if (at) host.querySelector('[data-voice="' + at + '"]')?.focus({ preventScroll: true });
@@ -645,14 +674,18 @@
           button.type = "button";
           button.className = "yqk-btn sm";
           button.dataset.track = String(track.id);
-          button.textContent = trackLabel(track) + (track.secondary && !twice ? " · 第二字幕" : "");
+          const file = track.external && localTrack(track);
+          const name = file ? track.id + " · " + file : trackLabel(track);
+          const label = name + (track.secondary && !twice ? " · 第二字幕" : "");
+          if (file) trackName(button, label, trackLabel(track));
+          else button.textContent = label;
           button.setAttribute("aria-pressed", String(track.selected));
           button.disabled = track.secondary;
           const line = document.createElement("div");
           line.className = "sub-line";
           line.append(button);
           if (twice && !track.selected) {                  // 主字幕在下面，这一条叠到画面上方
-            const up = document.createElement("button"), name = trackLabel(track);
+            const up = document.createElement("button");
             up.type = "button";
             up.className = "yqk-btn sm quiet";
             up.dataset.second = String(track.id);

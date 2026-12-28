@@ -1,0 +1,99 @@
+/* 打光画布占用放映画面。光由画布绘制，按钮和片名保留原生焦点。 */
+.yqk-show-pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
+.yqk-show-pair .mt-strip { justify-content: center; margin: 2px 0 0; padding-inline: 5px; }
+.yqk-show-pair small { display: none; }
+.yqk-show-pair svg { color: var(--yqk-accent); }
+.yqk-side-scroll > .mt-strip { margin: 2px 0 8px; }
+#yqk-spot {
+  --edge: clamp(20px, 3.2cqw, 52px);
+  --glint: #ffae75;
+  position: fixed; z-index: 23; isolation: isolate; overflow: hidden;
+  container-type: size; color-scheme: dark; background: #08090e; color: #fff;
+  font-size: 13px; line-height: 1.45; font-weight: 400; letter-spacing: 0;
+  user-select: none; animation: yqkFadeIn .2s ease-out;
+}
+#yqk-spot[hidden] { display: none; }
+#yqk-spot > * { position: absolute; pointer-events: none; }
+#yqk-spot canvas { inset: 0; width: 100%; height: 100%; display: block; }
+#yqk-spot .sl-top { pointer-events: auto; touch-action: none; }
+#yqk-spot header {
+  left: var(--edge); top: clamp(14px,3cqh,36px); width: min(49%, 540px);
+  text-shadow: 0 1px 10px #0009; transition: opacity .24s;
+}
+#yqk-spot header :is(small,p,h2) { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+#yqk-spot header small { font-size: 12px; color: #d0d4e7bd; letter-spacing: .05em; }
+#yqk-spot h2 { margin: 3px 0 0; font-size: clamp(20px,2.2cqw,36px); line-height: 1.25; font-weight: 750; letter-spacing: -.015em; }
+#yqk-spot p { margin: 5px 0 0; color: #ffffffad; font-size: clamp(12px,1cqw,15px); }
+#yqk-spot header b { color: #fffffff2; font-weight: 500; }
+#yqk-spot .sl-side { top: clamp(14px,3cqh,36px); right: var(--edge); display: flex; align-items: flex-end; flex-direction: column; gap: 6px; }
+#yqk-spot .sl-opts { display: flex; gap: 5px; }
+#yqk-spot button {
+  display: inline-flex; align-items: center; justify-content: center;
+  pointer-events: auto; border: 1px solid #ffffff1c; border-radius: 100px; padding: 0 14px; height: 32px;
+  background: #161a24a8; color: #ffffffd9; cursor: pointer; font: inherit;
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+#yqk-spot button.ico { width: 32px; padding: 0; }
+#yqk-spot button:hover { background: #343746; color: white; border-color: #ffffff4a; }
+#yqk-spot button:focus-visible { outline: 2px solid var(--glint); outline-offset: 2px; }
+#yqk-spot .sl-clock { font-size: 12px; color: #ffffffa8; display: flex; align-items: baseline; gap: 4px; padding-right: 4px; }
+#yqk-spot .sl-clock b { color: white; font: 600 20px/1 Bahnschrift, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
+#yqk-spot .sl-clock.late b { color: var(--glint); }
+#yqk-spot .sl-bar { bottom: 0; left: 0; width: 100%; height: 3px; background: #f7faff; transform-origin: left; box-shadow: 0 0 16px #aac4ff80; }
+#yqk-spot .sl-bar.late { background: var(--glint); box-shadow: 0 0 14px #ff9456ad; }
+#yqk-spot .sl-call { top: clamp(22px,4cqh,48px); left: 54%; transform: translateX(-50%); }
+#yqk-spot button.big {
+  border: 0; color: #10121a; background: #fafbff; font-size: clamp(13px,1.16cqw,17px); font-weight: 650;
+  height: clamp(34px,5cqh,46px); padding-inline: clamp(15px,1.8cqw,28px); box-shadow: 0 5px 22px #0004;
+  white-space: nowrap; animation: yqkFadeIn .18s ease-out;
+}
+#yqk-spot button.big:hover { background: #ffe4d1; }
+#yqk-spot button.soft { background: #171822bd; border: 1px solid #fff4; color: #fff; }
+#yqk-spot button.soft:hover { background: #303340; }
+#yqk-spot .sl-pull:not(:empty) { display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 18px; background: #12141bf2; border: 1px solid #ffffff42; border-radius: 99px; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 94%; width: max-content; }
+#yqk-spot .sl-pull span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#yqk-spot:has(.sl-pull:not(:empty)) .sl-call { visibility: hidden; }
+#yqk-spot .sl-pull:not(:empty) { bottom: auto; top: clamp(15px,3cqh,44px); left: 55%; max-width: 39%; }
+@container (max-width: 990px) {
+  #yqk-spot:has(.sl-pull:not(:empty)) header { visibility: hidden; }
+  #yqk-spot .sl-pull:not(:empty) { left: 12px; transform: none; max-width: calc(100% - 190px); padding: 3px 3px 3px 12px; }
+  #yqk-spot.slim .sl-pull:not(:empty) { max-width: calc(100% - 24px); top: 62px; }
+}
+#yqk-spot .sl-scrim { inset: 0; background: linear-gradient(0deg,#040509f7, #05060ad1 19%,transparent 68%); }
+/* 给合束后留在银幕底部的小人留出一行，避免操作按钮压住头像。 */
+#yqk-spot .sl-end { inset: auto var(--edge) clamp(90px,17%,236px); text-align: center; text-shadow: 0 2px 18px #000b; }
+#yqk-spot .sl-end h2 { font-size: clamp(24px,4cqw,60px); margin-block: 7px; }
+#yqk-spot .sl-end :is(p,h2) { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+#yqk-spot .sl-end p { color: #ffffffd6; font-size: clamp(13px,1.3cqw,18px); }
+#yqk-spot .sl-end div:not(:empty) { margin-top: 20px; display: flex; justify-content: center; gap: 10px; }
+#yqk-spot :is(.sl-scrim,.sl-end) { visibility: hidden; opacity: 0; transition: opacity .32s; }
+#yqk-spot :is(.sl-scrim,.sl-end).on { visibility: visible; opacity: 1; }
+#yqk-spot[data-view=win] header { opacity: 0; }
+#yqk-spot:not([data-view=open]) :is(.sl-clock,.sl-bar) { display: none; }
+#yqk-spot .sl-read { inset: 0; }
+#yqk-spot .sl-read button { position: absolute; top: 0; left: 0; pointer-events: none; background: transparent; color: transparent; border: none; border-radius: 12px; font-size: 0; }
+@container (max-width: 820px) {
+  #yqk-spot header { width: calc(100% - 200px); }
+  #yqk-spot header p { font-size: 11px; }
+  #yqk-spot .sl-call { transform: none; left: auto; top: 54px; right: 114px; }
+  #yqk-spot .sl-call button { height: 28px; font-size: 12px; }
+}
+#yqk-spot.slim header { top: 55px; left: 14px; right: 14px; width: auto; }
+#yqk-spot.slim header small { display: none; }
+#yqk-spot.slim .sl-side { inset: 12px 14px auto; flex-direction: row-reverse; align-items: center; }
+#yqk-spot.slim .sl-clock { margin-right: auto; }
+#yqk-spot.slim .sl-call { top: 108px; left: 14px; right: auto; }
+#yqk-spot.short header { top: 14px; left: 16px; width: calc(100% - 302px); }
+#yqk-spot.short header h2 { font-size: 16px; }
+#yqk-spot.short header :is(p,small) { display: none; }
+#yqk-spot.short .sl-side { top: 10px; right: 12px; flex-direction: row-reverse; align-items: center; }
+#yqk-spot.short .sl-call { top: 12px; right: 248px; }
+#yqk-spot.short .sl-end { bottom: min(18%,74px); }
+#yqk-spot.short .sl-end div:not(:empty) { margin-top: 8px; }
+@container (max-width: 560px) and (max-height: 439px) {
+  #yqk-spot header, #yqk-spot .sl-clock { display: none; }
+  #yqk-spot.short .sl-call { left: 8px; right: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #yqk-spot, #yqk-spot * { animation: none !important; transition: none !important; }
+}

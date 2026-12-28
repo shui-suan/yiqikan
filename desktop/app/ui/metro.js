@@ -4,9 +4,8 @@
  */
 (function (global) {
   "use strict";
-  const { Spring, poster, split, series, sheet, doll, drawAt, Sound, clamp, lerp, FONT, NUM } = global.YqkKit;
+  const { COLORS, Spring, poster, card, split, series, sheet, doll, drawAt, reel: reelOf, put, Sound, clamp, lerp, FONT, NUM } = global.YqkKit;
   const { floor, round, min, max, abs, sin, cos, PI, hypot, atan2, pow, exp } = Math;
-  const COLORS = ["#ff6a26", "#3f8cff", "#ff4f93", "#12a577", "#8a5cf6", "#dc9a00", "#0fa3b8", "#e5484d"];       // 席位的颜色，编号和笔迹里的 color 一致
   const CAR = 74, GAP = 15, WAIT = 20, NIGHT = "yqk.metro.night", CALL = "yqk.metro.call";
   const MOODS = { love: "喜欢", laugh: "笑了", moved: "感动", wow: "惊喜", think: "回味", calm: "平静" }, FACE = { love: "heart", laugh: "laugh", moved: "cry", wow: "shock", think: "front", calm: "clap" };
   const ease = t => t < .5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2, out = t => 1 - pow(1 - clamp(t), 3);
@@ -82,8 +81,8 @@
   /** 换了走法时，旧线慢慢弯到新线上。 */
   const blend = (a, b, t) => { const n = 40, A = a.at(-1).s, B = b.at(-1).s; return Array.from({ length: n + 1 }, (_, i) => { const p = along(a, A * i / n), q = along(b, B * i / n); return { x: lerp(p.x, q.x, t), y: lerp(p.y, q.y, t) }; }); };
 
-  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；play(编号) 换到这部，roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来，叫不出来就说一声。 */
-  function create({ st, client, call, icon, esc, label, time, notify, shell, area, play, roll, drives, laid, reach }) {
+  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；play(编号) 换到这部，roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来，叫不出来就说一声；covers 是真封面。 */
+  function create({ st, client, call, icon, esc, label, time, notify, shell, area, play, roll, drives, laid, reach, covers }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-metro", hidden: true });
     el.dataset.videoHole = "";
@@ -102,10 +101,7 @@
     const can = () => Boolean(st.room.active && st.room.coop?.phase), state = () => can() ? st.room.coop : null, host = () => Boolean(st.room.isHost || st.room.hosting), live = () => ["choosing", "watching", "resting"].includes(state()?.phase);
     const items = () => (st.room.playlist || []).filter(it => Number.isSafeInteger(Number(it.id)) && Number(it.id) > 0), find = id => items().find(it => String(it.id) === String(id)), names = new Map();
     const title = id => names.get(st.room.session + ":" + id) || "这部不在片单里了", learn = () => { for (const it of items()) names.set(st.room.session + ":" + it.id, label(it)); };
-    const current = () => String(st.room.currentItemId ?? ""), free = () => !current() || finished();
-    /** 换片时编号先到，时钟晚一步，这中间的「放完了」说的是上一部。编号换了而时钟还是刚才那个，就先不算数。 */
-    let airing, stale, beat; const tick = () => st.room.clock?.rev ?? st.room.clock, finished = () => st.room.clock?.ended === true && tick() !== stale;
-    function aired() { const t = tick(); if (airing !== current()) { stale = airing !== undefined && t === beat ? t : undefined; airing = current(); } beat = t; }
+    const reel = reelOf(st), { current, free, finished } = reel;
     const layerOf = s => s.layers[s.level - 1], picked = (s, i) => s?.path[i]?.selected ?? null;
     const shown = () => draft ? draft.layers : state()?.layers || [];
     async function send(op, more = {}) {
@@ -126,6 +122,7 @@
       if (code === "BALLOT_OPEN") return notify("warn", "投票选片还开着，先开牌或取消", { act: "drawer-ballot", label: "去看投票" });
       if (code === "COOP_SPECTATOR") return notify("info", "你上车前就发车了，这一趟先看着");
       if (/^CHAIN/.test(code)) return notify("warn", "大家正在接龙，先结束接龙再发车");
+      if (code === "SPOTLIGHT_ACTIVE") return notify("warn", "正在打光选片，选完再发车");
       if (code === "SPIRE_ACTIVE") return notify("warn", "房间里还开着旧版的放映路线，先让它结束");
       notify("warn", err?.message || "没有成功，请再试一次");
     }
@@ -169,7 +166,7 @@
     const enter = v => { if (v !== view) riders.forEach(r => { r.sayEnd = min(r.sayEnd, now + .4); }); view = v; paintHud(); };
 
     /** 换了一间房，上一间的东西都不带过来。 */
-    function arriveRoom() { if (st.room.session === session) return; session = st.room.session; draft = prior = null; strokes = []; pings = []; riders = []; at = -1; mapKey = ""; cards = null; airing = stale = beat = undefined; round = told = asked = cue = opened = seen = cardRound = ""; form?.reset(); talk?.reset(); }
+    function arriveRoom() { if (st.room.session === session) return; session = st.room.session; draft = prior = null; strokes = []; pings = []; riders = []; at = -1; mapKey = ""; cards = null; reel.reset(); round = told = asked = cue = opened = seen = cardRound = ""; form?.reset(); talk?.reset(); }
     /** 状态变了：该抽的抽给大家看，该走的走一段，别的直接摆到位。 */
     function sync() {
       const s = state(), old = st.room.session === session ? prior : null;
@@ -211,7 +208,7 @@
       if (id === current()) {
         const p = st.playback;
         if (finished() && told !== s.round) { told = s.round; send("complete"); }
-        else if (cue === s.round && tick() !== stale && p.entry !== from && p.loaded && !p.loading && p.ready !== false) { cue = ""; if (st.room.clock?.paused) roll(); }       // 换片后房间是停着的，房主这边出了画面就替大家按一次播放
+        else if (cue === s.round && reel.settled() && p.entry !== from && p.loaded && !p.loading && p.ready !== false) { cue = ""; if (st.room.clock?.paused) roll(); }       // 换片后房间是停着的，房主这边出了画面就替大家按一次播放
       } else if (free() && !showing && asked !== s.round) start(s, id);
     }
     /** 放完了、有人站上去了、还没站到一起：从这时起数 20 秒。大家都看得到，数完由房主那边扳。窗口收着也照数。 */
@@ -235,7 +232,7 @@
     function open(by) {
       if (by === "hand") opened = state()?.round || "";
       if (!el.hidden) return paintHud();
-      dusk(); el.hidden = false; now = performance.now() / 1000; last = 0;
+      covers?.again(); dusk(); el.hidden = false; now = performance.now() / 1000; last = 0;
       place(); prior ||= state(); at = -9; train.pts = null; lot = null; ride = null; riders.forEach(r => { r.state = "car"; r.spot = ""; });
       sync(); look(true); laid(); if (!raf) raf = requestAnimationFrame(frame);
     }
@@ -271,13 +268,7 @@
     const unit = ([x, y]) => [clamp((x + 100) / (map.wide + 100)), clamp((y + 100) / 1100)].map(v => +v.toFixed(4)), back = ([x, y]) => [x * (map.wide + 100) - 100, y * 1100 - 100];
 
     // -------------------------------------------------------------- 牌子和按钮
-    const btn = (op, text, cls = "", more = "") => `<button type="button" class="${cls}" data-act="metro-${op}"${more}>${text}</button>`, was = new WeakMap();
-    /** 一样就不动；换了也把焦点还给同一个按钮。 */
-    function put(node, html) {
-      if (was.get(node) === html) return;
-      const held = node.contains(document.activeElement) ? document.activeElement.dataset : null; was.set(node, html); node.innerHTML = html;
-      if (held?.act) node.querySelector(`[data-act="${held.act}"]${held.id ? `[data-id="${held.id}"]` : ""}`)?.focus({ preventScroll: true });
-    }
+    const btn = (op, text, cls = "", more = "") => `<button type="button" class="${cls}" data-act="metro-${op}"${more}>${text}</button>`;
     /** 站台画在画布上，键盘和读屏够不着。这里给每个站台配一个看不见的按钮，位置跟着图走。 */
     function platforms(s) {
       const B = map?.stations[at + 1], names_ = v => v.map(n => s.seats.find(x => x.seat === n)?.name || "有人").join("、");
@@ -300,7 +291,7 @@
       const wait = btn("close", icon("close", 17), "ico", ' title="收起来 (Esc)" aria-label="收起来"'), opts = (view === "draft" || view === "done" ? "" : btn("far", "看全图", "", ` aria-pressed="${far}"`)) + (mine ? btn("clear", "擦掉我画的") : "") + btn("night", icon(night ? "sun" : "moon", 17), "ico", ` title="${night ? "换成白天" : "换成夜间"}" aria-label="夜间" aria-pressed="${night}"`) + btn("sound", icon(Sound.on ? "sound" : "muted", 17), "ico", ` title="${Sound.on ? "关掉提示音" : "打开提示音"}" aria-label="提示音" aria-pressed="${Sound.on}"`) + (run && live() ? btn("cancel", sure ? "确定收班？" : "收班", sure ? "sure" : "") : "") + wait;
       for (const [q, v] of [["header small", small], ["header h2", big]]) { const n = $(q); if (n.textContent !== v) n.textContent = v; }
       put($("header p"), hint); put($(".mt-opts"), opts); put($(".mt-foot"), foot); platforms(s); $(".mt-dim").classList.toggle("on", dim); fill(); footH = -1;
-      const f = $(".mt-film"), id = view === "stop" && dim ? String(picked(s, at)) : ""; if (f.dataset.id !== id) { f.dataset.id = id; f.classList.toggle("on", Boolean(id)); if (id) { f.firstChild.getContext("2d").drawImage(poster(title(id)), 0, 0, 480, 680); f.lastChild.textContent = title(id); } }
+      const f = $(".mt-film"), id = view === "stop" && dim ? String(picked(s, at)) : "", img = id && covers?.get(find(id)), key = id + (img ? "*" : ""); if (f.dataset.id !== key) { f.dataset.id = key; f.classList.toggle("on", Boolean(id)); if (id) { f.firstChild.getContext("2d").drawImage(poster(title(id), img), 0, 0, 480, 680); f.lastChild.textContent = title(id); } }
       const t = $(".mt-ticket"); t.classList.toggle("on", view === "done"); if (view === "done") ticket(t, s, run);
     }
     function ticket(t, s, run) {
@@ -432,12 +423,14 @@
       named.forEach(([who, k], i) => { const text = clip(byPeople ? who + "的线" : who, 150); g.save(); g.translate(-16, -40 - 12.5 * m - (n - 1) * GAP / 2 - (named.length - 1 - i) * 31 * m); g.scale(m, m); g.fillStyle = tint(k); g.beginPath(); g.roundRect(0, -12.5, g.measureText(text).width + 24, 25, 12.5); g.fill(); g.fillStyle = "#fff"; g.fillText(text, 12, 5); g.restore(); });
       g.restore();
     }
+    /** 真封面只替看得见的站去要。 */
+    const art = (id, x) => { const [at_] = scr(x, 0); return at_ > -160 && at_ < W + 160 ? covers?.get(find(id)) : null; };
     function station(S, q, j) {
       const s = state(), many = S.stops.length > 1, past = !draft && S.i <= max(at, ride ? ride.to : -9), lost = many && past && hit(S.i) !== j, on = many && S.i === at + 1 && (view === "choose" || view === "lot"), hot = on && view === "choose" && s.me != null && mouse.seen && over() === j, col = tint(q.lines[0]), votes = on ? (lot ? lot.voters : s.voters)[j]?.length || 0 : 0;
       g.save(); g.translate(S.x, q.y); g.globalAlpha = lost ? .45 : 1; g.fillStyle = paper(); g.strokeStyle = lost ? "#b9b3a5" : ink(); platform(q.out.length, hot ? 19 : 15);
       const lift = (q.out.length - 1) * GAP / 2, id = S.kind === "blind" ? draft ? null : picked(s, S.i) : q.id, turning = S.kind === "blind" && now - flip < .3;
       if (id != null && !turning && !(S.kind === "blind" && ride?.to === S.i && now - flip < .3)) {
-        const cw = 96, ch = 136, up = (hot ? 7 : 0) + (lot && on && lot.at === j ? 10 : 0), top = -(ch + 30 + up + lift), it = find(id), { name, ep, part } = split(title(id)); g.save(); g.translate(-10, top); g.shadowColor = "rgba(14,16,24,.32)"; g.shadowBlur = (16 + up) * dpr * cam.z.x; g.shadowOffsetY = (9 + up * .6) * dpr * cam.z.x; g.fillStyle = col; g.beginPath(); g.roundRect(0, 0, cw, ch, 12); g.fill(); g.shadowColor = "transparent"; g.clip(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; g.drawImage(poster(title(id)), 0, 0, cw, ch); g.restore();
+        const cw = 96, ch = 136, up = (hot ? 7 : 0) + (lot && on && lot.at === j ? 10 : 0), top = -(ch + 30 + up + lift), it = find(id), { name, ep, part } = split(title(id)); g.save(); g.translate(-10, top); g.shadowColor = "rgba(14,16,24,.32)"; g.shadowBlur = (16 + up) * dpr * cam.z.x; g.shadowOffsetY = (9 + up * .6) * dpr * cam.z.x; g.fillStyle = col; g.beginPath(); g.roundRect(0, 0, cw, ch, 12); g.fill(); g.shadowColor = "transparent"; g.clip(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; card(g, title(id), art(id, S.x), 0, 0, cw, ch, quiet.matches); g.restore();
         if (on && (votes || lot && lot.at === j)) { g.strokeStyle = col; g.lineWidth = 5; g.beginPath(); g.roundRect(-15, top - 5, cw + 10, ch + 10, 16); g.stroke(); }
         if (!bare()) {
           const room = (many ? 168 : map.stations[S.i + 1]?.stops.length > 1 ? 140 : 196) / aim(), about = [ep && (part ? "P" + ep : `第 ${ep} 话`), it?.dur > 0 && time(it.dur)].filter(Boolean), who = owner(id); let y = 22; g.save(); g.translate(cw + 4, top + 4); g.scale(mag(), mag()); g.textAlign = "left"; g.fillStyle = ink(); const [size, ...lines] = lay(name, room); g.font = `900 ${size}px ${FONT}`; for (const line of lines) { g.fillText(line, 0, y); y += 25; } g.fillStyle = soft(); g.font = tiny(); y -= 3;
@@ -508,10 +501,11 @@
       return `<button type="button" class="mt-strip${idle ? "" : " on"}" data-act="metro-open" title="${tip}">${icon("metro", 16)}<b>今晚专线</b>${dots}<small>${idle ? "一站一站，大家一起选" : saying(s)}</small></button>`;
     }
     return { press, close, place, signal, strip, live, get visible() { return !el.hidden; }, get working() { return Boolean(draft) || !el.hidden; },
+      refreshArt() { if (!el.hidden) paintHud(); },
       /** 散场小票上带的一句。 */
       tonight() { const s = state(), all = s?.layers.filter(l => l.kind !== "rest").length, n = s?.path.filter(p => p.selected != null).length; return !n || !live() && s.phase !== "finished" ? "" : n < all ? `今晚第 ${n} 部，还有 ${all - n} 部` : `今晚 ${n} 部都看完了`; },
       /** 房间、片单或者播放有变化时叫一声。 */
-      changed() { arriveRoom(); aired(); for (const f of [...waits]) f(); if (!can()) { if (!el.hidden) close(); return; } if (!el.hidden || draft) sync(); count(); drive(); follow(); hear(); paintHud(); },
+      changed() { arriveRoom(); reel.follow(); for (const f of [...waits]) f(); if (!can()) { if (!el.hidden) close(); return; } if (!el.hidden || draft) sync(); count(); drive(); follow(); hear(); paintHud(); },
       destroy() { clearTimeout(bell); size.disconnect(); global.removeEventListener("storage", heardCall); cancelAnimationFrame(raf); Sound.close(); el.remove(); } };
   }
   global.YqkMetro = { create, sketch, chart };

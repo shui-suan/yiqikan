@@ -77,6 +77,9 @@ async def captions(player, pipe, folder):
     await value(pipe, "sub-text", lines["中文"])
     await value(pipe, "secondary-sub-text", lines["日本語"])
     await player.until("q('#subtitle-list [data-second=\"%d\"]').getAttribute('aria-pressed')==='true'" % up, 4)
+    names = await player.js("Array.from(document.querySelectorAll('#subtitle-list [data-track]'), b => b.textContent)")
+    assert names == [f"{up} · 日本語.srt", f"{down} · 中文.srt"], names
+    assert str(folder) not in await player.js("document.body.innerText")
     await shot(player, "两条字幕")
     if os.environ.get("YQK_SHOTS"):                          # 藏着的窗口停着时不重画，请播放器自己连字幕一起截
         await pipe.command("screenshot-to-file", str(Path(os.environ["YQK_SHOTS"]) / "本机-两条字幕-画面.png"), "window")
@@ -149,6 +152,9 @@ async def dub(player, pipe, folder):
     assert await pipe.get("current-tracks/audio/external") is True
     await player.until("q('#audio-list [aria-pressed=true]')?.dataset.voice==='2'", 6)
     assert await player.js("document.querySelectorAll('#audio-list [data-voice]').length") == 2
+    names = await player.js("Array.from(document.querySelectorAll('#audio-list [data-voice] > span'), s => s.textContent)")
+    assert names == ["配音.wav", "导演讲解.wav"], names
+    assert str(folder) not in await player.js("document.body.innerText")
     await shot(player, "本机音轨")
     await click(player, "#yqk-tools [data-action=close]")
     print("通过  拖进来的本机音轨马上换上，声音列表跟着变")

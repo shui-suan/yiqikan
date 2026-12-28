@@ -1,8 +1,9 @@
-/* 大画面选片共用的几样：没有封面时现排的海报、像素小人、弹簧、抽签的走法、很轻的提示音。 */
+/* 大画面选片共用的几样：海报、像素小人、弹簧、抽签的走法、房间放到哪了、很轻的提示音。 */
 (function (global) {
   "use strict";
   const { floor, round, ceil, min, max, abs, sin, cos, PI, hypot, pow } = Math;
   const clamp = (v, a = 0, b = 1) => max(a, min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
+  const COLORS = ["#ff6a26", "#3f8cff", "#ff4f93", "#12a577", "#8a5cf6", "#dc9a00", "#0fa3b8", "#e5484d"];       // 席位的颜色，编号和信号里的 color 一致
   const FONT = '"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif', NUM = 'Bahnschrift,"Segoe UI",sans-serif';
   const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const seeded = n => () => (n = (n * 16807) % 2147483647) / 2147483647;
@@ -62,26 +63,50 @@
     for (const b of bits) { const line = out.at(-1) + b; if (!out.at(-1) || g.measureText(line.trimEnd()).width <= room) out[out.length - 1] = line; else out.push(b.trimStart()); }
     return out.map(l => l.trimEnd()).filter(Boolean);
   }
+  /** 片名写在 y 往下 high 这么高的地方，字能多大就多大。放不下的省略。 */
+  function headline(g, name, y, high, size) {
+    let lines = [];
+    for (; ; size -= 3) { g.font = `900 ${size}px ${FONT}`; lines = wrap(g, name, W - 34); if (size < 19 || lines.length * size * 1.14 <= high && lines.every(l => g.measureText(l).width <= W - 34)) break; }
+    if (lines.length * size * 1.14 > high) { lines = lines.slice(0, max(1, floor(high / size / 1.14))); lines[lines.length - 1] = lines.at(-1).slice(0, -1) + "…"; }
+    if (lines.length > 1 && !/[A-Za-z]/.test(name) && !lines.at(-1).endsWith("…")) { const all = [...name], per = ceil(all.length / lines.length); lines = lines.map((_, i) => all.slice(i * per, i * per + per).join("")); }       // 每行字数匀一点，不落单
+    g.textBaseline = "alphabetic"; g.textAlign = "left"; lines.forEach((l, i) => g.fillText(l, 17, y + size * .92 + i * size * 1.14));
+  }
   let grain = null;
-  const printed = new Map();
-  /** 按片名排一张，480×680。同一个片名每次都一样。 */
-  function poster(title) {
+  const printed = new Map(), dressed = new WeakMap();
+  /** 480×680 的一张。没有封面就按片名现排，同一个片名每次都一样；有封面就把图放上去。 */
+  function poster(title, cover) {
+    if (cover) { let made = dressed.get(cover); if (!made) dressed.set(cover, made = new Map()); if (!made.has(title)) made.set(title, dress(title, cover)); return made.get(title); }
     if (printed.has(title)) { const c = printed.get(title); printed.delete(title); printed.set(title, c); return c; }
     const { name, ep } = split(title), n = hash(name), r = seeded(n), c = INKS[n % INKS.length], out = canvas(W * 2, H * 2), g = out.getContext("2d");
     g.scale(2, 2);
     SCENES[floor(n / 11) % SCENES.length](g, c, r);
-    g.fillStyle = c[3]; g.textBaseline = "alphabetic"; g.textAlign = "left";
-    let size = 62, lines = [];
-    for (; size > 15; size -= 3) { g.font = `900 ${size}px ${FONT}`; lines = wrap(g, name, W - 34); if (lines.length * size * 1.14 <= 124 && lines.every(l => g.measureText(l).width <= W - 34)) break; }
-    if (lines.length * size * 1.14 > 124) { lines = lines.slice(0, floor(124 / size / 1.14)); lines[lines.length - 1] = lines.at(-1).slice(0, -1) + "…"; }
-    if (lines.length > 1 && !/[A-Za-z]/.test(name) && !lines.at(-1).endsWith("…")) { const all = [...name], per = ceil(all.length / lines.length); lines = lines.map((_, i) => all.slice(i * per, i * per + per).join("")); }       // 每行字数匀一点，不落单
-    lines.forEach((l, i) => g.fillText(l, 17, 16 + size * .92 + i * size * 1.14));
+    g.fillStyle = c[3]; headline(g, name, 16, 124, 62);
     if (ep) { g.font = `700 ${ep.length > 2 ? 66 : 84}px ${NUM}`; g.textAlign = "right"; g.fillText(ep, W - 15, H - 18); }
     if (!grain) { grain = canvas(W, H); const q = grain.getContext("2d"), d = q.createImageData(W, H), s = seeded(5); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = s() < .5 ? 0 : 255; d.data[i + 3] = 9; } q.putImageData(d, 0, 0); }
     g.drawImage(grain, 0, 0, W, H);
     if (printed.size >= 40) printed.delete(printed.keys().next().value);
     printed.set(title, out);
     return out;
+  }
+
+  /** 有真封面的：上面放图，下面从封面里取个颜色打底写片名，和现排的一样大。 */
+  function dress(title, cover) {
+    const { name, ep } = split(title), out = canvas(W * 2, H * 2), g = out.getContext("2d"), high = 186, tiny = canvas(8, 8), q = tiny.getContext("2d", { willReadFrequently: true });
+    q.drawImage(cover, 0, 0, 8, 8);
+    const d = q.getImageData(0, 4, 8, 4).data, sum = [0, 0, 0]; for (let i = 0; i < d.length; i++) if (i % 4 < 3) sum[i % 4] += d[i] / (d.length / 4) / 255;
+    const top = max(...sum), low = min(...sum), gap = top - low, [r, v, b] = sum, hue = !gap ? 0 : top === r ? (v - b) / gap * 60 : top === v ? 120 + (b - r) / gap * 60 : 240 + (r - v) / gap * 60, base = `${round((hue + 360) % 360)} ${round(clamp(gap / max(.01, top) * .9, .06, .62) * 100)}%`;
+    g.scale(2, 2); g.fillStyle = `hsl(${base} 17%)`; g.fillRect(0, 0, W, H);
+    const w = cover.naturalWidth, h = cover.naturalHeight, z = max(W / w, high / h); g.imageSmoothingQuality = "high"; g.drawImage(cover, (w - W / z) / 2, (h - high / z) / 2, W / z, high / z, 0, 0, W, high);
+    const f = g.createLinearGradient(0, high - 46, 0, high); f.addColorStop(0, `hsl(${base} 17% / 0)`); f.addColorStop(1, `hsl(${base} 17%)`); g.fillStyle = f; g.fillRect(0, high - 46, W, 47);
+    g.fillStyle = "#fff"; headline(g, name, high + 6, ep ? 84 : 118, 44);
+    if (ep) { g.font = `700 ${ep.length > 2 ? 44 : 54}px ${NUM}`; g.textAlign = "right"; g.fillStyle = `hsl(${base} 72%)`; g.fillText(ep, W - 15, H - 15); }
+    return out;
+  }
+  /** 把这部的海报画进一格。封面刚取到时慢慢换上，不突然跳一下。 */
+  function card(g, title, cover, x, y, w, h, calm) {
+    const k = !cover ? 0 : calm ? 1 : clamp((performance.now() - cover.born) / 400), a = g.globalAlpha;
+    if (k < 1) g.drawImage(poster(title), x, y, w, h);
+    if (k) { g.globalAlpha = a * k; g.drawImage(poster(title, cover), x, y, w, h); g.globalAlpha = a; }
   }
 
   // ---------------------------------------------------------------- 小人：和放映厅同一套行走图
@@ -102,6 +127,23 @@
     return p >= 1 ? { step: result.steps, at: result.winner - 1, over: true } : { step, at: (result.seed % n + step) % n, over: false };
   }
 
+  /** 房间里放到哪了。换片时编号先到，时钟晚一步，这中间的「放完了」说的是上一部：编号换了而时钟还是刚才那个，就先不算数。 */
+  function reel(st) {
+    let airing, stale, beat;
+    const tick = () => st.room.clock?.rev ?? st.room.clock, current = () => String(st.room.currentItemId ?? ""), settled = () => tick() !== stale, finished = () => st.room.clock?.ended === true && settled();
+    return { current, settled, finished, free: () => !current() || finished(),
+      follow() { const t = tick(); if (airing !== current()) { stale = airing !== undefined && t === beat ? t : undefined; airing = current(); } beat = t; },
+      reset() { airing = stale = beat = undefined; } };
+  }
+
+  const was = new WeakMap();
+  /** 换一段网页，一样就不动；换了也把焦点还给同一个按钮。 */
+  function put(node, html) {
+    if (was.get(node) === html) return;
+    const held = node.contains(document.activeElement) ? document.activeElement.dataset : null; was.set(node, html); node.innerHTML = html;
+    if (held?.act) node.querySelector(`[data-act="${held.act}"]${held.id ? `[data-id="${held.id}"]` : ""}`)?.focus({ preventScroll: true });
+  }
+
   // ---------------------------------------------------------------- 提示音：现场合成，很轻，能关
   const KEY = "yqk.show.sound";
   const Sound = {
@@ -113,5 +155,5 @@
     tick(k = 0) { this.tone(1500 + k * 500, 0, .035, .035); }, pop() { this.tone(420, 0, .12, .05, 1.9); }, ding() { [784, 1175, 1568].forEach((f, i) => this.tone(f, i * .07, .8, .04)); }, go() { this.tone(180, 0, .5, .055, 2.4); [523, 784].forEach((f, i) => this.tone(f, .08 + i * .06, .6, .035)); }, ping() { this.tone(980, 0, .22, .035, 1.25); },
     close() { this.ctx?.close().catch(() => {}); this.ctx = null; },
   };
-  global.YqkKit = { Spring, poster, brief, split, series, sheet, doll, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
+  global.YqkKit = { COLORS, Spring, canvas, poster, card, reel, put, brief, split, series, sheet, doll, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
 })(window);

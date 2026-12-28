@@ -53,7 +53,7 @@ def programs(group, env):
         yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
         yield test("multi", "--strict")
     if group == "web":
-        for name in ("bridge.test.mjs", "browser-send.test.mjs", "desktop-ui.cjs", "avatar-market.cjs",
+        for name in ("bridge.test.mjs", "browser-send.test.mjs", "desktop-ui.cjs", "remote-ui.cjs", "avatar-market.cjs",
                      "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "replay-studio.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
@@ -128,6 +128,7 @@ def programs(group, env):
         yield desktop("series")
         yield desktop("ballot")
         yield desktop("metro")
+        yield desktop("spot")
         yield desktop("title")
         yield desktop("tools")
         yield desktop("local")

@@ -99,10 +99,10 @@ async def verify(host, player, guest, viewer, origin):
         page, who = ((host, "房主"), (guest, "客人"))[n % 2]
         await page.js("hallCall('add',%s)" % json.dumps(dict(input="%s/clip%d.mkv" % (origin, n), title="%s的片 第%02d话" % (who, n // 2 + 1), play=False)))
         await host.until("room.count===%d||room.playlist_total===%d||document.querySelectorAll('#yqk-landing .yqk-row').length>=%d" % (n + 2, n + 2, n + 2), 8)
-    await host.until("!!q('.mt-strip')?.offsetWidth", 10)
+    await host.until("!!q('[data-act=metro-open]')?.offsetWidth", 10)
     assert not await guest.js("!!q('[data-act=metro-open]')"), "还没发车，成员这边没有入口"
     # 在面板里点开，图摆在放映窗里
-    await click(host, ".mt-strip")
+    await click(host, "[data-act=metro-open]")
     await says(player, text="今晚专线")
     assert await host.js(OPEN) is False and await viewer.js("room.coop.phase") == "idle", "先摆给自己看"
     await press(player, "blind")
@@ -150,12 +150,12 @@ async def verify(host, player, guest, viewer, origin):
     print("通过  放完两边画面上都摊开线路图，客人的荧光笔传到房主那边，两人站到一起就发车，选中的那部两边同时开场")
 
     # 不等放完就去中场，写两句
-    await click(host, ".mt-strip")
+    await click(host, "[data-act=metro-open]")
     await says(player, text="正在放")
     await done(host)
     for page in everyone:
         await page.until("room.coop.phase==='resting' && room.afterglow.phase==='open'", 8)
-    await click(guest, ".mt-strip")
+    await click(guest, "[data-act=metro-open]")
     await says(player, viewer, text="中场小憩")
     for page, text in ((viewer, "路灯那段太会了"), (player, "片尾曲一响我就没忍住")):
         await page.js("{const f=q('.mt-slot form');f.elements.text.value=%s;f.requestSubmit()}" % json.dumps(text))
