@@ -4777,6 +4777,36 @@ check("大家一起跳片头：没标片头时按房间时间回来，换算成�
   assert.deepEqual(await p.evaluate(() => { const { seconds, smart, scope } = args("control.skip_intro")[0]; return [seconds, smart, scope]; }), [90, true, "room"]);
 });
 
+check("画面微调合并滑杆事件，保持预设，构图百分比和一键还原取播放器实际值", async (p, act, choose) => {
+  await tuned(p, choose);
+  await p.evaluate(() => {
+    const base = { brightness: 0, contrast: -5, gamma: 1, saturation: 2, panscan: 0, zoom: 1, preset: true };
+    let tuning = { ...base };
+    stub["control.video_view"] = ({ entry, reset, ...patch }) => {
+      tuning = reset ? { ...base } : { ...tuning, ...patch };
+      return { entry, aspect: "original", rotation: 0, tuning };
+    };
+  });
+  await p.click("#yqk-btn-brightness");
+  await p.waitForSelector("#adjust-contrast");
+  assert.equal(await p.inputValue("#adjust-contrast"), "-5");
+  assert.match(await p.innerText("#yqk-tools"), /调色叠加在预设上/);
+  await p.evaluate(() => {
+    for (const [key, n] of [["contrast", 10], ["contrast", 20], ["contrast", 30], ["zoom", 135], ["panscan", 70]]) {
+      const el = document.querySelector("#adjust-" + key);
+      el.value = n;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  await p.waitForFunction(() => args("control.video_view").some(x => x.panscan === .7));
+  assert.deepEqual(await p.evaluate(() => args("control.video_view")), [{}, { contrast: 10 }, { contrast: 30 }, { zoom: 1.35 }, { panscan: .7 }]);
+  assert.equal(await p.evaluate(() => args("control.brightness").length), 0);
+  await p.click("#yqk-tools [data-action=reset]");
+  await p.waitForFunction(() => document.querySelector("#adjust-contrast").value === "-5");
+  assert.equal(await p.inputValue("#adjust-zoom"), "100");
+  assert.deepEqual(await p.evaluate(() => args("control.video_view").at(-1)), { reset: true });
+});
+
 check("画面比例和旋转以播放器回的为准，没调成就回到原样，换片还原，亮度照旧能拖", async (p, act, choose) => {
   await tuned(p, choose);
   await p.click("#yqk-btn-brightness");

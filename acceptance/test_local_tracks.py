@@ -123,51 +123,92 @@ async def exercise(root, server):
             path.with_suffix(".zh.srt").write_bytes(srt("中文外挂字幕").encode("gbk"))
         await open_paused(b, movie)
         await check_captions(b, root)
+        await b.clear_overlay("danmaku/danmaku")
         await submit(b, "control.audio_track", entry=b.entry, id=2)
+        await submit(b, "control.audio_delay", entry=b.entry, step=-.1)
         state = await submit(b, "control.subtitles")
         sid = next(t["id"] for t in state["tracks"] if t["language"] == "en")
+        second = next(t["id"] for t in state["tracks"] if t["language"] == "zh")
         await submit(b, "control.subtitle", entry=b.entry, id=sid)
+        await submit(b, "control.secondary_subtitle", entry=b.entry, id=second)
         await submit(b, "control.subtitle", entry=b.entry, delay=.35)
         await submit(b, "control.subtitle", entry=b.entry, visible=False)
         await submit(b, "control.track_preferences", audio="ja", subtitle="zho")
         assert await b.mpv.get("aid") == 2 and await b.mpv.get("sub-delay") == .35
+        assert await b.mpv.get("audio-delay") == -.1 and await b.mpv.get("secondary-sid") == second
         copies = [Path(c.path) for c in b._caption_files.values() if c.folder]
         assert copies and all(p.exists() for p in copies)
         await open_paused(b, other)
         assert not any(p.exists() for p in copies)
         assert await b.mpv.get("aid") == 1 and await b.mpv.get("sub-delay") == 0
+        assert await b.mpv.get("audio-delay") == 0 and not await b.mpv.get("secondary-sid")
         assert await b.mpv.get("sub-visibility") is True
         await cue(b, "中文外挂字幕")
         state = await submit(b, "control.subtitles")
         assert state["encoding"] == "GB18030" and state["converted"] and len(state["tracks"]) == 2
-        print("ok  next episode used preferred languages, converted auto-loaded GBK, reset delay and cleaned copies")
+        print("ok  next episode used preferred languages, reset both delays, dropped secondary and cleaned copies")
         auto = Path(b._caption_files[await b.mpv.get("sid")].path)
         assert auto.exists()
     assert not auto.exists()
+    async with player("private") as (b, _):
+        b.history.enabled = False
+        profile = root / "profile" / track_preferences.FILENAME
+        previous = profile.read_bytes()
+        await b.mpv.set("audio-delay", .125)  # player baseline should also survive a temporary edit
+        await open_paused(b, movie)
+        assert await b.mpv.get("audio-delay") == .125 and not await b.mpv.get("secondary-sid")
+        await cue(b, "中文外挂字幕")
+        state = await submit(b, "control.subtitles")
+        second = next(t["id"] for t in state["tracks"] if t["language"] == "en")
+        await submit(b, "control.secondary_subtitle", entry=b.entry, id=second)
+        await submit(b, "control.audio_delay", entry=b.entry, step=.05)
+        assert await b.mpv.get("audio-delay") == .175 and await b.mpv.get("secondary-sid") == second
+        await open_paused(b, other)
+        assert await b.mpv.get("audio-delay") == .125 and not await b.mpv.get("secondary-sid")
+        assert profile.read_bytes() == previous
+        print("ok  history disabled ignored saved choices, preserved player baseline and left profile unchanged")
     async with player("restart") as (b, _):
         assert await submit(b, "control.track_preferences") == {"audio": "ja", "subtitle": "zho"}
         await open_paused(b, movie)
         assert await b.mpv.get("aid") == 2 and await b.mpv.get("sub-delay") == .35
+        assert (await submit(b, "control.audio_delay", entry=b.entry))["delay"] == -.1
         assert await b.mpv.get("sub-visibility") is False
         await submit(b, "control.subtitle", entry=b.entry, visible=True)
         await cue(b, "English")
-        print("ok  same movie after process restart restored specific audio, caption, visibility and 350 ms")
+        assert await b.mpv.get("secondary-sub-text") == "中文外挂字幕"
+        try:
+            await b.set_overlay("danmaku/danmaku", str(root / "overlay.ass"), "弹幕")
+        except BridgeError as exc:
+            assert exc.code == "SUBTITLE_BUSY"
+        else:
+            raise AssertionError("restored secondary was replaced by danmaku")
+        print("ok  restart restored audio track, -100 ms audio, +350 ms hidden caption and second cue, blocked overlay")
+        await submit(b, "control.secondary_subtitle", entry=b.entry, id=None)
+        await submit(b, "control.audio_delay", entry=b.entry, reset=True)
         external = root / "private-ambiguous.srt"
         await add(b, external, encoding="Big5")
         await submit(b, "control.subtitle", entry=b.entry, delay=-.2)
         await open_paused(b, other)
         await open_paused(b, movie)
         assert await b.mpv.get("sub-delay") == 0
+        assert await b.mpv.get("audio-delay") == 0 and not await b.mpv.get("secondary-sid")
+        print("ok  explicit secondary off and audio sync reset persisted across a reload")
         state = await add(b, external)
         assert state["delay"] == -.2 and state["encoding"] == "Big5"
         await cue(b, "繁體中文")
+        second = next(t["id"] for t in state["tracks"] if t["language"] == "en")
+        await submit(b, "control.secondary_subtitle", entry=b.entry, id=second)
+        await submit(b, "control.audio_delay", entry=b.entry, step=.05)
         data = (root / "profile" / track_preferences.FILENAME).read_text(encoding="utf-8")
         assert track_preferences.valid_settings(json.loads(data))
+        row = json.loads(data)["items"][0]
+        assert row["audio_delay"] == .05 and row["secondary"]["id"] == second
         for marker in ("private", "sensitive", "片源", "字幕", "UTF-16", "yqk-sub-", ".mkv", ".srt"):
             assert marker not in data
         await submit(b, "control.track_preferences", clear=True)
         await open_paused(b, movie)
         assert await b.mpv.get("aid") == 1 and await b.mpv.get("sub-delay") == 0
+        assert await b.mpv.get("audio-delay") == 0 and not await b.mpv.get("secondary-sid")
         await cue(b, "中文外挂字幕")
         print("ok  manual re-add restored -200 ms, opaque profile, clear kept language defaults")
         await subfolders(b, root, movie, other)
@@ -197,16 +238,30 @@ async def subfolders(b, root, movie, other):
     await cue(b, "中文外挂字幕")
     second = next(t for t in state["tracks"] if t["language"] == "jpn")
     assert second["encoding"] == "Shift-JIS" and second["converted"]
+    primary = next(t["id"] for t in state["tracks"] if t["selected"])
+    state = await submit(b, "control.subtitle", entry=b.entry, id=second["id"], encoding="Shift-JIS")
+    second = next(t for t in state["tracks"] if t["selected"])
+    await submit(b, "control.subtitle", entry=b.entry, id=primary)
     await submit(b, "control.secondary_subtitle", entry=b.entry, id=second["id"])
     await cue(b, "中文外挂字幕")
     assert await b.mpv.get("secondary-sub-text") == "日本語の字幕です"
-    await submit(b, "control.secondary_subtitle", entry=b.entry, id=None)
-    assert len((await add(b, jp))["tracks"]) == 2
-    await submit(b, "control.subtitle", entry=b.entry, delay=.3)
     await open_paused(b, other)
     episode.with_suffix(".en.srt").write_text(srt("English"), encoding="utf-8")
     await open_paused(b, episode)
     state = await submit(b, "control.subtitles")
+    assert len(state["tracks"]) == 3
+    assert [t["local_title"] for t in state["tracks"] if t["secondary"]] == [jp.name]
+    assert b._caption_files[state["secondary_id"]].requested == "Shift-JIS"
+    await cue(b, "中文外挂字幕")
+    assert await b.mpv.get("secondary-sub-text") == "日本語の字幕です"
+    print("ok  dual captions followed original files across reordered snapshots, preserved secondary encoding")
+    await submit(b, "control.secondary_subtitle", entry=b.entry, id=None)
+    assert len((await add(b, jp))["tracks"]) == 3
+    await submit(b, "control.subtitle", entry=b.entry, delay=.3)
+    await open_paused(b, other)
+    await open_paused(b, episode)
+    state = await submit(b, "control.subtitles")
+    assert state["secondary_id"] is None
     assert len(state["tracks"]) == 3 and state["encoding"] == "Shift-JIS" and state["delay"] == .3
     await cue(b, "日本語の字幕です")
     assert zh.read_bytes() == zh_raw and jp.read_bytes() == jp_raw

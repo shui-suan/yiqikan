@@ -89,7 +89,8 @@
       jumped: (from, to) => jump?.seeked(from, to) });
     const chapters = window.YqkChapters?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() { booked(); opening(); },
       landed(from, to, undo, name) { if (jump) jump.landed(to, undo, name); else notice("跳到 " + (name || fmtTime(to))); } });
-    const tune = window.YqkTune?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), voices: () => readAudio() });
+    const tune = window.YqkTune?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), voices: () => readAudio(),
+      slider: (...args) => slider(...args), paint, refreshed: () => refreshSlider() });
     const episode = window.YqkEpisode?.create({ st, client, button: $("#yqk-btn-next"), redraw: () => mini(), showToast, dropToast });
     const align = window.YqkAlign?.create({ st, client, notice, showToast });
     let low = false;                                       // 横幅是默契加速的那条
@@ -284,7 +285,7 @@
       volume.classList.toggle("is-muted", muted);
       volume.setAttribute("aria-pressed", String(muted));
       volume.title = (pb.muted ? "已静音 · 点击取消静音（M）" : "音量 " + Math.round(pb.volume ?? 100) + "% · 点击静音（M）") + " · 悬停调音量 / 右半边滚轮";
-      brightness.title = "画面亮度 " + (pb.brightness ?? 0) + " · 画面左半边滚轮";
+      brightness.title = "画面亮度 " + (pb.brightness ?? 0) + " · 左半边滚轮调亮度" + (tune?.can.view() ? " · 点击调色与构图" : "");
       if (switching && pb.entry !== switching.entry) stopSwitching();
       else if (switching && (pb.vid != null ? pb.vid === switching.id : pb.height === switching.height)) {
         const { label } = switching;
@@ -871,7 +872,8 @@
           (st.room.active ? '<small class="tool-rate-meta yqk-num"></small>' : "") + '<div class="play-box" tabindex="-1"></div>';
       } else if (kind === "volume" || kind === "brightness") {
         const sound = kind === "volume";
-        body = slider(kind, sound ? "播放器音量" : "视频亮度", sound ? 0 : -100, 100, 0, sound ? "%" : "") +
+        body = slider(kind, sound ? "播放器音量" : "亮度", sound ? 0 : -100, 100, 0, sound ? "%" : "") +
+          (sound ? "" : '<div class="tune-colors" hidden></div>') +
           '<div class="tool-row"><small>' + (sound ? "点击图标静音 · 右半边滚轮" : "在画面左半边滚动滚轮") +
           '</small><button class="yqk-btn sm plain" data-action="reset"></button></div>' + (sound ? "" : '<div class="picture-box" tabindex="-1"></div>');
       } else if (kind === "quality") body = '<div id="quality-rows">正在读取片源…</div>';
@@ -930,7 +932,7 @@
         paint(input);
       }
       panel.querySelector("[data-action=reset]").textContent =
-        menu === "brightness" ? "重置" : st.playback.muted ? "取消静音" : "静音";
+        menu === "brightness" ? (tune?.hasLevels() ? "还原画面" : "重置") : st.playback.muted ? "取消静音" : "静音";
     }
     async function adjust(name, value) {
       queued[name] = value;
@@ -1234,6 +1236,7 @@
       if (menu === "align") return;
       if (input.type !== "range" || menu === "hall") return;
       paint(input);
+      if (input.dataset.grade) return tune.grade(input);
       if (menu === "brightness" || menu === "volume") adjust(menu, +input.value);
     });
     on(panel, "click", async e => {
@@ -1287,6 +1290,11 @@
           case "close": close(); break;
           case "reset":
             if (menu === "volume") mute();
+            else if (tune?.hasLevels()) {
+              delete queued.brightness;
+              wheelAt = -Infinity;
+              tune.restore();
+            }
             else adjust("brightness", 0);
             break;
           case "market":

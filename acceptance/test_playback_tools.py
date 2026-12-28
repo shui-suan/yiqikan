@@ -46,6 +46,14 @@ async def exercise(host, peer, room, url, embedded):
             assert (await ask("video_view", aspect=aspect))["aspect"] == aspect
         for turn in (90, 180, 270, 0):
             assert (await ask("video_view", rotation=turn))["rotation"] == turn
+        before = (await ask("video_view"))["tuning"]
+        for name, number in (("contrast", 16), ("saturation", -11), ("gamma", 12),
+                             ("panscan", .65), ("zoom", 1.35)):
+            tuned = (await ask("video_view", **{name: number}))["tuning"]
+            assert abs(tuned[name] - number) < .0001, (name, tuned)
+            assert await peer.mpv.get("video-zoom" if name == "zoom" else name) == 0
+        assert (await ask("video_view", reset=True))["tuning"] == before
+        print("PASS personal color levels, panscan, 135% zoom, restore with peer untouched")
         binding = dict(room_session=sync._room_session, room_item_id=str(sync.current))
         info = await ask("chapters")
         print("chapter-list", info)

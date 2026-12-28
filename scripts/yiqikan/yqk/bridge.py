@@ -2180,8 +2180,8 @@ class Bridge:
                 low = 0 if what == "volume" else -100
                 if type(value) not in (int, float) or not low <= value <= 100:
                     raise BridgeError("BAD_REQUEST", "调节值超出范围")
-                if what == "brightness" and self.market and self.market.presets:
-                    await self.market.presets.set_brightness(round(value))
+                if what == "brightness":
+                    await self.playback_tools.brightness(round(value))
                 else:
                     await self.mpv.command("set_property", what, round(value))
                 if what == "volume" and value > 0 and self.m.get("mute"):

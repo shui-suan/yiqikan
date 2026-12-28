@@ -159,6 +159,150 @@ class Preferences(unittest.IsolatedAsyncioTestCase):
     async def call(self, origin="entry:desktop", **args):
         return await self.b.command("control.track_preferences", args, origin)
 
+    def player(self):
+        self.b.frame_ready = True
+        other = dict(self.subtitle, id=3, lang="eng", title="PrivateTitle")
+        state = {"track-list": [self.audio, self.subtitle, other], "aid": 1, "audio-delay": 0.,
+                 "sid": 2, "secondary-sid": False, "sub-delay": 0., "secondary-sub-visibility": True}
+
+        async def write(prop, value):
+            state[prop.removeprefix("file-local-options/")] = value
+            return True
+
+        async def command(action, prop, *args):
+            if action == "get_property":
+                return state.get(prop)
+            self.assertEqual(action, "set_property")
+            await write(prop, *args)
+
+        self.b.mpv.get = AsyncMock(side_effect=state.get)
+        self.b.mpv.set = AsyncMock(side_effect=write)
+        self.b.mpv.command = AsyncMock(side_effect=command)
+        return state
+
+    async def adjust(self, kind, **args):
+        return await self.b.command("control." + kind, dict(entry=self.b.entry, **args), "entry:desktop")
+
+    async def test_legacy_row_and_new_fields_are_strictly_validated(self):
+        await prefs.remember(self.b, "audio", self.audio)
+        await prefs.remember(self.b, "subtitle", self.subtitle, encoding="auto", visible=True, delay=.2)
+        before = json.loads(self.file.read_text(encoding="utf-8"))
+        old = before["items"][0]
+        self.assertEqual(set(old), {"key", "audio", "subtitle"})
+        self.assertTrue(prefs.valid_settings(before))
+        self.player()
+        await self.adjust("audio_delay", step=.05)
+        await self.adjust("secondary_subtitle", id=3)
+        text = self.file.read_text(encoding="utf-8")
+        for private in ("secret", "privatetitle", "eng", "zho", "mkv"):
+            self.assertNotIn(private, text.lower())
+        data = json.loads(text)
+        self.assertTrue(prefs.valid_settings(data))
+        row, = data["items"]
+        self.assertEqual({k: row[k] for k in old}, old)
+        self.assertEqual(row["audio_delay"], .05)
+        second = row["secondary"]
+        self.assertEqual(set(second), {"id", "tag", "encoding"})
+        for invalid in (10.001, -11, "0", False, None, float("inf"), float("nan"), 10**500, {}):
+            self.assertFalse(prefs.valid_settings(dict(data, items=[dict(row, audio_delay=invalid)])))
+        for invalid in (None, False, [], {}, dict(second, tag="path"), dict(second, path="secret"),
+                        dict(second, id=True), dict(second, encoding=[]), dict(second, encoding="arbitrary")):
+            self.assertFalse(prefs.valid_settings(dict(data, items=[dict(row, secondary=invalid)])))
+        await self.adjust("audio_delay", reset=True)
+        await self.adjust("secondary_subtitle", id=None)
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), before)
+
+    async def test_independent_choices_without_pinning_other_tracks(self):
+        state = self.player()
+        await self.adjust("audio_delay")
+        self.assertFalse(self.file.exists())
+        await self.adjust("audio_delay", step=-.1)
+        self.b.mpv.set.assert_awaited_once_with("file-local-options/audio-delay", -.1)
+        self.assertEqual(set((await prefs.read(self.b))[1]), {"key", "audio_delay"})
+        await self.adjust("secondary_subtitle", id=3)
+        self.assertEqual(set((await prefs.read(self.b))[1]), {"key", "audio_delay", "secondary"})
+        state.update({"audio-delay": 0, "secondary-sid": False})
+        self.b._share_source = (33, self.movie, str(self.root / "next.mkv"))
+        await subtitles.restore(self.b)
+        self.assertEqual(state["audio-delay"], 0)
+        self.assertIs(state["secondary-sid"], False)
+        self.b._share_source = (33, self.movie, self.movie)
+        await subtitles.restore(self.b)
+        self.assertEqual(state["audio-delay"], -.1)
+        self.assertEqual(state["secondary-sid"], 3)
+        await self.adjust("audio_delay", step=.1)
+        self.assertEqual(set((await prefs.read(self.b))[1]), {"key", "secondary"})
+        await self.adjust("secondary_subtitle", id=None)
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["items"], [])
+
+    async def test_secondary_requires_matching_identity_and_free_slot(self):
+        state = self.player()
+        await self.adjust("secondary_subtitle", id=3)
+        original = state["track-list"][-1]
+        state["track-list"][-1] = dict(original, lang="jpn")
+        state["secondary-sid"] = False
+        await subtitles.restore(self.b)
+        self.assertIs(state["secondary-sid"], False)  # same ID, wrong stream
+        state["track-list"].append(dict(original, id=4))
+        state["secondary-sid"] = 3
+        await subtitles.restore(self.b)
+        self.assertEqual(state["secondary-sid"], 3)  # native second caption already in use
+        self.b._overlays["danmaku"] = subtitles.Overlay("hidden.ass", 5, True, "strip", False)
+        state["secondary-sid"] = False
+        await subtitles.restore(self.b)
+        self.assertIs(state["secondary-sid"], False)
+        self.b._overlays.clear()
+        state["sid"] = 4
+        await subtitles.restore(self.b)
+        self.assertIs(state["secondary-sid"], False)
+        state["sid"] = False
+        await subtitles.restore(self.b)
+        self.assertEqual(state["secondary-sid"], 4)  # new ID, same stream, no primary
+        self.assertIs(state["sid"], False)
+
+    async def test_reject_unconfirmed_or_stale_changes_before_save(self):
+        state = self.player()
+        self.b.mpv.set = AsyncMock(return_value=True)
+        with self.assertRaises(BridgeError) as err:
+            await self.adjust("audio_delay", step=.1)
+        self.assertEqual(err.exception.code, "PLAYER_UNAVAILABLE")
+        self.assertFalse(self.file.exists())
+        state = self.player()
+        for kind, args in (("audio_delay", dict(step=.1)), ("secondary_subtitle", dict(id=3))):
+            self.b._native_entry_matches = AsyncMock(
+                side_effect=lambda *_: state["audio-delay"] == 0 and not state["secondary-sid"])
+            with self.assertRaises(BridgeError) as err:
+                await self.adjust(kind, **args)
+            self.assertEqual(err.exception.code, "STALE_MEDIA")
+            self.assertFalse(self.file.exists())
+            state["audio-delay"] = 0
+
+    async def test_opt_out_live_substitute_and_external_engine(self):
+        state = self.player()
+        await self.adjust("audio_delay", step=.1)
+        await self.adjust("secondary_subtitle", id=3)
+        saved = self.file.read_bytes()
+        for mode in ("no_history", "live", "substitute", "vlc"):
+            with self.subTest(mode=mode):
+                self.b.history.enabled = mode != "no_history"
+                self.b.live_window.live = mode == "live"
+                self.b._substitute_entries.clear()
+                if mode == "substitute":
+                    self.b._substitute_entries.append(self.b.entry)
+                state.update({"audio-delay": 0, "secondary-sid": False})
+                if mode == "vlc":
+                    self.b.engine = "vlc"
+                await subtitles.restore(self.b)
+                self.assertEqual(state["audio-delay"], 0)
+                self.assertIs(state["secondary-sid"], False)
+                await self.adjust("audio_delay", step=-.1)
+                if mode == "vlc":
+                    self.b.mpv.set.assert_awaited_with("audio-delay", -.1)
+                else:
+                    self.b.mpv.set.assert_awaited_with("file-local-options/audio-delay", -.1)
+                    await self.adjust("secondary_subtitle", id=None)
+                self.assertEqual(self.file.read_bytes(), saved)
+
     async def test_validation_and_access(self):
         self.assertEqual(await self.call(), {"audio": "", "subtitle": ""})
         for origin in ("entry:panel", "plugin:sync", "entry:browser-ext"):

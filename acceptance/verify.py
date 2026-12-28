@@ -25,7 +25,7 @@ GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "
 CORE = """avatar ballot spire_map spire_client coop_map map_signals public_titles queue_titles social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 components flat_series history hold host_resume library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 spotlight posters public_posters
-lan_rooms webdav private_library dav_queue dav_subtitles next_episode loudness
+lan_rooms webdav private_library dav_queue dav_subtitles library_sites next_episode loudness
 public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks local_inputs playback_tools verify"""
 
 
@@ -53,7 +53,7 @@ def programs(group, env):
         yield "lag120", test("integration")[1], {"YQK_LATENCY": "0.12"}
         yield test("multi", "--strict")
     if group == "web":
-        for name in ("bridge.test.mjs", "browser-send.test.mjs", "desktop-ui.cjs", "remote-ui.cjs", "avatar-market.cjs",
+        for name in ("bridge.test.mjs", "browser-send.test.mjs", "browser-panel.cjs", "desktop-ui.cjs", "remote-ui.cjs", "avatar-market.cjs",
                      "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "replay-studio.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":

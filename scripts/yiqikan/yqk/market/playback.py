@@ -184,12 +184,17 @@ class PlaybackPresets:
         return pair[0] if pair and _same(actual, pair[1]) else actual
 
     async def set_brightness(self, base):
-        # The player's slider owns the baseline, including at either clamp.
-        shift = self.video["brightness"] if self.video and "brightness" in self.color else 0
+        await self.set_color("brightness", base)
+
+    async def set_color(self, key, base):
+        # The slider owns the baseline, even if the active offset clips to ±100.
+        if key not in VIDEO_OPTIONS or not _level(base):
+            raise ValueError("invalid manual color adjustment")
+        shift = self.video[key] if self.video and key in self.color else 0
         effective = _adjust(base, shift)
-        await self.mpv.command("set_property", "brightness", effective)
-        if "brightness" in self.color:
-            self.color["brightness"] = [base, effective]
+        await self.mpv.command("set_property", key, effective, timeout=.75)
+        if key in self.color:
+            self.color[key] = [base, effective]
             await self._remember()
 
     async def _write_color(self, values):

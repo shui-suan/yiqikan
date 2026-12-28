@@ -39,24 +39,29 @@ def _digest(value):
     return isinstance(value, str) and bool(re.fullmatch("[a-f0-9]{64}", value))
 
 
-def _choice(row, subtitle):
+def _choice(row, kind):
     if not isinstance(row, dict) or type(row.get("id")) is not int or not 0 < row["id"] < 2**31:
         return False
     if not _digest(row.get("tag")):
         return False
-    if not subtitle:
+    if kind == "audio":
         return set(row) == {"id", "tag"}
+    if not isinstance(row.get("encoding"), str) or row["encoding"] not in HINTS:
+        return False
+    if kind == "secondary":
+        return set(row) == {"id", "tag", "encoding"}
     delay = as_number(row.get("delay"))
     return (set(row) == {"id", "tag", "delay", "visible", "encoding"} and delay is not None
-            and abs(delay) <= 30 and type(row["visible"]) is bool
-            and isinstance(row["encoding"], str) and row["encoding"] in HINTS)
+            and abs(delay) <= 30 and type(row["visible"]) is bool)
 
 
 def _valid_row(row):
-    return (isinstance(row, dict) and _digest(row.get("key")) and len(row) > 1
-            and set(row) <= {"key", "audio", "subtitle"}
-            and ("audio" not in row or _choice(row["audio"], False))
-            and ("subtitle" not in row or _choice(row["subtitle"], True)))
+    if not isinstance(row, dict) or not _digest(row.get("key")) or len(row) < 2:
+        return False
+    delay = as_number(row.get("audio_delay", 0))
+    return (delay is not None and abs(delay) <= 10
+            and set(row) <= {"key", "audio", "subtitle", "secondary", "audio_delay"}
+            and all(k not in row or _choice(row[k], k) for k in ("audio", "subtitle", "secondary")))
 
 
 def valid_settings(obj):
@@ -145,24 +150,40 @@ def choose(tracks, saved, preferred):
 
 
 async def remember(bridge, kind, track, *, original=None, **settings):
+    try:
+        choice = None if track is None else dict(settings, id=track["id"], tag=tag(track, original))
+    except (BridgeError, ValueError, OSError):
+        log.warning("could not identify local track")
+        return
+    await _save(bridge, kind, choice)
+
+
+async def remember_delay(bridge, seconds):
+    # Independent of aid. Adjusting sync must not pin the current audio track.
+    if as_number(seconds) is not None:
+        await _save(bridge, "audio_delay", None if seconds == 0 else seconds)
+
+
+async def _save(bridge, kind, choice):
     # Applying a local change already succeeded. A read-only settings directory
     # must not turn it into an IPC error or block the next playback event.
-    if not hasattr(bridge, "store") or "yiqikan-desktop-" not in str(bridge.mpv.path):
+    if (not hasattr(bridge, "store") or bridge.engine != "mpv"
+            or "yiqikan-desktop-" not in str(bridge.mpv.path)):
         return
     key = _key(bridge)
-    if not key:
+    if not key or (choice is not None and not _valid_row({"key": key, kind: choice})):
         return
     try:
-        choice = dict(settings, id=track["id"], tag=tag(track, original))
-        if not _choice(choice, kind == "subtitle"):
-            return
-
         def merge(data):
             _validate(data)
             items = {row["key"]: row for row in data.get("items", ())}
             row = items.pop(key, {"key": key})
-            row[kind] = choice
-            return {"v": 1, "items": [row, *items.values()][:LIMIT]}
+            if choice is None:
+                row.pop(kind, None)
+            else:
+                row[kind] = choice
+            rows = [row] if len(row) > 1 else []
+            return {"v": 1, "items": (rows + list(items.values()))[:LIMIT]}
 
         path = os.path.join(bridge.store.dir, FILENAME)
         await asyncio.get_running_loop().run_in_executor(None, preferences.update, path, {}, merge)

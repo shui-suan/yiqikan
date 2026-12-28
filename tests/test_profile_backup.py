@@ -58,8 +58,11 @@ class ProfileTests(unittest.TestCase):
         self.write("plugins/danmaku/settings.json", {"area": 0.8, "size": 40})
         self.write("window.json", {"panel_h": 620, "dock": "left", "check_updates": False})
         self.write("playback-preferences.json", {"v": 1, "hwdec": "no"})
+        self.write("library-sites.json", [{"alias": "本机片库", "url": "https://nas.example.org/电影/",
+                                           "allow_private": True, "allow_http": False}])
         self.write("track-preferences.json", {"v": 1, "audio": "jpn", "subtitle": "zh", "items": [
-            {"key": "a" * 64, "audio": {"id": 2, "tag": "d" * 64}}]})
+            {"key": "a" * 64, "audio": {"id": 2, "tag": "d" * 64}},
+            {"key": "b" * 64, "audio_delay": -0.1, "secondary": {"id": 3, "tag": "e" * 64, "encoding": "auto"}}]})
         self.write("player.json", {"engine": "vlc", "path": r"C:\player-secret\vlc.exe"})
         self.write("runtime.json", {"instances": [], "token": "runtime-secret"})
         for name in ("login.json", "cache.json", "history.broken-x.json", "market/index.v3.json",
@@ -87,6 +90,7 @@ class ProfileTests(unittest.TestCase):
         backup = pb.backup(self.source, self.archive)
         self.assertEqual(set(backup["files"]), set(pb.LIMITS))
         self.assertEqual(backup["files"]["queue.json"]["trash"], 1)
+        self.assertEqual(backup["files"]["track-preferences.json"]["items"], 2)
         self.assertEqual(backup["player"], "vlc")
         with zipfile.ZipFile(self.archive) as z:
             self.assertEqual(set(z.namelist()), set(pb.LIMITS) | {pb.MANIFEST})
@@ -101,7 +105,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(snapshot, list(self.target.rglob("*")))
         self.assertEqual(preview["actions"]["plugins.json"], "replace")
         self.assertEqual(preview["actions"]["history.json"], "create")
-        for private in ("本地影片", "私密备注样本", "个人昵称", "example.org", "-secret"):
+        for private in ("本地影片", "私密备注样本", "个人昵称", "本机片库", "example.org", "-secret"):
             self.assertNotIn(private, json.dumps(preview, ensure_ascii=False))
         result = pb.restore(self.target, self.archive, confirm=True, sha256=preview["sha256"])
         self.assertTrue(Path(result["rollback"]).is_file())
@@ -355,6 +359,8 @@ class ProfileTests(unittest.TestCase):
 
     def test_source_cli_and_portable_default(self):
         cli = ROOT / "tools/backup_profile.py"
+        sites = self.write("library-sites.json", [{"alias": "私有片库", "url": "https://nas.example.org/",
+                                                   "allow_private": True, "allow_http": False}])
         saved = self.cli(cli, "backup", self.archive)
         preview = self.cli(cli, "preview", self.archive, "--data-dir", self.target)
         self.assertEqual(saved["sha256"], preview["sha256"])
@@ -373,7 +379,9 @@ class ProfileTests(unittest.TestCase):
                 shutil.copyfile(ROOT / "scripts/yiqikan" / name, dest)
         self.cli(target, "restore", self.archive, "--confirm", "--sha256", saved["sha256"])
         self.assertTrue(plugin.choices(portable / "data")["sync"])
+        self.assertEqual((portable / "data/library-sites.json").read_bytes(), sites.read_bytes())
         result = self.cli(target, "backup")
+        self.assertEqual(result["files"]["library-sites.json"]["items"], 1)
         self.assertEqual(Path(result["archive"]).parent.resolve(), (portable / "data/backups").resolve())
 
 

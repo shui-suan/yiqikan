@@ -2,6 +2,7 @@
 import asyncio
 from bisect import bisect_right
 import logging
+import math
 import os
 import re
 import unicodedata
@@ -15,6 +16,8 @@ COMMANDS = frozenset(("control.hwdec", "control.audio_delay", "control.loudness"
                       "control.ab_loop"))
 DECODERS = ("auto-safe", "d3d11va", "no")
 ASPECTS = {"original": -1, "16:9": 16/9, "4:3": 4/3, "21:9": 21/9}
+COLORS = ("brightness", "contrast", "saturation", "gamma")
+GEOMETRY = ("video-aspect-override", "video-rotate", "panscan", "video-zoom")
 FILENAME = "playback-preferences.json"
 # This switch belongs to this mpv process. Use a separate, fixed filter label
 # so switching presets never replaces the switch or changes a user's own af.
@@ -78,6 +81,9 @@ class PlaybackTools:
         self.config = os.path.join(bridge.store.dir, FILENAME)
         self.decoder = DECODERS[0]
         self.loop_entry = None
+        # Original and last manual values, before any market offsets.
+        self.manual = {}
+        self.geometry_entry = None
 
     async def start(self):
         data = preferences.load(self.config)
@@ -175,7 +181,7 @@ class PlaybackTools:
         self.b.seek_undo.record_local(pos)
         return dict(index=target, start=start, scope="personal", undo=self.b.seek_undo.state())
 
-    async def _audio(self, params):
+    async def _audio(self, entry, path, params):
         delay = as_number(await self._get("audio-delay"))
         if delay is None:
             raise BridgeError("PLAYER_UNAVAILABLE", "无法读取声音延迟")
@@ -188,30 +194,102 @@ class PlaybackTools:
                 _bad()
             if abs(delay) > 10:
                 _bad()
-            if not await asyncio.wait_for(self.b.mpv.set("audio-delay", delay), 1.5):
+            local = self.b.engine == "mpv"
+            prop = "file-local-options/audio-delay" if local else "audio-delay"
+            if local:
+                await self._check(entry, path)
+            if not await asyncio.wait_for(self.b.mpv.set(prop, delay), 1.5):
                 raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认音频延迟")
-            delay = as_number(await self._get("audio-delay"))
-            if delay is None:
+            actual = as_number(await self._get("audio-delay"))
+            if actual is None or (local and abs(actual - delay) > .0005):
                 raise BridgeError("PLAYER_UNAVAILABLE", "无法确认音频延迟")
+            if local:
+                from . import track_preferences
+                await self._check(entry, path)
+                await track_preferences.remember_delay(self.b, delay)
+            delay = actual
         return dict(delay=delay)
 
-    async def _view(self, params):
-        if "aspect" in params and set(params) == {"aspect"} and params["aspect"] in tuple(ASPECTS):
-            aspect = ASPECTS[params["aspect"]]
-            if params["aspect"] == "original":
-                # New mpv builds use -2 for the unmodified default, older builds -1.
-                if await self._get("option-info/video-aspect-override/default-value") == -2:
-                    aspect = -2
-            await self._set("video-aspect-override", aspect, True)
-        elif (set(params) == {"rotation"} and type(params["rotation"]) is int
-              and params["rotation"] in (0, 90, 180, 270)):
-            await self._set("video-rotate", params["rotation"], True)
-        elif params:
+    def _baseline(self, key, value):
+        presets = self.b.market and self.b.market.presets
+        return presets.baseline(key, value) if key in COLORS and presets else value
+
+    async def _change_view(self, key, value, current):
+        presets = self.b.market and self.b.market.presets
+        if key in COLORS and presets:
+            await presets.set_color(key, value)
+        else:
+            await self._set(key, value, local=key in GEOMETRY)
+        # If a different control has changed this option, its latest value
+        # becomes the new default. Never reset an unrelated adjustment.
+        original, last = self.manual.get(key, (current, current))
+        if current is None:
+            return
+        if not math.isclose(current, last, abs_tol=1e-5):
+            original = current
+        if math.isclose(original, value, abs_tol=1e-5):
+            self.manual.pop(key, None)
+        else:
+            self.manual[key] = original, value
+
+    async def brightness(self, value):
+        # Existing wheel/slider API. Include it in the same restore operation.
+        current = as_number(await self.b.mpv.get("brightness"))
+        await self._change_view("brightness", value, self._baseline("brightness", current))
+
+    async def _view(self, params, entry, path):
+        if self.geometry_entry != entry:
+            for key in GEOMETRY:
+                self.manual.pop(key, None)
+            self.geometry_entry = entry
+        if len(params) > 1:
             _bad()
-        aspect = as_number(await self._get("video-aspect-override"))
+        if params.get("reset") is True:
+            for key, (original, last) in list(self.manual.items()):
+                current = self._baseline(key, as_number(await self._get(key)))
+                if current is None:
+                    raise BridgeError("PLAYER_UNAVAILABLE", "无法读取当前画面设置")
+                if math.isclose(current, last, abs_tol=1e-5):
+                    await self._check(entry, path)
+                    await self._change_view(key, original, current)
+                self.manual.pop(key, None)
+        elif params:
+            field, value = next(iter(params.items()))
+            if field == "aspect" and value in tuple(ASPECTS):
+                key, value = "video-aspect-override", ASPECTS[value]
+                if value == -1 and await self._get("option-info/video-aspect-override/default-value") == -2:
+                    value = -2
+            elif field == "rotation" and type(value) is int and value in (0, 90, 180, 270):
+                key = "video-rotate"
+            elif field in COLORS and type(value) is int and -100 <= value <= 100:
+                key = field
+            elif field == "panscan" and as_number(value) is not None and 0 <= value <= 1:
+                key = "panscan"
+            elif field == "zoom" and as_number(value) is not None and .5 <= value <= 3:
+                key, value = "video-zoom", math.log2(value)
+            else:
+                _bad()
+            current = self._baseline(key, as_number(await self._get(key)))
+            if current is None and field not in ("aspect", "rotation"):
+                raise BridgeError("PLAYER_UNAVAILABLE", "无法读取当前画面设置")
+            await self._check(entry, path)
+            await self._change_view(key, value, current)
+
+        keys = COLORS + GEOMETRY
+        raw = await asyncio.gather(*(self._get(k) for k in keys))
+        levels = {k: self._baseline(k, as_number(v)) for k, v in zip(keys, raw)}
+        aspect = levels["video-aspect-override"]
         choice = "original" if aspect == -2 else next((
             k for k, n in ASPECTS.items() if aspect is not None and abs(n-aspect) < .001), None)
-        return dict(aspect=choice, rotation=await self._get("video-rotate"))
+        result = dict(aspect=choice, rotation=levels["video-rotate"])
+        zoom = levels["video-zoom"]
+        if zoom is not None and -20 <= zoom <= 20 and levels["panscan"] is not None and all(
+                levels[k] is not None for k in COLORS):
+            presets = self.b.market and self.b.market.presets
+            result["tuning"] = dict({k: round(levels[k]) for k in COLORS},
+                                    panscan=levels["panscan"], zoom=round(2 ** zoom, 5),
+                                    preset=bool(presets and presets.video))
+        return result
 
     async def clear_loop(self):
         if self.loop_entry is None:
@@ -260,11 +338,11 @@ class PlaybackTools:
             await self._check(entry, path)
             params = {k: v for k, v in args.items() if k != "entry"}
             if name == "control.audio_delay":
-                result = await self._audio(params)
+                result = await self._audio(entry, path, params)
             elif name == "control.loudness":
                 result = await self._loudness(params)
             elif name == "control.video_view":
-                result = await self._view(params)
+                result = await self._view(params, entry, path)
             elif b.live_window.live:
                 raise BridgeError("LIVE_STREAM", "直播没有固定时间轴")
             elif name in ("control.chapters", "control.chapter"):

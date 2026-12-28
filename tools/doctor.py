@@ -56,7 +56,7 @@ PRESETS = {"video": "画面", "audio": "音效", "subtitle": "字幕"}
 TARGETS = (5, 6, 7, 8)
 LABELS = {"player": "播放器与 IPC", "yt_dlp": "yt-dlp", "deno": "Deno", "browser": "浏览器本机桥",
           "webview2": "WebView2",
-          "managed": "受管文件", "plugins": "插件存档"}
+          "managed": "受管文件", "plugins": "插件存档", "library_sites": "WebDAV 常用站点"}
 
 
 def result(status, message, **fields):
@@ -376,6 +376,18 @@ def plugins(data):
     return result("ok", msg, schema=version, installed=len(rows), presets=counts)
 
 
+def library_sites(data):
+    # A read-only check, even while the native writer owns the temporary lock.
+    name = backup.LIBRARY_SITES
+    path = data / name
+    raw = backup._read(path, backup.LIMITS[name]) if _regular(path) else None
+    count = backup._validate(name, raw)["items"] if raw is not None else 0
+    if _regular(path.with_suffix(".json.lock")):
+        return result("warning", "站点写锁存在，请退出所有客户端后重新检查。")
+    msg = f"已保存 {count} 个站点，格式正常。未连接片库。" if count else "尚未保存站点。"
+    return result("ok", msg, items=count)
+
+
 def check(root, data, *, probe_ipc=False):
     def inspect(call, message):
         try:
@@ -399,6 +411,8 @@ def check(root, data, *, probe_ipc=False):
         "managed": inspect(lambda: managed(root, external), "完整性清单缺失、异常或不可读，请重新解压可信发行包。"),
         "plugins": uncertain if data is None else inspect(
             lambda: plugins(data), "存档异常或不可读。保留原件，请用新版检查插件存档。"),
+        "library_sites": uncertain if data is None else inspect(
+            lambda: library_sites(data), "站点文件异常或不可读。请保留原件，仍可使用临时连接。"),
     }
     return dict(ok=all(item["status"] != "error" for item in checks.values()), command="check", checks=checks)
 

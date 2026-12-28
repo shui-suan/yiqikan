@@ -589,6 +589,17 @@
 .tune-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; align-items: center; font-size: var(--yqk-fs-sm); }
 #yqk-tools .tune-row .tool-seg { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 1fr; gap: 2px; }
 #yqk-tools .tune-row .tool-seg button { padding: 0; font-variant-numeric: tabular-nums; }
+#yqk-tools:has(> .tune-colors:not([hidden])) { width: min(304px, calc(100vw - 16px)); gap: 8px; }
+#yqk-tools :is(.tune-colors, .tune-crop):not([hidden]) { display: grid; gap: 8px; min-width: 0; }
+#yqk-tools:has(> .tune-colors:not([hidden])) .tool-range {
+  grid-template-columns: 44px minmax(0, 1fr) 42px;
+  align-items: center;
+  min-height: 22px;
+}
+#yqk-tools:has(> .tune-colors) .tool-range output { text-align: right; font-variant-numeric: tabular-nums; }
+#yqk-tools:has(> .tune-colors:not([hidden])) .tool-range input { grid-column: 2; grid-row: 1; width: 100%; min-width: 0; }
+#yqk-tools:has(> .tune-colors:not([hidden])) .tune-row { grid-template-columns: 39px minmax(0, 1fr); }
+#yqk-tools .tune-crop:not([hidden]) + .tune-tip { padding-bottom: 9px; border-bottom: 1px solid var(--yqk-line-subtle); }
 .tune-frame, .tune-loop { display: grid; gap: 4px; align-items: center; text-align: center; }
 .tune-frame { grid-template-columns: 38px minmax(0, 1fr) 38px; }
 .tune-loop { grid-template-columns: 1fr 1fr 28px; }

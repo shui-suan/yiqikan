@@ -157,6 +157,46 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         await self.b._on_mpv(dict(event="start-file", playlist_entry_id=54))
         self.assertIsNone(self.b.playback_tools.loop_entry)
 
+    async def test_tuning_bounds_and_no_arbitrary_option(self):
+        for kw in (dict(brightness=101), dict(gamma=False), dict(contrast=2.4), dict(saturation=-101),
+                   dict(panscan=1.1), dict(panscan=True), dict(zoom=.45), dict(zoom="1"),
+                   dict(zoom=float("nan")), dict(zoom=float("inf")), dict(zoom=3.01),
+                   dict(reset=1), dict(reset=False), dict(reset=True, rotation=0), dict(vf="crop")):
+            await self.deny("BAD_REQUEST", "video_view", **kw)
+        self.b.mpv.command.assert_not_called()
+        self.assertNotIn("tuning", await self.request("video_view"))
+
+    async def test_tuning_reset_keeps_user_values(self):
+        self.state.update(brightness=4, contrast=-7, saturation=3, gamma=1, panscan=.25)
+        self.state.update({"video-zoom": -1, "video-aspect-override": 1.55})
+        self.assertEqual((await self.request("video_view"))["tuning"]["zoom"], .5)
+        await self.b.playback_tools.brightness(14)
+        for key, n in (("contrast", 100), ("contrast", -77), ("gamma", 10),
+                       ("saturation", 60), ("zoom", 1.35), ("rotation", 90),
+                       ("aspect", "4:3"), ("panscan", 1)):
+            result = await self.request("video_view", **{key: n})
+        self.assertEqual(result["tuning"]["zoom"], 1.35)
+        self.state["gamma"] = -5             # changed outside the panel
+        self.state["saturation"] = 18
+        await self.request("video_view", saturation=15)
+        self.assertEqual((await self.request("video_view", reset=True))["tuning"],
+                         dict(brightness=4, contrast=-7, gamma=-5, saturation=18,
+                              panscan=.25, zoom=.5, preset=False))
+        self.assertEqual(self.state["video-aspect-override"], 1.55)
+        self.assertEqual(self.state["video-rotate"], 0)
+        self.b.mpv.command.reset_mock()
+        await self.request("video_view", reset=True)
+        self.b.mpv.command.assert_not_called()
+
+    async def test_tuning_does_not_reset_new_films_geometry(self):
+        self.state.update(panscan=0., contrast=1)
+        await self.request("video_view", panscan=.5)
+        await self.request("video_view", contrast=9)
+        self.b.entry = self.state["playlist/0/id"] = 54
+        await self.request("video_view", entry=54, reset=True)
+        self.assertEqual(self.state["panscan"], .5)
+        self.assertEqual(self.state["contrast"], 1)
+
     async def test_engine_capabilities_and_view_values(self):
         for kw in (dict(aspect="0:0"), dict(rotation=90.5), dict(rotation=False), dict(aspect={})):
             await self.deny("BAD_REQUEST","video_view", **kw)

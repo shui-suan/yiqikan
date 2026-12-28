@@ -1,11 +1,15 @@
 // yiqikan 桥侧边栏逻辑（仅通过 background.js 通信；所有文本走 textContent 防 XSS）
 
-import { fmtTime, isSupportedHttpUrl } from "./protocol.js";
-import { mediaInput, publicPage, tabKey } from "./pages.js";
+import { fmtTime, QUEUE_PAGE_LIMIT } from "./protocol.js";
+import { mediaInput, TAB_PATTERNS, tabPreview } from "./pages.js";
 
 const elStatusDot = document.getElementById("status-dot");
 const elStatusMsg = document.getElementById("status-msg");
 const btnReconnect = document.getElementById("btn-reconnect");
+const diagnosis = document.getElementById("diagnosis");
+const btnCurrent = document.getElementById("btn-current");
+const btnCollect = document.getElementById("btn-collect");
+const btnRefresh = document.getElementById("btn-refresh-tabs");
 
 const elTrustCard = document.getElementById("trust-card");
 const elTrustDesc = document.getElementById("trust-desc");
@@ -51,6 +55,32 @@ let tabRevision = 0;
 let pendingAction = "";
 let preview = null;
 
+const themeKey = "yqk_panel_theme";
+const modes = ["auto", "light", "dark"];
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+let mode = "auto";
+function applyTheme(name) {
+  mode = modes.includes(name) ? name : "auto";
+  document.documentElement.dataset.theme = mode === "auto" ? (systemDark.matches ? "dark" : "light") : mode;
+  for (const value of modes) {
+    document.getElementById("theme-" + value).setAttribute("aria-pressed", String(mode === value));
+  }
+}
+applyTheme(mode);
+systemDark.addEventListener("change", () => applyTheme(mode));
+chrome.storage.local.get(themeKey).then(data => applyTheme(data[themeKey])).catch(() => {});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[themeKey]) applyTheme(changes[themeKey].newValue);
+});
+for (const value of modes) {
+  document.getElementById("theme-" + value).addEventListener("click", () => {
+    applyTheme(value);
+    chrome.storage.local.set({ [themeKey]: value }).catch(() => {
+      showToast({ level: "warn", text: "外观已切换，这次未能保存偏好" });
+    });
+  });
+}
+
 function sendBg(payload) {
   return chrome.runtime.sendMessage(payload);
 }
@@ -70,38 +100,52 @@ async function refreshActiveTabPreview() {
   const revision = ++tabRevision;
   let tab;
   try {
-    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true, url: TAB_PATTERNS });
   } catch {
     tab = null;
   }
   if (revision !== tabRevision) return;
-  if (tabKey(tab) !== tabKey(activeTab)) clearPreview();
-  activeTab = tab;
+  const next = tabPreview(tab);
+  if (!preview?.tabs && next?.key !== activeTab?.key) clearPreview();
+  activeTab = next;
   renderSendControls();
 }
 
 function renderSendControls() {
-  const page = publicPage(activeTab?.url);
+  const page = activeTab;
   const room = currentState?.room;
   const busy = Boolean(pendingAction);
-  elTabTitle.textContent = activeTab?.title || page?.label || "暂未识别到视频";
-  document.getElementById("tab-source").textContent = page?.label || "支持 B 站、YouTube 和 Twitch 公开播放页，也可在下方粘贴分享文案";
+  const tabs = Boolean(preview?.tabs);
+  btnCurrent.disabled = btnCollect.disabled = btnRefresh.disabled = busy;
+  btnCurrent.setAttribute("aria-pressed", String(!tabs));
+  btnCollect.setAttribute("aria-pressed", String(tabs));
+  btnCollect.textContent = pendingAction === "ui.tabs_collect" ? "正在收集…" : "收集本窗口";
+  document.getElementById("current-page").hidden = tabs;
+  btnRefresh.hidden = !tabs;
+  elTabTitle.textContent = page?.label || "当前页没有可投送的视频";
+  document.getElementById("tab-source").hidden = Boolean(page);
   const snap = currentState?.snapshot;
   const caps = currentState?.bridgeReady && snap?.mpv_running ? snap.player?.capabilities : null;
   const localOnly = caps?.online_video === false;
-  btnManualPlay.disabled = localOnly;
-  btnTabOpen.disabled = localOnly || busy || !isSupportedHttpUrl(activeTab?.url) || Boolean(page && !page.video);
+  const missing = currentState?.hostStatus === "missing";
+  btnManualPlay.disabled = localOnly || missing;
+  btnTabOpen.hidden = !page?.video;
+  btnTabOpen.disabled = localOnly || busy || missing || !page?.video;
   btnTabQueue.disabled = busy || !page?.video;
   btnTabRoom.disabled = busy || !page?.video || !room;
   document.getElementById("tab-actions").hidden = !page?.video || Boolean(preview);
-  document.getElementById("room-hint").textContent = !page ? "" : room
-    ? "房间「" + room.name + "」 · 只入队，不切换播放"
-    : "先在一起看加入房间，即可投送到房间片单";
-  if (localOnly && page) {
-    document.getElementById("room-hint").textContent += "。当前播放器仅播放本机文件，播放网页视频请切回 mpv。";
+  const hint = document.getElementById("room-hint");
+  hint.textContent = "";
+  if (room) {
+    hint.textContent = "房间「" + room.name + "」 · " + (room.canControl === false
+      ? "仅房主可控制房间播放，你仍可加入片单。要一起控制，请房主切换到「全员控」。"
+      : "加入片单不会切换播放");
+  } else if (snap?.mpv_running && currentState.bridgeReady) {
+    hint.textContent = "在一起看中加入房间，就能分享给朋友。";
   }
+  if (localOnly) hint.textContent += " 播放网页视频请切回 mpv。";
   btnSeries.hidden = !page?.series || caps?.series === false;
-  btnSeries.disabled = busy;
+  btnSeries.disabled = busy || missing;
   btnSeries.textContent = pendingAction === "ui.series_resolve" ? "正在读取公开分集…"
     : preview ? "收起选集" : (page?.series?.startsWith("https://www.youtube.com/") ? "选集 · YouTube 播放列表" : "选集 · B站分 P / 番剧 / 合集");
   btnSeries.setAttribute("aria-expanded", String(Boolean(preview)));
@@ -110,13 +154,25 @@ function renderSendControls() {
     const count = preview.indices.size;
     const total = preview.items.length;
     const sameRoom = room && room.session === preview.room_session;
-    document.getElementById("series-count").textContent = "已选 " + count + " / " + total + " 集";
-    document.getElementById("series-hint").textContent = room && !sameRoom
-      ? "房间连接已改变，请收起后重新选集" : "按列表顺序加入，不会立即播放";
-    seriesQueue.disabled = busy || !count;
-    seriesRoom.disabled = busy || !count || !sameRoom;
-    seriesAll.checked = count === total;
-    seriesAll.indeterminate = count > 0 && count < total;
+    const max = tabs ? Math.min(QUEUE_PAGE_LIMIT, total) : total;
+    document.getElementById("select-all").hidden = !total;
+    document.getElementById("selection-actions").hidden = !total;
+    document.getElementById("all-text").textContent = total > max ? "前 " + max + " 项" : "全选";
+    document.getElementById("series-count").textContent = total
+      ? "已选 " + count + " / " + total + (tabs ? " 项" : " 集") : "没有找到播放页";
+    const selectionHint = document.getElementById("series-hint");
+    selectionHint.textContent = !total
+      ? "在本窗口打开 B 站、YouTube 或 Twitch 视频后重新收集。合集页请切回「当前网页」选集。"
+      : room && !sameRoom ? "房间连接已改变，要发到房间请" + (tabs ? "重新收集" : "重新选集")
+      : tabs ? "按标签顺序加入，仅使用公开播放页标识。" + (total > max ? "每次最多 " + max + " 项。" : "")
+      : "按列表顺序加入，不会立即播放";
+    if (total && preview.hasCollections && !(room && !sameRoom)) {
+      selectionHint.textContent += "合集请在对应网页点「选集」。";
+    }
+    seriesQueue.disabled = busy || !count || count > max;
+    seriesRoom.disabled = busy || !count || count > max || !sameRoom;
+    seriesAll.checked = count > 0 && count === max && preview.items.slice(0, max).every(row => preview.indices.has(row.index));
+    seriesAll.indeterminate = count > 0 && !seriesAll.checked;
     seriesAll.disabled = busy;
     seriesList.inert = busy;
   }
@@ -135,12 +191,17 @@ function showPreview(result) {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.addEventListener("change", () => {
+      if (box.checked && preview.tabs && preview.indices.size >= QUEUE_PAGE_LIMIT) {
+        box.checked = false;
+        showToast({ level: "warn", text: "一次最多勾选 " + QUEUE_PAGE_LIMIT + " 项" });
+        return;
+      }
       if (box.checked) preview.indices.add(row.index);
       else preview.indices.delete(row.index);
       renderSendControls();
     });
     const title = document.createElement("span");
-    title.textContent = row.index + ". " + row.title;
+    title.textContent = preview.tabs ? row.label : row.index + ". " + row.title;
     const duration = document.createElement("small");
     duration.textContent = row.duration ? fmtTime(row.duration) : "";
     label.append(box, title, duration);
@@ -151,18 +212,24 @@ function showPreview(result) {
 
 async function sendFromTab(cmd, extra = {}) {
   if (pendingAction) return;
-  const key = tabKey(activeTab);
+  const key = activeTab?.key;
   pendingAction = cmd;
   renderSendControls();
   try {
-    const result = await sendBg({ cmd, tabKey: key, ...extra });
+    const tabs = cmd === "ui.tabs_collect" || cmd === "ui.tabs_add";
+    if (cmd === "ui.tabs_collect") extra.windowId = (await chrome.windows.getCurrent()).id;
+    const result = await sendBg(tabs ? { cmd, ...extra } : { cmd, tabKey: key, ...extra });
     if (!result?.ok) {
       if (result?.code === "STALE_LIST") clearPreview();
       if (result?.code === "STALE_TAB") await refreshActiveTabPreview();
       return;
     }
-    if (cmd === "ui.series_resolve" && tabKey(activeTab) === key) showPreview(result);
-    if (cmd === "ui.series_add") clearPreview();
+    if (cmd === "ui.tabs_collect") {
+      showPreview({ tabs: true, windowId: extra.windowId, room_session: result.room_session, hasCollections: result.hasCollections,
+        items: result.items.map((item, i) => ({ ...item, index: i + 1 })) });
+    }
+    if (cmd === "ui.series_resolve" && activeTab?.key === key) showPreview(result);
+    if (cmd === "ui.series_add" || cmd === "ui.tabs_add") clearPreview();
   } catch {
     showToast({ level: "error", text: "连接中断，请核对片单后重试" });
   } finally {
@@ -178,7 +245,17 @@ function renderState(state) {
 
   // 连接状态（区分 connected / standby / missing / idle）
   elStatusDot.className = `dot ${state.hostStatus || "idle"}`;
-  elStatusMsg.textContent = state.hostMessage || "桥核心待机";
+  elStatusMsg.textContent = state.hostStatus === "standby" ? "本机桥已连接 · 一起看未启动"
+    : state.hostMessage || "正在检查本机桥…";
+  const sync = state.snapshot?.plugins?.find(p => p.plugin_id === "sync");
+  diagnosis.textContent = {
+    missing: "在一起看「插件市场 → 组件 → 浏览器一键送片」点「连上」或「修复」，再点「重连」。个人片单可先暂存到浏览器。",
+    standby: "可以先整理我的片单。要发到房间，请打开一起看并加入房间。",
+    error: "请检查本机桥登记的安装目录，然后点「重连」。",
+    idle: "请检查「浏览器一键送片」的连接状态，然后点「重连」。",
+    connected: sync?.enabled === false ? "要使用房间片单，请先在下方开启「同步房间」。" : "",
+  }[state.hostStatus] || "";
+  diagnosis.hidden = !diagnosis.textContent;
 
   // 陌生域名确认条
   const pt = state.pendingTrust;
@@ -194,9 +271,10 @@ function renderState(state) {
   const pb = snap.playback || {};
   const connected = Boolean(state.bridgeReady);
   const mpvRunning = Boolean(connected && (snap.mpv_running || snap.mode === "live"));
+  document.getElementById("now-card").hidden = !mpvRunning;
 
   // 正在播放卡片（standby 态不启 mpv，播控禁用）
-  elDriverBadge.textContent = mpvRunning ? (snap.driver || "mpv") : "待机";
+  elDriverBadge.textContent = (state.room?.personal ? "自己看 · " : "") + (snap.driver || "mpv");
   elPlayTitle.textContent = mpvRunning
     ? (pb.title || "播放器空闲中")
     : "播放器未启动，可先整理片单";
@@ -204,11 +282,12 @@ function renderState(state) {
   const live = mpvRunning && pb.live === true;
   const hasDur = mpvRunning && !live && typeof pb.dur === "number" && pb.dur > 0;
   const hasPos = mpvRunning && typeof pb.pos === "number" && pb.pos >= 0;
-  btnTogglePause.disabled = !mpvRunning || (!pb.title && !hasPos);
+  const followOnly = state.room?.canControl === false && !state.room.personal;
+  btnTogglePause.disabled = followOnly || !mpvRunning || (!pb.title && !hasPos);
   btnTogglePause.textContent = pb.paused ? "播放" : "暂停";
 
   elSeekBar.hidden = live;
-  elSeekBar.disabled = !hasDur;
+  elSeekBar.disabled = followOnly || !hasDur;
   if (hasDur && !seekingDrag) {
     elSeekBar.max = String(Math.floor(pb.dur));
     elSeekBar.value = String(Math.min(Math.floor(pb.dur), Math.floor(pb.pos || 0)));
@@ -233,7 +312,7 @@ function renderState(state) {
 
   if (usingOffline) {
     elOfflineBanner.hidden = false;
-    elOfflineBanner.textContent = "未检测到本机桥：以下条目暂存于浏览器，装桥后自动同步到本机单一队列。";
+    elOfflineBanner.textContent = "以下条目暂存在浏览器里，连上本机桥后自动同步。";
   } else if (rejectedOffline.length > 0) {
     elOfflineBanner.hidden = false;
     elOfflineBanner.textContent = `有 ${rejectedOffline.length} 条历史暂存因网址过长或超限未同步，已保留在底部供手动删除。`;
@@ -297,7 +376,7 @@ function renderState(state) {
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "small quiet danger";
-    delBtn.textContent = "删";
+    delBtn.textContent = "移除";
     delBtn.title = isRejected ? "清理该未同步条目" : "从个人队列移除";
     delBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -335,8 +414,17 @@ function renderState(state) {
 
 // ------------------------------------------------------------ 事件绑定
 btnReconnect.addEventListener("click", async () => {
-  const res = await sendBg({ cmd: "ui.reconnect" });
-  if (res && res.state) renderState(res.state);
+  btnReconnect.disabled = true;
+  btnReconnect.textContent = "连接中…";
+  try {
+    const res = await sendBg({ cmd: "ui.reconnect" });
+    if (res?.state) renderState(res.state);
+  } catch {
+    showToast({ level: "error", text: "扩展连接已断开，请重新打开侧边栏" });
+  } finally {
+    btnReconnect.disabled = false;
+    btnReconnect.textContent = "重连";
+  }
 });
 
 btnTrustAllow.addEventListener("click", () => {
@@ -351,10 +439,13 @@ btnQueueMore.addEventListener("click", () => {
   sendBg({ cmd: "ui.queue_load_more" });
 });
 
-btnTabOpen.addEventListener("click", () => {
-  if (tabKey(activeTab)) return sendFromTab("ui.open_current_tab");
-  sendBg({ cmd: "ui.open_current_tab" });
+btnCurrent.addEventListener("click", () => {
+  if (preview?.tabs) clearPreview();
+  renderSendControls();
 });
+btnCollect.addEventListener("click", () => !preview?.tabs && sendFromTab("ui.tabs_collect"));
+btnRefresh.addEventListener("click", () => sendFromTab("ui.tabs_collect"));
+btnTabOpen.addEventListener("click", () => sendFromTab("ui.open_current_tab"));
 
 btnTabQueue.addEventListener("click", () => sendFromTab("ui.queue_current_tab"));
 btnTabRoom.addEventListener("click", () => sendFromTab("ui.room_current_tab", {
@@ -366,12 +457,20 @@ btnSeries.addEventListener("click", () => {
   renderSendControls();
 });
 seriesAll.addEventListener("change", () => {
-  preview.indices = new Set(seriesAll.checked ? preview.items.map((row) => row.index) : []);
-  for (const box of seriesList.querySelectorAll("input")) box.checked = seriesAll.checked;
+  const items = preview.tabs ? preview.items.slice(0, QUEUE_PAGE_LIMIT) : preview.items;
+  preview.indices = new Set(seriesAll.checked ? items.map((row) => row.index) : []);
+  for (const [i, box] of seriesList.querySelectorAll("input").entries()) {
+    box.checked = preview.indices.has(preview.items[i].index);
+  }
   renderSendControls();
 });
 function sendSelection(target) {
   if (!preview) return;
+  if (preview.tabs) return sendFromTab("ui.tabs_add", {
+    windowId: preview.windowId, target,
+    keys: preview.items.filter(item => preview.indices.has(item.index)).map(item => item.key),
+    room_session: target === "room" ? preview.room_session : undefined,
+  });
   return sendFromTab("ui.series_add", {
     token: preview.token, indices: [...preview.indices], target,
     room_session: target === "room" ? preview.room_session : undefined,
@@ -449,7 +548,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 chrome.tabs.onActivated.addListener(refreshActiveTabPreview);
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
-  if (changeInfo.title || changeInfo.url) refreshActiveTabPreview();
+  if ("url" in changeInfo || changeInfo.status === "complete") refreshActiveTabPreview();
 });
 
 // 初始化拉取状态

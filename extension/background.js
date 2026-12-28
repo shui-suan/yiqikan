@@ -16,7 +16,7 @@ import {
   takeQueueAddBatch,
   validateFrameBudget,
 } from "./protocol.js";
-import { mediaInput, publicPage, tabKey } from "./pages.js";
+import { mediaInput, TAB_PATTERNS, tabPreview } from "./pages.js";
 
 const MENU_PLAY_LINK = "yqk_play_link";
 const MENU_QUEUE_LINK = "yqk_queue_link";
@@ -125,7 +125,11 @@ function activeRoom() {
   if (!bridgeReady || !nativePort || !snapshot.mpv_running) return null;
   const ui = snapshot.plugins.find((p) => p.plugin_id === "sync" && p.enabled)?.ui;
   if (!ui?.connected || typeof ui.room_session !== "string" || !ui.room_session) return null;
-  return { name: ui.room || "当前房间", session: ui.room_session };
+  return {
+    name: ui.room || "当前房间", session: ui.room_session,
+    canControl: ui.can_control ?? (ui.control_mode !== "host" || ui.is_host === true),
+    personal: ui.private === true,
+  };
 }
 
 function checkRoom(session) {
@@ -195,13 +199,12 @@ async function writeOfflineQueueRaw(items) {
   await chrome.storage.local.set({ [STORAGE_OFFLINE_QUEUE]: items });
 }
 
-function appendOfflineItem(item) {
+function appendOfflineItems(items) {
   return withOfflineQueueLock(async () => {
     const list = await readOfflineQueueRaw();
-    if (!list.some((x) => x.id === item.id)) {
-      list.push(item);
-      await writeOfflineQueueRaw(list);
-    }
+    const ids = new Set(list.map(x => x.id));
+    list.push(...items.filter(x => !ids.has(x.id)));
+    await writeOfflineQueueRaw(list);
     return list;
   });
 }
@@ -290,17 +293,17 @@ function rejectAllPending(code, message) {
 
 function classifyDisconnectError(rawErr) {
   const msg = String(rawErr || "");
-  if (/not found|forbidden|native messaging host/i.test(msg)) {
+  if (/not found|forbidden|找不到|未找到|未安装|禁止访问/i.test(msg)) {
     return {
       status: "missing",
       code: "HOST_MISSING",
-      text: "未检测到本机桥组件（请先安装并注册 Native Host）",
+      text: "未检测到本机桥",
     };
   }
   return {
     status: "idle",
     code: "DISCONNECTED",
-    text: msg ? `本机桥已断开：${msg}` : "本机桥已断开（下次操作时自动重连）",
+    text: "本机桥已断开",
   };
 }
 
@@ -397,7 +400,9 @@ function sendRawRequest(type, payload = {}, timeoutMs = REQUEST_TIMEOUT_MS, maxB
     try {
       port = openNativePort();
     } catch (e) {
-      reject({ code: "HOST_MISSING", message: `无法连接本机桥：${e.message || e}` });
+      hostStatus = "missing";
+      hostMessage = "未检测到本机桥";
+      reject({ code: "HOST_MISSING", message: hostMessage });
       return;
     }
     const timer = setTimeout(() => {
@@ -618,7 +623,13 @@ function ensureBridgeHandshake() {
     await migrateOfflineQueueIfNeeded();
     await broadcastState();
     return true;
-  })().finally(() => {
+  })().catch(err => {
+    if (hostStatus === "connecting") {
+      hostStatus = "error";
+      hostMessage = "本机桥没有响应";
+    }
+    throw err;
+  }).finally(() => {
     handshakePromise = null;
   });
 
@@ -825,26 +836,19 @@ async function actionQueueAdd({ url, title = "", startPos = 0, insertNext = fals
   const cleanUrl = urlCheck.url;
   const finalPos = urlCheck.live ? 0 : (startPos > 0 ? startPos : urlCheck.startPos);
   const cleanTitle = String(urlCheck.label || title || "").slice(0, MAX_TITLE_LEN);
-  const clientItemId = nextClientItemId("q");
-  const reqPayload = {
-    items: [
-      {
-        input: cleanUrl,
-        client_item_id: clientItemId,
-        title: cleanTitle,
-        start_pos: finalPos,
-        driver: "auto",
-      },
-    ],
-    select: false,
-    insert_next: Boolean(insertNext),
-  };
+  return addPersonalItems([{ input: cleanUrl, title: cleanTitle, start_pos: finalPos }], insertNext);
+}
+
+async function addPersonalItems(entries, insertNext = false) {
+  const items = entries.map(entry => ({ ...entry, client_item_id: nextClientItemId("q"), driver: "auto" }));
+  const reqPayload = { items, select: false, insert_next: Boolean(insertNext) };
 
   // 普通入队发送前先做最终 UTF-8 字节硬校验（严守 48 KB 安全预算 / 64 KB 上限）
   const budget = validateFrameBudget(makeRequest("queue.add", reqPayload), SAFE_BATCH_BYTES);
   if (!budget.ok) {
-    pushToast("error", budget.message);
-    return { ok: false, code: budget.code, message: budget.message };
+    const message = items.length > 1 ? "链接总长度超限，整批未发送，请少选几项" : budget.message;
+    pushToast("error", message);
+    return { ok: false, code: budget.code, message };
   }
 
   try {
@@ -854,18 +858,18 @@ async function actionQueueAdd({ url, title = "", startPos = 0, insertNext = fals
     } else {
       await sendOneShotNative("queue.add", reqPayload, REQUEST_TIMEOUT_MS, SAFE_BATCH_BYTES);
     }
-    pushToast("info", "已加入我的片单");
+    pushToast("info", items.length === 1 ? "已加入我的片单" : "已将 " + items.length + " 条视频加入我的片单");
     return { ok: true, mode: "bridge" };
   } catch (err) {
     if (err && err.code === "HOST_MISSING") {
-      await appendOfflineItem({
-        id: clientItemId,
+      await appendOfflineItems(items.map(item => ({
+        id: item.client_item_id,
         kind: "url",
-        uri: cleanUrl,
-        title: cleanTitle || cleanUrl,
-        start_pos: finalPos,
+        uri: item.input,
+        title: item.title || item.input,
+        start_pos: item.start_pos || 0,
         added_at: Math.floor(Date.now() / 1000),
-      });
+      })));
       pushToast("warn", "未检测到本机桥，已暂存到浏览器稍后看（装桥后自动同步）");
       await broadcastState();
       return { ok: true, mode: "offline" };
@@ -909,8 +913,67 @@ async function actionQueueLoadMore() {
 }
 
 async function getActiveTab() {
-  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true, url: TAB_PATTERNS });
   return tabs && tabs[0] ? tabs[0] : null;
+}
+
+// Bind collection and confirmation to the window that owns this panel. Never
+// fall back to the last focused window, or to arbitrary URLs sent by the UI.
+async function checkWindow(windowId) {
+  const changed = { code: "STALE_WINDOW", message: "窗口已切换，请回到原窗口重新收集" };
+  if (!Number.isInteger(windowId) || windowId < 0) throw changed;
+  const win = await chrome.windows.get(windowId).catch(() => null);
+  if (win?.id !== windowId || !win.focused || win.incognito) throw changed;
+}
+
+async function windowPages(windowId) {
+  await checkWindow(windowId);
+  const tabs = await chrome.tabs.query({ windowId, url: TAB_PATTERNS }).catch(() => null);
+  if (!tabs) throw { code: "STALE_WINDOW", message: "无法读取此窗口，请重新收集" };
+  const unique = new Map();
+  let hasCollections = false;
+  for (const tab of tabs.sort((a, b) => a.index - b.index)) {
+    if (tab.windowId !== windowId) continue;
+    const page = tabPreview(tab);
+    // A collection by itself is never playable. It needs a separate selection.
+    if (page?.series && !page.video) hasCollections = true;
+    if (page?.video && !unique.has(page.video)) unique.set(page.video, page);
+  }
+  await checkWindow(windowId);
+  return { pages: [...unique.values()], hasCollections };
+}
+
+async function collectTabs(windowId) {
+  const { pages, hasCollections } = await windowPages(windowId);
+  const items = pages.map(({ key, label }) => ({ key, label }));
+  return { ok: true, items, hasCollections, room_session: activeRoom()?.session };
+}
+
+async function addTabs({ windowId, keys, target, room_session }) {
+  if (!["personal", "room"].includes(target) || !Array.isArray(keys) || !keys.length ||
+      keys.length > QUEUE_PAGE_LIMIT || new Set(keys).size !== keys.length) {
+    throw { code: "BAD_REQUEST", message: "一次可以勾选 1 到 " + QUEUE_PAGE_LIMIT + " 项" };
+  }
+  const { pages } = await windowPages(windowId);
+  const byKey = new Map(pages.map(page => [page.key, page]));
+  const chosen = keys.map(key => byKey.get(key));
+  if (chosen.some(page => !page)) {
+    throw { code: "STALE_TAB", message: "所选标签页已变动，整批未发送，请重新收集" };
+  }
+  if (target === "personal") {
+    return addPersonalItems(chosen.map(page => ({ input: page.video, title: page.label })));
+  }
+  checkRoom(room_session);
+  const { submitted } = await sendRawRequest("browser.series.tabs",
+    { urls: chosen.map(page => page.video), room_session }, REQUEST_TIMEOUT_MS, SAFE_BATCH_BYTES).catch(err => {
+      if (err.code !== "BAD_REQUEST") throw err;
+      throw { code: err.code, message: "房间批量投送未受理，请更新一起看和扩展，或逐条加入" };
+    });
+  if (submitted !== chosen.length) {
+    throw { code: "NOT_CONFIRMED", message: "未确认全部提交，请先核对房间片单" };
+  }
+  pushToast("info", "已提交 " + submitted + " 项，请在房间片单核对");
+  return { ok: true };
 }
 
 async function handleCurrentTabAction(mode, msg = {}, tab = null) {
@@ -919,11 +982,12 @@ async function handleCurrentTabAction(mode, msg = {}, tab = null) {
     pushToast("warn", "当前标签页不是可识别的网页视频");
     return { ok: false, message: "当前标签页不是有效网页" };
   }
-  const page = publicPage(tab.url);
+  const page = tabPreview(tab);
   if ((mode === "room" || mode === "series" || msg.tabKey !== undefined) &&
-      (!page || tabKey(tab) !== msg.tabKey)) {
+      (!page || page.key !== msg.tabKey)) {
     throw { code: "STALE_TAB", message: "网页已改变，请核对当前页后重试" };
   }
+  if (msg.tabKey !== undefined && tab.windowId !== undefined) await checkWindow(tab.windowId);
   if (mode === "series") {
     if (!page.series) throw { code: "SERIES_URL", message: "请打开支持选集的网页" };
     return resolveSeries(page.series);
@@ -935,7 +999,7 @@ async function handleCurrentTabAction(mode, msg = {}, tab = null) {
     pushToast("info", "已提交到房间片单，结果以房间片单为准");
     return { ok: true };
   }
-  if (mode === "queue" && !page?.video) {
+  if (!page?.video) {
     const message = page?.series ? "请在侧边栏打开「选集」" : "请打开 B 站、YouTube 或 Twitch 公开播放页，其他网址可手动粘贴";
     pushToast("warn", message);
     return { ok: false, code: "INVALID_MEDIA", message };
@@ -1053,6 +1117,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse(await handleCurrentTabAction("room", msg));
           return;
         }
+        case "ui.tabs_collect": {
+          sendResponse(await collectTabs(msg.windowId));
+          return;
+        }
+        case "ui.tabs_add": {
+          sendResponse(await addTabs(msg));
+          return;
+        }
         case "ui.series_resolve": {
           sendResponse(await handleCurrentTabAction("series", msg));
           return;
@@ -1154,10 +1226,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         case "ui.plugin_toggle": {
-          await callBridge("plugin.toggle", {
+          const result = await callBridge("plugin.toggle", {
             plugin_id: msg.plugin_id,
             enabled: Boolean(msg.enabled),
           });
+          if (Array.isArray(result.plugins)) {
+            snapshot = { ...snapshot, plugins: result.plugins };
+            await broadcastState();
+          }
           sendResponse({ ok: true });
           return;
         }
@@ -1165,7 +1241,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ ok: false, message: `未知命令：${msg.cmd}` });
       }
     } catch (err) {
-      const text = err && err.message ? err.message : String(err);
+      const reason = {
+        STALE_ROOM: "房间连接已变动，请核对房间后重新收集或选集",
+        NOT_IN_ROOM: "请在一起看中加入房间，然后点「重连」",
+        PLAYER_UNAVAILABLE: "请先打开一起看，然后点「重连」",
+        HOST_MISSING: "请在一起看的「浏览器一键送片」中登记本机桥，再点「重连」",
+        FORBIDDEN: "当前操作未获允许，请联系房主或使用我的片单",
+        TIMEOUT: "本机桥响应超时，请先核对片单，再点「重连」",
+      }[err?.code];
+      const text = reason || err?.message || "操作未完成，请重连后再试";
       pushToast("error", text);
       await broadcastState();
       sendResponse({ ok: false, code: err?.code, message: text });

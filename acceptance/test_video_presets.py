@@ -144,6 +144,25 @@ async def exercise(b, root):
     await until(lambda: not b.market.presets.color)
     assert await levels() == [-97, -3, 0, 0]
     print("PASS switch in place, no drift, clamped slider baseline restored after uninstall")
+    await submit(b, "control.video_view", entry=b.entry, reset=True)
+    assert await levels() == [0, -3, 0, 0]
+    await submit(b, "market.toggle", id="yiqikan.vivid", enabled=True)
+    await until(lambda: b.market.presets.color)
+    reference = await screen()
+    original = await levels()
+    for field, amount in (("contrast", 99), ("saturation", 40), ("gamma", 12)):
+        result = await submit(b, "control.video_view", entry=b.entry, **{field: amount})
+        assert result["tuning"]["preset"] and result["tuning"][field] == amount
+    assert await levels() == [1, 100, 56, 12]
+    manual = await screen()
+    assert reference != manual
+    await submit(b, "control.video_view", entry=b.entry, reset=True)
+    assert await levels() == original and await screen() == reference
+    assert await m.get("secondary-sid") == sid
+    await submit(b, "market.toggle", id="yiqikan.vivid", enabled=False)
+    await until(lambda: not b.market.presets.color)
+    assert await levels() == [0, -3, 0, 0]
+    print("PASS slider + preset, RGB frame exactly restored; custom contrast and overlay intact")
 
 
 async def main(root):

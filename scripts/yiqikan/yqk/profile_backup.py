@@ -5,6 +5,7 @@ from collections import Counter
 from contextlib import ExitStack, contextmanager
 import hashlib
 import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import stat
 import struct
 import tempfile
 import time
+import unicodedata
 from urllib.parse import urlsplit
 import zipfile
 
@@ -25,6 +27,7 @@ from .plugins.danmaku import DanmakuPlugin
 # Only named, versioned data. No tree walk, browser profile, runtime token,
 # log, cache, media, installation settings, executable or recovery fragment.
 MIB = 1024 * 1024
+LIBRARY_SITES = "library-sites.json"
 LIMITS = {
     "queue.json": min(16 * MIB, queue_store.MAX_QUEUE_BYTES),
     "history.json": 16 * MIB,
@@ -36,13 +39,14 @@ LIMITS = {
     "window.json": preferences.MAX_BYTES,
     "track-preferences.json": preferences.MAX_BYTES,
     "playback-preferences.json": preferences.MAX_BYTES,
+    LIBRARY_SITES: 128 * 1024,
 }
 MANIFEST = "manifest.json"
 MAX_ARCHIVE = 24 * MIB
 MAX_MANIFEST = 16 * 1024
 PLAYERS = ("bundled", "mpv", "vlc", "mpc-hc", "mpc-be")
 FORMAT = "yiqikan-profile"
-PRIVACY = "未加密，可能含本机路径、私人网址、昵称和备注。请勿分享。"
+PRIVACY = "未加密，可能含本机路径、私人网址、片库站点、昵称和备注。请勿分享。"
 PLAYER_NOTICE = "仅记录引擎名，保留本机播放器设置。请在桌面重新选择并确认外部程序。"
 
 
@@ -181,8 +185,47 @@ def _market(obj):
     return {"items": len(entries)}
 
 
+def _site_text(value, limit):
+    # LibrarySites.cs counts UTF-16 code units, including both halves of an emoji.
+    _check(isinstance(value, str) and 0 < len(value.encode("utf-16-le")) <= 2 * limit
+           and value == value.strip() and not any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
+                                                  for c in value))
+
+
+def _library_sites(raw):
+    # Reuse only the bridge's offline parsers. Constructing a Library performs DNS.
+    from . import webdav
+    _check(not raw.startswith(b"\xef\xbb\xbf"))  # the native JSON reader rejects a BOM
+    rows = schema.loads(raw, LIMITS[LIBRARY_SITES])
+    _check(isinstance(rows, list) and len(rows) <= 32)
+    aliases = set()
+    for row in rows:
+        _check(isinstance(row, dict) and row.keys() == {"alias", "url", "allow_private", "allow_http"}
+               and type(row["allow_private"]) is bool and type(row["allow_http"]) is bool)
+        alias, url = row["alias"], row["url"]
+        _site_text(alias, 32)
+        _check(not re.search(r"[@:/\\?#=]", alias) and alias.casefold() not in aliases)
+        aliases.add(alias.casefold())
+        _site_text(url, 2048)
+        parsed = webdav._split(url)
+        scheme, host, _ = webdav._origin(parsed)
+        _check(scheme == "https" or row["allow_http"])
+        if ":" not in host:
+            _check("[" not in parsed.netloc and "]" not in parsed.netloc)
+            # Different URL readers can resolve short, octal and hex IPs differently.
+            if all(re.fullmatch(r"[0-9]+|0x[0-9a-f]+", part) for part in host.split(".")):
+                _check(str(ipaddress.IPv4Address(host)) == parsed.hostname)
+        for part in webdav._parts(parsed.path):
+            folded = unicodedata.normalize("NFKC", part)
+            _site_text(folded, 255)
+            _check("#" not in folded)
+    return {"items": len(rows)}
+
+
 def _validate(name, raw):
     try:
+        if name == LIBRARY_SITES:
+            return _library_sites(raw)
         obj = _object(raw, LIMITS[name])
         if name == "market/installed.json":
             return _market(obj)
@@ -325,14 +368,30 @@ def _generated(root, kind):
 
 
 @contextmanager
+def _site_lock(path):
+    # Match FileMode.CreateNew + DeleteOnClose in LibrarySites.Store. A persistent
+    # advisory lock file would block all future saves in the native dialog.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_TEMPORARY", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        yield
+    finally:
+        try:
+            if os.name != "nt" and os.path.samestat(path.lstat(), os.fstat(fd)):
+                path.unlink()
+        finally:
+            os.close(fd)
+
+
+@contextmanager
 def _locked(root, names, *, restore=False):
     found = _regular(root, directory=True)
     _check(found or restore, "数据目录不存在，请检查 --data-dir")
     with ExitStack() as stack:
-        def lock(path):
+        def lock(path, *, site=False):
             _regular(path)
             try:
-                stack.enter_context(queue_store.file_lock(str(path), timeout=0))
+                stack.enter_context(_site_lock(path) if site else queue_store.file_lock(str(path), timeout=0))
             except (OSError, BridgeError):
                 raise ProfileError("文件被占用，请退出所有播放器和侧边栏后重试") from None
 
@@ -343,7 +402,9 @@ def _locked(root, names, *, restore=False):
                    "仍有播放器登记在运行，请退出所有实例后重试")
         for name in sorted(names):
             path = root / name
-            if _regular(path.parent, directory=True) or restore:
+            if name == LIBRARY_SITES:
+                lock(path.with_suffix(".json.lock"), site=True)
+            elif _regular(path.parent, directory=True) or restore:
                 lock(path.with_suffix(".json.lock" if name == "window.json" else ".lock"))
         yield
 

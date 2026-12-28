@@ -100,6 +100,39 @@ class BrowserBridge(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(code(await ask("browser.series.resolve", url=url)), "SERIES_URL")
         self.room.net.send.assert_not_called()
 
+    async def test_browser_tabs_validated_as_one_room_message_without_select(self):
+        ask = self.browser.ask
+        urls = [BV + "?p=2", LIVE, "https://www.youtube.com/watch?v=abcdefghijk",
+                "https://www.twitch.tv/videos/12345", "https://www.youtube.com/@%E7%8C%AB/live",
+                "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv/live", "https://www.twitch.tv/sample"]
+        for bad in ([], [BV, BV], [BV, None], [BV, {}], [BV, YT], [BV, LIVE + "?auth=private"],
+                    [BV, "https://user:pw@live.bilibili.com/123"], [BV, "https://www.twitch.tv/settings"],
+                    [BV, "https://www.youtube.com/@name/live/"], [BV, "https://www.twitch.tv/sample/"],
+                    [BV, "https://example.org/file.mp4"], [BV, "file:///C:/secret"],
+                    [LIVE + str(i) for i in range(51)]):
+            self.assertFalse((await ask("browser.series.tabs", urls=bad, room_session=SESSION))["ok"], bad)
+        for extra in (dict(play=True), dict(select=True), dict(headers={}), dict(title="private")):
+            result = await ask("browser.series.tabs", urls=urls, room_session=SESSION, **extra)
+            self.assertEqual(code(result), "BAD_REQUEST")
+        result = await ask("browser.series.tabs", urls=urls, room_session="other")
+        self.assertEqual(code(result), "STALE_ROOM")
+        self.room.net.send.assert_not_called()
+        self.room.owner = "host"
+        self.room.control_mode = "host"
+        self.assertFalse(self.room._can_control())
+        result = await ask("browser.series.tabs", urls=urls, room_session=SESSION)
+        self.assertEqual(result["data"], {"submitted": len(urls)})
+        self.room.net.send.assert_called_once()
+        msg = self.room.net.send.call_args.args[0]
+        self.assertEqual((msg["t"], msg["select"], msg["queue_only"]), ("pl_add", False, True))
+        self.assertEqual([item["uri"] for item in msg["items"]], urls)
+        self.assertNotIn(SESSION, str(msg))
+        self.assertEqual(self.bridge.store.page()["total"], 0)
+        self.room.net.send.return_value = False
+        result = await ask("browser.series.tabs", urls=urls, room_session=SESSION)
+        self.assertEqual(code(result), "NOT_IN_ROOM")
+        self.assertEqual(self.bridge.store.page()["total"], 0)
+
     async def test_preview_isolated_no_secrets_one_room_message_then_stale(self):
         ask = self.browser.ask
         with patch("yqk.series.SeriesResolver.resolve", new=AsyncMock(return_value=ROWS)):
@@ -158,6 +191,8 @@ class Standby(unittest.IsolatedAsyncioTestCase):
     async def test_standby_preview_and_personal_only_never_launch(self):
         with patch.object(self.host, "_start", new=AsyncMock()) as start, \
                 patch("yqk.series.SeriesResolver.resolve", new=AsyncMock(return_value=ROWS)):
+            result = await self.ask("browser.series.tabs", urls=[BV, LIVE], room_session=SESSION)
+            self.assertEqual(code(result), "STALE_ROOM")
             result = await self.ask("browser.series.resolve", url="https://space.bilibili.com/123/lists/4?type=season")
             token = result["data"]["token"]
             self.assertIsNone(result["data"]["room_session"])

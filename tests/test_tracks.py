@@ -281,6 +281,7 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         self.b._native_entry_matches.return_value = True
         with patch.object(subtitles.track_preferences, "remember") as remember:
             state = await self.call("secondary_subtitle", entry=17, id=2)
+            remember.assert_awaited_once_with(self.b, "secondary", self.tracks[4], original=None, encoding="auto")
             self.assertEqual(state["secondary_id"], 2)
             self.assertFalse(state["secondary_blocked"])
             self.assertTrue(state["tracks"][0]["selected"])
@@ -296,7 +297,8 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(state["secondary_id"])
             self.assertFalse(any(t["secondary"] for t in state["tracks"]))
             self.assertEqual(self.state["sid"], 1)
-            remember.assert_not_called()
+            self.assertEqual(remember.await_count, 2)
+            remember.assert_awaited_with(self.b, "secondary", None, original=None, encoding="auto")
 
     async def test_secondary_track_bounds_and_player_confirmation(self):
         self.b._overlays.clear()

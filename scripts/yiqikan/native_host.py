@@ -11,46 +11,28 @@ import logging
 import logging.handlers
 import os
 from pathlib import Path
-import re
 import shutil
 import struct
 import sys
 import threading
 import time
 from types import SimpleNamespace
-from urllib.parse import quote, unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from yqk import plugin, queue_store, runtime, winapi  # noqa: E402
-from yqk.browser_series import browser_series  # noqa: E402
-from yqk.common import APP_VERSION, MAX_LINE, MAX_URI, BridgeError, live_page, now  # noqa: E402
+from yqk.browser_series import browser_series, browser_title, browser_url  # noqa: E402
+from yqk.common import APP_VERSION, MAX_LINE, BridgeError, now  # noqa: E402
 from yqk.config import Config  # noqa: E402
 from yqk.control import answer, check, frame  # noqa: E402
-from yqk.media import confirmed_host, host_of, is_short_link, is_trusted, normalize_url  # noqa: E402
+from yqk.media import confirmed_host, host_of, is_short_link, is_trusted  # noqa: E402
 from yqk.mpvipc import open_pipe  # noqa: E402
-from yqk.public_list import public_url  # noqa: E402
 from yqk.queue_store import QueueStore, make_item, public_label  # noqa: E402
 
 log = logging.getLogger("yiqikan.host")
 START_TIMEOUT = 20.0          # mpv and the bridge, cold start
 LOCAL = ("queue.list", "queue.add", "queue.remove", "queue.move", "queue.clear")
-
-
-def browser_url(url):
-    """Browser-only additions. Keep the public list file format and playback trust rules unchanged."""
-    if not isinstance(url, str) or not url.isascii() or len(url) > MAX_URI:
-        return None
-    if re.fullmatch(r"https://www\.twitch\.tv/videos/[1-9][0-9]{0,18}", url):
-        return url
-    if url.startswith(("https://www.youtube.com/", "https://www.twitch.tv/")) and live_page(url):
-        # Encoded Unicode channel names are allowed. Reject aliases and extra parameters.
-        if (quote(unquote(url), safe=":/@") == url and not {".", ".."}.intersection(url.split("/"))
-                and normalize_url(url) == url):
-            return url
-        return None
-    return public_url(url)
 
 
 def room_add(payload):
@@ -61,17 +43,7 @@ def room_add(payload):
         raise BridgeError("INVALID_MEDIA", "仅支持规范化的公开播放页")
     if not isinstance(session, str) or not 1 <= len(session) <= 128:
         raise BridgeError("STALE_ROOM", "请重新确认当前房间")
-    if url.startswith("https://www.twitch.tv/"):
-        title = ("Twitch 回放 · " if "/videos/" in url else "Twitch 直播 · ") + url.rsplit("/", 1)[1]
-    elif url.endswith("/live"):
-        title = "YouTube 频道直播 · " + unquote(url.split("/")[-2])
-    elif "youtube.com/" in url:
-        title = "YouTube · " + url.rsplit("=", 1)[1]
-    elif "live.bilibili.com/" in url:
-        title = "B站直播 · " + url.rsplit("/", 1)[1]
-    else:
-        path, _, part = url.partition("?p=")
-        title = "B站 · " + path.rstrip("/").rsplit("/", 1)[1] + (" P" + part if part else "")
+    title = browser_title(url)
     return dict(plugin_id="sync", action="room.add",
                 args=dict(input=url, title=title, room_session=session, play=False))
 

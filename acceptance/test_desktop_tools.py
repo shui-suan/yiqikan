@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -185,8 +186,24 @@ async def picture(panel, player, pipe):
     await value(pipe, "video-rotate", 0)
     await click(player, '[data-tune=aspect][data-value="original"]')
     await value(pipe, "video-aspect-override", lambda v: v is not None and v <= 0)
+    levels = {"contrast": 14, "saturation": 22, "gamma": -6, "panscan": 35, "zoom": 120}
+    props = {"contrast": 14, "saturation": 22, "gamma": -6, "panscan": .35, "video-zoom": math.log2(1.2)}
+    before = {key: await pipe.get(key) for key in props}
+    await player.js("""(() => {
+      for (const [name, value] of Object.entries(%s)) {
+        const el = q('#adjust-' + name);
+        el.value = value;
+        el.dispatchEvent(new Event('input', {bubbles:true}));
+      }
+    })()""" % json.dumps(levels))
+    for key, expected in props.items():
+        await value(pipe, key, near(expected, .001))
+    await both(player, panel, "画面微调")
+    await click(player, "#yqk-tools [data-action=reset]")
+    for key, expected in before.items():
+        await value(pipe, key, near(expected, .001))
     await click(player, "#yqk-tools [data-action=close]")
-    print("通过  比例和旋转在 mpv 上真的变了，也能还原")
+    print("通过  mpv 比例、旋转、三项调色、裁边 35%、缩放 120% 与一键还原")
 
 
 async def sound(panel, player, pipe):

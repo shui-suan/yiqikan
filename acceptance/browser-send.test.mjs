@@ -7,7 +7,7 @@ import test from "node:test";
 
 const ext = process.env.YQK_EXTENSION ? pathToFileURL(resolve(process.env.YQK_EXTENSION) + "/")
   : new URL("../extension/", import.meta.url);
-const { mediaInput, publicPage, tabKey } = await import(new URL("pages.js", ext));
+const { mediaInput, publicPage, tabKey, tabPreview } = await import(new URL("pages.js", ext));
 const bv = "https://www.bilibili.com/video/BV17Ky6zqETA/";
 const live = "https://live.bilibili.com/123";
 const yt = "https://www.youtube.com/watch?v=abcdefghijk";
@@ -66,6 +66,21 @@ test("公开播放页只保留站点、视频标识与分 P，合集独立识别
   }
 });
 
+test("频道末尾斜杠不改变公开标识，标签预览无私人参数、标题、凭据或原始地址", () => {
+  for (const canonical of [ytLive, twitch, replay, live, "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv/live",
+    "https://www.youtube.com/c/MyChannel/live", "https://www.youtube.com/user/name/live"]) {
+    const tab = { id: 22, url: canonical + "/?token=private&session=private#private",
+      title: "private", cookie: "private", headers: "private" };
+    const item = tabPreview(tab);
+    assert.equal(item.video, canonical);
+    assert.equal(item.key, tabKey({ id: 22, url: canonical }));
+    assert.doesNotMatch(JSON.stringify(item), /private|token|cookie|headers|title|"url"/i);
+  }
+  for (const url of ["https://user:pw@live.bilibili.com/123", "https://foo.test/private", "https://twitch.tv/settings"]) {
+    assert.equal(tabPreview({ id: 2, url }), null);
+  }
+});
+
 test("分享文案只取一条公开标识，拒绝嵌套、多链接和私密文案，独立直链原样保留", () => {
   for (const [raw, url, pos] of [
     ["private BV17Ky6zqETA?p=004。", bv + "?p=4", 0],
@@ -114,14 +129,31 @@ test("侧边栏能连续切换空白页、无合集直播、无视频合集、�
   const tab = { id: 1 };
   const state = { room: { name: "演示", session } };
   const onActivated = event(), onMessage = event();
-  globalThis.document = { getElementById: field };
+  const media = { addEventListener(name, fn) { this.fire = fn; }, matches: false };
+  const saved = {};
+  globalThis.matchMedia = () => media;
+  globalThis.document = { getElementById: field, documentElement: { dataset: {} } };
   globalThis.chrome = {
+    storage: { local: { get: async () => saved, set: async data => Object.assign(saved, data) }, onChanged: event() },
     tabs: { onActivated, onUpdated: event(), query: async () => [tab] },
     runtime: { onMessage, sendMessage: async msg => { calls.push(msg); return { ok: true, state }; } },
   };
-  t.after(() => { delete globalThis.document; delete globalThis.chrome; });
+  t.after(() => { delete globalThis.document; delete globalThis.chrome; delete globalThis.matchMedia; });
   await import(new URL("sidepanel.js", ext));
   await new Promise(resolve => setImmediate(resolve));
+  const theme = () => document.documentElement.dataset.theme;
+  assert.equal(theme(), "light");
+  media.matches = true;
+  media.fire();
+  assert.equal(theme(), "dark");
+  field("theme-light").click();
+  media.fire();
+  assert.equal(theme(), "light");
+  assert.deepEqual(saved, { yqk_panel_theme: "light" });
+  field("theme-auto").click();
+  assert.equal(theme(), "dark");
+  chrome.storage.onChanged.fire({ yqk_panel_theme: { newValue: "light" } }, "local");
+  assert.equal(theme(), "light");
   for (const [url, video, series] of [
     [null, false, false], ["about:blank", false, false], [live, true, false],
     [playlist, false, true], [collection, false, true], [yt, true, false], [bv, true, true],
@@ -156,6 +188,25 @@ test("侧边栏能连续切换空白页、无合集直播、无视频合集、�
   assert.equal(field("btn-manual-play").disabled, true);
   assert.equal(field("btn-series").hidden, true);
   assert.equal(field("btn-tab-queue").disabled, false);
+  function update(hostStatus, bridgeReady, room) {
+    onMessage.fire({ kind: "ui.state", state: { hostStatus, room, bridgeReady,
+      snapshot: { mpv_running: hostStatus === "connected", playback: { pos: 1, dur: 123 } } } });
+  }
+  update("missing", false);
+  assert.match(field("diagnosis").textContent, /浏览器一键送片.*重连/);
+  assert.equal(field("btn-tab-queue").disabled, false);
+  assert.equal(field("btn-tab-open").disabled, true);
+  update("standby", true);
+  assert.match(field("status-msg").textContent, /一起看未启动/);
+  assert.equal(field("btn-tab-queue").disabled, false);
+  update("connected", true, { session, name: "周末", canControl: false });
+  assert.match(field("room-hint").textContent, /房主.*仍可加入片单/);
+  assert.equal(field("btn-tab-room").disabled, false);
+  assert.equal(field("btn-toggle-pause").disabled, true);
+  assert.equal(field("seek-bar").disabled, true);
+  update("connected", true, { session, name: "周末", canControl: false, personal: true });
+  assert.equal(field("btn-toggle-pause").disabled, false);
+  assert.equal(field("seek-bar").disabled, false);
   onMessage.fire({ kind: "ui.state", state: {
     bridgeReady: true, snapshot: { mpv_running: true, playback: { live: true, title: "频道" } },
   } });
@@ -186,6 +237,7 @@ async function worker(t, url) {
       case "subscribe": case "queue.add": break;
       case "open": data = { status: "loaded" }; break;
       case "browser.room.add": error = options.error; break;
+      case "browser.series.tabs": error = options.error; data = { submitted: payload.urls.length }; break;
       case "browser.series.resolve": case "browser.series.page": {
         const offset = payload.offset || 0;
         data = { token: "preview", count: rows.length, offset, room_session: session,
@@ -297,4 +349,108 @@ test("只有手动选集读取公开列表，多页按实际数量推进，确�
   assert.equal(requests.filter(r => r.type === "browser.series.add").length, 2);
   assert.doesNotMatch(JSON.stringify(requests), /private|cookie|headers/i);
   assert.deepEqual([options.probes, options.writes], [0, 0]);
+});
+
+function windowMock(urls) {
+  const win = { id: 7, focused: true };
+  const tabs = urls.map((url, index) => ({
+    id: index + 10, index, windowId: win.id, url,
+    get title() { throw new Error("不应读取网页标题"); },
+    get cookie() { throw new Error("不应读取凭据"); },
+  }));
+  chrome.windows = { get: async id => id === win.id ? win : null };
+  chrome.tabs.query = async query => {
+    assert.equal(query.windowId, win.id);
+    assert.ok(query.url.every(s => !s.includes("://*") && !s.includes("b23.tv")));
+    return tabs.slice().reverse();
+  };
+  return { win, tabs };
+}
+
+test("收集只按窗口顺序列出公开播放页，去重保留分 P，个人与房间分别一次静默入队", async t => {
+  const { call, requests, options } = await worker(t, live);
+  const { tabs } = windowMock([
+    yt + "&t=52&list=" + list + "&token=private#private", bv + "?p=2&cookie=private", bv, live,
+    "https://youtu.be/abcdefghijk?t=1", collection, playlist, "https://b23.tv/secret", "file:///private",
+    "https://example.org/v.mp4", "https://user:pw@live.bilibili.com/123", "https://twitch.tv/settings",
+    "https://youtube.com.evil/watch?v=abcdefghijk", "https://www.youtube.com/watch?v=abcdefghijk&v=ABCDEFGHIJK",
+    twitch, replay, ytLive,
+  ]);
+  tabs.at(-1).incognito = true;
+  tabs.at(-2).windowId = 3;
+  tabs.at(-3).pendingUrl = "https://private.local/";
+  await call("ui.get_state");
+  const result = await call("ui.tabs_collect", { windowId: 7 });
+  assert.equal(result.room_session, session);
+  assert.equal(result.hasCollections, true);
+  assert.deepEqual(result.items.map(item => item.label), [yt, bv + "?p=2", bv, live].map(url => publicPage(url).label));
+  assert.doesNotMatch(JSON.stringify(result), /secret|cookie|private|headers|title/i);
+  assert.deepEqual(requests.map(r => r.type), ["hello", "subscribe"]);
+  const keys = result.items.map(row => row.key);
+  const selected = { windowId: 7, keys: [keys[0], keys[1], keys[3]], target: "personal", title: "private", play: true };
+  assert.equal((await call("ui.tabs_add", selected)).ok, true);
+  const personal = requests.at(-1);
+  assert.equal(personal.type, "queue.add");
+  assert.equal(personal.payload.select, false);
+  assert.deepEqual(personal.payload.items.map(x => x.input), [yt, bv + "?p=2", live]);
+  assert.equal((await call("ui.tabs_add", { ...selected, target: "room", room_session: session })).ok, true);
+  assert.equal(requests.length, 4);
+  assert.equal(requests.at(-1).type, "browser.series.tabs");
+  assert.deepEqual(requests.at(-1).payload, { urls: [yt, bv + "?p=2", live], room_session: session });
+  assert.doesNotMatch(JSON.stringify(requests), /secret|private|cookie|headers|start_pos|list=|play_now|tabKey|windowId/i);
+  assert.deepEqual([options.probes, options.writes], [0, 0]);
+});
+
+test("收集后标签跳转、窗口失焦、切房、断线或拒绝都不跨窗重试或转存个人", async t => {
+  const { call, requests, options, changeRoom, onDisconnect } = await worker(t, live);
+  const { win, tabs } = windowMock([yt, bv]);
+  await call("ui.get_state");
+  const result = await call("ui.tabs_collect", { windowId: 7 });
+  const keys = result.items.map(row => row.key);
+  const add = args => call("ui.tabs_add", { keys, windowId: 7, room_session: result.room_session, target: "room", ...args });
+  for (const bad of [[], [keys[0], keys[0]], Array.from({ length: 51 }, (_, i) => String(i))]) {
+    assert.equal((await add({ keys: bad })).code, "BAD_REQUEST");
+  }
+  assert.equal((await add({ target: "wrong" })).code, "BAD_REQUEST");
+  win.focused = false;
+  assert.equal((await add()).code, "STALE_WINDOW");
+  win.focused = true;
+  const query = chrome.tabs.query;
+  chrome.tabs.query = async filter => { win.focused = false; return query(filter); };
+  assert.equal((await add()).code, "STALE_WINDOW");
+  chrome.tabs.query = query;
+  win.focused = true;
+  tabs[1].url = bv + "?p=3";
+  assert.equal((await add()).code, "STALE_TAB");
+  assert.equal((await add({ target: "personal" })).code, "STALE_TAB");
+  tabs[1].url = bv;
+  changeRoom("after");
+  assert.equal((await add()).code, "STALE_ROOM");
+  assert.equal(requests.length, 2);
+  options.error = { code: "FORBIDDEN", message: "房间拒绝" };
+  assert.equal((await add({ room_session: "after" })).code, "FORBIDDEN");
+  onDisconnect.fire();
+  assert.equal((await add({ room_session: "after" })).code, "STALE_ROOM");
+  assert.equal(requests.length, 3);
+  assert.deepEqual([options.probes, options.writes], [0, 0]);
+});
+
+test("未登记本机桥只将勾选的公开标识一次暂存，绝不暂存房间请求", async t => {
+  const { call, requests } = await worker(t, yt);
+  windowMock([yt + "&token=private", live, twitch]);
+  const result = await call("ui.tabs_collect", { windowId: 7 });
+  const keys = result.items.slice(0, 2).map(row => row.key);
+  const writes = [];
+  chrome.storage.local.set = async data => writes.push(data);
+  chrome.runtime.sendNativeMessage = (_, req, cb) => {
+    chrome.runtime.lastError = { message: "Specified native messaging host not found" };
+    cb();
+    delete chrome.runtime.lastError;
+  };
+  assert.equal((await call("ui.tabs_add", { keys, windowId: 7, target: "personal" })).mode, "offline");
+  assert.equal((await call("ui.tabs_add", { keys, windowId: 7, target: "room", room_session: session })).code, "STALE_ROOM");
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].yqk_offline_queue.map(row => row.uri), [yt, live]);
+  assert.doesNotMatch(JSON.stringify(writes), /token|private|cookie|headers/i);
+  assert.equal(requests.length, 0);
 });

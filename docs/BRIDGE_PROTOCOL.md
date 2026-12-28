@@ -582,6 +582,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 - `control.track_preferences {}` 返回 `{audio,subtitle}`。写入时传一项或两项，如 `{"audio":"jpn","subtitle":"zh-Hans"}`，返回更新后的两项。语言码允许 2–3 个字母和可选的 2–4 字母子标签，统一为小写，`_` 转成 `-`。空串表示跟随播放器。下次加载生效，优先使用该片能匹配的选择，其次首选语种，最后跟随播放器。
 - `control.track_preferences {"clear":true}` 清空单片记忆，保留首选语种。清空语种另传 `{"audio":"","subtitle":""}`。`track-preferences.json` 最多记录 100 部的标识摘要、轨道选择、主字幕显隐、延迟与编码偏好。关闭观看记录、直播和临时替代片源不使用单片记忆。不会按历史路径打开字幕，无法自动发现的外挂需再次选择。
+- 桌面 mpv 的 v1 条目可选 `audio_delay`（−10 至 10 秒，归零删除，与音轨选择无关）和 `secondary`（`id`、`tag`、`encoding`，关闭副字幕删除）。旧条目仍有效。匹配副字幕须核对轨道摘要，不凭旧轨号恢复，不占用弹幕或已有副轨，不重复主字幕。私有片库和外部播放器不读写这两项。
 - `encoding` 为空串表示无识别结果，`converted` 表示在使用临时副本。只有 `can_recode === true` 的本机外挂轨可发送 `control.subtitle {"entry":7,"id":3,"encoding":"Big5"}`，成功后以完整返回值替换列表，轨道 ID 可能变化。保持原有 `window.open_subtitle {entry}`，网页不得直接指定路径。
 - 支持 `auto`、`UTF-8`、`UTF-16LE`、`UTF-16BE`、`GB18030`（含 `GBK`）、`Big5`、`Shift-JIS`。仅处理不超过 16 MiB 的本地 SRT、ASS、SSA、VTT 和 LRC。旧编码推断可能有歧义，允许手动纠正。播放器按需读取临时 UTF-8 文件，不改原件、全局编码或托管弹幕。
 
@@ -596,6 +597,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `browser.series.resolve` | `{url}` | 用户点击选集后才解析 B 站视频、合集或 YouTube 公开播放列表 |
 | `browser.series.page` | `{token,offset}` | 从 0 起，按实返条数翻页，单页最多 50 条并受大小限制 |
 | `browser.series.add` | `{token,indices,target,room_session?}` | `indices` 为从 1 起的序号。`target` 为 `personal` 或 `room`，仅后者必须带当前房间会话。不可提交任意分集地址 |
+| `browser.series.tabs` | `{urls,room_session}` | 仅用于当前窗口显式勾选后送入当前房间。1–50 个去重的规范公开播放页，重新校验窗口、标签和房间会话。仅提交排队请求，`submitted` 不代表已写入房间。个人投送仍用 `queue.add` |
 
 选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](https://github.com/shui-suan/yiqikan/blob/v0.15.0/docs/PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。
 
@@ -836,7 +838,8 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `loudness` | `control.loudness {entry}` 查询，加 `enabled:true` 或 `enabled:false` 设置夜间响度均衡。返回 `{entry,enabled}` | mpv 本机进程。压低强声并限峰，保持系统音量和音频延迟。与音效预设独立，音轨切换后保留，重开播放器默认关闭。同名外部滤镜冲突时保留原设置并返回 `AUDIO_FILTER_BUSY` |
 | `chapters` | `control.chapters {entry}` 返回 `{entry,chapters:[{index,start,title}],current,intro_end}`。最多读取前 160 项，索引从 0 开始，尚未到首章时为 −1 | mpv 点播。时间为秒，标题只用纯文本渲染。仅当前位置落在明确的片头章节且存在下一章时返回正文起点，否则为 null |
 | `chapters` | `control.chapter {entry,index}` 或 `{entry,direction:"previous"}` / `"next"`，返回 `{entry,index,start,scope:"personal",undo}` | 个人跳转，在房间会切为个人回看。无相邻章节返回 `NO_CHAPTER`。不把章节名发给朋友 |
-| `video_view` | `control.video_view {entry}` 查询。每次加一个参数，`aspect` 取 `original`、`16:9`、`4:3`、`21:9`，`rotation` 取 0、90、180、270。返回 `{entry,aspect,rotation}` | mpv。旋转为绝对角度，转一次传当前值加 90 再对 360 取余。换片复原，未知自定义比例可能返回 null |
+| `video_view` | `control.video_view {entry}` 查询。每次加一个参数，`aspect` 取 `original`、`16:9`、`4:3`、`21:9`，`rotation` 取 0、90、180、270。返回 `{entry,aspect,rotation,tuning?}` | mpv。比例和绝对旋转角换片复原，未知自定义比例可能返回 null。无 `tuning` 时沿用旧控件 |
+| `video_view` 微调 | 仍用同一请求。每次只传一项，`brightness`、`contrast`、`saturation`、`gamma` 为 −100 至 100 的整数，`panscan` 为 0–1，`zoom` 为 0.5–3 倍，或 `reset:true` | `tuning` 返回六项与 `preset` 布尔值。调色数值是叠加市场预设前的本次运行基值，裁边和缩放换片复原。还原只撤销仍受控的手调项，保留原配置、外部新调整和预设 |
 | `frame_step` | `control.frame_step {entry,step:1}` 或 `step:-1`，返回 `{entry,step}`，实际位置等播放事件 | mpv 可跳转视频。暂停后步进，限单人或个人回看 |
 | `ab_loop` | `control.ab_loop {entry}` 查询，附 `a,b` 从 A 开始循环，附 `clear:true` 取消。返回 `{entry,a,b,available}`，未设置时两点均为 null | mpv。两点为非负秒数，间隔至少 0.1 秒，B 不超过片长。跟随房间时不可设置，回房、追赶和换片时清空 |
 | `audio_tracks` | 沿用 `control.audio_tracks {}`、`control.audio_track {entry,id}`，按返回的正整数轨号切换，成功后按 `selected` 刷新 | mpv、MPC-HC、MPC-BE。MPC 不保存单片轨道记忆。外部播放器的字幕选择和微调仍用其原生菜单 |

@@ -317,17 +317,18 @@ def _by_type(raw, kind):
             and type(t.get("id")) is int and t["id"] > 0}
 
 
-async def _discover(bridge, tracks, saved):
+async def _discover(bridge, tracks, row):
     """Open validated snapshots without selecting them or disturbing the secondary slot."""
     mpv, entry, movie = bridge.mpv, bridge.entry, bridge.m["path"]
     files = await asyncio.to_thread(subtitle_encoding.discover, movie)
+    encodings = {row[k]["tag"]: row[k]["encoding"] for k in ("secondary", "subtitle") if k in row}
     first = None
     for path, language in files:
         if (any(same_target(t.get("external-filename"), path) for t in tracks.values())
                 or any(same_target(c.original, path) for c in bridge._caption_files.values())
                 or any(same_target(o.path, path) for o in bridge._overlays.values())):
             continue
-        requested = saved["encoding"] if saved and saved["tag"] == track_preferences.tag({}, path) else "auto"
+        requested = encodings.get(track_preferences.tag({}, path), "auto") if encodings else "auto"
         try:
             caption = await asyncio.to_thread(subtitle_encoding.prepare_auto, path, requested)
         except (BridgeError, OSError, ValueError):
@@ -355,6 +356,9 @@ async def _restore(bridge):
     defaults, row = ({}, {}) if bridge.is_substitute() else await track_preferences.read(bridge)
     if not _local_path(source) and not row and not any(defaults.values()):
         return
+    if "audio_delay" in row:
+        await _current(bridge, entry, source)
+        await mpv.set("file-local-options/audio-delay", row["audio_delay"])
     raw = await mpv.get("track-list")
     if not isinstance(raw, list):
         return
@@ -368,7 +372,7 @@ async def _restore(bridge):
     saved = row.get("subtitle")
     first = None
     if _local_path(source):
-        tracks, first = await _discover(bridge, tracks, saved)
+        tracks, first = await _discover(bridge, tracks, row)
     if not tracks:
         return
     secondary = await mpv.get("secondary-sid")
@@ -379,23 +383,30 @@ async def _restore(bridge):
     for i, track in tracks.items():
         if caption := _caption(bridge, track):
             choices[i] = {**track, "external-filename": caption.original}
+    # Never infer a second caption from language or reuse a bare track ID.
+    # A native selection and even a hidden overlay own the secondary slot.
+    second = None
+    if not bridge._overlays and (secondary is False or secondary == "no"):
+        second = track_preferences.choose(choices, row.get("secondary"), None)
     wanted = track_preferences.choose(choices, saved, defaults.get("subtitle"))
+    if first is not None and first == second:
+        first = next((i for i in tracks if i != second and i in bridge._caption_files), None)
     selected = wanted or await mpv.get("sid") or first
-    if type(selected) is not int or selected not in tracks:
-        return
-    track = tracks[selected]
-    if saved and saved["tag"] != track_preferences.tag(choices[selected]):
-        saved = None
-    path = _sidecar(bridge, track)
-    if path:
-        selected = await _load_caption(bridge, tracks, path, saved["encoding"] if saved else "auto", secondary)
-    elif wanted or selected == first:
-        await _current(bridge, entry, source)
-        await mpv.command("set_property", "file-local-options/sid", selected)
-    if saved and await mpv.get("sid") == selected:
-        await _current(bridge, entry, source)
-        await mpv.command("set_property", "file-local-options/sub-delay", saved["delay"])
-        await mpv.command("set_property", "file-local-options/sub-visibility", saved["visible"])
+    if type(selected) is int and selected in tracks:
+        if saved and saved["tag"] != track_preferences.tag(choices[selected]):
+            saved = None
+        path = _sidecar(bridge, tracks[selected])
+        if path:
+            selected = await _load_caption(bridge, tracks, path, saved["encoding"] if saved else "auto", secondary)
+        elif wanted or selected == first:
+            await _current(bridge, entry, source)
+            await mpv.command("set_property", "file-local-options/sid", selected)
+        if saved and await mpv.get("sid") == selected:
+            await _current(bridge, entry, source)
+            await mpv.command("set_property", "file-local-options/sub-delay", saved["delay"])
+            await mpv.command("set_property", "file-local-options/sub-visibility", saved["visible"])
+    if second and second != selected and await mpv.get("secondary-sid") == secondary:
+        await _secondary(bridge, second, tracks, entry, source)
 
 
 async def _audio_tracks(mpv):
@@ -521,14 +532,12 @@ async def _select(bridge, kind, payload, tracks, secondary):
     return target
 
 
-async def _secondary(bridge, payload, tracks, entry, source):
+async def _secondary(bridge, target, tracks, entry, source):
     # Hidden danmaku still owns its track. Even an explicit "off" request
     # must not clear it, or change its visibility / ASS rendering settings.
     if bridge._overlays:
         raise BridgeError("SUBTITLE_BUSY", "弹幕正在使用字幕轨，请先停用弹幕再设置第二字幕")
-    target = payload.get("id")
-    if set(payload) != {"entry", "id"} or (
-            target is not None and (type(target) is not int or target not in tracks)):
+    if target is not None and (type(target) is not int or target not in tracks):
         raise BridgeError("BAD_REQUEST", "无效的第二字幕轨")
     mpv = bridge.mpv
     if target is not None and target == await mpv.command("get_property", "sid"):
@@ -572,7 +581,9 @@ async def _control(bridge, kind, payload, local_names):
         tracks = _local_tracks(bridge, await _tracks(mpv))
         requested = None
         if kind == "control.secondary_subtitle":
-            secondary = await _secondary(bridge, payload, tracks, entry, source)
+            if set(payload) != {"entry", "id"}:
+                raise BridgeError("BAD_REQUEST", "无效的第二字幕轨")
+            secondary = await _secondary(bridge, payload["id"], tracks, entry, source)
         elif kind != "control.subtitles":
             await _current(bridge, entry, source)
             if primary_overlay:
@@ -615,6 +626,12 @@ async def _control(bridge, kind, payload, local_names):
                                              delay=round(delay, 3), visible=visible)
         if type(secondary) is not int or secondary not in tracks:
             secondary = None
+        if kind == "control.secondary_subtitle":
+            track = tracks.get(secondary)
+            other = _caption(bridge, track) if track else None
+            await track_preferences.remember(bridge, "secondary", track,
+                                             original=other.original if other else None,
+                                             encoding=other.requested if other else "auto")
         ids = list(tracks)[:128]
         for active in (selected, secondary):
             if active in tracks and active not in ids:

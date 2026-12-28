@@ -8,17 +8,29 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="status-wrap">
-      <span id="status-dot" class="dot idle" aria-hidden="true"></span>
-      <div class="status-text">
-        <div class="brand">一起看 · 浏览器助手</div>
-        <div id="status-msg" class="sub">正在检查本机桥…</div>
-      </div>
+    <div class="brand">
+      <svg width="25" height="25" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect x="3" y="5" width="30" height="26" rx="7.5" stroke="currentColor" stroke-width="2.4"/>
+        <path d="M14.5 12.2 24.5 18 14.5 23.8Z" fill="currentColor"/>
+      </svg>
+      一起看
     </div>
-    <button id="btn-reconnect" class="small quiet" type="button" title="重新连接本机桥">重连</button>
+    <div class="segmented theme" role="group" aria-label="外观">
+      <button type="button" id="theme-auto" title="跟随系统外观" aria-pressed="true">跟随系统</button>
+      <button type="button" id="theme-light" aria-pressed="false">暖昼</button>
+      <button type="button" id="theme-dark" aria-pressed="false">暮夜</button>
+    </div>
   </header>
 
   <main class="content">
+    <section class="connection">
+      <div class="status-wrap">
+        <span id="status-dot" class="dot idle" aria-hidden="true"></span>
+        <span id="status-msg" role="status">正在检查本机桥…</span>
+        <button id="btn-reconnect" class="small quiet" type="button" title="重新连接本机桥">重连</button>
+      </div>
+      <div id="diagnosis" class="hint" hidden></div>
+    </section>
     <!-- 陌生域名首次播放确认条（仅在桥返回 UNTRUSTED_DOMAIN 时出现） -->
     <section class="card trust-card" id="trust-card" hidden>
       <div class="section-head">
@@ -32,31 +44,37 @@
     </section>
 
     <!-- 当前浏览器标签页快捷过桥 -->
-    <section class="card">
-      <div class="section-head">
-        <span class="label">当前网页</span>
-        <button id="btn-tab-open" class="quiet small" type="button" disabled>▶ 立即播放</button>
+    <section class="card" aria-label="网页送片">
+      <div class="segmented source-tabs" role="group" aria-label="选择来源">
+        <button id="btn-current" type="button" aria-pressed="true">当前网页</button>
+        <button id="btn-collect" type="button" aria-pressed="false">收集本窗口</button>
       </div>
-      <div id="tab-title" class="tab-title">正在读取当前页…</div>
-      <div id="tab-source" class="source"></div>
-      <div class="row-actions" id="tab-actions">
-        <button id="btn-tab-queue" class="primary grow" type="button" disabled>加入我的片单</button>
-        <button id="btn-tab-room" class="grow" type="button" disabled>加入房间片单</button>
+      <div id="current-page">
+        <div class="section-head">
+          <span id="tab-title" class="tab-title">正在识别当前页…</span>
+          <button id="btn-tab-open" class="quiet small" type="button" disabled>立即播放</button>
+        </div>
+        <div id="tab-source" class="hint">支持 B 站、YouTube 和 Twitch 公开播放页，也可以在下方粘贴分享文案。</div>
+        <div class="row-actions" id="tab-actions">
+          <button id="btn-tab-queue" class="primary grow" type="button" disabled>加入我的片单</button>
+          <button id="btn-tab-room" class="grow" type="button" disabled>加入房间片单</button>
+        </div>
+        <button id="btn-series" class="small wide" type="button" aria-expanded="false" aria-controls="series-preview" hidden>选集</button>
       </div>
-      <div id="room-hint" class="hint" aria-live="polite"></div>
-      <button id="btn-series" class="small wide" type="button" aria-expanded="false" aria-controls="series-preview" hidden>选集</button>
       <div id="series-preview" hidden>
         <div class="section-head">
-          <label><input id="series-all" type="checkbox" />全选</label>
-          <span id="series-count" class="label" aria-live="polite"></span>
+          <label id="select-all"><input id="series-all" type="checkbox" /><span id="all-text">全选</span></label>
+          <span id="series-count" class="tc" aria-live="polite"></span>
+          <button id="btn-refresh-tabs" type="button" class="small quiet" hidden>重新收集</button>
         </div>
         <div id="series-list" class="series-list"></div>
-        <div class="row-actions">
-          <button id="btn-series-queue" class="small primary grow" type="button" disabled>加入我的片单</button>
-          <button id="btn-series-room" class="small grow" type="button" disabled>加入房间片单</button>
+        <div class="row-actions" id="selection-actions">
+          <button id="btn-series-queue" class="primary grow" type="button" disabled>加入我的片单</button>
+          <button id="btn-series-room" class="grow" type="button" disabled>加入房间片单</button>
         </div>
         <div id="series-hint" class="hint"></div>
       </div>
+      <div id="room-hint" class="hint" aria-live="polite"></div>
     </section>
 
     <!-- 正在播放（STATE） -->
@@ -67,7 +85,7 @@
       </div>
       <div id="play-title" class="play-title">暂无正在播放的内容</div>
       <div class="seek-row">
-        <input id="seek-bar" class="beam" type="range" min="0" max="100" step="1" value="0" disabled />
+        <input id="seek-bar" class="beam" type="range" aria-label="播放进度" min="0" max="100" step="1" value="0" disabled />
       </div>
       <div class="play-bar">
         <button id="btn-toggle-pause" class="small primary" type="button" disabled>播放</button>
@@ -92,7 +110,7 @@
       <div id="manual-hint" class="hint" aria-live="polite" hidden></div>
       <ul id="queue-list" class="queue-list"></ul>
       <button id="btn-queue-more" class="small quiet wide" type="button" hidden>加载更多</button>
-      <div id="queue-empty" class="empty">队列为空：在视频网站右键封面选「静默加入稍后看」即可收集。</div>
+      <div id="queue-empty" class="empty">片单还是空的。打开视频后按 Alt + Shift + Q 收藏。</div>
     </section>
 
     <!-- 插件区（仅桥返回已注册插件时显示） -->

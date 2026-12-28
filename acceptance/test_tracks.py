@@ -196,12 +196,14 @@ async def in_room(owner, peer, room, url, sub):
         await submit(peer, "control.subtitle_file", entry=peer.entry, path=str(sub))
         caps = await submit(peer, "control.secondary_subtitle", entry=peer.entry, id=secondary)
         assert {t["local_title"] for t in caps["tracks"]} == {sub.name, "私人 翻译.srt"}
+        await submit(peer, "control.audio_delay", entry=peer.entry, step=-.1)
         await submit(peer, "control.subtitle", entry=peer.entry, step=-.25)
         await asyncio.sleep(.55)
     finally:
         b.net.send = real
     assert await peer.mpv.get("aid") == 3 and await peer.mpv.get("sub-delay") == -.25
     assert await peer.mpv.get("secondary-sid") == secondary
+    assert await peer.mpv.get("audio-delay") == -.1 and await owner.mpv.get("audio-delay") == 0
     assert await owner.mpv.get("aid") == 1 and await owner.mpv.get("sub-delay") == 0
     assert not await owner.mpv.get("sid") and not await owner.mpv.get("secondary-sid")
     for view in (peer.snapshot(local_names=True), owner.snapshot(local_names=True),
@@ -209,10 +211,11 @@ async def in_room(owner, peer, room, url, sub):
         assert "私人" not in str(view) and sub.name not in str(view)
     assert not any(msg.get("t") in ("ctl", "pl_add", "pl_select") for msg in outgoing)
     assert all(label not in str(outgoing) for label in (
-        sub.name, "私人", "local_title", "private-code", "sub-delay", "audio_track", "audio_file", "secondary_subtitle"))
+        sub.name, "私人", "local_title", "private-code", "sub-delay", "audio_track", "audio_file",
+        "secondary_subtitle", "audio_delay", "audio-delay"))
     assert room.rev == revision and not room.paused
     assert b._on_current() and a._on_current() and not b.private
-    print("ok  follower changed audio and caption timing locally in a host-only room")
+    print("ok  follower changed audio track, audio delay and dual captions locally in a host-only room")
 
 
 async def main(root):

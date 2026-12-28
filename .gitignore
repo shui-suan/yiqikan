@@ -16,6 +16,7 @@ tests/panel_*.png
 *.key
 profile.json
 queue.json
+library-sites.json
 history.json
 history.lock
 runtime.json

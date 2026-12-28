@@ -10,7 +10,7 @@
   const FOLLOWING = "跟着房间时用不了，先点「自己看」";
 
   /** st 是主界面的状态，notice(字) 在画面上闪一句，placed() 弹层高矮变了，voices() 重新读一遍音轨。 */
-  function create({ st, client, track, fmt, icon, notice, showToast, placed, voices = () => {} }) {
+  function create({ st, client, track, fmt, icon, notice, showToast, placed, slider, paint, refreshed, voices = () => {} }) {
     let entry = null, turn = 0, stepping = false;
     let sound = null, delay = 0, loud = null, line = Promise.resolve();          // 声音：弹层里的那块、播放器说的数、排着队的加减
     let picture = null, view = null;
@@ -115,32 +115,83 @@
       finally { snapping = false; }
     }
 
-    // ------------------------------------------------ 画面比例和旋转
+    // ------------------------------------------------ 本次调色与单片构图
+    const edits = new Map();
+    let adjusting = false;
+    const hasLevels = () => Boolean(picture?.isConnected && view?.tuning);
+    function ranges(box, list) {
+      box.innerHTML = list.map(args => slider(...args)).join("");
+      box.querySelectorAll("input").forEach((el, i) => { el.dataset.grade = list[i][0]; });
+    }
     const four = (what, title, list) => `<div class="tune-row"><span>${title}</span><div class="tool-seg" role="group" aria-label="画面${title}">${list.map(([v, t]) =>
       `<button type="button" class="yqk-btn sm" data-tune="${what}" data-value="${v}" aria-pressed="false">${t}</button>`).join("")}</div></div>`;
     function openPicture(host) {
       picture = host;
-      host.innerHTML = (can.view() ? four("aspect", "比例", ASPECTS) + four("rotation", "旋转", TURNS) + "<small>只改自己这边，换片后还原。</small>" : "") +
+      view = null;
+      const colors = host.parentNode.querySelector(".tune-colors");
+      colors.hidden = true;
+      host.innerHTML = (can.view() ? four("aspect", "比例", ASPECTS) + four("rotation", "旋转", TURNS) +
+        '<div class="tune-crop" hidden></div><small class="tune-tip">只改自己这边，换片后还原。</small>' : "") +
         (can.shot() ? `<div class="tune-row"><span>截图</span><div class="tool-seg" role="group" aria-label="截这一帧">${st.shotClipboard === true ? '<button type="button" class="yqk-btn sm" data-tune="copy" title="复制这一帧（S）">复制</button>' : ""}<button type="button" class="yqk-btn sm" data-tune="save" title="存成 PNG 图片（Shift + S）">存成图片</button></div></div><small>截的是原画面，不带字幕和弹幕。</small>` : "");
-      if (can.view()) look();
+      if (can.view()) edit("read");
+    }
+    function grade(input) {
+      const name = input.dataset.grade;
+      edit(name, +input.value / (input.dataset.unit === "%" ? 100 : 1));
+    }
+    // 小步拖动时，每个滑杆只排最后一个值。还原等正在写的那一笔落定后再发。
+    async function edit(key, value) {
+      if (key === "reset") edits.clear();
+      edits.set(key, value);
+      if (adjusting) return;
+      adjusting = true;
+      try {
+        while (edits.size) {
+          const [field, n] = edits.entries().next().value;
+          edits.delete(field);
+          await look(field === "read" ? undefined : { [field]: n });
+        }
+      } finally { adjusting = false; }
     }
     async function look(change) {
       const mine = ++turn, asked = st.playback.entry;
-      if (change && view) { view = { ...view, ...change }; paintPicture(); }                 // 先亮起来，回来的数再对一遍
+      if (change && view && ("aspect" in change || "rotation" in change)) {
+        view = { ...view, ...change };
+        paintPicture();
+      }
       try {
         const got = await ask("video_view", change);
         if (mine !== turn || got?.entry !== st.playback.entry) return;
-        view = { aspect: got.aspect, rotation: got.rotation };
+        view = got;
+        if (change?.reset && got.tuning) st.playback.brightness = got.tuning.brightness;
         paintPicture();
       } catch (err) {
         if (asked !== st.playback.entry) return;
         fail(err);
-        if (change && mine === turn) look();
+        if (change && mine === turn) await look();
       }
     }
     function paintPicture() {
       if (!picture?.isConnected || !view) return;
       for (const el of picture.querySelectorAll("[data-tune=aspect], [data-tune=rotation]")) set(el, "aria-pressed", String(view[el.dataset.tune]) === el.dataset.value);
+      if (!view.tuning) return;
+      const panel = picture.parentNode, colors = panel.querySelector(".tune-colors"), crop = picture.querySelector(".tune-crop");
+      const opening = colors.hidden;
+      if (opening) {
+        ranges(colors, [["contrast", "对比度", -100, 100, 0], ["saturation", "饱和度", -100, 100, 0], ["gamma", "伽马", -100, 100, 0]]);
+        ranges(crop, [["panscan", "裁黑边", 0, 100, 0, "%"], ["zoom", "缩放", 50, 300, 100, "%"]]);
+        colors.hidden = crop.hidden = false;
+        say(picture.querySelector(".tune-tip"), "裁边或放大会切去部分画面。换片还原构图。");
+      }
+      say(colors.nextElementSibling.querySelector("small"), view.tuning.preset ? "调色叠加在预设上" : "调色仅在本次运行生效");
+      for (const el of panel.querySelectorAll("input[data-grade]")) {
+        const name = el.dataset.grade;
+        if (edits.has(name)) continue;
+        el.value = Math.round(view.tuning[name] * (el.dataset.unit ? 100 : 1));
+        paint(el);
+      }
+      refreshed();
+      if (opening) placed();
     }
 
     // ------------------------------------------------ 逐帧和循环
@@ -245,6 +296,7 @@
       if (pb.entry !== entry) {
         entry = pb.entry;
         a = b = view = looped = null;
+        edits.clear();
         looping = false;
         delay = 0;
         loud = null;
@@ -267,8 +319,8 @@
       else if (tune === "loud") { if (loud != null) hush(!loud); }
       else if (tune === "voice") voice();
       else if (tune === "copy" || tune === "save") snap(tune === "save");
-      else if (tune === "aspect") look({ aspect: value });
-      else if (tune === "rotation") look({ rotation: Number(value) });
+      else if (tune === "aspect") edit("aspect", value);
+      else if (tune === "rotation") edit("rotation", Number(value));
       else if (tune === "frame") step(Number(value));
       else loop(tune);
     }
@@ -282,7 +334,8 @@
       else return false;
       return true;
     }
-    return { can, openSound, openPicture, openPlay, watch, click, key, close() { sound = picture = play = null; } };
+    return { can, openSound, openPicture, openPlay, watch, click, key, hasLevels, grade, restore: () => edit("reset", true),
+      close() { sound = picture = play = null; } };
   }
   global.YqkTune = { create };
 })(window);

@@ -10,6 +10,17 @@ const YT_SHORT_HOSTS = ["youtu.be", "www.youtu.be"];
 const TWITCH_HOSTS = ["twitch.tv", "www.twitch.tv", "m.twitch.tv"];
 const PAGE_HOSTS = new Set([...BILI_HOSTS, ...YT_HOSTS, ...YT_SHORT_HOSTS, ...TWITCH_HOSTS,
   "live.bilibili.com", "player.bilibili.com", "space.bilibili.com", "b23.tv"]);
+// Ask the browser to filter first. A matching URL is still untrusted until publicPage
+// has rebuilt its identifiers. In particular, do not resolve b23.tv in a tab scan.
+export const TAB_PATTERNS = [
+  ...BILI_HOSTS.flatMap(host => ["video/", "bangumi/play/", "list/", "medialist/play/"]
+    .map(path => "*://" + host + "/" + path + "*")),
+  "*://player.bilibili.com/player.html*", "*://live.bilibili.com/*",
+  "*://space.bilibili.com/*/lists/*", "*://space.bilibili.com/*/channel/*detail*",
+  ...YT_HOSTS.flatMap(host => ["watch?", "playlist?", "shorts/", "live/", "embed/", "*/live"]
+    .map(path => "*://" + host + "/" + path + "*")),
+  ...[...YT_SHORT_HOSTS, ...TWITCH_HOSTS].map(host => "*://" + host + "/*"),
+];
 const SHARE_START = new RegExp("(?<![\\w.:/@\\\\%=&?-])(?:https?://|(?:" +
   [...PAGE_HOSTS].join("|").replaceAll(".", "\\.") + ")/)", "gi");
 // Keep in sync with yqk.common.live_page. A site route is not a channel.
@@ -155,6 +166,13 @@ export function mediaInput(raw) {
 
 // Keep a click bound to the page shown in the side panel even on a tab switch.
 export function tabKey(tab) {
-  const page = publicPage(tab?.url);
-  return page ? [tab.id, page.video || "", page.series || ""].join("|") : null;
+  return tabPreview(tab)?.key ?? null;
+}
+
+// The panel holds only this projection, never the tab object or page title.
+export function tabPreview(tab) {
+  if (!Number.isInteger(tab?.id) || tab.id < 0 || tab.incognito || tab.pendingUrl) return null;
+  const page = publicPage(tab.url);
+  if (!page) return null;
+  return { ...page, key: [tab.id, page.video || "", page.series || ""].join("|") };
 }

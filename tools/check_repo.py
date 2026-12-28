@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO_URL = "https://github.com/shui-suan/yiqikan/blob/main/"
 PRIVATE_FILES = {
     ".env", ".env.local", "id_rsa", "id_ed25519", "cookies.txt",
-    "profile.json", "queue.json", "history.json", "history.lock", "runtime.json",
+    "profile.json", "queue.json", "history.json", "history.lock", "runtime.json", "library-sites.json",
 }
 HOME = re.compile(
     r"""(?i)(?:[a-z]:[\\/]+users[\\/]+|(?:file://|(?<![\w./]))/(?:users|home)/)"""
