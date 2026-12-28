@@ -79,7 +79,7 @@
     const busy = performance.now() - (settled.get(box) || -1000) < 260;
     const at = new Map();
     for (const { el, key, rect } of movers(box)) {
-      at.set(key, { top: rect.top, opacity: busy ? Number(getComputedStyle(el).opacity) : 1 });
+      at.set(key, { top: rect.top, left: rect.left, opacity: busy ? Number(getComputedStyle(el).opacity) : 1 });
     }
     return { at, tabs: tabs(box),
       scopes: new Set(Array.from(box.querySelectorAll(REGIONS), scopeOf)),
@@ -102,9 +102,9 @@
         if (el.matches(ROWS) && !covered(el) && shown(rect.top, rect.height)) enter(el, { y: -6 });
         continue;
       }
-      const gap = old.top - rect.top, fading = old.opacity < 0.98;
-      if ((Math.abs(gap) < 1 && !fading) || (!shown(rect.top, rect.height) && !shown(old.top, rect.height))) continue;
-      const from = { transform: `translateY(${Math.max(-REACH, Math.min(REACH, gap))}px)`, offset: 0 };
+      const gap = old.top - rect.top, side = old.left - rect.left, fading = old.opacity < 0.98;       // 片单变成路线时有的条目会并排，左右也要滑
+      if ((Math.abs(gap) < 1 && Math.abs(side) < 1 && !fading) || (!shown(rect.top, rect.height) && !shown(old.top, rect.height))) continue;
+      const from = { transform: `translate(${Math.max(-REACH, Math.min(REACH, side))}px, ${Math.max(-REACH, Math.min(REACH, gap))}px)`, offset: 0 };
       if (fading) from.opacity = old.opacity;
       play(el, [from], 220);
     }

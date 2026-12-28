@@ -5607,336 +5607,374 @@ check("插件允许一次就用上：新装和补许可都一步到位，带全�
   assert.deepEqual([sent.id, sent.version, sent.sha256, sent.grants], [slant.id, slant.version, "0" + slant.id, slant.permissions]);
 });
 
-// ---------------------------------------------------------------- 放映路线
-const openRoute = async (p, scope) => { await p.locator(`.sp-strip[data-scope="${scope}"]`).first().click(); await p.waitForSelector(".sp-body > *"); };
-const nodes = (p, sel = ".sp-node") => p.$$eval(sel, all => all.map(n => n.querySelector("b").textContent));
-const press = (p, op) => p.locator(`.sp-foot [data-sp="${op}"]:not(:disabled)`).first().click();
-const reads = (p, text) => p.waitForFunction(text => document.querySelector(".yqk-route")?.innerText.includes(text), text);
-const shut = p => p.waitForFunction(() => !document.querySelector(".yqk-route"));
+// ---------------------------------------------------------------- 放映路线：画在片单里，片尾摆在画面上
+const onRoute = (p, op) => p.locator(`[data-act="route-${op}"]:visible:not(:disabled)`).first().click();
+/** 路上每一站写了什么，从上往下。 */
+const stops = p => p.$$eval(".sp-stop", all => all.map(s => [...s.querySelectorAll(".yqk-row-title")].map(t => t.textContent).join(" 或 ")));
+const routeSays = (p, text) => p.waitForFunction(text => document.querySelector(".sp-head")?.innerText.replace(/\s+/g, " ").includes(text), text);
+const nextCard = p => p.waitForSelector("#yqk-next:not([hidden])");
+const spareRows = p => p.$$eval(".sp-way ~ .yqk-rows:not([hidden]) .yqk-row-title", all => all.map(t => t.textContent));
 /** 一个人的片单：原来三部，正在放中间那部，再加四部。 */
 const soloList = async (p, choose) => {
   await asPanel(p, choose, "solo", "mpv");
   await p.evaluate(async () => {
     window.film = more => YqkPreview.mock.hostEvent("playback.updated", { ...YqkPreview.app.getState().playback, ...more });
     window.mySteps = () => sent("spire.session").filter(d => d.op !== "get");
+    window.played = () => sent("queue.select").map(d => d.id);
     await YqkPreview.mock.request("queue.add", { items: ["<b>雨夜</b>", "[压制组] 列车 第 03 话 [1080p][简日内嵌].mkv", "老电视", "散场以后"].map((title, i) => ({ input: `https://www.bilibili.com/video/BV1xx411c7m${i}/`, title })) });
   });
   await p.waitForFunction(() => YqkPreview.app.getState().queue.items.length === 7);
   return p.evaluate(() => YqkPreview.app.getState().queue.items.map(i => ({ id: i.id, name: i.title })));
 };
+/** 变成一扇窗，画面在左边。片尾的选项由有画面的这一页来摆。 */
+const oneWindow = async (p, role = "combined") => {
+  await p.setViewportSize({ width: 1100, height: 700 });
+  await p.evaluate(role => { YqkPreview.mock.hostEvent("window.presentation", { role, docked: "none", wide: false, player_visible: true, panel_visible: true }); YqkPreview.mock.request("control.pause", {}); }, role);
+  await p.waitForFunction(role => YqkPreview.app.getState().role === role, role);
+};
 
-check("放映路线：一个人点开就有排好的一条，正在放的当第一层，点哪部放哪部，放完自己上一层，战报只当文字", async (p, act, choose) => {
+check("放映路线：点一下片单就排成一条路，还是原来那些条目，点下一站接着放，没走到的不乱跳", async (p, act, choose) => {
   const list = await soloList(p, choose), at = [1, 0, 2, 3, 4, 5], ops = () => p.evaluate(() => mySteps());
-  await openRoute(p, "personal");
-  await p.waitForSelector(".sp-map");
-  assert.deepEqual(await ops(), [{ op: "plan", ids: at.map(i => list[i].id) }], "正在放的打头，别的照片单顺序，最多六部，一下都不用挑");
-  assert.deepEqual(await nodes(p), [list[1].name, "SyncCheck", list[2].name, "盲盒", "老电视"]);
-  assert.deepEqual([await p.locator(".sp-node").nth(1).getAttribute("title"), await p.locator(".sp-node small").first().innerText()], ["SyncCheck.mkv", "正在放"], "图上写短的，悬停看全名");
-  assert.equal((await p.innerText(".sp-map")).includes("雨夜"), false, "盲盒里是哪部，排的时候也不写在图上");
-  const tops = await p.$$eval(".sp-layer", all => all.map(l => l.querySelector(".sp-node").getBoundingClientRect().top));
-  assert.deepEqual(tops, [...tops].sort((a, b) => b - a), "开场在最下面，压轴在最上面");
-  // 点两部换位置，不用再问后端；换回来，正在放的又成了第一部
-  const swap = async (a, b) => { await p.locator(".sp-node").nth(a).click(); await p.locator(".sp-node").nth(b).click(); };
-  await swap(0, 2);
-  assert.deepEqual([(await nodes(p)).slice(0, 3), (await ops()).length], [[list[2].name, "SyncCheck", list[1].name], 1]);
-  await reads(p, "出发就放第一部");
-  await swap(0, 2);
-  await press(p, "start");
-  await reads(p, "放完自己上一层");
-  const [, begun, fixed] = await ops();
+  const before = await p.$$eval(".yqk-row .yqk-row-title", all => all.length);
+  assert.match(await p.innerText(".yqk-group-label .sp-door"), /排成路线/);
+  await onRoute(p, "on");
+  await routeSays(p, "今晚的路线 1 / 4");
+  const [laid, begun, fixed] = await ops();
+  assert.deepEqual(laid, { op: "plan", ids: at.map(i => list[i].id) }, "正在放的打头，别的照片单顺序，最多六部，一下都不用挑");
   assert.match(begun.round, /^[0-9a-f]{16}$/);
   assert.deepEqual(begun.layers, [{ kind: "watch", ids: [list[1].id] }, { kind: "fork", ids: [list[0].id, list[2].id] }, { kind: "blind", ids: [list[3].id, list[4].id] }, { kind: "watch", ids: [list[5].id] }]);
-  assert.deepEqual([fixed.op, await p.innerText(".yqk-route .ser-title"), await p.evaluate(() => sent("queue.select").length)], ["resolve", "第 1 / 4 层", 0], "只有一部的那层直接定下，正在放的不打断");
-  assert.deepEqual([await p.locator(".sp-shelf span").count(), await p.locator(".sp-shelf .own").count()], [4, 0]);
-  await press(p, "complete");
-  await reads(p, "第 2 / 4 层");
-  assert.deepEqual([await p.locator(".sp-shelf .own").count(), await p.locator(".sp-node.hot").count(), await p.locator('.sp-foot [data-sp="resolve"]').count()], [1, 2, 0]);
-  await p.emulateMedia({ reducedMotion: "reduce" });
-  assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector(".sp-node.hot > i"), "::after").animationName), "none");
-  await p.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual([fixed.op, (await ops()).length, await p.evaluate(() => played())], ["resolve", 3, []], "点一下就走上去了，正在放的不打断");
+  assert.deepEqual([await stops(p), await spareRows(p)], [[list[1].name, "SyncCheck 或 " + list[2].name, "盲盒", "老电视"], ["散场以后"]]);
+  assert.equal((await p.innerText("#yqk-landing")).includes("雨夜"), false, "装进盲盒的，别处也不露面");
+  assert.match(await p.innerText(".sp-box"), /里面有 2 部/);
+  assert.equal(await p.getAttribute(".sp-fork .yqk-row-title", "title"), "SyncCheck.mkv", "卡上写短的，悬停看全名");
+  const tops = await p.$$eval(".sp-stop", all => all.map(s => s.getBoundingClientRect().top));
+  assert.deepEqual(tops, [...tops].sort((a, b) => a - b), "和片单一样从上往下");
+  assert.equal(await p.$$eval(".sp-wire path", all => all.map(x => x.getAttribute("d").split("M").length - 1).join()), "2,2,1", "线一条不少");
+  assert.equal(await p.evaluate(() => { const way = document.querySelector(".sp-way .chosen"), row = getComputedStyle(way).backgroundColor, probe = document.createElement("i"); probe.style.background = "var(--yqk-accent-soft)"; way.append(probe); const same = getComputedStyle(probe).backgroundColor === row; probe.remove(); return same; }), true, "颜色跟着主题");
   for (const width of [300, 440, 360]) {
     await p.setViewportSize({ width, height: 640 });
     await p.waitForTimeout(80);
-    assert.equal(await p.evaluate(() => [".sp-body", ".sp-map", ".sp-foot", ".yqk-route .lib-head"].some(s => { const el = document.querySelector(s); return el.scrollWidth > el.clientWidth + 1; })), false, width + " 宽时不横着溢出");
+    assert.equal(await p.evaluate(() => [...document.querySelectorAll(".sp-way, .sp-stop, .sp-way .yqk-row, .sp-head")].some(el => el.scrollWidth > el.clientWidth + 1)), false, width + " 宽时不横着溢出");
   }
-  assert.equal(await p.locator(".sp-wires path").count(), 2 + 2 + 1, "线一条不少");
-  // 岔路点一下：投、定、放一气呵成，地图看一眼就收
-  await p.click('[data-sp="take"][data-value="2"]');
-  await p.waitForSelector(".sp-node.miss");
-  assert.deepEqual([await nodes(p, ".sp-node.miss"), await nodes(p, ".sp-node.on")], [["SyncCheck"], [list[1].name, list[2].name]]);
-  await shut(p);
-  assert.deepEqual([(await ops()).slice(-2).map(d => [d.op, d.choice]), await p.evaluate(() => sent("queue.select").map(d => d.id))], [[["pick", 2], ["resolve", undefined]], [list[2].id]]);
-  assert.match(await p.innerText('.sp-strip[data-scope="personal"]'), /第 2 \/ 4 层\s*正在看这一层/);
-  // 片子自己放到头：上一层，地图自己摊开；同一次片尾不报第二回
-  await p.evaluate(() => { film({ ended: true, paused: true }); film({ ended: true, paused: true, pos: 1 }); });
-  await reads(p, "盒里有 2 部");
-  assert.deepEqual([(await ops()).filter(d => d.op === "complete").length, (await p.innerText(".yqk-route")).includes("雨夜")], [2, false], "没开之前不说是哪部");
-  await p.click('.sp-map [data-sp="resolve"]');
-  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node.on b")].some(b => b.textContent === "<b>雨夜</b>"));
-  assert.equal(await p.locator(".sp-node b b").count(), 0, "片名只当文字");
-  await shut(p);
-  assert.equal(await p.evaluate(() => sent("queue.select").at(-1).id), list[3].id);
-  // 下一层只有一部：点看完了，直接接着放
-  await openRoute(p, "personal");
-  assert.equal(await p.innerText('.sp-foot [data-sp="complete"]'), "看完了，接着放");
-  await press(p, "complete");
-  await shut(p);
-  assert.equal(await p.evaluate(() => sent("queue.select").at(-1).id), list[5].id);
-  await p.evaluate(() => film({ ended: true, paused: true }));
-  await p.waitForSelector(".sp-report");
-  assert.deepEqual([await p.locator(".sp-shelf .own").count(), await p.innerText(".sp-seal"), await p.locator(".sp-node.miss").count()], [4, "登顶", 1]);
-  assert.match(await p.innerText(".sp-report"), /遗憾岔路\s+第 2 层 · 左路[\s\S]*星章 × 2 · 罗盘 × 1 · 月石 × 1/);
-  assert.deepEqual([(await p.innerText(".sp-report")).includes("<b>雨夜</b>"), await p.locator(".sp-report b").count()], [true, 0], "战报不当网页解析");
-  await press(p, "copy");
-  await p.waitForFunction(() => /战报已复制/.test(toastText()));
-  assert.match(await p.evaluate(() => sent("window.copy_text").at(-1).text), /^# 今晚的放映路线\n/);
+  // 还没走到的点了不放，说一声
+  await p.locator(".sp-stop").last().locator(".yqk-row-pick").click({ force: true });
+  await p.waitForFunction(() => /还没走到这一站/.test(toastText()));
+  assert.deepEqual([(await ops()).length, await p.evaluate(() => played())], [3, []]);
+  // 点右边那张：片子没放完也直接换过去
+  await p.locator(".sp-fork .yqk-row-pick").nth(1).click();
+  await routeSays(p, "2 / 4");
+  await p.waitForFunction(() => played().length === 1);
+  assert.deepEqual([(await ops()).slice(3).map(d => [d.op, d.choice]), await p.evaluate(() => played())], [[["complete", undefined], ["pick", 2], ["resolve", undefined]], [list[2].id]]);
+  assert.deepEqual([await stops(p), await spareRows(p)], [[list[1].name, list[2].name, "盲盒", "老电视"], ["SyncCheck.mkv", "散场以后"]], "没选的那部回到下面，还能看");
+  await p.waitForFunction(() => document.querySelectorAll(".sp-done .sp-px").length === 1);       // 走过的盖一枚小章
+  await p.locator(".sp-box .yqk-row-pick").click();
+  await p.waitForFunction(() => played().length === 2);
+  assert.deepEqual([await p.evaluate(() => played().at(-1)), (await stops(p))[2]], [list[3].id, "<b>雨夜</b>"]);
+  assert.equal(await p.locator(".yqk-row-title b").count(), 0, "片名只当文字");
   await p.waitForTimeout(400);
   assert.deepEqual(await redrawn(p), [], "心跳没变化就不重画");
-  await press(p, "again");
-  await p.waitForSelector('.sp-foot [data-sp="start"]');
-  assert.equal((await ops()).filter(d => d.op === "plan").length, 2, "再排一条也是点开就有");
+  await onRoute(p, "off");
+  await p.waitForFunction(() => !document.querySelector(".sp-way"));
+  assert.deepEqual([(await ops()).at(-1).op, await p.$$eval(".yqk-row .yqk-row-title", all => all.length), await p.locator(".sp-door").count()], ["cancel", before, 1], "一下回到原来的片单");
 });
 
-check("放映路线：片子不够留着灰的入口说差几部，自己挑和换一条，放完时手上有事只叫一声，旧后端不出现", async (p, act, choose) => {
-  await choose("solo");
-  await p.setViewportSize({ width: 360, height: 760 });
-  assert.equal(await p.locator(".sp-strip").count(), 0, "旧后端不认识就不出现");
-  const list = await soloList(p, choose), ops = () => p.evaluate(() => mySteps());
-  const only = n => p.evaluate(n => { const { mock, app } = YqkPreview; window.kept ??= [app.getState().queue.items.slice(), app.getState().currentId]; mock.hostEvent("queue.updated", { items: kept[0].slice(0, n), current_id: kept[1], rev: 9000 + n }); }, n);
-  for (const n of [2, 1]) {
-    await only(n);
-    await p.waitForFunction(n => new RegExp(`再加 ${3 - n} 部就能排`).test(document.querySelector(".sp-strip.short")?.innerText), n);
-  }
-  await p.click(".sp-strip.short");
-  assert.equal(await p.evaluate(() => YqkPreview.app.getState().drawer.type), "open", "点灰的去加片");
-  await act("drawer-close");
-  await only(7);
-  await openRoute(p, "personal");
-  await p.waitForSelector(".sp-map");
+check("放映路线：片子放完，下一站摆在画面上选，只报一次，连播时等几秒自己接，走完给战报", async (p, act, choose) => {
+  const list = await soloList(p, choose), ops = op => p.evaluate(op => mySteps().filter(d => d.op === op).length, op);
+  await onRoute(p, "on");
+  await routeSays(p, "1 / 4");
+  await oneWindow(p);
+  assert.equal(await p.locator("#yqk-next").isHidden(), true, "放着的时候不挡画面");
+  await p.evaluate(() => { film({ ended: true, paused: true }); film({ ended: true, paused: true, pos: 1 }); });
+  await nextCard(p);
+  assert.match((await p.innerText("#yqk-next")).replace(/\s+/g, " "), /接下来 2 \/ 4 SyncCheck 本地 · 02:00 或 电影声音设计幕后访谈 YouTube · 24:10/);
+  assert.deepEqual([await ops("complete"), await p.getAttribute("#yqk-next", "data-video-hole")], [1, ""], "同一次片尾只报一回");
+  assert.equal(await p.evaluate(() => { const a = document.querySelector("#yqk-next").getBoundingClientRect(), s = document.querySelector("#video-slot").getBoundingClientRect(); return a.left >= s.left && a.right <= s.right && a.top >= s.top + s.height / 2 && a.bottom <= s.bottom; }), true, "贴着画面下沿，不出画面");
+  // 先不选：收起来就不再冒，片单里照样能选
+  await onRoute(p, "shut");
+  await p.evaluate(() => film({ ended: true, paused: true, pos: 2 }));
+  assert.equal(await p.locator("#yqk-next").isHidden(), true);
+  assert.equal(await p.locator(".sp-fork .lit").count(), 2);
+  await p.locator(".sp-fork .yqk-row-pick").first().click();
+  await p.waitForFunction(() => played().length === 1);
+  assert.equal(await p.evaluate(() => played()[0]), list[0].id);
+  // 设了连播：盲盒倒数几秒自己开，鼠标停在上面就先等着
+  await p.evaluate(() => { YqkPreview.mock.request("window.preferences", { end: "next" }); const real = setInterval; window.setInterval = (f, ms, ...more) => real(f, ms === 1000 ? 70 : ms, ...more); });
+  await p.waitForFunction(() => YqkPreview.app.getState().playback.loaded && !YqkPreview.app.getState().playback.ended);
+  await p.evaluate(() => { YqkPreview.mock.request("control.pause", {}); film({ ended: true, paused: true }); });
+  await nextCard(p);
+  await p.hover("#yqk-next header");
+  await p.waitForTimeout(700);
+  assert.match(await p.innerText("#yqk-next"), /\d 秒后自动开盒/);
+  assert.equal(await p.evaluate(() => played().length), 1, "鼠标停在上面不自己开");
+  await p.mouse.move(5, 5);
+  await p.waitForFunction(() => played().length === 2);
+  assert.equal(await p.evaluate(() => played()[1]), list[3].id);
+  // 下一站只有一部，没得选，直接接着放
+  await p.waitForFunction(() => YqkPreview.app.getState().playback.loaded && !YqkPreview.app.getState().playback.ended);
+  await p.evaluate(() => { YqkPreview.mock.request("control.pause", {}); film({ ended: true, paused: true }); });
+  await p.waitForFunction(() => played().length === 3);
+  assert.deepEqual([await p.evaluate(() => played()[2]), await p.locator("#yqk-next").isHidden()], [list[5].id, true]);
+  await p.waitForFunction(() => YqkPreview.app.getState().playback.loaded && !YqkPreview.app.getState().playback.ended);
+  await p.evaluate(() => { YqkPreview.mock.request("control.pause", {}); film({ ended: true, paused: true }); });
+  await p.waitForFunction(() => /今晚的路线走完了/.test(toastText()));
+  await routeSays(p, "今晚走完了 4 部");
+  await p.locator('[data-act="route-copy"]:visible').first().click();
+  await p.waitForFunction(() => sent("window.copy_text").length === 1);
+  assert.match(await p.evaluate(() => sent("window.copy_text")[0].text), /^# 今晚的放映路线\n[\s\S]*<b>雨夜<\/b>/);
+  assert.equal(await ops("complete"), 4);
+});
+
+check("放映路线：拖一部到哪一站就换上去，盲盒能多塞，正在放的不动，移走的自动补上，不够三部说差几部", async (p, act, choose) => {
+  const list = await soloList(p, choose), ops = () => p.evaluate(() => mySteps().map(d => d.op));
+  const row = id => p.locator(`.yqk-row[data-row-id="${id}"]`), stop = n => p.locator(".sp-stop").nth(n).locator(".yqk-row").first();
+  const settled = want => p.waitForFunction(want => JSON.stringify([...document.querySelectorAll(".sp-stop")].map(s => [...s.querySelectorAll(".yqk-row-title")].map(t => t.textContent).join(" 或 "))) === want, JSON.stringify(want));
+  await p.setViewportSize({ width: 360, height: 1000 });     // 整条路和下面的都露着，拖起来不用滚
+  await p.emulateMedia({ reducedMotion: "reduce" });         // 条目不滑动，落点才对得准
+  await onRoute(p, "on");
+  await routeSays(p, "1 / 4");
+  const first = [list[1].name, "SyncCheck 或 " + list[2].name, "盲盒", "老电视"];
+  // 路外的拖到压轴那站：换上去，换下来的回到下面，正在放的不打断
+  await row(list[6].id).dragTo(stop(3));
+  await settled([...first.slice(0, 3), "散场以后"]);
+  assert.deepEqual([(await ops()).slice(3), await spareRows(p), await p.evaluate(() => played())], [["cancel", "start", "resolve"], ["老电视"], []]);
+  // 路上的两部对调
+  await row(list[0].id).dragTo(stop(3));
+  await settled([first[0], "散场以后 或 " + list[2].name, "盲盒", "SyncCheck"]);
+  // 往盲盒里多塞一部
+  await row(list[5].id).dragTo(stop(2));
+  await p.waitForFunction(() => /里面有 3 部/.test(document.querySelector(".sp-box").innerText));
+  assert.deepEqual(await p.evaluate(() => mySteps().filter(d => d.op === "start").at(-1).layers[2].ids.length), 3);
+  // 正在放的这部挪不动，也换不掉
+  const calm = (await ops()).length;
+  await row(list[2].id).dragTo(stop(0));
+  await row(list[1].id).dragTo(stop(3));
+  await p.waitForTimeout(120);
+  assert.equal((await ops()).length, calm);
+  // 路上有一部被移走：盒子里少一部就少一部，单独一站的拿别的补
+  await p.evaluate(id => YqkPreview.mock.request("queue.remove", { id }), list[5].id);
+  await p.waitForFunction(() => /里面有 2 部/.test(document.querySelector(".sp-box")?.innerText || ""));
+  await p.evaluate(id => YqkPreview.mock.request("queue.remove", { id }), list[0].id);
+  await p.waitForFunction(() => document.querySelectorAll(".sp-stop").length && ![...document.querySelectorAll(".sp-way .yqk-row-title")].some(t => t.textContent === "SyncCheck"));
+  assert.equal((await stops(p))[0], list[1].name, "还是从正在放的走起");
   // 换一条：正在放的还是打头，别的重新洗
-  await press(p, "other");
-  await p.waitForFunction(() => mySteps().length === 2 && document.querySelector('.sp-foot [data-sp="other"]:not(:disabled)'));
-  const [first, second] = (await ops()).map(d => d.ids);
-  assert.deepEqual([second[0], second.length, new Set(second).size, second.every(id => list.some(i => i.id === id))], [first[0], 6, 6, true]);
-  // 自己挑：带着刚才的顺序进来，照点的先后编号
-  await press(p, "mine");
-  await p.waitForSelector(".sp-picks");
-  const rows = await p.$$eval(".sp-pick", all => all.map(b => ({ id: b.dataset.value, no: b.querySelector("i").textContent })));
-  assert.deepEqual(rows.filter(r => r.no).sort((a, b) => a.no - b.no).map(r => r.id), second);
-  await press(p, "none");
-  assert.deepEqual([await p.innerText('[data-sp="plan"]'), await p.locator('[data-sp="plan"]').isDisabled()], ["挑了 0 部，至少 3 部", true]);
-  for (const i of [3, 0, 2, 1, 4, 5, 6]) await p.locator(".sp-pick").nth(i).click();
-  assert.deepEqual(await p.$$eval(".sp-pick i", all => all.map(i => i.textContent)), ["2", "4", "3", "1", "5", "6", "7"]);
-  await press(p, "plan");
-  await p.waitForSelector(".sp-map");
-  assert.deepEqual([(await ops()).at(-1), await p.locator(".sp-layer").count(), await p.locator(".sp-wires path").count()], [{ op: "plan", ids: [3, 0, 2, 1, 4, 5, 6].map(i => rows[i].id) }, 5, 2 + 4 + 2 + 1]);
-  await p.evaluate(ids => { const q = YqkPreview.app.getState().queue; window.old = q.items.slice(); q.items = q.items.map(i => ids.includes(i.id) ? { ...i, title: "", name: "", label: "", host: "www.bilibili.com" } : i); YqkPreview.app.getState(); YqkPreview.mock.hostEvent("queue.updated", { items: q.items, current_id: null, rev: 9100 }); }, [rows[0].id, rows[2].id]);
-  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node b")].filter(b => /^www\.bilibili\.com（第 \d+ 条）$/.test(b.textContent)).length === 2);
-  assert.equal(new Set(await nodes(p)).size, (await nodes(p)).length, "同一个网址的两条也分得清");
-  await p.evaluate(() => YqkPreview.mock.hostEvent("queue.updated", { items: old, current_id: null, rev: 9101 }));
-  await press(p, "start");
-  await shut(p);
-  assert.equal(await p.evaluate(() => sent("queue.select").at(-1).id), rows[3].id, "第一部不是正在放的，出发就去放它");
-  // 开着别的抽屉时放完：不抢，叫一声给个去处
-  await act("drawer-settings");
-  await p.evaluate(() => film({ ended: true, paused: true }));
-  await p.waitForFunction(() => /第 1 层看完了/.test(toastText()));
-  assert.deepEqual([await p.evaluate(() => YqkPreview.app.getState().drawer.type), await p.innerText('.yqk-toast [data-act="drawer-route"], [class*=toast] [data-act="drawer-route"]')], ["settings", "选下一部"]);
-  await p.click('.yqk-toast [data-act="drawer-route"], [class*=toast] [data-act="drawer-route"]');
-  await reads(p, "第 2 / 5 层");
-  // 路上片单换了顺序，再走一步，同名的两条还叫原来的编号
-  const shuffle = list => p.evaluate(({ ids, list }) => { const s = YqkPreview.app.getState(); YqkPreview.mock.hostEvent("queue.updated", { items: list.map(id => old.find(i => i.id === id)).map(i => ids.includes(i.id) ? { ...i, title: "", name: "", label: "", host: "www.bilibili.com" } : i), current_id: s.currentId, rev: s.queue.rev + 1 }); }, { ids: [rows[0].id, rows[2].id], list });
-  const twins = () => p.$$eval(".sp-node b", all => all.map(b => b.textContent).filter(t => t.startsWith("www.bilibili.com")));
-  await shuffle(rows.map(r => r.id));
-  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node b")].filter(b => b.textContent.startsWith("www.bilibili.com")).length === 2);
-  const called = await twins();
-  assert.deepEqual([...called].sort(), ["www.bilibili.com（第 1 条）", "www.bilibili.com（第 3 条）"]);
-  await shuffle(rows.map(r => r.id).reverse());
-  await p.click('[data-sp="take"][data-value="1"]');
-  await p.waitForSelector(".sp-layer.now .sp-node.on");
-  assert.deepEqual(await twins(), called, "片单倒过来了，编号不跟着变");
-  await shut(p);
-  await p.evaluate(() => { const s = YqkPreview.app.getState(); YqkPreview.mock.hostEvent("queue.updated", { items: old, current_id: s.currentId, rev: s.queue.rev + 1 }); });
-  // 换了别的片子以后再放到头，不算这条路线的
-  const done = async () => (await ops()).filter(d => d.op === "complete").length, was = await done();
-  await p.evaluate(() => { YqkPreview.app.getState().currentId = "别的片子"; film({ ended: false }); film({ ended: true, paused: true }); });
-  await p.waitForTimeout(150);
-  assert.equal(await done(), was);
-  // 放映窗只管叫一声，看完由面板那边报；没全屏时不出声
-  const other = await p.evaluate(id => {
-    const s = YqkPreview.app.getState(), seen = [];
-    s.currentId = id; s.role = "player"; s.toast = null;
-    film({ ended: false }); film({ ended: true, paused: true });
-    return new Promise(done => setTimeout(() => done([mySteps().filter(d => d.op === "complete").length, toastText()]), 120));
-  }, rows[0].id);
-  assert.deepEqual(other, [was, ""]);
+  await onRoute(p, "other");
+  await p.waitForTimeout(120);
+  const again = await p.evaluate(() => mySteps().filter(d => d.op === "plan").at(-1).ids);
+  assert.deepEqual([again[0], new Set(again).size], [list[1].id, again.length]);
+  // 移到不够三部：回到列表，说一声
+  for (const i of [2, 3, 4]) await p.evaluate(id => YqkPreview.mock.request("queue.remove", { id }), list[i].id);
+  await p.waitForFunction(() => !document.querySelector(".sp-way") && /不够 3 部/.test(toastText()));
+  await onRoute(p, "on");
+  await p.waitForFunction(() => /再加 1 部/.test(toastText()));
+  await p.click('.yqk-toast [data-act="drawer-open"], [class*=toast] [data-act="drawer-open"]');
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().drawer.type), "open", "给个去处加片");
+  // 旧后端没有路线，入口就不出现
+  await act("drawer-close");
+  await p.evaluate(() => { const ask = YqkPreview.mock.request; YqkPreview.mock.request = (type, d) => type === "spire.session" ? Promise.reject({ code: "BAD_REQUEST", message: "不认识的请求" }) : ask(type, d); return YqkPreview.app.reload?.(); });
 });
 
-check("放映路线：房间里定下来的排到下一位不打断，点了先等房间回话，票数一样走左边，盲盒匿名塞一部，晚来的旁观", async (p, act, choose) => {
+check("放映路线：从片单里直接点了下一站那部，路线跟上，不多放一次；放别的不算走", async (p, act, choose) => {
+  const list = await soloList(p, choose), ops = () => p.evaluate(() => mySteps().map(d => d.op));
+  await onRoute(p, "on");
+  await routeSays(p, "1 / 4");
+  await oneWindow(p);
+  await p.evaluate(id => YqkPreview.mock.request("queue.select", { id }), list[6].id);
+  await p.waitForTimeout(400);
+  assert.deepEqual([(await ops()).length, await stops(p)], [3, [list[1].name, "SyncCheck 或 " + list[2].name, "盲盒", "老电视"]], "放了路外的，路线停在原地");
+  await p.evaluate(id => YqkPreview.mock.request("queue.select", { id }), list[2].id);
+  await routeSays(p, "2 / 4");
+  await p.waitForFunction(() => mySteps().at(-1).op === "resolve");
+  assert.deepEqual([(await ops()).slice(3), await p.evaluate(() => played().length)], [["complete", "pick", "resolve"], 2], "只跟着记，不再放一遍");
+});
+
+check("放映路线：房间里房主先排再开始，岔路大家投，点了先等房间回话，票数一样走左边，盲盒匿名塞一部", async (p, act, choose) => {
   await asPanel(p, choose, "room", "mpv");
-  assert.equal(await p.locator('.sp-strip[data-scope="room"]').count(), 0, "旧房间没有这一项");
-  const host = on => p.evaluate(on => YqkPreview.mock.setRoute({ host: on }), on);
-  await p.evaluate(() => YqkPreview.mock.setRoute(true));
+  assert.equal(await p.locator('[data-act="route-on"][data-scope="room"]').count(), 0, "旧房间没有这一项");
+  const spire = more => p.evaluate(more => YqkPreview.mock.setRoute(more), more), host = on => spire({ host: on });
+  await spire(true);
+  await host(false);
+  assert.equal(await p.locator('[data-act="route-on"][data-scope="room"]').count(), 0, "排路线是房主的事");
   await host(true);
   const ops = () => p.evaluate(() => sent("plugin.call").filter(d => d.action === "room.spire" && d.args.op !== "get").map(d => d.args)), played = () => p.evaluate(() => sent("plugin.call").filter(d => d.action === "room.select").length);
-  const spire = more => p.evaluate(more => YqkPreview.mock.setRoute(more), more);
-  await openRoute(p, "room");
-  await p.waitForSelector(".sp-map");
+  await onRoute(p, "on");
+  await routeSays(p, "还没开始");
   const [laid] = await ops();
-  assert.deepEqual([laid.op, laid.ids.length, laid.ids.every(Number.isSafeInteger)], ["plan", 6, true], "房间里只排有数字编号的");
-  assert.match(await p.innerText(".sp-map"), /2 部里抽一部/);
-  await p.click('[data-sp="open"]');
-  assert.match(await p.innerText(".sp-map"), /大家匿名塞/);
-  await reads(p, "第一部会排到下一位");
+  assert.deepEqual([laid.op, laid.ids.length, laid.ids.every(Number.isSafeInteger), (await ops()).length], ["plan", 6, true, 1], "先摆给自己看，没发给大家");
+  await onRoute(p, "open");
+  assert.match(await p.innerText(".sp-box"), /大家匿名塞/);
   // 房间没回话就停在这一步，不自己补发，也不接着往下走
   await p.evaluate(() => { stub["plugin.call"] = () => ({ submitted: true }); });
-  await press(p, "start");
-  await p.waitForFunction(() => !document.querySelector('.sp-foot [data-sp="start"]').disabled, null, { timeout: 3500 });
+  await onRoute(p, "start");
+  await p.waitForTimeout(2700);
   assert.deepEqual((await ops()).map(d => d.op), ["plan", "start"]);
   await p.evaluate(() => { delete stub["plugin.call"]; });
-  await press(p, "start");
-  await reads(p, "已经排到下一位");
+  await onRoute(p, "start");
+  await p.waitForFunction(() => /排在下一位/.test(document.querySelector(".sp-stop")?.innerText));
   const begun = (await ops()).at(-2);
   assert.deepEqual([begun.op, begun.layers.map(l => [l.kind, l.ids.length]), begun.layers.flatMap(l => l.ids).every(Number.isSafeInteger)], ["start", [["watch", 1], ["fork", 2], ["blind", 0], ["watch", 1]], true]);
   assert.ok(begun.room_session && /^[0-9a-f]{16}$/.test(begun.round));
-  assert.deepEqual([(await ops()).at(-1).op, await played()], ["resolve", 0], "第一层没得选，直接定下；正在放的不打断");
-  await press(p, "complete");
-  await reads(p, "第 2 / 4 层");
+  assert.deepEqual([(await ops()).at(-1).op, await played()], ["resolve", 0], "第一站没得选，直接定下；正在放的不打断");
+  // 换成列表看，再换回来，都只影响自己
+  await onRoute(p, "flat");
+  assert.deepEqual([await p.locator(".sp-way").count(), (await p.innerText(".sp-door")).trim()], [0, "路线 1 / 4"]);
+  await onRoute(p, "flat");
+  assert.equal((await ops()).length, 4);
+  await p.locator(".sp-stop .yqk-row-pick").first().click();
+  await p.waitForFunction(() => document.querySelector(".sp-stop .chosen"));
+  await onRoute(p, "early");
+  await routeSays(p, "2 / 4 投票中");
   // 点了不自己加票；房间一直没回话，过一会儿能再点
+  const side = n => p.locator(".sp-fork .yqk-row").nth(n);
   await p.evaluate(() => { stub["plugin.call"] = () => ({ submitted: true }); });
-  const side = n => p.locator(`[data-sp="pick"][data-value="${n}"]`);
-  await side(2).click();
-  assert.deepEqual([await side(2).locator("small").innerText(), await side(2).isDisabled()], ["0 票", true]);
+  await side(1).locator(".yqk-row-pick").click();
+  await p.waitForTimeout(2700);
+  assert.match(await side(1).innerText(), /0 票/);
   await p.evaluate(() => { delete stub["plugin.call"]; });
-  await p.waitForFunction(() => !document.querySelector('[data-sp="pick"]').disabled, null, { timeout: 3500 });
-  await side(2).click();
-  await reads(p, "1 票，你投的");
-  await side(1).click();
-  await p.waitForFunction(() => /1 票，你投的/.test(document.querySelector('[data-sp="pick"][data-value="1"]').innerText) && /0 票/.test(document.querySelector('[data-sp="pick"][data-value="2"]').innerText));
+  await side(1).locator(".yqk-row-pick").click();
+  await p.waitForFunction(() => /1 票，你投的/.test(document.querySelectorAll(".sp-fork .yqk-row")[1].innerText));
+  await side(0).locator(".yqk-row-pick").click();
+  await p.waitForFunction(() => { const [a, b] = document.querySelectorAll(".sp-fork .yqk-row"); return /1 票，你投的/.test(a.innerText) && /0 票/.test(b.innerText); });
   await spire({ votes: [1, 1] });
-  const both = await nodes(p, ".now .sp-node");
+  const both = (await stops(p))[1].split(" 或 ");
   await host(false);
-  assert.equal(await p.locator('[data-sp="resolve"], [data-sp="cancel"]').count(), 0, "定哪边、收掉都只有房主有");
-  await reads(p, "由房主来定");
+  assert.equal(await p.locator('[data-act="route-count"], [data-act="route-cancel"]').count(), 0, "定哪边、收掉都只有房主有");
   await host(true);
-  await press(p, "resolve");
-  await p.waitForSelector(".sp-node.miss");
-  assert.deepEqual(await nodes(p, ".sp-node.miss"), [both[1]], "票数一样走左边");
-  await reads(p, "已经排到下一位");
-  assert.equal(await played(), 0);
-  await press(p, "complete");
-  await reads(p, "盒子还空着");
-  assert.equal(await p.locator('.sp-foot [data-sp="resolve"]').isDisabled(), true, "空盒子开不了");
+  await onRoute(p, "count");
+  await p.waitForFunction(() => document.querySelectorAll(".sp-fork").length === 0);
+  assert.equal((await stops(p))[1], both[0], "票数一样走左边");
+  await p.waitForFunction(() => /排在下一位/.test(document.querySelectorAll(".sp-stop")[1].innerText));
+  await p.locator(".sp-stop").nth(1).locator(".yqk-row-pick").click();
+  await onRoute(p, "early");
+  await routeSays(p, "3 / 4 塞盲盒");
+  await p.locator(".sp-box .yqk-row-pick").click({ force: true });
+  assert.equal((await ops()).filter(d => d.op === "resolve").length, 2, "空盒子开不了");
   // 晚进来的只能看
   await spire({ eligible: false });
-  await reads(p, "这一轮先旁观");
-  assert.equal(await p.locator(".sp-foot form").count(), 0);
+  await routeSays(p, "旁观");
+  assert.equal(await p.locator(".sp-form").count(), 0);
   await spire({ eligible: true });
   await host(false);
-  assert.equal(await p.locator(".sp-foot [name=title]").isVisible(), false, "填了链接才问叫什么");
-  await pasteInto(p, ".sp-foot [name=url]", "【线性代数】 https://b23.tv/Abc012 复制打开");
-  await p.waitForFunction(() => document.querySelector(".sp-foot [name=url]").value === "https://b23.tv/Abc012");
+  await pasteInto(p, ".sp-form [name=url]", "【线性代数】 https://b23.tv/Abc012 复制打开");
+  await p.waitForFunction(() => document.querySelector(".sp-form [name=url]").value === "https://b23.tv/Abc012");
   assert.equal((await ops()).some(d => d.op === "submit"), false, "分享文案只取出链接，塞不塞自己点");
-  await p.fill(".sp-foot [name=url]", "https://www.bilibili.com/video/BV1qW4y1a7fU/?spm_id_from=333.337&p=3&vd_source=abc");
-  await p.fill(".sp-foot [name=title]", "<i>秘密</i>");
+  await p.fill(".sp-form [name=url]", "https://www.bilibili.com/video/BV1qW4y1a7fU/?spm_id_from=333.337&p=3&vd_source=abc");
   await spire({ pool: 1 });
-  assert.deepEqual([await p.inputValue(".sp-foot [name=title]"), await p.evaluate(() => document.activeElement.name)], ["<i>秘密</i>", "title"], "别人塞的时候，我填到一半的还在");
-  await p.click(".sp-foot form .primary");
-  await reads(p, "你的已经塞进去了");
+  await p.waitForFunction(() => /里面有 1 部/.test(document.querySelector(".sp-box").innerText));
+  assert.deepEqual([await p.inputValue(".sp-form [name=url]").then(v => v.includes("BV1qW4y1a7fU")), await p.evaluate(() => document.activeElement.name)], [true, "url"], "别人塞的时候，我填到一半的还在");
+  await p.click(".sp-form button");
+  await p.waitForFunction(() => /你的塞进去了/.test(document.querySelector(".sp-box").innerText));
   const mine = (await ops()).at(-1);
-  assert.deepEqual([mine.op, mine.url, mine.title], ["submit", "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3", "<i>秘密</i>"]);
-  assert.equal((await p.innerText("body")).includes("秘密"), false, "没开盒之前谁都看不到");
-  // 房间放到头，替房主把地图摊开，看没看完仍由房主点；上一部已经放完，开出来的直接开场
+  assert.deepEqual([mine.op, mine.url, "title" in mine], ["submit", "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=3", false]);
   await host(true);
-  await act("drawer-close");
-  await p.evaluate(() => {
-    const { mock, app } = YqkPreview, s = app.getState(), step = s.room.spire.path[0];
-    window.kept = structuredClone(s.room.spire);
-    mock.setRoute({ phase: "watching", level: 1, round: "d".repeat(16), path: [{ ...step, selected: s.room.currentItemId, reward: null }] });
-    mock.hostEvent("playback.updated", { ...s.playback, ended: false });
-    mock.hostEvent("playback.updated", { ...s.playback, ended: true, paused: true });
-  });
-  await reads(p, "第 1 / 4 层");
-  await p.waitForSelector('.sp-foot [data-sp="complete"]');
-  const told = (await ops()).filter(d => d.op === "complete").length;
-  await p.waitForTimeout(120);
-  assert.equal((await ops()).filter(d => d.op === "complete").length, told, "房间里不替房主说看完了");
-  await p.evaluate(() => YqkPreview.mock.setRoute({ ...kept }));
-  await spire({ ended: true });
-  await p.click('.sp-map [data-sp="resolve"]');
-  await p.waitForFunction(() => [...document.querySelectorAll(".sp-node.on b")].some(b => b.textContent === "<i>秘密</i>"));
-  await shut(p);
-  assert.equal(await played(), 1);
-  // 路线换了一步，没开着地图的成员收到一声
-  await host(false);
-  await p.evaluate(() => { const s = YqkPreview.app.getState().room.spire; YqkPreview.mock.setRoute({ phase: "choosing", level: 2, round: "e".repeat(16), path: s.path.slice(0, 1) }); });
-  await p.waitForFunction(() => /到岔路了/.test(toastText()));
-  assert.match(await p.innerText('.sp-strip[data-scope="room"]'), /第 2 \/ 4 层\s*二选一/);
+  await p.locator(".sp-box .yqk-row-pick").click();
+  await p.waitForFunction(() => !document.querySelector(".sp-box"));
 });
 
-check("放映路线：过期只重读不重发，和投票接龙撞上给出去处，收掉要点两下，片子刚移走就重排，换房间草稿作废", async (p, act, choose) => {
+check("放映路线：房间放到头，房主这边报一次，大家的画面上一起选；没放完也能先投，没开着片单的收到一声", async (p, act, choose) => {
+  await asPanel(p, choose, "room", "mpv");
+  const spire = more => p.evaluate(more => YqkPreview.mock.setRoute(more), more), ops = op => p.evaluate(op => sent("plugin.call").filter(d => d.action === "room.spire" && d.args.op === op).length, op);
+  await spire(true);
+  await spire({ host: true });
+  await onRoute(p, "on");
+  await onRoute(p, "start");
+  await p.waitForFunction(() => /排在下一位/.test(document.querySelector(".sp-stop")?.innerText));
+  await p.locator(".sp-stop .yqk-row-pick").first().click();
+  await p.waitForFunction(() => document.querySelector(".sp-stop .chosen"));
+  await oneWindow(p);
+  await spire({ ended: true });
+  await nextCard(p);
+  assert.equal(await ops("complete"), 1, "房主这边替大家报一次");
+  assert.match(await p.innerText("#yqk-next"), /点一边就是投票/);
+  await p.locator("#yqk-next .sp-opt").nth(1).click();
+  await p.waitForFunction(() => /1 票，你投的/.test(document.querySelectorAll("#yqk-next .sp-opt")[1].innerText));
+  // 成员的画面上也有，但没有拍板的按钮，也不替房主报
+  await spire({ host: false });
+  await p.waitForFunction(() => !document.querySelector('#yqk-next [data-act="route-count"]'));
+  assert.equal(await p.locator("#yqk-next .sp-opt").count(), 2);
+  await spire({ host: true });
+  await p.click('#yqk-next [data-act="route-count"]');
+  await p.waitForFunction(() => document.querySelector("#yqk-next").hidden);
+  assert.equal(await p.evaluate(() => sent("plugin.call").filter(d => d.action === "room.select").length), 2, "上一部已经放完，定下来就开场");
+  // 没放完，房主先开了投票：放映窗里也能投；面板没开着片单的，叫一声
+  const step = await p.evaluate(() => structuredClone(YqkPreview.app.getState().room.spire));
+  const early = round => spire({ host: false, phase: "choosing", level: 2, round: round.repeat(16), path: step.path.slice(0, 1), votes: [0, 0], picked: null });
+  await spire({ ...step, host: false, phase: "watching", level: 1, round: "a".repeat(16), path: [{ ...step.path[0], reward: null }] });
+  await oneWindow(p, "player");
+  await early("b");
+  await p.waitForFunction(() => /房主想先定下一部/.test(toastText()));
+  assert.equal(await p.locator("#yqk-next").isHidden(), true, "不自己冒出来挡画面");
+  await p.locator('[data-act="route-ask"]:visible').click();
+  await nextCard(p);
+  await spire({ ...step, phase: "watching", level: 1, round: "c".repeat(16), path: [{ ...step.path[0], reward: null }] });
+  await p.waitForFunction(() => document.querySelector("#yqk-next").hidden);
+  await p.setViewportSize({ width: 360, height: 760 });
+  await p.evaluate(() => { YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", wide: true, player_visible: true, panel_visible: true, seam: 16 }); });
+  await p.click('[data-act="list-personal"]');
+  await early("d");
+  await p.waitForFunction(() => /到岔路了/.test(toastText()));
+  await p.locator('[data-act="route-show"]:visible').click();
+  await p.waitForSelector(".sp-way");
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().listScope), "room");
+});
+
+check("放映路线：过期只重读不重发，和投票接龙撞上给出去处，收掉要点两下，片子移走草稿自动补，换房间草稿作废", async (p, act, choose) => {
   await asPanel(p, choose, "room");
   await p.evaluate(() => { const { mock, app } = YqkPreview; mock.setEngine("mpv"); app.getState().room.isHost = app.getState().room.hosting = true; mock.setRoute(true); mock.setBallot({ phase: "open", round: "r1", eligible: true, submitted: null, picked: null, banned: null, winner: null, items: [] }); });
   await pushRoomState(p, { is_host: true, hosting: true });
   const ops = op => p.evaluate(op => sent("plugin.call").filter(d => d.action === "room.spire" && d.args.op === op).length, op);
-  const laid = async () => { await openRoute(p, "room"); await p.waitForSelector(".sp-map"); };
-  await laid();
-  await press(p, "start");
-  await p.waitForSelector(".sp-warn");
-  assert.match(await p.innerText(".sp-warn"), /投票选片还开着/);
-  await p.click('.sp-warn [data-act="drawer-ballot"]');
+  await onRoute(p, "on");
+  await onRoute(p, "start");
+  await p.waitForFunction(() => /投票选片还开着/.test(toastText()));
+  await p.locator('[class*=toast] [data-act="drawer-ballot"]').click();
   await p.waitForSelector(".yqk-ballot");
   await act("drawer-close");
-  // 反过来，走着路线去开投票，也指得到地图
+  // 反过来，走着路线去开投票，也指得到路线
   await p.evaluate(() => { YqkPreview.mock.setBallot({ phase: "idle", round: "r2", eligible: false, submitted: null, picked: null, banned: null, winner: null, items: [] }); stub["plugin.call"] = () => Promise.reject({ code: "SPIRE_ACTIVE", message: "放映路线正在走" }); });
-  await p.click('[data-act="drawer-ballot"]');
+  await p.locator('[data-act="drawer-ballot"]:visible').first().click();
   await p.click('[data-bal="start"]');
-  await p.waitForSelector('.yqk-toast [data-act="drawer-route"], [class*=toast] [data-act="drawer-route"]');
-  await p.evaluate(() => { delete stub["plugin.call"]; });
-  await act("drawer-close");
+  await p.locator('[class*=toast] [data-act="route-show"]').click();
+  await p.waitForFunction(() => !YqkPreview.app.getState().drawer && document.querySelector(".sp-way"));
   // 接龙占着，房主可以就地结束
-  await laid();
   await pushRoomState(p, { chain: { phase: "open", round: "c".repeat(16) } });
   await p.evaluate(() => { window.chained = []; stub["plugin.call"] = d => { if (d.action === "room.chain") { chained.push(d.args); return { submitted: true }; } return Promise.reject({ code: "CHAIN_ACTIVE", message: "正在接龙" }); }; });
-  await press(p, "start");
-  await p.waitForFunction(() => /正在接龙/.test(document.querySelector(".sp-warn")?.innerText));
-  await p.click('.sp-warn [data-sp="unchain"]');
-  await p.waitForFunction(() => !document.querySelector(".sp-warn"));
+  await onRoute(p, "start");
+  await p.waitForFunction(() => /正在接龙/.test(toastText()));
+  await p.locator('[class*=toast] [data-act="route-unchain"]').click();
+  await p.waitForFunction(() => /接龙结束了/.test(toastText()));
   assert.deepEqual(await p.evaluate(() => chained.map(({ op, round, room_session }) => [op, round, Boolean(room_session)])), [["cancel", "c".repeat(16), true]]);
-  // 有一部刚被移走：说一声，换成还在的重排，不自己出发
-  await p.evaluate(() => { const { mock, app } = YqkPreview, r = app.getState().room; delete stub["plugin.call"]; window.gone = r.playlist[2].id;
-    mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.playlist", data: { items: r.playlist.filter(i => i.id !== gone), total: r.playlist.length - 1, offset: 0, limit: 100, has_more: false, rev: 9999 } });
-    const ask = mock.request.bind(mock); stub["plugin.call"] = d => d.args.op === "start" ? Promise.reject({ code: "SPIRE_MISSING", message: "路线中有影片已离开片单" }) : (delete stub["plugin.call"], ask("plugin.call", d)); });
-  const plans = await ops("plan"), starts = await ops("start");
-  await press(p, "start");
-  await p.waitForFunction(() => /重新排了一条/.test(document.querySelector(".sp-warn")?.innerText));
-  await p.evaluate(() => { delete stub["plugin.call"]; });
-  const latest = await p.evaluate(() => sent("plugin.call").filter(d => d.args.op === "plan").at(-1).args.ids);
-  assert.deepEqual([await ops("start"), latest.includes(await p.evaluate(() => Number(gone))), await ops("plan") > plans], [starts + 1, false, true]);
-  await press(p, "start");
-  await reads(p, "已经排到下一位");
-  await press(p, "complete");
-  await reads(p, "第 2 / ");
+  // 草稿里有一部刚被移走：换成没排进来的，不自己开始
+  const starts = await ops("start");
+  await p.evaluate(() => { const { mock, app } = YqkPreview, r = app.getState().room; delete stub["plugin.call"]; window.gone = document.querySelector(".sp-fork .yqk-row").dataset.rowId;
+    mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.playlist", data: { items: r.playlist.filter(i => String(i.id) !== gone), total: r.playlist.length - 1, offset: 0, limit: 100, has_more: false, rev: 9999 } }); });
+  await p.waitForFunction(() => document.querySelector(".sp-fork") && !document.querySelector(`.sp-way [data-row-id="${gone}"]`));
+  assert.deepEqual([await ops("start"), await p.locator(".sp-gone").count(), await p.locator(".sp-stop").count()], [starts, 0, 3], "没有多的可补，就用剩下五部重排，不自己开始");
+  await onRoute(p, "start");
+  await p.waitForFunction(() => /排在下一位/.test(document.querySelector(".sp-stop")?.innerText));
+  await p.locator(".sp-stop .yqk-row-pick").first().click();
+  await onRoute(p, "early");
+  await routeSays(p, "投票中");
   await p.evaluate(() => YqkPreview.mock.setRoute({ votes: [1, 0] }));
   // 过期：重读一次，绝不自己再发
+  await p.waitForSelector('[data-act="route-count"]:not(:disabled)');
   await p.evaluate(() => { const old = structuredClone(YqkPreview.app.getState().room.spire); stub["plugin.call"] = d => d.args.op === "get" ? { ...old, round: "f".repeat(16) } : Promise.reject({ code: "STALE_SPIRE", message: "这一层已经变更" }); });
   const read = await ops("get"), did = await ops("resolve");
-  await press(p, "resolve");
-  await reads(p, "这一层刚变过");
-  assert.deepEqual([await ops("get"), await ops("resolve"), await p.evaluate(() => YqkPreview.app.getState().room.spire.round)], [read + 1, did + 1, "f".repeat(16)]);
+  await onRoute(p, "count");
+  await p.waitForFunction(() => /这一站刚变过/.test(toastText()));
+  await p.waitForFunction(() => YqkPreview.app.getState().room.spire.round === "f".repeat(16));
+  assert.deepEqual([await ops("get"), await ops("resolve")], [read + 1, did + 1]);
   await p.evaluate(() => { delete stub["plugin.call"]; YqkPreview.mock.setRoute({}); });
   // 收掉要点两下
-  await press(p, "cancel");
-  assert.deepEqual([await p.innerText('[data-sp="cancel"]'), await ops("cancel")], ["确定不走了？", 0]);
-  await press(p, "cancel");
-  await p.waitForSelector('.sp-foot [data-sp="start"]');
+  await onRoute(p, "cancel");
+  assert.deepEqual([await p.innerText('[data-act="route-cancel"]'), await ops("cancel")], ["确定不走了？", 0]);
+  await onRoute(p, "cancel");
+  await p.waitForFunction(() => !document.querySelector(".sp-way"));
   assert.equal(await ops("cancel"), 1);
-  await press(p, "mine");
-  await press(p, "none");
-  const before = await ops("plan");
+  // 草稿只属于这个房间
+  await onRoute(p, "on");
+  await routeSays(p, "还没开始");
   await p.evaluate(() => { const { app, mock } = YqkPreview; app.getState().room.session = "another"; mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.state", data: { spire: { ...app.getState().room.spire, round: "a".repeat(16) } } }); });
-  await p.waitForSelector('.sp-foot [data-sp="start"]');
-  assert.equal(await ops("plan"), before + 1);
+  await p.waitForFunction(() => !document.querySelector(".sp-way"));
 });
 
 const HALL = "ui/preview.html#hall";

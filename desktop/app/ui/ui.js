@@ -304,7 +304,7 @@
     let navHtml = "";
     const trashSeen = {};
     let marketView = null;
-    let libraryView = null, seriesView = null, ballotView = null, routeView = null, updateView = null, groupNames = [];
+    let libraryView = null, seriesView = null, ballotView = null, updateView = null, groupNames = [];
     const ability = name => st.player?.capabilities?.[name] === true;            // 旧宿主没写的当作没有
     const findButton = global.YqkLibrary ?
       '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
@@ -676,7 +676,7 @@
     if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
       gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
-      openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); } });
+      openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); }, tonight: () => routes?.tonight() || "" });
 
     function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
@@ -800,6 +800,10 @@
       if (!box) return null;
       const scope = box.dataset.listScope === "room" ? "room" : "personal";
       if (scope === "room" && !canDropToRoom()) return null;
+      if (box.classList.contains("sp-way")) {                // 路线里没有插入线，落在哪一站上就换哪一部
+        const own = internalDrag?.kind === "playlist" && internalDrag.scope === scope, stop = own && hit.closest("[data-sp-slot]");
+        return { scope, boxEl: own ? stop : box, slot: stop ? stop.dataset.spSlot : "", stop: true };
+      }
       const rows = box.querySelectorAll(".yqk-row[data-row-id]");
       if (!rows.length) return { scope, boxEl: box, index: 0 };
       const idxOf = function (rowEl, fallback) {
@@ -854,7 +858,8 @@
 
     function renderDropZone() {
       renderTrashDropBar();
-      if (!dropState.active) {
+      // 面板里拖着换路线上的位置，大块的落点会盖住后面几站，只留回收站那条
+      if (!dropState.active || internalDrag?.kind === "playlist" && !showPlayerStage() && routes?.shown(internalDrag.scope)) {
         elDropZone.classList.remove("is-open");
         elDropZone.hidden = true;
         dropRenderKey = "";
@@ -1329,18 +1334,35 @@
       if (next.phase === "revealed" && next.winner != null) hall?.party();
     }
 
-    const routes = global.YqkSpire?.create({ st, client, call: syncCall, icon, label: itemLabel, notify: showToast,
-      changed() { if (!showPlayerStage()) renderLanding(); },
-      play(scope, id, still) {                               // 马上去放，地图多留一会儿，看得清定了哪部、开出了什么
-        const map = st.drawer;
-        setTimeout(() => { if (map?.type === "route" && st.drawer === map && still()) closeDrawer(); }, 900);
-        return scope === "room" ? handleAction("pick-room", { dataset: { id: String(id) } }) : requestQueueSelect(id);
-      },
-      due(scope, text, label) {                              // 放到头了该看地图：手上没别的事就摊开，正忙着只叫一声
-        if (st.role === "player" && !st.fullscreen) return;
-        if (st.role !== "player" && !st.drawer && !document.activeElement?.matches("input, textarea, select")) return openDrawer({ type: "route", scope });
-        if (st.drawer?.type !== "route") showToast("ok", text, { act: "drawer-route", scope, label });
+    // 放映路线画在片单里。片子放完，下一站的选项摆在画面下沿，外部播放器没有这块画面
+    const elNext = document.createElement("section");
+    Object.assign(elNext, { id: "yqk-next", hidden: true });
+    elNext.dataset.videoHole = "";
+    elNext.setAttribute("aria-label", "接下来看哪部");
+    elShell.append(elNext);
+    const routes = global.YqkSpire?.create({ st, client, call: syncCall, icon, esc, label: itemLabel, notify: showToast, card: elNext, laid: notifyLayout,
+      about: it => it ? [sourceLabel(it), it.dur > 0 ? fmtTime(it.dur) : ""].filter(Boolean).join(" · ") : "",
+      changed() { renderSideBody(); if (!showPlayerStage()) renderLanding(); },
+      play: (scope, id) => scope === "room" ? handleAction("pick-room", { dataset: { id: String(id) } }) : requestQueueSelect(id),
+      drives: () => st.role !== "panel" || Boolean(st.companion),
+      floor() {                                              // 播控浮在画面上的几种窗口，给它留出地方
+        const r = elVideoSlot.getBoundingClientRect(), over = elShell.classList.contains("cinema") && !elShell.classList.contains("hall-room") ? parseFloat(elShell.style.getPropertyValue("--deck-h")) || 0 : 0;
+        return { left: r.left, width: showPlayerStage() ? r.width : 0, height: r.height - over, bottom: r.bottom - over };
       } });
+    const placeNext = () => routes?.place(), nextSize = new ResizeObserver(placeNext);
+    elShell.addEventListener("yqk-layout", placeNext);
+    nextSize.observe(elVideoSlot);
+    /** 把片单翻到前面来，看得见路线。 */
+    async function showRoute(scope) {
+      if (st.toast?.action?.act === "route-show") { st.toast = null; renderToast(); }
+      routes.show(scope);
+      if (st.role === "player") return openScreen(scope === "room" ? "room" : "list");
+      if (st.drawer) await handleAction("drawer-close");
+      if (st.drawer) return;                                 // 有没保存的，先让人确认
+      st.listScope = scope;
+      if (showPlayerStage()) { st.sideTab = "list"; st.userFolded = false; }
+      renderAll();
+    }
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
     const parts = global.YqkParts?.create({ st, client });
@@ -1351,16 +1373,18 @@
       word.textContent = text;
       btn.classList.toggle("going", text !== "更新");       // 面板窄的时候平时只留图标，下载中换成数字
     }
-    /** 房间路线换了一步：开局和轮到自己动手时叫一声，定下一部时放映厅里一起打 call。 */
+    /** 房间路线换了一步：开局和轮到自己动手时叫一声，定下一部时放映厅里一起打 call。片单正开着就看得见，不用叫。 */
     function takeRoute(next) {
       const old = st.room.spire;
       if (JSON.stringify(old || null) === JSON.stringify(next)) return;
-      st.room.spire = next;
-      routes?.changed("room");
+      st.room.spire = next;                                   // 地图等整份房间状态落好了再动，见 applySyncState 里那句 changed
       if (!old || !next || old.round === next.round) return;
       const kind = next.phase === "choosing" ? next.layers[next.level - 1].kind : "", own = Boolean(st.room.isHost || st.room.hosting);
-      if (!routeView && !own && next.eligible && st.role !== "player" && (kind && old.phase !== "choosing" && old.phase !== "watching" || kind === "fork" || kind === "blind"))
-        showToast("info", kind === "fork" ? "到岔路了，投一边吧" : kind === "blind" ? "轮到盲盒，可以匿名塞一部" : "房主排好了今晚的路线", { act: "drawer-route", scope: "room", label: "看地图" });
+      const seen = !st.drawer && st.listScope === "room" && (!showPlayerStage() || st.sideTab === "list" && !st.folded), first = old.phase !== "choosing" && old.phase !== "watching";
+      if (own || !next.eligible || !kind || seen) { /* 不用叫 */ }
+      else if (st.role === "player") { if (kind === "fork" && !st.room.clock?.ended) showToast("info", "房主想先定下一部", { act: "route-ask", scope: "room", label: "投一票" }); }
+      else if (first || kind !== "watch")
+        showToast("info", kind === "fork" ? "到岔路了，投一边吧" : kind === "blind" ? "轮到盲盒，可以匿名塞一部" : "房主排好了今晚的路线", { act: "route-show", scope: "room", label: "去看看" });
       if (next.phase === "watching") hall?.party();
     }
 
@@ -1675,7 +1699,7 @@
       if (!snap || typeof snap !== "object") return;
       if (snap.playback) applyPlayback(snap.playback);
       st.player = snap.player?.capabilities ? snap.player : null;                               // 旧宿主没有，按自带的 mpv 处理
-      if (st.player && st.role !== "player") routes?.refresh();
+      if (st.player) routes?.refresh();
       const apart = engine.companion();
       if (st.companion !== undefined && st.companion !== apart) chatMounted = false;            // 换了播放器，聊天区上面那排开关跟着变
       st.companion = apart;
@@ -1790,7 +1814,7 @@
         const previous = st.playback;
         const previousItem = previous.item_id;
         applyPlayback(payload);
-        if (previous.ended !== st.playback.ended || wasLoaded !== st.playback.loaded) queueMicrotask(() => { if (!previous.ended && st.playback.ended) routes?.ended(); routes?.changed(); });
+        if (previous.ended !== st.playback.ended || wasLoaded !== st.playback.loaded || previousItem !== st.playback.item_id) queueMicrotask(() => routes?.changed());
         if (st.playback.loading || (!wasLoaded && st.playback.loaded) ||
             (st.playback.item_id && previousItem !== st.playback.item_id)) discardRetry();
         if (!wasLoaded && st.playback.loaded && st.view === "home" && !st.room.waiting &&
@@ -2464,7 +2488,7 @@
       const total = scope === "room" ? st.room.playlistTotal : st.queue.total;
       const key = [items, scope, compact, total, st.playedOpen[scope], st.room.active,
         st.room.following, st.room.currentItemId, st.room.clock?.paused, st.currentId,
-        st.playback.loaded, st.playback.paused, st.playback.ended];
+        st.playback.loaded, st.playback.paused, st.playback.ended, routes?.mark()];
       if (!listRender || key.some((value, i) => value !== listRender.key[i])) {
         listRender = {key, html:buildRowGroups(items, scope, compact, total)};
       }
@@ -2496,7 +2520,8 @@
         else unplayedList.push(entry);
       });
 
-      const renderRow = function (entry, displayPos) {
+      // way 是放映路线里的样子：领头写什么、点了做什么、末尾和小字补什么
+      const renderRow = function (entry, displayPos, way) {
         const it = entry.it;
         const isCur = entry.isCur;
         const played = entry.played;
@@ -2515,18 +2540,20 @@
         const durText = typeof it.dur === "number" && it.dur > 0 ? fmtTime(it.dur) : "";
         // 看到哪了：正在放的跟着走，看过一半的停在断点。没开始的不画。
         const seen = isCur ? (sameAsPlaying(it, showRoom) ? playedPercent() : "") : it.dur > 0 && it.start_pos > 0 ? Math.min(100, it.start_pos / it.dur * 100).toFixed(1) + "%" : "";
-        const rowCls = "yqk-row" + (isCur ? " chosen" : "") + (played ? " is-played" : "");
+        const rowCls = "yqk-row" + (isCur ? " chosen" : "") + (played ? " is-played" : "") + (way?.cls ? " " + way.cls : "");
+        const name = way ? way.text : itemLabel(it), full = way ? way.full : itemLabel(it).startsWith("本机影片 #") ? it.name : name;
+        if (way?.note) metaParts.push(way.note);
 
         return (
-          '<div class="' + rowCls + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '" data-orig-idx="' + entry.idx + '">' +
+          '<div class="' + rowCls + '" draggable="true" data-drag-scope="' + (showRoom ? "room" : "personal") + '" data-row-id="' + esc(it.id) + '" data-orig-idx="' + entry.idx + '"' + (way?.slot ? ' data-sp-slot="' + way.slot + '"' : "") + '>' +
             '<span class="yqk-row-grip" aria-hidden="true">' + icon("grip", 12) + '</span>' +
-            (!compact ? '<span class="yqk-row-idx yqk-num">' + (isCur ? "▶" : String(displayPos + 1).padStart(2, "0")) + '</span>' : "") +
-            '<button type="button" class="yqk-row-pick" data-act="' + (showRoom ? "pick-room" : "pick-personal") + '" data-id="' + esc(it.id) + '">' +
+            (!compact || way ? '<span class="yqk-row-idx yqk-num">' + (way ? way.lead : isCur ? "▶" : String(displayPos + 1).padStart(2, "0")) + '</span>' : "") +
+            '<button type="button" class="yqk-row-pick" data-act="' + (way?.act || (showRoom ? "pick-room" : "pick-personal")) + '" data-scope="' + (showRoom ? "room" : "personal") + '" data-id="' + esc(it.id) + '"' + (way?.off ? ' aria-disabled="true"' : "") + '>' +
               '<span class="yqk-row-main">' +
-                '<span class="yqk-row-title" title="' + esc(itemLabel(it).startsWith("本机影片 #") ? it.name : itemLabel(it)) + '">' + (compact && isCur ? "▶ " : "") + esc(itemLabel(it)) + '</span>' +
+                '<span class="yqk-row-title" title="' + esc(full) + '">' + (compact && isCur && !way ? "▶ " : "") + esc(name) + '</span>' +
                 (metaParts.length ? '<span class="yqk-row-meta">' + esc(metaParts.join(" · ")) + '</span>' : "") +
               '</span>' +
-              '<span class="yqk-room-progress" ' + stateAttr + '>' + stateLabel + '</span>' +
+              (way?.tag ? '<span class="sp-tag">' + esc(way.tag) + '</span>' : '<span class="yqk-room-progress" ' + stateAttr + '>' + stateLabel + '</span>') +
               (durText ? '<span class="yqk-row-dur yqk-num">' + durText + '</span>' : "") +
             '</button>' +
             '<div class="yqk-row-actions">' +
@@ -2546,20 +2573,25 @@
       const partial = items.length < total;
       const count = n => partial ? "已加载 " + n : n;
       const listAttr = ' data-list-scope="' + scopeKey + '"';
-      const html =
-        '<div class="yqk-group-label"' + listAttr + '><span>' + groupTitle + '</span><span class="yqk-num">' + count(unplayedList.length) + '</span></div>' +
-        (unplayedList.length
-          ? '<div class="yqk-rows"' + listAttr + '>' + unplayedList.map(renderRow).join("") + '</div>'
-          : '<div class="yqk-group-empty"' + listAttr + '>' + (partial ? "已加载的影片都看过了" : "没有未播放的影片") + '</div>') +
-        (playedList.length
+      // 走着放映路线时，路上的几部画成一站一站，剩下的照旧排在下面
+      const byId = new Map([...unplayedList, ...playedList].map(entry => [String(entry.it.id), entry]));
+      const route = routes?.draw(scopeKey, (id, way) => way.gone ? '<div class="yqk-row sp-gone ' + (way.cls || "") + '"><span class="yqk-row-idx yqk-num">' + way.lead + '</span><span class="yqk-row-main"><span class="yqk-row-title">' + esc(way.text) + '</span><span class="yqk-row-meta">不在片单里了</span></span></div>'
+        : renderRow(byId.get(String(id)), 0, way));
+      const off = entry => !route.used.has(String(entry.it.id)), others = route ? unplayedList.filter(off) : unplayedList, seenList = route ? playedList.filter(off) : playedList;
+      const html = (route ? route.html : "") +
+        (route && !others.length ? "" : '<div class="yqk-group-label"' + listAttr + '><span>' + (route ? "没排进来的" : groupTitle) + '</span>' + (route ? "" : routes?.door(scopeKey) || "") + '<span class="yqk-num">' + count(others.length) + '</span></div>') +
+        (others.length
+          ? '<div class="yqk-rows"' + listAttr + '>' + others.map((entry, i) => renderRow(entry, i)).join("") + '</div>'
+          : route ? "" : '<div class="yqk-group-empty"' + listAttr + '>' + (partial ? "已加载的影片都看过了" : "没有未播放的影片") + '</div>') +
+        (seenList.length
           ? '<button type="button" class="yqk-group-toggle" data-act="toggle-played" data-scope="' + scopeKey + '"' + listAttr + ' aria-expanded="' + isPlayedOpen + '">' +
-              '<span>已播放<span class="yqk-num">' + count(playedList.length) + '</span></span>' +
+              '<span>已播放<span class="yqk-num">' + count(seenList.length) + '</span></span>' +
               icon(isPlayedOpen ? "down" : "right", 13) +
             '</button>' +
             '<div class="yqk-rows yqk-played-rows"' + listAttr + (isPlayedOpen ? "" : " hidden") + '>' +
-              playedList.map(renderRow).join("") +
+              seenList.map((entry, i) => renderRow(entry, i)).join("") +
             '</div>'
-          : '<div class="yqk-group-label"' + listAttr + '><span>已播放</span><span class="yqk-num">' + count(0) + '</span></div>');
+          : route ? "" : '<div class="yqk-group-label"' + listAttr + '><span>已播放</span><span class="yqk-num">' + count(0) + '</span></div>');
 
       return html + moreButton(showRoom ? "room-more" : "queue-more", scope, items.length, total);
     }
@@ -2793,7 +2825,6 @@
               ? '<button type="button" class="yqk-btn quiet sm yqk-empty-trash" data-act="drawer-trash" data-scope="personal">' +
                   icon("trash", 13) + '回收站中有 ' + trashTotal + ' 部已移出影片</button>'
               : "") +
-            (routes?.strip(scope) || "") +
           '</section>'
         );
       } else {
@@ -2826,7 +2857,6 @@
                 (scope === "personal" && ability("folder_import") ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-open" title="添加影片，能一次导入整个文件夹" aria-label="添加影片">' + icon("plus", 15) + '</button>' : "") +
               '</div>' +
             '</div>' +
-            (routes?.strip(scope) || "") +
             buildUnifiedPlaylistHtml(items, scope, { compact: false }) +
             '<div class="yqk-drop-hint">拖动条目排序或跨栏分享 · 拖入文件或按 Ctrl+V</div>' +
           '</section>'
@@ -2840,11 +2870,13 @@
         : rest) + '</div>';
       if (html !== landingHtml) {
         landingHtml = html;
+        const held = routes?.typing();
         const top = elLanding.querySelector('.yqk-mini-list[data-scope="' + scope + '"]')?.scrollTop;
         motion.swap(elLanding, () => {
           elLanding.innerHTML = html;
           const list = top && elLanding.querySelector(".yqk-mini-list");
           if (list) list.scrollTop = top;
+          routes?.settle(elLanding, held);
         }, !!internalDrag || dropState.active);
         noticeTrash(elLanding, scope, trashCount);
       }
@@ -3459,7 +3491,6 @@
 
       if (d.type === "library") return '<section class="yqk-library" aria-label="检索个人影片"></section>';
       if (d.type === "ballot") return '<section class="yqk-library yqk-ballot" aria-label="投票选片"></section>';
-      if (d.type === "route") return '<section class="yqk-library yqk-route" aria-label="放映路线"></section>';
       if (d.type === "update") return '<section class="yqk-library yqk-update" aria-label="更新一起看"></section>';
       if (d.type === "series") return '<section class="yqk-library yqk-series" aria-label="选集"></section>';
 
@@ -3635,12 +3666,6 @@
         ballotView = null;
         elDrawer.classList.remove("library-drawer");
       }
-      if (routeView) {
-        if (st.drawer?.type === "route" && (st.drawer.scope || "personal") === routeView.scope) return;
-        routeView.destroy();
-        routeView = null;
-        elDrawer.classList.remove("library-drawer");
-      }
       if (updateView) {
         if (st.drawer?.type === "update") return;
         updateView.destroy();
@@ -3713,11 +3738,6 @@
       if (st.drawer.type === "ballot" && global.YqkBallot) {
         elDrawer.classList.add("library-drawer");
         ballotView = global.YqkBallot.mount(elDrawer.querySelector(".yqk-ballot"), { st, client, icon, call: syncCall, notify: showToast });
-        return;
-      }
-      if (st.drawer.type === "route" && routes) {
-        elDrawer.classList.add("library-drawer");
-        routeView = routes.mount(elDrawer.querySelector(".yqk-route"), st.drawer.scope || "personal");
         return;
       }
       if (st.drawer.type === "update" && updater) {
@@ -4205,8 +4225,10 @@
         if (!current || html !== sideListHtml) {
           const top = current?.dataset.scope === st.listScope ? current.scrollTop : 0;
           sideListHtml = html;
+          const held = routes?.typing();
           motion.swap(elSideBody, () => {
             elSideBody.innerHTML = html;
+            routes?.settle(elSideBody, held);
             elSideBody.firstElementChild.scrollTop = top;
           }, !current || !!internalDrag || dropState.active);
           noticeTrash(elSideBody, showRoom ? "room" : "personal", trashCount);
@@ -4417,6 +4439,10 @@
       const id = target && target.dataset ? target.dataset.id : "";
       const scopeAttr = target && target.dataset ? target.dataset.scope : "";
       const valAttr = target && target.dataset ? target.dataset.value : "";
+      if (act.startsWith("route-")) {
+        const scope = scopeAttr === "room" ? "room" : "personal";
+        return act === "route-show" ? showRoute(scope) : routes?.act(act.slice(6), scope, id);
+      }
 
       switch (act) {
         case "win-pin": {
@@ -4562,11 +4588,6 @@
           return;
         case "drawer-ballot":
           if (global.YqkBallot && st.room.ballot) openDrawer({ type: "ballot" });
-          return;
-        case "drawer-route":
-          if (st.toast?.action?.act === "drawer-route") { st.toast = null; renderToast(); }
-          if (target?.classList?.contains("short")) openDrawer({ type: scopeAttr === "room" ? "url" : "open" });       // 片子还不够排，点灰的先去加
-          else if (routes) openDrawer({ type: "route", scope: scopeAttr === "room" ? "room" : "personal" });
           return;
         case "drawer-library":
           if (global.YqkLibrary) openDrawer({ type: "library", trash: scopeAttr === "trash" });
@@ -5356,6 +5377,10 @@
 
       // 3. 落到片单缝隙或片单标签
       if (listHit) {
+        if (dragged.scope === listHit.scope && listHit.stop) {
+          if (listHit.slot) routes.put(listHit.scope, dragged.id, listHit.slot);
+          return;
+        }
         if (dragged.scope === listHit.scope) {
           // 同列表精确排序
           const list = dragged.scope === "room" ? st.room.playlist : st.queue.items;
@@ -5545,7 +5570,9 @@
         if (libraryView) libraryView.destroy();
         if (seriesView) seriesView.destroy();
         if (ballotView) ballotView.destroy();
-        if (routeView) routeView.destroy();
+        routes?.destroy();
+        nextSize.disconnect();
+        elShell.removeEventListener("yqk-layout", placeNext);
         if (updateView) updateView.destroy();
         clearTimeout(endTimer);
         retryOpen = null;

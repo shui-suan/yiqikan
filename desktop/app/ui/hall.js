@@ -36,7 +36,7 @@
     return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
-  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket }) {
+  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "" }) {
     const { ACTS, WHEEL, lookOf } = global.YqkCast, RING = global.YqkStage.RING;
     const prefs = load(), abort = new AbortController(), quiet = global.matchMedia("(prefers-reduced-motion: reduce)");
     const on = (node, name, fn, more) => node.addEventListener(name, fn, { signal: abort.signal, ...more });
@@ -522,7 +522,7 @@
         show + (p.dur > 0 ? " · " + time(Math.round(p.dur)) : "");
       const d = new Date(), two = n => String(n).padStart(2, "0");
       return { t: "ticket", title, when: d.getFullYear() + "." + two(d.getMonth() + 1) + "." + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()),
-        people: names.length > 6 ? names.slice(0, 5).join("、") + " 等 " + names.length + " 人" : names.join("、"), counts, moment };
+        people: names.length > 6 ? names.slice(0, 5).join("、") + " 等 " + names.length + " 人" : names.join("、"), counts, moment: [moment, tonight()].filter(Boolean).join(" · ") };
     }
     /** 真正放完了才给。一会儿就接着放下一部的话，不挡着。 */
     function stub() {
