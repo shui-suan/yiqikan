@@ -1,10 +1,12 @@
 """Blocking, anonymous metadata lookup for standard public watch pages."""
 from __future__ import annotations
 
+from collections import OrderedDict
 from html.parser import HTMLParser
 from http.client import HTTPSConnection
 import json
 import re
+from threading import Lock
 from urllib.parse import quote, urlsplit
 
 from .common import live_page, now
@@ -24,6 +26,45 @@ _TWITCH_URL = re.compile(
     r"(?i:https?://(?:(?:www|m)\.)?twitch\.tv/)([a-zA-Z0-9_]{1,25}|videos/[1-9][0-9]{0,18})/?",
     re.ASCII)
 _END_HEAD = re.compile(b"</head>", re.IGNORECASE)
+_BILI_PICTURE = re.compile(
+    r"https?://(i[012]\.hdslb\.com)(/bfs/(?:(?:archive|bangumi(?:/image)?)/[a-f0-9]{40}"
+    r"|storyff/[a-z0-9]{20,48}_firsti)\.(?:jpg|png|jpeg))", re.ASCII)
+_COVERS = OrderedDict()
+_LOCK = Lock()
+
+
+def _remember_cover(key, *pictures):
+    """Keep only fixed CDN paths from an ID-matched metadata response, never a raw URL."""
+    for raw in pictures:
+        if not isinstance(raw, str) or not (match := _BILI_PICTURE.fullmatch(raw)):
+            continue
+        with _LOCK:
+            _COVERS[key] = (now() + 1800, (match[1], match[2] + "@320w_180h_1c.jpg"))
+            _COVERS.move_to_end(key)
+            if len(_COVERS) > 200:
+                _COVERS.popitem(last=False)
+        break
+
+
+def cover_source(url, *, cached_only=False):
+    """On-demand only. A recent title lookup already supplied the Bilibili picture."""
+    key = public_key(url)
+    if key.startswith(_YOUTUBE):
+        # Never use oEmbed thumbnail_url or any publisher-chosen request target.
+        return "i.ytimg.com", "/vi/" + key[len(_YOUTUBE):] + "/mqdefault.jpg"
+    if not key.startswith((_BILI, _BANGUMI)):
+        return None
+    with _LOCK:
+        expires, source = _COVERS.get(key, (0, None))
+        if expires > now():
+            return source
+    if cached_only:
+        return None
+    # Already-titled and user-selected room entries have no local metadata.
+    fetch_title(key)
+    with _LOCK:
+        expires, source = _COVERS.get(key, (0, None))
+        return source if expires > now() else None
 
 
 def public_key(url) -> str:
@@ -123,14 +164,16 @@ def _bili_title(key):
     if str(data[field]) != value:
         return ""
     title = safe_title(data.get("title"), "")
-    if not title or not page:
+    if not page:
+        _remember_cover(key, data.get("pic"))
         return title
     number = int(page.removeprefix("?p="))
     part = data["pages"][number - 1]
     if type(part["page"]) is not int or part["page"] != number:
         return ""
+    _remember_cover(key, part.get("first_frame"), data.get("pic"))
     label = safe_title(part.get("part"), "")
-    if not label:
+    if not title or not label:
         return ""
     text = label if title == label else f"{label} · {title}"
     return safe_title(f"P{number} · {text}", "")
@@ -146,7 +189,10 @@ def _bangumi_title(key):
     data = doc["result"]
     name = safe_title(data.get("title"), "")
     if season:
-        return name if str(data.get("season_id")) == number else ""
+        if str(data.get("season_id")) != number:
+            return ""
+        _remember_cover(key, data.get("cover"))
+        return name
     if not name:
         return ""
     # A season can include specials in a separate section. Never substitute
@@ -155,6 +201,7 @@ def _bangumi_title(key):
         for episode in section.get("episodes") or []:
             if str(episode.get("id") or episode.get("ep_id")) != number:
                 continue
+            _remember_cover(key, episode.get("cover"), data.get("cover"))
             label = safe_title(episode.get("title"), "")
             if label.isdecimal():
                 label = f"第{label}集"

@@ -29,7 +29,7 @@ from .. import lan_rooms, room_transport as transport
 from ..media import desktop_label, host_of
 from ..local_video import local_video as _local_video
 from .hall import RoomArt
-from .. import ballot, coop_map, map_signals, preferences, social, spire_map
+from .. import ballot, coop_map, map_signals, preferences, social, spire_map, spotlight
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
 log = logging.getLogger("yiqikan.sync")
@@ -128,6 +128,8 @@ class RoomApi:
         self._spire = None
         self._coop = None
         self._coop_signals = map_signals.Signals()
+        self._spotlight = None
+        self._light_signals = map_signals.Signals()
         self._afterglow = self._chain = None
         self._hall_writer = self._my_look = self._room_art = None
         self._art_supported = False
@@ -179,7 +181,10 @@ class RoomApi:
             return await fn(args)
         if "room_session" in args:
             self._check_session(args)
-        if action in ("diagnostics", "ballot", "spire", "coop", "afterglow", "chain"):
+        if action in ("ballot", "spire", "coop", "chain") and args.get("op") == "start":
+            if self._spotlight and self._spotlight["phase"] != "idle":
+                raise BridgeError("SPOTLIGHT_ACTIVE", "请先结束打光选片")
+        if action in ("diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -461,6 +466,34 @@ class RoomApi:
         if command["op"] == "start" and self._coop and self._coop["phase"] in coop_map.ACTIVE:
             raise BridgeError("COOP_ACTIVE", "请先完成或取消多人地图")
         self._tell({"t": "spire", **command})
+        return {"submitted": True}
+
+    def _light_snapshot(self):
+        state = getattr(self, "_spotlight", None)
+        if not state or not self._in_room():
+            return None
+        clock = self.net.server_now()
+        ms = max(0, min(10000, round((state["until"] - clock) * 1000))) if clock is not None else None
+        return dict(state, remaining_ms=ms)
+
+    async def _do_spotlight(self, args):
+        self._check_session(args)
+        if not self._desktop or not self._spotlight:
+            raise BridgeError("NO_SPOTLIGHT", "请更新房间服务器以使用打光选片")
+        command = dict(args)
+        del command["room_session"]
+        if command == {"op": "get"}:
+            return self._light_snapshot()
+        if command.get("op") in map_signals.LIGHT_OPS:
+            event = spotlight.signal(self._light_signals, command, self._spotlight)
+            if not event:
+                return {"submitted": False}
+            for key in ("points", "x", "y"):
+                if key in event:
+                    command[key] = event[key]
+        else:
+            spotlight.check(command, self._spotlight, self.owner == self.my_name)
+        self._tell({"t": "spotlight", **command})
         return {"submitted": True}
 
     async def _do_coop(self, args):
@@ -1065,10 +1098,19 @@ class RoomApi:
         self._require_control()
         i = self._index_of(self.current)
         loop = self.cfg.bool("loop_playlist")
-        if i < 0 or not (loop or 0 <= i + step < len(self.items)):
+        poll = getattr(self, "_spotlight", None) if step == 1 else None
+        if poll and poll["phase"] == "open":
+            raise BridgeError("SPOTLIGHT_ACTIVE", "打光投票中，稍等片刻或取消")
+        if poll and poll["override"]:
+            target = poll["next_id"] or (self.items[0]["id"] if loop and self.items else None)
+        elif i >= 0 and (loop or 0 <= i + step < len(self.items)):
+            target = self.items[(i + step) % len(self.items)]["id"]
+        else:
+            target = None
+        if target is None:
             raise BridgeError("BAD_REQUEST", "已经是最后一个了" if step > 0 else "已经是第一个了")
         self._tell({"t": t, "from": self.current, "loop": loop})
-        self._follow_selection = self.items[(i + step) % len(self.items)]["id"]
+        self._follow_selection = target
 
     # ================================================================== state
     def _status_of(self, name, mm):
@@ -1131,6 +1173,7 @@ class RoomApi:
                 "ballot": self._ballot if self._in_room() else None,
                 "spire": self._spire if self._in_room() else None,
                 "coop": (self._coop or None) if self._in_room() else None,
+                "spotlight": self._light_snapshot(),
                 "afterglow": social.summary(self._afterglow) if self._in_room() else None,
                 "chain": social.summary(self._chain) if self._in_room() else None,
                 "private": self.private and self._in_room(), "members": members,

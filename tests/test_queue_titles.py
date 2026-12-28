@@ -33,6 +33,7 @@ class Lookup(unittest.IsolatedAsyncioTestCase):
             items=[dict(id=42, kind="url", uri=VIDEO, by="自己")], net=Mock())
         self.enterContext(patch.multiple(queue_titles, DEFER=0, INTERVAL=0))
         self.fetch = self.enterContext(patch.object(queue_titles.public_titles, "fetch_title", return_value="示例"))
+        self.cover = self.enterContext(patch.object(queue_titles.public_posters, "fetch"))
         self.enterContext(patch.object(queue_titles, "LIMIT", 5))
 
     async def add(self, url=VIDEO, **data):
@@ -63,6 +64,40 @@ class Lookup(unittest.IsolatedAsyncioTestCase):
         await self.drain()
         self.fetch.assert_called_once_with(VIDEO)
         self.assertEqual(self.store.get(second)["title"], "示例")
+
+    async def test_cover_prefetch_only_after_local_title_commit(self):
+        url = "https://www.youtube.com/watch?v=aB2_-CD333D"
+        self.room.items[0]["uri"] = url
+        self.lookup.accepted(self.room)
+        await self.drain()
+        self.cover.assert_not_called()
+        await self.add(url + "&token=private")
+        await self.add(url, title="已有")
+        await self.drain()
+        self.cover.assert_not_called()
+        item = await self.add(url)
+        await self.drain()
+        self.assertEqual(self.store.get(item)["title"], "示例")
+        await asyncio.wait_for(self.lookup.cover_task, 2)
+        self.cover.assert_called_once_with(url)
+
+    async def test_room_cover_requires_unchanged_session_and_trust(self):
+        url = "https://www.youtube.com/watch?v=aB2_-CD333D"
+        self.room.items[0]["uri"] = url
+        for why in ("session", "trust", "closed"):
+            self.bridge.trusted = lambda uri: True
+            self.lookup.submitted(self.room, url)
+            self.lookup.accepted(self.room)
+            await self.drain()
+            if why == "session":
+                self.room._room_session = "new"
+            elif why == "trust":
+                self.bridge.trusted = lambda uri: False
+            else:
+                self.lookup.close()
+            await asyncio.gather(self.lookup.cover_task, return_exceptions=True)
+            self.cover.assert_not_called()
+        self.assertFalse(self.lookup.covers)
 
     async def test_deferred_result_cannot_replace_new_title_or_revive(self):
         first = await self.add()
