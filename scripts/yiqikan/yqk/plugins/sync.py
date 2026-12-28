@@ -919,6 +919,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             it = self.bridge.store.get(item_id)
             if it is None:
                 raise BridgeError("BAD_REQUEST", "待播列表里没有这一项")
+            if "_dav_key" in it:
+                raise BridgeError("FORBIDDEN", "请从私有片库选择影片并确认分享占位名")
             item = await self._make_item(it["uri"] if it["kind"] == "url" else it["local_path"])
             title = room_title(public_item(it, self.privacy).get("title"), it.get("uri"))
             if title:

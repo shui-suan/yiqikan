@@ -327,6 +327,7 @@ namespace Yiqikan
         internal static readonly Color Dark = Color.FromArgb(18, 19, 23);
 
         readonly Settings settings;
+        readonly LibrarySites librarySites;
         readonly UpdateNotice updates;
         readonly Components components;
         readonly WebView2 web = new WebView2();
@@ -366,6 +367,7 @@ namespace Yiqikan
         public MainWindow(Settings s)
         {
             settings = s;
+            librarySites = new LibrarySites(s.Data);
             updates = new UpdateNotice(s.AppVersion, SendState,
                 () => BeginInvoke(new Action(QuitApplication)), state => Send("window.update_progress", state));
             components = new Components(s, ReloadComponent, state => Send("window.component_progress", state));
@@ -1041,13 +1043,18 @@ namespace Yiqikan
                 {
                     if (session == null || !bridge.Supports("webdav"))
                         throw new AppError("UNSUPPORTED", "连接私有片库需要使用 mpv");
-                    using (var dialog = new LibraryDialog())
+                    using (var dialog = new LibraryDialog(librarySites))
                     {
                         if (dialog.ShowDialog(owner) != DialogResult.OK) return Json.Obj("cancelled", true);
                         if (closing || IsDisposed || bridge == null || bridge.Session != session)
                             throw new AppError("PLAYER_UNAVAILABLE", "播放器已重新连接，请重试");
                         var login = dialog.Take();
-                        try { return await bridge.Request("library.connect", login); }
+                        try
+                        {
+                            var result = await bridge.Request("library.connect", login);
+                            dialog.Connected(login);
+                            return result;
+                        }
                         finally { login.Clear(); }
                     }
                 }

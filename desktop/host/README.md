@@ -80,6 +80,7 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.pip` | `{on}` | 进入或还原置顶小窗，继续使用同一播放器 |
 | `window.fullscreen` | `{on}` | 进出全屏 |
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
+| `window.open_library` | `{}` | 打开原生 WebDAV 连接窗口，返回根目录第一页或 `{cancelled:true}`。站点、地址、凭据仅由本机窗口处理，不提供网页读写接口。 |
 | `window.open_audio` | `{}` | 需要 `audio_file` 能力和已就绪的影片。选择一份本地配音并切换到这条音轨，返回 `{audio:true}`。选取期间换片或重新连接，须重新选择。 |
 | `window.open_playlist` | `{}` | 需要 `playlist_import` 能力。选一份本地 M3U 或 M3U8，按原顺序追加到我的片单，返回 `{playlist:true,cancelled:false,added,duplicates,total,rev}`。不自动开播。 |
 | `control.screenshot` | `{}` 或 `{clipboard:true,save?:bool}` | 需要 `screenshot` 能力。默认保存视频帧，返回 `{filename}`，不含目录。另有 `window.state.screenshot_clipboard === true` 时可复制原 PNG 和位图。只复制返回 `{clipboard:true}`，失败报 `CLIPBOARD_FAILED`。加 `save:true` 同时保留文件，返回 `{filename,clipboard}`，复制失败时为 `false`。网页不能指定文件名、路径或剪贴板内容。 |
@@ -109,6 +110,14 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 画面上的鼠标：mpv 的子窗口会被禁用，系统把鼠标交给承载画面的控件，由窗口程序识别手势后推给页面，mpv 自己不再响应鼠标。光标停 2.5 秒自动隐藏，一动就出来。
 
 最小示例在 `demo/`：`host-client.js` 包装成 `client.request(type, payload)` 和 `client.onEvent(fn)`，`demo.js` 演示画面跟随占位元素。
+
+## 常用私有片库
+
+在「临时连接 / 新建站点」中填别名和 WebDAV 目录地址，选好网络许可后点「保存」。选择已有站点可更新，点两次「删除站点」只清除本机收藏。只有点击「连接片库」才会联网。地址或别名里请勿填写个人账号、密码或分享令牌。私网访问和明文 HTTP 分别授权，修改地址会清空账号、密码和两项许可。
+
+本机 `data/library-sites.json` 是按顺序排列的数组，最多 32 项，共 128 KiB。每项只有 `alias`、`url`、`allow_private`、`allow_http` 四个字段。站点地址可能带有私有目录，请勿分享此文件。收藏不进个人资料导出，网页不能读写。写入时检查其他实例的修改，原子替换。文件损坏时保留原件，仍可临时连接。
+
+登录成功后，本次运行内选回相同别名和地址只需再填密码。退出程序后要重新填写账号和密码。免登录站点两栏都可留空。连接边界见[私有片库协议](../../docs/BRIDGE_PROTOCOL.md#私有片库)。
 
 ## 公开片单
 
@@ -141,6 +150,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 mpv 和后端伴随程序放在同一个作业对象里，窗口程序退出或被强制结束时它们一起结束。mpv 意外退出会自动重开，两分钟内最多三次。
 
 ## 测试
+
+运行 `python -B desktop/host/tests/test_library_sites.py` 离线检查收藏存储。加 `--screens <输出目录>` 在隔离的非输入桌面检查原生选站、保存、更新、删除和登录隔离，并生成使用示例站点的窗口截图。
 
 编译宿主后，在仓库根目录运行 `python -B acceptance/test_desktop_media_drop.py --dual` 测试双窗口，去掉 `--dual` 测试单窗口。测试使用临时配置、静音音轨和真实 mpv，验证系统选框、拖放附件、截图、换片失效及路径保护。依赖路径可用 `YQK_MPV`、`YQK_CHECK_VIDEO`、`YQK_TEST_BIN` 指定。
 

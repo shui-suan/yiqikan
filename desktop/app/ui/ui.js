@@ -1730,13 +1730,14 @@
       }
     }
 
-    function applyHistory(raw) {
+    function applyHistory(raw, full = false) {
       historyRevision++;
       const norm = normalizeHistoryState(raw);
       st.historyEnabled = norm.enabled;
       st.historyWarning = typeof raw?.warning === "string" ? raw.warning : "";
       st.history = norm.enabled ? norm.items : [];
       if (!st.history.length) st.historyExpanded = false;
+      else if (!full && st.historyExpanded && st.history.length === 20) fetchHistoryQuietly(50);
     }
 
     function applySnapshot(snap) {
@@ -1768,7 +1769,7 @@
         const revision = ++historyRevision;
         const res = await client.request("history.list", { limit: limit || 50 });
         if (res && st.connected && !destroyed && revision === historyRevision) {
-          applyHistory(res);
+          applyHistory(res, true);
           if (!showPlayerStage()) renderLanding();
         }
       } catch (e) {
@@ -1923,6 +1924,8 @@
         if (payload.current_id !== undefined) st.currentId = payload.current_id;
         renderSideBody();
         if (!showPlayerStage()) renderLanding();
+      } else if (type === "library.disconnected") {
+        vaultView?.disconnected();
       } else if (type === "history.updated") {
         applyHistory(payload);
         if (!showPlayerStage()) renderLanding();
@@ -2604,7 +2607,7 @@
           : 'data-item-state="' + state + '"';
         const metaParts = [];
         if (showRoom && spot?.next === String(it.id)) metaParts.push("下一部");
-        const src = sourceLabel(it);
+        const src = it.temporary ? "私有片库 · 临时" : sourceLabel(it);
         if (src) metaParts.push(src);
         if (showRoom && it.by) metaParts.push(it.by);
         if (typeof it.start_pos === "number" && it.start_pos > 0) metaParts.push("自 " + fmtTime(it.start_pos));
@@ -2627,7 +2630,7 @@
               (durText ? '<span class="yqk-row-dur yqk-num">' + durText + '</span>' : "") +
             '</button>' +
             '<div class="yqk-row-actions">' +
-              (!showRoom && inRoom
+              (!showRoom && inRoom && !it.temporary
                 ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-share-item" data-id="' + esc(it.id) + '" title="分享到房间">' + icon("share", 14) + '</button>'
                 : "") +
               '<button type="button" class="yqk-btn icon sm danger-quiet" data-act="' + (showRoom ? "rm-room-item" : "rm-personal-item") + '" data-id="' + esc(it.id) + '" title="移入回收站">' + icon("trash", 14) + '</button>' +
@@ -2943,9 +2946,11 @@
       if (html !== landingHtml) {
         landingHtml = html;
         const held = holdFocus(elLanding);
+        const filter = st.historyExpanded && global.YqkLibrary?.historyFilter?.(elLanding, icon);
         const top = elLanding.querySelector('.yqk-mini-list[data-scope="' + scope + '"]')?.scrollTop;
         motion.swap(elLanding, () => {
           elLanding.innerHTML = html;
+          if (filter) filter(st.history);
           const list = top && elLanding.querySelector(".yqk-mini-list");
           if (list) list.scrollTop = top;
           giveBack(elLanding, held);
@@ -3840,10 +3845,10 @@
         elDrawer.classList.add("library-drawer");
         vaultView = global.YqkVault.mount(elDrawer.querySelector(".yqk-vault"), {
           client, st, icon, hold: () => tools.replay?.hold(),
-          done(what) {
+          done(what, itemId) {
             closeDrawer();
             if (what === "play") {
-              st.currentId = null;
+              st.currentId = itemId || null;
               handleAction("go-player");
             }
             else showToast("ok", what === "match" ? "已匹配，正在跟上房间" : "已提交影片，等待房间切换");

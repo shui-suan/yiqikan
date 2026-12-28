@@ -5490,6 +5490,58 @@ check("选集只在点了以后才查，跨页勾选按目录顺序加，换链�
   assert.equal(await p.locator(".ser-foot").isVisible(), false);
 });
 
+check("分组摘要与首屏共用一次读取，旧桥从已见条目补足分组", async (p, act, choose) => {
+  await asPanel(p, choose, "solo", "mpv");
+  await p.evaluate(() => {
+    stub["queue.library"] = () => ({ rev: 1, count: 1000, total: 1000, has_more: true,
+      groups: ["周末", "最后一集"], items: [{ id: "a", title: "甲", index: 0, group: "周末" }] });
+  });
+  await act("drawer-library");
+  await p.waitForSelector(".lib-row");
+  const names = p.locator(".lib-filters [name=group] option");
+  assert((await names.allTextContents()).includes("最后一集"));
+  assert.equal(await p.evaluate(() => sent("queue.library").length), 1);
+  await act("drawer-close");
+  await p.evaluate(() => {
+    stub["queue.library"] = () => ({ rev: 1, count: 1000, total: 1000, has_more: true,
+      items: [{ id: "a", title: "甲", index: 0, group: "周末" }] });
+  });
+  await act("drawer-library");
+  await p.waitForSelector(".lib-row");
+  assert.deepEqual(await names.allTextContents(), ["全部分组", "没分组", "周末"]);
+  assert.equal(await p.evaluate(() => sent("queue.library").length), 2);
+});
+
+check("最近看过在本地筛全 50 条，输入不发给桥，更新时保留焦点和条件", async (p, act, choose) => {
+  await asPanel(p, choose, "home-resume");
+  await p.evaluate(() => {
+    window.allPast = Array.from({length:50}, (_, i) => ({ id: "h_" + i, title: "第 " + i + " 集", kind: "url",
+      pos: 50, dur: 500, host: "video.example", done: false }));
+    stub["history.list"] = () => ({ enabled: true, items: allPast });
+  });
+  await act("toggle-history");
+  const input = p.locator(".hist-find input");
+  const rows = p.locator("[data-drag-scope=history]:visible");
+  await p.waitForFunction(() => document.querySelectorAll("[data-drag-scope=history]").length === 50);
+  await input.fill("４９  VIDEO.Example");
+  assert.equal(await rows.count(), 1);
+  assert.equal(await rows.first().getAttribute("data-row-id"), "h_49");
+  await input.fill("private-query");
+  assert.equal(await rows.count(), 0);
+  assert.equal(await p.isVisible("[data-act=history-clear]"), false);
+  assert(!await p.evaluate(() => JSON.stringify(asked).includes("private-query")));
+  await input.fill("49");
+  await p.evaluate(() => YqkPreview.mock.hostEvent("history.updated", { enabled:true, items:allPast.slice(0, 20) }));
+  await p.waitForFunction(() => sent("history.list").length > 1 && !!document.querySelector('[data-row-id="h_49"]'));
+  assert.equal(await input.inputValue(), "49");
+  assert(await input.evaluate(node => document.activeElement === node));
+  assert.equal(await rows.count(), 1);
+  await input.fill("");
+  assert.equal(await rows.count(), 50);
+  assert(await p.isVisible("[data-act=history-clear]"));
+  assert.equal(await p.locator(".yqk-history-more").evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
+});
+
 check("片单能分组、贴标签、按分组和标签筛，一次多部，片单变过就停下重读", async (p, act, choose) => {
   await asPanel(p, choose, "solo");
   await act("drawer-library");
@@ -6133,6 +6185,11 @@ check("今晚专线：片子放完图自己摊开，点站台就是投票，站�
   await coop(p, { ended: true });
   await says(p, "下一站去哪");
   assert.equal(await p.evaluate(() => ops("complete").length), 1, "放完只报一回");
+  // 从 360px 面板切到合窗后，标题出现时侧栏可能还在变宽，甚至两张图都为零宽。
+  // 等侧栏的布局结束，给地图下一次绘制机会，独立检查最终的四条边。
+  await p.waitForFunction(() => document.querySelector("#video-slot").clientWidth > 0 &&
+    !document.querySelector("#yqk-side").getAnimations().some(a => a.transitionProperty === "width"));
+  await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   assert.deepEqual(await p.evaluate(() => { const a = metro.getBoundingClientRect(), s = document.querySelector("#video-slot").getBoundingClientRect(); return [a.left, a.top, a.width, a.height].map((v, i) => Math.abs(v - [s.left, s.top, s.width, s.height][i]) < 2); }), [true, true, true, true], "正好盖住画面，播控还在外面");
   assert.equal(await p.getAttribute("#yqk-metro", "data-video-hole"), "");
   assert.deepEqual(await p.$$eval(".mt-read button", all => all.map(b => b.textContent)), ["海边的录像厅 第03话，还没人", "雨夜便利店 第05话，还没人", "列车不靠站，还没人"]);

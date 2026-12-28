@@ -4,15 +4,14 @@ import os
 from pathlib import Path
 import sys
 import tempfile
-from threading import Thread
 from unittest.mock import patch
-from urllib.parse import quote
 
 from test_room_stall import client, Server, submit, until, make_clip
 from test_market_playback import desktop
 from yqk import webdav
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 import test_webdav as fixture
+from test_dav_subtitles import ASS, STEM, dav_server
 
 
 async def ask(panel, kind, **fields):
@@ -42,8 +41,9 @@ async def exercise(root, port, endpoint):
             return ask(panel, "library.connect", url=endpoint, username="小明", password="验证",
                        allow_http=True, allow_private=True)
         one, two = await asyncio.gather(connect(owner), connect(peer))
-        ident, other = one["items"][0]["id"], two["items"][0]["id"]
-        assert ident != other and one["items"][0]["name"] == fixture.FILE
+        ident, other = (next(i["id"] for i in page["items"] if i["name"] == fixture.FILE)
+                        for page in (one, two))
+        assert ident != other
         assert not (await peer.ask("library.play", id=ident))["ok"]
         await ask(owner, "library.play", id=ident)
         await until(lambda: host.frame_ready and host.playback_state()["title"] == "私有片库")
@@ -51,6 +51,7 @@ async def exercise(root, port, endpoint):
                                    args=dict(entry=host.entry, room_session=a._room_session)))["ok"]
         assert not a.items and not b.items
         print("PASS separate DAV sessions, private playback, raw URL share refused")
+        snapshots = await check_captions(host, owner)
         await ask(owner, "library.share", id=ident, room_session=a._room_session)
         await until(lambda: a.current and a.loaded_item == a.current and b._missing_now())
         assert len(a.items) == 1 and a.items[0]["kind"] == "file"
@@ -59,6 +60,7 @@ async def exercise(root, port, endpoint):
                                    room_session=b._room_session))["ok"]
         await ask(peer, "library.match", id=other, room_item_id=str(b.current), room_session=b._room_session)
         await until(lambda: b.loaded_item == b.current and b.synced and a.synced and guest.frame_ready)
+        snapshots.extend(await check_captions(guest, peer))
         await submit(host, "control.play", scope="room")
         await until(lambda: all((x.pos or 0) > 0.35 for x in (host, guest)))
         await submit(host, "control.pause", scope="room")
@@ -81,18 +83,39 @@ async def exercise(root, port, endpoint):
         for panel in (peer, owner):
             await ask(panel, "library.disconnect")
         assert not host._library.library and not guest._library.library
+        await until(lambda: not host._caption_files and not guest._caption_files)
+        assert not any(source.exists() for source in snapshots)
         print("PASS no remote paths, credentials or relay URLs in UI/room/queue; disconnect both")
 
 
-async def main(root):
-    http = fixture.ThreadingHTTPServer(("127.0.0.1", 0), fixture.Fixture)
-    http.movie = make_clip(root)
-    http.requests, http.status, http.block, http.content_range = [], None, None, None
-    http.xml = fixture.listing(fixture.response(quote(fixture.ROOT), True),
-                               fixture.response(quote(fixture.ROOT + fixture.FILE), size=len(http.movie)))
-    http.handle_error = lambda *args: None  # mpv cancels in-flight ranges on seeks
-    thread = Thread(target=http.serve_forever, daemon=True)
-    thread.start()
+async def check_captions(bridge, panel):
+    await until(lambda: len(bridge._caption_files) == 5)
+    info = await ask(panel, "control.subtitles")
+    tracks = {r["language"]: r for r in info["tracks"]}
+    assert set(tracks) == {"zh", "ja", "en", "ko", "fr"} and tracks["zh"]["selected"], info
+    assert (tracks["zh"]["encoding"], tracks["ja"]["encoding"]) == ("GB18030", "Shift-JIS")
+    assert not any(t["can_recode"] or "local_title" in t for t in tracks.values())
+    snapshots = []
+    for track in await bridge.mpv.get("track-list"):
+        if track["type"] == "sub":
+            source = Path(track["external-filename"])
+            assert source.is_file() and source.stem == "caption" and fixture.FILE[:-4] not in str(source)
+            snapshots.append(source)
+    assert await bridge.mpv.get("file-local-options/demuxer-lavf-format") == "matroska"
+    assert (await bridge.mpv.get("file-local-options/demuxer-lavf-o"))["protocol_whitelist"] == "pipe"
+    await ask(panel, "control.secondary_subtitle", id=tracks["ja"]["id"], entry=bridge.entry)
+    for _ in range(50):
+        if (await bridge.mpv.get("sub-text") == "中文字幕测试"
+                and await bridge.mpv.get("secondary-sub-text") == "日本語字幕です"):
+            break
+        await asyncio.sleep(.04)
+    else:
+        raise AssertionError("decoded subtitle pair did not appear")
+    print("PASS five local-only DAV sidecars; GBK + Shift-JIS dual text, WebVTT, ASS and SSA")
+    return snapshots
+
+
+async def main(root, http):
     server = Server()
     await server.start(host="127.0.0.1", port=0)
     try:
@@ -102,11 +125,12 @@ async def main(root):
             await exercise(root, server.port, "http://127.0.0.1:%s%s" % (http.server_port, fixture.ROOT))
     finally:
         await server.stop()
-        http.shutdown()
-        http.server_close()
-        thread.join(3)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="yqk-dav-") as temp:
-        asyncio.run(main(Path(temp).resolve()))
+        root = Path(temp).resolve()
+        with dav_server(make_clip(root)) as http:
+            http.captions[f"Subtitles/{STEM}.ko.ass"] = ASS
+            http.captions[f"Subtitles/{STEM}.fr.ssa"] = ASS
+            asyncio.run(main(root, http))

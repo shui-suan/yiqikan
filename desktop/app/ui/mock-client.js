@@ -976,6 +976,7 @@
           (a.time - b.time) * (p.sort === "newest" ? -1 : 1));
         const end = p.offset + p.limit;
         return { rev: sim.queueRev, total: rows.length, count: items.length,
+          ...(p.labels ? { groups: [...new Set(items.map(it => labelOf(it.id).group).filter(Boolean))] } : {}),
           items: rows.slice(p.offset, end), has_more: end < rows.length };
       }
 

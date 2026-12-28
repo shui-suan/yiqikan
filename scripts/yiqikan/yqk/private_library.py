@@ -6,6 +6,7 @@ missing-file marker; each friend explicitly pairs their own copy.
 import asyncio
 import re
 import secrets
+import unicodedata
 
 from .common import BridgeError, now
 
@@ -62,6 +63,32 @@ def _page(data, offset):
     return dict(data, offset=offset, items=items[offset:offset + 40], total=len(items))
 
 
+def _fold(text):
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _view(page, args):
+    query, sort = args.get("query", ""), args.get("sort", "name")
+    if (set(args) - {"snapshot", "query", "sort", "offset"}
+            or not isinstance(query, str) or len(query) > 96
+            or sort not in ("name", "reverse", "large", "small")):
+        _bad()
+    terms = _fold(query).split()
+    # browse() has already established natural name order. Sorting is stable.
+    rows = []
+    for item in page["items"]:
+        name = _fold(item["name"])
+        if all(t in name for t in terms):
+            rows.append(item)
+    if sort == "reverse":
+        rows.reverse()
+    if sort in ("large", "small"):
+        sign = -1 if sort == "large" else 1
+        rows.sort(key=lambda x: (x["size"] is None, sign * (x["size"] or 0)))
+    rows.sort(key=lambda x: not x["folder"])
+    return _page(dict(page, items=rows), args.get("offset", 0))
+
+
 class Session:
     def __init__(self, bridge):
         self.bridge = bridge
@@ -74,6 +101,13 @@ class Session:
         self.library = self.offer = self.page = None
         self.formats.clear()
         self.streams.clear()
+        store = getattr(self.bridge, "store", None)
+        if store and store.forget_private():
+            if self.bridge.item_id and not store.get(self.bridge.item_id):
+                self.bridge.item_id = self.bridge.item_index = None
+            self.bridge._queue_changed()
+            self.bridge._emit_view("trash.updated",
+                                   lambda local_names: store.page(trash=True, local_names=local_names))
         # A lookup finishing after close cannot publish a stale load.
         if self.busy:
             self.busy["closed"] = True
@@ -88,6 +122,8 @@ class Session:
         incoming = (getattr(sync, "loading", None) or {}).get("target")
         active = relay(target or incoming or b.m.get("path"))
         await self.close()
+        if getattr(b, "control", None):
+            b.emit_entry("library.disconnected", {})
         if sync and sync._substitute and relay(sync._substitute[1]):
             sync._clear_substitute()
             if relay(incoming):
@@ -102,7 +138,10 @@ class Session:
             await b.stop_removed(ld)
         return {"connected": False}
 
-    async def command(self, kind, args):
+    async def play_queued(self, row):
+        return await self.command("library.play", {"id": row["_dav_key"]}, queued=row)
+
+    async def command(self, kind, args, *, queued=None):
         op = kind.removeprefix("library.")
         b = self.bridge
         if op == "status" and not args:
@@ -125,6 +164,22 @@ class Session:
             call, param = _connect, args
         elif not self.library:
             raise BridgeError("DAV_CLOSED", "请先连接私有片库")
+        elif op in ("view", "add"):
+            if not self.page or args.get("snapshot") != self.page["snapshot"]:
+                raise BridgeError("DAV_MISSING", "目录已变化，请刷新后重新选择")
+            if op == "view":
+                return _view(self.page, args)
+            from .queue_store import checked_ids
+            if set(args) != {"snapshot", "ids"}:
+                _bad()
+            keys = checked_ids(args["ids"], 200)
+            videos = {x["id"]: x for x in self.page["items"] if not x["folder"]}
+            if any(k not in videos for k in keys):
+                _bad()
+            result = b.store.add_private([videos[k] for k in keys])
+            if result["added"]:
+                b._queue_changed()
+            return result
         elif op == "browse":
             if (set(args) - {"folder", "offset"} or not isinstance(args.get("folder", ""), str)
                     or args.get("folder") and not _ID.fullmatch(args["folder"])):
@@ -171,7 +226,7 @@ class Session:
                 if op in ("connect", "browse"):
                     if op == "connect":
                         self.library, data = data
-                    self.page = data
+                    self.page = data = dict(data, snapshot=secrets.token_hex(16))
                     return reply.set_result(_page(data, 0))
                 url = data["url"]
                 self.formats[url] = data["format"]
@@ -183,9 +238,15 @@ class Session:
                     if guard != (sync._missing_key(args) if op == "match" else sync.current):
                         raise BridgeError("STALE_MEDIA", "房间影片已经更换")
                 if op == "play":
-                    pending = await b.play({"kind": "url", "uri": url, "title": "私有片库"},
-                                           "entry:desktop", confirmed="127.0.0.1", keep=False)
-                    pending.add_done_callback(lambda done: reply.set_result(done.result()))
+                    source = {"kind": "url", "uri": url, "title": "私有片库"}
+                    if queued is not None:
+                        current = b.store.get(queued["id"])
+                        if not current or current.get("_dav_key") != key:
+                            raise BridgeError("STALE_MEDIA", "已移出个人片单")
+                        source["id"] = queued["id"]
+                    pending = await b.play(source, "entry:desktop", confirmed="127.0.0.1",
+                                           keep=False, selected=queued["local_path"] if queued else None)
+                    pending.add_done_callback(lambda done: not reply.done() and reply.set_result(done.result()))
                 elif op == "share":
                     marker = "WebDAV-" + secrets.token_hex(10) + ".mkv"
                     sync._publish_item({"kind": "file", "name": marker,

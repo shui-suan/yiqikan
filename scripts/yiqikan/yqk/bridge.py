@@ -845,6 +845,16 @@ class Bridge:
     def _remember_item(self, ld):
         self.item_id = None
         self._needs_title = False
+        # A relay is never a durable queue target. Only commit the ID of
+        # an existing in-memory row after mpv confirms the selected stream.
+        if private_library.relay(ld.get("target")):
+            if ld.get("selected"):
+                try:
+                    self.item_id = self.store.add_playing(ld["item"], ld["selected"])
+                    self._queue_changed()
+                except (BridgeError, OSError):
+                    self.sys("片库影片已打开，未能标记为当前播放", "warn")
+            return
         if ld["keep"]:
             item = ld["item"]
             if item["kind"] == "url" and not item.get("title"):
@@ -1267,6 +1277,10 @@ class Bridge:
         agreed to, see confirmed_host(). Returns a future that gives the
         result ({"status": "loaded", ...} or a BridgeError) once mpv knows it.
         Never await that future inside the queue."""
+        if "_dav_key" in item:
+            if origin not in ("entry:desktop", IN_MPV) or not self._library:
+                raise BridgeError("FORBIDDEN", "私有片库仅可在本机播放")
+            return await self._library.play_queued(item)
         if self.engine != "mpv" and item["kind"] != "file":
             raise BridgeError("PLAYER_UNSUPPORTED", "外部播放器只支持本机视频，播放网址请切回 mpv")
         self._cancel_short("换成了别的视频")
@@ -1714,10 +1728,15 @@ class Bridge:
             if len(self._library_reads) >= 4:
                 raise BridgeError("BUSY", "正在读取片单，请稍后重试")
 
+            epoch = self.store.session_epoch
+
             async def search():
                 try:
-                    return await asyncio.get_running_loop().run_in_executor(
+                    page = await asyncio.get_running_loop().run_in_executor(
                         None, partial(self.store.search, payload, local_names=local_names))
+                    if self.store.session_epoch != epoch:
+                        return BridgeError("STALE_QUEUE", "片库已断开，请重新搜索")
+                    return page
                 except BridgeError as err:
                     return err
                 except Exception:

@@ -61,6 +61,30 @@
 }
 .lib-find svg { flex-shrink: 0; color: var(--yqk-text-secondary); }
 .lib-find input { width: 100%; padding: 8px 0; background: transparent; outline: none; border: 0; }
+.yqk-history-more [hidden] { display: none !important; }
+.hist-find {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 7px;
+  padding-inline: 10px;
+  margin: 0 3px 6px;
+  background: var(--yqk-surface-input);
+  border-radius: 9px;
+  font-size: var(--yqk-fs-xs);
+  color: var(--yqk-text-secondary);
+}
+.hist-find:focus-within { outline: 2px solid var(--yqk-accent-border); }
+.hist-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  background: transparent;
+  color: var(--yqk-text);
+  font: inherit;
+  border: none;
+  outline: none;
+}
 .lib-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-inline: var(--lib-pad); }
 .lib-filters select {
   cursor: pointer;

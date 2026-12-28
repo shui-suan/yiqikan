@@ -491,6 +491,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - `queue.labels {ids, rev?, group?, tags?}` 选择 1 至 50 个互异的个人片单 ID，按提交顺序返回 `{rev, items:[{id, group, tags}]}`。省略分组和标签时只读。提供任一字段时整批替换该字段，保留另一个字段。指定的 `rev` 过期或有条目已移出时返回 `STALE_QUEUE`，请刷新后重新选择。
 - `group` 最多 32 字，空串清除分组。`tags` 最多 8 个，每个 1 至 16 字，空数组清除标签。使用单行纯文本，不含路径分隔符或尖括号。标签按 Unicode NFKC 和大小写折叠去重，保留首个写法。
 - `queue.library` 加 `labels:true` 才会在每项返回 `group, tags` 并让 `query` 搜索它们。可独立传 `group` 和单个 `tag` 按上述规则精确匹配，空组名筛未分组。先筛选再分页，回收站同样适用。恢复条目保留分组和标签。
+- `labels:true` 同时返回 `groups` 字符串数组，列出当前范围（片单或回收站）的非空分组名，按 NFKC 和大小写折叠去重。摘要不受行筛选、排序或分页影响，通常首屏即可读全。分组名编码后超过 20 KiB 时，将响应的 `groups_next` 作为下一次请求的 `groups_page`（从 0 起的整数）。缺少 `groups_next` 表示读完。续页保留原来的 `trash` 和 `labels:true`，`rev` 变化就重读首屏。旧桥缺少 `groups` 时，桌面端只收集已读页的分组。
 - 分组和标签只存本机。`queue.list`、`queue.trash.list`、`queue.updated`、房间消息和导出文件均不带这两个字段。收到变更事件后按需重查。
 
 ### 公开片单文件
@@ -872,15 +873,23 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 仅在桌面播放器的 `player.capabilities.webdav` 为真时显示。必须用本机原生窗口输入 WebDAV 根目录、账号和密码。桌面网页只收相对当前层的文件名和临时 ID，列表用纯文本渲染，不存入浏览历史、诊断、片单包或聊天。
 
+常用站点由宿主原生窗口维护，无网页读写入口。用户主动保存后，`data/library-sites.json` 最多存 32 组别名、根地址、私网许可和 HTTP 许可。账号只在本次运行中按已连接的别名与地址复用，退出即清除。密码每次连接均需重填，匿名服务可以留空。
+
 | 操作 | 参数 | 返回与行为 |
 | --- | --- | --- |
 | `window.open_library` | `{}` | 加入原生窗口免超时名单。取消为 `{cancelled:true}`，成功返回根目录第一页。禁止网页传入地址或凭据、直接调用 `library.connect` |
 | `library.status` | `{}` | `{connected,busy}`，每次只连接一个片库 |
-| `library.browse` | `{folder,offset}` | 根目录 ID 为空串，offset 默认 0。返回 `{folder,parent,offset,total,items:[{id,name,folder,size}]}`。条目的 folder 为布尔值，size 是字节数或 null。每页至多 40 项，offset 0 重新枚举，后页复用当前目录。根目录 parent 为 null |
+| `library.browse` | `{folder,offset}` | 根目录 ID 为空串，offset 默认 0。返回 `{folder,parent,snapshot,offset,total,items:[{id,name,folder,size}]}`。条目的 folder 为布尔值，size 是字节数或 null。每页至多 40 项，offset 0 重新枚举，后页复用当前目录。根目录 parent 为 null |
+| `library.view` | `{snapshot,query?,sort?,offset?}` | 只在桥内对已读目录筛选和排序，先筛全目录再分页。query 至多 96 字符，按空白分词且全部匹配。sort 为 name 或 reverse（自然名称正序或倒序）、large 或 small（大小排序，未知大小靠后）。目录始终置顶。返回同 browse |
+| `library.add` | `{snapshot,ids}` | 当前目录内 1–200 个不同的影片 ID，按传入顺序加入本机临时片单。已加入的返回原片单 ID，位置不变。返回 `{added,ids,rev}`。超出个人片单容量报 QUEUE_FULL，整批不添加。选择「加入并播放」才接着调用 `queue.select` 播放首个返回 ID |
 | `library.play` | `{id}` | 只在本机播放，进房后也只进入个人观看。成功返回 `{status:"loaded",item_id:null,driver:"mpv"}` |
 | `library.share` | `{id,room_session}` | 明确确认并有控权时发布一个临时的房间影片占位条目，切换房间当前影片。返回 `{submitted:true}` 后等片单与播放状态更新 |
 | `library.match` | `{id,room_session,room_item_id}` | 仅对当前缺片生效，room_item_id 用字符串，id 选自己片库里的影片。返回 `{submitted:true}` 后等加载。也可沿用本机替代文件入口 |
 | `library.disconnect` | `{}` | 注销连接并撤销本机临时播放地址，正在使用片库时停止本机播放，返回 `{connected:false}` |
+
+没有 snapshot 的旧桥继续提供单个播放与翻页。重新枚举、另一窗口进入不同目录或切换连接后，旧 snapshot 失效，遇到 `DAV_MISSING` 需刷新并重新确认。临时条目在 `queue.list` 与 `queue.updated` 上带 `temporary:true`，遵守本机文件名显示选项。片单文件和回收站存档都不写入这些条目。断开时两个窗口同时清除临时队列、回收项和目录页面，桌面从 `queue` 主题接收 `library.disconnected` 和相关列表更新。一起看仍须从片库明确选择占位分享。
+
+桌面 mpv 播放时，桥在后台只读枚举影片所在目录及其下一级 `Subs` 和 `Subtitles`。每片至多尝试 8 份同名或带语种后缀的 SRT、ASS、SSA、WebVTT，单份不超过 2 MiB。受控连接读取文字，校验格式并生成本机临时 UTF-8 文件，切片、失效或断开后清理。播放器不接收远端地址、账号、密码或远端字幕文件名。字幕缺失或加载失败不阻塞开播。
 
 朋友需要各自有权读取同一部影片，可用片源校准对齐不同版本。房间只传随机占位名和常规同步状态，既不共享账号，也不转发视频。重新进房或重新选中历史占位条目时需要重新匹配。换片、重连、换目录后忽略过期结果。`STALE_ROOM`、`STALE_MEDIA` 先刷新再让用户选择，`FORBIDDEN` 检查控权，`BUSY` 等当前操作结束。
 

@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scripts", "yiqikan"))
 
 from yqk import history as H  # noqa: E402
-from yqk.common import BridgeError  # noqa: E402
+from yqk.common import BridgeError, MAX_LINE, encode  # noqa: E402
 
 
 class HistoryTest(unittest.TestCase):
@@ -78,6 +78,42 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(items[0]["host"], "bilibili.com")
         self.assertNotIn("host", items[1])
         self.assertEqual(set(items[0]), {"id", "title", "kind", "host", "pos", "dur", "updated", "done"})
+
+    def test_cached_history_rechecks_content_and_never_crosses_audiences(self):
+        self.play(self.h, self.file(), 100, 900)
+        self.h.privacy = "hash"
+        self.assertNotIn("Secret", str(self.h.page()))
+        self.h.page(local_names=True)["items"][0].clear()
+        with patch.object(H, "personal_json", side_effect=AssertionError("unchanged history reparsed")):
+            self.assertEqual(self.h.page(local_names=True)["items"][0]["title"], "Secret.Movie.2024.mkv")
+        self.assertNotIn("Secret", str(self.h.page()))
+        self.h.privacy = "raw"
+        self.assertIn("Secret", str(self.h.page()))
+        target = Path(self.h.path)
+        old = target.stat()
+        target.write_bytes(target.read_bytes().replace(b"100.0", b"200.0"))
+        os.utime(target, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(self.h.page()["items"][0]["pos"], 200)
+        target.write_bytes(b"broken")
+        self.assertIn("warning", self.h.page())
+        self.assertEqual(self.h.page()["items"], [])
+
+    def test_history_wire_budget_and_untrusted_saved_titles(self):
+        rows = []
+        host = ".".join(["a" * 63] * 3 + ["b" * 61])
+        for i in range(50):
+            uri = "https://%s/movie/%d?private-query=1" % (host, i)
+            key = H.key_of(dict(kind="url", uri=uri))
+            rows.append(dict(kind="url", id=H.id_of(key), key=key, uri=uri,
+                             pos=45, dur=120, updated=2000 - i, title="🎬" * 200))
+        rows[-2]["title"] = "/private/movie"
+        rows[-1]["title"] = "?private-query=1"
+        Path(self.h.dir).mkdir(exist_ok=True)
+        H.write_json(self.h.path, {"v": 1, "items": rows})
+        result = self.h.page(50)
+        self.assertEqual(len(result["items"]), 50)
+        self.assertLess(len(encode(result)), MAX_LINE)
+        self.assertNotIn("private", str(result))
 
     def test_hidden_file_names(self):
         hidden = H.History(os.path.join(self.dir, "data"), privacy="hash")

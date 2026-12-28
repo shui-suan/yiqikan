@@ -95,6 +95,9 @@ async def attach(mpv, path, title):
 
 
 def clear(bridge):
+    # A DAV response may still be in flight. Let its worker close any
+    # just-created snapshot, but never attach it to the next entry.
+    bridge._dav_sub_job = None
     files = getattr(bridge, "_caption_files", {})
     for caption in files.values():
         caption.close()
@@ -232,11 +235,81 @@ async def restore(bridge):
     if (getattr(bridge, "engine", None) != "mpv" or "yiqikan-desktop-" not in str(bridge.mpv.path)
             or type(bridge.entry) is not int or not bridge.m.get("path") or bridge.live_window.live):
         return
+    library = getattr(bridge, "_library", None)
+    if library and library.library:
+        key = next((k for k, url in library.streams.items() if url == bridge.m["path"]), None)
+        if key:
+            _discover_remote(bridge, library.library, key)
+            return
     try:
         await asyncio.wait_for(_restore(bridge), 1.5)
     except (asyncio.TimeoutError, BridgeError, MpvError, ValueError, OSError):
         # Failed preferences or a malformed sidecar must never fail playback.
         log.info("could not apply local track preferences")
+
+
+def _discover_remote(bridge, library, key):
+    """Do network I/O off the serial command queue. Recheck identity on that queue."""
+    entry, movie = bridge.entry, bridge.m["path"]
+
+    def current():
+        return (bridge._dav_sub_job is task and bridge.entry == entry and not bridge.loading
+                and bridge._library.library is library and bridge._library.streams.get(key) == movie
+                and bridge.m.get("path") == movie)
+
+    async def add(caption, language):
+        mpv = bridge.mpv
+        tracks = await _tracks(mpv)
+        # mpv also forces the movie's file-local container on sub-add.
+        # Pin only the validated subtitle parser during this command, then
+        # restore the movie parser. Keep the protocol allowlist intact.
+        option = "file-local-options/demuxer-lavf-format"
+        movie_format = bridge._library.formats.get(movie)
+        if not movie_format:
+            return
+        parser = subtitle_encoding.REMOTE_PARSERS[os.path.splitext(caption.path)[1]]
+        await _current(bridge, entry, movie)
+        try:
+            await mpv.command("set_property", option, parser)
+            await mpv.command("sub-add", caption.path, "auto", "片库字幕", language)
+        finally:
+            await _current(bridge, entry, movie)
+            await mpv.command("set_property", option, movie_format, timeout=.5)
+        selected = next((i for i, t in (await _tracks(mpv)).items()
+                         if i not in tracks and same_target(t.get("external-filename"), caption.path)), None)
+        if selected is not None:
+            await _current(bridge, entry, movie)
+            bridge._caption_files[selected] = caption
+            # Don't displace an embedded or manually loaded track while a
+            # slow network request completes. Never touch secondary-sid.
+            if not tracks and not await mpv.get("sid"):
+                await mpv.command("set_property", "file-local-options/sid", selected)
+
+    async def install(caption, language):
+        try:
+            if current():
+                await asyncio.wait_for(add(caption, language), 1.)
+        except (BridgeError, MpvError, asyncio.TimeoutError):
+            pass  # an optional caption must not interrupt the film
+        finally:
+            if not any(c is caption for c in bridge._caption_files.values()):
+                caption.close()
+
+    async def fetch():
+        try:
+            items = library.captions(key)
+            while current():
+                result = await asyncio.to_thread(next, items, None)
+                if result is None:
+                    return
+                if not current():
+                    result[0].close()
+                    return
+                bridge.post(install, *result)
+        except (BridgeError, OSError, ValueError):
+            pass
+
+    task = bridge._dav_sub_job = asyncio.create_task(fetch())
 
 
 def _by_type(raw, kind):

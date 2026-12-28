@@ -20,6 +20,7 @@ import unicodedata
 from urllib.parse import quote, unquote, urlsplit
 import xml.etree.ElementTree as ET
 
+from . import subtitle_encoding
 from .common import BridgeError, bare_filename
 from .local_video import VIDEO_EXTENSIONS, _natural_key
 
@@ -28,6 +29,9 @@ MAX_XML = 4 * 1024 * 1024
 MAX_ENTRIES = 1000
 MAX_IDS = 4096
 MAX_SIZE = (1 << 53) - 1
+CAPTION_EXTENSIONS = frozenset(subtitle_encoding.REMOTE_PARSERS)
+MAX_CAPTION = 2 * 1024 * 1024
+MAX_CAPTIONS = 8
 _TIMEOUT = 12
 _DNS_SLOTS = threading.BoundedSemaphore(4)
 _PROPS = (b'<?xml version="1.0" encoding="utf-8"?>'
@@ -158,7 +162,7 @@ def _status(res):
         raise BridgeError("DAV_RESPONSE", "片库返回了不支持的传输格式")
 
 
-def _response_items(payload, origin, parent):
+def _response_items(payload, origin, parent, extensions=VIDEO_EXTENSIONS):
     try:
         text = payload.decode("utf-8-sig")
         if ("\0" in text or "<!DOCTYPE" in text or "<!ENTITY" in text or text.count("<") > 80000
@@ -195,7 +199,7 @@ def _response_items(payload, origin, parent):
             continue
         folder = resource.find("{DAV:}collection") is not None
         if not folder and (len(resource) or ref.path.endswith("/")
-                           or os.path.splitext(name)[1].lower() not in VIDEO_EXTENSIONS):
+                           or os.path.splitext(name)[1].lower() not in extensions):
             continue
         length = props.get("{DAV:}getcontentlength")
         size = None
@@ -440,7 +444,7 @@ class Library:
             conn.request(method, path, body=body, headers=headers)
             with conn.getresponse() as res:
                 _status(res)
-                if route:
+                if downstream is not None:
                     # For a playing film only the handshake and headers have
                     # a total deadline. Thereafter enforce socket inactivity.
                     timer.cancel()
@@ -457,9 +461,8 @@ class Library:
             conn.close()
             wire.close()
 
-    def browse(self, folder=""):
-        parts = self._entry(folder, True)
-        with self._request(_path(parts) + ("/" if parts else "")) as res:
+    def _listing(self, parts, extensions, route=None):
+        with self._request(_path(parts) + ("/" if parts else ""), route=route) as res:
             if res.status != 207:
                 raise BridgeError("DAV_RESPONSE", "请确认 WebDAV 地址正确且支持目录读取")
             if (res.length or 0) > MAX_XML:
@@ -467,7 +470,11 @@ class Library:
             data = res.read(MAX_XML + 1)
             if len(data) > MAX_XML or res.length:
                 raise BridgeError("DAV_LIMIT", "目录过大或不完整，请选择更小的片库目录")
-        children = _response_items(data, self._origin, parts)
+        return _response_items(data, self._origin, parts, extensions)
+
+    def browse(self, folder=""):
+        parts = self._entry(folder, True)
+        children = self._listing(parts, VIDEO_EXTENSIONS)
         items = []
         with self._lock:
             self._check()
@@ -482,6 +489,70 @@ class Library:
                     self._entries[key] = pair
                 items.append(dict(id=self._ids[pair], name=name, folder=directory, size=size))
         return dict(folder=folder, parent=parent, items=items)
+
+    def _caption(self, parts, route, reported):
+        with self._request(_path(parts), 0, MAX_CAPTION - 1, route) as res:
+            if res.status == 206:
+                size = _checked_range(res, 0, MAX_CAPTION - 1, reported)
+            elif res.status == 200 and "Content-Range" not in res.headers:
+                # Some servers ignore Range on small text objects.
+                size = res.length
+            else:
+                raise ValueError
+            if size is not None and not 0 < size <= MAX_CAPTION:
+                raise ValueError
+            data = res.read(MAX_CAPTION + 1)
+            if (not 0 < len(data) <= MAX_CAPTION or size is not None and size != len(data)
+                    or reported is not None and reported != len(data)):
+                raise ValueError
+        return subtitle_encoding.prepare_remote(os.path.splitext(parts[-1])[1].lower(), data)
+
+    def _caption_folders(self, parent, route):
+        rows = self._listing(parent, CAPTION_EXTENSIONS, route)
+        yield parent, rows
+        # At most two immediate children, even with case variants.
+        for tag in ("subs", "subtitles"):
+            match = next((n for n, (directory, _) in rows.items() if directory and n.lower() == tag), None)
+            if match:
+                folder = parent + (match,)
+                try:
+                    yield folder, self._listing(folder, CAPTION_EXTENSIONS, route)
+                except BridgeError:
+                    pass
+
+    def captions(self, key):
+        """Optional, bounded sidecars for a live relay. Never create browse/play IDs for them."""
+        parts = self._entry(key, False)
+        with self._lock:
+            route = self._streams.get(key)
+        if not route:
+            return
+        base = os.path.splitext(parts[-1])[0].lower()
+        attempts = 0
+        for folder, rows in self._caption_folders(parts[:-1], route):
+            candidates = []
+            for filename, (directory, size) in rows.items():
+                if directory or size is not None and size > MAX_CAPTION:
+                    continue
+                stem = os.path.splitext(filename)[0].lower()
+                lang = subtitle_encoding.language_suffix(stem, base)
+                if lang is not None:
+                    candidates.append((stem != base, filename, lang, size))
+            for _, filename, lang, size in sorted(candidates):
+                attempts += 1
+                try:
+                    caption = self._caption(folder + (filename,), route, size)
+                except (BridgeError, ValueError, OSError):
+                    pass
+                else:
+                    with self._lock:
+                        revoked = self._streams.get(key) != route
+                    if revoked:
+                        caption.close()
+                        return
+                    yield caption, lang
+                if attempts >= MAX_CAPTIONS:
+                    return
 
     def stream(self, key):
         parts = self._entry(key, False)
@@ -524,7 +595,8 @@ class Library:
                 for sock, (target, downstream) in self._active.items():
                     if target == route:
                         _stop(sock)
-                        _stop(downstream)
+                        if downstream is not None:
+                            _stop(downstream)
 
     def close(self):
         with self._lock:

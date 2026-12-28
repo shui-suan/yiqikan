@@ -9,6 +9,7 @@ an item explicitly.
 from __future__ import annotations
 
 from bisect import bisect_left
+from dataclasses import dataclass
 import contextlib
 import hashlib
 import json
@@ -18,6 +19,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 import unicodedata
 
@@ -271,6 +273,12 @@ def local_filename(path):
 
 def _row(item, privacy, local_names):
     row = public_item(item, privacy)
+    if "_dav_key" in item:
+        # Do not expose a DAV key as a queue ID, path, thumbnail or share token.
+        name = item["_dav_name"]
+        row["temporary"] = True
+        row["title"] = name if local_names and bare_filename(name) else "私有片库"
+        return row
     if local_names and item["kind"] == "file":
         title = local_filename(item.get("local_path"))
         if title:
@@ -328,6 +336,26 @@ def _repair_labels(item):
     return False
 
 
+def _group_pages(items, trash):
+    """Immutable, unfiltered summaries, bounded even for 1,000 distinct emoji names."""
+    unique = {}
+    for record in items:
+        item = record["item"] if trash else record
+        if item.get("local_group"):
+            name = _label(item["local_group"], group=True)
+            unique.setdefault(_fold(name), name)
+    pages, names, size = [], [], 0
+    for name in unique.values():
+        cost = len(json.dumps(name, ensure_ascii=False).encode("utf-8")) + 1
+        if size + cost > PAGE_BYTES // 2:
+            pages.append((tuple(names), size))
+            names, size = [], 0
+        names.append(name)
+        size += cost
+    pages.append((tuple(names), size))
+    return tuple(pages)
+
+
 def _set_labels(item, fields):
     for name, value in fields.items():
         key = "local_" + name
@@ -347,7 +375,7 @@ def checked_ids(ids, maximum):
 
 def _valid_item(item):
     """Validate data read from disk without looking up any files or URLs."""
-    if not isinstance(item, dict):
+    if not isinstance(item, dict) or "_dav_key" in item or "_dav_name" in item:
         return False
     ident = item.get("id")
     if not isinstance(ident, str) or not _ID.fullmatch(ident):
@@ -394,13 +422,16 @@ def _trim(data, purge=None):
         return False
     cutoff = int(time.time()) - TRASH_AGE
     kept, gaps, seen = [], [], set()
+    counts = [0, 0]  # Session-only removals must not evict durable trash.
     for record in data["trash"]:
         item_id = record["item"]["id"]
-        if record["deleted_at"] <= cutoff or item_id == purge or item_id in seen or len(kept) >= TRASH_LIMIT:
+        group = "_dav_key" in record["item"]
+        if record["deleted_at"] <= cutoff or item_id == purge or item_id in seen or counts[group] >= TRASH_LIMIT:
             gaps.append(record["slot"])
         else:
             kept.append(record)
             seen.add(item_id)
+            counts[group] += 1
     if gaps:
         gaps.sort()
         for record in kept:
@@ -432,6 +463,60 @@ def _copy(data):
                 trash=[dict(r, item=r["item"].copy()) for r in data["trash"]])
 
 
+@dataclass
+class _PrivateRows:
+    live: list
+    trash: list
+    current: str | None
+    gaps: list
+    # Owned by this connection only, replaced with every edit. Never attach
+    # private display names to the on-disk queue's shared search memo.
+    projection: tuple | None = None
+
+
+def _split_private(data):
+    """Project the mixed list onto disk without retaining any DAV metadata.
+
+    Live positions are relative to the visible queue. Deleted positions refer
+    to the combined live + trash list, to keep ordinary undo working.
+    """
+    live = [(i, it.copy()) for i, it in enumerate(data["items"]) if "_dav_key" in it]
+    trash = [(i, dict(r, item=r["item"].copy())) for i, r in enumerate(data["trash"])
+             if "_dav_key" in r["item"]]
+    if not live and not trash:
+        return data, None
+    taken = {r["slot"] for r in data["trash"]}
+    slots = [i for i in range(len(data["items"]) + len(taken)) if i not in taken]
+    gaps = sorted([slots[i] for i, _ in live] + [r["slot"] for _, r in trash])
+    current = data["current_id"] if any(it["id"] == data["current_id"] for _, it in live) else None
+    disk = dict(data, items=[it for it in data["items"] if "_dav_key" not in it],
+                current_id=None if current else data["current_id"],
+                trash=[dict(r, slot=r["slot"] - bisect_left(gaps, r["slot"]))
+                       for r in data["trash"] if "_dav_key" not in r["item"]])
+    return disk, _PrivateRows(live, trash, current, gaps)
+
+
+def _with_session(data, session):
+    """Merge connection-local rows into a fresh snapshot, never into the byte cache."""
+    if not session:
+        return data
+    live, trash, current, gaps = session.live, session.trash, session.current, session.gaps
+    items = data["items"].copy()
+    for index, row in live:
+        items.insert(index, row.copy())
+    # Another process can remove ordinary rows while the connection stays open.
+    # Compact private gaps if the durable list has become shorter.
+    total = len(items) + len(data["trash"]) + len(trash)
+    positions = [min(slot, total - len(gaps) + i) for i, slot in enumerate(gaps)]
+    set_gaps = set(positions)
+    free = [i for i in range(total) if i not in set_gaps]
+    records = [dict(r, slot=free[r["slot"]]) for r in data["trash"]]
+    for index, row in trash:
+        records.insert(index, dict(row, item=row["item"].copy(),
+                                   slot=positions[bisect_left(gaps, row["slot"])]))
+    return dict(data, items=items, trash=records, current_id=current or data["current_id"])
+
+
 class QueueStore:
     def __init__(self, data_dir=None, privacy="raw", *, lock_timeout=3.0):
         self.dir = data_dir or default_data_dir()
@@ -440,15 +525,43 @@ class QueueStore:
         self.path = os.path.join(self.dir, "queue.json")
         self.lock = os.path.join(self.dir, "queue.lock")
         self._cache = None
+        self._session = None
+        self._session_lock = threading.Lock()
+        self.session_epoch = 0
+
+    def forget_private(self):
+        with self._session_lock:
+            self.session_epoch += 1
+            if self._session is None:
+                return False
+            self._session = None
+            self._cache = None
+            return True
 
     # ------------------------------------------------------------- reading
-    def _read(self):
+    def _read(self, *, share=False):
+        data, rejected = self._read_disk(share=share)
+        session, cache = self._session, self._cache
+        if share and session and cache and data["items"] is cache[1]["items"]:
+            # Identity here implies the same byte-verified disk snapshot.
+            # A second instance can change it without ending our DAV session.
+            view = session.projection
+            if view is None or view[0] is not data["items"]:
+                view = session.projection = (data["items"], _with_session(data, session), {})
+            return dict(view[1], trash=[r.copy() for r in view[1]["trash"]], _private_memo=view[2]), rejected
+        return _with_session(data, session), rejected
+
+    def _read_disk(self, *, share=False):
         raw = read_personal(self.path, MAX_QUEUE_BYTES)
         if raw is None:
             self._cache = None
             return _empty(), None
         cached = self._cache
         if cached and cached[0] == raw:
+            if share:
+                # Only search() borrows immutable rows. _trim may edit trash
+                # slots but never touches the media inside them.
+                return dict(cached[1], trash=[r.copy() for r in cached[1]["trash"]]), None
             return _copy(cached[1]), None
         original = personal_json(raw)
         if not original:
@@ -467,6 +580,17 @@ class QueueStore:
                     repaired |= _repair_labels(record.get("item"))
                 if _valid_record(record):
                     trash.append({k: record[k] for k in ("slot", "deleted_at", "item")})
+        if trash:
+            # Missing items or damaged v1 records may leave holes or duplicate slots.
+            # Preserve the entries, but never let a bad index address a session row.
+            seen_slots = set()
+            free = (i for i in range(len(items) + len(trash)) if i not in seen_slots)
+            for r in trash:
+                slot = r["slot"]
+                if type(slot) is not int or slot >= len(items) + len(trash) or slot in seen_slots:
+                    repaired = True
+                    slot = r["slot"] = next(free)
+                seen_slots.add(slot)
         current = original.get("current_id")
         rev = as_int(original.get("rev", 0))
         rejected = (repaired or len(items) != len(original["items"]) or not isinstance(previous, list)
@@ -480,9 +604,9 @@ class QueueStore:
     def _remember(self, raw, data):
         self._cache = (raw, _copy(data), time.monotonic(), {}) if raw and len(raw) <= CACHE_BYTES else None
 
-    def _snapshot(self):
+    def _snapshot(self, *, share=False):
         try:
-            data, rejected = self._read()
+            data, rejected = self._read(share=share)
         except BridgeError as exc:
             return dict(_empty(), warning=exc.message)
         if _trim(data) and rejected is None:
@@ -509,6 +633,9 @@ class QueueStore:
         cached = self._cache
         if cached and time.monotonic() - cached[2] > 45:
             self._cache = None
+            session = self._session
+            if session:
+                session.projection = None
         try:
             st = os.stat(self.path)
             return (st.st_mtime_ns, st.st_size, st.st_ino)
@@ -547,12 +674,14 @@ class QueueStore:
         client token, or credentials. Filter the whole snapshot before paging.
         """
         show_labels = payload.get("labels", False)
+        group_page = payload.get("groups_page", 0)
         group = _fold(_label(payload["group"], group=True)) if "group" in payload else None
         tag = _fold(_label(payload["tag"])) if "tag" in payload else None
         query, trash = payload.get("query", ""), payload.get("trash", False)
         kind, status = payload.get("kind", "all"), payload.get("status", "all")
         order = payload.get("sort", "manual")
         if (not isinstance(query, str) or len(query) > 128 or type(trash) is not bool or type(show_labels) is not bool
+                or type(group_page) is not int or not 0 <= group_page <= MAX_ITEMS
                 or kind not in ("all", "url", "file")
                 or status not in ("all", "played", "unplayed")
                 or order not in ("manual", "newest", "oldest", "title")):
@@ -574,17 +703,40 @@ class QueueStore:
 
         terms = _fold(query).split()
         need_label = bool(terms) or order == "title"
-        data = self._snapshot()
+        data = self._snapshot(share=True)
         section = "trash" if trash else "items"
         items = data[section]
         # A search worker may race another instance's edits. Share only
         # immutable projections of matching, fully validated snapshots.
         # The memo dies with the byte cache (expiry, eviction or replacement).
         cache = self._cache
-        memo = (cache[3] if need_label and cache and not data.get("warning")
-                and items == cache[1][section] else None)
+        memo = None
+        if (need_label or show_labels) and cache and not data.get("warning"):
+            memo = data.get("_private_memo")
+            if memo is None and items == cache[1][section]:
+                memo = cache[3]
+        summary, size = {}, 0
+        if show_labels:
+            key = ("groups", section)
+            pages = memo.get(key) if memo is not None else None
+            if pages is None:
+                pages = _group_pages(items, trash)
+                if memo is not None:
+                    memo[key] = pages
+            names, size = pages[group_page] if group_page < len(pages) else ((), 0)
+            summary["groups"] = list(names)
+            if group_page + 1 < len(pages):
+                summary["groups_next"] = group_page + 1
+
+        # For the initial drawer and ordinary paging the total and original
+        # indices are already known. Never allocate a row per offscreen item.
+        plain = (not need_label and kind == status == "all" and order == "manual"
+                 and group is None and tag is None)
+        offset = min(max(0, as_int(payload.get("offset")) or 0), len(items))
+        limit = min(max(1, as_int(payload.get("limit")) or PAGE_ITEMS), PAGE_ITEMS)
+        records = items[offset:offset + limit] if plain else items
         rows = []
-        for i, record in enumerate(items):
+        for i, record in enumerate(records, offset if plain else 0):
             item = record["item"] if trash else record
             source = item.get("kind")
             if kind != "all" and source != kind:
@@ -630,10 +782,10 @@ class QueueStore:
             rows.sort(key=lambda r: _fold(r["title"]))
         elif order != "manual":
             rows.sort(key=lambda r: r["time"], reverse=order == "newest")
-        offset = min(max(0, as_int(payload.get("offset")) or 0), len(rows))
-        limit = min(max(1, as_int(payload.get("limit")) or PAGE_ITEMS), PAGE_ITEMS)
-        page, size = [], 0
-        for row in rows[offset:offset + limit]:
+        total = len(items) if plain else len(rows)
+        offset = min(offset, total)
+        page = []
+        for row in (rows if plain else rows[offset:offset + limit]):
             if not need_label:
                 record = items[row["index"]]
                 row["title"], row["host"] = label(record["item"] if trash else record)
@@ -641,8 +793,8 @@ class QueueStore:
             if size > PAGE_BYTES:
                 break
             page.append(row)
-        result = {"rev": data["rev"], "total": len(rows), "count": len(items), "offset": offset,
-                  "items": page, "has_more": offset + len(page) < len(rows)}
+        result = {"rev": data["rev"], "total": total, "count": len(items), "offset": offset,
+                  "items": page, "has_more": offset + len(page) < total, **summary}
         if data.get("warning"):
             result["warning"] = data["warning"]
         return result
@@ -651,6 +803,7 @@ class QueueStore:
     @contextlib.contextmanager
     def _edit(self, wait=True):
         with file_lock(self.lock, self.lock_timeout if wait else 0):
+            epoch = self.session_epoch
             data, rejected = self._read()
             # Edits replace fields on live rows and slots on trash records.
             # Nested values (including recycled media) are immutable here.
@@ -663,8 +816,31 @@ class QueueStore:
                 if rejected is not None:
                     preserve_damaged(self.path, rejected)
                 data["rev"] += 1
-                raw = write_json(self.path, data)
-                self._remember(raw, data)
+                disk, session = _split_private(data)
+                raw = write_json(self.path, disk)
+                with self._session_lock:
+                    if epoch == self.session_epoch:
+                        self._session = session
+                self._remember(raw, disk)
+
+    def add_private(self, videos):
+        """Only called after the native session validates the directory snapshot."""
+        with self._batch_edit() as data:
+            known = {it["_dav_key"]: it["id"] for it in data["items"] if "_dav_key" in it}
+            ids, added = [], 0
+            for video in videos:
+                key = video["id"]
+                if key not in known:
+                    if len(data["items"]) >= MAX_ITEMS:
+                        raise BridgeError("QUEUE_FULL", "个人片单空间不足，请少选几部")
+                    uid = known[key] = "it_" + secrets.token_hex(8)
+                    data["items"].append(dict(id=uid, kind="file", name="私有片库.mkv",
+                                              local_path=":dav:" + uid, local_no_export=True,
+                                              _dav_key=key, _dav_name=video["name"],
+                                              added_by="local", added_at=int(time.time())))
+                    added += 1
+                ids.append(known[key])
+        return dict(added=added, ids=ids, rev=data["rev"])
 
     def add(self, new_items, insert_next=False, to=None):
         """Returns {"ids", "deduped", "total", "rev"}.

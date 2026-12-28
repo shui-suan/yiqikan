@@ -65,7 +65,8 @@ def input_files(deps):
 
 
 HOST = ("build.py", "src/app.manifest", "src/MainWindow.cs", "src/Native.cs", "src/Player.cs", "src/PlayerChoice.cs", "src/Program.cs",
-        "src/ReplayFile.cs", "src/FolderPicker.cs", "src/LocalMedia.cs", "src/LibraryDialog.cs", "src/FrameClipboard.cs",
+        "src/ReplayFile.cs", "src/FolderPicker.cs", "src/LocalMedia.cs", "src/LibraryDialog.cs", "src/LibrarySites.cs",
+        "src/FrameClipboard.cs",
         "src/Dual.cs", "src/Drawer.cs", "src/FloatButton.cs", "src/Hall.cs", "src/UpdateNotice.cs",
         "src/Components.cs", "src/ComponentFiles.cs", "src/BrowserLink.cs", "src/FirstPlayer.cs",
         "src/UpdateDownload.cs", "src/UpdateInstall.cs", "src/UpdateWorker.cs", "src/WindowPlacement.cs", "src/WindowLayout.cs")

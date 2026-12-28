@@ -18,7 +18,7 @@ import secrets
 import time
 import unicodedata
 
-from .common import BridgeError, as_number, as_pos, room_title, without_paths
+from .common import BridgeError, as_number, as_pos, clean_text, room_title
 from .media import host_of, is_url, normalize_url
 from .queue_store import file_lock, local_filename, personal_json, preserve_damaged, public_label, read_personal, write_json
 
@@ -92,11 +92,15 @@ class History:
         self.lock = os.path.join(data_dir, "history.lock")
         self.privacy = privacy
         self.enabled = enabled
+        self._last_page = None
         self.session = None    # the file playing now: {"key", "item", "title", "saved", "at", "dropped"}
 
     # ------------------------------------------------------------- storage
     def _read(self):
-        raw = read_personal(self.path, 16 * 1024 * 1024)
+        return self._parse(read_personal(self.path, 16 * 1024 * 1024))
+
+    @staticmethod
+    def _parse(raw):
         if raw is None:
             return [], None
         data = personal_json(raw)
@@ -126,6 +130,7 @@ class History:
             if rejected is not None and not clearing:
                 preserve_damaged(self.path, rejected)
             write_json(self.path, {"v": 1, "items": items})
+            self._last_page = None
         return _order(items) != before
 
     # ---------------------------------------------------------- for the page
@@ -135,28 +140,41 @@ class History:
         if e["kind"] == "url":
             host = host_of(e["uri"])
             host = host[4:] if host.startswith("www.") else host
-            title = e.get("title") or ""
+            if len(host.encode("utf-8")) > 253 or "\\" in host or '"' in host or any(ord(c) < 32 for c in host):
+                host = "在线视频"
             out["host"] = host
-            out["title"] = (title if title and without_paths(title) == title and "://" not in title else host)[:200]
+            out["title"] = room_title(e.get("title"), e["uri"]) or host[:200]
         elif local_names and (name := local_filename(e.get("local_path"))):
             out["title"] = name
         else:
-            out["title"] = public_label({"kind": "file", "name": e.get("name") or "", "title": e.get("title")},
-                                        self.privacy)[:200]
+            label = public_label({"kind": "file", "name": e.get("name") or "", "title": e.get("title")},
+                                 self.privacy)
+            out["title"] = clean_text(label, 200)
         return out
 
     def page(self, limit=PAGE, *, local_names=False):
         if not self.enabled:
+            self._last_page = None
             return {"enabled": False, "items": []}
         try:
             limit = max(1, min(LIMIT, int(limit)))
         except (TypeError, ValueError, OverflowError):
             limit = PAGE
         try:
-            items, rejected = self._read()
+            raw = read_personal(self.path, 16 * 1024 * 1024)
         except BridgeError as exc:
             return {"enabled": True, "items": [], "warning": exc.message}
-        out = {"enabled": True, "items": [self.public(e, local_names=local_names) for e in items[:limit]]}
+        # Recheck actual bytes even for a restore with identical timestamps.
+        # Only the display rows are cached. Never reuse desktop names when
+        # servicing a request from another audience or with a new privacy mode.
+        key = (self.privacy, local_names, hashlib.sha256(raw).digest()) if raw else None
+        cached = self._last_page
+        if cached and key == cached[0]:
+            return {"enabled": True, "items": [row.copy() for row in cached[1][:limit]]}
+        items, rejected = self._parse(raw)
+        rows = [self.public(e, local_names=local_names) for e in items[:LIMIT]]
+        self._last_page = (key, rows) if key and rejected is None else None
+        out = {"enabled": True, "items": [row.copy() for row in rows[:limit]]}
         if rejected is not None:
             out["warning"] = "已跳过损坏的观看记录。下次保存前会在数据目录备份原文件。"
         return out

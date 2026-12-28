@@ -103,6 +103,52 @@ async function enterVault(p) {
   await p.waitForSelector("[data-dav=connect]");
 }
 
+check("片库多选可跨页，按目录顺序入队，查询只使用本机快照", async p => {
+  await p.addStyleTag({ content:"#yqk-shell { width:300px !important; min-width:300px !important; }" });
+  await enterVault(p);
+  await p.evaluate(() => {
+    const rows = Array.from({length:42}, (_,i)=>({name:"第"+i+"集.mkv", id:"v"+i, size:1024}));
+    const list = offset => ({snapshot:"one", folder:"", parent:null, offset, total:42, items:rows.slice(offset,offset+40)});
+    handles["window.open_library"] = () => list(0);
+    handles["library.view"] = ({offset}) => list(offset);
+    handles["library.add"] = ({ids}) => ({ids, added:ids.length});
+  });
+  await p.click("[data-dav=connect]");
+  await p.click("[data-dav=multi]");
+  await p.click('[data-dav=file][data-row="3"]');
+  await p.click('[data-dav=file][data-row="0"]');
+  await p.click("[data-dav=next]");
+  await p.waitForSelector("[data-dav=prev]:enabled");
+  await p.click("[data-dav=page]");
+  assert.match(await p.innerText(".dav-count"), /4 \/ 200/);
+  assert(await p.locator(".yqk-vault").evaluate(d => d.scrollWidth <= d.clientWidth));
+  await p.click("[data-dav=add]");
+  assert.deepEqual(await p.evaluate(() => calls.at(-1)), {
+    command:"library.add", args:{snapshot:"one",ids:["v0","v3","v40","v41"]} });
+  assert(await p.isDisabled("[data-dav=add]"));
+  await p.fill(".dav-tools input","第1");
+  await p.waitForFunction(() => calls.at(-1)?.args.query==="第1");
+  await p.selectOption(".dav-tools select","large");
+  await p.waitForFunction(() => calls.at(-1)?.args.sort==="large");
+  assert.deepEqual(await p.evaluate(() => calls.at(-1)), {
+    command:"library.view", args:{snapshot:"one",query:"第1",sort:"large",offset:0} });
+  assert(!await p.evaluate(() => calls.some(x => x.command==="library.browse")));
+});
+
+check("筛选中关闭片库，迟到的结果不会显示在下一页", async p => {
+  await enterVault(p);
+  await p.evaluate(() => {
+    handles["window.open_library"] = () => ({snapshot:"one",folder:"",offset:0,total:0,items:[]});
+    handles["library.view"] = () => new Promise(resolve => {window.answerView=resolve;});
+  });
+  await p.click("[data-dav=connect]");
+  await p.fill(".dav-tools input","海边");
+  await p.waitForFunction(() => !!window.answerView);
+  await p.click(".yqk-vault [data-act=drawer-close]");
+  await p.evaluate(() => answerView({items:[{name:"过期.mkv",id:"x"}]}));
+  assert(!await p.evaluate(() => document.body.innerText.includes("过期.mkv")));
+});
+
 check("片库登录仅走原生空参数，取消无副作用，关闭后迟到的目录不会覆盖别的抽屉", async p => {
   await enterVault(p);
   await p.evaluate(() => { handles["window.open_library"] = () => ({ cancelled:true }); });

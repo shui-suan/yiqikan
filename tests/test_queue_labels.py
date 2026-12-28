@@ -30,6 +30,71 @@ class Labels(unittest.TestCase):
         self.queue = self.root / "queue.json"
         self.store = Q.QueueStore(tmp.name)
 
+    def test_unfiltered_summary_handles_empty_results_and_external_edits(self):
+        ids = self.store.add_batch(batch(120))["ids"]
+        self.store.labels(dict(ids=[ids[1]], group="周末"))
+        self.store.labels(dict(ids=ids[102:], group="Ａbc"))
+        self.store.labels(dict(ids=[ids[-1]], group="abc"))
+        self.assertNotIn("groups", self.store.search({}))
+        first = self.store.search(dict(labels=True, query="不存在"))
+        self.assertEqual((first["items"], first["groups"]), ([], ["周末", "Ａbc"]))
+        first["groups"].clear()
+        with patch.object(Q, "_group_pages", side_effect=AssertionError("cached summary rebuilt")), \
+             patch.object(Q, "_labels", wraps=Q._labels) as labels:
+            page = self.store.search(dict(labels=True, limit=8, offset=40))
+            self.assertEqual(labels.call_count, 8)
+            self.assertEqual(page["total"], 120)
+            self.assertEqual(page["items"][0]["index"], 40)
+            self.assertEqual(page["groups"], ["周末", "Ａbc"])
+        old = self.queue.stat()
+        other = Q.QueueStore(self.root)
+        other.labels(dict(ids=[ids[1]], group="周五"))
+        os.utime(self.queue, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(self.store.search(dict(labels=True))["groups"], ["周五", "Ａbc"])
+        other.remove(ids[1])
+        self.assertEqual(self.store.search(dict(labels=True))["groups"], ["Ａbc"])
+        self.assertEqual(self.store.search(dict(labels=True, trash=True))["groups"], ["周五"])
+
+    def test_thousand_long_groups_fit_the_wire_and_are_complete(self):
+        names = ["🎥" * 28 + "%04d" % i for i in range(1000)]
+        self.store.add([dict(Q.make_item({"input": BASE, "title": "🍿" * 200}), local_group=n) for n in names])
+        found, page = [], 0
+        while True:
+            part = self.store.search(dict(labels=True, groups_page=page))
+            self.assertLess(len(encode(part)), MAX_LINE)
+            self.assertTrue(part["items"])
+            found.extend(part["groups"])
+            if "groups_next" not in part:
+                break
+            self.assertEqual(part["groups_next"], page + 1)
+            page += 1
+        self.assertGreater(page, 0)
+        self.assertEqual(found, names)
+        for invalid in (-1, 1.5, False, {}, "1"):
+            with self.assertRaises(BridgeError):
+                self.store.search(dict(labels=True, groups_page=invalid))
+
+    def test_connection_rows_do_not_poison_public_group_cache(self):
+        self.store.add_batch(batch(1), group="本地分组")
+        opts = dict(labels=True)
+        self.assertEqual(self.store.search(opts)["groups"], ["本地分组"])
+        key = self.store.add_private([{"id": "private-key", "name": "夜曲.mkv"}])["ids"][0]
+        self.store.labels({"ids": [key], "group": "临时分组"})
+        for local_names in (True, False):
+            result = self.store.search(opts, local_names=local_names)
+            self.assertEqual(result["groups"], ["本地分组", "临时分组"])
+            self.assertNotIn("private-key", str(result))
+            self.assertEqual(result["items"][-1]["title"], "夜曲.mkv" if local_names else "私有片库")
+        self.assertEqual(self.store.search(dict(query="夜曲"))["total"], 0)
+        with patch.object(Q, "_group_pages", side_effect=AssertionError("rebuilt mixed groups")):
+            self.assertEqual(self.store.search(opts)["groups"], ["本地分组", "临时分组"])
+        other = Q.QueueStore(self.root)
+        other.labels({"ids": [other.load()["items"][0]["id"]], "group": "新分组"})
+        self.assertEqual(self.store.search(opts)["groups"], ["新分组", "临时分组"])
+        self.assertNotIn("临时分组", self.queue.read_text(encoding="utf-8"))
+        self.store.forget_private()
+        self.assertEqual(self.store.search(opts)["groups"], ["新分组"])
+
     def test_search_cache_is_scoped_to_view_and_verified_file(self):
         entry = self.store.add_batch(batch(1), group="周末", tags=["动漫"])["ids"][0]
         options = dict(query="动漫", labels=True)

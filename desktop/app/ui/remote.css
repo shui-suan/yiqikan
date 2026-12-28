@@ -117,4 +117,21 @@
 .dav-controls strong, .dav-controls p { width: 100%; margin: 0; }
 .dav-controls strong { color: var(--yqk-text); font-weight: 500; font-size: var(--yqk-fs-sm); }
 .dav-controls button { flex: 1; }
+.dav-tools:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(70px, 34%) auto;
+  padding: 1px 10px 9px;
+  gap: 6px;
+  align-items: center;
+}
+.dav-tools .yqk-input { min-width: 0; width: 100%; font-size: var(--yqk-fs-xs); height: 30px; padding: 4px 6px; }
+.dav-tools select { cursor: pointer; }
+.dav-count { display: flex; gap: 4px; align-items: center; width: 100%; }
+.dav-count button:first-child { margin-left: auto; }
+.dav-count .yqk-btn { flex: none; }
+.dav-check::before {
+  content: ""; box-sizing: border-box; width: 15px; height: 15px; border: 1px solid var(--remote-ink);
+  border-radius: 4px; flex: none; line-height: 13px; text-align: center;
+}
+.dav-check[aria-pressed=true]::before { content: "✓"; font-weight: 700; background: var(--yqk-accent-soft); }
 #yqk-stage-banner:has([data-act=drawer-vault]) .yqk-banner-actions { flex-wrap: wrap; flex-shrink: 1; }

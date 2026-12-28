@@ -47,7 +47,8 @@
     const value = k => $('select[name="' + k + '"]').value;
     let closed = false, editing = false, composing = false, seq = 0, timer;
     let offset = 0, prev = [], rows = [], confirmId = null, revision = null, turn = 0;
-    let tidy = false, tag = "", names = [], gathering = 0;
+    let tidy = false, tag = "", names = [], namedSection;
+    const grouped = () => field("group").selectedIndex > 0;
     const picked = new Map();                              // 整理时勾上的：编号 → 条目，翻页也留着
     const field = k => $('[name="' + k + '"]');
 
@@ -59,7 +60,7 @@
       input.setAttribute("aria-label", trash ? "搜索我的回收站" : "搜索我的片单");
       $('select[name="sort"] option').textContent = trash ? "移出顺序" : "片单顺序";
       button("reset").hidden = !input.value && value("kind") === "all" &&
-        value("status") === "all" && value("sort") === "manual" && !tag && (!labels || value("group") === "*");
+        value("status") === "all" && value("sort") === "manual" && !tag && (!labels || !grouped());
       for (const k of ["tidy", "import", "export"]) if (button(k)) button(k).hidden = trash;
       if (labels) {
         button("tidy").setAttribute("aria-pressed", String(tidy));
@@ -68,25 +69,21 @@
       }
       if (lists) { button("export").textContent = tidy ? "导出选中的" : "导出"; button("export").disabled = tidy && !picked.size; }
     }
-    /** 有哪些分组：从头到尾翻一遍自己的片单。只在打开和改过分组后做。 */
-    async function gather() {
-      const mine = ++gathering, found = new Set();
-      try {
-        for (let at = 0, n = 0; n < 20; n++) {
-          const res = await client.request("queue.library", { query: "", kind: "all", status: "all", sort: "manual", trash: false, labels: true, offset: at, limit });
-          if (closed || mine !== gathering) return;
-          for (const it of res.items) if (it.group) found.add(it.group);
-          at += res.items.length;
-          if (!res.has_more || !res.items.length) break;
-        }
-      } catch (_) { return; }
-      names = [...found].sort((a, b) => a.localeCompare(b, "zh-CN"));
-      seen?.(names);
-      const box = $('select[name="group"]'), old = box.value || "*";
+    /** 新桥首屏带整份摘要。旧桥仅累积看过的页，不在后台逐页读取。 */
+    function setGroups(res) {
+      const found = Array.isArray(res.groups) ? res.groups :
+        [...new Set([...(namedSection === trash ? names : []), ...res.items.map(it => it.group).filter(Boolean)])];
+      const next = found.slice().sort((a, b) => a.localeCompare(b, "zh-CN"));
+      if (namedSection === trash && names.length === next.length && names.every((v, i) => v === next[i])) return;
+      names = next;
+      namedSection = trash;
+      if (!trash) seen?.(names);
+      const box = field("group"), old = grouped() ? box.value : null;
       box.replaceChildren(...[["*", "全部分组"], ["", "没分组"], ...names.map(n => [n, n])].map(([v, t]) => Object.assign(document.createElement("option"), { value: v, textContent: t })));
-      box.value = ["*", "", ...names].includes(old) ? old : "*";
+      box.selectedIndex = old === null ? 0 : ["", ...names].indexOf(old) + 1;
       $("#lib-groups").replaceChildren(...names.map(n => Object.assign(document.createElement("option"), { value: n })));
       header();
+      return old !== null && !grouped();
     }
     function count() {
       if (!tidy) return;
@@ -145,8 +142,19 @@
         try {
           const res = await client.request("queue.library", { query: input.value, kind: value("kind"),
             status: value("status"), sort: value("sort"), trash, offset, limit,
-            ...(labels ? { labels: true, ...(tag ? { tag } : {}), ...(value("group") && value("group") !== "*" || value("group") === "" && $('select[name="group"]').options.length ? { group: value("group") } : {}) } : {}) });
+            ...(labels ? { labels: true, ...(tag ? { tag } : {}), ...(grouped() ? { group: value("group") } : {}) } : {}) });
           if (closed || token !== seq) return;
+          if (labels) {
+            // 极少数超出单帧容量的摘要才需要续页，绝不混用不同版本。
+            for (let n = 1; n <= 8 && res.groups_next === n; n++) {
+              const part = await client.request("queue.library", { labels: true, trash, groups_page: n, limit: 1 });
+              if (closed || token !== seq) return;
+              if (part.rev !== res.rev) return refresh(true);
+              res.groups = res.groups.concat(part.groups);
+              res.groups_next = part.groups_next;
+            }
+            if (setGroups(res)) return refresh(true, 0);
+          }
           if (offset && (offset >= res.total || (revision !== null && res.rev !== revision))) {
             if (offset >= res.total) offset = prev.pop() || 0;
             if (offset >= res.total) { offset = 0; prev = []; }
@@ -280,17 +288,53 @@
         for (let i = 0, rev = revision; i < ids.length; i += 50) rev = (await client.request("queue.labels", { ids: ids.slice(i, i + 50), rev, ...(kind === "group" ? { group } : { tags }) })).rev;
         notify("ok", kind === "group" ? (group ? `${ids.length} 部放进了「${group}」` : `${ids.length} 部移出了分组`) : tags.length ? `${ids.length} 部贴好了标签` : `清掉了 ${ids.length} 部的标签`);
         picked.clear();
-        if (kind === "group") gather();
       } catch (err) { notify("warn", err?.code === "STALE_QUEUE" ? "片单刚变过，已经重新读取，再点一次" : err?.message || "没有改成，请再试一次"); }
       finally { editing = false; if (!closed) refresh(false, 0); }
     }
     root.addEventListener("click", click);
     root.addEventListener("submit", submit);
-    if (labels) { $('select[name="group"]').append(Object.assign(document.createElement("option"), { value: "*", textContent: "全部分组" })); gather(); }
+    if (labels) field("group").append(Object.assign(document.createElement("option"), { value: "*", textContent: "全部分组" }));
     refresh(true, 0);
     input.focus({ preventScroll: true });
     return { focus() { input.select(); }, changed() { refresh(); },
       destroy() { closed = true; ++seq; clearTimeout(timer); root.removeEventListener("click", click); root.removeEventListener("submit", submit); } };
   }
-  global.YqkLibrary = { mount };
+  // The bridge already returns the entire 50-entry history on expansion.
+  // Match only display strings. Search text never leaves this input's lifetime.
+  function historyFilter(root, icon) {
+    const old = root.querySelector(".hist-find input"), focused = old === document.activeElement;
+    return items => {
+      const block = root.querySelector(".yqk-history-more");
+      if (!block) return;
+      const bar = document.createElement("label");
+      bar.className = "hist-find";
+      bar.innerHTML = icon("search", 15) + '<input type="search" aria-label="搜索最近看过" placeholder="搜索片名或网站" maxlength="128" autocomplete="off" spellcheck="false"><span role="status"></span>';
+      block.querySelector(".yqk-history-head").after(bar);
+      const fold = s => s.normalize("NFKC").toLowerCase();
+      const rows = block.querySelectorAll("[data-drag-scope=history]");
+      const index = items.map(h => fold(h.title + " " + h.host));
+      const input = bar.querySelector("input");
+      function apply() {
+        const terms = fold(input.value).split(/\s+/).filter(Boolean);
+        let visible = 0;
+        rows.forEach((row, i) => {
+          row.hidden = !terms.every(word => index[i].includes(word));
+          if (!row.hidden) visible++;
+        });
+        bar.querySelector("[role=status]").textContent = !terms.length ? "" : visible ? visible + " / " + rows.length : "没有匹配";
+        block.querySelector("[data-act=history-clear]").hidden = !!terms.length;
+      }
+      input.addEventListener("input", e => { if (!e.isComposing) apply(); });
+      input.addEventListener("compositionend", apply);
+      if (old) {
+        input.value = old.value;
+        apply();
+        if (focused) {
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(old.selectionStart, old.selectionEnd);
+        }
+      }
+    };
+  }
+  global.YqkLibrary = { mount, historyFilter };
 })(window);

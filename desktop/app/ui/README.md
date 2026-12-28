@@ -114,7 +114,7 @@
 ### 2. 本机桥与界面事件
 - **观看历史**：
   - `hello` / `state.snapshot` 附带 `snapshot.history: { enabled, items }`；事件 `history.updated` 载荷同 `history.list`。
-  - 首页「继续观看」只取第一条 `!done && pos > 0` 的记录；`enabled: false` 整体隐藏；从播放回选片或展开历史时按需请求 `history.list { limit: 50 }`，不按秒重建。
+  - 首页「继续观看」只取第一条 `!done && pos > 0` 的记录。`enabled: false` 整体隐藏。从播放回选片或展开历史时按需请求 `history.list { limit: 50 }`。展开后的关键词只在本机匹配显示标题和站点，不搜索目录、完整 URL 或内部编号，也不把输入发给桥。
   - `history.resume { id }` 支持陌生域名 `UNTRUSTED_DOMAIN` 确认重试；失败或取消时保留原列表与房间同步状态。
   - `history.remove` / `history.clear` 用返回的 `items` 直接刷新列表并保留原 `enabled` 开关。
 - **首帧就绪与纯音频**：

@@ -13,6 +13,7 @@ from .common import BridgeError
 from .local_video import MAX_ENTRIES, _checked
 
 EXTENSIONS = {".srt", ".vtt", ".ass", ".ssa", ".lrc"}
+REMOTE_PARSERS = {".srt": "srt", ".ass": "ass", ".ssa": "ass", ".vtt": "webvtt"}
 # Preserve mpv's other same-directory formats. Only supported text tracks
 # are searched in subdirectories and offered for encoding correction.
 _NATIVE = {".idx", ".mks", ".pgs", ".rt", ".sbv", ".scc", ".smi", ".srv3",
@@ -25,7 +26,7 @@ BOMS = {codecs.BOM_UTF8: "UTF-8", codecs.BOM_UTF16_LE: "UTF-16LE", codecs.BOM_UT
 HINTS = {"auto", *CODECS}
 
 
-def _suffix(stem, base):
+def language_suffix(stem, base):
     """Exact film stem, optionally followed by language or caption labels."""
     if stem == base:
         return ""
@@ -48,7 +49,7 @@ def _names(folder, base, allowed):
             if index > MAX_ENTRIES:
                 return []
             stem, ext = os.path.splitext(item.name.lower())
-            if ext in allowed and (lang := _suffix(stem, base)) is not None:
+            if ext in allowed and (lang := language_suffix(stem, base)) is not None:
                 candidates.append((stem != base, item.name, lang))
     return sorted(candidates)
 
@@ -250,6 +251,30 @@ def prepare_auto(path, requested):
 
 _DENY = (b"#extm3u", b"#ext-x-", b"[playlist]", b"file:", b"http:", b"https:", b"edl://",
          b"# mpv edl", b"ffconcat version", b"[reference]")
+
+
+def prepare_remote(ext, raw):
+    """Never pass a server filename, URL, or raw response to the demuxer."""
+    name, text = decode(raw)
+    # Unlike manual file selection, only accept a positively identified
+    # text format. In particular a playlist / login page is not a subtitle.
+    if ext == ".srt":
+        valid = re.match(r"\s*(?:\d+[ \t]*\r?\n\s*)?\d{1,3}:\d\d:\d\d[,.]\d{1,3}[ \t]*-->[ \t]*\d{1,3}:",
+                         text)
+    elif ext in (".ass", ".ssa"):
+        valid = (re.match(r"\s*\[Script Info\][ \t]*\r?\n", text, re.I)
+                 and re.search(r"^\[Events\][ \t]*\r?\n", text, re.I | re.M)
+                 and re.search(r"^Dialogue:", text, re.I | re.M))
+    elif ext == ".vtt":
+        valid = re.match(r"\s*WEBVTT(?:[ \t]|\r?\n)", text) and "-->" in text
+    else:
+        valid = False
+    if not valid:
+        raise ValueError("not a text caption")
+    caption = _snapshot("caption" + ext, text.encode("utf-8"), name, "auto", True)
+    # There is no local file to display, reopen or use for recoding.
+    caption.original = ""
+    return caption
 
 
 def prepare(path, requested, *, automatic=False):

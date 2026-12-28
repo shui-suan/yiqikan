@@ -109,8 +109,8 @@ async def native(page, endpoint):
     children = [h for h in rig.windows(dlg) if rig.pid_of(h) == page.proc.pid]
     edits = sorted((h for h in children if ".EDIT." in rig.class_of(h).upper()),
                    key=lambda h: (rig.client(h)[1], rig.client(h)[0]))
-    assert len(edits) == 3
-    for h, value in zip(edits, (endpoint, "小明", "验证")):
+    assert len(edits) == 4  # First edit is the optional favorite alias.
+    for h, value in zip(edits[1:], (endpoint, "小明", "验证")):
         text = ctypes.create_unicode_buffer(value)
         assert rig.u.SendMessageW(h, 0xC, 0, ctypes.addressof(text))
     for prefix in ("允许连接", "允许明文", "连接片库"):
@@ -137,6 +137,38 @@ async def browse(page, endpoint, first):
     await page.until("q('.dav-files')?.children.length===40", 5)
     await click(page, '[data-dav=file][title="' + FILM + '"]')
     print("PASS native login, root, folder, 40+3 rows and explicit file selection")
+
+
+async def batch(host, guest, endpoint):
+    await browse(host, endpoint, True)
+    await host.js("""(()=>{let s=q('.dav-tools input');s.value='海边';
+        s.dispatchEvent(new Event('input'));})()""")
+    await host.until("q('.dav-files').children.length===35", 5)
+    await host.js("""(()=>{let s=q('.dav-tools select');s.value='reverse';
+        s.dispatchEvent(new Event('change'));})()""")
+    await host.until("q('.dav-files button').title.startsWith('43 ')", 5)
+    await click(host, "[data-dav=multi]")
+    await click(host, "[data-dav=page]")
+    await host.until("q('.dav-count').textContent.includes('35 /')", 5)
+    await click(host, '.dav-files [data-row="1"]')
+    await shot(host, "片库-筛选与批量")
+    await click(host, "[data-dav=add]")
+    await host.until("q('.dav-status').textContent.includes('34 部')", 5)
+    rows = (await host.js("hallRequest('queue.list',{})"))["items"]
+    chosen = [r for r in rows if r.get("temporary")]
+    assert len(chosen) == 34 and [r["title"][:2] for r in chosen[:2]] == ["43", "41"]
+    assert "海边" not in await guest.js("document.body.innerText+JSON.stringify(room)")
+    assert "海边" not in (Path(host.data) / "queue.json").read_text("utf8")
+    await click(host, '.dav-files [data-row="0"]')
+    await click(host, "[data-dav=start]")
+    await host.until("last.ready && last.title==='私有片库' && q('#yqk-drawer').hidden", 12)
+    assert await host.js("last.item_id") == chosen[0]["id"]
+    await host.js("hallRequest('queue.next',{})")
+    await host.until("last.ready && last.item_id===" + json.dumps(chosen[1]["id"]), 10)
+    await host.js("hallRequest('library.disconnect',{})")
+    assert not any(x.get("temporary") for x in (await host.js("hallRequest('queue.list',{})"))["items"])
+    assert "海边" not in (Path(host.data) / "queue.json").read_text("utf8")
+    print("PASS full directory filter, reverse, 34 local-only rows, queue play/next, disconnect cleanup")
 
 
 async def room_play(host, guest, endpoint):
@@ -197,6 +229,7 @@ async def run(tmp):
         player, viewer = await peers.boot(host), await peers.boot(guest)
         await host.until("last.ready", 12)
         await nearby(host, guest)
+        await batch(host, guest, f"http://127.0.0.1:{http.server_port}{fixture.ROOT}")
         await room_play(host, guest, f"http://127.0.0.1:{http.server_port}{fixture.ROOT}")
         for page in host, player, guest, viewer:
             assert not await page.js("problems.length")

@@ -10,7 +10,7 @@ from test_desktop_room import released, click, rig
 from test_desktop_market import change, snap
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
-from yqk import queue_store as queue
+from yqk import history, queue_store as queue
 
 
 async def loaded(app, count):
@@ -28,6 +28,28 @@ async def search(app, value, count):
     await loaded(app, count)
 
 
+async def filter_history(app):
+    await click(app, "[data-act=toggle-history]")
+    await app.until("!!q('.hist-find input') && document.querySelectorAll('[data-drag-scope=history]').length===50", 6)
+    rows = "document.querySelectorAll('[data-drag-scope=history]:not([hidden])')"
+    for word, count in (("private-query", 0), ("media/", 0), ("ＳｙｎｃＣｈｅｃｋ", 1), ("山海  EXAMPLE", 2)):
+        await change(app, ".hist-find input", word, "input")
+        assert await app.js(rows + ".length") == count
+    assert not await app.js("q('.yqk-history-more').textContent.includes('private-query')")
+    assert await app.js("q('[data-act=history-clear]').hidden")
+    await change(app, ".hist-find input", "山海", "input")
+    await app.js("q('[data-act=dismiss-toast]')?.click()")
+    await app.js("q('.hist-find input').focus();q('.yqk-history-more').scrollIntoView({block:'start'})")
+    await snap(app, "history")
+    await click(app, '[data-drag-scope=history]:not([hidden]) [data-act=history-remove]')
+    await app.until(rows + ".length===1 && document.querySelectorAll('[data-drag-scope=history]').length===49", 6)
+    assert await app.js("q('.hist-find input').value") == "山海"
+    await change(app, ".hist-find input", "", "input")
+    assert await app.js(rows + ".length") == 49
+    await click(app, "[data-act=toggle-history]")
+    print("通过  最近看过全 50 条本地筛选、移除后恢复条件、目录和 URL 参数均不可查")
+
+
 async def test(app, store, last_id):
     player = await pages(app)
     await app.until('!!q("[data-act=drawer-library]")', 10)
@@ -36,6 +58,7 @@ async def test(app, store, last_id):
     await click(app, "[data-act=drawer-library]")
     await loaded(app, 30)
     assert await app.js("document.activeElement===q('.lib-find input')")
+    assert await app.js("q('.lib-filters [name=group]').textContent.includes('周末剧场')")
     assert await app.js("q('.lib-results').clientHeight>90 && q('.yqk-library').scrollWidth<=q('.yqk-library').clientWidth+1")
     assert not await app.js("q('.lib-results').innerText.includes('signature')")
     await snap(app, "library")
@@ -72,9 +95,15 @@ async def test(app, store, last_id):
     await step(app, "queue", 1)
     assert store.load()["items"][-1]["id"] == last_id
     await click(app, "[data-act=drawer-close]")
+    await filter_history(app)
     await app.js("""document.body.focus();document.dispatchEvent(
           new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true}))""")
     await loaded(app, 30)
+    await change(app, ".lib-filters [name=group]", "周末剧场")
+    await loaded(app, 1)
+    assert await app.js("q('.lib-row').dataset.libId") == last_id
+    await snap(app, "groups")
+    await step(app, "reset", 30)
     await change(app, ".lib-filters [name=kind]", "file")
     await loaded(app, 1)
     await click(app, '[data-lib="play"]')
@@ -94,7 +123,16 @@ async def run(app):
                                      "title": "第 %02d 集 · 自然之声" % i}), played=i % 3 == 1)
                for i in range(63)]
     records.append(queue.make_item({"input": str(movie), "title": "同步校准片"}))
+    records[-1]["local_group"] = "周末剧场"
     last = store.add(records)["ids"][-1]
+    entries = []
+    for i in range(50):
+        item = history.item_for(str(movie) if i == 49 else "https://example.org/%d?private-query=test" % i)
+        key = history.key_of(item)
+        title = ("山海之间 · 潮起", "山海之间 · 林深")[i - 47] if i in (47, 48) else "森林之声 · 第 %d 集" % (49 - i)
+        entries.append(dict(item, id=history.id_of(key), key=key, updated=2000 - i,
+                            pos=53 + i * 17, dur=1500, done=False, title=title))
+    queue.write_json(history.History(app.data).path, dict(v=1, items=entries))
     data = store.load()
     data["items"].append({"kind": "url", "id": "bad", "uri": ["invalid"]})
     queue.write_json(store.path, data)

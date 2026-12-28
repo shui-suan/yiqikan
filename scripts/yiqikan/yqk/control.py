@@ -22,6 +22,7 @@ log = logging.getLogger("yiqikan.control")
 
 PROTOCOL = 1
 TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event": "plugins",
+         "library.disconnected": "queue", "trash.updated": "queue",
          "state.snapshot": "plugins", "appearance.updated": "plugins", "sleep.updated": "playback",
          "ui.toast": "toast", "history.updated": "history", "bookmark.updated": "playback",
          "replay.updated": "playback", "replay.cue": "playback", "spire.updated": "playback"}
@@ -31,7 +32,8 @@ REPLAY_FRAME = 512 * 1024
 FILE_REQUESTS = ("replay.import", "replay.export", "queue.public.import")
 FILE_RESPONSES = ("replay.export", "queue.public.export", "queue.public.import")
 MAX_PENDING_BYTES = 1024 * 1024
-DESKTOP_EVENTS = ("bookmark.updated", "replay.updated", "replay.cue", "spire.updated")
+DESKTOP_EVENTS = ("bookmark.updated", "replay.updated", "replay.cue", "spire.updated",
+                  "library.disconnected", "trash.updated")
 
 
 def frame(obj):
@@ -71,7 +73,7 @@ def _fit_snapshot(obj, data):
 
 
 _DISPLAY_FIELDS = frozenset(("id", "kind", "title", "name", "size", "start_pos", "target_driver",
-                             "added_at", "deleted_at", "dur", "played"))
+                             "added_at", "deleted_at", "dur", "played", "temporary"))
 
 
 def _display_page(page):
@@ -154,7 +156,7 @@ class Session:
 
     def event(self, kind, payload):
         if self.display_queue:
-            if kind == "queue.updated":
+            if kind in ("queue.updated", "trash.updated"):
                 payload = _display_page(payload)
             elif kind == "state.snapshot":
                 payload = _display_snapshot(payload)

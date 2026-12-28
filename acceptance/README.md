@@ -51,6 +51,8 @@ python -B -X utf8 acceptance/verify.py single --single dist/single --report dist
 
 ## 双窗性能复测
 
+个人片单可单独运行 `python -B -X utf8 acceptance/measure_queue.py`。要测用户点开搜索到首屏可用的耗时，在隔离桌面按下文设置 `YQK_RELEASES`，运行 `python -B -X utf8 acceptance/measure_queue_drawer.py --size 1000 --runs 9`。它用 25 个分组预热一次，再统计从点击到 30 行和全部分组选项出现在 DOM 的时间，同时计数片单查询响应。换成 `--size 200` 可测较小片单。
+
 在 Windows 上设置 `YQK_RELEASES` 指向双窗口 ZIP 及校验文件所在目录，运行 `python -B -X utf8 acceptance/measure_desktop.py --runs 5 --seconds 8 --out dist/perf.json`。每轮使用全新临时配置，计时从创建客户端进程到面板操作入口挂载，及本地投放事件到播放页收到首帧就绪。两段静置 1.5 秒后分别采样 8 秒。内存为本次测试进程树的私有提交总量，CPU 为相对一个逻辑核的使用率。调试接口和计时探针仅作用于临时副本。
 
 ## 单项复测
@@ -105,6 +107,8 @@ python -B -X utf8 acceptance/test_desktop_room.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct
 python -B -X utf8 tests/test_history.py
+python -B -X utf8 tests/test_dav_queue.py
+python -B -X utf8 tests/test_dav_subtitles.py
 python -B -X utf8 tests/test_personal_trash.py
 python -B -X utf8 tests/test_catchup.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct --catchup
