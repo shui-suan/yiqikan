@@ -5381,6 +5381,7 @@
           if (listHit.slot) routes.put(listHit.scope, dragged.id, listHit.slot);
           return;
         }
+        if (dragged.scope === listHit.scope && routes?.trade(dragged.scope, dragged.id, listHit.rowEl?.dataset.rowId)) return;
         if (dragged.scope === listHit.scope) {
           // 同列表精确排序
           const list = dragged.scope === "room" ? st.room.playlist : st.queue.items;

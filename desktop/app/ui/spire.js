@@ -35,7 +35,7 @@
    *  floor() 给出画面上能摆东西的范围，laid() 画面上的方块变了，drives() 这一页管不管片尾。 */
   function create({ st, client, call, icon, esc, label, about, notify, play, changed, floor, laid, drives, card }) {
     let mine = null, asking = false;                         // 一个人走的路线。没问到就是 null，入口不出现
-    let busy = "", quiet = 0, rev = 0, told = "", shut = "", early = "", going = "", open = false, sure = false, locked = false;       // told 是片尾已经报过的那一站，shut 是画面上关掉的，early 是没放完就想先选的，going 是已经叫去放、还没换过来的
+    let busy = "", quiet = 0, rev = 0, told = "", shut = "", early = "", going = "", open = false, sure = false, locked = false, fixing = false, seen = "";       // told 是片尾已经报过的那一站，shut 是画面上关掉的，early 是没放完就想先选的，going 是已经叫去放、还没换过来的
     const draft = {}, sent = {}, drawn = {}, flat = new Set(), waits = new Set(), names = new Map();      // draft 是房主还没开始的，sent 记着盲盒里有谁，flat 是只想看列表的
     const inRoom = scope => scope === "room";
     const state = scope => inRoom(scope) ? st.room.active && st.room.spire || null : mine;
@@ -164,17 +164,26 @@
       if (draft[scope]) { draft[scope] = layers; touch(); } else begin(scope, layers);
     }
 
+    /** 把路上的一部拖到下面某一部身上，两部对调。不在路上就不管，照旧排顺序。 */
+    function trade(scope, id, other) {
+      const layers = drawn[scope] && rest(scope), film = cast(scope, id), i = layers ? layers.findIndex(l => l.ids.includes(film)) : -1;
+      if (i < 0) return false;
+      if (other != null && !layers.some(l => l.ids.includes(cast(scope, other)))) put(scope, other, i + ":" + layers[i].ids.indexOf(film));
+      return true;
+    }
     /** 路上有一部被移走了：拿没排进来的顶上，顶不上就重排，不够三部就回到列表。房间里已经开始的由服务器管。 */
-    function mend(scope) {
+    async function mend(scope) {
       const layers = rest(scope), list = items(scope), held = bound(state(scope));
-      if (!layers || busy || quiet || (inRoom(scope) ? st.room.playlist.length < st.room.playlistTotal : st.queue.items.length < st.queue.total)) return;       // 片单没读全，看不见的不一定是移走了
+      if (!layers || busy || quiet || fixing || (inRoom(scope) ? st.room.playlist.length < st.room.playlistTotal : st.queue.items.length < st.queue.total)) return;       // 片单没读全，看不见的不一定是移走了
       const lost = id => id !== held && !find(scope, id);
       if (!layers.some(l => l.ids.some(lost))) return;
       const spare = list.filter(it => !it.played).map(it => cast(scope, it.id)).filter(id => id !== held && !layers.some(l => l.ids.includes(id)));
       const next = layers.map(l => ({ kind: l.kind, ids: l.ids.map(id => lost(id) ? spare.shift() : id).filter(id => id != null) }));
-      if (next.every((l, i) => l.ids.length === layers[i].ids.length || l.kind === "blind" && l.ids.length)) { if (draft[scope]) { draft[scope] = next; touch(); } else begin(scope, next); }
-      else if (ready(scope).length >= MIN) lay(scope);
-      else { notify("info", `剩下的不够 ${MIN} 部，先回到列表`); act("off", scope); }
+      fixing = true;
+      if (next.every((l, i) => l.ids.length === layers[i].ids.length || l.kind === "blind" && l.ids.length)) { if (draft[scope]) { draft[scope] = next; touch(); } else await begin(scope, next); }
+      else if (ready(scope).length >= MIN) await lay(scope);
+      else { notify("info", `剩下的不够 ${MIN} 部，先回到列表`); await act("off", scope); }
+      fixing = false;
     }
 
     // ---------------------------------------------------------------- 走
@@ -310,7 +319,9 @@
     }
 
     // ---------------------------------------------------------------- 片尾摆在画面上
-    let shown = "", wait = "", timer = 0, left = 0;          // wait 是正在倒数的那一站
+    let shown = "", wait = "", timer = 0, left = 0, spot = null, mull = false;       // wait 是正在倒数的那一站；鼠标在卡上真动过才算在想，停在那儿没动的不算
+    card?.addEventListener("pointermove", e => { if (spot && Math.hypot(e.clientX - spot[0], e.clientY - spot[1]) > 3) mull = true; spot ||= [e.clientX, e.clientY]; });
+    card?.addEventListener("pointerleave", () => { mull = false; spot = null; });
     function offer() {
       const scope = watching(), s = state(scope), i = ahead(s);
       if (!drives() || !walking(s) || !st.playback.loaded || !free(scope) && early !== s.round || shut === s.round || going === s.round || st.locked) return null;
@@ -319,7 +330,7 @@
       learn(scope);
       const pick = room && l.kind === "fork", auto = !room && st.prefs.end === "next" && l.kind !== "watch";
       const opt = (id, k) => {
-        const it = find(scope, id), tap = pick ? s.eligible : run, note = [about(it), pick ? `${s.votes[k]} 票` + (s.picked === k + 1 ? "，你投的" : "") : ""].filter(Boolean).join(" · ");
+        const it = find(scope, id), tap = pick ? s.eligible : run, note = [about(it), l.ids.some(x => x !== id && title(scope, x) === title(scope, id)) && it ? `片单第 ${items(scope).indexOf(it) + 1} 条` : "", pick ? `${s.votes[k]} 票` + (s.picked === k + 1 ? "，你投的" : "") : ""].filter(Boolean).join(" · ");
         return `<button type="button" class="sp-opt${pick && s.picked === k + 1 ? " mine" : ""}" data-act="route-${on != null ? "play" : "go"}" data-scope="${scope}" data-id="${esc(id)}" title="${esc(title(scope, id))}"${tap ? "" : " disabled"}><b>${esc(brief(title(scope, id)))}</b><small>${esc(note)}</small></button>`;
       };
       const count = room ? s.pool : sent[scope]?.[i]?.ids.length || 0;
@@ -333,6 +344,7 @@
       if (html === shown) return;
       shown = html;
       card.innerHTML = html;
+      if (card.hidden) { mull = false; spot = null; }
       card.hidden = !html;
       if (auto !== wait) { wait = auto; clearInterval(timer); left = WAIT; if (auto) timer = setInterval(count, 1000); }
       if (auto) say();
@@ -340,10 +352,10 @@
       laid();
     }
     const say = () => { const at = card.querySelector(".sp-wait"); if (at) at.textContent = `${left} 秒后${card.querySelector(".sp-ask") ? "自动开盒" : "放左边这部"}`; };
-    /** 设了连播就不干等着。鼠标放在选项上是还在想，先停住。 */
+    /** 设了连播就不干等着。鼠标在选项上动是还在想，先停住。 */
     function count() {
       if (card.hidden) return clearInterval(timer);
-      if (card.matches(":hover")) return;
+      if (mull) return;
       if (--left > 0) return say();
       clearInterval(timer);
       const first = card.querySelector(".sp-opt");
@@ -353,7 +365,7 @@
     function place() {
       if (card && Boolean(st.locked) !== locked) { locked = Boolean(st.locked); paint(); }
       if (!card || card.hidden) return;
-      const r = floor(), w = Math.min(560, r.width - 28), style = r.width < 320 || r.height < 180 ? "visibility:hidden" : `left:${Math.round(r.left + (r.width - w) / 2)}px;width:${Math.round(w)}px;bottom:${Math.round(innerHeight - r.bottom + 14)}px`;
+      const r = floor(), w = Math.min(560, r.width - 28), style = r.width < 320 || r.height < 180 ? "display:none" : `left:${Math.round(r.left + (r.width - w) / 2)}px;width:${Math.round(w)}px;bottom:${Math.round(innerHeight - r.bottom + 14)}px`;
       if (card.dataset.at === style) return;
       card.dataset.at = style;
       card.style.cssText = style;
@@ -382,7 +394,7 @@
       } else if (op === "unchain") call("room.chain", { op: "cancel", room_session: st.room.session, round: st.room.chain?.round }).then(() => notify("ok", "接龙结束了，可以排路线了"), err => notify("warn", err?.message || "没能结束接龙"));
     }
     let home = "";
-    return { door, draw, act, put, took, refresh, settle, typing, place, mark: () => rev, shown: scope => Boolean(drawn[scope]),
+    return { door, draw, act, put, trade, took, refresh, settle, typing, place, mark: () => rev, shown: scope => Boolean(drawn[scope]),
       /** 散场小票上带的一句。 */
       tonight() { const s = state(watching()), n = s?.path?.length; return !n || !walking(s) && s.phase !== "finished" ? "" : n < s.layers.length ? `今晚第 ${n} 部，还有 ${s.layers.length - n} 部` : `今晚 ${n} 部都看完了`; },
       show(scope) { if (flat.delete(scope)) touch(); },
@@ -391,9 +403,10 @@
         if (home !== st.room.session) { home = st.room.session; delete draft.room; delete sent.room; flat.delete("room"); sure = false; }       // 换了房间，草稿作废
         if (walking(state("room"))) delete draft.room;
         for (const look of [...waits]) look();
-        rev++;
         for (const scope of ["personal", "room"]) if (rest(scope)) mend(scope);
-        if (["personal", "room"].some(scope => drawn[scope] || draft[scope] || state(scope)?.level)) changed();
+        // 房间隔一两秒就报一次延迟，和路线有关的没变就不重画片单
+        const now = JSON.stringify([home, ...["personal", "room"].map(scope => [state(scope), boss(scope), current(scope), free(scope), draft[scope]])]);
+        if (now !== seen) { seen = now; rev++; if (["personal", "room"].some(scope => drawn[scope] || draft[scope] || state(scope)?.level)) changed(); }
         follow();
         ended();
         paint();

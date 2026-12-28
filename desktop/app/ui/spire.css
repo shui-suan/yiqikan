@@ -1,7 +1,7 @@
 /* 放映路线：片单里的一站一站，和片尾摆在画面上的选项。
  * 条目就是片单的条目，颜色全用主题里的，换主题跟着变。片单会整块重画，所以这里不放入场动画，条目的移动由 motion.js 管。
  */
-.sp-door { height: 22px; margin-left: auto; margin-right: 8px; padding: 0 7px; gap: 4px; font-size: 11px; color: var(--yqk-text-secondary); }
+.yqk-btn.sp-door { height: 22px; margin-left: auto; margin-right: 8px; padding: 0 7px; gap: 4px; font-size: 11px; color: var(--yqk-text-secondary); }
 .sp-head { min-height: 24px; gap: 8px; }
 .sp-head > span:first-child { display: inline-flex; align-items: baseline; gap: 6px; color: var(--yqk-text-secondary); white-space: nowrap; }
 .sp-head .yqk-num { color: var(--yqk-text-muted); }
@@ -32,7 +32,7 @@
 /* 走过的收成一行，领头盖一枚小章 */
 .sp-way .sp-done { min-height: 24px; padding-block: 0; border-color: transparent; background: none; }
 .sp-done :is(.yqk-row-meta, .yqk-row-seen) { display: none; }
-.sp-done .yqk-row-title { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
+.sp-way .sp-done .yqk-row-title { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); opacity: 1; }
 .sp-done .yqk-row-idx { display: grid; justify-items: end; }
 .sp-rail { width: 1.6px; height: 7px; margin-left: 20px; background: color-mix(in srgb, var(--yqk-accent) 60%, transparent); }
 .sp-px { display: block; }
@@ -68,7 +68,7 @@
 .sp-way :is(.is-drop-target, .is-drop-target:hover), .sp-way.is-drop-target { outline: 1.5px dashed var(--yqk-accent); outline-offset: 1px; background: var(--yqk-accent-soft); }
 
 .sp-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-top: 6px; }
-.sp-share { height: 24px; padding: 0 8px; font-size: 11px; }
+.yqk-btn.sp-share { height: 24px; padding: 0 8px; font-size: 11px; }
 .sp-form .bal-said { grid-column: 1 / -1; }
 .sp-form .bal-said:empty { display: none; }
 

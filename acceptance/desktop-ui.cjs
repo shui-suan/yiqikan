@@ -5704,9 +5704,10 @@ check("放映路线：片子放完，下一站摆在画面上选，只报一次�
   await p.evaluate(() => { YqkPreview.mock.request("control.pause", {}); film({ ended: true, paused: true }); });
   await nextCard(p);
   await p.hover("#yqk-next header");
+  await p.hover("#yqk-next .sp-opt");
   await p.waitForTimeout(700);
   assert.match(await p.innerText("#yqk-next"), /\d 秒后自动开盒/);
-  assert.equal(await p.evaluate(() => played().length), 1, "鼠标停在上面不自己开");
+  assert.equal(await p.evaluate(() => played().length), 1, "鼠标在上面动过就先等着");
   await p.mouse.move(5, 5);
   await p.waitForFunction(() => played().length === 2);
   assert.equal(await p.evaluate(() => played()[1]), list[3].id);
@@ -5741,6 +5742,12 @@ check("放映路线：拖一部到哪一站就换上去，盲盒能多塞，正�
   // 路上的两部对调
   await row(list[0].id).dragTo(stop(3));
   await settled([first[0], "散场以后 或 " + list[2].name, "盲盒", "SyncCheck"]);
+  // 路上的拖到下面那部身上，也是对调
+  await row(list[0].id).dragTo(row(list[5].id));
+  await settled([first[0], "散场以后 或 " + list[2].name, "盲盒", "老电视"]);
+  await row(list[0].id).dragTo(stop(3));
+  await settled([first[0], "散场以后 或 " + list[2].name, "盲盒", "SyncCheck"]);
+  assert.equal(await p.evaluate(() => sent("queue.move").length), 0, "只换路线，不动片单顺序");
   // 往盲盒里多塞一部
   await row(list[5].id).dragTo(stop(2));
   await p.waitForFunction(() => /里面有 3 部/.test(document.querySelector(".sp-box").innerText));
@@ -5815,6 +5822,14 @@ check("放映路线：房间里房主先排再开始，岔路大家投，点了�
   assert.deepEqual([begun.op, begun.layers.map(l => [l.kind, l.ids.length]), begun.layers.flatMap(l => l.ids).every(Number.isSafeInteger)], ["start", [["watch", 1], ["fork", 2], ["blind", 0], ["watch", 1]], true]);
   assert.ok(begun.room_session && /^[0-9a-f]{16}$/.test(begun.round));
   assert.deepEqual([(await ops()).at(-1).op, await played()], ["resolve", 0], "第一站没得选，直接定下；正在放的不打断");
+  // 房间报一次延迟，片单不跟着重画
+  assert.deepEqual(await p.evaluate(async () => {
+    const { mock, app } = YqkPreview, seen = new MutationObserver(() => {}), landing = document.querySelector("#yqk-landing"), mark = landing.querySelector(".sp-way");
+    seen.observe(landing, { subtree: true, childList: true });
+    for (const latency_ms of [31, 32, 33]) mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.state", data: { latency_ms } });
+    await new Promise(done => setTimeout(done, 60));
+    return [seen.takeRecords().length, landing.querySelector(".sp-way") === mark];
+  }), [0, true]);
   // 换成列表看，再换回来，都只影响自己
   await onRoute(p, "flat");
   assert.deepEqual([await p.locator(".sp-way").count(), (await p.innerText(".sp-door")).trim()], [0, "路线 1 / 4"]);

@@ -15,7 +15,9 @@ import shutil
 import tempfile
 
 import test_hall_peers as peers
-from test_desktop_dual import click, pages, released, rig
+from test_desktop_preview import check_region
+from test_desktop_wake import middle
+from test_desktop_dual import call, click, pages, released, rig
 from test_desktop_marks import open_tool
 
 CHAPTERS = [(0, "序章"), (6, "OP"), (14.5, "第一幕"), (24, "第二幕"), (33.25, "预告")]
@@ -300,52 +302,46 @@ async def season(panel, player, folder, pipe):
 
 
 async def climb(panel, player, pipe):
-    """拿刚导入的四集走一条放映路线：点开就有，出发就放第一部，点岔路换过去，放到片尾自己上一层。"""
-    ready = "!!q('.sp-foot [data-sp=start]:not(:disabled)')"
-    await click(panel, ".sp-strip[data-scope=personal]")
-    await panel.until("document.querySelectorAll('.sp-map .sp-layer').length>=3 && " + ready, 5)
-    await click(panel, "[data-sp=mine]")
-    await click(panel, "[data-sp=none]")
-    ids = await panel.js("Array.from(document.querySelectorAll('.sp-pick')).filter(b=>/EP\\d/.test(b.textContent)).map(b=>b.dataset.value)")
-    assert len(ids) == 4, ids
-    for i in ids:
-        await panel.js("q('.sp-pick[data-value=\"%s\"]').click()" % i)
-    await click(panel, "[data-sp=plan]")
-    await panel.until("document.querySelectorAll('.sp-map .sp-layer').length===3 && " + ready, 5)
-    assert "EP10" not in await panel.js("q('.sp-map').innerText"), "盲盒里是哪部，图上不写"
-    assert await panel.js("document.querySelectorAll('.sp-wires path').length") == 4, "线没有画全"
-    await both(panel, panel, "路线-点开就有")
-    await click(panel, "[data-sp=start]")
-    await player.until("last.local_title==='EP1.mkv' && last.ready && !last.loading", 10)
-    await panel.until("!q('.yqk-route') && !!q('.sp-strip.live')", 5)
+    """把刚导入的四集排成一条路：点一下就好，放到片尾在画面上选，也能在片单里直接点。"""
+    stops = "Array.from(document.querySelectorAll('.sp-stop'),s=>Array.from(s.querySelectorAll('.yqk-row-title'),t=>t.textContent).join('/'))"
+    card = "!q('#yqk-next').hidden"
+    await click(panel, "[data-act=route-on]")
+    await panel.until("document.querySelectorAll('.sp-stop').length===3", 5)
+    assert await panel.js(stops) == ["带章节", "EP1/EP2", "盲盒"], await panel.js(stops)
+    text = await panel.js("q('.yqk-landing').innerText")
+    assert "EP3" not in text and "EP10" not in text, "盲盒里有谁，哪儿都不写"
+    assert await player.js("[last.local_title,last.paused]") == ["带章节.mkv", True], "只是排好，没有动正在放的"
+    await both(panel, panel, "路线-点一下就排好")
 
     async def finish(title):
-        """跳到最后一秒，等它自己放到头，地图自己摊开。"""
+        """跳到最后一秒，等它自己放到头。"""
         await player.until("last.local_title==='%s' && last.ready && !last.loading" % title, 10)
         await pipe.set("time-pos", await pipe.get("duration") - 1)
         await pipe.set("pause", False)
-        await panel.until("last.ended && !!q('.yqk-route .sp-map')", 9)
+        await player.until("last.ended", 9)
 
-    await finish("EP1.mkv")
-    await panel.until("document.querySelectorAll('[data-sp=take]').length===2", 5)
-    await both(panel, panel, "路线-单人岔路")
-    await click(panel, "[data-sp=take][data-value=\"2\"]")
-    await panel.until("q('.sp-node.miss')?.innerText.includes('EP2')", 5)
-    await player.until("last.local_title==='EP3.mkv' && last.ready && !last.loading", 10)
-    # 不等片尾，自己点看完了也行
-    await panel.until("!q('.yqk-route')", 5)
-    await click(panel, ".sp-strip[data-scope=personal]")
-    await click(panel, "[data-sp=complete]")
-    await panel.until("q('.sp-map').innerText.includes('盒里有 1 部')", 5)
-    await click(panel, ".sp-map [data-sp=resolve]")
-    await panel.until("q('.sp-map').innerText.includes('EP10')", 5)
-    await finish("EP10.mkv")
-    await panel.until("!!q('.sp-report') && !!q('.sp-seal')", 5)
-    report = await panel.js("q('.sp-report').innerText")
+    await finish("带章节.mkv")
+    await player.until(card + " && document.querySelectorAll('#yqk-next .sp-opt').length===2", 5)
+    await panel.until("document.querySelectorAll('.sp-fork .lit').length===2", 5)
+    await asyncio.sleep(.3)
+    await check_region(player, await middle(player, "#yqk-next"), cut=True)
+    await both(player, panel, "路线-片尾在画面上选")
+    await click(player, ".sp-opts > .sp-opt:last-child")
+    await player.until("last.local_title==='EP2.mkv' && last.ready && !last.loading && " + card.replace("!", "", 1), 10)
+    await panel.until("q('.sp-done')?.innerText.includes('带章节')", 5)
+    assert (await panel.js(stops))[1] == "EP2" and "EP1.mkv" in await panel.js("q('.sp-way ~ .yqk-rows').innerText"), "没选的那部回到下面"
+    # 不等片尾，在片单里点盲盒也行
+    await click(panel, ".sp-box .yqk-row-pick")
+    await player.until("['EP3.mkv','EP10.mkv'].includes(last.local_title)", 10)
+    await finish(await player.js("last.local_title"))
+    await panel.until("q('.sp-head')?.innerText.includes('今晚走完了')", 5)
+    assert await player.js(card) is False, "走完了就不再问"
+    report = (await call(panel, "spire.session", op="report"))["markdown"]
     assert "遗憾岔路" in report and "月石 × 1" in report and "EP" not in report, report
-    await both(panel, panel, "路线-单人散场")
-    await click(panel, "[data-act=drawer-close]")
-    print("通过  四集排成三层走到顶，点哪部放哪部，两次放到片尾都自己上一层，战报里没有本机文件名")
+    await both(panel, panel, "路线-单人走完")
+    await click(panel, "[data-act=route-off]")
+    await panel.until("!q('.sp-way')", 5)
+    print("通过  四集排成三站走到底：片尾在画面上点，也能在片单里点，战报里没有本机文件名")
 
 
 async def run(tmp, only=None):

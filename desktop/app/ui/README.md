@@ -36,7 +36,7 @@
 - `netcheck.js`：连接诊断。弹层开着才每秒问一次，复制的只有后端给的 `text`。
 - `updater.js`：应用内更新的弹层，右下角的更新按钮也从这里取进度。只发 `window.update_start`、`window.update_install`、`window.update_cancel`，进度听 `window.update_progress`。失败只说原因，重试由用户点。`st.updates` 里没有 `phase` 是旧宿主，照旧打开发布页。
 - `parts.js`：插件市场的「组件」页，`window.state.components` 为真才有。打开时查一次 `window.components`，之后只听 `window.component_progress`，不轮询。要替换已有文件时先在原地问一句，确认了才带 `replace: true`。
-- `spire.js` 和 `spire.css`：放映路线。`YqkSpire.create({ st, client, call, icon, label, notify, play, changed, due })` 返回 `{ strip, mount, refresh, took, ended, live, changed }`。打开就向后端要一条排好的，层数、票数、抽中谁都以后端为准。一个人看时点哪部放哪部，片子放到头自己上一层；房间里只有房主推进，正在放的不打断。写操作发一次就等房间状态，2.5 秒没动静恢复按钮，不重发。没有片名的几条链接按出发时的片单编号，路上不改口。真窗口验收用 `acceptance/test_desktop_route.py` 和 `test_desktop_tools.py --only season`。
+- `spire.js` 和 `spire.css`：放映路线，片单的另一种排法，没有单独的页面。`YqkSpire.create({ st, client, call, icon, esc, label, about, notify, play, changed, floor, laid, drives, card })` 返回的几样这样用：`door(scope)` 是列表标题上的「排成路线」；`draw(scope, row)` 给出一站一站的内容和用掉的编号，条目仍由 `ui.js` 的 `renderRow` 画，所以拖动、移除、进度线都和片单一样；`put`、`trade` 是拖到某一站上换位置；`settle(box, held)` 在片单整块重画后把塞盲盒的格子放回去。`card` 是片尾摆在画面下沿的 `#yqk-next`，带 `data-video-hole`，只有画面所在的那一页来摆和报「看完」（`drives()`）。层数、票数、抽中谁都以后端为准，写操作发一次就等新状态，2.5 秒没动静恢复，不重发。从片单里直接点了下一站那部，路线自己跟上。配色只用主题变量，不要给它单独的底纹。片单会整块重画，里面不放入场动画。真窗口验收用 `acceptance/test_desktop_route.py` 和 `test_desktop_tools.py --only season`。
 - 每秒一次的进度更新只走 `controls.js` 的 `tick()`，跟着进度变的字要放在那里，`update()` 不会每秒都跑。
 - 音轨和字幕时间在 `controls.js` 的弹层里。打开弹幕、字幕、音轨这组菜单时才查 `control.audio_tracks`，不到两条不显示。字幕时间只在 `can_delay` 为真时出现，每按一下按顺序发一次 `step`，以后端返回的 `delay` 为准。
 - `keys.js`：快捷键和手势速查，只有一张表和小图，不监听按键。`YqkKeys.html({ seats, single })` 给出内容，放映窗里由 `controls.js` 的弹层显示（`tools.show("keys")`，摆在画面正中并挖孔），面板里是抽屉 `keys`。改了快捷键要同时改这张表。
