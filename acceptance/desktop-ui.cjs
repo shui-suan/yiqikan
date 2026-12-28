@@ -5839,7 +5839,8 @@ check("放映路线：房间里房主先排再开始，岔路大家投，点了�
   assert.deepEqual([begun.op, begun.layers.map(l => [l.kind, l.ids.length]), begun.layers.flatMap(l => l.ids).every(Number.isSafeInteger)], ["start", [["watch", 1], ["fork", 2], ["blind", 0], ["watch", 1]], true]);
   assert.ok(begun.room_session && /^[0-9a-f]{16}$/.test(begun.round));
   assert.deepEqual([(await ops()).at(-1).op, await played()], ["resolve", 0], "第一站没得选，直接定下；正在放的不打断");
-  // 房间报一次延迟，片单不跟着重画
+  // 房间报一次延迟，片单不跟着重画。先等刚才那步画完
+  await p.waitForTimeout(300);
   assert.deepEqual(await p.evaluate(async () => {
     const { mock, app } = YqkPreview, seen = new MutationObserver(() => {}), landing = document.querySelector("#yqk-landing"), mark = landing.querySelector(".sp-way");
     seen.observe(landing, { subtree: true, childList: true });
