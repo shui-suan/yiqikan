@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import ssl
 
 from .common import APP_VERSION, MAX_LINE, PROTO_VERSION, as_number, as_pos, auth_digest, decode, encode, now
@@ -50,6 +51,8 @@ class NetClient:
         self.room = room
         self.password = password or ""
         self.sid = sid
+        self._resume_key = None
+        self._can_leave = False
         self.on_message = on_message      # callback(dict)
         self.on_status = on_status        # callback(kind, text)
         self.connected = False
@@ -147,7 +150,7 @@ class NetClient:
                 raise AuthError("加密连接被中断，请检查邀请、服务端连接码和 TCP 转发设置") from e
             raise
         except ssl.SSLError as e:
-            if self.tls is not None:
+            if self.tls is not None and not self._has_joined:
                 raise AuthError("加密握手失败，请检查邀请、连接码和 TCP 转发设置") from e
             raise
         ping_task = None
@@ -167,6 +170,13 @@ class NetClient:
                 raise AuthError("服务器协议版本 v%s 与插件 v%d 不兼容" % (welcome.get("v"), PROTO_VERSION))
             hello = {"t": "hello", "v": PROTO_VERSION, "client": "yiqikan/" + APP_VERSION,
                      "name": self.name, "room": self.room, "sid": self.sid}
+            grace = welcome.get("owner_grace")
+            if self.tls is not None and self.sid and type(grace) in (int, float) and 0 < grace <= 60:
+                # Per NetClient, not the plugin's process-wide sid. Never expose
+                # this proof in snapshots, JS events, invitations or logs.
+                if self._resume_key is None:
+                    self._resume_key = secrets.token_hex(32)
+                hello["resume_key"] = self._resume_key
             if self.ballot and welcome.get("ballot") is True:
                 hello["ballot"] = True
             if self.spire and self.sid and welcome.get("spire") is True:
@@ -202,6 +212,9 @@ class NetClient:
             if first.get("t") != "joined":
                 raise ConnectionError("握手失败")
             self._has_joined = True
+            # Keep the exact server-assigned seat if the first snapshot is lost.
+            self.name = first.get("name", self.name)
+            self.room = first.get("room", self.room)
             snapshot = await self._first_snapshot(reader)
             if self.stopped:
                 return
@@ -215,8 +228,7 @@ class NetClient:
             self.writer = writer
             self.connected = True
             self.live_capable = hello.get("live") is True
-            self.name = first.get("name", self.name)
-            self.room = first.get("room", self.room)
+            self._can_leave = "resume_key" in hello
             self.on_status("connected", welcome.get("motd", ""))
             for key in unsupported:
                 snapshot.pop(key, None)
@@ -240,6 +252,9 @@ class NetClient:
                 if msg["t"] == "room":
                     for key in unsupported:
                         msg.pop(key, None)
+                elif msg["t"] == "joined":
+                    self.name = msg.get("name", self.name)
+                    self.room = msg.get("room", self.room)
                 if msg["t"] in ("sync", "state", "room"):
                     stamp = clock_stamp(msg.get("state") if msg["t"] == "room" else msg)
                     # A fresh snapshot can replace the room and reset its revision.
@@ -255,6 +270,7 @@ class NetClient:
                     self.on_message(msg)
         finally:
             self.connected = False
+            self._can_leave = False
             self.writer = None
             # A new connection may even use a different monotonic origin.
             self.offset = self.rtt = None
@@ -300,6 +316,9 @@ class NetClient:
             return False
 
     def stop(self):
+        if self._can_leave and not self.stopped:
+            self.send({"t": "leave"})
+        self._resume_key = None
         self.stopped = True
         if self._pending is not None:
             self._pending.cancel()

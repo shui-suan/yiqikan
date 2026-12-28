@@ -1,5 +1,6 @@
 """Local-only caption conversion and track recall, including negative cases."""
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -57,6 +58,87 @@ class Encodings(unittest.TestCase):
             with self.assertRaises(BridgeError) as raised:
                 encoding.prepare(str(path), "auto")
             self.assertNotIn(str(path), str(raised.exception))
+
+
+class Discovery(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "season"
+        self.root.mkdir()
+        self.movie = self.root / "剧集 EP1.mkv"
+        self.movie.write_bytes(b"video")
+        self.subs = self.root / "Subs"
+        self.subs.mkdir()
+
+    def test_matching_and_bounds(self):
+        nested = self.subs / "extra"
+        nested.mkdir()
+        for filename in ("剧集 EP10.srt", "剧集 EP1.5.srt", "剧集 EP1 - EP3.zh.srt",
+                         "other.ass", "extra/剧集 EP1.vtt", "剧集 EP1.exe"):
+            (self.subs / filename).write_bytes(b"skip")
+        with (self.subs / "剧集 EP1.large.ass").open("wb") as f:
+            f.truncate(encoding.MAX_BYTES + 1)
+        expected = [(str(self.root / "剧集 EP1.srt"), ""),
+                    (str(self.subs / "剧集 EP1.zh-Hans.SSA"), "zh-hans")]
+        for path, _ in expected:
+            Path(path).write_bytes(b"test")
+        self.assertEqual(encoding.discover(str(self.movie)), expected)
+        with patch.object(encoding, "_MAX_FILES", 1):
+            self.assertEqual(encoding.discover(str(self.movie)), expected[:1])
+        with patch.object(encoding, "MAX_ENTRIES", 1):
+            self.assertEqual(encoding.discover(str(self.movie)), [])
+        with patch.object(os, "scandir") as scan:
+            for source in ("https://example.invalid/s.mkv", r"\\host\share\s.mkv", "relative.mkv"):
+                self.assertEqual(encoding.discover(source), [])
+            scan.assert_not_called()
+
+    def test_subdirectory_link_and_swapped_file(self):
+        foreign = self.root.parent / "elsewhere"
+        foreign.mkdir()
+        (foreign / "剧集 EP1.srt").write_bytes(b"skip")
+        path = self.subs / "剧集 EP1.srt"
+        path.write_bytes(b"test")
+        self.assertEqual(encoding.discover(str(self.movie)), [(str(path), "")])
+        path.unlink()
+        self.subs.rmdir()
+        try:
+            self.subs.symlink_to(foreign, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            import _winapi
+            _winapi.CreateJunction(str(foreign), str(self.subs))
+        with patch("builtins.open") as read:
+            self.assertEqual(encoding.discover(str(self.movie)), [])
+            with self.assertRaises(BridgeError):
+                encoding.prepare_auto(str(path), "auto")
+            read.assert_not_called()
+
+    def test_native_pair_and_utf8_snapshot(self):
+        pair = self.movie.with_suffix(".idx")
+        pair.write_bytes(b"index")
+        self.assertEqual(encoding.discover(str(self.movie)), [])
+        pair.with_suffix(".sub").write_bytes(b"binary")
+        self.assertEqual(encoding.discover(str(self.movie)), [(str(pair), "")])
+        cap = encoding.prepare_auto(str(pair), "auto")
+        try:
+            self.assertEqual(Path(cap.path).with_suffix(".sub").read_bytes(), b"binary")
+            self.assertFalse(cap.converted)
+        finally:
+            cap.close()
+        srt = self.movie.with_suffix(".srt")
+        srt.write_text("字幕", encoding="utf-8")
+        cap = encoding.prepare_auto(str(srt), "auto")
+        try:
+            srt.write_bytes(b"#EXTM3U\nhttps://example.invalid/video")
+            self.assertFalse(cap.converted)
+            self.assertEqual(Path(cap.path).read_text(encoding="utf-8"), "字幕")
+            with self.assertRaises(BridgeError):
+                encoding.prepare_auto(str(srt), "auto")
+        finally:
+            cap.close()
+        self.assertFalse(Path(cap.path).exists())
 
 
 class Preferences(unittest.IsolatedAsyncioTestCase):

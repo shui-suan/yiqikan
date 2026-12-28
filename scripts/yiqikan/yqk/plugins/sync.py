@@ -1479,6 +1479,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         previous = self._current_item()
         self.room_name = msg.get("room", self.room_name)
         self.owner = msg.get("owner")
+        self._owner_reconnecting = msg.get("owner_reconnecting") is True
         self.control_mode = msg.get("control_mode", "free")
         if self._room_trash:
             self._set_trash([])
@@ -1643,6 +1644,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
 
     def _on_members(self, msg):
         self.owner = msg.get("owner")
+        self._owner_reconnecting = msg.get("owner_reconnecting") is True
         self.control_mode = msg.get("control_mode", "free")
         if not self._can_control():
             # A control sent just before the owner revoked our permission
@@ -1897,6 +1899,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.missing = self.pending_untrusted = self._failed = None
         # the room's list; the personal list belongs to the bridge and stays
         self.owner, self.control_mode, self._room_trash = None, "free", []
+        self._owner_reconnecting = False
         self.ready = False
         self.members, self.items, self.current = {}, [], None
         self._review_source = None

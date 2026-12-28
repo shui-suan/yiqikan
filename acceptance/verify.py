@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 DEFAULT_TIMEOUT = 900  # The desktop-ui browser suite alone can take more than five minutes.
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """avatar ballot spire_map spire_client coop_map map_signals public_titles queue_titles social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
-components flat_series history hold library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
+components flat_series history hold host_resume library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 lan_rooms webdav private_library next_episode loudness
 public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer slow_media source_offset start_alignment substitute tracks local_inputs playback_tools verify"""
 
@@ -70,6 +70,7 @@ def programs(group, env):
         yield accept("spire_eof")
         yield accept("coop_map")
         yield accept("lan_join")
+        yield accept("host_resume")
         yield accept("library_playback")
         yield accept("loudness")
         yield accept("social")

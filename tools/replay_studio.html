@@ -123,11 +123,15 @@ header{min-height:81px;gap:12px;flex-wrap:wrap;padding-block:15px}
 .bubble button{display:block;width:100%;text-align:left;white-space:normal;margin-top:6px;overflow-wrap:anywhere}
 .bubble button.chosen{color:var(--accent);border-color:var(--accent);opacity:1}
 .answer{color:var(--ok)}
-.compareRow{display:grid;grid-template-columns:110px 1fr 1fr;border-bottom:1px solid var(--line)}
+.compareRow{display:grid;grid-template-columns:148px 1fr 1fr;border-bottom:1px solid var(--line)}
 .compareRow>*{padding:12px 18px;min-width:0}
 .compareRow>:last-child{border-left:1px solid var(--line)}
 .compareRow:first-child{background:var(--inset);font-weight:600}
 .compareRow:last-child{border:none}
+#cardNotice{padding:10px 18px;background:var(--inset);border-bottom:1px solid var(--line);font-size:12px;color:var(--mute)}
+#cardNotice strong{color:var(--accent);margin-right:8px}
+#cardExport{background:var(--pressed);color:var(--accent);border-color:transparent;font-weight:600}
+#cardExport:hover:not(:disabled){border-color:currentColor}
 footer{padding:17px 0;color:var(--mute);font-size:12px}
 kbd{background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:2px 5px}
 @media(max-width:990px){
@@ -245,7 +249,14 @@ header .actions{width:100%;margin:0;justify-content:flex-end}header .actions but
 <div id="events"></div>
 </section>
 <section id="compare" class="panel" hidden>
-<div class="flex panelbar"><h2>回执对照</h2><small id="matchInfo"></small><button id="closeCompare" class="push">收起</button></div>
+<div class="flex panelbar">
+  <div class="flex wrap"><h2>回执对照</h2><small id="matchInfo"></small></div>
+  <div class="flex push">
+    <button id="cardExport" data-icon="download" aria-describedby="cardNotice">导出纪念卡 <small>.md</small></button>
+    <button id="closeCompare">收起</button>
+  </div>
+</div>
+<div id="cardNotice" role="status"><strong id="cardTip">仅在本机生成</strong>不附文件名、路径或账号。包含双方原话与答案，分享前请检查隐私和剧透。</div>
 <div id="pairs"></div>
 </section>
 <footer class="flex wrap"><span>导出仅包含事件和时间。答案在播放时按时揭晓，直接查看 JSON 可以读到。</span><span class="push"><kbd>Space</kbd> 播放　<kbd>M</kbd> 打点　<kbd>Ctrl ↵</kbd> 保存事件</span></footer>
@@ -670,19 +681,15 @@ $('back').onclick=()=>setPreview(false);
 $('fromZero').onclick=()=>{answers.clear();seek(0);start();};
 
 // Responses are copies of the original events plus new reaction events.
-function renderCompare(){
-  $('compare').hidden=!receipt||preview;
-  const grid=$('pairs');grid.replaceChildren();
-  if(!receipt)return;
-  const rows=events.map(e=>({at:e.at,left:e,matched:false,right:[]}));
+function compareEvents(original,response){
+  const rows=original.map(e=>({at:e.at,left:e,matched:false,right:[]}));
   const extra=[];
-  for(const r of receipt){
+  for(const r of response){
     const match=rows.find(a=>!a.matched&&JSON.stringify(a.left)===JSON.stringify(r));
     if(match)match.matched=true;
     else extra.push(r);
   }
   const matched=rows.filter(a=>a.matched).length;
-  $('matchInfo').textContent='匹配 '+matched+' 条 · 新反应 '+extra.length+' 条';
   for(const r of extra){
     let row,result='';
     if(r.kind==='note'&&r.unlock_at){
@@ -697,13 +704,24 @@ function renderCompare(){
     if(!row){row={at:r.at,right:[]};rows.push(row);}
     row.right.push({r,result});
   }
+  return {rows:rows.sort((a,b)=>a.at-b.at),matched,added:extra.length};
+}
+function renderCompare(){
+  $('compare').hidden=!receipt||preview;
+  const grid=$('pairs');grid.replaceChildren();
+  if(!receipt)return;
+  const {rows,matched,added}=compareEvents(events,receipt);
+  $('matchInfo').textContent='匹配 '+matched+' 条 · 新反应 '+added+' 条';
+  $('cardExport').disabled=!matched;
+  $('cardTip').textContent=!matched?'请先打开对应原票根，再对照回执。':
+    matched<events.length?'有未匹配的原话，请核对。':'仅在本机生成';
   const head=node('div','','compareRow');
   for(const title of ['时间','我的票根','朋友的反应'])head.append(node('span',title));
   grid.append(head);
-  for(const row of rows.sort((a,b)=>a.at-b.at)){
+  for(const row of rows){
     const line=node('div','','compareRow');
     const left=node('div','','compareCell'),right=node('div','','compareCell');
-    line.append(node('span',stamp(row.at,false),'mono'),left,right);
+    line.append(node('span',stamp(row.at,!Number.isInteger(row.at)),'mono'),left,right);
     if(row.left)left.append(badge(row.left.kind),node('p',row.left.text));
     if(row.left?.kind==='quiz')left.append(node('small','答案 '+letters[row.left.answer]+' · '+row.left.options[row.left.answer]));
     for(const {r,result} of row.right){
@@ -714,12 +732,52 @@ function renderCompare(){
     grid.append(line);
   }
 }
-$('closeCompare').onclick=()=>{receipt=null;renderCompare();};
+// Escape user punctuation in GFM table cells, including pipes and code spans.
+// Never include file names, media metadata, form drafts or preview answers.
+function cardText(text){
+  return text.replace(/[a-z0-9_-]{22,}/gi,'〔长编号已隐藏〕')
+    .replace(/\p{Nd}{7,}/gu,'〔长号码已隐藏〕')
+    .replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,'\\$&');
+}
+function cardEvent(e,result){
+  let words='**'+(result?'作答':types[e.kind])+'**　'+cardText(e.text);
+  if(e.kind==='quiz')words+='　·　答案 '+letters[e.answer]+'　'+cardText(e.options[e.answer]);
+  return words;
+}
+function cardMarkdown({rows,matched,added}){
+  const lines=['# 一起看 · 观影纪念卡','',
+    '匹配 '+matched+' 条　·　新反应 '+added+' 条','',
+    '> 含双方留言和猜题答案。已省略文件信息，分享前请核对隐私和剧透。','',
+    '| 时间 | 我的票根 | 朋友的反应 |','| --- | --- | --- |'];
+  for(const {at,left,right,matched} of rows){
+    const mine=left?cardEvent(left)+(matched?'':'　（未匹配）'):'—';
+    const their=right.map(({r,result})=>
+      (r.at===at?'':stamp(r.at)+'　')+cardEvent(r,result)+(result?'　·　**'+result+'**':''));
+    lines.push('| '+stamp(at)+' | '+mine+' | '+(their.join('　◆　')||'—')+' |');
+  }
+  return lines.join('\n')+'\n';
+}
+function download(text,name,type){
+  const link=node('a');link.download=name;
+  const url=URL.createObjectURL(new Blob([text],{type}));
+  link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+$('cardExport').onclick=()=>{
+  if(!receipt||preview||!events.length)return;
+  try{
+    const data=compareEvents(ticket(events).events,ticket(receipt).events);
+    if(!data.matched)return;
+    if(data.matched<events.length&&!confirm('有部分原话未匹配，仍导出这份对照吗？'))return;
+    download(cardMarkdown(data),'Yiqikan-reactions.md','text/markdown;charset=utf-8');
+    $('cardTip').textContent='已生成纪念卡。';
+  }catch(err){failed(err);}
+};
+$('closeCompare').onclick=()=>{++readID;receipt=null;renderCompare();};
 $('new').onclick=()=>{
   if((events.length||formEdited)&&!confirm('新建会清空当前时间轴和输入内容，保留视频。继续吗？'))return;
   stop();
   if(preview)setPreview(false);
-  events=[];receipt=removed=null;dirty=false;fill();renderList();seek(0);
+  ++readID;events=[];receipt=removed=null;dirty=false;fill();renderList();seek(0);
   report('已新建空白票根。');
 };
 $('import').onclick=()=>$('ticketFile').click();
@@ -754,9 +812,7 @@ $('export').onclick=()=>{
   try{
     const {json}=ticket(events);
     if(formEdited&&!confirm('表单中还有未保存的修改。只导出已加入时间轴的事件吗？'))return;
-    const link=node('a');link.download='Yiqikan.yqk-replay.json';
-    const url=URL.createObjectURL(new Blob([json],{type:'application/json'}));
-    link.href=url;link.click(); setTimeout(()=>URL.revokeObjectURL(url),30000);
+    download(json,'Yiqikan.yqk-replay.json','application/json');
     dirty=false;report('已生成 '+events.length+' 条时间轴事件。分享前请核对内容。');
   }catch(err){failed(err);}
 };

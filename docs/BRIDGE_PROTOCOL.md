@@ -571,6 +571,8 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ## 本机轨道记忆与字幕编码
 
+桌面 mpv 会在本机影片所在目录和其下的 `Subs/`、`Subtitles/` 各检查一层，匹配同名及带语种后缀的文本字幕，如 `EP02.mkv` 与 `Subs/EP02.zh-Hans.srt`。子目录接受 SRT、ASS、SSA、VTT、LRC。忽略链接、重解析点和网络共享，不递归。按已有的字幕列表、轨号和编码接口显示及纠正，不接收网页提供的目录。原件不变，页面和房间均不接收字幕路径。
+
 按快照 `player.capabilities.track_preferences` 和 `player.capabilities.subtitle_encoding` 分别判断支持情况。旧桥或能力缺失时隐藏对应设置，保留原来的选轨操作。以下设置只保存在本机，不修改房间协议。
 
 - `control.track_preferences {}` 返回 `{audio,subtitle}`。写入时传一项或两项，如 `{"audio":"jpn","subtitle":"zh-Hans"}`，返回更新后的两项。语言码允许 2–3 个字母和可选的 2–4 字母子标签，统一为小写，`_` 转成 `-`。空串表示跟随播放器。下次加载生效，优先使用该片能匹配的选择，其次首选语种，最后跟随播放器。
@@ -599,6 +601,10 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - 查询 `market.list {"section":"appearance","category":"video","settings":true}`。列表项的 `kind` 为 `video`、`activation` 为 `slot`，`slots.video` 为当前生效项的 `{id,kind,name}`，未选中时省略。切换沿用市场安装或启用流程，同组自动互斥。收到市场变更事件后重新查询。
 - `video.color` 权限只允许 `brightness`、`contrast`、`saturation` 和 `gamma` 四个整数，各为 −30 至 30。滑条修改时提交完整四项。基础亮度 +4 配合深夜柔光 −10，mpv 收到 −6。普通亮度滑条仍显示和修改基础值。撤权、停用、卸载恢复最新基础值。
 - `yiqikan.low-light` 深夜柔光、`yiqikan.vivid` 鲜明动漫、`yiqikan.film` 影院胶片均为 1.0.0。新包仅进 v3 目录。安装后插件存档升级至格式 8，回退旧版前先在新版卸载全部画面插件，仅停用无效。详见[画面参数](MARKET.md#画面色彩预设)。
+
+## 房主短时重连
+
+独立服务器发现支持保房的房主掉线时，其他成员收到的同步插件快照里 `owner_reconnecting` 为真。可提示“房主正在重连”，原席位仍保留。沿用 `is_host` 和 `can_control`，不要替房主提交、重发投票或在网页上自行交棒。字段缺省即按未等待处理。恢复或超时后以新快照为准，重新读取活动轮次和本机 `room_session`。详见[保房协议](PROTOCOL.md#独立服务器短时保房)。
 
 ## 房间投票选片
 
@@ -841,6 +847,6 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ## 同目录下一集
 
-仅在 `player.capabilities.next_episode` 为真且个人播放本机视频时调用。可在影片就绪后按 entry 查一次 `control.next_episode {entry}`，不要轮询。返回 `{entry,available:false}` 隐藏入口。可用时另有 `{title,episode,token}`。只展示纯文件名或隐私占位名。
+mpv、VLC、MPC-HC 和 MPC-BE 均走同一接口。仅在 `player.capabilities.next_episode` 为真且个人播放本机视频时调用。可在影片就绪后按 entry 查一次 `control.next_episode {entry}`，不要轮询。返回 `{entry,available:false}` 隐藏入口。可用时另有 `{title,episode,token}`。只展示纯文件名或隐私占位名。确认时会复核外部播放器当前影片，已从原生菜单切片时请重新查询。
 
 点「播放下一集」提交 `control.next_episode {entry,token}`。凭据单次使用，5 分钟内有效，确认时重查文件。拒绝原始路径、网址和手填集数。限定当前目录最多 4096 项，跳过链接、重解析点和网络共享。按同系列递增集号推荐，可跨缺集，不因推荐自动改片单。换片、文件变更、超时或正在跟房时返回 `STALE_MEDIA`，等待用户重新确认。

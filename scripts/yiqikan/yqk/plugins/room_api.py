@@ -132,6 +132,7 @@ class RoomApi:
         self._hall_writer = self._my_look = self._room_art = None
         self._art_supported = False
         self.owner, self.control_mode = None, "free"
+        self._owner_reconnecting = False
         self._room_trash = []
         # These cursors belong to this local subscription. Reordering and
         # replacing rows are changes even if both page counts stay the same.
@@ -1118,6 +1119,7 @@ class RoomApi:
                 "source_offset": self.source_offset, "substitute": bool(self._substitute_path(it)),
                 "hall": self._has_hall(), "art": self._has_hall() and self._room_art is not None,
                 "owner": self.owner, "control_mode": self.control_mode,
+                "owner_reconnecting": self._in_room() and getattr(self, "_owner_reconnecting", False),
                 "is_host": self.owner == self.my_name, "can_control": self._can_control(),
                 "trash_count": len(self._room_trash),
                 "transport": self._transport,

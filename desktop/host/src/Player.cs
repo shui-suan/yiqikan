@@ -124,6 +124,8 @@ namespace Yiqikan
                 "--wid=" + parent.ToInt64(), "--input-ipc-server=" + path,
                 "--idle=yes", "--force-window=yes", "--keep-open=yes", "--ontop=no", "--fullscreen=no",
                 "--osc=no", "--window-dragging=no", "--save-position-on-quit=no", "--auto-window-resize=no",
+                // The desktop bridge validates sidecars before opening them, including reparse points.
+                "--sub-auto=no",
                 // 解析网站视频时优先清晰度，其次是帧率、码率；保留分离音轨和单文件片源的回退。
                 "--ytdl-format=bestvideo*+bestaudio/bestvideo+bestaudio/best",
                 "--ytdl-raw-options-append=format-sort=res,fps,br",

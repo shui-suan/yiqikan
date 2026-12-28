@@ -57,6 +57,7 @@ class Conn:
         self.queue = asyncio.Queue(maxsize=SEND_QUEUE)
         self.queued_bytes = 0
         self.member = None
+        self.resume_key = None
         self.closed = False
         self.peer = writer.get_extra_info("peername")
         self.last_seen = now()
@@ -115,6 +116,25 @@ class Conn:
     def allow(self) -> bool:
         """Token bucket: 30 messages per second, bursts of 60."""
         return self._limit.allow(now())
+
+
+class _ReservedOwner:
+    """Keep a frozen activity seat without pinning sockets, writers or queued frames."""
+
+    closed = True
+    hall = art = nitro = False
+
+    def __init__(self, member):
+        self.member = member
+        self.resume_key = member.conn.resume_key
+        for key in ("ballot", "spire", "coop", "afterglow", "chain", "live"):
+            setattr(self, key, getattr(member.conn, key, False))
+
+    def send(self, msg):
+        pass
+
+    def close(self):
+        pass
 
 
 class Member:
@@ -236,6 +256,7 @@ class Room:
         self.legacy_offset = 0.0
         self.selected_by = None
         self.owner = None
+        self.owner_until = 0.0
         self.control_mode = "free"
         self.rate = 1.0
         self.nitro = Nitro()
@@ -308,7 +329,10 @@ class Room:
         return {"t": "trash", "items": items}
 
     def policy(self):
-        return {"owner": self.owner.name if self.owner else None, "control_mode": self.control_mode}
+        policy = {"owner": self.owner.name if self.owner else None, "control_mode": self.control_mode}
+        if self.owner_until:
+            policy["owner_reconnecting"] = True
+        return policy
 
     def members_msg(self, event=None):
         return {"t": "members", "members": [m.public() for m in self.members.values()],
@@ -334,6 +358,8 @@ class Room:
 
 
 class Server:
+    OWNER_GRACE = 0  # Only the standalone TLS listener opts in.
+
     def __init__(self, password="", motd="", empty_room_ttl=1800):
         self.password = password or ""
         self.motd = motd or ""
@@ -379,6 +405,9 @@ class Server:
                 conn.send({"t": "bye", "text": message})
 
     async def stop(self):
+        for room in list(self.rooms.values()):
+            if room.owner_until:
+                self._leave(room.owner.conn)
         for task in tuple(self._costumes):
             task.cancel()
         if self._costumes:
@@ -404,7 +433,8 @@ class Server:
         sender = asyncio.ensure_future(conn.sender())
         try:
             nonce = secrets.token_hex(16)
-            conn.send({"t": "welcome", "v": PROTO_VERSION, "ballot": True, "spire": True, "nitro": True,
+            continuity = {"owner_grace": self.OWNER_GRACE} if self.OWNER_GRACE else {}
+            conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
@@ -419,12 +449,15 @@ class Server:
                 if not line:
                     break
                 conn.last_seen = now()
-                if not conn.allow():
+                if not conn.allow() and not (conn.resume_key and line == b'{"t":"leave"}\n'):
                     continue
                 try:
                     msg = decode(line)
                 except ValueError:
                     continue
+                if msg["t"] == "leave" and conn.resume_key:
+                    self._leave(conn)
+                    break
                 handler = self._handlers.get(msg["t"])
                 if msg["t"] == "coop" and len(line) > (1536 if msg.get("op") in map_signals.OPS else 8192):
                     continue
@@ -436,7 +469,7 @@ class Server:
         except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError, ValueError):
             pass
         finally:
-            self._leave(conn)
+            self._connection_lost(conn)
             conn.close()
             self.conns.discard(conn)
             try:
@@ -460,6 +493,10 @@ class Server:
         name = clean_text(msg.get("name"), MAX_NAME) or "游客"
         room = clean_text(msg.get("room"), MAX_ROOM) or "default"
         sid = clean_text(msg.get("sid"), 64)
+        key = msg.get("resume_key")
+        if self.OWNER_GRACE and sid and isinstance(key, str) and len(key) == 64 and all(
+                c in "0123456789abcdef" for c in key):
+            conn.resume_key = key
         conn.hall = msg.get("hall") is True
         conn.live = msg.get("live") is True
         conn.nitro = msg.get("nitro") is True
@@ -481,8 +518,18 @@ class Server:
                 return False
             room = Room(room_name)
             self.rooms[room_name] = room
+        self._expire_owner(room, now())
         event = {"kind": "join", "name": name}
         old = room.members.get(name)
+        if self.OWNER_GRACE and sid:
+            # A stale connection can still be in members before EOF arrives.
+            # Never let legacy negotiation bypass the binding for a protected SID.
+            for peer in room.members.values():
+                expected = getattr(peer.conn, "resume_key", None)
+                if peer.sid == sid and expected and (peer is not old or not hmac.compare_digest(
+                        expected, getattr(conn, "resume_key", None) or "")):
+                    self._error(conn, "seat_reserved", "原会话仍在使用，请稍后重试")
+                    return False
         if old is not None and sid and old.sid == sid:
             # same companion reconnecting: replace the stale connection quietly
             old.conn.member = None
@@ -503,6 +550,7 @@ class Server:
         conn.member = m
         if room.owner is None or (old is room.owner and event is None):
             room.owner = m
+            room.owner_until = 0.0
             if room.ballot.phase != "idle" and getattr(conn, "ballot", False) is not True:
                 room.ballot.reset()
                 self._publish_ballot(room)
@@ -559,6 +607,26 @@ class Server:
         log.info("%s joined room %s from %s", name, room.name, conn.peer)
         return True
 
+    def _connection_lost(self, conn):
+        member = conn.member
+        if (not self.OWNER_GRACE or not conn.resume_key or member is None
+                or member.room.owner is not member or getattr(self, "stopping", False)):
+            self._leave(conn)
+            return
+        room = member.room
+        t = now()
+        room.owner_until = t + self.OWNER_GRACE
+        conn.member = None
+        member.conn = _ReservedOwner(member)
+        member.ready = member.pointing = False
+        member.report = member.popcorn = member.last_seek = None
+        self._stop_nitro(room, t)
+        self._broadcast(room, room.members_msg())
+
+    def _expire_owner(self, room, t):
+        if room.owner_until and t >= room.owner_until:
+            self._leave(room.owner.conn)
+
     def _leave(self, conn):
         m = conn.member
         if m is None:
@@ -572,6 +640,7 @@ class Server:
                 room.selected_by = None
             self._social_departure(room, m, room.owner is m)
             if room.owner is m:
+                room.owner_until = 0.0
                 room.owner = next(iter(room.members.values()), None)
                 if room.ballot.phase != "idle":
                     # A replacement owner must not inherit the power to
@@ -1401,6 +1470,7 @@ class Server:
             t = now()
             try:
                 for room in list(self.rooms.values()):
+                    self._expire_owner(room, t)
                     if room.nitro.votes:
                         self._advance_nitro(room, t)
                     if room.members_dirty and room.members:

@@ -105,7 +105,8 @@ async def exercise(root, server):
             super().__init__(*args, **dict(kw, data_dir=str(root / "profile")))
 
     def player(name):
-        return client(root, name, server.port, bridge=LocalBridge, extra=("--aid=auto", "--ao=null"))
+        return client(root, name, server.port, bridge=LocalBridge,
+                      extra=("--aid=auto", "--ao=null", "--sub-auto=no"))
 
     movie, other = root / "片源甲.mkv", root / "片源乙.mkv"
     async with player("first") as (b, _):
@@ -166,6 +167,45 @@ async def exercise(root, server):
         assert await b.mpv.get("aid") == 1 and await b.mpv.get("sub-delay") == 0
         await cue(b, "中文外挂字幕")
         print("ok  manual re-add restored -200 ms, opaque profile, clear kept language defaults")
+        await subfolders(b, root, movie, other)
+
+
+async def subfolders(b, root, movie, other):
+    subs, subtitles = root / "Subs", root / "Subtitles"
+    subs.mkdir()
+    subtitles.mkdir()
+    episode = root / "剧集 EP1.mkv"
+    episode.write_bytes(movie.read_bytes())
+    zh = subs / "剧集 EP1.chs.srt"
+    jp = subtitles / "剧集 EP1.jpn.srt"
+    zh_raw = srt("中文外挂字幕").encode("gbk")
+    jp_raw = srt("日本語の字幕です").encode("cp932")
+    zh.write_bytes(zh_raw)
+    jp.write_bytes(jp_raw)
+    (subs / "剧集 EP10.chs.srt").write_bytes(zh_raw)
+    (subtitles / "剧集 EP1.en.srt").write_bytes(b"#EXTM3U\nhttps://example.invalid")
+    await submit(b, "control.track_preferences", subtitle="")
+    await open_paused(b, episode)
+    state = await submit(b, "control.subtitles")
+    assert len(state["tracks"]) == 2 and state["encoding"] == "GB18030"
+    assert str(root) not in str(state) and "剧集" not in str(state)
+    await cue(b, "中文外挂字幕")
+    second = next(t for t in state["tracks"] if t["language"] == "jpn")
+    assert second["encoding"] == "Shift-JIS" and second["converted"]
+    await submit(b, "control.secondary_subtitle", entry=b.entry, id=second["id"])
+    await cue(b, "中文外挂字幕")
+    assert await b.mpv.get("secondary-sub-text") == "日本語の字幕です"
+    await submit(b, "control.secondary_subtitle", entry=b.entry, id=None)
+    assert len((await add(b, jp))["tracks"]) == 2
+    await submit(b, "control.subtitle", entry=b.entry, delay=.3)
+    await open_paused(b, other)
+    episode.with_suffix(".en.srt").write_text(srt("English"), encoding="utf-8")
+    await open_paused(b, episode)
+    state = await submit(b, "control.subtitles")
+    assert len(state["tracks"]) == 3 and state["encoding"] == "Shift-JIS" and state["delay"] == .3
+    await cue(b, "日本語の字幕です")
+    assert zh.read_bytes() == zh_raw and jp.read_bytes() == jp_raw
+    print("ok  Subs + Subtitles: GBK and Shift-JIS dual captions, no EP10, no duplicate, remembered after reorder")
 
 
 async def main(root):

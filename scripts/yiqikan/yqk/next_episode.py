@@ -6,7 +6,8 @@ import secrets
 import unicodedata
 
 from .common import BridgeError, now
-from .local_video import MAX_ENTRIES, VIDEO_EXTENSIONS, _natural_key, local_video
+from .local_inputs import checked_file
+from .local_video import MAX_ENTRIES, VIDEO_EXTENSIONS, _natural_key, _checked
 from .queue_store import make_item
 
 _MARKED = re.compile(r"(?:第\s*|(?<![a-z])(?:ep(?:isode)?|e)\s*|(?<=\d)e)([0-9]{1,5})(?![0-9])", re.I)
@@ -32,8 +33,13 @@ def episode(name):
     return stem[:match.start(1)].strip(" .-_"), int(match[1])
 
 
-def suggest(path):
-    path = local_video(path)
+def suggest(path, engine="mpv"):
+    # Use the companion's own video formats and restrictions. Do not suggest
+    # an audio file just because the external player could open it.
+    extensions = VIDEO_EXTENSIONS
+    if engine != "mpv":
+        from .remote_players import VIDEO_EXTENSIONS as extensions, validate_media
+    path = _checked(path, extensions=extensions)
     if not path:
         return None
     key = episode(os.path.basename(path))
@@ -46,16 +52,21 @@ def suggest(path):
             for count, entry in enumerate(entries, 1):
                 if count > MAX_ENTRIES:
                     return None
-                if os.path.splitext(entry.name)[1].lower() not in VIDEO_EXTENSIONS:
+                if os.path.splitext(entry.name)[1].lower() not in extensions:
                     continue
                 other = episode(entry.name)
                 if other and other[0] == key[0] and other[1] > key[1]:
                     choices.append((other[1], entry.name))
-        for number, name in sorted(choices, key=lambda pair: (pair[0], _natural_key(pair[1]))):
-            candidate = local_video(os.path.join(folder, name))
-            if candidate:
+        # Bound file probes even when a large directory contains many invalid candidates.
+        for number, name in sorted(choices, key=lambda pair: (pair[0], _natural_key(pair[1])))[:32]:
+            try:
+                candidate = checked_file(os.path.join(folder, name), extensions)
+                if engine != "mpv":
+                    candidate = validate_media(candidate)
                 info = os.lstat(candidate)
-                return candidate, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns), number
+            except (BridgeError, OSError, ValueError):
+                continue
+            return candidate, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns), number
     except (OSError, ValueError):
         pass
     return None
@@ -102,7 +113,7 @@ def request(bridge, args):
                     bridge._episode_deadline = now() + 300
                 reply.set_result(result)
             elif (not found or previous != (entry, path, found, token)
-                  or now() > bridge._episode_deadline):
+                  or now() > bridge._episode_deadline or not await bridge._native_entry_matches(entry, path)):
                 raise BridgeError("STALE_MEDIA", "下一集已变更，请重新确认")
             else:
                 pending = await bridge.play(make_item({"input": found[0]}), "entry:desktop")
@@ -112,5 +123,6 @@ def request(bridge, args):
         except Exception:
             reply.set_result(BridgeError("INVALID_MEDIA", "无法打开下一集"))
 
-    loop.run_in_executor(None, suggest, path).add_done_callback(lambda t: bridge.post(finish, t))
+    worker = loop.run_in_executor(None, suggest, path, getattr(bridge, "engine", "mpv"))
+    worker.add_done_callback(lambda t: bridge.post(finish, t))
     return reply

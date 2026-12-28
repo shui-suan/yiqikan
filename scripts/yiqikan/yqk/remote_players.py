@@ -34,10 +34,11 @@ def create_remote(kind, path):
     raise ValueError("不支持的播放器")
 
 
-_MEDIA = frozenset("""
+VIDEO_EXTENSIONS = frozenset("""
     .mp4 .mkv .webm .avi .mov .flv .ts .mts .m2ts .m4v .mpg .mpeg .wmv .asf .3gp
-    .ogv .vob .rmvb .mxf .mp3 .flac .m4a .aac .wav .ogg .opus .wma .aiff .ac3
+    .ogv .vob .rmvb .mxf
 """.split())
+_MEDIA = VIDEO_EXTENSIONS.union(".mp3 .flac .m4a .aac .wav .ogg .opus .wma .aiff .ac3".split())
 
 
 def validate_media(uri):

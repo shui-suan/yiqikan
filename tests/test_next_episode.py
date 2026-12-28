@@ -5,7 +5,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "yiqikan"))
 from yqk import next_episode as ep
@@ -47,6 +47,23 @@ class Next(unittest.IsolatedAsyncioTestCase):
         self.b._owned = lambda: True
         with self.assertRaises(BridgeError):
             ep.request(self.b, dict(entry=3))
+
+    async def test_companion_movie_formats_and_stale_native_entry(self):
+        first = self.root / "短片 EP1.mts"
+        for name in (first.name, "短片 EP2.mp3", "短片 EP10.mxf"):
+            (self.root / name).write_bytes(b"movie")
+        (self.root / "短片 EP3.mkv").write_bytes(b"#EXTM3U\nhttps://example.invalid/")
+        self.b.m["path"] = str(first)
+        self.b._native_entry_matches = AsyncMock(return_value=False)
+        self.b.play = AsyncMock()
+        for engine in ("vlc", "mpc-hc", "mpc-be"):
+            self.b.engine = engine
+            found = await ep.request(self.b, dict(entry=3))
+            self.assertEqual(found["title"], "短片 EP10.mxf")
+            reply = await ep.request(self.b, dict(entry=3, token=found["token"]))
+            self.assertEqual(reply.code, "STALE_MEDIA")
+        self.b.play.assert_not_called()
+        self.assertEqual(self.b._native_entry_matches.await_count, 3)
 
     async def test_changed_on_disk(self):
         found = await ep.request(self.b, dict(entry=3))

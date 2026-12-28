@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
 from zipfile import ZipFile
@@ -31,6 +32,13 @@ async def daemon(folder, build):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    probe = await asyncio.to_thread(subprocess.run, [*cmd, "--preflight", "--port", str(port)],
+                                    cwd=folder, capture_output=True, timeout=8)
+    assert probe.returncode == 0 and not probe.stderr
+    assert json.loads(probe.stdout) == dict(status="ready", version=APP_VERSION, python313=True,
+                                           tls13_psk=True, key_file="new", bind="ready", health_interval=True)
+    assert not (folder / "yiqikan-room.key").exists()
+    print("PASS secure ZIP: PSK handshake in memory, temporary bind, no key created")
     proc = await asyncio.create_subprocess_exec(
         *cmd, "--port", str(port), "--health-interval", "1", cwd=folder, stdout=asyncio.subprocess.PIPE)
     try:

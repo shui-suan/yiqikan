@@ -152,6 +152,30 @@ async def exercise(host, guest, room, clip, *, multitrack=False):
     print("ok", guest.engine, "room pause, seek, resume, local offset, private bookmark and sleep", flush=True)
 
 
+async def sibling(guest, clip, room):
+    """The companion switches native files, with no side effects on the room."""
+    revision = room.rev
+    first = clip.with_name("星　夜 第 02 話.mkv")
+    second = clip.with_name("星　夜 第 10 話.mkv")
+    for path in (first, second):
+        shutil.copyfile(clip, path)
+    assert guest.snapshot()["player"]["capabilities"]["next_episode"]
+    await submit(guest, "open", input=str(first))
+    await until(lambda: guest.frame_ready and guest.m["path"] == str(first))
+    offer = await submit(guest, "control.next_episode", entry=guest.entry)
+    assert offer["episode"] == 10 and str(first.parent) not in str(offer)
+    before = guest.entry
+    answer = await submit(guest, "control.next_episode", entry=before, token=offer["token"])
+    assert answer["driver"] == guest.engine and answer["status"] == "loaded"
+    await until(lambda: guest.frame_ready and guest.entry != before and guest.m["path"] == str(second))
+    async with guest.mpv._lock:
+        status = await guest.mpv._remote.status()
+    assert status["loaded"] and not status.get("changed")
+    assert room.rev == revision
+    assert not (await submit(guest, "control.next_episode", entry=guest.entry))["available"]
+    print("ok", guest.engine, "EP2 -> EP10, native playback, no more siblings, room unchanged", flush=True)
+
+
 async def run(kind, exe, owner_cls, server_cls, multitrack=None):
     with TemporaryDirectory(prefix="yqk-engine-room-") as folder:
         root = Path(folder).resolve()
@@ -169,6 +193,7 @@ async def run(kind, exe, owner_cls, server_cls, multitrack=None):
             async with client(root, "owner", server.port, bridge=owner_cls) as (host, _), \
                     external(root, server.port, kind, exe) as guest:
                 await exercise(host, guest, server.rooms["test"], clip, multitrack=bool(multitrack))
+                await sibling(guest, clip, server.rooms["test"])
         finally:
             await server.stop()
 

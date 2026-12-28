@@ -60,6 +60,9 @@ input[type=color]::-webkit-color-swatch{border-radius:5px;border:0}
 .full{width:100%}
 .divider{border:none;border-top:1px solid var(--line);margin:14px 0}
 .caction{display:grid;gap:7px;margin-top:12px}
+.caction .row{gap:6px}
+.caction .row button{flex:1;padding-inline:4px;white-space:nowrap;gap:4px}
+#group-label{color:var(--muted);font-size:12px;font-weight:400}
 .artboard{padding:13px 16px;display:flex;flex-direction:column}
 #editor{display:grid;place-items:center;background:var(--paper);border:1px solid var(--line);border-radius:13px;padding:12px 8px;margin:10px 0;min-height:300px;overflow:hidden}
 #tile{position:relative;background:conic-gradient(var(--mat) 25%,var(--check) 0 50%,var(--mat) 0 75%,var(--check) 0) 0 0 / 24px 24px;box-shadow:0 0 0 1px var(--line)}
@@ -67,6 +70,14 @@ input[type=color]::-webkit-color-swatch{border-radius:5px;border:0}
 canvas{image-rendering:pixelated;display:block}
 #paint{cursor:crosshair;touch-action:none;user-select:none}
 #guide{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#seat-guide{pointer-events:none;position:absolute;inset:0;z-index:1;--tint:#21b39624;--edge:#0b947e}
+#seat-guide[data-close=true]{--tint:#ff70452b;--edge:#df541d}
+#seat-guide:before,#seat-guide:after{content:"";position:absolute;top:0;bottom:0;width:var(--margin);background:var(--tint);box-sizing:border-box}
+#seat-guide:before{left:0;border-right:2px dashed var(--edge)}
+#seat-guide:after{right:0;border-left:2px dashed var(--edge)}
+#seat-note{margin:0 0 10px;font-size:12px;color:var(--muted);text-wrap:pretty}
+#seat-status{font-weight:600;color:var(--tagtext)}
+.toptools{flex-wrap:wrap}
 #guide-tools{margin:10px 0 0;flex-wrap:wrap}
 #guide-tools input{min-width:60px;flex:1}
 #guide-tools output{min-width:32px;text-align:right}
@@ -150,7 +161,7 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
   .left{display:flex;flex-direction:column}
   .left .block{width:100%}
   .left .extra{padding:0 5px;border:none;background:none;box-shadow:none}
-  .left .extra h2{display:none}
+  .left .extra h2,#group-label{display:none}
   .extra .caction{display:flex;margin:0;flex-wrap:wrap;justify-content:center}
   .tools{grid-template-columns:repeat(4,minmax(0,1fr));margin:7px 0}
   .tools button{padding:2px;height:34px;gap:4px}
@@ -231,11 +242,13 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
     <p class="help hide-xs">点一个色块，选择新颜色，再点「整套换色」同步到所有帧。</p>
   </section>
   <section class="block extra">
-    <h2>帧操作</h2>
+    <div class="row between"><h2>帧操作</h2><span id="group-label"></span></div>
     <div class="caction">
-      <button id="fillrow" class="small">复制到本行空帧</button>
-      <button id="flip" class="small" data-icon="mirror">水平翻转</button>
-      <button id="clear" class="small ghost">清空当前帧</button>
+      <button id="copy-next" class="small" data-icon="next">复制到下一帧</button>
+      <div class="row"><button id="copy-group" class="small" title="复制到当前动作的另外两帧">复制到同组</button>
+      <button id="fillrow" class="small" aria-label="复制到本行空帧" title="复制到本行空帧，保留已有内容">只补空帧</button></div>
+      <div class="row"><button id="flip" class="small" title="水平翻转当前帧 · H" aria-keyshortcuts="H">水平翻转<kbd>H</kbd></button>
+      <button id="clear" class="small ghost">清空当前帧</button></div>
     </div>
   </section>
  </aside>
@@ -246,10 +259,12 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
       <button class="small ghost" id="undo" aria-label="撤销" title="撤销 · Ctrl Z" data-icon="undo"></button>
       <button class="small ghost" id="redo" aria-label="重做" title="重做 · Ctrl Shift Z" data-icon="redo"></button>
       <button class="small" id="grid" aria-pressed="false" data-icon="grid">网格</button>
+      <button class="small" id="seat" aria-pressed="false" data-icon="seat" title="查看满座时的建议边距，不影响导出">满座边距</button>
     </div>
   </div>
   <div class="row between import-only"><div class="row"><h2>像素底图预览</h2><span class="badge" id="draft-size"></span></div><small id="source-size"></small></div>
-  <div id="editor"><div id="tile"><canvas id="paint" aria-label="形象像素画布" tabindex="0"></canvas><canvas id="guide" hidden></canvas></div></div>
+  <div id="editor"><div id="tile"><canvas id="paint" aria-label="形象像素画布" tabindex="0"></canvas><canvas id="guide" hidden></canvas><div id="seat-guide" class="edit-only" hidden aria-hidden="true"></div></div></div>
+  <div class="row wrap between edit-only" hidden id="seat-note"><span id="seat-hint"></span><span id="seat-status" role="status"></span></div>
   <div class="import-only">
     <div class="row between"><h2>底图用色</h2><small id="draft-count"></small></div>
     <div id="draft-palette" class="sample"></div>
@@ -320,6 +335,8 @@ const icons = {
   fill:"M4 4l8 8M2 13 12 3l8 8-10 10ZM4 14h12M20 15q-5 6 0 6t0-6Z",
   pick:"m14 5 2-2 5 5-2 2-2-1L7 19l-4 1 1-4L14 6zM11 8l5 5",
   mirror:"M12 2v20M3 18h6V6zm18 0h-6V6z",
+  seat:"M3 4v16M21 4v16M8 4v3m0 4v2m0 4v3M16 4v3m0 4v2m0 4v3",
+  next:"M3 5h9v14H3zM8 12h13m-4-4 4 4-4 4",
   undo:"m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10h-4",
   redo:"m16 4 5 5-5 5m5-5H9a5 5 0 0 0 0 10h4",
   grid:"M3 3h18v18H3zm0 6h18M3 15h18M9 3v18m6-18v18",
@@ -453,6 +470,7 @@ function select(index) {
   selected = index; preview = Math.floor(index/3);
   $("choose").value = String(Math.floor(index/12));
   $("pose").value = String(preview);
+  $("group-label").textContent = directions[preview] + " · 3 帧";
   $("label").textContent = directions[preview] + " · " + (preview < 4 ? ["左步","站姿","右步"] : ["第 1 帧","第 2 帧","第 3 帧"])[index%3];
   const panels = $("frames");
   if (Number(panels.dataset.group) !== Math.floor(index/12)) {
@@ -481,14 +499,40 @@ function select(index) {
 function refresh() {
   $("undo").disabled = !undo.length; $("redo").disabled = !redo.length;
   $("paste").disabled = !copied;
+  const blank = !cells[selected].some(Boolean);
+  for (const id of ["copy-group","flip","fillrow"]) $(id).disabled = blank;
+  $("copy-next").disabled = blank || selected === cells.length - 1;
+  $("copy-next").title = selected === cells.length - 1 ? "已到最后一帧" :
+    "复制并切换到「" + directions[Math.floor((selected+1)/3)] + "」第 " + ((selected+1)%3+1) + " 帧";
   for (const b of $("frames").querySelectorAll("button")) {
     const i = Number(b.dataset.n);
     b.setAttribute("aria-pressed", i === selected);
     draw(b.firstElementChild, cells[i]);
   }
   draw($("paint"),cells[selected]);
+  seatGuide();
   syncPalette();
   show(selected);
+}
+// 8 seats at minimum zoom give each viewer around 34 columns, including lean.
+// Use the theatre's front/back pose measurements to estimate the integer scale.
+// This is only an editing guide. It must never touch the PNG or reference layer.
+function seatGuide() {
+  const guide = $("seat-guide");
+  if (guide.hidden) return;
+  let l=width, r=-1, t=height, b=-1;
+  for (const n of [1,10]) cells[n].forEach((v,i) => {
+    if (!(v & 255)) return;
+    const x=i%width, y=Math.floor(i/width);
+    l=Math.min(l,x); r=Math.max(r,x); t=Math.min(t,y); b=Math.max(b,y);
+  });
+  const zoom = r<0 ? 1 : Math.max(1,Math.min(Math.round(42/Math.max(12,b-t+1)),Math.floor(48/Math.max(8,r-l+1))));
+  const edge=Math.max(Math.ceil(width/6),Math.ceil((width-32/zoom)/2));
+  guide.style.setProperty("--margin",edge*100/width+"%");
+  const close = cells[selected].some((v,i) => (v&255) && (i%width < edge || i%width >= width-edge));
+  guide.dataset.close=String(close);
+  $("seat-hint").textContent="建议左右各留 "+edge+" 格 · 参考线不导出";
+  $("seat-status").textContent=close ? "有像素靠近邻座" : "当前帧未越线";
 }
 function scale() {
   const space = Math.max(120,$("editor").clientWidth - 20);
@@ -1127,6 +1171,12 @@ $("recolor").onclick = () => {
 };
 $("mirror").onclick = () => $("mirror").setAttribute("aria-pressed",mirrored=!mirrored);
 $("grid").onclick = () => $("grid").setAttribute("aria-pressed",$("tile").classList.toggle("grid"));
+$("seat").onclick = () => {
+  const show=$("seat-guide").hidden;
+  $("seat-guide").hidden=$("seat-note").hidden=!show;
+  $("seat").setAttribute("aria-pressed",show);
+  seatGuide();
+};
 $("play").onclick = play;
 $("choose").onchange = e => select(12*Number(e.target.value)+1);
 $("pose").onchange = e => { ++playId; show(Number(e.target.value)*3+1); };
@@ -1135,7 +1185,25 @@ $("redo").onclick = () => moveHistory(redo,undo);
 $("copy").onclick = () => { copied = cells[selected].slice(); $("paste").disabled=false; msg("已复制这一帧"); };
 $("paste").onclick = () => operation(frame => frame.set(copied));
 $("clear").onclick = () => operation(frame => frame.fill(0));
+$("copy-next").onclick = () => copyFrame(true);
+$("copy-group").onclick = () => copyFrame(false);
+function copyFrame(next) {
+  if (editing || photo || !cells[selected].some(Boolean)) return;
+  const start=selected-selected%3, dest=selected+1;
+  if (next && dest>=cells.length) return;
+  const targets=next ? [dest] : [start,start+1,start+2].filter(i=>i!==selected);
+  const different=targets.filter(i=>cells[i].some((v,j)=>v!==cells[selected][j]));
+  const painted=different.filter(i=>cells[i].some(Boolean));
+  const name="「"+directions[Math.floor((next?dest:selected)/3)]+"」";
+  const where=next ? name+"第 "+(dest%3+1)+" 帧" : name+"同组另外两帧";
+  if (painted.length && !confirm("复制到"+where+"将覆盖 "+painted.length+" 帧已有画面。继续吗？")) return;
+  ++playId;
+  if (different.length) operation(frame => { for (const n of different) cells[n].set(frame); });
+  if (next) select(dest);
+  msg(different.length ? "已复制到"+where+"，按 Ctrl+Z 撤销" : where+"与原帧相同");
+}
 $("flip").onclick = () => operation(frame => {
+  ++playId;
   for(let i=0;i<frame.length;i+=width) frame.subarray(i,i+width).reverse();
 });
 $("fillrow").onclick = () => operation(frame => {
@@ -1172,6 +1240,7 @@ document.addEventListener("keydown",e=>{
   if (ctrl && key==="z") (e.shiftKey ? $("redo") : $("undo")).click();
   else if (ctrl && key==="y") $("redo").click();
   else if (ctrl && key==="s") $("pack").click();
+  else if (!ctrl && key==="h" && !e.repeat) $("flip").click();
   else if (!ctrl && Object.hasOwn(map,key)) chooseTool(map[key]);
   else return;
   e.preventDefault();

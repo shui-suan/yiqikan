@@ -80,6 +80,88 @@ class AdmissionTests(unittest.TestCase):
                 self.assertNotIn(value, result.stdout + result.stderr)
 
 
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.key = Path(tmp.name).resolve() / "sensitive.key"
+        self.command = [sys.executable, "-B", "-X", "utf8", str(ROOT / "yiqikan_secure_server.py"),
+                        "--preflight", "--key-file", self.key.name]
+
+    def probe(self, *fields, exitcode):
+        result = subprocess.run([*self.command, *fields], cwd=self.key.parent, capture_output=True, timeout=10)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(result.returncode, exitcode)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        return json.loads(result.stdout)
+
+    @unittest.skipUnless(getattr(ssl, "HAS_PSK", False) and ssl.HAS_TLSv1_3, "TLS-PSK required")
+    def test_new_valid_busy_and_immediate_release(self):
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            port = listener.getsockname()[1]
+            status = self.probe("--port", str(port), exitcode=1)
+            self.assertIn(status["bind"], ("denied", "in_use"))
+            self.assertEqual(list(self.key.parent.iterdir()), [])
+        status = self.probe("--port", str(port), exitcode=0)
+        self.assertEqual(status, dict(status="ready", version=APP_VERSION, python313=True,
+                                      tls13_psk=True, key_file="new", bind="ready", health_interval=True))
+        self.assertEqual(list(self.key.parent.iterdir()), [])
+        original = (new_key() + "\r\n").encode("ascii")
+        self.key.write_bytes(original)
+        self.assertEqual(self.probe("--port", str(port), exitcode=0), {**status, "key_file": "valid"})
+        self.assertEqual(self.key.read_bytes(), original)
+        with socket.create_server(("127.0.0.1", port)):
+            pass
+
+    def test_invalid_config_and_private_arguments(self):
+        original = b"invalid private key"
+        self.key.write_bytes(original)
+        status = self.probe("--host", "private.host.invalid", "--health-interval", "3601", exitcode=1)
+        self.assertEqual(status, dict(status="unavailable", version=APP_VERSION,
+                                      python313=sys.version_info >= (3, 13), tls13_psk=ops.probe_tls(),
+                                      key_file="invalid", bind="invalid", health_interval=False))
+        self.assertEqual(self.key.read_bytes(), original)
+        for fields in (("--port", "private-value"), ("--check",), ("--secret-arg",)):
+            self.assertEqual(self.probe(*fields, exitcode=2), dict(status="invalid_arguments", version=APP_VERSION))
+
+    def test_python_without_ssl_still_returns_json(self):
+        bootstrap = ("import runpy,sys;sys.modules['ssl']=None;sys.path.insert(0,sys.argv[1]);"
+                     "runpy.run_module('yiqikan_secure_server',run_name='__main__')")
+        self.command = [sys.executable, "-B", "-X", "utf8", "-c", bootstrap, str(ROOT), "--preflight"]
+        self.assertEqual(self.probe(exitcode=1), dict(status="unavailable", version=APP_VERSION,
+                                                     python313=sys.version_info >= (3, 13), tls13_psk=False))
+
+    def test_no_resolution_or_connection(self):
+        with patch.object(socket, "getaddrinfo", side_effect=AssertionError("DNS")), \
+                patch.object(socket, "create_connection", side_effect=AssertionError("outbound")), \
+                patch.object(socket, "create_server") as listen:
+            self.assertEqual(ops.probe_bind("[::1]", 8999), "ready")
+            listen.assert_called_once_with(("::1", 8999), family=socket.AF_INET6, backlog=1)
+            listen.reset_mock()
+            for address, port in (("example.invalid", 8999), ("", 8999), ("127.0.0.1", 0),
+                                  ("127.0.0.1", 65536), ("[127.0.0.1]", 8999), ("ff02::1", 8999)):
+                self.assertEqual(ops.probe_bind(address, port), "invalid")
+            listen.assert_not_called()
+            with patch.object(ops.ssl, "HAS_PSK", False, create=True):
+                self.assertFalse(ops.probe_tls())
+
+    @unittest.skipIf(sys.version_info < (3, 13), "Standalone server requires Python 3.13")
+    def test_key_limits_and_non_files(self):
+        self.assertEqual(ops.probe_key(self.key.parent), "unavailable")
+        self.assertEqual(ops.probe_key(self.key / "nested"), "unavailable")
+        self.key.write_bytes(new_key().encode("ascii") + b" " * 257)
+        self.assertEqual(ops.probe_key(self.key), "invalid")
+        self.key.write_bytes(b"\xff")
+        self.assertEqual(ops.probe_key(self.key), "invalid")
+        if sys.platform == "win32":
+            self.assertEqual(ops.probe_key(Path(r"\\host.invalid\private\key")), "unavailable")
+            self.assertEqual(ops.probe_key(self.key.with_name("NUL")), "unavailable")
+        else:
+            link = self.key.with_name("link")
+            link.symlink_to(self.key)
+            self.assertEqual(ops.probe_key(link), "unavailable")
+
+
 async def until(predicate):
     async def wait():
         while not predicate():

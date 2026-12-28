@@ -71,6 +71,7 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(b.mpv, MpvIpc)
         self.assertTrue(all(b.snapshot()["player"]["capabilities"].values()))
         for name in ("vlc", "mpc-hc", "mpc-be"):
+            self.assertTrue(capabilities(name)["next_episode"])
             self.assertEqual(capabilities(name)["audio_tracks"], name != "vlc")
             self.assertEqual(capabilities(name)["audio_delay"], name == "vlc")
             self.assertFalse(capabilities(name)["sub_delay"])

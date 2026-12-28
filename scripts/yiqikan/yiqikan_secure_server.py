@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from collections import OrderedDict
+import errno
 import ipaddress
 import json
 import logging
@@ -10,10 +11,25 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat
 import sys
 
 from yqk.common import APP_VERSION, MAX_LINE, BridgeError, RateLimit, now
-from yqk.room_transport import context, new_key, port_number
+
+try:
+    import ssl
+except ImportError:
+    # A minimal Python build may omit _ssl. Avoid a traceback containing the
+    # install path even before room_transport can be imported.
+    if __name__ == "__main__" and ("--check" in sys.argv or "--preflight" in sys.argv):
+        report = {"status": "unavailable", "version": APP_VERSION}
+        if "--preflight" in sys.argv:
+            report.update(python313=sys.version_info >= (3, 13), tls13_psk=False)
+        print(json.dumps(report, separators=(",", ":")))
+        sys.exit(1)
+    raise
+
+from yqk.room_transport import context, key_bytes, new_key, port_number
 from yqk.server import Server
 
 
@@ -90,6 +106,8 @@ class Admission:
 
 class SecureServer(Server):
     """Standalone only. Embedded LAN servers keep the existing asyncio listener."""
+
+    OWNER_GRACE = 18.0  # Negotiated host continuity only on this TLS listener.
 
     def __init__(self):
         super().__init__()
@@ -217,6 +235,103 @@ def emit(status):
     print(json.dumps(status, separators=(",", ":")), flush=True)
 
 
+def probe_tls():
+    """Exercise both callbacks without ever opening a connection or loading the real PSK."""
+    try:
+        code = new_key()
+        a, b = ssl.MemoryBIO(), ssl.MemoryBIO()
+        client = context(code).wrap_bio(a, b, server_hostname="localhost")
+        server = context(code, server=True).wrap_bio(b, a, server_side=True)
+        for _ in range(8):
+            for endpoint in (client, server):
+                try:
+                    endpoint.do_handshake()
+                except ssl.SSLWantReadError:
+                    pass
+            if client.version() and server.version():
+                return client.version() == server.version() == "TLSv1.3" and client.session_reused
+    except (OSError, ValueError, BridgeError, AttributeError, NotImplementedError):
+        pass
+    return False
+
+
+def probe_key(path):
+    """Read at most one small regular file. Never create or replace a connection code."""
+    try:
+        path = path.absolute()
+        if os.name == "nt":
+            import ctypes
+            if (path.drive.startswith("\\\\") or not hasattr(os.path, "isreserved")
+                    or os.path.isreserved(path) or ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in (2, 3, 6)):
+                return "unavailable"
+        for part in (*reversed(path.parents), path):
+            try:
+                info = part.lstat()
+            except FileNotFoundError:
+                if part == path and os.access(path.parent, os.W_OK | os.X_OK):
+                    return "new"
+                return "unavailable"
+            if (stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return "unavailable"
+        if not stat.S_ISREG(info.st_mode):
+            return "unavailable"
+        with path.open("rb") as source:
+            data = source.read(257)
+        if len(data) > 256:
+            return "invalid"
+        key_bytes(data.decode("ascii").strip())
+        return "valid"
+    except (ValueError, BridgeError):
+        return "invalid"
+    except (OSError, ImportError):
+        return "unavailable"
+
+
+def probe_bind(host, port):
+    """Literal addresses only, so a local check cannot trigger a DNS lookup."""
+    try:
+        port = port_number(port)
+        if host.startswith("[") and host.endswith("]"):
+            addr = ipaddress.IPv6Address(host[1:-1])
+        else:
+            addr = ipaddress.ip_address(host)
+        if addr.is_multicast or "%" in host:
+            return "invalid"
+        family = socket.AF_INET6 if addr.version == 6 else socket.AF_INET
+        with socket.create_server((str(addr), port), family=family, backlog=1):
+            return "ready"
+    except (BridgeError, ValueError):
+        return "invalid"
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            return "in_use"
+        if isinstance(exc, PermissionError):
+            return "denied"
+        return "unavailable"
+
+
+def preflight(options):
+    runtime = sys.version_info >= (3, 13)
+    tls = probe_tls()
+    interval = 0 <= options.health_interval <= 3600
+    key = probe_key(options.key_file)
+    bind = probe_bind(options.host, options.port)
+    ok = runtime and tls and interval and key in ("new", "valid") and bind == "ready"
+    emit(dict(status="ready" if ok else "unavailable", version=APP_VERSION, python313=runtime,
+              tls13_psk=tls, key_file=key, bind=bind, health_interval=interval))
+    return 0 if ok else 1
+
+
+class ServerParser(argparse.ArgumentParser):
+    def error(self, message):
+        # Invalid types and unknown flags normally echo arbitrary command-line input.
+        if "--preflight" in sys.argv[1:]:
+            emit(dict(status="invalid_arguments", version=APP_VERSION))
+            self.exit(2)
+        super().error(message)
+
+
 async def run(options):
     port = port_number(options.port)
     tls = context(load_code(options.key_file), server=True)
@@ -257,13 +372,18 @@ async def run(options):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=SERVICE)
+    ap = ServerParser(description=SERVICE)
     ap.add_argument("--host", default="127.0.0.1", help="监听地址，默认只在本机运行")
     ap.add_argument("--port", default=8999, type=int, help="TCP 监听端口，默认 8999")
     ap.add_argument("--key-file", type=Path, default=Path("yiqikan-room.key"), help="连接码文件，首次启动自动生成")
-    ap.add_argument("--check", action="store_true", help="只检查本机加密运行环境，不监听、不访问连接码文件")
+    checks = ap.add_mutually_exclusive_group()
+    checks.add_argument("--check", action="store_true", help="只检查本机加密运行环境，不监听、不访问连接码文件")
+    checks.add_argument("--preflight", action="store_true",
+                        help="离线预检加密握手、连接码配置与监听端口，短暂试绑定后退出")
     ap.add_argument("--health-interval", type=int, default=0, help="每隔多少秒输出脱敏 JSON 摘要，0 为关闭")
     options = ap.parse_args()
+    if options.preflight:
+        return preflight(options)
     if not 0 <= options.health_interval <= 3600:
         ap.error("--health-interval 仅支持 0 到 3600 秒")
     if options.check:

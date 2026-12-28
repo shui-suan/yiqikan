@@ -129,7 +129,7 @@ def _sidecar(bridge, track):
     """Only reopen a local file the user picked or mpv loaded beside the movie."""
     caption = _caption(bridge, track)
     if caption:
-        return caption.original
+        return caption.original if caption.encoding else None
     path, movie = track.get("external-filename"), bridge.m.get("path")
     if not track.get("external") or not _local_path(path) or not _local_path(movie):
         return None
@@ -163,7 +163,9 @@ async def _load_caption(bridge, tracks, path, requested, secondary):
         await mpv.command("set_property", "file-local-options/sid", old["id"])
         return old["id"]
     loop = asyncio.get_running_loop()
-    caption = await loop.run_in_executor(None, subtitle_encoding.prepare, path, requested)
+    prepare = (subtitle_encoding.prepare_auto if old and (not previous or previous.automatic)
+               else subtitle_encoding.prepare)
+    caption = await loop.run_in_executor(None, prepare, path, requested)
     try:
         await _current(bridge, entry, source)
         if old and same_target(old.get("external-filename"), caption.path):
@@ -192,8 +194,7 @@ async def _load_caption(bridge, tracks, path, requested, secondary):
 
 async def restore(bridge):
     if (getattr(bridge, "engine", None) != "mpv" or "yiqikan-desktop-" not in str(bridge.mpv.path)
-            or type(bridge.entry) is not int or not bridge.m.get("path") or bridge.live_window.live
-            or bridge.is_substitute()):
+            or type(bridge.entry) is not int or not bridge.m.get("path") or bridge.live_window.live):
         return
     try:
         await asyncio.wait_for(_restore(bridge), 1.5)
@@ -207,9 +208,42 @@ def _by_type(raw, kind):
             and type(t.get("id")) is int and t["id"] > 0}
 
 
+async def _discover(bridge, tracks, saved):
+    """Open validated snapshots without selecting them or disturbing the secondary slot."""
+    mpv, entry, movie = bridge.mpv, bridge.entry, bridge.m["path"]
+    files = await asyncio.to_thread(subtitle_encoding.discover, movie)
+    first = None
+    for path, language in files:
+        if (any(same_target(t.get("external-filename"), path) for t in tracks.values())
+                or any(same_target(c.original, path) for c in bridge._caption_files.values())
+                or any(same_target(o.path, path) for o in bridge._overlays.values())):
+            continue
+        requested = saved["encoding"] if saved and saved["tag"] == track_preferences.tag({}, path) else "auto"
+        try:
+            caption = await asyncio.to_thread(subtitle_encoding.prepare_auto, path, requested)
+        except (BridgeError, OSError, ValueError):
+            continue
+        try:
+            await _current(bridge, entry, movie)
+            try:
+                await mpv.command("sub-add", caption.path, "auto", "本地字幕", language)
+            except MpvError:
+                continue  # one malformed caption must not hide the rest
+            new = _local_tracks(bridge, await _tracks(mpv))
+            for i, track in new.items():
+                if i not in tracks and same_target(track.get("external-filename"), caption.path):
+                    bridge._caption_files[i] = caption
+                    first = first or i
+            tracks = new
+        finally:
+            if not any(current is caption for current in bridge._caption_files.values()):
+                caption.close()
+    return tracks, first
+
+
 async def _restore(bridge):
     mpv, entry, source = bridge.mpv, bridge.entry, bridge.m["path"]
-    defaults, row = await track_preferences.read(bridge)
+    defaults, row = ({}, {}) if bridge.is_substitute() else await track_preferences.read(bridge)
     if not _local_path(source) and not row and not any(defaults.values()):
         return
     raw = await mpv.get("track-list")
@@ -220,22 +254,33 @@ async def _restore(bridge):
         await _current(bridge, entry, source)
         await mpv.command("set_property", "file-local-options/aid", audio)
     tracks = _local_tracks(bridge, _by_type(raw, "sub"))
-    if not tracks or any(not o.secondary for o in bridge._overlays.values()):
+    if any(not o.secondary for o in bridge._overlays.values()):
+        return
+    saved = row.get("subtitle")
+    first = None
+    if _local_path(source):
+        tracks, first = await _discover(bridge, tracks, saved)
+    if not tracks:
         return
     secondary = await mpv.get("secondary-sid")
     tracks.pop(secondary, None)
-    saved = row.get("subtitle")
-    wanted = track_preferences.choose(tracks, saved, defaults.get("subtitle"))
-    selected = wanted or await mpv.get("sid")
+    # The generated snapshot changes on every load. Match the original
+    # filename against the saved opaque tag, including after track reordering.
+    choices = dict(tracks)
+    for i, track in tracks.items():
+        if caption := _caption(bridge, track):
+            choices[i] = {**track, "external-filename": caption.original}
+    wanted = track_preferences.choose(choices, saved, defaults.get("subtitle"))
+    selected = wanted or await mpv.get("sid") or first
     if type(selected) is not int or selected not in tracks:
         return
     track = tracks[selected]
-    if saved and saved["tag"] != track_preferences.tag(track):
+    if saved and saved["tag"] != track_preferences.tag(choices[selected]):
         saved = None
     path = _sidecar(bridge, track)
     if path:
         selected = await _load_caption(bridge, tracks, path, saved["encoding"] if saved else "auto", secondary)
-    elif wanted:
+    elif wanted or selected == first:
         await _current(bridge, entry, source)
         await mpv.command("set_property", "file-local-options/sid", selected)
     if saved and await mpv.get("sid") == selected:
@@ -396,7 +441,7 @@ def _display(bridge, track, selected, secondary):
     return {"id": i, "selected": i == selected, "secondary": i == secondary,
             "language": _metadata(track.get("lang")), "codec": _metadata(track.get("codec")),
             "external": bool(track.get("external")), "can_recode": i != secondary and bool(_sidecar(bridge, track)),
-            "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.folder)}
+            "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.converted)}
 
 
 async def _control(bridge, kind, payload):
@@ -466,7 +511,7 @@ async def _control(bridge, kind, payload):
                 ids[index] = active
         return {"entry": entry, "visible": visible, "can_delay": can_delay, "delay": round(delay or 0, 3),
                 "secondary_id": secondary, "secondary_blocked": bool(bridge._overlays),
-                "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.folder),
+                "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.converted),
                 "tracks": [_display(bridge, tracks[i], selected, secondary) for i in ids]}
     except MpvError:
         raise BridgeError("SUBTITLE_FAILED", "播放器无法应用字幕，请检查字幕格式或重试")
