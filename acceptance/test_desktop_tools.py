@@ -15,8 +15,6 @@ import shutil
 import tempfile
 
 import test_hall_peers as peers
-from test_desktop_preview import check_region
-from test_desktop_wake import middle
 from test_desktop_dual import call, click, pages, released, rig
 from test_desktop_marks import open_tool
 
@@ -298,50 +296,24 @@ async def season(panel, player, folder, pipe):
     assert folder.name not in await panel.js(TEXT), "文件夹的名字和路径都不该出现"
     await both(panel, panel, "整季导入")
     print("通过  整季按 1、2、3、10 排好，没有打断播放。提示写着：", said)
-    await climb(panel, player, pipe)
+    await in_order(panel, player, pipe)
 
 
-async def climb(panel, player, pipe):
-    """把刚导入的四集排成一条路：点一下就好，放到片尾在画面上选，也能在片单里直接点。"""
-    stops = "Array.from(document.querySelectorAll('.sp-stop'),s=>Array.from(s.querySelectorAll('.yqk-row-title'),t=>t.textContent).join('/'))"
-    card = "!q('#yqk-next').hidden"
-    await click(panel, "[data-act=route-on]")
-    await panel.until("document.querySelectorAll('.sp-stop').length===3", 5)
-    assert await panel.js(stops) == ["带章节", "EP1/EP2", "盲盒"], await panel.js(stops)
-    text = await panel.js("q('.yqk-landing').innerText")
-    assert "EP3" not in text and "EP10" not in text, "盲盒里有谁，哪儿都不写"
-    assert await player.js("[last.local_title,last.paused]") == ["带章节.mkv", True], "只是排好，没有动正在放的"
-    await both(panel, panel, "路线-点一下就排好")
-
-    async def finish(title):
-        """跳到最后一秒，等它自己放到头。"""
+async def in_order(panel, player, pipe):
+    """一个人看就是照片单顺序放：没有岔路，也没有要点的东西，放完接着下一集。"""
+    names = "Array.from(document.querySelectorAll('#yqk-landing .yqk-row'),r=>r.querySelector('.yqk-row-title').textContent)"
+    order = await panel.js("personal.map(i=>i.id)")
+    for page in (panel, player):
+        assert not await page.js("document.body.innerText.includes('路线') || !!q('[data-act^=metro-],[data-act^=route-]') || !q('#yqk-metro').hidden")
+    await call(panel, "desktop.preferences", end="next", follow="ready")
+    for title in ("带章节.mkv", "EP1.mkv"):
         await player.until("last.local_title==='%s' && last.ready && !last.loading" % title, 10)
         await pipe.set("time-pos", await pipe.get("duration") - 1)
         await pipe.set("pause", False)
-        await player.until("last.ended", 9)
-
-    await finish("带章节.mkv")
-    await player.until(card + " && document.querySelectorAll('#yqk-next .sp-opt').length===2", 5)
-    await panel.until("document.querySelectorAll('.sp-fork .lit').length===2", 5)
-    await asyncio.sleep(.3)
-    await check_region(player, await middle(player, "#yqk-next"), cut=True)
-    await both(player, panel, "路线-片尾在画面上选")
-    await click(player, ".sp-opts > .sp-opt:last-child")
-    await player.until("last.local_title==='EP2.mkv' && last.ready && !last.loading && " + card.replace("!", "", 1), 10)
-    await panel.until("q('.sp-done')?.innerText.includes('带章节')", 5)
-    assert (await panel.js(stops))[1] == "EP2" and "EP1.mkv" in await panel.js("q('.sp-way ~ .yqk-rows').innerText"), "没选的那部回到下面"
-    # 不等片尾，在片单里点盲盒也行
-    await click(panel, ".sp-box .yqk-row-pick")
-    await player.until("['EP3.mkv','EP10.mkv'].includes(last.local_title)", 10)
-    await finish(await player.js("last.local_title"))
-    await panel.until("q('.sp-head')?.innerText.includes('今晚走完了')", 5)
-    assert await player.js(card) is False, "走完了就不再问"
-    report = (await call(panel, "spire.session", op="report"))["markdown"]
-    assert "遗憾岔路" in report and "月石 × 1" in report and "EP" not in report, report
-    await both(panel, panel, "路线-单人走完")
-    await click(panel, "[data-act=route-off]")
-    await panel.until("!q('.sp-way')", 5)
-    print("通过  四集排成三站走到底：片尾在画面上点，也能在片单里点，战报里没有本机文件名")
+    await player.until("last.local_title==='EP2.mkv' && last.ready && last.pos>.2", 12)
+    assert await panel.js("personal.map(i=>i.id)") == order and await player.js("q('#yqk-metro').hidden"), "放到哪都不改片单的顺序"
+    assert "EP3.mkv" in await panel.js(names)
+    print("通过  单人片单照顺序一集接一集，没有岔路，片单顺序没动")
 
 
 async def run(tmp, only=None):

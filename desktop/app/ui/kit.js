@@ -1,0 +1,117 @@
+/* 大画面选片共用的几样：没有封面时现排的海报、像素小人、弹簧、抽签的走法、很轻的提示音。 */
+(function (global) {
+  "use strict";
+  const { floor, round, ceil, min, max, abs, sin, cos, PI, hypot, pow } = Math;
+  const clamp = (v, a = 0, b = 1) => max(a, min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
+  const FONT = '"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif', NUM = 'Bahnschrift,"Segoe UI",sans-serif';
+  const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
+  const seeded = n => () => (n = (n * 16807) % 2147483647) / 2147483647;
+  const hash = text => { let n = 7; for (const c of text) n = (n * 131 + c.codePointAt(0)) % 2147483629; return n + 1; };
+
+  /** 弹簧：k 越大越紧，d 越小越弹。 */
+  class Spring {
+    constructor(x = 0, k = 170, d = 18) { this.x = this.to = x; this.v = 0; this.k = k; this.d = d; }
+    step(dt) { const n = ceil(dt / .008), h = dt / n; for (let i = 0; i < n; i++) { this.v += ((this.to - this.x) * this.k - this.v * this.d) * h; this.x += this.v * h; } return this.x; }
+    set(x) { this.x = this.to = x; this.v = 0; return this; }
+  }
+
+  // ---------------------------------------------------------------- 片名：只留认得出来的那一截，集数单独拿出来
+  const TAG = /\s*[[【(（](?=[^\]】)）]*(?:\d{3,4}[pi]\b|[xh]\.?26[45]|hevc|\bavc\b|\baac\b|flac|\d+ ?bit|\bweb|\bbd|内嵌|内封|[简繁][体中日繁]|\bch[st]\b|\bjp[st]c\b|\b[0-9a-f]{8}\b))[^\]】)）]*[\]】)）]/gi;
+  const RIP = /(?!^)[\s_-]+(?:(?:19|20)\d{2}[\s_-]+)?(?:\d{3,4}[pi]|blu-?ray|web-?(?:dl|rip)|bd-?rip|hd-?rip|uhd|remux)\b.*$/i;
+  function brief(name) {
+    const bare = name.replace(/\.(?:mkv|mp4|m4v|webm|avi|mov|wmv|flv|m2ts|ts|rmvb)$/i, "");
+    const cut = (/\s/.test(bare) || bare.split(".").length < 3 ? bare : bare.replace(/\./g, " ")).replace(TAG, "").replace(RIP, "").replace(/^\[(?!第?\d+[话集回]?\])[^\]]*\]\s*(?=[^\s[]|\[[^\]]*\]\s*\[)/, "").trim();
+    return cut.length > 1 ? cut : bare;
+  }
+  const EPISODE = [/[\s\-_·]*第\s*(\d{1,4})\s*[话話集回期]\s*/, /[\s\-_.]*\bS\d{1,2}\s*E(\d{1,3})\b\s*/i, /[\s\-_.]*\b(?:EP|E)\.?\s*(\d{1,3})\b\s*/i, /[\s\-_]+\[?(\d{2,3})(?:v\d)?\]?$/];
+  const PART = /^P(\d{1,4}) · (?:.+ · )?([^·]+)$/;              // B 站分 P 查到的名字：P2 · 长镜头 · 镜头背后
+  /** 「葬送的旅人 第 09 话」分成片名和 09。分不出来就没有集数。 */
+  function split(name) {
+    const text = brief(name), p = PART.exec(text);
+    if (p) return { name: p[2].trim(), ep: p[1], part: true };
+    for (const r of EPISODE) { const m = r.exec(text), rest = m && (text.slice(0, m.index) + " " + text.slice(m.index + m[0].length)).replace(/\s+/g, " ").replace(/^[\s\-_·:：]+|[\s\-_·:：]+$/g, ""); if (rest) return { name: rest, ep: m[1] }; }
+    return { name: text, ep: "" };
+  }
+
+  /** 是哪部剧的：集数前面那一截。只写了第几话、看不出剧名的，都当成同一部。 */
+  function series(name) {
+    const text = brief(name), p = PART.exec(text);
+    if (p) return p[2].trim();
+    for (const r of EPISODE) { const m = r.exec(text); if (m) return text.slice(0, m.index).replace(/[\s\-_·:：.]+$/, ""); }
+    return /^\d{1,4}$/.test(text) ? "" : text;
+  }
+
+  // ---------------------------------------------------------------- 海报：片名决定画什么、什么颜色，同一部剧每集一个样，只换数字
+  const W = 240, H = 340;
+  const INKS = [["#0b1636", "#3b5fa0", "#f3c6a0", "#fff"], ["#e2341f", "#ffae66", "#fff2da", "#fff"], ["#053338", "#11987b", "#c8ffe9", "#fff"], ["#f6b52a", "#ffd56a", "#1d2130", "#1d2130"], ["#0b74c4", "#86dcf3", "#ffffff", "#fff"], ["#3a0712", "#a21f39", "#ffd166", "#ffe9cf"], ["#271758", "#7657ec", "#ffb3e0", "#fff"], ["#f0ebdf", "#ff6a3d", "#1c2333", "#1c2333"], ["#0f2219", "#3f7d4e", "#f0e28a", "#fff"], ["#141821", "#39445c", "#ff6a26", "#fff"]];
+  const SCENES = [
+    (g, c, r) => { fade(g, c[0], c[1]); disc(g, W * (.45 + r() * .3), 216, 58 + r() * 12, c[2]); for (let j = 0; j < 3; j++) { g.fillStyle = shade(c[0], .9 - j * .28); g.beginPath(); g.moveTo(0, H); const y = 254 + j * 27, a = 9 + r() * 9, f = 30 + r() * 24, q = r() * 9; for (let x = 0; x <= W; x += 4) g.lineTo(x, y + sin(x / f + q) * a + sin(x / 17 + q) * 3); g.lineTo(W, H); g.fill(); } },
+    (g, c, r) => { fade(g, c[0], c[1]); disc(g, W / 2 + (r() - .5) * 50, 222, 64, c[2]); g.fillStyle = shade(c[0], .62); g.fillRect(0, 246, W, H); g.fillStyle = c[2]; for (let i = 0; i < 17; i++) { const w = 22 + r() * 96; g.globalAlpha = .75 - i * .038; g.fillRect(W / 2 - w / 2 + (r() - .5) * 70, 254 + i * 5.2, w, 2); } g.globalAlpha = 1; },
+    (g, c, r) => { g.fillStyle = c[0]; g.fillRect(0, 0, W, H); const left = r() < .5; for (let i = 0; i < 6; i++) { g.fillStyle = i % 2 ? c[0] : i % 4 ? c[2] : c[1]; g.beginPath(); g.arc(left ? 0 : W, H, 194 - i * 32, 0, 7); g.fill(); } },
+    (g, c, r) => { fade(g, c[1], c[0]); g.save(); g.translate(W / 2, H * .72); g.rotate(-.62 + r() * .2); for (let i = -6; i < 7; i++) { g.fillStyle = i % 3 ? c[2] : c[0]; g.globalAlpha = i % 3 ? .16 + r() * .22 : .5; g.fillRect(i * 38, -330, 14 + r() * 18, 700); } g.restore(); g.globalAlpha = 1; },
+    (g, c, r) => { fade(g, c[0], shade(c[1], .8)); const lit = floor(r() * 24); for (let j = 0; j < 6; j++) for (let i = 0; i < 4; i++) { const n = j * 4 + i; g.fillStyle = n === lit || r() < .12 ? c[2] : c[1]; g.globalAlpha = n === lit ? 1 : .26 + r() * .34; g.beginPath(); g.roundRect(20 + i * 52, 152 + j * 46, 40, 34, 7); g.fill(); } g.globalAlpha = 1; },
+    (g, c, r) => { fade(g, c[0], c[1]); for (let i = 0; i < 5; i++) { g.globalAlpha = .3 + r() * .3; g.fillStyle = i % 2 ? c[2] : c[1]; g.beginPath(); g.arc(40 + r() * 170, 190 + r() * 110, 34 + r() * 46, 0, 7); g.fill(); } g.globalAlpha = 1; g.strokeStyle = c[2]; g.lineWidth = 2; g.beginPath(); g.ellipse(W / 2, 236, 124, 40, -.3, 0, 7); g.stroke(); },
+    (g, c, r) => { g.fillStyle = c[1]; g.fillRect(0, 0, W, H); const x = W * (.3 + r() * .4), n = 14; g.fillStyle = c[0]; for (let i = 0; i < n; i++) { const a = PI + i / n * PI; g.globalAlpha = .75; g.beginPath(); g.moveTo(x, 300); g.lineTo(x + cos(a) * 480, 300 + sin(a) * 480); g.lineTo(x + cos(a + PI / n * .52) * 480, 300 + sin(a + PI / n * .52) * 480); g.fill(); } g.globalAlpha = 1; g.fillStyle = c[0]; g.fillRect(0, 298, W, 60); disc(g, x, 300, 44, c[2]); g.fillStyle = c[0]; g.fillRect(0, 300, W, 60); },
+    (g, c, r) => { fade(g, c[1], c[0]); for (let j = 0; j < 6; j++) { g.fillStyle = j % 2 ? c[2] : shade(c[0], 1.25); g.globalAlpha = j % 2 ? .22 : .7; g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W; x += 4) g.lineTo(x, 182 + j * 26 + sin(x / 26 + j * 1.3 + r()) * 10); g.lineTo(W, H); g.fill(); } g.globalAlpha = 1; },
+  ];
+  const fade = (g, a, b) => { const q = g.createLinearGradient(0, 0, 0, H); q.addColorStop(0, a); q.addColorStop(1, b); g.fillStyle = q; g.fillRect(0, 0, W, H); };
+  const disc = (g, x, y, r, c) => { g.fillStyle = c; for (const [k, a] of [[1.5, .08], [1.25, .12], [1, 1]]) { g.globalAlpha = a; g.beginPath(); g.arc(x, y, r * k, 0, 7); g.fill(); } g.globalAlpha = 1; };
+  const shade = (hex, k) => "#" + [1, 3, 5].map(i => clamp(round(parseInt(hex.slice(i, i + 2), 16) * k), 0, 255).toString(16).padStart(2, "0")).join("");
+  function wrap(g, text, room) {
+    const out = [""], bits = text.match(/[A-Za-z0-9'’&.:!?-]+\s*|\s+|./gu) || [];
+    for (const b of bits) { const line = out.at(-1) + b; if (!out.at(-1) || g.measureText(line.trimEnd()).width <= room) out[out.length - 1] = line; else out.push(b.trimStart()); }
+    return out.map(l => l.trimEnd()).filter(Boolean);
+  }
+  let grain = null;
+  const printed = new Map();
+  /** 按片名排一张，480×680。同一个片名每次都一样。 */
+  function poster(title) {
+    if (printed.has(title)) { const c = printed.get(title); printed.delete(title); printed.set(title, c); return c; }
+    const { name, ep } = split(title), n = hash(name), r = seeded(n), c = INKS[n % INKS.length], out = canvas(W * 2, H * 2), g = out.getContext("2d");
+    g.scale(2, 2);
+    SCENES[floor(n / 11) % SCENES.length](g, c, r);
+    g.fillStyle = c[3]; g.textBaseline = "alphabetic"; g.textAlign = "left";
+    let size = 62, lines = [];
+    for (; size > 15; size -= 3) { g.font = `900 ${size}px ${FONT}`; lines = wrap(g, name, W - 34); if (lines.length * size * 1.14 <= 124 && lines.every(l => g.measureText(l).width <= W - 34)) break; }
+    if (lines.length * size * 1.14 > 124) { lines = lines.slice(0, floor(124 / size / 1.14)); lines[lines.length - 1] = lines.at(-1).slice(0, -1) + "…"; }
+    if (lines.length > 1 && !/[A-Za-z]/.test(name) && !lines.at(-1).endsWith("…")) { const all = [...name], per = ceil(all.length / lines.length); lines = lines.map((_, i) => all.slice(i * per, i * per + per).join("")); }       // 每行字数匀一点，不落单
+    lines.forEach((l, i) => g.fillText(l, 17, 16 + size * .92 + i * size * 1.14));
+    if (ep) { g.font = `700 ${ep.length > 2 ? 66 : 84}px ${NUM}`; g.textAlign = "right"; g.fillText(ep, W - 15, H - 18); }
+    if (!grain) { grain = canvas(W, H); const q = grain.getContext("2d"), d = q.createImageData(W, H), s = seeded(5); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = s() < .5 ? 0 : 255; d.data[i + 3] = 9; } q.putImageData(d, 0, 0); }
+    g.drawImage(grain, 0, 0, W, H);
+    if (printed.size >= 40) printed.delete(printed.keys().next().value);
+    printed.set(title, out);
+    return out;
+  }
+
+  // ---------------------------------------------------------------- 小人：和放映厅同一套行走图
+  const ROW = { front: 0, left: 1, right: 2, back: 3, laugh: 4, clap: 5, heart: 7, shock: 9, cry: 11 };
+  const sheet = m => global.YqkSprites.preset(m?.look || global.YqkCast.lookOf(m?.name || ""));
+  /** 脚底在 (x, y)，k 是每格几个像素。sx、sy 是落地时压扁拉长。 */
+  function doll(g, s, row, step, x, y, k, sx = 1, sy = 1) {
+    const i = global.YqkSprites.cell(s, ROW[row], step);
+    g.save(); g.translate(x, y); g.scale(sx, sy); g.imageSmoothingEnabled = k * g.getTransform().d < .99;       // 缩到比原图还小时才糊一点，不然掉像素
+    g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, -s.w / 2 * k, -(s.h - 1.5) * k, s.w * k, s.h * k); g.restore();
+  }
+
+  /** 服务器给的抽签结果演到第几毫秒时亮着哪一个。越走越慢，最后正好停在中的那个。 */
+  function drawAt(result, ms) {
+    const n = result.weights.length;
+    if (!result.duration_ms) return { step: result.steps, at: result.winner - 1, over: true };
+    const p = clamp(ms / result.duration_ms), step = floor(result.steps * (1 - pow(1 - p, 2.7)) + 1e-6);
+    return p >= 1 ? { step: result.steps, at: result.winner - 1, over: true } : { step, at: (result.seed % n + step) % n, over: false };
+  }
+
+  // ---------------------------------------------------------------- 提示音：现场合成，很轻，能关
+  const KEY = "yqk.show.sound";
+  const Sound = {
+    ctx: null,
+    get on() { try { return localStorage.getItem(KEY) !== "off"; } catch (_) { return true; } },
+    set on(v) { try { localStorage.setItem(KEY, v ? "on" : "off"); } catch (_) { /* 只是记住习惯 */ } },
+    wake() { if (!this.on) return; try { this.ctx ||= new AudioContext(); this.ctx.resume(); } catch (_) { /* 没有声音设备 */ } },
+    tone(f, at, len, vol, slide = 1) { const c = this.ctx; if (!c || !this.on || c.state !== "running") return; const o = c.createOscillator(), v = c.createGain(), t = c.currentTime + at; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + len); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + .006); v.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(v).connect(c.destination); o.start(t); o.stop(t + len + .02); },
+    tick(k = 0) { this.tone(1500 + k * 500, 0, .035, .035); }, pop() { this.tone(420, 0, .12, .05, 1.9); }, ding() { [784, 1175, 1568].forEach((f, i) => this.tone(f, i * .07, .8, .04)); }, go() { this.tone(180, 0, .5, .055, 2.4); [523, 784].forEach((f, i) => this.tone(f, .08 + i * .06, .6, .035)); }, ping() { this.tone(980, 0, .22, .035, 1.25); },
+    close() { this.ctx?.close().catch(() => {}); this.ctx = null; },
+  };
+  global.YqkKit = { Spring, poster, brief, split, series, sheet, doll, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
+})(window);

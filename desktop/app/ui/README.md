@@ -32,13 +32,21 @@
 - `langs.js`：偏好设置里的默认语言。读写都走 `control.track_preferences`，页面不记每部片子的选择。
 - `replay.js`：陪看票。到没到点、答案是什么都由后端按进度送来，页面只画 `replay.cue` 和 `replay.updated`，文字一律用 `textContent`。旧的 `rev` 丢掉，倒回去会重新出现。换片前 `hold()` 提醒一次。放映厅里由 `hall.js` 的 `ghost()` 多摆一位半透明的小人，说得完就不出卡片。
 - `jump.js`：跳片头和撤销。跳转成功后叫 `seeked(from, to)`，不到 15 秒的不提示。能不能撤、剩几秒都问 `control.seek_state`，页面不自己记位置。
+- `episode.js`：下一集。自己看本机影片时，每部片子只用 `control.next_episode` 问一次，有就在播控上露出 `#yqk-btn-next`，点了才带着凭据去放。跟着房间、直播时不问。`STALE_MEDIA` 只重新问，不替人再点。放完的那句提示只在看得见的窗口说，换了片就收。
+- `tune.js`：画面、声音早晚、逐帧和循环，还有截图、夜里小声看、加载本机音轨。每一样按 `player.capabilities` 单独决定摆不摆，声音那几块读不到就整块拿掉。复制截图还要看 `st.shotClipboard`，没有就只剩「存成图片」。
 - `nitro.js`：默契加速。按下时记住会话、条目和轮次，每 500 毫秒续一次，松手、失焦、换轮次只发一次 `false`，出错不重试。
 - `netcheck.js`：连接诊断。弹层开着才每秒问一次，复制的只有后端给的 `text`。
 - `updater.js`：应用内更新的弹层，右下角的更新按钮也从这里取进度。只发 `window.update_start`、`window.update_install`、`window.update_cancel`，进度听 `window.update_progress`。失败只说原因，重试由用户点。`st.updates` 里没有 `phase` 是旧宿主，照旧打开发布页。
 - `parts.js`：插件市场的「组件」页，`window.state.components` 为真才有。打开时查一次 `window.components`，之后只听 `window.component_progress`，不轮询。要替换已有文件时先在原地问一句，确认了才带 `replace: true`。
-- `spire.js` 和 `spire.css`：放映路线，片单的另一种排法，没有单独的页面。`YqkSpire.create({ st, client, call, icon, esc, label, about, notify, play, changed, floor, laid, drives, card })` 返回的几样这样用：`door(scope)` 是列表标题上的「排成路线」；`draw(scope, row)` 给出一站一站的内容和用掉的编号，条目仍由 `ui.js` 的 `renderRow` 画，所以拖动、移除、进度线都和片单一样；`put`、`trade` 是拖到某一站上换位置；`settle(box, held)` 在片单整块重画后把塞盲盒的格子放回去。`card` 是片尾摆在画面下沿的 `#yqk-next`，带 `data-video-hole`，只有画面所在的那一页来摆和报「看完」（`drives()`）。层数、票数、抽中谁都以后端为准，写操作发一次就等新状态，2.5 秒没动静恢复，不重发。从片单里直接点了下一站那部，路线自己跟上。配色只用主题变量，不要给它单独的底纹。片单会整块重画，里面不放入场动画。真窗口验收用 `acceptance/test_desktop_route.py` 和 `test_desktop_tools.py --only season`。
+- `metro.js` 和 `metro.css`：今晚专线，盖在画面上的地铁线路图，只在房间里有，走 `room.coop` 和 `coop_signal`。`YqkMetro.create({ … })` 返回的几样这样用：`strip(wide)` 是入口（成员下面那一整条，或片单标题旁的小按钮）；`changed()` 在房间、片单或播放有变化时叫一声；`signal(d)` 收别人的荧光笔和提醒；`press(op, id)` 接 `data-act="metro-…"`；`visible` 和 `tonight()` 给散场小票用。
+  - 站数、票数、扳到哪边、抽中谁都以后端为准。写操作带当前的 `round`，发一次就等新状态，2.5 秒没动静恢复按钮，`STALE_*` 一律不补发。`result` 早就在手里，道岔没停稳之前不把片名写出来。
+  - 只有画面所在的那一页来演和推进（`drives()`），另一页点了入口就用 `localStorage` 的 `yqk.metro.call` 叫它打开。放映窗收着、什么都没在放时才在面板里开。
+  - 房主那一页负责换片：`path` 里定了就发一次 `room.select`，等房间的钟换了新的 `rev`、新影片真的就绪，再替房间按一次播放。`room.select` 之后房间总是停着的，太早按会被旧的 `rev` 挡掉。
+  - `sketch()` 排草图：先把同一个人加的、同一部剧的影片排成队，每个路口从各队的头上各取一部，所以谁的先后都不打乱。`chart()` 把每站摆到坐标上。两个都是纯函数，网页检查直接拿来跑随机片单。
+  - 整张图画在一张画布上，每帧脚本约 0.15 毫秒。键盘和读屏用 `.mt-read` 里看不见的替身按钮，位置跟着镜头走。镜头要给底下的按钮留地方，底栏的高度在按钮换了或窗口变了时才重新量。心跳不能打断正在演的那一段（`acting`）。
+  - `kit.js`：线路图用的绘图小件，有弹簧、提示音、自动排的海报和小人，`YqkKit` 导出。没有封面时海报按片名自动排版，接上封面接口后换成图片即可。
 - 每秒一次的进度更新只走 `controls.js` 的 `tick()`，跟着进度变的字要放在那里，`update()` 不会每秒都跑。
-- 音轨和字幕时间在 `controls.js` 的弹层里。打开弹幕、字幕、音轨这组菜单时才查 `control.audio_tracks`，不到两条不显示。字幕时间只在 `can_delay` 为真时出现，每按一下按顺序发一次 `step`，以后端返回的 `delay` 为准。
+- 音轨和字幕时间在 `controls.js` 的弹层里。打开弹幕、字幕、音轨这组菜单时才查 `control.audio_tracks`，不到两条不显示。字幕时间只在 `can_delay` 为真时出现，每按一下按顺序发一次 `step`，以后端返回的 `delay` 为准。第二条字幕（「放上方」）走 `control.secondary_subtitle`，后端回的是整份状态，直接拿来重画；弹幕占着时说明原因，不替用户停弹幕。
 - `keys.js`：快捷键和手势速查，只有一张表和小图，不监听按键。`YqkKeys.html({ seats, single })` 给出内容，放映窗里由 `controls.js` 的弹层显示（`tools.show("keys")`，摆在画面正中并挖孔），面板里是抽屉 `keys`。改了快捷键要同时改这张表。
 - 下拉框在 `ui.css` 末尾统一：面板里用可定制的 `appearance: base-select`，列表跟着主题走。放映窗里列表会被原生画面盖住，保留系统自带的。列表展开时按键归它，`ui.js` 不再处理。
 - `explode.js`、`explode-fx.js` 和 `explode.css`：中键拆解。`YqkExplode.mount({ shell, slot, st, client, motion, icon, avatar, snapshot, screens, go, changed })` 返回 `{ active, toggle(x, y, edit), abort(), destroy() }`。拆开时照原层级抄一份副本，拆成散件悬在四周，中间排出 `screens()` 给的卡片。怎么拆由 `explode-fx.js` 里的特效决定，现有爆炸、斩击、碎屏、黑洞、扫描、翻牌六种。有 `cut` 的特效按多边形切，每块只抄露得出来的部分，其余按控件拆成至多约 60 件。`part`、`twin`、`card`、`marks` 分别给出散件、背面或线框、卡片和光效的关键帧，第一帧必须是原样，收场时全部倒放，全程不超过 1.2 秒。力量感靠节奏：先收一下，命中时停一拍，再一下子冲出去，卡片落地要砸。不要整片的闪光，忽然一亮很突兀。`hits` 写命中的时刻、力度和方向，由 `quake` 合成整个场景的震动。`bits` 是火花和碎屑，位置只由时间算出，画在一张画布上，倒放时会自己飞回去。启动 2.5 秒后 `warm` 在角落几个像素里把各种光效先画一遍，免得头一次拆开时显卡现编绘制程序而卡顿。加一种特效只要在 `EFFECTS` 里添一项。选择存在 `localStorage["yqk.boom.fx"]`，`random` 每次换一种。卡片落定后会取消入场动画，字平放在整像素上，卡片及其父级不能再带 3D、缩放或循环动画，否则字会糊。漂浮和视差只给散件和卡片背后的底板。真正的界面不位移，只设 `inert`。视频先取一张静帧，副本画好一帧后才用 `client.setVideoCover(true)` 盖住原生窗口，收场后再露出来。选同一扇窗口的界面时，先切好底下的真界面，再从卡片的位置开洞放大到整窗。`side` 不为 `undefined` 表示界面在另一扇窗口，卡片朝那边飞出，当前窗口拼回原样。放映窗通过 `window.go { to }` 请宿主叫出面板，宿主把 `window.go` 事件转给面板页，由 `ui.go(id)` 切过去。画面上的中键由宿主以 `window.gesture { kind: "middle" }` 传来。锁定、画中画、拖放、断线和收起窗口时不拆或立即收场。减少动态效果时没有散件，卡片直接出现。用户自选的卡片和顺序存在 `localStorage["yqk.boom"]`，格式为 `{ order, on }`，由各窗口共用。`screens()` 给出全部能放的卡片：`extra` 表示默认不显示，`when` 是现在不能用的原因。拆开后点「自定义」，或从「偏好设置 → 中键切换界面」进入，可以加减、拖动排序或用 `Shift+←/→` 移动，至少保留一张。
@@ -58,7 +66,7 @@
 - `icons.js`：本地细描边 SVG 图标与字母圆形头像生成器（零外部依赖）。
 - `ui.js`：正式 UI 模块，导出 `window.YqkUI.mount(root, client)`，返回：
   ```js
-  { unmount, refresh, isSwitching, hall, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, go, openJoinWithInvite, dropUrl, folderImported, askFolder, openUrlWithValue }
+  { unmount, refresh, isSwitching, hall, closeDrawer, getState, setTheme, setDropState, resolveDropMode, resolveDropTarget, openBrowse, openPlayer, go, openJoinWithInvite, dropUrl, folderImported, listFailed, voiceLoaded, askFolder, openUrlWithValue }
   ```
 - `mock-client.js` & `preview.html`：独立离线演示入口（正式 `desktop/app/index.html` 不引入）。
 

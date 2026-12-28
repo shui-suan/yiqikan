@@ -36,7 +36,7 @@
     return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
-  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "" }) {
+  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", covered = () => false }) {
     const { ACTS, WHEEL, lookOf } = global.YqkCast, RING = global.YqkStage.RING;
     const prefs = load(), abort = new AbortController(), quiet = global.matchMedia("(prefers-reduced-motion: reduce)");
     const on = (node, name, fn, more) => node.addEventListener(name, fn, { signal: abort.signal, ...more });
@@ -524,9 +524,9 @@
       return { t: "ticket", title, when: d.getFullYear() + "." + two(d.getMonth() + 1) + "." + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()),
         people: names.length > 6 ? names.slice(0, 5).join("、") + " 等 " + names.length + " 人" : names.join("、"), counts, moment: [moment, tonight()].filter(Boolean).join(" · ") };
     }
-    /** 真正放完了才给。一会儿就接着放下一部的话，不挡着。 */
+    /** 真正放完了才给。一会儿就接着放下一部的话，不挡着；画面被线路图盖着时，等图收起来再给。 */
     function stub() {
-      const over = applied === "room" && st.playback.loaded && !st.playback.live && atEnd() && !loading();      // 直播断了不算散场
+      const over = applied === "room" && st.playback.loaded && !st.playback.live && atEnd() && !loading() && !covered();      // 直播断了不算散场
       if (over === ended) return;
       ended = over;
       clearTimeout(ticketTimer);
