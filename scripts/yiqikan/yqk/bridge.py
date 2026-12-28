@@ -1589,7 +1589,7 @@ class Bridge:
             if kind == "control.screenshot":
                 from .local_inputs import capture
                 return await capture(self, payload)
-            return await subtitles.control(self, kind, payload)
+            return await subtitles.control(self, kind, payload, local_names=local_names)
         if kind == "hello":
             return {"mode": "live", "mpv_running": True, "instance_id": self.instance_id,
                     "bridge_version": APP_VERSION, "snapshot": self.snapshot(local_names=local_names)}
@@ -1629,7 +1629,7 @@ class Bridge:
                 return await self._bookmark(kind[9:], payload)
             if kind.startswith("sleep."):
                 return await self.sleep_timer.command(kind[6:], payload)
-            return await subtitles.control(self, kind, payload)
+            return await subtitles.control(self, kind, payload, local_names=local_names)
         if kind == "plugin.list":
             return {"plugins": self.plugin_states()}
         if kind.startswith("market."):
@@ -1662,7 +1662,7 @@ class Bridge:
                 raise BridgeError("BAD_REQUEST", "请在桌面播放器中设置字幕")
             if "encoding" in payload and "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
-            return await subtitles.control(self, kind, payload)
+            return await subtitles.control(self, kind, payload, local_names=local_names)
         if kind == "plugin.toggle":
             pid = payload.get("plugin_id")
             if not isinstance(pid, str) or type(payload.get("enabled")) is not bool:

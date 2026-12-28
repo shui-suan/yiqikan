@@ -47,11 +47,17 @@ async def local_media(b, root, ass):
     assert state == await submit(b, "control.audio_file", entry=entry, path=audio)
     assert state == await submit(b, "control.audio_tracks")
     assert len(state["tracks"]) == 3 and state["tracks"][2]["selected"]
-    assert "私人" not in str(state) and str(root) not in str(state)
+    assert [t.get("local_title") for t in state["tracks"]] == [None, None, Path(audio).name]
+    assert root.name not in str(state) and str(state).count("私人") == 1
     await asyncio.sleep(.2)
     assert await m.get("audio-params/samplerate") == 8000
     await submit(b, "control.audio_track", entry=entry, id=1)
     assert state == await submit(b, "control.audio_track", entry=entry, id=3)
+    alt = make_wave(root / "私人 讲评.WAV")
+    pair = await submit(b, "control.audio_file", entry=entry, path=alt)
+    assert [t.get("local_title") for t in pair["tracks"]] == [None, None, Path(audio).name, Path(alt).name]
+    assert pair["tracks"][-1]["selected"] and root.name not in str(pair)
+    assert await submit(b, "control.audio_tracks") == pair
 
     extra = root / "私人 翻译.srt"
     extra.write_text("1\n00:00:00,000 --> 00:00:07,000\n译文\n", encoding="utf-8")
@@ -61,7 +67,9 @@ async def local_media(b, root, ass):
     primary = await m.get("sid")
     state = await submit(b, "control.secondary_subtitle", entry=entry, id=secondary)
     assert not state["secondary_blocked"] and state["secondary_id"] == secondary
-    assert "私人" not in str(state) and "私人" not in str(b.snapshot())
+    assert {t["id"]: t["local_title"] for t in state["tracks"]} == {primary: "source.srt", secondary: extra.name}
+    assert root.name not in str(state) and str(state).count("私人") == 1
+    assert "私人" not in str(b.snapshot(local_names=True))
     await m.command("seek", 2, "absolute+exact")
     await asyncio.sleep(.2)
     assert await m.get("sub-text") == "Before" and await m.get("secondary-sub-text") == "译文"
@@ -86,7 +94,7 @@ async def local_media(b, root, ass):
         else:
             raise AssertionError("secondary subtitle command replaced danmaku")
         assert await m.get("sid") == primary and await m.get("secondary-sid") == overlay
-    print("ok  bilingual cues, both directions of danmaku exclusion and a local 8000 Hz WAV")
+    print("ok  two external WAV labels, bilingual labels, danmaku exclusion and local 8000 Hz WAV")
 
 
 async def exercise(b, root):
@@ -181,11 +189,13 @@ async def in_room(owner, peer, room, url, sub):
     revision = room.rev
     try:
         await submit(peer, "control.audio_track", entry=peer.entry, id=2)
-        await submit(peer, "control.audio_file", path=str(sub.parent / "私人 配音.WAV"))
+        audio = await submit(peer, "control.audio_file", path=str(sub.parent / "私人 配音.WAV"))
+        assert audio["tracks"][-1]["local_title"] == "私人 配音.WAV"
         await submit(peer, "control.subtitle_file", entry=peer.entry, path=str(sub.parent / "私人 翻译.srt"))
         secondary = await peer.mpv.get("sid")
         await submit(peer, "control.subtitle_file", entry=peer.entry, path=str(sub))
-        await submit(peer, "control.secondary_subtitle", entry=peer.entry, id=secondary)
+        caps = await submit(peer, "control.secondary_subtitle", entry=peer.entry, id=secondary)
+        assert {t["local_title"] for t in caps["tracks"]} == {sub.name, "私人 翻译.srt"}
         await submit(peer, "control.subtitle", entry=peer.entry, step=-.25)
         await asyncio.sleep(.55)
     finally:
@@ -194,9 +204,12 @@ async def in_room(owner, peer, room, url, sub):
     assert await peer.mpv.get("secondary-sid") == secondary
     assert await owner.mpv.get("aid") == 1 and await owner.mpv.get("sub-delay") == 0
     assert not await owner.mpv.get("sid") and not await owner.mpv.get("secondary-sid")
+    for view in (peer.snapshot(local_names=True), owner.snapshot(local_names=True),
+                 await b.on_call("diagnostics", {}), await a.on_call("diagnostics", {})):
+        assert "私人" not in str(view) and sub.name not in str(view)
     assert not any(msg.get("t") in ("ctl", "pl_add", "pl_select") for msg in outgoing)
     assert all(label not in str(outgoing) for label in (
-        sub.name, "私人", "private-code", "sub-delay", "audio_track", "audio_file", "secondary_subtitle"))
+        sub.name, "私人", "local_title", "private-code", "sub-delay", "audio_track", "audio_file", "secondary_subtitle"))
     assert room.rev == revision and not room.paused
     assert b._on_current() and a._on_current() and not b.private
     print("ok  follower changed audio and caption timing locally in a host-only room")

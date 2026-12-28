@@ -123,40 +123,46 @@ class Driver(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows job objects")
     def test_job_cleanup_after_success_failure_and_timeout(self):
-        import ctypes
-        from ctypes import wintypes
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.OpenProcess.restype = wintypes.HANDLE
-        # The child inherits stdout and would outlive a finished test driver.
-        # Poll the process via a real handle, never send a signal by PID.
-        child = self.work / "child"
-        code = """import subprocess, sys, time
+        import _winapi
+
+        def assert_exited(pid):
+            # Job accounting can reach zero before the process handle signals.
+            # Bound the wait well below the 30 s sleeper's natural lifetime.
+            try:
+                handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+            except OSError as exc:
+                self.assertEqual(exc.winerror, 87)  # ERROR_INVALID_PARAMETER: PID no longer exists
+            else:
+                try:
+                    self.assertEqual(_winapi.WaitForSingleObject(handle, 5000), _winapi.WAIT_OBJECT_0,
+                                     f"test process {pid} still running after job cleanup")
+                finally:
+                    _winapi.CloseHandle(handle)
+
+        # The nested child inherits stdout and would outlive a finished test driver.
+        pids = self.work / "pids"
+        code = """import os, subprocess, sys, time
 flags = subprocess.CREATE_BREAKAWAY_FROM_JOB if sys.argv[2] == 'browser' else 0
 p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], creationflags=flags)
 with open(sys.argv[1], 'w') as f:
-    f.write(str(p.pid))
+    print(os.getpid(), p.pid, file=f)
 if sys.argv[2] == 'timeout':
     time.sleep(30)
 sys.exit(0 if flags else int(sys.argv[2]))
 """
         for mode in ("0", "3", "timeout", "browser"):
             with self.subTest(mode=mode):
-                child.unlink(missing_ok=True)
-                cmd = [*verify.PY, "-c", code, str(child), mode]
+                pids.unlink(missing_ok=True)
+                cmd = [*verify.PY, "-c", code, str(pids), mode]
                 kwargs = dict(env=os.environ.copy(), cwd=self.work, timeout=2, browser=mode == "browser")
                 if mode == "timeout":
                     with self.assertRaises(subprocess.TimeoutExpired):
                         verify.run_program(cmd, **kwargs)
                 else:
                     self.assertEqual(verify.run_program(cmd, **kwargs).returncode, 3 if mode == "3" else 0)
-                handle = kernel.OpenProcess(0x100000, False, int(child.read_text()))
-                if handle:
-                    try:
-                        self.assertEqual(kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0), 0)
-                    finally:
-                        kernel.CloseHandle(wintypes.HANDLE(handle))
-                else:
-                    self.assertEqual(ctypes.get_last_error(), 87)  # No such PID
+                command, child = map(int, pids.read_text().split())
+                assert_exited(command)
+                assert_exited(child)
 
     @unittest.skipUnless(os.name == "nt", "Windows job objects")
     def test_job_setup_failure_never_starts_unowned_program(self):

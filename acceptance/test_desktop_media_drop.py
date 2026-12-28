@@ -88,6 +88,9 @@ async def check(root, app):
     stale = await choose(app, "window.open_audio", {}, audio, switch)
     assert stale == {"error": "STALE_MEDIA"}, stale
     assert len((await player.js(tracks))["tracks"]) == len(initial)
+    # Only the dedicated desktop track reply may contain the selected basename.
+    selected, = [t for t in active["tracks"] if t["selected"]]
+    assert selected.pop("local_title") == audio.name
     public = app.log() + json.dumps(active, ensure_ascii=False)
     for page in {app, player}:
         public += await page.js("JSON.stringify([demo.play,demo.events])")

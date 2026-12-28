@@ -11,7 +11,8 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts' / 'yiqikan'))
 from yqk import subtitles
 from yqk.bridge import Bridge
-from yqk.common import BridgeError
+from yqk.common import MAX_LINE, BridgeError
+from yqk.control import answer, frame
 from yqk.mpvipc import MpvError
 
 
@@ -69,6 +70,77 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         state = await self.call("audio_track", entry=17, id=499)
         self.assertEqual(len(state["tracks"]), 128)
         self.assertEqual([t["id"] for t in state["tracks"] if t["selected"]], [499])
+
+    async def test_desktop_only_original_names_and_opt_out(self):
+        self.b._local_names = True
+        self.b._overlays.clear()
+        root = Path.cwd() / "private-dir"
+        original, copy = root / "片名.繁中.srt", root / "yqk-sub-copy" / "caption.srt"
+        other = root / "Subtitles" / "片名.日本語.ASS"
+        self.b._caption_files = {
+            1: subtitles.subtitle_encoding.Caption(str(original), str(copy), "Big5", "auto")
+        }
+        for item, path in zip(self.tracks[3:], (copy, other)):
+            item.update(external=True, title="not a name", **{"external-filename": str(path)})
+        self.tracks[2].update(external=True, **{"external-filename": str(root / "配音 2.FLAC")})
+        audio = await self.call("audio_tracks")
+        subs = await self.call("subtitles")
+        self.assertEqual([t.get("local_title") for t in audio["tracks"]], [None, "配音 2.FLAC"])
+        self.assertEqual([t["local_title"] for t in subs["tracks"]], [original.name, other.name])
+        self.assertTrue(subs["tracks"][1]["secondary"])
+        self.assertNotIn("local_title", str(self.tracks))
+        for marker in ("private-dir", "caption.srt", "not a name", "Subtitles", "Bearer"):
+            self.assertNotIn(marker, str((audio, subs)))
+        for origin in ("plugin:sync", "entry:browser-ext", "entry:panel"):
+            for kind in ("audio_tracks", "subtitles"):
+                with self.assertRaises(BridgeError):
+                    await Bridge.command(self.b, "control." + kind, {}, origin)
+        self.b._local_names = False
+        for kind in ("audio_tracks", "subtitles"):
+            self.assertNotIn("local_title", str(await self.call(kind)))
+        self.b._local_names, self.b.engine = True, "mpc-hc"
+        self.b.capabilities = {"audio_tracks": True}
+        self.assertNotIn("local_title", str(await self.call("audio_tracks")))
+
+    async def test_no_untrusted_or_stale_filename_in_labels(self):
+        self.b._local_names = True
+        root = Path.cwd() / "private-dir"
+        for item, kind, ext in ((self.tracks[1], "audio_tracks", ".mp3"), (self.tracks[3], "subtitles", ".srt")):
+            item["title"] = "fake" + ext
+            item["external-filename"] = str(root / ("private" + ext))
+            self.assertNotIn("local_title", str(await self.call(kind)))  # embedded
+            item["external"] = True
+            for name in ("https://example.org/file?token=x", "file:///private", "//host/share/private",
+                         r"\\server\share\private", r"\\?\C:\private", "private", str(root / ".." / "private"),
+                         str(root / "bad:ads"), str(root / "bad\nname"), str(root / "bad\u202ename")):
+                with self.subTest(kind=kind, name=name):
+                    item["external-filename"] = name + ext
+                    self.assertNotIn("local_title", str(await self.call(kind)))
+        sub = self.tracks[3]
+        sub["external-filename"] = str(root / "yqk-sub-other" / "caption.srt")
+        self.b._caption_files = {1: subtitles.subtitle_encoding.Caption(
+            str(root / "old.srt"), str(root / "yqk-sub-before" / "caption.srt"), "Big5", "auto")}
+        self.assertNotIn("local_title", str(await self.call("subtitles")))
+
+    async def test_long_utf8_labels_fit_one_frame_and_keep_active_tracks(self):
+        self.b._local_names = True
+        self.b._overlays.clear()
+        self.state.update({"sid": 129, "secondary-sid": 130, "aid": 130})
+        for kind, action, ext in (("sub", "subtitles", ".srt"), ("audio", "audio_tracks", ".wav")):
+            self.tracks[:] = [
+                dict(id=i, type=kind, lang="z" * 16, codec="x" * 16, external=True,
+                     **{"external-filename": str(Path.cwd() / ("集" * 245 + str(i) + ext))})
+                for i in range(1, 131)]
+            result = await self.call(action)
+            rows = result["tracks"]
+            self.assertEqual(len(rows), 128)
+            self.assertLess(len(frame(answer("request", result))), MAX_LINE)
+            self.assertTrue(any("local_title" not in row for row in rows))
+            for row in rows:
+                if row["selected"] or row.get("secondary"):
+                    self.assertEqual(row["local_title"], "集" * 245 + str(row["id"]) + ext)
+            self.assertEqual({row["id"] for row in rows if row["selected"] or row.get("secondary")},
+                             {129, 130} if kind == "sub" else {130})
 
     async def test_audio_selection_and_origin(self):
         for origin in ("entry:panel", "plugin:sync", "entry:other"):

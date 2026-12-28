@@ -1,4 +1,4 @@
-"""Audio, captions and overlays. Source filenames stay between the bridge and player."""
+"""Audio, captions and overlays. Only desktop track replies may include local basenames."""
 from __future__ import annotations
 
 import asyncio
@@ -8,9 +8,10 @@ import os
 import re
 
 from . import subtitle_encoding, track_preferences
-from .common import BridgeError, as_number
+from .common import MAX_LINE, BridgeError, as_number
 from .media import same_target
 from .mpvipc import MpvError
+from .queue_store import local_filename
 
 log = logging.getLogger("yiqikan.subtitles")
 
@@ -114,7 +115,8 @@ async def _current(bridge, entry, path):
 
 def _caption(bridge, track):
     item = getattr(bridge, "_caption_files", {}).get(track["id"])
-    if item and same_target(track.get("external-filename"), item.path):
+    source = track.get("external-filename")
+    if item and _local_path(source) and same_target(source, item.path):
         return item
     return None
 
@@ -144,6 +146,40 @@ def _sidecar(bridge, track):
 def _local_tracks(bridge, tracks):
     managed = {o.track for o in bridge._overlays.values()}
     return {i: t for i, t in tracks.items() if i not in managed}
+
+
+def _track_filename(bridge, track):
+    """Use the source of an actual external track, never mpv's free-form title."""
+    path = track.get("external-filename")
+    if track.get("external") is not True or not _local_path(path):
+        return ""
+    if track["type"] == "sub":
+        # Re-encoded and auto-discovered tracks refer to private snapshots.
+        caption = _caption(bridge, track)
+        if caption:
+            path = caption.original
+        elif (os.path.splitext(path)[1].lower() not in subtitle_encoding.EXTENSIONS
+              or os.path.basename(os.path.dirname(path)).startswith("yqk-sub-")):
+            return ""
+    elif os.path.splitext(path)[1].lower() not in AUDIO_EXTENSIONS:
+        return ""
+    if not _local_path(path) or ".." in path.replace("\\", "/").split("/"):
+        return ""
+    return local_filename(path)
+
+
+def _local_labels(bridge, rows, tracks):
+    """Decorate fresh reply rows only. Never mutate mpv data or saved preferences."""
+    # Reserve half the 64 KiB frame for the 128 regular rows and envelope.
+    # Preserve labels on both active captions even if the list is very long.
+    budget = MAX_LINE // 2
+    for row in sorted(rows, key=lambda r: not (r["selected"] or r.get("secondary"))):
+        name = _track_filename(bridge, tracks[row["id"]])
+        if name:
+            cost = len(name.encode("utf-8")) + len(',"local_title":""')
+            if cost <= budget:
+                row["local_title"] = name
+                budget -= cost
 
 
 async def _load_caption(bridge, tracks, path, requested, secondary):
@@ -301,7 +337,7 @@ def _external_audio(tracks, filename):
                  and same_target(t["external-filename"], filename)), None)
 
 
-async def _audio(bridge, kind, payload, entry, path):
+async def _audio(bridge, kind, payload, entry, path, local_names):
     mpv = bridge.mpv
     try:
         filename = None
@@ -345,9 +381,11 @@ async def _audio(bridge, kind, payload, entry, path):
         ids = list(tracks)[:128]
         if selected in tracks and selected not in ids:
             ids[-1] = selected  # keep the current selection even in a very long list
-        return {"entry": entry, "tracks": [
-            {"id": i, "selected": i == selected, "language": _metadata(tracks[i].get("lang")),
-             "codec": _metadata(tracks[i].get("codec"))} for i in ids]}
+        rows = [{"id": i, "selected": i == selected, "language": _metadata(tracks[i].get("lang")),
+                 "codec": _metadata(tracks[i].get("codec"))} for i in ids]
+        if local_names:
+            _local_labels(bridge, rows, tracks)
+        return {"entry": entry, "tracks": rows}
     except (asyncio.TimeoutError, MpvError):
         raise BridgeError("AUDIO_FAILED", "未能读取或切换音轨，请重试") from None
 
@@ -369,11 +407,12 @@ def _delay(keys, payload, current):
     return round(target, 3)
 
 
-async def control(bridge, kind, payload):
+async def control(bridge, kind, payload, *, local_names=False):
     # Bound the complete operation, including optional property reads whose
     # default IPC timeout would otherwise stall the shared serial queue.
     try:
-        return await asyncio.wait_for(_control(bridge, kind, payload), 2.)
+        labels = local_names and bridge.engine == "mpv"
+        return await asyncio.wait_for(_control(bridge, kind, payload, labels), 2.)
     except asyncio.TimeoutError:
         audio = kind in ("control.audio_tracks", "control.audio_track", "control.audio_file")
         raise BridgeError("AUDIO_FAILED" if audio else "SUBTITLE_FAILED", "读取或切换轨道超时，请重试") from None
@@ -444,7 +483,7 @@ def _display(bridge, track, selected, secondary):
             "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.converted)}
 
 
-async def _control(bridge, kind, payload):
+async def _control(bridge, kind, payload, local_names):
     mpv, entry, source = bridge.mpv, bridge.entry, bridge.m.get("path")
     if type(entry) is not int or not source or bridge.loading or bridge._short_open:
         raise BridgeError("PLAYER_UNAVAILABLE", "请先打开影片，再选择轨道")
@@ -453,7 +492,7 @@ async def _control(bridge, kind, payload):
     if requires_entry and (type(payload.get("entry")) is not int or payload["entry"] != entry):
         raise BridgeError("STALE_MEDIA", "已切换影片，请重新选择轨道")
     if kind in ("control.audio_tracks", "control.audio_track", "control.audio_file"):
-        return await _audio(bridge, kind, payload, entry, source)
+        return await _audio(bridge, kind, payload, entry, source, local_names)
     try:
         primary_overlay = any(not layer.secondary for layer in bridge._overlays.values())
         secondary = await mpv.get("secondary-sid")
@@ -509,9 +548,12 @@ async def _control(bridge, kind, payload):
                 # Keep both choices available, even if the other is at the cutoff.
                 index = -2 if ids[-1] in (selected, secondary) else -1
                 ids[index] = active
+        rows = [_display(bridge, tracks[i], selected, secondary) for i in ids]
+        if local_names:
+            _local_labels(bridge, rows, tracks)
         return {"entry": entry, "visible": visible, "can_delay": can_delay, "delay": round(delay or 0, 3),
                 "secondary_id": secondary, "secondary_blocked": bool(bridge._overlays),
                 "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.converted),
-                "tracks": [_display(bridge, tracks[i], selected, secondary) for i in ids]}
+                "tracks": rows}
     except MpvError:
         raise BridgeError("SUBTITLE_FAILED", "播放器无法应用字幕，请检查字幕格式或重试")

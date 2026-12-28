@@ -37,7 +37,9 @@ async def cue(b, expected, overlay=False):
 
 async def add(b, path, **extra):
     state = await submit(b, "control.subtitle_file", entry=b.entry, path=str(path), **extra)
-    assert path.name not in str(state) and str(path.parent) not in str(state)
+    selected, = [t for t in state["tracks"] if t["selected"]]
+    assert selected["local_title"] == path.name and str(state).count(path.name) == 1
+    assert path.parent.name not in str(state) and "yqk-sub-" not in str(state)
     return state
 
 
@@ -86,6 +88,7 @@ async def check_captions(b, root):
     assert tmp.exists()
     right = await submit(b, "control.subtitle", entry=b.entry, id=old, encoding="Big5")
     assert right["encoding"] == "Big5" and len(right["tracks"]) == len(wrong["tracks"])
+    assert [t.get("local_title") for t in right["tracks"] if t["selected"]] == [ambiguous.name]
     assert not tmp.exists()
     await cue(b, "繁體中文", overlay=True)
     for options in ({"id": secondary, "encoding": "Big5"}, {"id": await b.mpv.get("sid"), "encoding": "UTF-8"}):
@@ -188,7 +191,9 @@ async def subfolders(b, root, movie, other):
     await open_paused(b, episode)
     state = await submit(b, "control.subtitles")
     assert len(state["tracks"]) == 2 and state["encoding"] == "GB18030"
-    assert str(root) not in str(state) and "剧集" not in str(state)
+    assert {t["local_title"] for t in state["tracks"]} == {zh.name, jp.name}
+    assert root.name not in str(state) and str(state).count("剧集") == 2
+    assert "caption.srt" not in str(state) and "yqk-sub-" not in str(state)
     await cue(b, "中文外挂字幕")
     second = next(t for t in state["tracks"] if t["language"] == "jpn")
     assert second["encoding"] == "Shift-JIS" and second["converted"]
