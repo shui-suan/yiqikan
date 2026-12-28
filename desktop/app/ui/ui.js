@@ -106,7 +106,7 @@
   function normalizeQueuePage(raw) {
     if (Array.isArray(raw)) {
       return {
-        rev: 0,
+        rev: null,
         total: raw.length,
         offset: 0,
         limit: QUEUE_PAGE_LIMIT,
@@ -120,8 +120,24 @@
     const offset = typeof obj.offset === "number" ? obj.offset : 0;
     const limit = typeof obj.limit === "number" ? obj.limit : QUEUE_PAGE_LIMIT;
     const hasMore = typeof obj.has_more === "boolean" ? obj.has_more : offset + items.length < total;
-    return { rev: obj.rev || 0, total: total, offset: offset, limit: limit, has_more: hasMore, items: items,
+    return { rev: obj.rev ?? null, total: total, offset: offset, limit: limit, has_more: hasMore, items: items,
       warning: typeof obj.warning === "string" ? obj.warning : "" };
+  }
+
+  // 后台补名随首页一起送来。只有版本连续、首页顺序没变，才可留下已加载的后几页。
+  function keepTitlePages(page, rows, total, rev) {
+    const update = page?.title_update;
+    if (!update || update.id == null || typeof update.title !== "string" || !update.title ||
+        !Number.isSafeInteger(rev) || (page.rev !== rev && page.rev !== rev + 1) ||
+        page.offset !== 0 || page.total !== total || !page.items?.length || page.items.length >= rows.length ||
+        page.items.some((it, i) => String(it.id) !== String(rows[i].id))) return page;
+    const items = page.items.concat(rows.slice(page.items.length));
+    const i = items.findIndex(it => String(it.id) === String(update.id));
+    if (i >= page.items.length && items[i].kind === "url") {
+      items[i] = { ...items[i], title: update.title };
+      if ("label" in items[i]) items[i].label = update.title;
+    }
+    return { ...page, items, has_more: items.length < total };
   }
 
   function normalizeHistoryState(raw) {
@@ -1409,6 +1425,7 @@
 
     // -------------------------------------------------------- 状态同步与应用
     function setRoomPage(page) {
+      page = keepTitlePages(page, st.room.playlist, st.room.playlistTotal, st.room.playlistRev);
       st.room.playlist = page.items.slice();
       st.room.playlistTotal = typeof page.total === "number" ? page.total : page.items.length;
       st.room.playlistRev = page.rev ?? null;
@@ -1868,7 +1885,15 @@
       } else if (type === "appearance.updated") {
         applyAppearance(payload || {});
       } else if (type === "queue.updated") {
-        st.queue = normalizeQueuePage(payload);
+        st.queue = normalizeQueuePage(keepTitlePages(payload, st.queue.items, st.queue.total, st.queue.rev));
+        const share = st.drawer;
+        if (share?.type === "share" && share.kind === "url" && share.item_id) {
+          const item = st.queue.items.find(it => it.id === share.item_id);
+          if (item && itemLabel(item) !== share.title) {
+            share.title = itemLabel(item);
+            elDrawer.querySelector(".yqk-info-card strong").textContent = share.title;
+          }
+        }
         libraryView?.changed();
         if (payload.current_id !== undefined) st.currentId = payload.current_id;
         routes?.changed();
@@ -2870,7 +2895,7 @@
         : rest) + '</div>';
       if (html !== landingHtml) {
         landingHtml = html;
-        const held = routes?.typing();
+        const held = routes?.hold(elLanding);
         const top = elLanding.querySelector('.yqk-mini-list[data-scope="' + scope + '"]')?.scrollTop;
         motion.swap(elLanding, () => {
           elLanding.innerHTML = html;
@@ -3711,7 +3736,7 @@
       }
       if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
       const nextKey = JSON.stringify([
-        st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
+        st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.type === "share" ? st.drawer.item_id : st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
         st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.role, st.docked,
         st.trash.scope, st.trash.personal.total, st.trash.room.total, st.trash.confirmClear,
         st.room.controlMode, st.room.isHost,
@@ -4225,7 +4250,7 @@
         if (!current || html !== sideListHtml) {
           const top = current?.dataset.scope === st.listScope ? current.scrollTop : 0;
           sideListHtml = html;
-          const held = routes?.typing();
+          const held = routes?.hold(elSideBody);
           motion.swap(elSideBody, () => {
             elSideBody.innerHTML = html;
             routes?.settle(elSideBody, held);

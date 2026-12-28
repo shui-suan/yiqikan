@@ -5633,6 +5633,112 @@ const oneWindow = async (p, role = "combined") => {
   await p.waitForFunction(role => YqkPreview.app.getState().role === role, role);
 };
 
+check("后台补片名：个人片单、路线和片尾卡按原编号换名，不跳站也不打断选片", async (p, act, choose) => {
+  const list = await soloList(p, choose);
+  const rename = (i, title) => p.evaluate(({ id, title }) => {
+    const { mock, app } = YqkPreview, { queue, currentId } = app.getState();
+    mock.hostEvent("queue.updated", { ...queue, rev: queue.rev + 1, current_id: currentId,
+      items: queue.items.map(it => it.id === id ? { ...it, title } : it), title_update: { id, title } });
+  }, { id: list[i].id, title });
+  const row = p.locator(`.yqk-row[data-row-id="${list[2].id}"]`);
+  await row.locator(".yqk-row-pick").focus();
+  await rename(2, "www.youtube.com");
+  assert.equal(await row.locator(".yqk-row-title").textContent(), "www.youtube.com");
+  assert.equal(await row.locator(":focus").count(), 1);
+  await onRoute(p, "on");
+  await routeSays(p, "1 / 4");
+  await rename(1, "第一站");
+  assert.equal(await p.textContent(".sp-stop .chosen .yqk-row-title"), "第一站");
+  assert.deepEqual(await p.evaluate(() => mySteps().map(x => x.op)), ["plan", "start", "resolve"]);
+  await oneWindow(p);
+  await p.evaluate(() => film({ ended: true, paused: true }));
+  await nextCard(p);
+  const opt = p.locator("#yqk-next .sp-opt").last(), full = "路口 <b>光</b> & 雨";
+  await opt.focus();
+  await rename(2, full);
+  assert.equal(await row.locator(".yqk-row-title").textContent(), full);
+  assert.deepEqual(await opt.evaluate(b => [b.title, b.querySelector("b").textContent, b === document.activeElement]), [full, full, true]);
+  assert.equal(await p.locator(".yqk-row-title b, .sp-opt b b").count(), 0);
+  await onRoute(p, "shut");
+  await rename(2, "稍后再看");
+  assert.equal(await p.locator("#yqk-next").isHidden(), true);
+  assert.deepEqual(await p.evaluate(() => [mySteps().map(x => x.op), played()]), [["plan", "start", "resolve", "complete"], []]);
+});
+
+check("后台补片名：房间路线草稿和投票选中的卡片更新，轮次、票数、当前影片不变", async (p, act, choose) => {
+  await asPanel(p, choose, "room", "mpv");
+  await p.evaluate(() => { YqkPreview.mock.setRoute(true); YqkPreview.mock.setRoute({ host: true }); });
+  const rename = (id, title) => p.evaluate(({ id, title }) => {
+    const { mock, app } = YqkPreview, r = app.getState().room;
+    mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.playlist", data: {
+      items: r.playlist.map(it => it.id === id ? { ...it, title, label: title } : it),
+      offset: 0, total: r.playlist.length, rev: (r.playlistRev || 0) + 1, current_id: r.currentItemId,
+      title_update: { id: Number(id), title } } });
+  }, { id, title });
+  await onRoute(p, "on");
+  await routeSays(p, "还没开始");
+  const draft = p.locator(".sp-fork .yqk-row").last();
+  await rename(await draft.getAttribute("data-row-id"), "初稿里的新片名");
+  assert.equal(await draft.locator(".yqk-row-title").textContent(), "初稿里的新片名");
+  await onRoute(p, "start");
+  await p.waitForFunction(() => /排在下一位/.test(document.querySelector(".sp-stop")?.innerText));
+  await p.locator(".sp-stop .yqk-row-pick").first().click();
+  await p.waitForSelector(".sp-stop .chosen");
+  await oneWindow(p);
+  await p.evaluate(() => YqkPreview.mock.setRoute({ ended: true }));
+  await nextCard(p);
+  await p.locator("#yqk-next .sp-opt").last().click();
+  const mine = p.locator("#yqk-next .sp-opt.mine");
+  await mine.focus();
+  const state = () => p.evaluate(() => {
+    const { room, playback } = YqkPreview.app.getState();
+    return [room.currentItemId, room.spire, playback.entry, sent("plugin.call").filter(d => /room\.(spire|select)$/.test(d.action))];
+  });
+  const before = await state();
+  await rename(await mine.getAttribute("data-id"), "我投的片子");
+  assert.deepEqual(await mine.evaluate(b => [b.title, b.querySelector("b").textContent, b === document.activeElement]), ["我投的片子", "我投的片子", true]);
+  assert.match(await mine.innerText(), /1 票，你投的/);
+  assert.deepEqual(await state(), before);
+});
+
+check("后台补片名：版本连续才保留已加载的后页，分享确认跟着改名，操作仍指向原片", async (p, act, choose) => {
+  await asPanel(p, choose, "lobby", "mpv");
+  await p.evaluate(() => {
+    const { mock } = YqkPreview;
+    const row = id => ({ id, title: "www.bilibili.com", kind: "url" });
+    window.pageOf = (room, rev, start = "1", title) => {
+      const data = { rev, total: 2, offset: 0, items: [row(start)], has_more: true,
+        ...(title ? { title_update: { id: room ? 2 : "2", title } } : {}) };
+      if (room) mock.hostEvent("plugin.event", { plugin_id: "sync", name: "room.playlist", data });
+      else mock.hostEvent("queue.updated", data);
+    };
+    const more = () => ({ rev: 10, total: 2, offset: 1, items: [row("2")] });
+    stub["queue.list"] = stub["plugin.call"] = more;
+    pageOf(true, 10);
+    pageOf(false, 10);
+  });
+  const row = p.locator('#yqk-landing [data-row-id="2"]');
+  await act("room-more");
+  await row.locator(".yqk-row-pick").focus();
+  await p.evaluate(() => pageOf(true, 11, "1", "房间第二页"));
+  assert.equal(await row.locator(".yqk-row-title").textContent(), "房间第二页");
+  assert.equal(await row.locator(":focus").count(), 1);
+  await p.evaluate(() => pageOf(true, 13, "1", "漏过一版"));
+  assert.equal(await row.count(), 0);
+  await act("list-personal");
+  await act("queue-more");
+  await row.locator("[data-act=drawer-share-item]").click();
+  await p.focus("[data-act=share-queue]");
+  await p.evaluate(() => pageOf(false, 10, "1", "个人第二页"));
+  assert.equal(await p.textContent("#yqk-drawer .yqk-info-card strong"), "个人第二页");
+  assert.equal(await p.locator("[data-act=share-queue]:focus").count(), 1);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().drawer.item_id), "2");
+  await act("share-cancel");
+  assert.equal(await row.locator(".yqk-row-title").textContent(), "个人第二页");
+  await p.evaluate(() => pageOf(false, 11, "3", "顺序已变"));
+  assert.equal(await row.count(), 0);
+});
+
 check("放映路线：点一下片单就排成一条路，还是原来那些条目，点下一站接着放，没走到的不乱跳", async (p, act, choose) => {
   const list = await soloList(p, choose), at = [1, 0, 2, 3, 4, 5], ops = () => p.evaluate(() => mySteps());
   const before = await p.$$eval(".yqk-row .yqk-row-title", all => all.length);

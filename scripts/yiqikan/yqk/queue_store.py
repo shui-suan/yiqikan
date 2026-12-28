@@ -805,11 +805,13 @@ class QueueStore:
             data["current_id"] = old["id"]
             return old["id"]
 
-    def fill_title(self, item_id, title):
+    def fill_title(self, item_id, title, *, expected_uri=None):
         """A late mpv title must not overwrite edits or resurrect removed rows."""
         with self._edit() as data:
             for it in data["items"]:
                 if it["id"] == item_id and it["kind"] == "url" and not it.get("title"):
+                    if expected_uri is not None and (it.get("uri") != expected_uri or it.get("local_no_export")):
+                        return False
                     it["title"] = title
                     return True
         return False

@@ -310,11 +310,19 @@
       });
       return form;
     }
-    const typing = () => Boolean(form?.contains(document.activeElement));
+    // 后台补名会重画整列和片尾卡。只把焦点交还给同一片单、同一条目的同一操作。
+    const hold = box => box.contains(document.activeElement) ? document.activeElement : null;
+    function restore(box, held) {
+      if (!held) return;
+      if (form?.contains(held) && box.contains(form)) return held.focus({ preventScroll: true });
+      const { act, scope, id } = held.dataset;
+      if (act && scope && id) box.querySelector(`[data-act="${CSS.escape(act)}"][data-scope="${CSS.escape(scope)}"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }
     /** 片单重画完：格子放回去，刚轮到的那一站露出来。 */
     function settle(box, held) {
       const at = box.querySelector(".sp-form-slot"), lit = box.querySelector(".sp-stop:has(.lit)"), turn = lit && state(lit.parentElement.dataset.listScope)?.round;
-      if (at && !at.firstChild) { at.append(stuff()); if (held) form.elements.url.focus({ preventScroll: true }); }
+      if (at && !at.firstChild) at.append(stuff());
+      restore(box, held);
       if (turn && turn !== faced) { faced = turn; lit.scrollIntoView({ block: "nearest" }); }
     }
 
@@ -343,7 +351,9 @@
       const { html = "", auto = "" } = offer() || {};
       if (html === shown) return;
       shown = html;
+      const held = hold(card);
       card.innerHTML = html;
+      restore(card, held);
       if (card.hidden) { mull = false; spot = null; }
       card.hidden = !html;
       if (auto !== wait) { wait = auto; clearInterval(timer); left = WAIT; if (auto) timer = setInterval(count, 1000); }
@@ -394,7 +404,7 @@
       } else if (op === "unchain") call("room.chain", { op: "cancel", room_session: st.room.session, round: st.room.chain?.round }).then(() => notify("ok", "接龙结束了，可以排路线了"), err => notify("warn", err?.message || "没能结束接龙"));
     }
     let home = "";
-    return { door, draw, act, put, trade, took, refresh, settle, typing, place, mark: () => rev, shown: scope => Boolean(drawn[scope]),
+    return { door, draw, act, put, trade, took, refresh, settle, hold, place, mark: () => rev, shown: scope => Boolean(drawn[scope]),
       /** 散场小票上带的一句。 */
       tonight() { const s = state(watching()), n = s?.path?.length; return !n || !walking(s) && s.phase !== "finished" ? "" : n < s.layers.length ? `今晚第 ${n} 部，还有 ${s.layers.length - n} 部` : `今晚 ${n} 部都看完了`; },
       show(scope) { if (flat.delete(scope)) touch(); },

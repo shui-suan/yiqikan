@@ -1522,6 +1522,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _on_playlist(self, msg):
         old = self.current
         previous = self._current_item()
+        before = self.items
         played = {it["id"] for it in self.items if it.get("played") and "id" in it}
         self.items = [it for it in msg.get("items") or [] if isinstance(it, dict)]
         for item in self.items:
@@ -1529,7 +1530,17 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 item["played"] = True
         self.current = msg.get("current")
         by, cause = msg.get("by"), msg.get("cause")
-        self._list_changed()
+        changed = None
+        if cause == "title" and len(before) == len(self.items):
+            changed = next((b for a, b in zip(before, self.items)
+                            if a.get("id") == b.get("id") and not a.get("title") and b.get("title")
+                            and b.get("kind") == "url"), None)
+        if changed:
+            self._list_changed(changed)
+        else:
+            self._list_changed()
+        if cause == "add" and by == self.my_name and getattr(self.bridge, "_titles", None):
+            self.bridge._titles.accepted(self)
         selected = self._current_item()
         follow = (by == self.my_name and selected and self._follow_selection
                   and self._follow_selection in (self.current, item_key(selected)))

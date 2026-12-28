@@ -68,6 +68,8 @@ yqk/preview.py
 yqk/preview_worker.py
 yqk/quality.py
 yqk/queue_store.py
+yqk/queue_titles.py
+yqk/public_titles.py
 yqk/room_transport.py
 yqk/runtime.py
 yqk/server.py

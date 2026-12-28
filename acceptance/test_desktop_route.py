@@ -39,7 +39,7 @@ async def seen(host):
 async def verify(host, player, guest, viewer):
     before = await player.js("[room.current.id,last.entry]")
     for n in range(5):
-        await host.js("hallCall('add',{input:'https://www.bilibili.com/video/BV1xx411c7m%d/',play:false})" % n)
+        await host.js("hallCall('add',{input:'https://www.bilibili.com/video/BV1xx411c7m%d/',title:'放映第%d部',play:false})" % (n, n + 1))
     await host.until("q('.sp-door')?.innerText.includes('排成路线')", 10)
     assert not await guest.js("!!q('.sp-door')"), "排路线是房主的事，成员这边不出现入口"
     await press(host, "on")

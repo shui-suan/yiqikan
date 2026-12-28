@@ -708,10 +708,13 @@ class Server:
         idx = room.find(room.current)
         if room.afterglow.start(room, automatic=True):
             self._publish_social(room, "afterglow")
-        if owner.get("auto_next") and owner.get("repeat") == "single":
+        # Keep EOF visible for the host's route decision. Preserve the owner's
+        # policy for the next film, even if a follower confirmed this ending.
+        auto_next = owner.get("auto_next") and room.spire.phase not in ("choosing", "watching")
+        if auto_next and owner.get("repeat") == "single":
             room.pos = 0.0
             cause = "seek"
-        elif owner.get("auto_next") and (idx + 1 < len(room.items) or owner.get("repeat") == "all"):
+        elif auto_next and (idx + 1 < len(room.items) or owner.get("repeat") == "all"):
             self._step(room.owner, {"from": room.current, "autoplay": True,
                                     "loop": owner.get("repeat") == "all"}, 1)
             return
@@ -1265,6 +1268,10 @@ class Server:
             return
         if room.live and msg.get("autoplay"):
             return  # a legacy client's end of stream isn't a vote for the next episode
+        # Legacy EOF sends autoplay=False from standalone mpv, True from
+        # desktop. Both would switch films. Manual next omits the field.
+        if "autoplay" in msg and room.spire.phase in ("choosing", "watching"):
+            return
         idx = room.find(room.current) + delta
         if idx >= len(room.items) or idx < 0:
             if not msg.get("loop") or not room.items:

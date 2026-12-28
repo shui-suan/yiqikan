@@ -176,12 +176,19 @@ class Collections:
                     room = b.plugins.get("sync")
                     if not room or not session or session != args["room_session"]:
                         raise BridgeError("STALE_ROOM", "请在当前房间重新预览分集")
-                    return room.publish_series(session, rows)
+                    result = room.publish_series(session, rows)
+                    if getattr(b, "_titles", None):
+                        for row in rows:
+                            if not row.get("title"):
+                                b._titles.submitted(room, row["url"])
+                    return result
                 require(args.get("target") == "personal")
             require(not args.keys() - fields - {"group", "tags"})
             _, rows = self._selected(args, "series" if series else "file")
             result = b.store.add_batch(rows, group=args.get("group", ""), tags=args.get("tags", []))
             if result["added"]:
                 b._queue_changed()
+                if getattr(b, "_titles", None):
+                    b._titles.personal(result["ids"], rows)
             return result
         raise BridgeError("BAD_REQUEST", "不支持此片单操作")

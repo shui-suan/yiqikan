@@ -155,6 +155,61 @@ class Rooms(TestCase):
     def send(self, m, op, **kwargs):
         self.srv._handlers["spire"](m, dict(t="spire", op=op, round=self.route.turn, **kwargs))
 
+    def test_room_eof_preserves_blind_pool_and_blocks_legacy_autoplay_only(self):
+        self.send(self.a, "start", layers=self.layers)
+        self.send(self.b, "submit", url=OTHER)
+        before = self.route.state(self.b)
+        rev = self.room.rev
+        for peer in (self.a, self.b):
+            drain(peer)
+        self.srv._on_report(self.a, dict(item=2, rev=rev, pos=77, ended=True, auto_next=True))
+        self.assertEqual((2, rev + 1, 0), (self.room.current, self.room.rev, self.room.plrev))
+        self.assertEqual(before, self.route.state(self.b))
+        self.assertTrue(self.a.report["auto_next"])
+        for peer in (self.a, self.b):
+            state, = drain(peer)
+            self.assertEqual(("state", "pause", 77, True, True),
+                             tuple(state[key] for key in ("t", "cause", "pos", "paused", "ended")))
+        for autoplay in (True, False):
+            self.srv._on_pl_next(self.b, {"from": 2, "autoplay": autoplay})
+            self.assertEqual(2, self.room.current)
+        self.send(self.a, "resolve")
+        self.assertEqual("watching", self.route.phase)
+        self.assertEqual(OTHER, self.room.items[2]["uri"])
+        self.srv._on_pl_next(self.a, {"from": 2})
+        self.assertEqual(self.route.path[-1]["selected"], self.room.current)
+        self.assertFalse(self.room.ended)
+
+    def test_watching_blocks_repeat_and_cancel_restores_owner_policy_for_guest_eof(self):
+        self.layers[0] = layer("watch", 2)
+        self.send(self.a, "start", layers=self.layers)
+        self.send(self.a, "resolve")
+        before = self.route.state(self.a)
+        self.srv._on_report(self.a, dict(view="away", auto_next=True, repeat="single"))
+        end = dict(item=2, rev=self.room.rev, pos=77, ended=True)
+        self.srv._on_report(self.b, end)
+        self.assertEqual((True, True, 77), (self.room.ended, self.room.paused, self.room.pos))
+        self.assertEqual(before, self.route.state(self.a))
+        self.send(self.a, "cancel")
+        self.srv._on_report(self.b, end)  # a late duplicate must not replay the movie
+        self.assertTrue(self.room.ended)
+        self.srv._on_ctl(self.a, dict(op="play", pos=77))
+        self.srv._on_ctl(self.a, dict(op="seek", pos=77))
+        self.srv._on_report(self.b, dict(end, rev=self.room.rev))
+        self.assertEqual((False, False, 0), (self.room.ended, self.room.paused, self.room.pos))
+
+    def test_finished_route_resumes_playlist_loop(self):
+        self.send(self.a, "start", layers=[layer("watch", i) for i in (2, 3, 4)])
+        for _ in range(3):
+            self.send(self.a, "resolve")
+            self.send(self.a, "complete")
+        self.assertEqual("finished", self.route.phase)
+        self.room.current = 5
+        self.srv._on_report(self.a, dict(item=5, rev=self.room.rev, pos=77, ended=True,
+                                        auto_next=True, repeat="all"))
+        self.assertEqual(1, self.room.current)
+        self.assertFalse(self.room.paused)
+
     def test_private_draw_full_route_old_client_and_clock(self):
         old = self.join("Old", legacy=True)
         guest = self.join("NoSID", sid="")

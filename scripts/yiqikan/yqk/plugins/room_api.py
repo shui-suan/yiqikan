@@ -1076,9 +1076,12 @@ class RoomApi:
             self._sent_state = key
             self.ctx.emit_plugin_event("room_updated", st)
 
-    def _list_changed(self):
+    def _list_changed(self, title_update=None):
         self._playlist_rev += 1
-        self.ctx.emit_plugin_event("playlist_updated", self._playlist_page())
+        page = self._playlist_page()
+        if title_update:
+            page["title_update"] = {"id": title_update["id"], "title": desktop_label(title_update)}
+        self.ctx.emit_plugin_event("playlist_updated", page)
 
     def _set_trash(self, items):
         self._room_trash = items

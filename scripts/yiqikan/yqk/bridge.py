@@ -170,6 +170,10 @@ class Bridge:
         self._comment_feed = None
         self._library_reads = set()
         self._lists = None  # optional local collection previews
+        self._titles = None
+        if "yiqikan-desktop-" in str(getattr(self.mpv, "path", "")):
+            from .queue_titles import QueueTitles
+            self._titles = QueueTitles(self)
         self._short_reads = {}       # exact URL -> worker, deadline, number of callbacks
         self._short_open = None
         self._short_item_id = None
@@ -230,6 +234,8 @@ class Bridge:
         self.sleep_timer.close()
         if self._lists:
             self._lists.close()
+        if self._titles:
+            self._titles.close()
         if getattr(self, "_browser_lists", None):
             self._browser_lists.close()
         if self.replay:
@@ -1528,14 +1534,15 @@ class Bridge:
                 self._played_retry = now() + 2
             log.warning("could not mark the personal queue entry played: %s", type(exc).__name__)
 
-    def _queue_changed(self):
+    def _queue_changed(self, title_update=None):
         self._queue_stamp = self.store.stamp()
         data = self.store.load()
         for i, it in enumerate(data["items"]):
             if it["id"] == self.item_id:
                 self.item_index = i
         self._emit_view("queue.updated", lambda local_names: dict(
-            self.store.page(data=data, local_names=local_names), current_id=self.item_id))
+            self.store.page(data=data, local_names=local_names), current_id=self.item_id,
+            **({"title_update": title_update} if title_update else {})))
 
     # ======================================================= requests (entries)
     async def command(self, kind, payload, origin):
@@ -1630,7 +1637,12 @@ class Bridge:
             if p is None:
                 raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件，或者没有启用")
             args = payload.get("args")
-            return await p.on_call(action, args if isinstance(args, dict) else {}) or {}
+            args = args if isinstance(args, dict) else {}
+            result = await p.on_call(action, args) or {}
+            if (pid == "sync" and method in ("add", "share", "share_item")
+                    and origin in ("entry:desktop", "entry:browser-ext") and getattr(self, "_titles", None)):
+                self._titles.room_request(p, method, args)
+            return result
         if kind == "desktop.preferences" and origin == "entry:desktop":
             end, follow = payload.get("end", "stay"), payload.get("follow", "ready")
             if end not in ("stay", "next", "compact") or follow not in ("manual", "always", "ready"):
@@ -1679,6 +1691,9 @@ class Bridge:
             if kind in ("queue.remove", "queue.clear"):
                 await self._personal_removed(payload["id"] if kind == "queue.remove" else None)
             self._queue_changed()
+            if (kind == "queue.add" and origin in ("entry:desktop", "entry:browser-ext")
+                    and getattr(self, "_titles", None)):
+                self._titles.personal(res["ids"], payload["items"])
             if kind == "queue.remove":
                 res["trash_id"] = payload.get("id")
             if kind == "queue.add" and payload.get("select"):
