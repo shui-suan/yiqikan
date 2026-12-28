@@ -26,6 +26,7 @@ def capabilities(engine):
                 hwdec=embedded, chapters=embedded, video_view=embedded, frame_step=embedded,
                 ab_loop=embedded, folder_import=True, share_text=embedded,
                 secondary_subtitle=embedded, audio_file=embedded, screenshot=embedded, playlist_import=True,
+                webdav=embedded, loudness=embedded, next_episode=True,
                 series=embedded, public_lists=True, queue_labels=True)
 
 

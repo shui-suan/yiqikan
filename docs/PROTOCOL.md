@@ -225,3 +225,9 @@ S→C  {"t":"room","room":"r1","members":[...],"items":[...],"current":3,"plrev"
 
 伴随程序 → 页面：面板页用 `Runtime.evaluate` 调 `window.__yqkRecv(obj)`，`obj.type` 为 `state`（完整状态）、`chatlog`、`chat`、`toast`；
 网站上的工具条在隔离 world 里调 `__yqkToolbar({type:"mini", connected, room, count, title, toast?})`。
+
+## 附近房间发现
+
+这是桌面宿主可选能力。房主显式选择局域网或虚拟组网 IPv4 网卡后，每 0.7 秒向 239.255.89.113 的 UDP 47824 端口发送 TTL 1 的组播。JSON 仅允许 `t:"yiqikan.nearby.1"`、`address`、`port`、`room`、`owner`、`version`。最大 768 字节，来源 IPv4 必须匹配。接收方限时被动收听，最多保留 48 个候选项。广播可被仿冒，选房前不要主动连接。
+
+只有房主主动取码后才启用身份 `yiqikan-nearby-1` 对应的独立 TLS 1.3 PSK。加入码是 16 个随机字节的无填充 Base64URL 表示，需私下交给朋友，关房失效。握手成功后仍使用 v1 房间消息。完整邀请与附近加入码彼此独立。没有发现能力的客户端仍可使用完整邀请。参见[附近房间接口](BRIDGE_PROTOCOL.md#附近房间)。

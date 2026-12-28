@@ -26,7 +26,7 @@ from ..diagnostics import SyncDiagnostics
 from ..ballot import read_state as read_ballot
 from .. import social
 from ..spire_map import read_state as read_spire
-from .. import coop_map, map_signals
+from .. import coop_map, map_signals, private_library
 from ..live import expose_variants, probe_before_start
 from ..media import (EXTRACTOR_HINT, FileFinder, host_of, is_short_link, is_url, missing_extractor,
                      normalize_url, privacy_name, same_target)
@@ -891,6 +891,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         text = text.strip().strip('"')
         if not text:
             return None
+        if private_library.relay(text):
+            raise BridgeError("FORBIDDEN", "片库地址仅限本机使用")
         if is_url(text):
             return {"kind": "url", "uri": normalize_url(text)}
         name = os.path.basename(text.rstrip("\\/"))
@@ -1092,6 +1094,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.synced = False
         try:
             options = ["vid=%d" % recover_vid] if recover_vid is not None else []
+            if substitute:
+                options.extend(private_library.options(self.bridge, target))
             await expose_variants(self.mpv, target, options)
             extra = (-1, ",".join(options)) if options else ()
             res = await self.mpv.command("loadfile", target, "replace", *extra)
@@ -1627,6 +1631,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     self.waiting = False
                 if follow:
                     await self._end_chase(joining=True)
+                    if cause == "add":
+                        private_library.take_selection(self, selected)
                 self.private = False
                 await self._ensure_loaded()
         elif follow and self.private:
@@ -1755,6 +1761,13 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 f["dur"] = self.m["duration"]
             if not live and (substitute or self.source_offset):
                 pos = None if pos is None or self._outside_cut() else self._to_room(pos)
+            # The publisher's DAV file sets the room timeline. A friend's alternate
+            # cut never ends it. Only report the final time, not private metadata.
+            if (substitute and not live and self._desktop and self._substitute is getattr(self, "_dav_origin", None)
+                    and not self.rs["paused"] and not buffering and not self.pending_ctl):
+                duration = as_pos(self.m.get("duration"))
+                if duration and self._room_position() >= duration:
+                    pos, ended = duration, True
             if self._desktop and not live and not substitute:
                 if self.source_offset:
                     # The owner of the original cut still drives auto-next,
@@ -1851,6 +1864,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._changed()
 
     async def _disconnect(self, quiet=False):
+        if getattr(self, "_lan", None):
+            self._lan.stop()
         self._diagnostics = SyncDiagnostics()
         self._landing = None
         self.lookup.disconnect()
@@ -2121,6 +2136,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self.sys("本机没有在运行服务器")
             return
         srv, self.local_server = self.local_server, None
+        if getattr(self, "_lan", None):
+            self._lan.stop()
         await srv.stop()
         self.sys("本机服务器已关闭")
 

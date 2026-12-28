@@ -12,6 +12,7 @@ from .common import MAX_ROOM, BridgeError, clean_text
 
 MODES = ("lan", "vpn", "map", "server")
 IDENTITY = "yiqikan-room-4"
+NEARBY = "yiqikan-nearby-1"
 
 
 def port_number(value):
@@ -106,17 +107,56 @@ def read_invite(text):
         raise BridgeError("BAD_INVITATION", "邀请不完整，请复制以 YQK4 开头的整行邀请") from None
 
 
-def context(code, server=False):
-    """Use the invitation's random 256-bit key, with no certificate fallback."""
+def _tls(server):
     if not getattr(ssl, "HAS_PSK", False) or not getattr(ssl, "HAS_TLSv1_3", False):
         raise BridgeError("TLS_UNAVAILABLE", "加密房间需要带 TLS-PSK 的 Python 3.13 或更高版本")
-    key = key_bytes(code)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     if server:
         ctx.num_tickets = 0
-        ctx.set_psk_server_callback(lambda identity: key if identity == IDENTITY else b"")
+    return ctx
+
+
+def context(code, server=False, *, nearby=None):
+    """The original 256-bit invitation stays valid, independent of opt-in discovery."""
+    ctx = _tls(server)
+    key = key_bytes(code)
+    if server:
+        def select(identity):
+            if identity == IDENTITY:
+                return key
+            if identity == NEARBY and nearby is not None:
+                return nearby.key
+            return b""
+        ctx.set_psk_server_callback(select)
     else:
         # No CA store is loaded. Retain CERT_REQUIRED and verify PSK use on connect.
         ctx.set_psk_client_callback(lambda hint: (IDENTITY, key))
     return ctx
+
+
+class NearbyKey:
+    """A second PSK only issued at the host's request. Never derive a PSK from a PIN."""
+    key = b""
+
+    def issue(self):
+        if not self.key:
+            self.key = secrets.token_bytes(16)
+        return _pack(self.key)
+
+    def revoke(self):
+        self.key = b""
+
+
+def nearby_client(code):
+    if isinstance(code, str) and len(code.strip()) == 22:
+        try:
+            key = _unpack(code.strip())
+        except (ValueError, binascii.Error):
+            pass
+        else:
+            if len(key) == 16:
+                ctx = _tls(False)
+                ctx.set_psk_client_callback(lambda hint: (NEARBY, key))
+                return ctx
+    raise BridgeError("BAD_KEY", "请向房主索取本次房间的 22 位附近加入码")

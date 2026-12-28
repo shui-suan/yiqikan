@@ -108,6 +108,14 @@ namespace Yiqikan
 
         public Player(Settings s, IntPtr video) { settings = s; parent = video; }
 
+        // The per-playback capability in a relay URL must never reach an HTTP proxy.
+        internal static void ProtectLoopback(ProcessStartInfo info)
+        {
+            string old = info.EnvironmentVariables["no_proxy"];
+            info.EnvironmentVariables["no_proxy"] = (string.IsNullOrWhiteSpace(old) ? "" : old + ",")
+                + "127.0.0.1,localhost,::1";
+        }
+
         public async Task Start()
         {
             string name = "yiqikan-desktop-" + Process.GetCurrentProcess().Id + "-" + Guid.NewGuid().ToString("N").Substring(0, 12);
@@ -152,7 +160,11 @@ namespace Yiqikan
                 string.Equals(Path.GetDirectoryName(extractor), app, StringComparison.OrdinalIgnoreCase)
                     ? "bundled" : "adjacent";
             if (external) info.EnvironmentVariables["YQK_EXTERNAL_PLAYER"] = settings.Mpv;
-            else info.EnvironmentVariables["YQK_DESKTOP_MPV"] = settings.Mpv;
+            else
+            {
+                ProtectLoopback(info);
+                info.EnvironmentVariables["YQK_DESKTOP_MPV"] = settings.Mpv;
+            }
             info.EnvironmentVariables["YQK_RUNTIME_DIR"] = settings.Data;       // 片单和桥的登记放在这里
             Process p = null;
             try { p = process = Process.Start(info); }

@@ -146,6 +146,7 @@ namespace Yiqikan
                         plugin.Trim().Equals("replay", StringComparison.OrdinalIgnoreCase) ||
                         plugin.Trim().Equals("queue.public", StringComparison.OrdinalIgnoreCase);
                 case "replay.import": case "replay.export":
+                case "library.connect":
                 case "queue.import.folder": case "import.folder":
                 case "queue.import.playlist": case "import.playlist":
                 case "control.audio.file": case "audio.file":

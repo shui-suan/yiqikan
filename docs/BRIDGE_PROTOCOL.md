@@ -143,7 +143,7 @@
 | `control.audio_track` | Windows 桌面 | `{"entry":7,"id":2}` | 按整数轨号切换本片音轨。返回同上，以 `selected` 为准。 |
 | `control.subtitles` | 仅桌面 | `{}` | 返回 `{entry,visible,can_delay,delay,tracks,encoding,converted}`。支持双字幕时另有 `secondary_id`（整数或 `null`）和 `secondary_blocked`。每条在音轨的四个字段外另含 `secondary,external,can_recode,encoding,converted`，列表排除托管的弹幕轨。 |
 | `control.secondary_subtitle` | 桌面 mpv | `{"entry":7,"id":3}` | 从现有字幕轨选副轨，关闭传 `id:null`。返回完整字幕状态。不可与主轨同号，不改变主字幕延迟。弹幕占用时，连关闭请求也会返回 `SUBTITLE_BUSY`，反向加载弹幕同样不会占掉第二字幕。 |
-| `control.screenshot` | 桌面 mpv | `{}` | 原视频帧，排除字幕和界面。仅写入本机数据目录的 `screenshots/`，只返回 `{filename}`。无画面、连续请求、写入失败分别返回 `NO_VIDEO`、`BUSY`、`SCREENSHOT_FAILED`。 |
+| `control.screenshot` | 桌面 mpv | `{}` | 原视频帧，排除字幕和界面。桥接层始终接收空对象，写入本机数据目录的 `screenshots/`，只返回 `{filename}`。复制选项由宿主处理。无画面、连续请求、写入失败分别返回 `NO_VIDEO`、`BUSY`、`SCREENSHOT_FAILED`。 |
 | `control.audio_file` | 仅宿主 | `{entry,path}` | 将亲选的普通本机音轨挂到当前影片并选中，重复加载同一音轨复用原轨。网页用 `window.open_audio {}`，不直传路径。 |
 | `control.subtitle` | 仅桌面 | `{"entry":7,"step":0.1}` | 除 `entry` 外每次只传一项，仅 `id` 可同时附带 `encoding` 重读字幕。整数 `id` 选主字幕并显示，布尔值 `visible` 设显隐，`delay` 设绝对延迟，`step` 微调，`reset:true` 归零。返回完整字幕状态。 |
 | `control.subtitle_file` | 仅宿主 | `{entry,path,encoding?}` | 仅用于宿主提交用户选定的本地字幕。网页不能直接调用，网页用 `window.open_subtitle {entry}` 或直接拖放字幕。影片变更时拒绝过期请求。 |
@@ -151,6 +151,8 @@
 音轨和字幕列表各至多 128 条，音轨超限仍保留选中项。用本机 `playback.entry` 和返回的轨号，勿用数组下标。语言和编码可为空，不返回轨道标题、路径或媒体地址。换片、重连或收到 `STALE_MEDIA` 后丢弃旧选择与迟到的应答。切换只影响本机，详见[轨道记忆](#本机轨道记忆与字幕编码)。
 
 只有 `can_delay:true` 时显示字幕微调。正数延后，负数提前。`step` 的绝对值为 0.001–1 秒，按播放器当前值依次累加。`delay` 和调整结果限 ±30 秒，精度 1 毫秒。副轨弹幕时间不变。`NO_SUBTITLE` 要求先选主字幕，`SUBTITLE_BUSY` 表示轨道占用。仅能用主轨显示弹幕时，主轨已有延迟也会阻止挂载弹幕。遇到 `AUDIO_FAILED` 或 `SUBTITLE_FAILED` 重新读取轨道状态。
+
+**原帧复制**　仅当 `player.capabilities.screenshot` 和 `window.state.screenshot_clipboard` 均为真时，网页可在用户点击后向宿主发送 `control.screenshot {clipboard:true}`。宿主读取本次临时截图并移除文件，将 PNG 和兼容位图写入系统剪贴板，成功返回 `{clipboard:true}`，复制失败报 `CLIPBOARD_FAILED`。加 `save:true` 会保留截图，若文件已保存，返回 `{filename,clipboard}`，其中 `clipboard:false` 表示仅保存成功。复制上限为 96 MiB、3600 万像素且单边不超过 16384 像素。宿主不读剪贴板，不接收任何文件名或路径。系统中其他应用可能读取已复制的图片。
 
 **原生音轨和播放列表选择**　按 `player.capabilities` 的 `secondary_subtitle`、`audio_file`、`screenshot`、`playlist_import` 决定入口。缺失即隐藏。前 3 项只在 mpv 上使用，导入列表也支持外部播放器。下列两个文件框与已有的字幕文件框一样不设网页超时，取消返回 `{cancelled:true}`。
 
@@ -783,6 +785,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | --- | --- | --- |
 | `hwdec` | `control.hwdec {}` 查询，传 `{mode:"auto-safe"}`、`{mode:"d3d11va"}` 或 `{mode:"no"}` 立即应用。返回 `{mode,active}` | mpv。默认安全自动。写入本机 `playback-preferences.json` 并纳入资料备份。画面稳定后重查实际解码，`active:null` 表示未知，`"no"` 表示软解。指定 D3D11VA 后驱动仍可能回退 |
 | `audio_delay` | `control.audio_delay {entry}` 查询。二选一加 `step`（±0.05 或 ±0.1）或 `reset:true`，返回 `{entry,delay}` | mpv、VLC。单位秒，正值声音晚，调整范围 ±10 秒。只在本机播放器生效，换片后重查 |
+| `loudness` | `control.loudness {entry}` 查询，加 `enabled:true` 或 `enabled:false` 设置夜间响度均衡。返回 `{entry,enabled}` | mpv 本机进程。压低强声并限峰，保持系统音量和音频延迟。与音效预设独立，音轨切换后保留，重开播放器默认关闭。同名外部滤镜冲突时保留原设置并返回 `AUDIO_FILTER_BUSY` |
 | `chapters` | `control.chapters {entry}` 返回 `{entry,chapters:[{index,start,title}],current,intro_end}`。最多读取前 160 项，索引从 0 开始，尚未到首章时为 −1 | mpv 点播。时间为秒，标题只用纯文本渲染。仅当前位置落在明确的片头章节且存在下一章时返回正文起点，否则为 null |
 | `chapters` | `control.chapter {entry,index}` 或 `{entry,direction:"previous"}` / `"next"`，返回 `{entry,index,start,scope:"personal",undo}` | 个人跳转，在房间会切为个人回看。无相邻章节返回 `NO_CHAPTER`。不把章节名发给朋友 |
 | `video_view` | `control.video_view {entry}` 查询。每次加一个参数，`aspect` 取 `original`、`16:9`、`4:3`、`21:9`，`rotation` 取 0、90、180、270。返回 `{entry,aspect,rotation}` | mpv。旋转为绝对角度，转一次传当前值加 90 再对 360 取余。换片复原，未知自定义比例可能返回 null |
@@ -799,3 +802,45 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 **IPv6**　`window.networks` 和 `room.networks` 保留 `{name,address,kind}`。建房的 `address` 可传裸 IPv6 或带方括号的 IPv6。地址带端口时写成 `[地址]:端口`。局域网自动选择优先 IPv4，不自动用公网 IPv6。链路本地、组播和回环不列入。仅开发环境手动指定 `::1` 进行本机验收。沿用 YQK4 和 TLS-PSK。
 
 **失败处理**　参数无效为 `BAD_REQUEST`，端不支持为 `PLAYER_UNSUPPORTED`，禁止调用为 `FORBIDDEN`，播放器未确认或重连为 `PLAYER_UNAVAILABLE`。直播无时间轴为 `LIVE_STREAM`，不可定位为 `NOT_SEEKABLE`，需先个人回看为 `PERSONAL_ONLY`。目录相关错误包括 `BUSY`、`DIALOG_FAILED`、`INVALID_FOLDER`、`FOLDER_LIMIT`、`NO_VIDEOS`、`TIMEOUT`、`STORAGE_ERROR`。多链接为 `MULTIPLE_LINKS`，无法识别为 `INVALID_MEDIA`。首次 IPv6 连接被操作系统拒绝为 `IPV6_DENIED`，无合适网卡为 `NO_NETWORK`。
+
+## 附近房间
+
+用 `plugin.call` 的 `plugin_id:"sync"`，检测桌面 `room.state.lan_discovery === true`，旧版隐藏。附近功能默认关闭。开启前提示同一网络的人会看到房间名、房主昵称、版本、所选 IPv4 地址和端口。
+
+| action | args | 结果 |
+| --- | --- | --- |
+| room.create 或 room.host | 现有参数加 `discoverable:true` | 仅 `mode:"lan"` 或 `"vpn"` 的内网或组网 IPv4 可用。房主状态 `discoverable:true` 时可取码 |
+| room.lan_code | `{room_session}` | 仅本机房主显式请求返回 `{code}`，初次请求才生成。22 个字符、区分大小写、可粘贴、关房失效。不要记录、缓存或自动发聊天 |
+| room.discover | `{}` | 未进房时点刷新，约 1.8 秒返回 `{rooms:[{id,room,owner,address,port,version}],expires_in:45}`，最多 48 间，刷新即废弃旧列表。所有名称用纯文本渲染 |
+| room.lan_join | `{id,code,name?}` | 选本次列表的字符串 ID，确认后带私下取得的加入码。成功返回普通房间状态，勿再向访客请求 `room.invitation` |
+
+- `mode:"lan"` 自动选择只考虑合适的局域网 IPv4，不会回落到已识别的组网网卡。即使手填组网地址，也应先切换 `mode:"vpn"` 并明确选择该网卡。未开启发现的老建房流程不变。
+- 看见房名不代表身份可信。仅被动接收应用组播，选房加码后才建立 TLS 1.3-PSK 连接。加入码是 128 位随机凭证，勿改成纯数字 PIN。原有整行邀请仍有效。
+- `BUSY` 等当前刷新完成，`STALE_DISCOVERY` 或握手失败后请重新刷新。遇 `BAD_KEY` 检查粘贴内容，`AUTH_FAILED` 请与房主重新核对。拒绝网页传入目标地址或端口。
+- 仅支持能透传 IPv4 组播的局域网或虚拟网。使用 UDP 239.255.89.113:47824、TTL 1。部分 Wi-Fi 隔离、虚拟组网、系统防火墙可能拦截。若列表为空、`NO_NETWORK`、`LAN_UNAVAILABLE` 或仅有 IPv6，保留原「粘贴完整邀请」入口。不要自动改防火墙或降级到明文连接。
+
+## 私有片库
+
+仅在桌面播放器的 `player.capabilities.webdav` 为真时显示。必须用本机原生窗口输入 WebDAV 根目录、账号和密码。桌面网页只收相对当前层的文件名和临时 ID，列表用纯文本渲染，不存入浏览历史、诊断、片单包或聊天。
+
+| 操作 | 参数 | 返回与行为 |
+| --- | --- | --- |
+| `window.open_library` | `{}` | 加入原生窗口免超时名单。取消为 `{cancelled:true}`，成功返回根目录第一页。禁止网页传入地址或凭据、直接调用 `library.connect` |
+| `library.status` | `{}` | `{connected,busy}`，每次只连接一个片库 |
+| `library.browse` | `{folder,offset}` | 根目录 ID 为空串，offset 默认 0。返回 `{folder,parent,offset,total,items:[{id,name,folder,size}]}`。条目的 folder 为布尔值，size 是字节数或 null。每页至多 40 项，offset 0 重新枚举，后页复用当前目录。根目录 parent 为 null |
+| `library.play` | `{id}` | 只在本机播放，进房后也只进入个人观看。成功返回 `{status:"loaded",item_id:null,driver:"mpv"}` |
+| `library.share` | `{id,room_session}` | 明确确认并有控权时发布一个临时的房间影片占位条目，切换房间当前影片。返回 `{submitted:true}` 后等片单与播放状态更新 |
+| `library.match` | `{id,room_session,room_item_id}` | 仅对当前缺片生效，room_item_id 用字符串，id 选自己片库里的影片。返回 `{submitted:true}` 后等加载。也可沿用本机替代文件入口 |
+| `library.disconnect` | `{}` | 注销连接并撤销本机临时播放地址，正在使用片库时停止本机播放，返回 `{connected:false}` |
+
+朋友需要各自有权读取同一部影片，可用片源校准对齐不同版本。房间只传随机占位名和常规同步状态，既不共享账号，也不转发视频。重新进房或重新选中历史占位条目时需要重新匹配。换片、重连、换目录后忽略过期结果。`STALE_ROOM`、`STALE_MEDIA` 先刷新再让用户选择，`FORBIDDEN` 检查控权，`BUSY` 等当前操作结束。
+
+服务需支持 WebDAV 的单层 PROPFIND、UTF-8 目录、单段 Range 读取及 206 响应。AList 请填 WebDAV 服务地址并启用服务端代理。只接受本机明确授权的根目录及其子目录，不跟随跳转。HTTPS 校验证书与主机名。HTTP 和私网要分别勾选，公网 HTTP 拒绝带账号。HTTP 明文传送账号密码。建议使用 HTTPS，仅在可信网络按需开启 HTTP。支持匿名或 Basic。目录上限 4 MiB、1000 项，每次连接最多登记 4096 个条目。
+
+`DAV_ADDRESS` 检查地址及私网许可，`DAV_AUTH` 检查账号和权限，`DAV_HTTP`、`DAV_TLS` 检查协议和证书，`DAV_REDIRECT` 检查代理设置，`DAV_RANGE` 检查分段读取，`DAV_FORMAT` 检查容器，`DAV_LIMIT` 缩小目录，`DAV_NETWORK`、`DAV_SERVER`、`DAV_RESPONSE` 检查服务，`DAV_MISSING` 刷新目录，`DAV_CLOSED` 重新连接。
+
+## 同目录下一集
+
+仅在 `player.capabilities.next_episode` 为真且个人播放本机视频时调用。可在影片就绪后按 entry 查一次 `control.next_episode {entry}`，不要轮询。返回 `{entry,available:false}` 隐藏入口。可用时另有 `{title,episode,token}`。只展示纯文件名或隐私占位名。
+
+点「播放下一集」提交 `control.next_episode {entry,token}`。凭据单次使用，5 分钟内有效，确认时重查文件。拒绝原始路径、网址和手填集数。限定当前目录最多 4096 项，跳过链接、重解析点和网络共享。按同系列递增集号推荐，可跨缺集，不因推荐自动改片单。换片、文件变更、超时或正在跟房时返回 `STALE_MEDIA`，等待用户重新确认。

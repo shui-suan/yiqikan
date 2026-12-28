@@ -654,12 +654,12 @@ namespace Yiqikan
                                 "minimized", panel != null && (panelHidden ? WindowState : panel.WindowState) == FormWindowState.Minimized,
                                 "player", playerRunning, "bridge", bridge != null && bridge.Ready,
                                 "role", forPanel ? "panel" : "player", "docked", dockSide, "player_visible", playerShown, "panel_visible", !panelHidden, "seam", Seam(),
-                                "updates", updates.State(), "components", components.Available, "aspect", Math.Round(filmAspect, 4),
+                                "updates", updates.State(), "components", components.Available, "screenshot_clipboard", true, "aspect", Math.Round(filmAspect, 4),
                                 "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
             return Json.Obj("fullscreen", fullscreen, "pip", pip, "wide", wide, "compact", compact, "maximized", WindowState == FormWindowState.Maximized,
                             "minimized", WindowState == FormWindowState.Minimized,
                             "player", playerRunning, "bridge", bridge != null && bridge.Ready,
-                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(), "components", components.Available, "aspect", Math.Round(filmAspect, 4),
+                            "role", "combined", "docked", "none", "player_visible", !compact, "panel_visible", true, "updates", updates.State(), "components", components.Available, "screenshot_clipboard", true, "aspect", Math.Round(filmAspect, 4),
                             "panel_height", panelHeight, "panel_height_fixed", panelHeightByUser);
         }
 
@@ -680,7 +680,12 @@ namespace Yiqikan
         // 只检查网页入口。本机路径只取自原生文件框或系统拖入的文件对象。
         internal static void CheckWebRequest(string type, Dictionary<string, object> payload)
         {
-            if (LocalMedia.EmptyRequest(type))
+            if (type == "control.screenshot")
+            {
+                FrameClipboard.Validate(payload);
+                return;
+            }
+            if (LocalMedia.NativeRequest(type))
             {
                 if (payload.Count != 0) throw new AppError("BAD_REQUEST", "此操作不接受网页参数");
                 return;
@@ -693,6 +698,8 @@ namespace Yiqikan
                 throw new AppError("BAD_REQUEST", "请通过本机文件选择框导入或导出");
             var document = LocalDocument.For(type);
             if (document != null) document.Validate(type, payload);
+            if (type == "window.open_library" && payload.Count != 0)
+                throw new AppError("BAD_REQUEST", "请在本机对话框中连接片库");
             if (type == "window.open_folder" && payload.Count != 0)
                 throw new AppError("BAD_REQUEST", "请通过本机目录选择框选择文件夹");
             if (type == "window.drop")
@@ -728,9 +735,9 @@ namespace Yiqikan
             object data = null, error = null;
             try
             {
-                if (LocalMedia.EmptyRequest(type) && !(Json.Get(msg, "payload") is Dictionary<string, object>))
-                    throw new AppError("BAD_REQUEST", "参数必须是空对象");
-                if ((LocalDocument.For(type) != null || type == "window.open_folder" || type == "window.drop" ||
+                if (LocalMedia.NativeRequest(type) && !(Json.Get(msg, "payload") is Dictionary<string, object>))
+                    throw new AppError("BAD_REQUEST", "参数必须是对象");
+                if ((LocalDocument.For(type) != null || type == "window.open_folder" || type == "window.open_library" || type == "window.drop" ||
                      type.StartsWith("window.component", StringComparison.Ordinal)) && msg.ContainsKey("payload") &&
                     !(msg["payload"] is Dictionary<string, object>))
                     throw new AppError("BAD_REQUEST", "文件选择参数必须是对象");
@@ -752,7 +759,7 @@ namespace Yiqikan
                 else if (type == "control.screenshot")
                 {
                     CheckMedia("screenshot");
-                    data = await LocalMedia.Request("screenshot", null, bridge.Request);
+                    data = await FrameClipboard.Capture(settings.Data, payload, bridge.Request);
                 }
                 else data = await bridge.Request(type, payload);
             }
@@ -760,7 +767,7 @@ namespace Yiqikan
             catch (BridgeFailure x) { error = x.Error; }
             catch (Exception x)
             {
-                Log.Write("request " + type + ": " + (type == "window.drop" || LocalMedia.EmptyRequest(type)
+                Log.Write("request " + type + ": " + (type == "window.drop" || LocalMedia.NativeRequest(type)
                     ? x.GetType().Name : x.ToString()));
                 error = Json.Obj("code", "INTERNAL_ERROR", "message", "出错了（详情见 desktop.log）");
             }
@@ -946,7 +953,7 @@ namespace Yiqikan
                     return players;
                 case "window.open_replay": case "window.save_replay":
                 case "window.open_list": case "window.save_list":
-                case "window.open_folder":
+                case "window.open_folder": case "window.open_library":
                 case "window.open_audio": case "window.open_playlist":
                 case "window.choose_player":
                 case "window.open_substitute": case "window.save_text":
@@ -992,6 +999,20 @@ namespace Yiqikan
                 }
                 if (type == "window.choose_player")
                     return await PlayerChoice.Choose(owner, settings.Data, settings.BundledMpv, p);
+                if (type == "window.open_library")
+                {
+                    if (session == null || !bridge.Supports("webdav"))
+                        throw new AppError("UNSUPPORTED", "连接私有片库需要使用 mpv");
+                    using (var dialog = new LibraryDialog())
+                    {
+                        if (dialog.ShowDialog(owner) != DialogResult.OK) return Json.Obj("cancelled", true);
+                        if (closing || IsDisposed || bridge == null || bridge.Session != session)
+                            throw new AppError("PLAYER_UNAVAILABLE", "播放器已重新连接，请重试");
+                        var login = dialog.Take();
+                        try { return await bridge.Request("library.connect", login); }
+                        finally { login.Clear(); }
+                    }
+                }
                 if (type == "window.open_folder")
                 {
                     if (session == null) throw new AppError("PLAYER_UNAVAILABLE", "播放器还没准备好，请稍等");

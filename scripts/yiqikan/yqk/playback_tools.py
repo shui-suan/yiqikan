@@ -10,12 +10,18 @@ from . import preferences
 from .common import BridgeError, as_number, as_pos, clean_text, without_paths
 from .mpvipc import MpvError
 
-COMMANDS = frozenset(("control.hwdec", "control.audio_delay", "control.chapters",
+COMMANDS = frozenset(("control.hwdec", "control.audio_delay", "control.loudness", "control.chapters",
                       "control.chapter", "control.video_view", "control.frame_step",
                       "control.ab_loop"))
 DECODERS = ("auto-safe", "d3d11va", "no")
 ASPECTS = {"original": -1, "16:9": 16/9, "4:3": 4/3, "21:9": 21/9}
 FILENAME = "playback-preferences.json"
+# This switch belongs to this mpv process. Use a separate, fixed filter label
+# so switching presets never replaces the switch or changes a user's own af.
+# No make-up gain. The peak limiter catches transients during compressor attack.
+NIGHT_LABEL = "yiqikan-night-balance"
+NIGHT_GRAPH = ("acompressor=threshold=0.05:ratio=6:attack=5:release=300:makeup=1:"
+               "detection=rms:link=maximum,alimiter=limit=0.35:level=false:latency=true")
 _OP = re.compile(r"^(?:op(?:ening)?(?:\s*(?:theme|song|credits))?\s*\d*(?![a-z])|"
                  r"intro(?:duction)?(?![a-z])|片[头頭](?:曲)?|オープニング)", re.I)
 
@@ -89,6 +95,35 @@ class PlaybackTools:
 
     async def _get(self, prop):
         return await asyncio.wait_for(self.b.mpv.get(prop), .6)
+
+    async def _night_active(self):
+        chain = await self._get("af")
+        if not isinstance(chain, list):
+            raise BridgeError("PLAYER_UNAVAILABLE", "无法读取播放器音频滤镜")
+        owned = [row for row in chain if isinstance(row, dict) and row.get("label") == NIGHT_LABEL]
+        if not owned:
+            return False
+        item = owned[0]
+        if (len(owned) != 1 or item.get("name") != "lavfi"
+                or item.get("enabled", True) is not True
+                or item.get("params") != {"graph": NIGHT_GRAPH}):
+            raise BridgeError("AUDIO_FILTER_BUSY", "夜间均衡滤镜被其他设置占用，已保留原设置")
+        return True
+
+    async def _loudness(self, params):
+        if params and (params.keys() != {"enabled"} or type(params["enabled"]) is not bool):
+            _bad()
+        active = await self._night_active()
+        if params and params["enabled"] != active:
+            name = "@" + NIGHT_LABEL
+            if active:
+                await self.b.mpv.command("af", "remove", name, timeout=.75)
+            else:
+                await self.b.mpv.command("af", "add", name + ":lavfi=[" + NIGHT_GRAPH + "]", timeout=.75)
+            active = await self._night_active()
+            if active != params["enabled"]:
+                raise BridgeError("PLAYER_UNAVAILABLE", "播放器没有应用夜间均衡，请检查音频输出")
+        return {"enabled": active}
 
     async def _hwdec(self, args):
         if args:
@@ -226,6 +261,8 @@ class PlaybackTools:
             params = {k: v for k, v in args.items() if k != "entry"}
             if name == "control.audio_delay":
                 result = await self._audio(params)
+            elif name == "control.loudness":
+                result = await self._loudness(params)
             elif name == "control.video_view":
                 result = await self._view(params)
             elif b.live_window.live:

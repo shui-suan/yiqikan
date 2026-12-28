@@ -82,7 +82,8 @@ exe 旁边放 `desktop.json`，或用 `--config 文件` 指定。命令行里其
 | `window.open_files` | `{mode: "play" 或 "queue"}` | 弹出选文件对话框；返回 `{opened, added}` 或 `{cancelled: true}` |
 | `window.open_audio` | `{}` | 需要 `audio_file` 能力和已就绪的影片。选择一份本地配音并切换到这条音轨，返回 `{audio:true}`。选取期间换片或重新连接，须重新选择。 |
 | `window.open_playlist` | `{}` | 需要 `playlist_import` 能力。选一份本地 M3U 或 M3U8，按原顺序追加到我的片单，返回 `{playlist:true,cancelled:false,added,duplicates,total,rev}`。不自动开播。 |
-| `control.screenshot` | `{}` | 需要 `screenshot` 能力。仅保存视频帧，返回 `{filename}`，不含目录。网页不能指定文件名或路径。 |
+| `control.screenshot` | `{}` 或 `{clipboard:true,save?:bool}` | 需要 `screenshot` 能力。默认保存视频帧，返回 `{filename}`，不含目录。另有 `window.state.screenshot_clipboard === true` 时可复制原 PNG 和位图。只复制返回 `{clipboard:true}`，失败报 `CLIPBOARD_FAILED`。加 `save:true` 同时保留文件，返回 `{filename,clipboard}`，复制失败时为 `false`。网页不能指定文件名、路径或剪贴板内容。 |
+| `control.loudness` | `{entry,enabled?:bool}` | 需要 `loudness` 能力。由本机 mpv 单独切换夜间均衡，返回 `{entry,enabled}`。不接受自定义滤镜。 |
 | `window.open_substitute` | `{room_session, room_item_id}`，两项都用字符串 | 为房间当前缺失影片选择一部本机视频。宿主把所选路径直接交给本机同步插件，网页不能传路径或直接调用 `room.substitute` / `substitute`。确认返回 `{substitute: true}`，等待播放状态就绪。取消返回 `{cancelled: true}` |
 | `window.save_text` | `{text}`，来自 `bookmark.export` 的 `markdown` | 用系统保存框另存 UTF-8 票根，默认文件名 `Yiqikan.md`，上限 64 KiB。只允许本机普通 `.md` 文档，替换已有文档前需确认。只返回 `{saved, cancelled}` |
 | `window.open_replay` | `{entry, offset?}` | 选择一份 `.yqk-replay.json` 票根。`offset` 按秒计，范围为 ±600。成功时返回 `{entry, rev, loaded, offset, count, quizzes, reactions, cancelled: false}`，取消只返回 `{cancelled: true}`。 |

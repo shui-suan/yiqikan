@@ -25,7 +25,7 @@ import time
 from urllib.parse import quote, unquote
 from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLimit, as_int, as_number, clean_text,
                       hall_act, hall_look, now, room_title)
-from .. import room_transport as transport
+from .. import lan_rooms, room_transport as transport
 from ..media import desktop_label, host_of
 from ..local_video import local_video as _local_video
 from .hall import RoomArt
@@ -108,6 +108,7 @@ def parse_invitation(text):
 
 class RoomApi:
     def _api_init(self):
+        self._lan = lan_rooms.Nearby()
         self._entering = None           # a "host" or "join" that is not finished
         self._invitation = None
         self._map_code = None          # local mapped rooms only, never broadcast
@@ -218,6 +219,32 @@ class RoomApi:
         found = await asyncio.get_running_loop().run_in_executor(None, networks)
         return {"networks": [{k: n[k] for k in ("address", "name", "kind")} for n in found]}
 
+    async def _do_discover(self, args):
+        if not self._desktop or args:
+            raise BridgeError("BAD_REQUEST", "仅支持在桌面端查找附近房间")
+        if self.net is not None or self.local_server is not None:
+            raise BridgeError("ALREADY_IN_ROOM", "先离开现在的房间，再查找附近房间")
+        # The scan is a future, not a 1.8 second stall in the playback queue.
+        return self._lan.discover(networks)
+
+    async def _do_lan_code(self, args):
+        self._check_session(args)
+        if (not self._desktop or args.keys() != {"room_session"} or self.owner != self.my_name
+                or self.local_server is None or not self._lan.pairing):
+            raise BridgeError("FORBIDDEN", "仅开启附近发现的本机房主可查看附近加入码")
+        return {"code": self._lan.pairing.issue()}
+
+    async def _do_lan_join(self, args):
+        if not self._desktop or args.keys() - {"name", "id", "code"}:
+            raise BridgeError("BAD_REQUEST", "请从附近房间列表选房间")
+        if self.net is not None or self.local_server is not None:
+            raise BridgeError("ALREADY_IN_ROOM", "先离开现在的房间，再加入新的")
+        ad = self._lan.lookup(args.get("id"))
+        tls = transport.nearby_client(args.get("code"))
+        dest = "%s:%s" % (ad["address"], ad["port"])
+        mode = _network_kind(ipaddress.IPv4Address(ad["address"]))
+        return await self._enter(dest, "", args.get("name"), ad["room"], mode, None, tls)
+
     async def _do_host(self, args):
         """{"address", "name"}: open a room on this computer and go in."""
         from ..server import Server
@@ -228,6 +255,10 @@ class RoomApi:
         mode = args.get("mode", "lan")
         if mode not in transport.MODES:
             raise BridgeError("BAD_REQUEST", "请选择有效的连接方式")
+        discoverable = args.get("discoverable", False)
+        if type(discoverable) is not bool or (discoverable and (
+                not self._desktop or mode not in ("lan", "vpn"))):
+            raise BridgeError("BAD_REQUEST", "附近发现仅支持桌面端的局域网或组网房间")
         name = args.get("name")
         room = clean_text(args.get("room"), MAX_ROOM) or ROOM
         if mode == "server":
@@ -246,7 +277,10 @@ class RoomApi:
             # SakuraFrp and other tools may not assign a public address until
             # the local listener exists. Do not put the local address in an invite.
             public = None if external is None or (isinstance(external, str) and not external.strip()) else transport.endpoint(external)
-        if mode == "lan" and not address:
+        if mode == "lan" and discoverable:
+            found = await asyncio.to_thread(networks)
+            address = await asyncio.to_thread(lan_rooms.lan_address, found, address)
+        elif mode == "lan" and not address:
             found = await asyncio.get_running_loop().run_in_executor(None, networks)
             # Public IPv6 must be chosen explicitly, even on an IPv6-only PC.
             # Preserve the old IPv4 default before trying a private IPv6.
@@ -261,9 +295,14 @@ class RoomApi:
             raise BridgeError("NO_NETWORK", "请选择本机的局域网、虚拟网卡或可用 IPv6 地址") from None
 
         code = transport.new_key()
+        if discoverable and not lan_rooms.allowed(str(ip)):
+            raise BridgeError("NO_NETWORK", "附近房间需要局域网或组网 IPv4 网卡")
+        if discoverable and mode == "lan" and _network_kind(ip) == "vpn":
+            raise BridgeError("NO_NETWORK", "虚拟网卡请切换到组网模式后选择")
+        pairing = transport.NearbyKey() if discoverable else None
         srv = Server()
         try:
-            await srv.start(host=str(ip), port=port, tls=transport.context(code, server=True))
+            await srv.start(host=str(ip), port=port, tls=transport.context(code, server=True, nearby=pairing))
         except OSError as e:
             await srv.stop()
             if port:
@@ -272,7 +311,12 @@ class RoomApi:
         local = ("[%s]:%d" if ip.version == 6 else "%s:%d") % (ip, srv.port)
         self.local_server, self.local_server_password = srv, ""
         try:
-            return await self._secure_entry(mode, local, public if mode == "map" else local, code, name, room)
+            pending = await self._secure_entry(mode, local, public if mode == "map" else local, code, name, room)
+            if discoverable:
+                self._lan.advertise(pairing, str(ip), srv.port, room, self.my_name,
+                                    lambda: self.local_server is srv and self._in_room()
+                                    and self.room_name == room and self.owner == self.my_name)
+            return pending
         except Exception:
             await self._leave_room()
             raise
@@ -327,6 +371,8 @@ class RoomApi:
             fut.set_result(error)
 
     async def _leave_room(self):
+        if getattr(self, "_lan", None):
+            self._lan.stop()
         srv, self.local_server = self.local_server, None
         if srv is not None:
             srv.say_goodbye("房主关闭了房间")
@@ -760,6 +806,8 @@ class RoomApi:
         return {"found": self.missing is None}
 
     def _clear_substitute(self):
+        self._source_epoch = object()  # invalidate pending DAV choices even after A -> B -> A
+        self._dav_origin = None
         self._substitute = None
         self._pending_substitute = None  # even switching away and back invalidates the pending choice
         self._reset_source_offset()
@@ -1063,6 +1111,9 @@ class RoomApi:
                             "status": self._status_of(name, mm), "look": mm.get("look"),
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
+                "lan_discovery": self._desktop,
+                "discoverable": self._desktop and bool(getattr(self, "_lan", None) and self._lan.beacon)
+                                and self._in_room() and self.owner == self.my_name,
                 "room_session": self._room_session if self._in_room() else None,
                 "source_offset": self.source_offset, "substitute": bool(self._substitute_path(it)),
                 "hall": self._has_hall(), "art": self._has_hall() and self._room_art is not None,

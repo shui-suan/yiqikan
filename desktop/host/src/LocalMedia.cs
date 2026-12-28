@@ -13,7 +13,7 @@ namespace Yiqikan
         public const string Playlist = "*.m3u;*.m3u8";
         static readonly string[] AudioTypes = Audio.Split(';'), PlaylistTypes = Playlist.Split(';');
 
-        public static bool EmptyRequest(string type)
+        public static bool NativeRequest(string type)
         {
             return type == "window.open_audio" || type == "window.open_playlist" || type == "control.screenshot";
         }

@@ -26,6 +26,7 @@ from . import plugin as plugins_
 from . import queue_store
 from . import comments
 from . import components
+from . import private_library
 from . import subtitles
 from .common import (APP_VERSION, BridgeError, as_number, as_pos, fmt_time, item_label, now,
                      live_page, room_title, web_label, without_paths)
@@ -154,6 +155,7 @@ class Bridge:
         # independent of the room's short-lived substitute binding.
         self._substitute_entries = deque(maxlen=16)
         self._substitute_pending = None
+        self._library = None
         self._needs_title = False
         self._quality = QualitySwitch(self)
         self.sleep_timer = SleepTimer(self)
@@ -232,6 +234,8 @@ class Bridge:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
         self.sleep_timer.close()
+        if self._library:
+            await self._library.close()
         if self._lists:
             self._lists.close()
         if self._titles:
@@ -753,6 +757,8 @@ class Bridge:
             self._substitute_pending = media_id(key_of(item_for(target)))
 
     def is_substitute(self):
+        if private_library.relay(self.m.get("path")):
+            return True
         if self.entry is not None and self.entry in self._substitute_entries:
             return True
         path = self.m.get("path")
@@ -955,6 +961,8 @@ class Bridge:
             return
         self.item_id = None
         # A diagnostic can contain a percent sign or a redirected URL of its own.
+        if private_library.relay(ld.get("target")):
+            text = "无法播放片库影片，请检查连接和格式"
         text = web_label("", text)
         e = BridgeError(code, text.replace("%s", self.public_label(ld["item"]), 1),
                         local=text.replace("%s", item_label(ld["item"]), 1))
@@ -1102,6 +1110,8 @@ class Bridge:
         self._push_playback()
 
     async def _on_tick(self):
+        if getattr(self, "_library", None) and self._library.streams:
+            self._library.trim()
         if self.playback_tools.loop_entry is not None and self._owned():
             await self.playback_tools.clear_loop()
         attempt = self.loading and self.loading.get("watch")
@@ -1332,7 +1342,9 @@ class Bridge:
                 # know this entry is a finite replay.
                 ld["resume_after_probe"] = start
                 start = 0
-            options = ["start=%.3f" % start] if start > 0.5 else []
+            options = private_library.options(self, target)
+            if start > 0.5:
+                options.append("start=%.3f" % start)
             await expose_variants(self.mpv, target, options)
             if recover_vid is not None:
                 options.append("vid=%d" % recover_vid)
@@ -1347,7 +1359,7 @@ class Bridge:
                     self.sleep_timer.media_changed(ld["entry"])
             await self.mpv.set("pause", False)
         except MpvError as e:
-            log.error("loadfile: %s", e)
+            log.error("loadfile: %s", "private library unavailable" if private_library.relay(target) else e)
             await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % e.reason)
         return ld["future"]
 
@@ -1436,6 +1448,8 @@ class Bridge:
         src = self._comment_source()
         if not path:
             title = ""
+        elif private_library.relay(path):
+            title = "私有片库"
         elif self.is_substitute():
             title = "本机替代片源"
         elif is_url(path):
@@ -1549,6 +1563,17 @@ class Bridge:
         """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
         for it. Raises BridgeError."""
         local_names = origin == "entry:desktop" and getattr(self, "_local_names", False)
+        if kind == "control.next_episode" or kind.startswith("library."):
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "仅限本机桌面播放器")
+            if kind == "control.next_episode":
+                from .next_episode import request
+                return request(self, payload)
+            if self.engine != "mpv":
+                raise BridgeError("PLAYER_UNSUPPORTED", "私有片库需要使用 mpv")
+            if self._library is None:
+                self._library = private_library.Session(self)
+            return await self._library.command(kind, payload)
         if kind == "components.reload":
             if origin != "entry:desktop" or set(payload) != {"id"}:
                 raise BridgeError("FORBIDDEN", "仅限桌面宿主刷新组件。")
@@ -1638,8 +1663,11 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
-            if pid == "sync" and method in ("substitute", "source_offset", "diagnostics", "nitro",
-                                            "ballot", "spire", "coop", "afterglow", "chain"):
+            if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
+                                            "ballot", "spire", "coop", "afterglow", "chain",
+                                            "discover", "lan_code", "lan_join") or
+                                  method in ("host", "create") and isinstance(payload.get("args"), dict)
+                                  and "discoverable" in payload["args"]):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             p = self.plugins.get(pid)

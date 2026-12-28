@@ -35,6 +35,10 @@ class DispatchChecks
 
     static void FolderRequests()
     {
+        var start = new System.Diagnostics.ProcessStartInfo { UseShellExecute = false };
+        start.EnvironmentVariables["NO_PROXY"] = "intranet.example";
+        Player.ProtectLoopback(start);
+        Check(start.EnvironmentVariables["no_proxy"] == "intranet.example,127.0.0.1,localhost,::1", "agent bypass");
         MainWindow.CheckWebRequest("window.open_folder", Json.Obj());
         MainWindow.CheckWebRequest("window.drop", Json.Obj("mode", "folder", "entry", null, "to", 0));
         foreach (string key in new[] { "path", "Path", "folder", "directory", "files", "args" })
@@ -46,6 +50,14 @@ class DispatchChecks
             Reject(() => MainWindow.CheckWebRequest(type, Json.Obj()), "BAD_REQUEST");
             Reject(() => MainWindow.CheckWebRequest("plugin.call",
                 Json.Obj("action", type, "plugin_id", "queue")), "BAD_REQUEST");
+        }
+        MainWindow.CheckWebRequest("window.open_library", Json.Obj());
+        foreach (string raw in new[] { "url", "username", "password", "allow_private", "allow_http" })
+            Reject(() => MainWindow.CheckWebRequest("window.open_library", Json.Obj(raw, "x")), "BAD_REQUEST");
+        foreach (string type in new[] { "library.connect", " LIBRARY.CONNECT ", "library_connect" })
+        {
+            Reject(() => MainWindow.CheckWebRequest(type, Json.Obj()), "BAD_REQUEST");
+            Reject(() => MainWindow.CheckWebRequest("plugin.call", Json.Obj("action", type)), "BAD_REQUEST");
         }
         var reply = Json.Obj("added", 2, "total", 3, "duplicates", 1, "rev", 4, "path", @"C:\private");
         var data = Json.Dict(MainWindow.FolderResult(reply));

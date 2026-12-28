@@ -25,6 +25,10 @@ yqk/social.py
 yqk/spire_map.py
 yqk/coop_map.py
 yqk/map_signals.py
+yqk/lan_rooms.py
+yqk/next_episode.py
+yqk/private_library.py
+yqk/webdav.py
 yqk/spire_client.py
 yqk/common.py
 yqk/comments.py
