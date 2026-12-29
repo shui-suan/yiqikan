@@ -1376,6 +1376,19 @@
         const low = stage && d.height > 20 && !elShell.matches(".cinema,.hall-room") ? d.top : r.bottom;
         return { left: r.left, top: r.top, width: r.width, height: Math.max(0, low - r.top) };
       } };
+    /** 大画面收起时不一下子跳回影片：先用同色的幕布接住，取一张影片现在的样子垫在下面，再慢慢淡过去。外框不挪。 */
+    cinema.fade = el => {
+      if (destroyed || el.hidden || document.hidden || prefersReducedMotion()) return;
+      const place = (node, r, dx = 0, dy = 0) => { node.style.cssText += `left:${r.left - dx}px;top:${r.top - dy}px;width:${r.width}px;height:${r.height}px;`; };
+      const box = document.createElement("div"), film = document.createElement("i"), veil = document.createElement("i"), r = el.getBoundingClientRect(), slot = elVideoSlot.getBoundingClientRect();
+      box.className = "yqk-curtain"; box.dataset.videoHole = ""; box.setAttribute("aria-hidden", "true");
+      place(box, r); place(film, slot, r.left, r.top); veil.style.cssText = `inset:0;background:${getComputedStyle(el).backgroundColor}`;
+      box.append(film, veil); elShell.append(box);
+      (slot.width > 40 ? requestSnapshot() : Promise.resolve(null)).then(snap => {
+        if (snap) film.style.backgroundImage = `url(${snap.url})`;
+        return veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: "ease-in-out", fill: "forwards" }).finished;
+      }).catch(() => { /* 中途被拿掉就算了 */ }).finally(() => { box.remove(); if (!destroyed) notifyLayout(); });
+    };
     const metro = global.YqkMetro?.create(cinema);
     const spot = global.YqkSpot?.create({ ...cinema, snapshot: requestSnapshot,
       drives: () => st.role === "combined" || st.companion || (st.role === "player" ? st.playerVisible !== false : st.playerVisible === false),
@@ -1388,7 +1401,7 @@
     // 散场短评和接龙：都由人自己点开，别的大画面一开就让位
     const social = global.YqkSocial?.create({ ...cinema, taken: () => Boolean(metro?.visible || spot?.visible),
       here: () => st.role === "combined" || Boolean(st.companion) || (st.role === "player" ? st.playerVisible !== false : st.playerVisible === false),
-      clear() { metro?.close(); spot?.close(); tools.close(); }, hush: dropToast,
+      clear() { metro?.close(); spot?.close(); tools.close(); }, hush: dropToast, minded: () => Boolean(ending?.minds),
       redraw() { if (!destroyed) renderSideBody(); }
     });
     function roomShows() {
@@ -1398,14 +1411,55 @@
       const relay = busy ? "" : social?.chainStrip(), idle = chaining ? [relay] : [fast, line, relay].filter(Boolean);
       return (social?.glowStrip() || "") + (chaining ? "" : social?.doneStrip() || "") + (idle.length > 1 ? '<div class="yqk-show-pair">' + idle.join("") + '</div>' : idle.join(""));
     }
+    // 放完以后的小卡：接着放、重播、收起，或者跟大家玩一轮。画面在哪个窗口就由哪个窗口摆
+    const playlist = () => st.room.playlist || [], inRoomNow = id => playlist().find(it => String(it.id) === String(id));
+    const ending = global.YqkEnding?.create({ st, client, icon, esc, covers, shell: elShell, laid: notifyLayout, notify: showToast,
+      here: () => showPlayerStage() && !st.companion && !st.pip && (st.role !== "player" || st.playerVisible !== false),
+      busy: () => Boolean(metro?.visible || spot?.visible || social?.visible || boom.active),
+      name() {
+        const it = st.room.active && st.room.following ? inRoomNow(st.room.currentItemId) : st.queue.items.find(x => x.id === st.playback.item_id);
+        return it ? cinema.label(it) : st.playback.title || st.playback.local_title || "这部";
+      },
+      after() {
+        const at = st.queue.items.findIndex(it => it.id === st.playback.item_id), it = at < 0 ? null : st.queue.items[at + 1];
+        return it ? { id: it.id, title: itemLabel(it) } : null;
+      },
+      together() {
+        if (st.room.canControl === false || metro?.live() || spot?.busy) return null;
+        const list = playlist(), at = list.findIndex(it => String(it.id) === String(st.room.currentItemId)), it = spot?.next ? inRoomNow(spot.next) : at < 0 ? null : list[at + 1];
+        return it ? { id: it.id, title: cinema.label(it) } : null;
+      },
+      shows() {
+        if (metro?.live() || spot?.busy || social?.chaining) return [];
+        const own = Boolean(st.room.isHost || st.room.hosting);
+        return [social?.writable && ["social-glow", "说一句", "pen"], own && spot?.strip() && ["spot-open", "打光选下一部", "lamp"], own && social?.chainStrip() && ["social-start", "接龙", "link"]].filter(Boolean);
+      },
+      episode: () => tools.episode,
+      place() {                                              // 右下角，播控的上面。坐在放映厅里就贴着银幕
+        const r = (elShell.classList.contains("hall-room") ? elVideoSlot : elStage).getBoundingClientRect(), d = elDeck.getBoundingClientRect();
+        const low = d.height > 20 && d.top > r.top + 40 ? Math.min(r.bottom, d.top) : r.bottom, high = low - r.top, gap = high < 190 ? 8 : 16;
+        return [innerWidth - r.right + gap + 2, innerHeight - low + gap, r.width - 36, high];
+      },
+      act: { play: id => requestQueueSelect(id), next: id => spot?.advance(id), pick: () => handleAction(showPlayerStage() && st.role === "combined" ? "go-home" : "drawer-open"),
+        fold() { transitionView("home", false); fetchHistoryQuietly(50); } },
+    });
+    /** 播完收起：先数三秒，卡片上说清楚，点了「留在这部」就不收。 */
+    function foldWatch() {
+      clearTimeout(endTimer);
+      if (destroyed || st.prefs.end !== "compact" || !st.playback.ended || !wantPlayerStage()) return;
+      if (ending?.folding() && st.connected && !st.drawer) { transitionView("home", false); fetchHistoryQuietly(50); return; }
+      endTimer = setTimeout(foldWatch, 150);
+    }
     function showsChanged() {
       if (destroyed) return;
       covers?.check();
       metro?.changed();
       spot?.changed();
+      ending?.changed();
+      st.lingering = Boolean(ending?.lingering);
       social?.changed();
     }
-    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); };
+    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); };
     elShell.addEventListener("yqk-layout", placeMetro);
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
@@ -1654,14 +1708,7 @@
       const replacing = wantPlayerStage() && (nextLoading || (!nextLoaded && st.room.loading && st.room.following));
       // 只在用户偏好设为「播完收起」时才处理真正的片尾边沿；默认停留或连播时不强制缩窗。
       if (!pb.ended || !nextLoaded || nextLoading || pb.item_id !== prev.item_id) clearTimeout(endTimer);
-      if (st.prefs.end === "compact" && pb.ended && !pb.live && !prev.ended && nextLoaded && !nextLoading && wantPlayerStage()) {
-        endTimer = setTimeout(function () {
-          if (!destroyed && st.connected && st.prefs.end === "compact" && st.playback.ended && wantPlayerStage() && !st.drawer && !(st.room.following && st.room.loading)) {
-            transitionView("home", false);
-            fetchHistoryQuietly(50);
-          }
-        }, 1200);
-      }
+      if (st.prefs.end === "compact" && pb.ended && !pb.live && !prev.ended && nextLoaded && !nextLoading && wantPlayerStage()) queueMicrotask(foldWatch);
       const nextReady = pb.ready !== false;
       if (!nextLoaded || (pb.item_id !== undefined && pb.item_id !== prev.item_id)) {
         cancelTransition();
@@ -1682,6 +1729,8 @@
         loading: nextLoading,
         replacing: replacing,
         ended: !!pb.ended,
+        ending_next: pb.ending_next || null,                   // 自动连播前数的几秒，没有就是没在数
+        audio_stalled: pb.audio_stalled === true,
         ready: nextReady,
         has_video: pb.has_video !== false,
         title: pb.title !== undefined ? String(pb.title || "") : prev.title,
@@ -1881,7 +1930,7 @@
         const previous = st.playback;
         const previousItem = previous.item_id;
         applyPlayback(payload);
-        if (previous.ended !== st.playback.ended || previous.ready !== st.playback.ready || wasLoaded !== st.playback.loaded || previousItem !== st.playback.item_id) queueMicrotask(showsChanged);
+        if (previous.ended !== st.playback.ended || previous.ready !== st.playback.ready || wasLoaded !== st.playback.loaded || previousItem !== st.playback.item_id || st.playback.ended && JSON.stringify(previous.ending_next || null) !== JSON.stringify(st.playback.ending_next)) queueMicrotask(showsChanged);
         else if (st.room.spotlight) spot?.tick();
         if (st.playback.loading || (!wasLoaded && st.playback.loaded) ||
             (st.playback.item_id && previousItem !== st.playback.item_id)) discardRetry();
@@ -1919,7 +1968,7 @@
         renderVideoSlot();
         renderHeader();
         moveSideSeen();
-        if (previous.ended !== next.ended && (next.live || previous.live)) renderStageBanner();
+        if (previous.ended !== next.ended && (next.live || previous.live) || Boolean(previous.audio_stalled) !== Boolean(next.audio_stalled)) renderStageBanner();
         if (!showPlayerStage()) {
           if (previous.live !== next.live) renderLanding();
           updateLandingPlaybackText();
@@ -3142,9 +3191,20 @@
           '</div>';
         return;
       }
+      // 声音设备没反应时画面会跟着停住。恢复了自己撤掉，点过「知道了」这一部就不再提
+      if (st.playback.audio_stalled && st.playback.loaded && deafTo !== st.playback.entry) {
+        elStageBanner.hidden = false;
+        elStageBanner.className = "yqk-stage-banner warn";
+        const html = '<div class="yqk-banner-left">' + icon("muted", 15) + '<span>画面停住了，可能是声音设备没有反应</span></div>' +
+          '<div class="yqk-banner-actions"><button type="button" class="yqk-btn primary sm" data-act="audio-outs">换个设备</button><button type="button" class="yqk-btn quiet sm" data-act="audio-known">知道了</button></div>';
+        if (!elStageBanner.querySelector("[data-act=audio-outs]")) elStageBanner.innerHTML = html;
+        return;
+      }
       elStageBanner.hidden = true;
+      if (elStageBanner.querySelector("[data-act=audio-outs]")) elStageBanner.replaceChildren();
     }
 
+    let deafTo = null;
     /** 缺片时用自己手上的版本顶上。文件由宿主弹窗挑，网页拿不到路径。挑的时候房间换了片，后端会拒绝旧的那次。 */
     let picking = false;
     async function pickSubstitute() {
@@ -3368,10 +3428,13 @@
       renderLive();
 
       elBtnToggle.disabled = !pb.loaded;
-      if (lastTogglePaused !== pb.paused) {
-        elBtnToggle.innerHTML = icon(pb.paused ? "play" : "pause", 20);
+      const over = pb.loaded && pb.ended && !pb.live, glyph = over ? "again" : pb.paused ? "play" : "pause";
+      if (lastTogglePaused !== glyph) {
+        elBtnToggle.innerHTML = icon(glyph, 20);
+        elBtnToggle.title = over ? "重播（空格）" : "播放 / 暂停（空格）";
+        elBtnToggle.setAttribute("aria-label", over ? "重播" : "播放 / 暂停");
         if (lastTogglePaused !== null && visible) motion.pop(elBtnToggle.firstElementChild);
-        lastTogglePaused = pb.paused;
+        lastTogglePaused = glyph;
       }
       elBtnBack10.disabled = !hasDur;
       elBtnFwd10.disabled = !hasDur;
@@ -4592,6 +4655,7 @@
         dropToast(act);
         return spot?.press(act.slice(5), id);
       }
+      if (act.startsWith("ending-")) return ending?.press(act.slice(7));
       if (act.startsWith("social-")) {
         dropToast(act);
         return social?.press(act.slice(7), id);
@@ -5063,6 +5127,8 @@
           catch (err) { showToast("error", (err && err.message) || "暂停/播放失败"); }
           return;
         case "ctrl-live": return goLive();
+        case "audio-outs": return tools.show("audio");
+        case "audio-known": deafTo = st.playback.entry; return renderStageBanner();
         case "sleep-cancel":
           if (!st.sleep?.active) return;
           try {
@@ -5667,6 +5733,7 @@
       }
       if (e.key === "Escape" && metro?.visible) return metro.close();
       if (e.key === "Escape" && social?.visible) return social.close();
+      if (e.key === "Escape" && ending?.visible) return ending.press("close");
       const active = document.activeElement;
       if (active && active.matches("input, textarea, select, [contenteditable='true']")) {
         return;
@@ -5747,6 +5814,7 @@
         if (ballotView) ballotView.destroy();
         metro?.destroy();
         social?.destroy();
+        ending?.destroy();
         spot?.destroy();
         covers?.destroy();
         elShell.removeEventListener("yqk-layout", placeMetro);

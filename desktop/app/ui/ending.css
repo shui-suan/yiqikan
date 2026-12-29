@@ -1,0 +1,33 @@
+/* 放完以后右下角的小卡。盖在视频上，外框只淡入，里面的海报和字再轻轻跟一下。 */
+#yqk-ending {
+  position: fixed; z-index: 21; box-sizing: border-box; overflow: hidden;
+  display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 14px; align-items: center; width: max-content; min-width: 268px; padding: 12px 34px 12px 12px;
+  border-radius: 16px; background: var(--yqk-surface-bar); color: var(--yqk-text); font-size: 13px; line-height: 1.45;
+  box-shadow: inset 0 0 0 1px var(--yqk-line-strong); animation: yqkFadeIn .42s ease-out;
+}
+#yqk-ending[hidden] { display: none; }
+#yqk-ending canvas { display: block; width: 74px; height: 105px; border-radius: 9px; box-shadow: 0 8px 18px -10px #0c0e16b3; animation: en-rise .55s .06s var(--yqk-curve-out, ease-out) both; }
+.en-body { min-width: 0; animation: en-rise .5s .12s var(--yqk-curve-out, ease-out) both; }
+.en-body small { display: block; overflow: hidden; color: var(--yqk-text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.en-body strong { display: -webkit-box; margin: 1px 0 9px; overflow: hidden; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.en-ops { display: flex; flex-wrap: wrap; gap: 6px; }
+.en-ops .yqk-btn { white-space: nowrap; }
+.en-x { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--yqk-text-muted); cursor: pointer; transition: color .15s, background-color .15s; }
+.en-x:hover { background: var(--yqk-surface-active); color: var(--yqk-text); }
+.en-x:focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 1px; }
+.en-bar { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: var(--yqk-accent); transform: scaleX(0); transform-origin: 0 50%; opacity: 0; transition: opacity .25s; }
+.counting .en-bar { opacity: 1; }
+#yqk-ending.tight { grid-template-columns: 52px minmax(0, 1fr); gap: 10px; min-width: 0; padding: 9px 30px 9px 9px; }
+#yqk-ending.tight canvas { width: 52px; height: 74px; border-radius: 7px; }
+#yqk-ending.tight strong { margin-bottom: 6px; font-size: 13.5px; -webkit-line-clamp: 1; }
+/* 画面很矮：只留一行 */
+#yqk-ending.bare { grid-template-columns: minmax(0, 1fr); padding: 7px 32px 7px 12px; }
+#yqk-ending.bare :is(canvas, small) { display: none; }
+#yqk-ending.bare strong { margin: 0 0 5px; }
+#yqk-ending.bare .en-ops { flex-wrap: nowrap; }
+@keyframes en-rise { from { transform: translateY(10px); opacity: 0; } }
+
+/* 打光、专线和短评收起时留一块同色的幕布慢慢淡掉，不一下子跳回画面 */
+.yqk-curtain { position: fixed; z-index: 20; overflow: hidden; background: #08090c; pointer-events: none; }
+.yqk-curtain i { position: absolute; background: center / contain no-repeat; }
+@media (prefers-reduced-motion: reduce) { #yqk-ending, #yqk-ending * { animation: none !important; } }

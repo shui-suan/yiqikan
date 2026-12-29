@@ -24,7 +24,7 @@ function check(name, body, file = "ui/preview.html") {
     p.on("pageerror", err => errors.push(err.message));
     await p.route(/^https?:/, route => { errors.push("不应访问网络"); return route.abort(); });
     const [name, hash] = file.split("#");
-    await p.goto(url(name) + (hash ? "#" + hash : ""));
+    await p.goto(url(name) + (hash ? "#" + hash : ""), { timeout: 15000 });      // 浏览器冷启动时电脑忙，头一页会慢；页面本身该多快由别的检查管
     const act = key => p.locator('[data-act="' + key + '"]:visible').first().click();
     const preset = key => p.click('[data-preset="' + key + '"]');
     if (file.startsWith("ui/")) await p.waitForSelector("#yqk-chat-input");
@@ -5075,7 +5075,8 @@ check("下一集：一部片子只问一次，点了才放；放完提一句，�
   await p.evaluate(() => film({ pos: now().dur - 30 }));
   await p.waitForSelector("#yqk-btn-next.lit");
   await p.evaluate(() => film({ pos: now().dur, ended: true, paused: true }));
-  await p.waitForFunction(() => /下一集 夜航星 <b>06<\/b>\.mkv/.test(toastText()));
+  await p.waitForSelector("#yqk-ending [data-act=ending-episode]");
+  assert.deepEqual(await p.evaluate(() => [/夜航星 <b>06<\/b>/.test(document.querySelector("#yqk-ending strong").textContent), document.querySelectorAll("#yqk-ending strong b").length, toastText()]), [true, 0, ""], "由片尾的小卡来说，不再另弹一条");
   assert.equal(await p.evaluate(() => window.went), undefined, "不点就不放");
   // 文件夹里刚变过
   await p.evaluate(() => { const ask = stub["control.next_episode"]; stub["control.next_episode"] = d => { if (d.token) { stub["control.next_episode"] = ask; throw { code: "STALE_MEDIA", message: "下一集已变更，请重新确认" }; } return ask(d); }; });
@@ -5087,9 +5088,9 @@ check("下一集：一部片子只问一次，点了才放；放完提一句，�
   await p.waitForFunction(() => window.went === String(window.token).repeat(32));
   // 提示挂着时换了片，那句就不算数了
   await p.evaluate(() => { film({ ended: false }); film({ ended: true }); });
-  await p.waitForFunction(() => /^下一集/.test(toastText()));
+  await p.waitForSelector("#yqk-ending [data-act=ending-episode]");
   await p.evaluate(() => film({ entry: 8999, ended: false, pos: 3 }));
-  assert.equal(await p.evaluate(() => toastText()), "");
+  await p.waitForSelector("#yqk-ending", { state: "hidden" });
   await p.locator("#yqk-btn-next").waitFor();
   // 在线影片不问；跟着房间不问，自己看时才问
   const quiet = async more => { const n = await asked(); await p.evaluate(more => film(more), more); await p.waitForTimeout(60); return [await asked() - n, await p.locator("#yqk-btn-next").isVisible()]; };
@@ -6180,6 +6181,97 @@ const lightRoom = async (p, choose, host = true) => {
   await shine(p);
 };
 
+// ---------------------------------------------------------------- 放完以后
+const over = (p, opts = {}) => p.evaluate(opts => { YqkPreview.mock.setEnded(opts); }, opts);
+const card = p => p.evaluate(() => { const el = document.querySelector("#yqk-ending"); return el.hidden ? null : [el.querySelector("small").textContent, el.querySelector("strong").textContent, [...el.querySelectorAll(".en-ops button")].map(b => b.textContent)]; });
+const solo = async (p, choose) => {
+  await choose("solo");
+  await p.evaluate(() => {
+    localStorage.removeItem("yqk.ending.keep");
+    const { mock, app } = YqkPreview, ask = mock.request;
+    window.asked = [];
+    window.stub = {};
+    mock.request = async (type, d) => { asked.push([type, d]); return stub[type] ? stub[type](d) : ask(type, d); };
+    window.did = type => asked.filter(([t]) => t === type).map(([, d]) => d);
+    window.now = () => app.getState().playback;
+  });
+};
+
+check("片尾：停在最后一幕时小卡说清下一部，播放键变重播；关掉就安静，重播完再到片尾又会提", async (p, act, choose) => {
+  await solo(p, choose);
+  assert.equal(await card(p), null);
+  await over(p);
+  await p.waitForSelector("#yqk-ending:not([hidden])");
+  assert.deepEqual(await card(p), ["刚看完 星际穿越隐藏细节逐帧拉片", "接着看《电影声音设计幕后访谈》", ["播放", "重播"]]);
+  assert.equal(await p.getAttribute("#yqk-btn-toggle", "aria-label"), "重播");
+  assert.equal(await p.locator("#yqk-ending[data-video-hole]").count(), 1, "视频要给小卡让位");
+  await act("ending-close");
+  await over(p);
+  assert.equal(await card(p), null, "关掉了，心跳不把它叫回来");
+  await act("ctrl-toggle");
+  await p.waitForFunction(() => !now().ended && document.querySelector("#yqk-btn-toggle").getAttribute("aria-label") === "播放 / 暂停");
+  await over(p);
+  await p.waitForSelector("#yqk-ending:not([hidden])");
+  await p.keyboard.press("Escape");
+  assert.equal(await card(p), null);
+  await act("ctrl-toggle");
+  await over(p);
+  await act("ending-again");
+  await p.waitForFunction(() => document.querySelector("#yqk-ending").hidden && !now().ended);
+  await over(p);
+  await act("ending-next");
+  await p.waitForFunction(() => did("queue.select").length === 1 && document.querySelector("#yqk-ending").hidden);
+});
+
+check("片尾：自动连播照播放端的秒数走，页面不自己切片；立即播放、留在这部各发一次", async (p, act, choose) => {
+  await solo(p, choose);
+  await over(p, { next: true });
+  await p.waitForSelector("#yqk-ending.counting");
+  const [small, strong, ops] = await card(p);
+  assert.match(small, /^[34] 秒后接着看$/);
+  assert.deepEqual([strong, ops], ["《电影声音设计幕后访谈》", ["立即播放", "留在这部"]]);
+  const entry = await p.evaluate(() => now().entry);
+  await act("ending-keep");
+  await p.waitForFunction(() => !document.querySelector("#yqk-ending").classList.contains("counting") && !now().ending_next);
+  assert.deepEqual(await p.evaluate(() => did("control.auto_next")), [{ op: "cancel", entry }]);
+  assert.match((await card(p))[1], /^接着看/, "留下以后还能自己点");
+  await over(p, { next: true });
+  await act("ending-now");
+  await p.waitForFunction(() => document.querySelector("#yqk-ending").hidden && !now().ended);
+  assert.deepEqual(await p.evaluate(() => [did("control.auto_next").at(-1).op, did("queue.select").length]), ["now", 0], "换片由播放端来");
+  // 陌生网站要先确认：走平时选片那一套
+  await p.evaluate(() => { stub["control.auto_next"] = () => { throw { code: "UNTRUSTED_DOMAIN", message: "先确认网站" }; }; YqkPreview.mock.setEnded(); });
+  await act("ctrl-toggle");
+  const list = await p.evaluate(() => YqkPreview.app.getState().queue.items.map(it => it.id));
+  await p.evaluate(id => { YqkPreview.mock.request("queue.select", { id }); }, list[0]);
+  await p.waitForFunction(id => now().item_id === id && now().loaded && now().ready !== false && !now().loading, list[0]);
+  await p.evaluate(() => { asked.length = 0; });
+  await over(p, { next: true });
+  await act("ending-now");
+  await p.waitForFunction(() => did("queue.select").length === 1);
+});
+
+check("片尾：播完收起先数三秒，留在这部就不收，另一扇窗里点的也算", async (p, act, choose) => {
+  await solo(p, choose);
+  await p.evaluate(() => { YqkPreview.app.getState().prefs.end = "compact"; });
+  await over(p);
+  await p.waitForSelector("#yqk-ending.counting");
+  assert.match((await card(p))[0], /秒后收起/);
+  await p.waitForTimeout(1500);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().view), "player", "一秒多时还没收");
+  await act("ending-keep");
+  await p.waitForTimeout(2300);
+  assert.equal(await p.evaluate(() => YqkPreview.app.getState().view), "player");
+  await act("ending-again");
+  await over(p);
+  await p.waitForSelector("#yqk-ending.counting");
+  await p.evaluate(() => { localStorage.setItem("yqk.ending.keep", String(now().entry)); dispatchEvent(new StorageEvent("storage", { key: "yqk.ending.keep", newValue: String(now().entry) })); });
+  assert.equal(await p.locator("#yqk-ending.counting").count(), 0, "另一扇窗点了留下");
+  await act("ending-again");
+  await over(p);
+  await p.waitForFunction(() => YqkPreview.app.getState().view === "home", null, { timeout: 5000 });
+});
+
 // ---------------------------------------------------------------- 散场短评和观影接龙。成员照旧是小明（我）、阿屿、老周
 const social = (p, more) => p.evaluate(more => { YqkPreview.mock.setSocial(more); }, more);
 const socialRoom = async (p, choose, { glow, chain, ...more } = {}) => {
@@ -6297,9 +6389,8 @@ check("散场和接龙：轮到自己、放完了才说一声；跟专线互相�
   await social(p, { glow: { ...OPEN_GLOW, round: "00000000000000b1" } });
   assert.equal(await told(), "", "片子还在放，不提散场");
   await coop(p, { ended: true, host: true });               // 开局先到，「放完了」晚一步，等到了还得提
-  assert.match(await told(), /说一句刚才那部/);
-  await social(p, {});
-  assert.equal(await told(), "", "一轮只提一次");
+  await p.waitForSelector('#yqk-ending [data-act="social-glow"]');
+  assert.equal(await told(), "", "片尾的小卡上有「说一句」，不再另弹一条");
   // 互相让位
   await act("social-glow");
   await act("metro-open");
@@ -6324,6 +6415,94 @@ check("散场和接龙：轮到自己、放完了才说一声；跟专线互相�
     await p.waitForTimeout(80);
     assert.equal(await p.evaluate(() => { const box = soc.getBoundingClientRect(); return [...soc.querySelectorAll("header, .so-opts button, .so-foot button, .so-card, .so-mine *")].some(el => { const r = el.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1; }); }), false, width + " 宽装得下");
   }
+});
+
+check("片尾：房间里按能做的给按钮，没有权限的不能换片重播；开了别的大画面就让开，收起来再回来", async (p, act, choose) => {
+  await socialRoom(p, choose, { chain: {}, glow: OPEN_GLOW });
+  await shine(p);
+  await coop(p, { ended: true });
+  await p.waitForSelector("#yqk-ending:not([hidden])");
+  assert.deepEqual((await card(p)).slice(1), ["下一部《海边的录像厅 第 03 话》", ["接着放", "说一句", "打光选下一部", "接龙", "重播"]]);
+  await p.click('#yqk-ending [data-act="social-glow"]');
+  await p.waitForFunction(() => !soc.hidden && document.querySelector("#yqk-ending").hidden);
+  await act("social-close");
+  await p.waitForSelector("#yqk-ending:not([hidden])");
+  // 重播和接着放都是对整个房间说的
+  await act("ending-again");
+  await p.waitForFunction(() => sent("control.play").some(d => d.scope === "room"));
+  assert.deepEqual(await p.evaluate(() => sent("control.seek").at(-1)), { pos: 0, mode: "absolute", scope: "room" });
+  await coop(p, { ended: true });
+  await act("ending-room");
+  await p.waitForFunction(() => sent("plugin.call").some(d => d.action === "room.next"));
+  // 房主只让自己控：成员还能说一句，换片重播就不给了
+  await p.evaluate(() => { const s = YqkPreview.app.getState(); s.room.isHost = s.room.hosting = false; s.room.canControl = false; });
+  await p.evaluate(() => dispatchEvent(new Event("resize")));
+  await social(p, {});
+  await pushRoomState(p, { can_control: false, is_host: false, hosting: false });
+  assert.deepEqual((await card(p))?.[2], ["说一句"]);
+});
+
+check("声音从哪儿出来：照播放端给的列，切换只传标识；刚拔掉的重新问一遍，没有这项能力就不摆", async (p, act, choose) => {
+  await tuned(p, choose);
+  await p.keyboard.press("j");
+  await p.click('#yqk-tools [data-action="audio"]');
+  const list = () => p.locator("[data-tune=out]").evaluateAll(all => all.map(b => [b.textContent, b.getAttribute("aria-pressed")]));
+  await p.waitForSelector("[data-tune=out]");
+  assert.deepEqual(await list(), [["跟随系统", "true"], ["扬声器（High Definition Audio Device）", "false"], ["耳机（USB DAC）", "false"]]);
+  await p.click("[data-tune=out]:nth-child(3)");
+  await p.waitForFunction(() => document.querySelector("[data-tune=out]:nth-child(3)")?.getAttribute("aria-pressed") === "true");
+  assert.deepEqual(await p.evaluate(() => args("control.audio_devices")), [{}, { name: "d2" }], "不带路径和别的东西");
+  await p.evaluate(() => { const list = [{ name: "auto", label: "<b>跟随</b>系统", current: true }]; stub["control.audio_devices"] = d => { if (d.name) throw { code: "AUDIO_DEVICE_GONE", message: "没了" }; return { devices: list, current: "auto" }; }; });
+  await p.click("[data-tune=out]:nth-child(2)");
+  await p.waitForFunction(() => document.querySelectorAll("[data-tune=out]").length === 1);
+  assert.deepEqual(await list(), [["<b>跟随</b>系统", "true"]], "名字原样显示");
+  // 设备多、名字长时每一行都完整，不叠在一起
+  await p.evaluate(() => { stub["control.audio_devices"] = () => ({ devices: Array.from({ length: 9 }, (_, i) => ({ name: "d" + i, label: "Digital Output " + i + "（High Definition Audio Device With Long Name）", current: !i })), current: "d0" }); });
+  await p.click("[data-tune=out]");
+  await p.waitForFunction(() => document.querySelectorAll("[data-tune=out]").length === 9);
+  assert.equal(await p.evaluate(() => [...document.querySelectorAll("[data-tune=out]")].every(b => b.scrollHeight <= b.offsetHeight + 1)), true);
+  await p.keyboard.press("Escape");
+  await p.evaluate(() => { YqkPreview.app.getState().player.capabilities.audio_devices = false; });
+  await p.keyboard.press("j");
+  await p.click('#yqk-tools [data-action="audio"]');
+  assert.equal(await p.locator("[data-tune=outs]").count(), 0);
+});
+
+check("声音设备没反应：画面上方说一声，换设备直达，恢复了自己撤掉，点过知道了这一部不再提", async (p, act, choose) => {
+  await tuned(p, choose);
+  const stalled = on => p.evaluate(on => { YqkPreview.mock.setStalled(on); }, on), banner = p.locator("#yqk-stage-banner [data-act=audio-outs]");
+  await stalled(true);
+  await banner.waitFor();
+  await stalled(false);
+  await banner.waitFor({ state: "detached" });
+  await stalled(true);
+  await act("audio-outs");
+  await p.waitForSelector("[data-tune=out]");
+  await p.click("[data-tune=out]:nth-child(2)");
+  await banner.waitFor({ state: "detached" });
+  await stalled(true);
+  await act("audio-known");
+  await stalled(false);
+  await stalled(true);
+  await p.waitForTimeout(80);
+  assert.equal(await banner.count(), 0);
+});
+
+check("大画面收起时慢慢淡回影片，外框不动，淡完就拿掉；减少动态效果时直接收", async (p, act, choose) => {
+  await socialRoom(p, choose, { ended: true, glow: OPEN_GLOW });
+  await act("social-glow");
+  const seen = await p.evaluate(async () => {
+    const before = soc.getBoundingClientRect(); let layouts = 0; document.querySelector(".yqk-shell").addEventListener("yqk-layout", () => layouts++);
+    document.querySelector("[data-act=social-close]").click();
+    const box = document.querySelector(".yqk-curtain"), a = box.getBoundingClientRect(); await new Promise(done => setTimeout(done, 160)); const b = box.getBoundingClientRect();
+    return [soc.hidden, "videoHole" in box.dataset, [a.x, a.y, a.width, a.height].join() === [before.x, before.y, before.width, before.height].join(), a.x === b.x && a.y === b.y];
+  });
+  assert.deepEqual(seen, [true, true, true, true]);
+  await p.waitForSelector(".yqk-curtain", { state: "detached" });
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  await act("social-glow");
+  await act("social-close");
+  assert.equal(await p.locator(".yqk-curtain").count(), 0);
 });
 
 check("打光选片：旧桥和非房主无开灯按钮，候选顺播优先且不重排", async (p, act, choose) => {

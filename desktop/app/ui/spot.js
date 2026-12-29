@@ -22,7 +22,7 @@
   }
 
   /** call(动作, 参数) 发给房间；area() 是能盖住的那块；roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来；snapshot() 拿画面当墙；covers 是真封面；figure(人) 给他在放映厅里穿的那身；clear() 把别的大画面先收起来；redraw() 让入口那一条重画。 */
-  function create({ st, client, call, icon, esc, label, notify, shell, area, laid, roll, drives, reach, snapshot, covers, figure, clear, redraw }) {
+  function create({ st, client, call, icon, esc, label, notify, shell, area, laid, roll, drives, reach, snapshot, covers, figure, fade, clear, redraw }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-spot", hidden: true });
     el.dataset.videoHole = "";
@@ -157,7 +157,7 @@
       light ||= global.YqkLight.create($(".sl-light")); place(true); begin(s); paintHud(); laid(); if (!raf) raf = requestAnimationFrame(frame);
       const mark = s.round, still = await snapshot().catch(() => null); if (seen !== mark || el.hidden) return; backdrop(still);
     }
-    function close() { if (el.hidden) return; const s = state(); if (view === "open" && s?.phase === "open") shut = s.round; el.hidden = true; view = ""; mouse.line = null; cancelAnimationFrame(raf); raf = 0; Sound.close(); laid(); redraw(); }
+    function close() { if (el.hidden) return; fade?.(el); const s = state(); if (view === "open" && s?.phase === "open") shut = s.round; el.hidden = true; view = ""; mouse.line = null; cancelAnimationFrame(raf); raf = 0; Sound.close(); laid(); redraw(); }
     /** 刚才那一幕，糊掉当墙。拿不到就是一面暗墙。 */
     async function backdrop(still) {
       const c = canvas(320, 200), q = c.getContext("2d"), f = q.createLinearGradient(0, 0, 0, 200); f.addColorStop(0, "#1b2238"); f.addColorStop(1, "#141018"); q.fillStyle = f; q.fillRect(0, 0, 320, 200);
@@ -369,7 +369,9 @@
       if (s.phase === "decided") return `<div class="mt-strip on">${icon("lamp", 16)}<b>下一部</b><small title="${esc(title(s.pending))}">${esc(title(s.pending))}</small>${host() ? '<button type="button" class="yqk-btn quiet sm" data-act="spot-cancel">撤掉</button>' : ""}</div>`;
       return line(on ? " on" : "", "打光选片", on ? "放完就关灯" : "照着哪张看哪张", on ? "再点一下就不等了" : "灯一关，每人一束光，照着哪张海报就看哪张");
     }
-    return { press, close, place, signal, strip, tick, get visible() { return !el.hidden; }, get busy() { return Boolean(state()) && state().phase !== "idle" || waiting(); }, calm,
+    return { press, close, place, signal, strip, tick,
+      /** 换到下一部，出了画面替大家按一次播放。 */
+      advance: go, get visible() { return !el.hidden; }, get busy() { return Boolean(state()) && state().phase !== "idle" || waiting(); }, calm,
       /** 顺着放的下一部换成了谁，片单里标出来。 */
       get next() { const s = state(); return s?.override && s.next_id != null && !drawingNow(s) ? String(s.next_id) : ""; },
       /** 有人换了形象，或者图刚到。 */

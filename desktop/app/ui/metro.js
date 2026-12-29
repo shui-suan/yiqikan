@@ -81,8 +81,8 @@
   /** 换了走法时，旧线慢慢弯到新线上。 */
   const blend = (a, b, t) => { const n = 40, A = a.at(-1).s, B = b.at(-1).s; return Array.from({ length: n + 1 }, (_, i) => { const p = along(a, A * i / n), q = along(b, B * i / n); return { x: lerp(p.x, q.x, t), y: lerp(p.y, q.y, t) }; }); };
 
-  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；play(编号) 换到这部，roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来，叫不出来就说一声；covers 是真封面；figure(人) 给他在放映厅里穿的那身。 */
-  function create({ st, client, call, icon, esc, label, time, notify, shell, area, play, roll, drives, laid, reach, covers, figure }) {
+  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；play(编号) 换到这部，roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来，叫不出来就说一声；covers 是真封面；figure(人) 给他在放映厅里穿的那身；fade(盒子) 在收起时垫一块幕布慢慢淡回去。 */
+  function create({ st, client, call, icon, esc, label, time, notify, shell, area, play, roll, drives, laid, reach, covers, figure, fade }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-metro", hidden: true });
     el.dataset.videoHole = "";
@@ -240,7 +240,7 @@
       place(); prior ||= state(); at = -9; train.pts = null; lot = null; ride = null; riders.forEach(r => { r.state = "car"; r.spot = ""; });
       sync(); look(true); laid(); if (!raf) raf = requestAnimationFrame(frame);
     }
-    function close() { if (el.hidden) return; if (draft && !live()) draft = null; el.hidden = true; opened = ""; mouse.line = null; cancelAnimationFrame(raf); raf = 0; Sound.close(); laid(); }
+    function close() { if (el.hidden) return; fade?.(el); if (draft && !live()) draft = null; el.hidden = true; opened = ""; mouse.line = null; cancelAnimationFrame(raf); raf = 0; Sound.close(); laid(); }
     function place() {
       if (el.hidden) return;
       box = area(); const style = `left:${round_(box.left)}px;top:${round_(box.top)}px;width:${round_(box.width)}px;height:${round_(box.height)}px`;

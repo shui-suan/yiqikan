@@ -10,7 +10,7 @@
   position: fixed; z-index: 23; isolation: isolate; overflow: hidden;
   container-type: size; color-scheme: dark; background: #08090e; color: #fff;
   font-size: 13px; line-height: 1.45; font-weight: 400; letter-spacing: 0;
-  user-select: none; animation: yqkFadeIn .2s ease-out;
+  user-select: none; animation: yqkFadeIn .36s ease-out;
 }
 #yqk-spot[hidden] { display: none; }
 #yqk-spot > * { position: absolute; pointer-events: none; }

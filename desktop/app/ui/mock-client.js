@@ -285,7 +285,7 @@
       out.subtitles = own || ["vlc", "mpc-hc", "mpc-be"].includes(engine);
       out.sub_delay = own || engine === "vlc";
       for (const key of ["hwdec", "chapters", "video_view", "frame_step", "ab_loop", "share_text"]) out[key] = own;
-      for (const key of ["secondary_subtitle", "audio_file", "screenshot", "loudness"]) out[key] = own;
+      for (const key of ["secondary_subtitle", "audio_file", "screenshot", "loudness", "audio_devices"]) out[key] = own;
       for (const key of ["playlist_import", "next_episode"]) out[key] = true;
       out.audio_tracks = own || /^mpc/.test(engine);
       out.audio_delay = own || engine === "vlc";
@@ -578,6 +578,17 @@
       emit("window.presentation", { screenshot_clipboard: engine === "mpv" });
     }
     /** 本机小工具的几种情形：nextTitle 是同一个文件夹里的下一集，danmakuOn 是弹幕占着上方的字幕位。 */
+    // 放到头：停在最后一幕。next 为真时像播放端那样数四秒再换下一部
+    function endEnding() { clearInterval(sim.endingTimer); delete sim.playback.ending_next; }
+    function setEnded({ next = false, left = 4000 } = {}) {
+      endEnding();
+      Object.assign(sim.playback, { ended: true, paused: true, pos: sim.playback.dur || 0 });
+      const at = sim.queue.findIndex(x => x.id === sim.playback.item_id), it = sim.queue[at + 1];
+      if (next && it) {
+        const until = Date.now() + left, tell = () => { const ms = until - Date.now(); if (ms <= 0) { endEnding(); return request("queue.select", { id: it.id }); } sim.playback.ending_next = { id: it.id, title: it.title, remaining_ms: ms, total_ms: 4000 }; pushPlayback(); };
+        tell(); sim.endingTimer = setInterval(tell, 500);
+      } else pushPlayback();
+    }
     function setLocal(more) { Object.assign(sim, more); Object.assign(sim.playback, { entry: ++mediaSeq, kind: "file" }); pushPlayback(); }
     function makeSnapshot() {
       return {
@@ -1348,6 +1359,24 @@
           return { entry: entry, pos: pb.pos };
         }
       }
+      if ((type === "control.toggle_pause" || type === "control.play" && p.scope !== "room") && sim.playback.ended) { endEnding(); Object.assign(sim.playback, { ended: false, paused: false, pos: 0 }); pushPlayback(); return { paused: false }; }
+      if (type === "control.auto_next") {
+        const n = sim.playback.ending_next;
+        if (!n || p.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "倒计时已经结束" };
+        endEnding();
+        if (p.op === "cancel") { pushPlayback(); return { cancelled: true }; }
+        return request("queue.select", { id: n.id });
+      }
+      if (type === "control.audio_devices") {
+        const list = sim.speakers ||= [["auto", "跟随系统"], ["d1", "扬声器（High Definition Audio Device）"], ["d2", "耳机（USB DAC）"]];
+        if (p.name !== undefined) {
+          if (!list.some(([n]) => n === p.name)) throw { code: "AUDIO_DEVICE_GONE", message: "这个设备已经拔掉了" };
+          sim.speaker = p.name;
+          if (sim.playback.audio_stalled) { sim.playback.audio_stalled = false; pushPlayback(); }
+        }
+        const current = sim.speaker || "auto";
+        return { devices: list.map(([name, label]) => ({ name, label, current: name === current })), current };
+      }
       if (type === "control.toggle_pause") {
         sim.playback.paused = !sim.playback.paused;
         if (sim.room.active && sim.room.following) { sim.room.room_paused = sim.playback.paused; tickRoom(); }
@@ -1362,6 +1391,7 @@
       }
       if (type === "control.seek") {
         endChase();
+        if (p.scope === "room") sim.room.room_ended = null;
         sim.undo = { undo_id: "u" + (sim.undoSeq = (sim.undoSeq || 0) + 1), from: sim.playback.pos, until: Date.now() + 10000, scope: (p.scope || (sim.room.active && sim.room.following ? "room" : "personal")) === "room" && sim.room.active ? "room" : "personal" };
         const dur = sim.playback.dur || 600;
         const scope = p.scope || (sim.room.active && sim.room.following ? "room" : "personal");
@@ -2087,6 +2117,8 @@
       setSpotlight,
       setWear,
       setSocial,
+      setEnded,
+      setStalled(on) { sim.playback.audio_stalled = on; pushPlayback(); },
       demoLights() {
         sim.demoLights = true;
         sim.room.room_paused = sim.playback.paused = true;

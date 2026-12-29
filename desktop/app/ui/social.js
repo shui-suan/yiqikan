@@ -9,8 +9,8 @@
   const CALL = "yqk.social.call", MOODS = { love: "喜欢", laugh: "笑了", moved: "感动", wow: "惊喜", think: "回味", calm: "平静" };
   const FACE = { love: "heart", laugh: "laugh", moved: "cry", wow: "shock", think: "front", calm: "clap" };
 
-  /** area() 是能盖住的那块；reach() 把放映窗叫出来；drives() 这一页管不管画面；taken() 说别的大画面是不是开着；here() 说这个窗口看不看得见；clear() 把它们先收起来；hush(动作) 收掉带这个按钮的提示；redraw() 让入口重画。 */
-  function create({ st, client, call, icon, esc, label, notify, shell, area, laid, drives, reach, covers, figure, taken, here, clear, hush, redraw }) {
+  /** area() 是能盖住的那块；reach() 把放映窗叫出来；drives() 这一页管不管画面；taken() 说别的大画面是不是开着；here() 说这个窗口看不看得见；clear() 把它们先收起来；hush(动作) 收掉带这个按钮的提示；minded() 说放完后的小卡是不是已经管着这一刻；redraw() 让入口重画。 */
+  function create({ st, client, call, icon, esc, label, notify, shell, area, laid, drives, reach, covers, figure, fade, taken, here, clear, hush, minded, redraw }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-social", hidden: true });
     el.dataset.videoHole = "";
@@ -91,6 +91,7 @@
       if (!owe || g?.round !== owe || !g.eligible || ["choosing", "watching", "resting"].includes(st.room.coop?.phase)) return;
       if (g.phase === "open" ? g.total < 2 || g.submitted || !reel.finished() : !g.count) return;
       owe = "";
+      if (g.phase === "open" && minded()) return;            // 小卡上已经有「说一句」了
       g.phase === "open" ? notify("info", "放完了，说一句刚才那部？", more(["glow", "写一句"])) : notify("info", "短评都写好了，翻开看看", more(["glow", "翻开"]));
     }
 
@@ -105,6 +106,7 @@
     }
     function close() {
       if (el.hidden) return;
+      fade?.(el);
       el.hidden = true; view = ""; full = null; clearInterval(beat); beat = 0; Sound.close(); laid(); redraw();
     }
     function place() {
@@ -273,6 +275,8 @@
     /** 换了一间房，上一间写到一半的、看过的都不带过来。 */
     function arrive() { if (st.room.session === session) return; session = st.room.session; names.clear(); reel.reset(); draft = told = turned = ""; last = null; owe = ""; form?.remove(); form = null; if (!el.hidden) close(); }
     return { press, close, place, glowStrip, chainStrip, doneStrip,
+      /** 刚才那部还能写一句。 */
+      get writable() { const s = glow(); return Boolean(s?.phase === "open" && s.eligible && !s.submitted && s.total > 1); },
       get visible() { return !el.hidden; }, get chaining() { return chain()?.phase === "active"; },
       refreshArt() { if (!el.hidden) dress(); }, redress() { if (!el.hidden) dress(); },
       /** 房间、片单或者播放有变化时叫一声。 */

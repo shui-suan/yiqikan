@@ -3,7 +3,7 @@
   --bg: #f6f3ec; --ink: #15171d; --soft: #6d7280; --card: #fff; --back: #232838; --line: rgba(21, 23, 29, .12);
   position: fixed; z-index: 23; overflow: hidden; isolation: isolate;
   display: grid; grid-template: "head opts" auto "board board" minmax(0, 1fr) "foot foot" auto "hand hand" auto / minmax(0, 1fr) auto;
-  background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .2s ease-out;
+  background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .36s ease-out;
 }
 :root[data-theme="dark"] #yqk-social { --bg: #11131a; --ink: #f4f3ee; --soft: #9198a8; --card: #1c202b; --back: #2b3145; --line: rgba(244, 243, 238, .14); }
 #yqk-social[hidden] { display: none; }

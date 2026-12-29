@@ -1,7 +1,7 @@
 /* 今晚专线：盖在画面上的整张线路图。白天是浅纸，夜间是深墨，和主题分开记。
  * 画面是挖出来的，这一块只能淡入，不能带位移。
  */
-#yqk-metro { --bg: #f5f2ea; --ink: #14161c; --soft: #6f7480; --card: #fff; position: fixed; z-index: 22; overflow: hidden; background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .2s var(--yqk-curve-out); }
+#yqk-metro { --bg: #f5f2ea; --ink: #14161c; --soft: #6f7480; --card: #fff; position: fixed; z-index: 22; overflow: hidden; background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .36s var(--yqk-curve-out); }
 #yqk-metro.night { --bg: #101218; --ink: #f4f3ee; --soft: #8f95a3; --card: #1d2029; }
 #yqk-metro[hidden] { display: none; }
 #yqk-metro > canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }

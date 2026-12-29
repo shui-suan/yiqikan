@@ -21,7 +21,7 @@
     const ready = () => { const pb = st.playback; return pb.loaded && pb.ready !== false && Number.isInteger(pb.entry); };
     const tied = () => Boolean(st.room.active && st.room.following);             // 跟着房间放，逐帧和循环会带偏大家
     const can = { delay: () => able("audio_delay") && ready(), view: () => able("video_view") && ready(),
-      loud: () => able("loudness") && ready(), voice: () => able("audio_file") && ready(), shot: () => able("screenshot") && ready() && st.playback.has_video !== false,
+      loud: () => able("loudness") && ready(), out: () => able("audio_devices") && st.playback.loaded, voice: () => able("audio_file") && ready(), shot: () => able("screenshot") && ready() && st.playback.has_video !== false,
       frame: () => able("frame_step") && ready() && !st.playback.live && st.playback.dur > 0, loop: () => able("ab_loop") && ready() && !st.playback.live && st.playback.dur > 0 };
     const ask = (type, args = {}) => client.request("control." + type, { entry: st.playback.entry, ...args });
     const fail = err => showToast(/^(STALE|PERSONAL|NOT_SEEKABLE)/.test(err?.code) ? "warn" : "error", err?.message || "没有调成，请再试一次");
@@ -45,7 +45,9 @@
         (can.loud() ? '<section><div class="tool-row"><span>夜里小声看</span><button type="button" class="yqk-btn sm" data-tune="loud" aria-pressed="false">…</button></div><small>爆炸、片头曲这类突然的大声会压下来，说话声不变。</small></section>' : "") +
         (can.delay() ? `<section><div class="tool-row"><span>声音早晚</span><button type="button" class="yqk-btn sm plain" data-tune="delay" data-value="0">归零</button></div>
         <div class="tool-sub-shift" role="group" aria-label="声音早晚">${nudge(-.1)}${nudge(-.05)}<output>…</output>${nudge(.05)}${nudge(.1)}</div>
-        <small>蓝牙耳机里人说话比嘴型慢，就往减调。只改自己这边。</small></section>` : "");
+        <small>蓝牙耳机里人说话比嘴型慢，就往减调。只改自己这边。</small></section>` : "") +
+        (can.out() ? '<section><div class="tool-row"><span>声音从哪儿出来</span></div><div class="tool-sub-tracks" data-tune="outs" role="group" aria-label="声音从哪儿出来"><small>正在找设备…</small></div><small>只改一起看，Windows 的默认设备不动。</small></section>' : "");
+      if (can.out()) outs();
       if (can.delay()) shift();
       if (can.loud()) hush();
     }
@@ -89,6 +91,24 @@
         if (asked !== st.playback.entry) return;
         if (on != null) return fail(err);
         drop("loud");
+      }
+    }
+    /** 声音从哪个设备出来。标识只在这次连接里有效，不记；拔掉了就重新问一遍。 */
+    async function outs(name) {
+      const box = () => sound?.isConnected && sound.querySelector("[data-tune=outs]");
+      try {
+        const got = await client.request("control.audio_devices", name == null ? {} : { name }), list = Array.isArray(got?.devices) ? got.devices : [], host = box();
+        if (host) {
+          const held = host.contains(document.activeElement);
+          host.replaceChildren(...list.map(d => { const b = document.createElement("button"); b.type = "button"; b.className = "yqk-btn quiet"; b.dataset.tune = "out"; b.dataset.value = d.name; b.textContent = d.label; b.setAttribute("aria-pressed", String(d.current === true)); return b; }));
+          if (held) host.querySelector("[aria-pressed=true]")?.focus({ preventScroll: true });
+          placed();
+        }
+        if (name != null) notice("声音换到「" + (list.find(d => d.current)?.label || "新设备") + "」了");
+      } catch (err) {
+        if (err?.code === "AUDIO_DEVICE_GONE") { notice("这个设备刚被拔掉"); return outs(); }
+        if (name != null) return fail(err);
+        drop("outs");
       }
     }
     /** 另外下载的配音、评论音轨。文件在系统窗口里挑，路径不经过网页。 */
@@ -318,6 +338,7 @@
       if (tune === "delay") shift(Number(value));
       else if (tune === "loud") { if (loud != null) hush(!loud); }
       else if (tune === "voice") voice();
+      else if (tune === "out") outs(value);
       else if (tune === "copy" || tune === "save") snap(tune === "save");
       else if (tune === "aspect") edit("aspect", value);
       else if (tune === "rotation") edit("rotation", Number(value));

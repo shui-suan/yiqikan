@@ -68,7 +68,10 @@ async def verify(host, player, guest, viewer, origin):
     for page in everyone:
         await page.until("room.afterglow?.phase==='open' && room.afterglow.total===2", 15)
     for page in watching:
-        await nudge(page, "说一句刚才那部", "glow")
+        await page.until("!!q('#yqk-ending [data-act=social-glow]')?.offsetWidth", 10)
+        await metro.shot(page, "片尾-房间里-" + ("房主" if page is player else "成员"), .5)
+        await click(page, "#yqk-ending [data-act=social-glow]")
+        await page.until(OPEN, 6)
         await check_region(page, await middle(page, BOX), cut=True)
     await write(player, NOTE, "moved")
     await viewer.until("document.querySelectorAll('.so-down').length===1 && room.afterglow.count===1", 6)

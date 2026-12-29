@@ -168,11 +168,11 @@ async def onward(panel, player, pipe):
     await pipe.set("time-pos", await pipe.get("duration") - 1.5)
     await pipe.set("pause", False)
     await player.until("last.ended", 10)
-    await player.until("%s.includes('下一集 EP2.mkv')" % SAID, 6)
+    await player.until("!q('#yqk-ending').hidden && q('#yqk-ending strong').textContent.startsWith('下一集')", 6)
     assert await player.js("last.local_title") == "EP1.mkv", "不点就停在这儿"
-    assert "下一集" not in await panel.js(SAID), "两个窗口只说一遍"
+    assert "下一集" not in await panel.js(SAID) and await panel.js("q('#yqk-ending').hidden"), "只有画面那个窗口说"
     await shot(player, "放完提下一集")
-    await click(player, "#yqk-toast [data-act=next-episode]")
+    await click(player, "#yqk-ending [data-act=ending-episode]")
     await player.until("last.local_title==='EP2.mkv' && last.ready && !last.loading && last.pos>.2", 12)
     await press(player, "KeyJ", "j")                         # 换了片，开关还跟着播放器，得重新问出来
     await player.until("!q('#yqk-tools').hidden", 4)

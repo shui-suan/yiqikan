@@ -201,7 +201,7 @@
       if (!activeMode || !st.playback.loaded || !st.connected) return;
       // 鼠标还指着进度条时等预览回来。失焦会清掉 is-aimed，指针离开也不再等。
       const aiming = !st.pip && deck.querySelector(".yqk-seek-stack.is-aimed:hover");
-      if (st.drawer || st.room.untrusted || dragging || menu || st.draggingSeek || st.draggingPublicSeek || aiming || insideText()) {
+      if (st.lingering || st.drawer || st.room.untrusted || dragging || menu || st.draggingSeek || st.draggingPublicSeek || aiming || insideText()) {
         idleTimer = setTimeout(hide, 600);
         return;
       }
@@ -212,9 +212,10 @@
         shell.classList.remove("show-top");
       });
     }
-    let occupants = 0;
+    let occupants = 0, lingered = false;
     function update() {
       const pb = st.playback;
+      if (lingered !== Boolean(st.lingering)) { lingered = Boolean(st.lingering); wake(); }      // 放完了自己亮起来，关掉小卡才照常收
       const count = st.room.active ? Math.max(2, st.room.members.length) : 2;
       if (occupants !== count) {
         occupants = count;

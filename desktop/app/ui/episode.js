@@ -50,7 +50,7 @@
         told = true;
         const mine = asked;
         setTimeout(() => {
-          const here = st.role === "combined" || st.companion || (st.role === "player" ? st.playerVisible !== false : st.playerVisible === false);      // 两个窗口都收得到，只有看得见的那个说
+          const here = st.companion || st.role === "panel" && st.playerVisible === false;      // 有画面的窗口由放完后的小卡来说，见 ending.js
           if (here && offer && asked === mine && st.playback.ended) showToast("info", "下一集 " + offer.title, { act: "next-episode", label: "接着看" });
         }, 900);
       }

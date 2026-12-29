@@ -62,7 +62,9 @@
 .yqk-mini-actions:has(.yqk-co-tools [data-tool=subtitles]) > .sm:not(.icon) { padding-inline: 5px; gap: 2px; }
 .yqk-co-tools:has([data-tool=subtitles]) { gap: 0; }
 #subtitle-list, #audio-list, .tool-sub-tracks { display: grid; gap: 9px; min-width: 0; }
-.tool-sub-tracks { gap: 3px; max-height: 126px; overflow: auto; }
+.tool-sub-tracks { gap: 3px; max-height: 126px; overflow: auto; grid-auto-rows: max-content; }      /* 多到要滚动时，每一行也别被压矮 */
+.tool-sub-tracks .yqk-btn[data-tune="out"] { display: block; width: 100%; height: auto; min-height: 30px; padding: 6px 10px; line-height: 1.35; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+[data-tune="out"][aria-pressed="true"] { background: var(--yqk-accent-soft); color: var(--yqk-accent); }
 .tool-sub-tracks button { justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 28px; }
 .tool-sub-tracks .tool-track-name { display: flex; min-width: 0; overflow: hidden; white-space: pre; }
 .tool-track-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
