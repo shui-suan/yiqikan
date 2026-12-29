@@ -2,13 +2,13 @@
 
 [下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [打光选片](#打光选片) · [今晚专线](#今晚专线) · [附近与片库](#附近房间与私有片库) · [管理组件](#管理组件) · [应用内更新](#应用内更新) · [诊断与备份](#诊断与备份) · [常见问题](#常见问题)
 
-本指南以 v0.20.0（Test18）双窗口模式为例。[本版发布说明](TEST18_020.md) · [从源码构建](../packaging/BUILD.md)。和朋友一起看时，建议同时更新客户端和建房端或独立服务器。
+本指南以 v0.21.0（Test18）双窗口模式为例。[本版发布说明](TEST18_021.md) · [从源码构建](../packaging/BUILD.md)。和朋友一起看时，建议同时更新客户端和建房端或独立服务器。
 
-**第一次用**　将 [Windows x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.20.0/Yiqikan-v0.20.0-Win64-Online.zip)完整解压到新的可写目录，双击 `Yiqikan.exe`。点「下载内置播放器」安装 mpv，看网页视频请保留同时安装 yt-dlp 的勾选。也可点「选择已有播放器…」选信任的本机程序。想沿用现有 mpv 配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
+**第一次用**　将 [Windows x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.21.0/Yiqikan-v0.21.0-Win64-Online.zip)完整解压到新的可写目录，双击 `Yiqikan.exe`。点「下载内置播放器」安装 mpv，看网页视频请保留同时安装 yt-dlp 的勾选。也可点「选择已有播放器…」选信任的本机程序。想沿用现有 mpv 配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
 
-**首次运行提示**　本预览版的 `Yiqikan.exe` 未做代码签名。如果 SmartScreen 显示「Windows 已保护你的电脑」，请确认压缩包来自[项目发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.20.0)，并用 PowerShell 的 `Get-FileHash .\Yiqikan-v0.20.0-Win64-Online.zip -Algorithm SHA256` 与[发布的 SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.20.0/Yiqikan-v0.20.0-Win64-Online.zip.sha256) 比对。仅在来源可信且摘要一致时，才可点「更多信息 → 仍要运行」。摘要不符、系统报毒或策略禁止时请停止，不要关闭安全防护。[了解 SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+**首次运行提示**　本预览版的 `Yiqikan.exe` 未做代码签名。如果 SmartScreen 显示「Windows 已保护你的电脑」，请确认压缩包来自[项目发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.21.0)，并用 PowerShell 的 `Get-FileHash .\Yiqikan-v0.21.0-Win64-Online.zip -Algorithm SHA256` 与[发布的 SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.21.0/Yiqikan-v0.21.0-Win64-Online.zip.sha256) 比对。仅在来源可信且摘要一致时，才可点「更多信息 → 仍要运行」。摘要不符、系统报毒或策略禁止时请停止，不要关闭安全防护。[了解 SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
-**从 v0.19.0 升级**　打开小面板的「更新」，确认目标为 v0.20.0，再点「下载并重启」。自建的独立服务器要单独更新。
+**从 v0.20.0 升级**　打开小面板的「更新」，确认目标为 v0.21.0，再点「下载并重启」。自建的独立服务器要单独更新。
 
 **从 v0.13.0 升级**　旧版的「更新」只打开发布页，请先[手动下载并迁移一次](TEST18_014.md#升级与兼容)。下次有新版本就能在应用内更新。
 
@@ -78,7 +78,7 @@
 
 ### 自建中继怎么进房
 
-一起看不提供公共节点。请先由节点维护者从 [v0.20.0 源码](https://github.com/shui-suan/yiqikan/blob/v0.20.0/tools/room_relay.py) 取得 `tools/room_relay.py`，按[中继部署指南](SERVER_OPERATIONS.md#自建中继)配置。它使用支持 TLS 1.3 PSK 的 Python 3.13 或更新版本，独立房间服务器 ZIP 不含该脚本。
+一起看不提供公共节点。请先由节点维护者从 [v0.21.0 源码](https://github.com/shui-suan/yiqikan/blob/v0.21.0/tools/room_relay.py) 取得 `tools/room_relay.py`，按[中继部署指南](SERVER_OPERATIONS.md#自建中继)配置。它使用支持 TLS 1.3 PSK 的 Python 3.13 或更新版本，独立房间服务器 ZIP 不含该脚本。
 
 1. 房主选择「自建中继」，用维护者私发的节点地址和建房码创建房间。注册成功后，只把生成的整行 `YQK4-relay` 邀请私发给朋友。建房码留在房主这边。
 2. 朋友粘贴邀请，核对显示的目标节点和邀请来源，再确认加入。改动邀请后要重新确认。地址陌生时先问房主。
@@ -301,7 +301,9 @@ mpv 播控出来时，可移动的底部字幕会自己往上让，不会压在�
 
 ## 插件市场与字幕
 
-点小面板底部的拼图按钮，按「外观」「形象」「功能」找插件，或在「组件」里补装播放器和解析器。放映厅开关在「功能」页。[随包插件和离线导入步骤](../market/README.md)
+点小面板底部的拼图按钮，按「外观」「形象」「功能」找插件，或在「组件」里补装播放器和解析器。放映厅开关在「功能」页。随包市场提供 34 款插件，包括 11 套像素形象和 7 套主题（不含默认配色）。[随包插件和离线导入步骤](../market/README.md)
+
+**试试新主题**　在「外观 → 主题」选「暖橘复古客厅」或「午夜蓝调胶片」，核对权限后点「允许并使用」。两款都跟随浅色、深色或自动模式。想换回原来的配色，点同组的「默认」。
 
 **搭配预设**　在「外观」点上方标签切换主题、进度条、画面、字幕、弹幕和音效。首次使用时核对权限，点「允许并使用」一次完成安装和启用。功能插件点「允许并启用」。更换同组外观时，旧款会停用，设置保留。每组可选一款，只影响本机。以下三组需要用 mpv 播放。
 
@@ -315,13 +317,13 @@ mpv 播控出来时，可移动的底部字幕会自己往上让，不会压在�
 
 **外挂字幕防乱码**　会尝试识别不超过 16 MiB 的本机 SRT、ASS、SSA、VTT 和 LRC 文件编码，按需使用临时 UTF-8 副本。识别有误时按 `J` 选「字幕 → 换编码」，不会修改原件。ASS 特效字幕也可换编码，字幕样式预设仍保留其原有效果。
 
-**形象与像素工坊**　打开「形象」，点橘子水豚或小宇航员试动作。核对权限后点「允许并放进衣柜」，想穿时另点「穿上」并确认。想自己画时，用浏览器打开便携包里的 `像素工坊.html`，或打开源码中的 [tools/avatar_studio.html](../tools/avatar_studio.html)。点「图片转像素」，在本机裁切、调色，再画出不同朝向和动作。点「导出插件」，在插件市场用「离线导入」安装 `.yqk.json`。试穿只在本机，确认穿上并开启房间放映厅后，同房成员可看到当前形象。[制作指南](AVATAR.md)
+**形象与像素工坊**　打开「形象」，点一套试动作。这次新增耳机柴犬、毛衣小熊猫、围巾企鹅、星帽魔法师，每套 12 个动作、36 帧。核对权限后点「允许并放进衣柜」，想穿时另点「穿上」并确认。想自己画时，用浏览器打开便携包里的 `像素工坊.html`，或打开源码中的 [tools/avatar_studio.html](../tools/avatar_studio.html)。点「图片转像素」，在本机裁切、调色，再画出不同朝向和动作。点「导出插件」，在插件市场用「离线导入」安装 `.yqk.json`。试穿只在本机，确认穿上并开启房间放映厅后，同房成员可看到当前形象。[制作指南](AVATAR.md)
 
 **保留插件修改**　正在用的外观点标题右边的「调整」，功能插件点开关旁的滑杆图标。若修改尚未保存就用中键切到别的页面，选「保存并离开」或「放弃修改」后会继续前往所选页面。「继续编辑」保留当前草稿。双窗口只收起面板时，重新展开也能接着编辑。
 
 **使用波浪进度条**　在「外观」的进度条一组里点「荒野血条」。鼠标靠近时波形增强，悬停显示目标位置，移开恢复。点标题右边的「调整」可以改起伏、流动速度和缭乱程度。更换进度条不会删除之前的设置。若要将同一份插件存档带回 v0.9.0，请先在新版卸载所有波浪进度条插件，停用后仍会保留新版存档格式。
 
-**整套形象换色**　在像素工坊里点「调色」，先选择当前帧、当前动作行或整套形象，再挑预设或调整色相、饱和度和明度。确认后可一次撤销。透明区域不变。独立[弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.20.0/Yiqikan-Danmaku-Studio.zip)支持拖入旧预设，切换背景比较文字是否清晰。
+**整套形象换色**　在像素工坊里点「调色」，先选择当前帧、当前动作行或整套形象，再挑预设或调整色相、饱和度和明度。确认后可一次撤销。透明区域不变。独立[弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.21.0/Yiqikan-Danmaku-Studio.zip)支持拖入旧预设，切换背景比较文字是否清晰。
 
 ### 管理组件
 
@@ -381,6 +383,7 @@ mpv 播控出来时，可移动的底部字幕会自己往上让，不会压在�
 
 | Windows x64 预览版 | 对应构建 | 这一版可以做什么 |
 | --- | --- | --- |
+| [v0.20.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.20.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.20.0) | [片头片尾记忆、中场休息与看片宾果](TEST18_020.md) |
 | [v0.19.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.19.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.19.0) | [胆小鬼护盾、防剧透胶囊与电影票 PNG](TEST18_019.md) |
 | [v0.18.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.18.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.18.0) | [激光笔、现场配音与高能重温](TEST18_018.md) |
 | [v0.17.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.17.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.17.0) | [心跳同频、观影票夹和自建中继](TEST18_017.md) |
