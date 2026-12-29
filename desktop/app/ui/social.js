@@ -5,7 +5,7 @@
  */
 (function (global) {
   "use strict";
-  const { COLORS, card, bounds, fit, doll, sheet, hash, split, put, reel: reelOf, Sound, clamp } = global.YqkKit;
+  const { tone, card, bounds, fit, doll, sheet, split, put, reel: reelOf, Sound, clamp } = global.YqkKit;
   const CALL = "yqk.social.call", MOODS = { love: "喜欢", laugh: "笑了", moved: "感动", wow: "惊喜", think: "回味", calm: "平静" };
   const FACE = { love: "heart", laugh: "laugh", moved: "cry", wow: "shock", think: "front", calm: "clap" };
 
@@ -25,16 +25,7 @@
     const host = () => Boolean(st.room.isHost || st.room.hosting), playing = () => (st.room.playlist || []).filter(it => /^[1-9]\d{0,15}$/.test(it.id));
     const names = new Map(), title = id => names.get(String(id)) || "这部不在片单里了", brief = id => { const { name, ep, part } = split(title(id)); return name + (ep ? part ? " P" + ep : " 第 " + ep + " 话" : ""); };
     const member = name => (st.room.members || []).find(m => m.name === name) || { name }, me = () => st.room.me || (st.room.members || []).find(m => m.me)?.name || "";
-    /** 一人一个颜色，照名字定：每家的成员顺序不一样，按顺序给会对不上。撞色了往后让一个。 */
-    function tint(name) {
-      const used = new Set();
-      for (const n of [...new Set([...(st.room.members || []).map(m => m.name), name])].sort()) {
-        let c = hash(n) % COLORS.length;
-        while (used.has(c) && used.size < COLORS.length) c = (c + 1) % COLORS.length;
-        if (n === name) return COLORS[c];
-        used.add(c);
-      }
-    }
+    const tint = name => tone(st.room.members, name);
     const left = () => { const p = st.playback; return p.loaded && p.dur > 0 && p.pos != null ? p.dur - p.pos : 1e9; };
     /** 这部放完了，或者只剩片尾。 */
     const ending = () => Boolean(reel.current()) && (reel.finished() || left() < 40);

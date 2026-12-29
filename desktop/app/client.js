@@ -329,7 +329,7 @@
           const b = over(el);
           if (b) {
             rect.holes.push({ x: b.left, y: b.top, width: b.width, height: b.height,
-              radius: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, edge: cinema ? edge[el.id] : undefined });
+              radius: Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, b.width / 2, b.height / 2), edge: cinema ? edge[el.id] : undefined });
           }
         }
       }

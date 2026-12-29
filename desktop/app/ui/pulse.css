@@ -1,0 +1,25 @@
+/* 心跳：贴着画面边跑的光。不收鼠标，也不挖洞，平时在透明层里。 */
+.yqk-pulse { position: fixed; z-index: 30; overflow: hidden; pointer-events: none; }
+.yqk-pulse[hidden] { display: none; }
+.yqk-pulse.in-page { z-index: 21; }
+.yqk-pulse canvas { display: block; width: 100%; height: 100%; }
+.yqk-pulse b { position: absolute; translate: 0 -50%; padding: 3px 10px; border-radius: 99px; background: rgb(14 15 20 / .56); color: #fff; font: 600 13px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; white-space: nowrap; animation: pulse-name 1.3s both; }
+.yqk-pulse b::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--c); }
+.yqk-pulse .on-left { left: 16px; } .yqk-pulse .on-right { right: 16px; }
+.yqk-pulse i { margin-left: 7px; color: #ffd982; font-style: normal; }
+.yqk-pulse .gold { animation-duration: 1.9s; }
+@keyframes pulse-name { from { opacity: 0; } 12%, 70% { opacity: 1; } to { opacity: 0; } }
+
+/* 聊天框边上那颗心 */
+.yqk-beat { --who: var(--yqk-accent); position: relative; flex: none; color: var(--yqk-text-secondary); touch-action: none; }
+.yqk-beat:active { color: var(--yqk-accent); }
+.yqk-beat svg { transition: scale .12s; }
+.yqk-beat:active svg { scale: 1.18; }
+.yqk-beat::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; border: 2px solid var(--who); opacity: 0; pointer-events: none; }
+.yqk-beat.beat { color: var(--who); }
+.yqk-beat.beat svg { animation: beat-heart .62s; }
+.yqk-beat.beat::after { animation: beat-ring .8s ease-out; }
+.yqk-beat.gold.beat::after { border-width: 3px; }
+@keyframes beat-heart { 0%, 34%, 100% { scale: 1; } 14% { scale: 1.28; } 48% { scale: 1.18; } }
+@keyframes beat-ring { from { opacity: .9; scale: .6; } to { opacity: 0; scale: 1.5; } }
+@media (prefers-reduced-motion: reduce) { .yqk-beat svg, .yqk-beat.beat svg { animation: none; transition: none; } .yqk-beat.beat::after { animation: none; opacity: .7; } }

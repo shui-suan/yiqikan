@@ -237,6 +237,7 @@
         osd_chat: sim.room.osd_chat,
         hall: !!api.hall,
         art: !!sim.wear,
+        pulse: sim.pulse !== false,
         latency_ms: sim.room.latency_ms,
         sync_text: sim.room.sync_text,
         missing_file: sim.room.missing_file,
@@ -259,6 +260,16 @@
       };
     }
 
+    /** 有人按了心跳。2.5 秒内有第二个人按下就是同频，算过一次要重新按。 */
+    function beatFrom(by, kind, strength) {
+      const now = Date.now(), film = String(sim.room.current_id);
+      if (sim.beatFilm !== film) { sim.beatFilm = film; sim.beats = []; sim.streak = 0; }
+      sim.beats = (sim.beats || []).filter(b => now - b.at < 2500 && b.by !== by).concat({ by, at: now });
+      const data = { room_session: makeRoomPayload().room_session, by, kind: kind || "tap", strength: strength || 1, pos: sim.room.room_pos };
+      if (sim.beats.length > 1) { Object.assign(data, { resonance: true, peers: sim.beats.map(b => b.by), streak: sim.streak = (sim.streak || 0) + 1 }); sim.beats = []; }
+      emit("plugin.event", { plugin_id: "sync", name: "room.pulse", data });
+    }
+
     function pushTrash() {
       emit("trash.updated", {
         items: sim.trash.map(function (x) { return Object.assign({}, x); }),
@@ -279,7 +290,7 @@
 
     function abilities(engine) {
       const own = engine === "mpv", out = {};
-      for (const key of ["public_lists", "queue_labels"]) out[key] = true;
+      for (const key of ["public_lists", "queue_labels", "diary"]) out[key] = sim.noDiary && key === "diary" ? false : true;
       for (const key of ["series", "video_color", "track_preferences", "subtitle_encoding"]) out[key] = own;
       for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
       out.subtitles = own || ["vlc", "mpc-hc", "mpc-be"].includes(engine);
@@ -576,6 +587,51 @@
         ({ id: id.repeat(16), engine: kind, label, source: "common", supported: kind !== "mpv.net", selected: engine !== "mpv" && kind === engine })) };
       emit("state.snapshot", makeSnapshot());
       emit("window.presentation", { screenshot_clipboard: engine === "mpv" });
+    }
+    // -------------------------------------------------------- 票夹
+    /** 几个月里和朋友看过的。title 之外都按契约来，late 是几点散场。 */
+    function sampleDiary() {
+      const row = (date, late, title, minutes, peers, marks, more) => {
+        const [y, m, d] = date.split("-").map(Number), [hh, mm] = late.split(":").map(Number);
+        return Object.assign({ id: "d_" + date.replace(/-/g, "") + hh, date, ended_at: new Date(y, m - 1, d + (hh < 5 ? 1 : 0), hh, mm).getTime() / 1000, title, kind: "file", duration_s: minutes * 60, room: "周五放映室", peers, poster: false,
+          marks: Object.assign({ said: 0, relay: 0, stops: 0, resonance: 0, high: 0 }, marks) }, more);
+      };
+      return [
+        row("2026-12-28", "23:12", "银河夜车.mkv", 112, ["阿屿"], { said: 2, resonance: 5, high: 1, relay: 3 }, { film_s: 7020,
+          afterglow: [{ by: "阿屿", mood: "moved", text: "最后那盏灯亮起来，我鼻子酸了" }, { by: "小明", mood: "wow", text: "原来车票早就给过他了" }],
+          relay: [{ title: "灯塔以南", by: "小明" }, { title: "雾海来信", by: "阿屿" }, { title: "浮空之城", by: "小明" }],
+          moments: [{ pos: 754, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 1812, kind: "high", note: "这里别眨眼" }, { pos: 2650, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 4410, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 6020, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 6890, kind: "resonance", peers: ["小明", "阿屿"] }] }),
+        row("2026-12-26", "00:41", "海边的录像厅 第04话", 24, ["阿屿", "老周"], { resonance: 2, stops: 3 }, { film_s: 1440, metro: { rode: ["海边的录像厅 第02话", "海边的录像厅 第03话", "海边的录像厅 第04话"], missed: ["雨夜便利店 第05话"] }, moments: [{ pos: 300, kind: "resonance", peers: ["阿屿", "老周"] }, { pos: 1290, kind: "resonance", peers: ["小明", "阿屿", "老周"] }] }),
+        row("2026-12-26", "22:58", "海边的录像厅 第03话", 24, ["阿屿", "老周"], { said: 3 }, { afterglow: [{ by: "老周", mood: "laugh", text: "店长也太惨了" }, { by: "阿屿", mood: "love", text: "想去那家店" }, { by: "小明", mood: "think", text: "录像带里那段会不会是真的" }] }),
+        row("2026-12-26", "22:30", "海边的录像厅 第02话", 24, ["阿屿", "老周"], {}),
+        row("2026-12-20", "21:40", "灯塔以南.mp4", 98, ["阿屿"], { said: 1, resonance: 3 }),
+        row("2026-12-13", "23:55", "浮空之城", 121, ["阿屿", "老周", "小雨", "森林里的猫"], { said: 5, resonance: 9, high: 2 }),
+        row("2026-12-06", "22:20", "雾海来信", 105, ["阿屿"], { resonance: 1 }),
+        row("2026-11-29", "23:20", "凌晨三点的面馆", 92, ["老周"], { said: 2 }),
+        row("2026-11-21", "22:05", "纸飞机航线", 88, ["阿屿"], { resonance: 4 }),
+        row("2026-11-08", "21:15", "玻璃海", 110, ["阿屿", "小雨"], { said: 3, resonance: 2 }),
+        row("2026-09-19", "22:48", "夏天的最后一班船", 101, ["阿屿"], { said: 1 }),
+      ];
+    }
+    const diaryNote = () => { sim.diaryRev = (sim.diaryRev || 0) + 1; emit("diary.updated", { revision: sim.diaryRev }); };
+    function setDiary(list, posters) { sim.diary = list || sampleDiary(); sim.diaryPosters = posters || {}; diaryNote(); }
+    function diaryCall(op, p) {
+      const all = sim.diary ||= sampleDiary(), on = sim.diaryOn !== false, it = all.find(x => x.id === p.id);
+      const face = ({ afterglow, relay, metro, moments, film_s, ...rest }) => Object.assign({}, rest, { poster: !!sim.diaryPosters?.[rest.id] });
+      const page = rows => { const limit = Math.min(100, p.limit || 60); return { enabled: on, months: [...new Set(all.map(x => x.date.slice(0, 7)))].sort().map(month => ({ month, nights: new Set(all.filter(x => x.date.startsWith(month)).map(x => x.date)).size })),
+        stats: { nights: new Set(rows.map(x => x.date)).size, films: rows.length, seconds: rows.reduce((n, x) => n + x.duration_s, 0), resonance: rows.reduce((n, x) => n + (x.marks?.resonance || 0), 0) }, items: rows.slice(0, limit).map(face), has_more: rows.length > limit }; };
+      if (op !== "list" && op !== "prefs" && !it) throw { code: "NOT_FOUND", message: "这张票已经不在了" };
+      if (op === "list") {
+        if (p.query) { const q = String(p.query).toLowerCase(); return Object.assign(page(all.filter(x => (x.title + " " + x.peers.join(" ")).toLowerCase().includes(q))), { month: null }); }
+        const month = p.month || all[0]?.date.slice(0, 7) || null;
+        return Object.assign(page(all.filter(x => month && x.date.startsWith(month))), { month });
+      }
+      if (op === "get") return Object.assign(face(it), { film_s: it.film_s, afterglow: it.afterglow || [], relay: it.relay || [], metro: it.metro || { rode: [], missed: [] }, moments: it.moments || [] });
+      if (op === "poster") return { id: it.id, image: sim.diaryPosters?.[it.id] || "" };
+      if (op === "delete") { const month = it.date.slice(0, 7); sim.diary = all.filter(x => x !== it); setTimeout(diaryNote, 20); return diaryCall("list", { month }); }
+      if (op === "export") return { markdown: "# " + it.title.replace(/\.\w+$/, "") + "\n\n" + it.date + " · 一起看了 " + Math.round(it.duration_s / 60) + " 分钟\n" + (it.afterglow || []).map(c => "\n> " + c.text).join("") };
+      if (op === "prefs") { if (typeof p.enabled === "boolean") sim.diaryOn = p.enabled; return { enabled: sim.diaryOn !== false }; }
+      throw { code: "BAD_REQUEST", message: "不认识的请求" };
     }
     /** 本机小工具的几种情形：nextTitle 是同一个文件夹里的下一集，danmakuOn 是弹幕占着上方的字幕位。 */
     // 放到头：停在最后一幕。next 为真时像播放端那样数四秒再换下一部
@@ -1041,6 +1097,7 @@
           items: rows.slice(p.offset, end), has_more: end < rows.length };
       }
 
+      if (type.startsWith("diary.")) return diaryCall(type.slice(6), p);
       if (type === "history.list") {
         const lim = Math.min(50, Math.max(1, Number(p.limit) || 20));
         return { enabled: true, items: sim.history.slice(0, lim).map(function (x) { return Object.assign({}, x); }) };
@@ -1606,6 +1663,12 @@
           setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
           return { sent: true };
         }
+        if (act === "room.pulse") {
+          if (sim.pulse === false) throw { code: "UNSUPPORTED", message: "房间服务器还不支持" };
+          if (!sim.room.following) throw { code: "NOT_FOLLOWING", message: "回到房间一起看的时候再发" };
+          setTimeout(function () { beatFrom(sim.room.me, a.kind, a.strength); }, 20);
+          return { sent: true };
+        }
         if (act === "room.art_get") {
           const png = sim.wear?.[a.art];
           if (!png) throw { code: "NOT_FOUND", message: "这张形象已经不在了" };
@@ -2111,6 +2174,17 @@
     const api = {
       setEngine,
       setReplay,
+      pulse: beatFrom,
+      setDiary,
+      /** 朋友在干什么：activity 见契约，lag_s 是落后几秒。传空的恢复旧样子。 */
+      setActivity(name, activity, lag) {
+        const m = sim.room.members.find(x => x.name === name);
+        if (!m) return;
+        delete m.activity; delete m.lag_s;
+        if (activity) m.activity = activity;
+        if (lag != null) m.lag_s = lag;
+        pushRoom();
+      },
       setNitro,
       setBallot,
       setCoop,

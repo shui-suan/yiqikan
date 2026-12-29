@@ -36,7 +36,7 @@
     return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
-  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", covered = () => false, dressed = () => {} }) {
+  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", beats = () => 0, online = () => false, covered = () => false, dressed = () => {} }) {
     const { ACTS, WHEEL, lookOf } = global.YqkCast, RING = global.YqkStage.RING;
     const prefs = load(), abort = new AbortController(), quiet = global.matchMedia("(prefers-reduced-motion: reduce)");
     const on = (node, name, fn, more) => node.addEventListener(name, fn, { signal: abort.signal, ...more });
@@ -90,6 +90,18 @@
       const met = new Promise(done => { line.met = done; });
       line.postMessage({ t: "who" });
       await Promise.race([met, wait(2500)]);
+    }
+
+    let lent = 0;
+    /** 画面上临时要画点别的（心跳）：没坐进放映厅时也把透明层叫起来，过几秒没人用再还回去。没有透明层就返回假，让它画在本页。 */
+    async function lend(msg) {
+      const out = Boolean(lent);
+      clearTimeout(lent);
+      lent = setTimeout(() => { lent = 0; if (!dead && applied === "off" && !busy && line) client.request("window.hall", { on: false }).catch(() => {}); }, 4000);
+      if (applied === "off" && !out) await link();
+      if (dead || local || !line) return false;
+      line.postMessage(msg);
+      return true;
     }
 
     // ---------------------------------------------------------------- 现在该是什么样
@@ -220,20 +232,19 @@
     const ghostName = () => inRoom() && st.room.members.some(m => m.name === "陪看") ? "陪看票" : "陪看";      // 陪看票打开时多坐一位半透明的，只有自己看得见
     const isCat = name => withCat() && name === catName() || Boolean(st.ghost) && name === ghostName();
     function seats() {
-      const word = { buffering: "缓冲中", loading: "加载中", missing: "缺片", catching_up: "追赶中", waiting: "待加入", away: "自己看" };
       let list;
       if (inRoom()) {
         // 每个人看到的座位顺序都一样，不把自己排到最前。
         list = st.room.members.slice().sort((x, y) => (x.name < y.name ? -1 : 1)).map(m => {
-          const s = m.status || (m.missing ? "missing" : m.loading ? "loading" : m.private_viewing ? "away" : "");
+          const { state: s, text } = global.YqkPresence.read(m, online());
           const mine = !!m.me, state = !mine && s === "away" ? "away" : s === "buffering" || s === "loading" ? "doze" : "watch";
-          return { name: m.name, me: mine, look: mine ? myLook() : m.look || null, state, note: word[s] && !(mine && s === "away") ? m.name + " · " + word[s] : "" };
+          return { name: m.name, me: mine, look: mine ? myLook() : m.look || null, state, note: text && !(mine && s === "away") ? m.name + " · " + text : "", brief: text };
         });
       } else list = [{ name: "我", me: true, look: myLook(), state: "watch", note: "" }];
       if (withCat()) list.push({ ...CAT, name: catName() });
       if (st.ghost) list.push({ name: ghostName(), npc: true, ghost: true, look: { kind: "mochi", hue: 200 }, state: "watch" });
       const me = list.find(m => m.me);
-      if (me && st.playback.loaded && st.playback.buffering) { me.state = "doze"; me.note = me.name + " · 缓冲中"; }
+      if (me && st.playback.loaded && st.playback.buffering) { me.state = "doze"; me.note = me.name + " · 缓冲中"; me.brief = "缓冲中"; }
       return list;
     }
 
@@ -315,7 +326,7 @@
             save();
             setTimeout(() => { if (!dead && !covered() && !st.toast && applied !== "off") showToast("info", inRoom() ? "坐进放映厅了：右键选动作，按住朋友的头可以揉" : "坐进放映厅了：按住团子的头可以揉，按住 Q 用光点逗它"); }, 1500);
           }
-          if (applied === "off" && line) client.request("window.hall", { on: false }).catch(() => {});
+          if (applied === "off" && line && !lent) client.request("window.hall", { on: false }).catch(() => {});
           sync();
         }
       }
@@ -522,6 +533,7 @@
         counts.unshift(["×" + bestRelay, "最高接力"]);
         counts.length = Math.min(counts.length, 5);
       }
+      if (beats()) counts.splice(4, Infinity, ["×" + beats(), "同频"]);
       let best = null;                                     // 二十秒里动静最大的那一段
       for (const d of mine) {
         const near = mine.filter(o => o.pos >= d.pos && o.pos < d.pos + 20);
@@ -1028,7 +1040,7 @@
       get view() { return applied; },
       chooseMarket: closet.chooseMarket,
       worn: () => closet.worn,
-      get enabled() { return available(); },
+      get enabled() { return available(); }, lend, pair(names) { if (applied !== "off") tell({ t: "pair", names }); },
       get choice() { return choice(); },
       /** 轮盘或小票开着，Esc 先收它们。 */
       get open() { return !!ring || !!held || ticketShown(); },
@@ -1043,7 +1055,7 @@
         endRub();
         abort.abort();
         sizes.disconnect();
-        for (const t of [lightTimer, houseTimer, ticketTimer, tapTimer]) clearTimeout(t);
+        for (const t of [lightTimer, houseTimer, ticketTimer, tapTimer, lent]) clearTimeout(t);
         cancelAnimationFrame(frame);
         if (local) local.destroy();
         if (line) line.close();

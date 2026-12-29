@@ -472,7 +472,7 @@
         m.me = !!info.me; m.npc = !!info.npc; m.ghost = !!info.ghost;
         if (m.state !== info.state) m.since = 0;
         m.state = info.state || "watch";
-        m.note = info.note || "";
+        m.note = info.note || ""; m.brief = info.brief || "";
         m.order = i;
         if (fresh) m.walk = first || S.calm ? null : { t: 0, time: .78 };
         if (changed) m.start = fresh || m.walk?.t < 0 ? null : m.x;
@@ -704,7 +704,7 @@
         const n = m.nap > 0 ? ease(m.nap / 1.5) : ease(m.since / 2.5);
         p.pitch = lerp(p.pitch, .42 + .05 * sin(t * 1.1), n); p.roll += .2 * n * (m.x < S.w / 2 ? 1 : -1); p.y -= .14 * n; p.gh *= 1 - n;
         mood.eyes = "sleep";
-        if (!S.calm && n > .7 && Math.floor(t / 1.3 + m.phase) !== Math.floor((t - dt) / 1.3 + m.phase))
+        if (!S.calm && n > .7 && m.peek > .4 && Math.floor(t / 1.3 + m.phase) !== Math.floor((t - dt) / 1.3 + m.phase))
           add({ kind: "text", text: "z", x: m.px + R * (rear() ? 1.15 : .7), y: m.py - R * (rear() ? .8 : 1.8), vx: R * .4, vy: -R * .7, life: 1.9, size: R * .5, color: m.paint.name, rot: .15 });
       }
       if (m.talk > 0) {
@@ -961,8 +961,10 @@
         g.textAlign = "center"; g.textBaseline = "middle";
         if (said || m.tag && m.wing) { g.fillStyle = "#4a2a14"; g.fillRect(x + (p.x + 1) * P, y0 + (p.y + 1) * P, (p.w - 2) * P, (p.h - 2) * P); }      // 正在说话的，名牌亮着
         if (!said) {
-          g.fillStyle = m.me || m.tag && m.wing ? "#ffdf9c" : "#efe4dc";
-          g.fillText(short(m.note || m.name, (p.w - 3) * P), x + (p.x + p.w / 2) * P, mid);
+          // 名字和近况一起写不下就只写近况，人看样子就认得出
+          const wide = (p.w - 3) * P, brief = m.note && m.brief && g.measureText(m.note).width > wide;
+          g.fillStyle = brief ? "#ffcf7a" : m.me || m.tag && m.wing ? "#ffdf9c" : "#efe4dc";
+          g.fillText(short(brief ? m.brief : m.note || m.name, wide), x + (p.x + p.w / 2) * P, mid);
           return;
         }
         const room = (p.w - 5) * P, more = max(0, g.measureText(said.text).width - room), age = (performance.now() - said.at) / 1000;
@@ -1661,6 +1663,14 @@
           add({ kind: "heart", x: e.target.px + to * R * .9, y: e.target.py - R * 1.9, vx: to * R * 1.6, vy: -R * (1.3 + random()), life: 1, size: R * (.2 + random() * .26), color: [255, 118, 144] });
         }
         wake(.3);
+      },
+      /** 同频了：光碰到一起的时候，几个人互相看一眼，轻轻蹦一下。 */
+      pair(m) {
+        const list = m.names.map(name => actors.get(name)).filter(a => a && !gone(a));
+        if (S.calm || list.length < 2) return;
+        list.forEach((a, i) => { a.nap = a.idle = 0; a.glance = { at: list[(i + 1) % list.length], t: -.35, for: 1.5 }; });
+        setTimeout(() => { if (dead) return; for (const a of list) a.body.kick("y", 2.2); wake(1.2); }, 420);
+        wake(2.2);
       },
       relay: setRelay,
       "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },

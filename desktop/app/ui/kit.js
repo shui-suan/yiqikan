@@ -5,6 +5,16 @@
   const clamp = (v, a = 0, b = 1) => max(a, min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
   const COLORS = ["#ff6a26", "#3f8cff", "#ff4f93", "#12a577", "#8a5cf6", "#dc9a00", "#0fa3b8", "#e5484d"];       // 席位的颜色，编号和信号里的 color 一致
   const FONT = '"Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif', NUM = 'Bahnschrift,"Segoe UI",sans-serif';
+  /** 一人一个颜色，照名字定：每家的成员顺序不一样，按顺序给会对不上。撞色了往后让一个。 */
+  function tone(members, name) {
+    const used = new Set();
+    for (const n of [...new Set([...(members || []).map(m => m.name), name])].sort()) {
+      let c = hash(n) % COLORS.length;
+      while (used.has(c) && used.size < COLORS.length) c = (c + 1) % COLORS.length;
+      if (n === name) return COLORS[c];
+      used.add(c);
+    }
+  }
   const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const seeded = n => () => (n = (n * 16807) % 2147483647) / 2147483647;
   const hash = text => { let n = 7; for (const c of text) n = (n * 131 + c.codePointAt(0)) % 2147483629; return n + 1; };
@@ -89,6 +99,18 @@
     return out;
   }
 
+  const drawn = new Map(), inkOf = title => INKS[hash(split(title).name) % INKS.length];
+  /** 不带字的那张画，给放不下片名的小格子。颜色和构图跟海报是同一张。 */
+  function art(title) {
+    const { name } = split(title);
+    if (drawn.has(name)) return drawn.get(name);
+    const n = hash(name), out = canvas(W, H), g = out.getContext("2d");
+    SCENES[floor(n / 11) % SCENES.length](g, INKS[n % INKS.length], seeded(n));
+    if (drawn.size >= 80) drawn.delete(drawn.keys().next().value);
+    drawn.set(name, out);
+    return out;
+  }
+
   /** 有真封面的：上面放图，下面从封面里取个颜色打底写片名，和现排的一样大。 */
   function dress(title, cover) {
     const { name, ep } = split(title), out = canvas(W * 2, H * 2), g = out.getContext("2d"), high = 186, tiny = canvas(8, 8), q = tiny.getContext("2d", { willReadFrequently: true });
@@ -164,7 +186,7 @@
   function put(node, html) {
     if (was.get(node) === html) return;
     const held = node.contains(document.activeElement) ? document.activeElement.dataset : null; was.set(node, html); node.innerHTML = html;
-    if (held?.act) node.querySelector(`[data-act="${held.act}"]${held.id ? `[data-id="${held.id}"]` : ""}`)?.focus({ preventScroll: true });
+    if (held?.act) node.querySelector(`[data-act="${CSS.escape(held.act)}"]${held.id ? `[data-id="${CSS.escape(held.id)}"]` : ""}`)?.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- 提示音：现场合成，很轻，能关
@@ -176,7 +198,9 @@
     wake() { if (!this.on) return; try { this.ctx ||= new AudioContext(); this.ctx.resume(); } catch (_) { /* 没有声音设备 */ } },
     tone(f, at, len, vol, slide = 1) { const c = this.ctx; if (!c || !this.on || c.state !== "running") return; const o = c.createOscillator(), v = c.createGain(), t = c.currentTime + at; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + len); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + .006); v.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(v).connect(c.destination); o.start(t); o.stop(t + len + .02); },
     tick(k = 0) { this.tone(1500 + k * 500, 0, .035, .035); }, pop() { this.tone(420, 0, .12, .05, 1.9); }, ding() { [784, 1175, 1568].forEach((f, i) => this.tone(f, i * .07, .8, .04)); }, go() { this.tone(180, 0, .5, .055, 2.4); [523, 784].forEach((f, i) => this.tone(f, .08 + i * .06, .6, .035)); }, ping() { this.tone(980, 0, .22, .035, 1.25); },
+    /** 心跳：低低的两下。同频：四个音叠上去。 */
+    thump(k = 1) { for (const [at, v] of [[0, 1], [.17, .7]]) this.tone(104, at, .17, (.05 + .02 * k) * v, .58); }, chord() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, .4 + i * .05, 1.1, .026)); },
     close() { this.ctx?.close().catch(() => {}); this.ctx = null; },
   };
-  global.YqkKit = { COLORS, Spring, canvas, poster, card, reel, put, brief, split, series, hash, sheet, bounds, fit, tall, doll, bust, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
+  global.YqkKit = { COLORS, tone, Spring, canvas, poster, art, inkOf, card, reel, put, brief, split, series, hash, sheet, bounds, fit, tall, doll, bust, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
 })(window);
