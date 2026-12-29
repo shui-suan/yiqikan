@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.midnight-jazz",
+  "version": "1.0.0",
+  "name": "午夜蓝调胶片",
+  "author": "一起看",
+  "description": "深色模式是午夜的深蓝底，按钮像酒吧门口的铜玫瑰色霓虹。切到浅色模式，换成淡蓝纸底。",
+  "changes": "主色 30°，鲜艳程度 66%，底色 264°，底色浓度 100%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 30,
+    "vivid": 0.66,
+    "base": 264,
+    "wash": 1
+  }
+}

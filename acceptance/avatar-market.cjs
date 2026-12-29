@@ -55,8 +55,8 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   // Compare the batch thumbnails to the actual idle poses, pixel for
   // pixel, using an independent decoder (the webview's PNG implementation).
   const grid = await request("list", { section: "avatars", thumbnails: true });
-  const newcomers = ["yiqikan.capybara", "yiqikan.astronaut"];
-  assert.equal(grid.items.length, 7);
+  const newcomers = ["capybara", "astronaut", "shiba", "redpanda", "penguin", "wizard"].map(name => "yiqikan." + name);
+  assert.equal(grid.items.length, 11);
   for (const id of newcomers) assert.ok(grid.items.some(item => item.id === id), id);
   const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/index.v3.json"))).releases;
   for (const item of grid.items) {
@@ -109,7 +109,7 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   assert.deepEqual(sizes, grid.items.map(() => 1));
   assert.equal(await p.locator('.mk-shelf[aria-label="衣柜里"] .mk-tile').count(), 0);
   await snap("gallery");
-  // 两套新形象逐帧对比试衣镜与放映厅。关闭环境光和插值，
+  // 会做动作的新形象逐帧对比试衣镜与放映厅。关闭环境光和插值，
   // 固定脚底，使画错格、少了一个像素或挪动一格也能被检测到。
   for (const id of newcomers) {
     await p.locator('[data-market-id="' + id + '"]').click();

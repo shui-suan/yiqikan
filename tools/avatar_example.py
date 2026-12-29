@@ -2,7 +2,7 @@
 
 The default conductor has four rows of walking frames. Each symbol is a
 2x2 block, a dot is transparent and the right view mirrors the left.
-The two guest sheets also include all eight reactions in avatar_duo.py.
+The guest sheets in avatar_duo.py and avatar_quartet.py include all eight reactions.
 
 python -B tools/avatar_example.py pilot.png
 python -B tools/avatar_example.py guest.png --character capybara
@@ -173,15 +173,18 @@ def draw():
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("output", type=Path)
-    cli.add_argument("--character", choices=("conductor", "capybara", "astronaut"), default="conductor")
+    cli.add_argument("--character", default="conductor",
+                     choices=("conductor", "capybara", "astronaut", "shiba", "redpanda", "penguin", "wizard"))
     args = cli.parse_args()
     if args.character == "conductor":
         image = draw()
     else:
         # Also work in isolated mode (-I), where tools/ is not on sys.path.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from avatar_duo import draw as draw_guest
-        image = draw_guest(args.character)
+        import avatar_duo
+        import avatar_quartet
+        source = avatar_quartet if args.character in avatar_quartet.CAST else avatar_duo
+        image = source.draw(args.character)
     try:
         with args.output.open("xb") as f:
             f.write(image)

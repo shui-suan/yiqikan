@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "yiqikan.amber-lounge",
+  "version": "1.0.0",
+  "name": "暖橘复古客厅",
+  "author": "一起看",
+  "description": "深色模式像关了灯的老客厅，胡桃木底，灯泡色的按钮。切到浅色模式，换成奶油纸底。",
+  "changes": "主色 62°，鲜艳程度 95%，底色 52°，底色浓度 90%。",
+  "api": {
+    "min": 1,
+    "max": 1
+  },
+  "kind": "theme",
+  "permissions": [
+    "ui.theme"
+  ],
+  "defaults": {
+    "hue": 62,
+    "vivid": 0.95,
+    "base": 52,
+    "wash": 0.9
+  }
+}

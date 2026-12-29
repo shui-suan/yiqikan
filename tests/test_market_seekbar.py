@@ -341,7 +341,8 @@ class SeekbarTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_themes_share_events_with_bars_but_not_activation_or_permissions(self):
         themes = await self.request("list", category="theme")
-        self.assertEqual({r["name"] for r in themes["items"]}, {"夜航", "抹茶", "樱粉", "墨白", "暮金剧院"})
+        self.assertEqual({r["name"] for r in themes["items"]},
+                         {"夜航", "抹茶", "樱粉", "墨白", "暮金剧院", "暖橘复古客厅", "午夜蓝调胶片"})
         self.assertEqual((await self.request("list", category="theme", query="夜航"))["total"], 1)
         night = await self.install(NIGHT)
         await self.verify(None, theme=night)

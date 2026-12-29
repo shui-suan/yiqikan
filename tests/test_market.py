@@ -23,6 +23,8 @@ from yqk.plugin import PluginContext
 REST = "yiqikan.break"
 STYLE = "yiqikan.danmaku"
 THEMES = ("yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink", "yiqikan.velvet")
+# Listed on their own, outside the grouped theme card.
+LATER_THEMES = {"yiqikan.amber-lounge", "yiqikan.midnight-jazz"}
 INDEX = (ROOT / "market/index.v3.json").read_bytes()
 CATALOG = s.parse_index(INDEX)
 
@@ -248,7 +250,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(seen), len(CATALOG) + 1)
         for flag in ({}, {"settings": False}):
             self.assertNotIn("settings", as_file(self.cmd("list", **flag)))
-        card = self.cmd("list", category="theme", group_themes=True, settings=True)["items"][0]
+        rows = self.cmd("list", category="theme", group_themes=True, settings=True)["items"]
+        card, = [row for row in rows if "presets" in row]
         self.assertEqual(card["settings"], chosen)
         self.assertEqual(card["presets"][0]["settings"], chosen)
         seen[THEMES[1]].clear()
@@ -269,14 +272,14 @@ class StoreTests(unittest.TestCase):
         full = self.cmd("list")
         self.assertEqual(full["total"], len(CATALOG))
         self.assertEqual(full["sections"]["features"], dict(total=1, installed=1, enabled=1, updates=1))
-        self.assertEqual(full["sections"]["avatars"], dict(total=7, installed=2, enabled=2, updates=0))
-        self.assertEqual(full["sections"]["appearance"], dict(total=20, installed=3, enabled=2, updates=0))
+        self.assertEqual(full["sections"]["avatars"], dict(total=11, installed=2, enabled=2, updates=0))
+        self.assertEqual(full["sections"]["appearance"], dict(total=22, installed=3, enabled=2, updates=0))
         self.assertEqual(set(full["slots"]), {"theme", "break", "seekbar"})
         self.assertEqual(full["slots"]["seekbar"]["id"], "yiqikan.wilds")
         self.assertEqual(full["slots"]["seekbar"]["name"], full["active"]["wavebar"])
         self.assertEqual(full["capacity"]["plugins"]["used"], 4)
         self.assertEqual(full["capacity"]["avatars"]["used"], 2)
-        self.assertEqual(self.cmd("list", section="appearance", group_themes=True)["total"], 16)
+        self.assertEqual(self.cmd("list", section="appearance", group_themes=True)["total"], 18)
         bars = self.cmd("list", section="appearance", category="seekbar")
         self.assertEqual(bars["total"], 5)
         self.assertTrue(all((x["slot"], x["activation"]) == ("seekbar", "slot") for x in bars["items"]))
@@ -717,7 +720,7 @@ class StoreTests(unittest.TestCase):
 
     def test_theme_card_search_is_opt_in_and_does_not_mutate_summaries(self):
         plain = self.cmd("list", category="theme")
-        self.assertEqual(plain["total"], len(THEMES))
+        self.assertEqual({row["id"] for row in plain["items"]}, LATER_THEMES.union(THEMES))
         for query in ("主题", "配色", "内置主题", "主题配色"):
             grouped = self.cmd("list", category="theme", group_themes=True, query=query)
             self.assertEqual(grouped["total"], 1)
@@ -759,7 +762,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in show("disabled")["presets"]], [matcha])
         self.assertEqual(show("updates")["id"], matcha)
         self.cmd("permissions", id=pink, grants=[])
-        card, = self.cmd("list", group_themes=True, category="theme")["items"]
+        rows = self.cmd("list", group_themes=True, category="theme")["items"]
+        card, = [row for row in rows if "presets" in row]
         self.assertEqual(card["id"], matcha)
         self.assertTrue(card["presets"][2]["needs_grant"])
         self.assertEqual(self.cmd("list", group_themes=True, filter="enabled")["total"], 0)
@@ -773,7 +777,7 @@ class StoreTests(unittest.TestCase):
             self.install(pid, "1.0.0", package=as_file(obj))
         self.market = Market(self.root)
         rows = self.cmd("list", category="theme", group_themes=True)["items"]
-        self.assertEqual({r["id"] for r in rows if "presets" not in r}, {night, "studio.night"})
+        self.assertEqual({r["id"] for r in rows if "presets" not in r}, {night, "studio.night"} | LATER_THEMES)
         card, = [r for r in rows if "presets" in r]
         self.assertEqual(tuple(r["id"] for r in card["presets"]), THEMES[1:])
 

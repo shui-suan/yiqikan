@@ -7,6 +7,32 @@
           "min": 1
         },
         "author": "一起看",
+        "changes": "主色 62°，鲜艳程度 95%，底色 52°，底色浓度 90%。",
+        "defaults": {
+          "base": 52,
+          "hue": 62,
+          "vivid": 0.95,
+          "wash": 0.9
+        },
+        "description": "深色模式像关了灯的老客厅，胡桃木底，灯泡色的按钮。切到浅色模式，换成奶油纸底。",
+        "id": "yiqikan.amber-lounge",
+        "kind": "theme",
+        "name": "暖橘复古客厅",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "dfbd26791a8124d5966298b79a25844d67fd4a7e85e0f03d9dee0be83fd58ca5"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
         "changes": "默认连续观看 30 分钟后提醒。",
         "defaults": {
           "minutes": 30
@@ -207,6 +233,32 @@
         "version": "1.0.0"
       },
       "sha256": "2c1b80f58cba1b33d40d9535e7931119ac220fd2a1318cc0b7a7602316323272"
+    },
+    {
+      "manifest": {
+        "api": {
+          "max": 1,
+          "min": 1
+        },
+        "author": "一起看",
+        "changes": "主色 30°，鲜艳程度 66%，底色 264°，底色浓度 100%。",
+        "defaults": {
+          "base": 264,
+          "hue": 30,
+          "vivid": 0.66,
+          "wash": 1
+        },
+        "description": "深色模式是午夜的深蓝底，按钮像酒吧门口的铜玫瑰色霓虹。切到浅色模式，换成淡蓝纸底。",
+        "id": "yiqikan.midnight-jazz",
+        "kind": "theme",
+        "name": "午夜蓝调胶片",
+        "permissions": [
+          "ui.theme"
+        ],
+        "schema": 1,
+        "version": "1.0.0"
+      },
+      "sha256": "a3b4f7fa6ac3db0308db90e478a63f093e6b0b26e3f14b60865548def26fa6bd"
     },
     {
       "manifest": {

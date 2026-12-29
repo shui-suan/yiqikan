@@ -90,7 +90,7 @@
 | `defaults` | 空对象 `{}` |
 | `png` | 规范化 PNG 的标准 Base64，不含文件名、路径、URL 和 data 前缀 |
 
-在开发包根目录用 Python 3.10 或更新版本运行。默认的 `python -B tools/avatar_example.py pilot.png` 生成四行走路帧。加上 `--character capybara` 或 `--character astronaut` 会生成十二行完整动作图。下面用橘子水豚演示导出、打包和校验。已有自己的图时可跳过第一步，`--png` 指向你的 PNG。脚本会拒绝覆盖已有文件。
+在开发包根目录用 Python 3.10 或更新版本运行。默认的 `python -B tools/avatar_example.py pilot.png` 生成四行走路帧。加上 `--character` 和角色名会生成十二行完整动作图，可选 `capybara`、`astronaut`、`shiba`、`redpanda`、`penguin`、`wizard`。下面用橘子水豚演示导出、打包和校验。已有自己的图时可跳过第一步，`--png` 指向你的 PNG。脚本会拒绝覆盖已有文件。
 
 ```powershell
 python -B tools/avatar_example.py pilot.png --character capybara

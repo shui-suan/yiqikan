@@ -2,13 +2,13 @@
 
 点小面板底部的拼图按钮，在「外观」「形象」「功能」三页里挑选。自带的同步、弹幕和放映厅在「功能」页开关。市场插件都是声明式 JSON 文件。
 
-**v0.20.0（Test18）** 随包提供 28 款插件，其中有 7 套像素形象。点开头像试动作，安装后点「穿上」并确认。也可从播放栏沙发按钮打开「我的衣柜」，捏一个新角色或导入透明 PNG。
+**v0.20.0（Test18）** 随包提供 34 款插件，其中有 11 套像素形象。点开头像试动作，安装后点「穿上」并确认。也可从播放栏沙发按钮打开「我的衣柜」，捏一个新角色或导入透明 PNG。
 
 安装和试穿不向房间发送图片。确认穿上并开启放映厅后，同房成员可按需看到当前这一套，无需跟着安装。换回基础角色或关闭放映厅即可撤下。房间需要支持形象图的建房端。详见[制作和分享指南](../docs/AVATAR.md)。
 
 v0.12.0 随包提供 14 款插件，在「发现」「已安装」「内置」里管理。新版添加了音效、字幕和画面预设，请先查看下方的回退说明。
 
-**形象**新增[橘子水豚](packages/yiqikan.capybara/1.0.0.yqk.json)和[小宇航员](packages/yiqikan.astronaut/1.0.0.yqk.json)，衣柜里共可选 7 套市场形象。在试衣镜里选「打 Call」看水豚摇荧光棒，选「比心」看宇航员面罩上的爱心。两套都只有静态像素图和说明，只申请 `hall.avatar` 权限。
+**形象**新增四位观众：[耳机柴犬](packages/yiqikan.shiba/1.0.0.yqk.json)、[毛衣小熊猫](packages/yiqikan.redpanda/1.0.0.yqk.json)、[围巾企鹅](packages/yiqikan.penguin/1.0.0.yqk.json)和[星帽魔法师](packages/yiqikan.wizard/1.0.0.yqk.json)。加上[橘子水豚](packages/yiqikan.capybara/1.0.0.yqk.json)、[小宇航员](packages/yiqikan.astronaut/1.0.0.yqk.json)等，衣柜里共可选 11 套市场形象。在试衣镜里选「不敢看」，柴犬会耷下耳朵，小熊猫抱着尾巴挡眼睛，企鹅拉起围巾，魔法师拽下帽檐。选「打 Call」看魔法师挥两根星星法杖。它们都只有静态像素图和说明，只申请 `hall.avatar` 权限。
 
 在「外观 → 进度条」选择[银幕金线](packages/yiqikan.marquee/1.0.0.yqk.json)，金色表示房间进度，湖蓝色表示个人回看。「外观 → 弹幕」里的[后排轻语](packages/yiqikan.whisper/1.0.0.yqk.json)需要先在「功能」里开启弹幕。它把弹幕限制在画面上方 22%，太密时会跳过放不下的内容。两款均为零脚本插件。弹幕样式可用存档格式 1，进度条沿用格式 2，已有格式 2 或更高的存档无需升级。
 
@@ -33,6 +33,8 @@ v0.12.0 随包提供 14 款插件，在「发现」「已安装」「内置」�
 | [荒野血条](packages/yiqikan.wilds/1.0.0.yqk.json) | 两股绿色波浪随播放起伏，个人回看时下方显示金色飘带。跳转残影 1 秒，缓冲时泛红，暂停后逐渐静止。 | 恢复默认进度条。 |
 | [月汐双弦](packages/yiqikan.tide/1.0.0.yqk.json) | 两缕冰蓝波纹以 0.5 倍速度流动，个人回看用琥珀色飘带标记。跳转残影 0.6 秒，波纹流速不影响影片倍速。 | 恢复默认进度条。 |
 | [暮金剧院](packages/yiqikan.velvet/1.0.0.yqk.json) | 深色模式用暗紫底和香槟金按钮，浅色模式用淡藤紫底。跟随原有的深浅模式设置。 | 恢复默认配色，保留进度条样式。 |
+| [暖橘复古客厅](packages/yiqikan.amber-lounge/1.0.0.yqk.json) | 深色模式用胡桃木底和灯泡色按钮，浅色模式用奶油纸底。跟随原有的深浅模式设置。 | 恢复默认配色，保留进度条样式。 |
+| [午夜蓝调胶片](packages/yiqikan.midnight-jazz/1.0.0.yqk.json) | 深色模式用午夜深蓝底和铜玫瑰色按钮，浅色模式用淡蓝纸底。跟随原有的深浅模式设置。 | 恢复默认配色，保留进度条样式。 |
 | [深夜轻音](packages/yiqikan.quiet/1.0.0.yqk.json)、[人声清晰](packages/yiqikan.dialogue/1.0.0.yqk.json)、[影院低音](packages/yiqikan.cinema/1.0.0.yqk.json) | 压低突然的响声、抬高对白或抬高低频，并限制最响能到多少。只处理本机播放的声音，不改音量和系统设置。格子里的频段图是按参数画的示意图。 | 恢复影片原声。 |
 | [深夜柔光](packages/yiqikan.low-light/1.0.0.yqk.json)、[鲜明动漫](packages/yiqikan.vivid/1.0.0.yqk.json)、[影院胶片](packages/yiqikan.film/1.0.0.yqk.json) | 调整本机 mpv 的亮度、对比度、饱和度和伽马。安装后插件存档升至格式 8。 | 还原基础值。退回只支持格式 7 的版本前先备份并卸载全部画面预设。 |
 | [清晰描边](packages/yiqikan.captions/1.0.0.yqk.json)、[大字衬底](packages/yiqikan.large-text/1.0.0.yqk.json) | 调整普通文字字幕的大小、描边、上下位置和黑底。ASS 特效字幕、图形字幕和弹幕保持原样。 | 恢复播放器原来的字幕样式。 |
@@ -73,11 +75,15 @@ v0.12.0 随包提供 14 款插件，在「发现」「已安装」「内置」�
 
 桌面端可根据 `can_activate` 选择[确认一次并启用](../docs/MARKET.md#确认一次并启用)。确认权限后调用 `market.activate` 可安装新包或重新启用已安装的当前版本。同类切换会保留上一款的参数，更新和回退仍需单独确认。旧版桌面端可继续用原有接口。
 
-想拆开新形象看每一格，可以直接在[像素工坊](../tools/avatar_studio.html)打开上面的形象包。也可以在项目根目录运行以下命令，从[绘图源码](../tools/avatar_duo.py)生成两张 144 × 576 的透明图。请用未被占用的输出文件名。
+想拆开新形象看每一格，可以直接在[像素工坊](../tools/avatar_studio.html)打开上面的形象包。也可以在项目根目录运行以下命令，从两份绘图源码（[水豚和宇航员](../tools/avatar_duo.py)、[柴犬等四位](../tools/avatar_quartet.py)）生成 144 × 576 的透明图。请用未被占用的输出文件名。
 
 ```powershell
 python -B tools/avatar_duo.py capybara capybara.png
 python -B tools/avatar_duo.py astronaut astronaut.png
+python -B tools/avatar_quartet.py shiba shiba.png
+python -B tools/avatar_quartet.py redpanda redpanda.png
+python -B tools/avatar_quartet.py penguin penguin.png
+python -B tools/avatar_quartet.py wizard wizard.png
 ```
 
 每张图前四行是四向行走，后八行对应数字键 `1` 到 `8`。每行三帧，中间帧也用于减少动态效果时的预览。修改后分享自己的作品，请使用新的标识。

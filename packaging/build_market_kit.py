@@ -17,7 +17,8 @@ FILES = (
     "docs/AVATAR.md", "docs/BRIDGE_PROTOCOL.md", "docs/PROTOCOL.md", "market/avatar.schema.json",
     "LICENSE", "docs/MARKET.md", "market/README.md", "market/index.json", "market/index.v2.json", "market/index.v3.json",
     *(f"market/templates/{kind}.yqk.json" for kind in TEMPLATES),
-    "tools/avatar_studio.html", "tools/avatar_example.py", "tools/avatar_duo.py", "scripts/yiqikan/yqk/avatar.py",
+    "tools/avatar_studio.html", "tools/avatar_example.py", "tools/avatar_duo.py", "tools/avatar_quartet.py",
+    "scripts/yiqikan/yqk/avatar.py",
     "tools/build_market.py", "scripts/yiqikan/yqk/__init__.py", "scripts/yiqikan/yqk/common.py",
     "scripts/yiqikan/yqk/market/__init__.py", "scripts/yiqikan/yqk/market/schema.py",
 )
