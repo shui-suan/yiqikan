@@ -1,11 +1,13 @@
-"""One local, volatile sleep timer. All writes run in the bridge's serial queue."""
+"""Local sleep and end-of-episode timers. All writes run in the bridge's serial queue."""
 from __future__ import annotations
 
 import asyncio
 import math
 
 from .common import BridgeError, as_number, as_pos, now
+from .media import desktop_label
 from .mpvipc import MpvError
+from .queue_store import display_row, target_of
 
 GAIN = "volume-gain"
 SESSION = "user-data/yiqikan-sleep-gain"
@@ -230,3 +232,113 @@ class SleepTimer:
                 return
         # Keep the mpv-local recovery marker on a transient pipe failure.
         self.b.toast("warn", "播放器未确认恢复原有增益，请检查音量")
+
+
+AUTO_NEXT_MS = 4000
+
+
+def _following(items, current):
+    for i, item in enumerate(items):
+        if item["id"] == current:
+            return items[i + 1] if i + 1 < len(items) else None
+
+
+def _identity(item):
+    return item["id"], target_of(item), item.get("_dav_key")
+
+
+class AutoNext:
+    def __init__(self, bridge):
+        self.b = bridge
+        self.timer = self.token = self.item = None
+
+    def listening(self):
+        return any(s.desktop and "playback" in s.topics
+                   for s in getattr(self.b.control, "sessions", ()))
+
+    def _eligible(self):
+        b = self.b
+        return (b.end_pref == "next" and b.m.get("eof-reached") and b.m.get("path")
+                and type(b.entry) is int and b.frame_ready and not b.live_window.live
+                and b.loading is None and not b._short_open and not b.sleep_timer.active
+                and not (b._spire and b._spire.phase in ("choosing", "watching"))
+                and not b._owned() and self.listening())
+
+    def start(self, origin):
+        b = self.b
+        if self.timer or not self._eligible():
+            return
+        item = _following(b.store.load()["items"], b.item_id)
+        if not item:
+            return
+        self.item, self.entry, self.current, self.path = item, b.entry, b.item_id, b.m["path"]
+        self.origin, self.token = origin, object()
+        self.deadline = now() + AUTO_NEXT_MS / 1000
+        # Always re-enter the bridge queue. A cancelled callback may already
+        # be in it, even if the same file has since been replayed to EOF.
+        self.timer = asyncio.get_running_loop().call_later(
+            AUTO_NEXT_MS / 1000, b.post, self._expire, self.token)
+
+    def state(self, local_names):
+        if self.timer:
+            row = display_row(self.item, self.b.store.privacy, local_names)
+            return dict(id=self.item["id"], title=desktop_label(row)[:160], total_ms=AUTO_NEXT_MS,
+                        remaining_ms=max(0, min(AUTO_NEXT_MS, math.ceil((self.deadline - now()) * 1000))))
+
+    def cancel(self, notify=True):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = self.token = self.item = self.path = None
+            if notify:
+                self.b._push_playback()
+
+    def refresh(self, data=None):
+        if not self.timer:
+            return
+        b = self.b
+        if (not self._eligible() or (b.entry, b.item_id, b.m["path"]) != (self.entry, self.current, self.path)):
+            self.cancel()
+        elif data is not None:
+            item = _following(data["items"], self.current)
+            if not item or _identity(item) != _identity(self.item):
+                self.cancel()
+            else:
+                self.item = item  # asynchronous title enrichment
+
+    async def _still_ended(self):
+        b = self.b
+        return (await b._native_entry_matches(self.entry, self.path)
+                and await b.mpv.get("seeking") is False and await b.mpv.get("eof-reached") is True)
+
+    async def _advance(self):
+        b = self.b
+        try:
+            if not await asyncio.wait_for(self._still_ended(), .75):
+                return
+            self.refresh(b.store.load())
+            if not self.timer:
+                return
+            item = self.item
+        except (MpvError, OSError, asyncio.TimeoutError):
+            return
+        finally:
+            self.cancel()
+        # Use the normal queue path, including short-link and trust checks.
+        return await b.play(item, self.origin, selected=target_of(item))
+
+    async def _expire(self, token):
+        if self.timer and token is self.token:
+            await self._advance()
+
+    async def command(self, args):
+        if (set(args) != {"op", "entry"} or args["op"] not in ("now", "cancel")
+                or type(args["entry"]) is not int):
+            raise BridgeError("BAD_REQUEST", "请指定当前影片和连播操作")
+        if self.timer and args["entry"] == self.entry == self.b.entry:
+            if args["op"] == "cancel":
+                self.cancel()
+                return {"cancelled": True}
+            result = await self._advance()
+            if result is not None:
+                return result
+        raise BridgeError("STALE_MEDIA", "本次连播已结束或片单已变化，请查看当前影片")

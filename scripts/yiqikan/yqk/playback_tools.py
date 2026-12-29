@@ -5,13 +5,15 @@ import logging
 import math
 import os
 import re
+import secrets
 import unicodedata
 
 from . import preferences
-from .common import BridgeError, as_number, as_pos, clean_text, without_paths
+from .common import BridgeError, as_int, as_number, as_pos, clean_text, without_paths
 from .mpvipc import MpvError
 
-COMMANDS = frozenset(("control.hwdec", "control.audio_delay", "control.loudness", "control.chapters",
+COMMANDS = frozenset(("control.hwdec", "control.audio_devices", "control.audio_delay",
+                      "control.loudness", "control.chapters",
                       "control.chapter", "control.video_view", "control.frame_step",
                       "control.ab_loop"))
 DECODERS = ("auto-safe", "d3d11va", "no")
@@ -27,6 +29,25 @@ NIGHT_GRAPH = ("acompressor=threshold=0.05:ratio=6:attack=5:release=300:makeup=1
                "detection=rms:link=maximum,alimiter=limit=0.35:level=false:latency=true")
 _OP = re.compile(r"^(?:op(?:ening)?(?:\s*(?:theme|song|credits))?\s*\d*(?![a-z])|"
                  r"intro(?:duction)?(?![a-z])|片[头頭](?:曲)?|オープニング)", re.I)
+# Accept GUID-only and full Windows render endpoint names. Never offer sink names
+# such as null, a file output or a raw backend option to the desktop.
+_WASAPI = re.compile(r"wasapi/(?:\{0\.0\.0\.[0-9a-f]{8}\}\.)?"
+                     r"\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}", re.I | re.ASCII)
+_PRIVATE_LABEL = re.compile(r"[\\/:@%<>{}|=?]|\.{2}|[0-9a-f]{8}-[0-9a-f]{4}-|[0-9a-f]{12,}|"
+                            r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|"
+                            r"(?:[0-9a-f]{2}-){5}[0-9a-f]{2}|"
+                            r"\b(?:bearer|cookie|password|passwd|token|secret|serial)\b|密码|密钥", re.I)
+
+
+def _device_label(description, index):
+    # Device descriptions are user/driver-controlled and can contain a path or serial.
+    if isinstance(description, str) and len(description) <= 256:
+        text = re.sub(r"\bS/PDIF\b", "SPDIF", unicodedata.normalize("NFKC", description), flags=re.I)
+        if not _PRIVATE_LABEL.search(text):
+            label = " ".join(clean_text(text, 64).split())
+            if label:
+                return label
+    return "音频设备 %d" % index
 
 
 def valid_preferences(data):
@@ -84,6 +105,7 @@ class PlaybackTools:
         # Original and last manual values, before any market offsets.
         self.manual = {}
         self.geometry_entry = None
+        self._device_tokens = {}
 
     async def start(self):
         data = preferences.load(self.config)
@@ -101,6 +123,53 @@ class PlaybackTools:
 
     async def _get(self, prop):
         return await asyncio.wait_for(self.b.mpv.get(prop), .6)
+
+    async def _outputs(self):
+        raw = await self._get("audio-device-list")
+        tokens, labels, counts = {}, {}, {"跟随系统": 1}
+        for row in raw[:256] if isinstance(raw, list) else ():
+            native = row.get("name") if isinstance(row, dict) else None
+            if not isinstance(native, str) or len(native) > 80 or native in tokens:
+                continue
+            if native == "auto":
+                tokens[native], labels[native] = "auto", "跟随系统"
+            elif _WASAPI.fullmatch(native):
+                tokens[native] = self._device_tokens.get(native) or secrets.token_hex(12)
+                label = _device_label(row.get("description"), len(tokens))
+                counts[label] = counts.get(label, 0) + 1
+                labels[native] = label if counts[label] == 1 else "%s (%d)" % (label, counts[label])
+            if len(tokens) == 64:
+                break
+        # Keep IDs stable for both windows, but only across consecutive enumerations.
+        self._device_tokens = tokens
+        if not tokens:
+            raise BridgeError("PLAYER_UNAVAILABLE", "没有可用的音频输出设备，请检查设备连接")
+        return labels
+
+    async def _audio_devices(self, args):
+        if not isinstance(args, dict):
+            _bad()
+        if args and (args.keys() != {"name"} or not isinstance(args["name"], str)
+                     or not re.fullmatch(r"auto|[a-f0-9]{24}", args["name"])):
+            _bad()
+        labels = await self._outputs()
+        target = None
+        if args:
+            # Never pass the caller's string to mpv. Re-enumerate before every switch
+            # and do not let a removed device's menu item select another endpoint.
+            target = next((n for n, token in self._device_tokens.items() if token == args["name"]), None)
+            if target is None:
+                raise BridgeError("AUDIO_DEVICE_GONE", "音频设备列表已变化，请重新选择")
+            await self._set("audio-device", target)
+            labels = await self._outputs()
+            if target not in labels:
+                raise BridgeError("AUDIO_DEVICE_GONE", "音频设备已断开，请重新选择")
+        current = await self._get("audio-device")
+        if not isinstance(current, str) or (args and current != target):
+            raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认音频输出设备，请重试")
+        devices = [dict(name=self._device_tokens[n], label=label, current=n == current)
+                   for n, label in labels.items()]
+        return dict(devices=devices, current=self._device_tokens.get(current))
 
     async def _night_active(self):
         chain = await self._get("af")
@@ -334,6 +403,8 @@ class PlaybackTools:
         try:
             if name == "control.hwdec":
                 return await self._hwdec(args)
+            if name == "control.audio_devices":
+                return await self._audio_devices(args)
             path, entry = b.m.get("path"), args.get("entry")
             await self._check(entry, path)
             params = {k: v for k, v in args.items() if k != "entry"}
@@ -367,3 +438,90 @@ class PlaybackTools:
             return dict(entry=entry, **result)
         except (asyncio.TimeoutError, MpvError):
             raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认操作，请重试") from None
+
+
+class AudioStall:
+    """Only the bridge queue mutates state. No device names, paths or track metadata."""
+
+    def __init__(self, bridge):
+        self.b = bridge
+        self._probe = None
+        self.reset()
+
+    def reset(self):
+        if self._probe is not None:
+            self._probe.cancel()
+            self._probe = None
+        self._key = self._since = self._last = self._audio = None
+        self.stalled = False
+
+    def _sample(self):
+        b = self.b
+        if (b.engine != "mpv" or not b.frame_ready or not b.m.get("path") or b.live_window.live
+                or b.loading is not None or b._quality.active is not None or b._seek_started is not None
+                or b.m.get("pause") is not False or b.m.get("paused-for-cache") or b.m.get("eof-reached")
+                or not b.control or not b.control.listening("playback")):
+            return None
+        pos, aid = as_pos(b.pos), as_int(b.m.get("aid"))
+        if pos is None or aid is None or aid <= 0 or as_int(b.entry) is None:
+            return None
+        return b.entry, aid, pos
+
+    def tick(self):
+        """Called after the bridge's ordinary one-second time-pos read."""
+        key, at = self._sample(), as_number(self.b.tick_sample_at)
+        if key is None or at is None:
+            self.reset()
+            return
+        # Seeking backwards counts as movement too. A suspended PC or late IPC
+        # response is not evidence of three seconds of uninterrupted playback.
+        if key != self._key or not 0 < at - self._last <= 2.5:
+            self.reset()
+            self._key, self._since = key, at
+        elif self._probe is None:
+            self._probe = asyncio.create_task(self._read(at))
+        self._last = at
+
+    async def _confirm(self, at):
+        get = self.b.mpv.get
+        _, aid, pos = self._key
+        if as_int(await get("aid")) != aid:
+            return None
+        pts = as_number(await get("audio-pts"))
+        # A still image, low frame rate or a long video frame need not mean a
+        # stuck device. Only check native output if the audio clock also stopped.
+        if pts is None:
+            return None
+        if pts != self._audio or at - self._since < 3:
+            return pts, False
+        output = await get("current-ao")
+        if not isinstance(output, str) or output in ("", "null", "pcm"):
+            return None
+        for name in ("pause", "seeking", "paused-for-cache", "eof-reached", "core-idle"):
+            if await get(name) is not False:
+                return None
+        if as_pos(await get("time-pos")) != pos:
+            return None
+        return pts, True
+
+    async def _read(self, at):
+        try:
+            sample = await asyncio.wait_for(self._confirm(at), .15)
+        except Exception:
+            # Optional diagnosis: missing or timed-out IPC is not a stalled clock.
+            sample = None
+        self.b.post(self._publish, asyncio.current_task(), at, sample)
+
+    async def _publish(self, task, at, sample):
+        if task is not self._probe:
+            return
+        self._probe = None
+        was = self.stalled
+        if sample is None or at != self.b.tick_sample_at or self._key != self._sample():
+            self.reset()
+        else:
+            if self._audio is not None and self._audio != sample[0]:
+                self._since = at
+            self._audio, self.stalled = sample
+        if was != self.stalled:
+            self.b._push_playback()

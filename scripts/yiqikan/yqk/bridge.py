@@ -37,9 +37,9 @@ from .history import Bookmarks, History, id_of, item_for, key_of, media_id
 from .live import LiveWindow, RECOVERY_INTERVAL, expose_variants, failure_hint, probe_before_start
 from .mpvipc import MpvError, sample_position
 from .player_adapter import MpvAdapter, capabilities
-from .playback_tools import COMMANDS as TOOL_COMMANDS, PlaybackTools
+from .playback_tools import COMMANDS as TOOL_COMMANDS, AudioStall, PlaybackTools
 from .quality import QualitySwitch
-from .sleep_timer import SleepTimer
+from .sleep_timer import AutoNext, SleepTimer
 from .seek_undo import SeekUndo
 from .watch_cache import WatchAttempt
 from .queue_store import QueueStore, make_item, public_label, target_of
@@ -161,6 +161,8 @@ class Bridge:
         self.sleep_timer = SleepTimer(self)
         self.seek_undo = SeekUndo(self)
         self.playback_tools = PlaybackTools(self)
+        self.audio_stall = AudioStall(self)
+        self.auto_next = AutoNext(self)
         self._spire = None  # in-memory solo route, independent of any room
         self.replay = None  # lazy, desktop-only local timeline
         self._quality_reopen_after = 0.0
@@ -223,7 +225,8 @@ class Bridge:
                         log.warning("optional runtime unavailable")
         # Each observer has its own request ID. Queue the registrations together,
         # then wait for all replies before starting the event consumer.
-        await asyncio.gather(*(self.mpv.observe(prop) for prop in OBSERVED))
+        observe = OBSERVED + ["aid"] if self.engine == "mpv" else OBSERVED
+        await asyncio.gather(*(self.mpv.observe(prop) for prop in observe))
         self.lua("state", {"hello": True, "connected": False})
         consumer = asyncio.ensure_future(self._consume())
         await self._setup()
@@ -234,6 +237,8 @@ class Bridge:
             except OSError as e:
                 log.error("control channel not available: %s", e)
         await self.mpv.closed.wait()
+        self.audio_stall.reset()
+        self.auto_next.cancel(notify=False)
         self.sleep_timer.close()
         if self._library:
             await self._library.close()
@@ -616,6 +621,12 @@ class Bridge:
                 return
             old = self.m.get(prop)
             self.m[prop] = value
+            # keep-open sets pause=True itself when it holds the final frame.
+            # An explicit pause command is handled separately, even if already paused.
+            if old != value and (prop == "path" or prop in ("pause", "eof-reached") and not value):
+                self.auto_next.cancel(notify=False)
+            if old != value and prop in ("pause", "path", "aid", "eof-reached", "paused-for-cache"):
+                self.audio_stall.reset()
             if prop == "pause":
                 self.live_window.pause(value)
             elif prop == "duration" and self.live_window.grew(value):
@@ -675,6 +686,8 @@ class Bridge:
                     await self._on_lua(payload)
             return
         if name == "start-file":
+            self.audio_stall.reset()
+            self.auto_next.cancel(notify=False)
             subtitles.clear(self)
             self.seek_undo.clear()
             self.playback_tools.loop_entry = None  # mpv restores file-local A/B points itself
@@ -698,11 +711,13 @@ class Bridge:
             self._played_retry = None
             self._push_playback()
         elif name == "seek":
+            self.auto_next.cancel()
             self._quality.sought()
             self._seek_started = now()
             if self.replay:
                 self.replay.wake(seek=True)
-            had_buffer = self._buffered_until is not None
+            had_buffer = self._buffered_until is not None or self.audio_stall.stalled
+            self.audio_stall.reset()
             self._clear_buffer()
             if had_buffer:
                 self._push_playback()
@@ -717,6 +732,9 @@ class Bridge:
             if self.market:
                 self.market.media_changed()
         elif name == "end-file":
+            self.audio_stall.reset()
+            if e.get("playlist_entry_id", self.entry) == self.entry:
+                self.auto_next.cancel()
             if (e.get("reason") == "error" and e.get("playlist_entry_id", self.entry) == self.entry
                     and self.live_window.hint and not self.frame_ready):
                 e = dict(e, file_error=self.live_window.hint)
@@ -1021,6 +1039,8 @@ class Bridge:
 
     async def stop_removed(self, loading=None):
         """Stop an exact, removed selection. Caller checks playback ownership."""
+        self.audio_stall.reset()
+        self.auto_next.cancel()
         retired = {self.entry}
         if loading:
             retired.update(loading.get("replaced", ()))
@@ -1073,7 +1093,10 @@ class Bridge:
         if self._spire is not None and self._spire.phase in ("choosing", "watching"):
             return
         if not stopping and self.end_pref == "next" and not self._short_open:
-            await self._step(+1, auto=True)
+            if self.auto_next.listening():
+                self.auto_next.start(IN_MPV)
+            else:
+                await self._step(+1, auto=True)
 
     def _clear_buffer(self):
         self._buffered_until = None
@@ -1123,6 +1146,7 @@ class Bridge:
         self._push_playback()
 
     async def _on_tick(self):
+        self.auto_next.refresh()
         if getattr(self, "_library", None) and self._library.streams:
             self._library.trim()
         if self.playback_tools.loop_entry is not None and self._owned():
@@ -1145,6 +1169,7 @@ class Bridge:
             self.pos = await sample_position(self.mpv)
             if self.pos is not None:
                 self.tick_sample_at = now()
+            self.audio_stall.tick()
             self._playback_tick()
             if not self.m.get("pause") or self.history.retry_due():
                 self._history()
@@ -1277,6 +1302,7 @@ class Bridge:
         agreed to, see confirmed_host(). Returns a future that gives the
         result ({"status": "loaded", ...} or a BridgeError) once mpv knows it.
         Never await that future inside the queue."""
+        self.auto_next.cancel()
         if "_dav_key" in item:
             if origin not in ("entry:desktop", IN_MPV) or not self._library:
                 raise BridgeError("FORBIDDEN", "私有片库仅可在本机播放")
@@ -1311,6 +1337,7 @@ class Bridge:
         return await self._play_target(item, origin, confirmed, keep, selected)
 
     async def _play_target(self, item, origin, confirmed, keep, selected, *, recover_vid=None):
+        self.auto_next.cancel()
         key = None
         if item["kind"] == "url":
             host = host_of(item["uri"])
@@ -1339,6 +1366,7 @@ class Bridge:
         previous = self.loading or {}
         replaced = (*previous.get("replaced", ()), previous.get("entry"), self.entry)[-16:]
         self.cancel_open("换成了别的视频")
+        self.audio_stall.reset()
         self._clear_buffer()
         self._quality.reset()
         target = target_of(item)
@@ -1495,6 +1523,11 @@ class Bridge:
                 "item_id": self.item_id, "origin": self._last_origin, "ts": int(time.time())}
         # title is also printed on the shareable cinema ticket. Do not
         # overwrite it with the private label, even for a desktop subscriber.
+        if self.audio_stall.stalled:
+            state["audio_stalled"] = True
+        pending = self.auto_next.state(local_names)
+        if pending:
+            state["ending_next"] = pending
         if local_names and path and not self.is_substitute() and not is_url(path):
             label = queue_store.local_filename(path)
             if label:
@@ -1568,6 +1601,7 @@ class Bridge:
     def _queue_changed(self, title_update=None):
         self._queue_stamp = self.store.stamp()
         data = self.store.load()
+        self.auto_next.refresh(data)
         for i, it in enumerate(data["items"]):
             if it["id"] == self.item_id:
                 self.item_index = i
@@ -1580,17 +1614,25 @@ class Bridge:
         """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
         for it. Raises BridgeError."""
         local_names = origin == "entry:desktop" and getattr(self, "_local_names", False)
-        if kind == "control.next_episode" or kind.startswith("library."):
+        if kind in ("control.next_episode", "control.auto_next") or kind.startswith("library."):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "仅限本机桌面播放器")
+            if kind == "control.auto_next":
+                return await self.auto_next.command(payload)
             if kind == "control.next_episode":
                 from .next_episode import request
-                return request(self, payload)
+                result = request(self, payload)
+                if "token" in payload:
+                    self.auto_next.cancel()
+                return result
             if self.engine != "mpv":
                 raise BridgeError("PLAYER_UNSUPPORTED", "私有片库需要使用 mpv")
             if self._library is None:
                 self._library = private_library.Session(self)
-            return await self._library.command(kind, payload)
+            result = await self._library.command(kind, payload)
+            if kind == "library.play":
+                self.auto_next.cancel()
+            return result
         if kind == "components.reload":
             if origin != "entry:desktop" or set(payload) != {"id"}:
                 raise BridgeError("FORBIDDEN", "仅限桌面宿主刷新组件。")
@@ -1613,7 +1655,13 @@ class Bridge:
         if kind in TOOL_COMMANDS:
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
-            return await self.playback_tools.command(kind, payload)
+            result = await self.playback_tools.command(kind, payload)
+            if kind == "control.frame_step":
+                self.auto_next.cancel()
+            if kind == "control.audio_devices" and "name" in payload:
+                self.audio_stall.reset()
+                self._push_playback()
+            return result
         if getattr(self, "engine", "mpv") != "mpv" and (
                 (kind.startswith("control.sub") and (kind not in ("control.subtitles", "control.subtitle")
                                                      or not self.capabilities.get("subtitles"))) or
@@ -1635,7 +1683,9 @@ class Bridge:
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             if kind == "spire.session":
                 from .spire_client import solo
-                return solo(self, payload)
+                result = solo(self, payload)
+                self.auto_next.refresh()
+                return result
             if kind.startswith("replay."):
                 if self.replay is None:
                     from .replay_session import ReplaySession
@@ -1644,7 +1694,9 @@ class Bridge:
             if kind.startswith("bookmark."):
                 return await self._bookmark(kind[9:], payload)
             if kind.startswith("sleep."):
-                return await self.sleep_timer.command(kind[6:], payload)
+                result = await self.sleep_timer.command(kind[6:], payload)
+                self.auto_next.refresh()
+                return result
             return await subtitles.control(self, kind, payload, local_names=local_names)
         if kind == "plugin.list":
             return {"plugins": self.plugin_states()}
@@ -1704,6 +1756,8 @@ class Bridge:
                 raise BridgeError("PLUGIN_NOT_FOUND", "没有这个插件，或者没有启用")
             args = payload.get("args")
             args = args if isinstance(args, dict) else {}
+            if pid == "sync" and method in ("join", "lan_join", "host", "create", "connect"):
+                self.auto_next.cancel()
             result = await p.on_call(action, args) or {}
             if (pid == "sync" and method in ("add", "share", "share_item")
                     and origin in ("entry:desktop", "entry:browser-ext") and getattr(self, "_titles", None)):
@@ -1714,6 +1768,8 @@ class Bridge:
             if end not in ("stay", "next", "compact") or follow not in ("manual", "always", "ready"):
                 raise BridgeError("BAD_REQUEST", "不支持的片尾或跟随设置")
             self.end_pref, self.follow_pref = end, follow
+            if end != "next":
+                self.auto_next.cancel()
             if "sync" in self.plugins:
                 self.plugins["sync"].follow_pref = follow
             return {"end": end, "follow": follow}
@@ -1805,6 +1861,8 @@ class Bridge:
                 raise BridgeError("STALE_ROOM", "已离开房间，这次操作已取消")
         if self.live_window.live and (boost or kind in ("control.seek", "control.rate")):
             raise BridgeError("LIVE_STREAM", "直播不支持跳转和倍速，请使用回到最新")
+        if kind in ("control.play", "control.toggle_pause", "control.pause", "control.seek"):
+            self.auto_next.cancel()
         by = await self._intercept(kind, payload, origin)
         if by:
             if kind == "control.seek" and origin == "entry:desktop" and by == "sync":
@@ -2007,6 +2065,7 @@ class Bridge:
             raise BridgeError("NOT_SEEKABLE", "当前片源不支持跳转")
         if not await asyncio.wait_for(self._native_entry_matches(entry, path), .5):
             raise BridgeError("STALE_MEDIA", "影片已切换，未执行跳转")
+        self.auto_next.cancel()
         try:
             await self.mpv.command("seek", seconds, "absolute+exact", timeout=1.5)
         except MpvError as error:

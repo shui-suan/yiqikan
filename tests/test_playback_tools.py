@@ -15,6 +15,10 @@ from yqk.playback_tools import PlaybackTools, COMMANDS, chapters, intro_end
 from yqk.player_adapter import capabilities
 
 
+def output(index, description="耳机"):
+    return dict(name="wasapi/{12345678-abcd-1234-abcd-%012x}" % index, description=description)
+
+
 class Playback(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -40,7 +44,7 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.settings = Path(b.playback_tools.config)
 
     async def request(self, op, **kw):
-        if op != "hwdec":
+        if op not in ("hwdec", "audio_devices"):
             kw.setdefault("entry", 53)
         return await self.b.command("control." + op, kw, "entry:desktop")
 
@@ -85,6 +89,105 @@ class Playback(unittest.IsolatedAsyncioTestCase):
             await self.deny("BAD_REQUEST", "audio_delay", **args)
         self.state["audio-delay"] = 10.
         await self.deny("BAD_REQUEST", "audio_delay", step=.05)
+
+    async def test_output_selection_is_session_local_and_works_without_a_movie(self):
+        speaker = output(1, "  扬声器  (USB DAC) ")
+        phones = output(2)
+        phones["name"] = "wasapi/{0.0.0.00000000}." + phones["name"].split("/")[1]
+        self.state["audio-device-list"] = [dict(name="auto"), speaker, phones, speaker]
+        self.state["audio-device"] = "auto"
+        self.b.entry = self.b.m["path"] = None
+        self.b.frame_ready = False
+        res = await self.request("audio_devices")
+        auto, first, second = res["devices"]
+        self.assertEqual(auto, dict(name="auto", label="跟随系统", current=True))
+        self.assertEqual(res["current"], "auto")
+        self.assertEqual(first["label"], "扬声器 (USB DAC)")
+        self.assertRegex(second["name"], r"^[a-f0-9]{24}$")
+        self.assertNotEqual(first["name"], second["name"])
+        self.assertNotIn("wasapi", repr(res))
+        self.b.mpv.command.assert_not_awaited()
+        self.state["audio-device-list"].reverse()
+        other = await self.request("audio_devices", name=second["name"])
+        self.b.mpv.command.assert_awaited_once_with("set_property", "audio-device", phones["name"], timeout=.75)
+        self.assertEqual(other["current"], second["name"])
+        self.assertEqual([row["label"] for row in other["devices"] if row["current"]], ["耳机"])
+        self.assertNotIn("wasapi", repr(other))
+        self.assertNotIn(second["name"], repr(self.b.snapshot()))
+        self.assertFalse(self.settings.exists())
+        self.assertEqual((await self.request("audio_devices", name="auto"))["current"], "auto")
+        self.assertEqual(self.state["audio-device"], "auto")
+
+    async def test_audio_device_tokens_cannot_outlive_disconnect_or_be_native_commands(self):
+        row = output(2)
+        self.state["audio-device-list"] = [dict(name="auto"), row]
+        self.state["audio-device"] = row["name"]
+        token = (await self.request("audio_devices"))["current"]
+        for bad in (row["name"], "auto\n", "null", "file", True, None, 1, ["auto"], {"name": token}):
+            await self.deny("BAD_REQUEST", "audio_devices", name=bad)
+        await self.deny("BAD_REQUEST", "audio_devices", name=token, entry=53)
+        await self.deny("BAD_REQUEST", "audio_devices", prop="ao")
+        self.state["audio-device-list"] = [dict(name="auto"), output(3)]
+        await self.deny("AUDIO_DEVICE_GONE", "audio_devices", name=token)
+        self.assertIsNone((await self.request("audio_devices"))["current"])
+        self.state["audio-device-list"].append(row)
+        await self.deny("AUDIO_DEVICE_GONE", "audio_devices", name=token)
+        self.assertNotEqual((await self.request("audio_devices"))["current"], token)
+        self.b.mpv.command.assert_not_awaited()
+        self.b.mpv.path = "another-instance"
+        await self.deny("FORBIDDEN", "audio_devices", name="auto")
+
+    async def test_audio_output_rows_are_bounded_and_scrubbed(self):
+        unsafe = [r"Z:\fixtures\demo", "//private/share", "https://example.org/demo", "server@example.org",
+                  "<img>", "Ｓｅｃｒｅｔ＝abcd", "AA-BB-CC-DD-EE-FF", "12345678-abcd-1234-abcd-765432100000",
+                  "password sample", "x"*512, None, ["array"], "192.0.2.25"]
+        self.state["audio-device"] = "not-a-device"
+        self.state["audio-device-list"] = [
+            None, {}, dict(name=[]), dict(name="openal"), dict(name="wasapi/../sink"),
+            dict(name="auto", description=r"Z:\fixtures"), *(output(i, label) for i, label in enumerate(unsafe)),
+            output(30, "\u202eSpeaker\x00\ud800"), output(31, "Speaker"), output(32, "S/PDIF"),
+            *(output(i, "🔊"*64) for i in range(100, 300))]
+        res = await self.request("audio_devices")
+        labels = [d["label"] for d in res["devices"]]
+        self.assertEqual(len(labels), 64)
+        self.assertTrue(all(s.startswith("音频设备 ") for s in labels[1:1+len(unsafe)]))
+        self.assertEqual(labels[len(unsafe)+1:len(unsafe)+4], ["Speaker", "Speaker (2)", "SPDIF"])
+        self.assertLess(len(encode(res)), MAX_LINE-1024)
+        self.assertNotIn("not-a-device", repr(res))
+        self.assertFalse(any(d["current"] for d in res["devices"]))
+        self.assertIsNone(res["current"])
+
+    async def test_output_failures_dont_claim_success_or_echo_raw_device(self):
+        for empty in [None, [], "broken", [dict(name="null")]]:
+            self.state["audio-device-list"] = empty
+            await self.deny("PLAYER_UNAVAILABLE", "audio_devices")
+        self.state["audio-device-list"] = [dict(name="auto"), output(2)]
+        self.state["audio-device"] = "auto"
+        token = (await self.request("audio_devices"))["devices"][1]["name"]
+        self.b.mpv.command.side_effect = None
+        await self.deny("PLAYER_UNAVAILABLE", "audio_devices", name=token)
+        self.b.mpv.command.side_effect = MpvError("device error", output(2)["name"])
+        with self.assertRaises(BridgeError) as err:
+            await self.request("audio_devices", name=token)
+        self.assertEqual(err.exception.code, "PLAYER_UNAVAILABLE")
+        self.assertNotIn("wasapi", str(err.exception.as_dict()))
+
+    async def test_hot_unplug_during_switch_does_not_pick_a_fallback(self):
+        row = output(7)
+        self.state["audio-device-list"] = [dict(name="auto"), row]
+        self.state["audio-device"] = "auto"
+        token = (await self.request("audio_devices"))["devices"][1]["name"]
+        foreign = PlaybackTools(self.b)
+        with self.assertRaises(BridgeError) as err:
+            await foreign.command("control.audio_devices", {"name": token})
+        self.assertEqual(err.exception.code, "AUDIO_DEVICE_GONE")
+
+        async def unplug(*args, **opts):
+            self.state["audio-device-list"].remove(row)
+
+        self.b.mpv.command.side_effect = unplug
+        await self.deny("AUDIO_DEVICE_GONE", "audio_devices", name=token)
+        self.b.mpv.command.assert_awaited_once_with("set_property", "audio-device", row["name"], timeout=.75)
 
     async def test_only_chapter_opening_no_cold_open_or_false_prefix(self):
         for title in ("OP", "Opening Credits", "片頭曲", "【ＯＰ】", "オープニング"):

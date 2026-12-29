@@ -70,8 +70,10 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         b = Bridge("yiqikan-desktop-test", cfg, data_dir=str(self.root))
         self.assertIsInstance(b.mpv, MpvIpc)
         self.assertTrue(all(b.snapshot()["player"]["capabilities"].values()))
+        self.assertTrue(b.capabilities["audio_devices"])
         for name in ("vlc", "mpc-hc", "mpc-be"):
             self.assertTrue(capabilities(name)["next_episode"])
+            self.assertFalse(capabilities(name)["audio_devices"])
             self.assertEqual(capabilities(name)["audio_tracks"], name != "vlc")
             self.assertEqual(capabilities(name)["audio_delay"], name == "vlc")
             self.assertTrue(capabilities(name)["subtitles"])
@@ -86,8 +88,8 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(b._available_plugins()), ["sync"])
         self.assertEqual(b.snapshot()["player"], {"engine": "vlc", "capabilities": capabilities("vlc")})
         self.assertNotIn(str(self.root), json.dumps(b.snapshot()))
-        for kind in ("control.quality", "control.live_edge", "control.audio_tracks", "control.track_preferences",
-                     "control.subtitle_file", "control.brightness", "playback.preview"):
+        for kind in ("control.quality", "control.live_edge", "control.audio_tracks", "control.audio_devices",
+                     "control.track_preferences", "control.subtitle_file", "control.brightness", "playback.preview"):
             with self.assertRaises(BridgeError) as err:
                 await b.command(kind, {}, "entry:desktop")
             self.assertEqual(err.exception.code, "PLAYER_UNSUPPORTED")

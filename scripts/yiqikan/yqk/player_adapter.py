@@ -18,7 +18,7 @@ def capabilities(engine):
                 video_color=embedded, subtitle_style=embedded, sub_delay=embedded or engine == "vlc",
                 subtitles=embedded or engine in ("vlc", "mpc-hc", "mpc-be"),
                 audio_tracks=embedded or engine in ("mpc-hc", "mpc-be"), audio_delay=embedded or engine == "vlc",
-                track_preferences=embedded, subtitle_encoding=embedded,
+                audio_devices=embedded, track_preferences=embedded, subtitle_encoding=embedded,
                 preview_frames=embedded, live=embedded,
                 quality=embedded, brightness=embedded, danmaku=embedded,
                 online_video=embedded, sleep_fade=embedded,

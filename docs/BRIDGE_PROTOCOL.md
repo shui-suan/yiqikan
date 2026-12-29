@@ -124,6 +124,8 @@
 | `type` | 范围 | `payload` 要点 | 行为说明 |
 |---|---|---|---|
 | `control.play` / `control.pause` | 本机 | `{}` | 继续 / 暂停播放。 |
+| `control.auto_next` | Windows 桌面 | `{"op":"cancel","entry":7}` 或 `{"op":"now","entry":7}` | 留在末帧或立刻接播倒计时中的下一部。传当前播放编号，不能指定下一部。 |
+| `control.audio_devices` | Windows 桌面 mpv | `{}` 或 `{"name":"auto"}` | 读取或切换本次播放进程的音频输出。只用返回列表中的 `name`。 |
 | `control.toggle_pause` | 本机 | `{}` | 切换播放/暂停。 |
 | `sleep.get` / `sleep.cancel` | Windows 桌面 | `{}` / `{ "rev": 2 }` | 读取或撤销本机定时，返回完整状态。撤销时版本可省略。 |
 | `sleep.set` | Windows 桌面 | `{ "mode": "countdown", "seconds": 1800 }` 或 `{ "mode": "episode", "entry": 7 }` | 替换本机定时。支持版本校验，见下文睡前定时。 |
@@ -349,6 +351,27 @@ Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息
 房间状态的 `source_offset` 为本机偏移秒数，`playback.room_pos` 为公共进度，`playback.pos` 已换算为本机目标，不要再加偏移。本机 `playback.updated.pos` 是实际进度。`control.seek` 的绝对位置仍用本机秒数，相对跳转只传增量，公共播控仍受房间权限限制。目标早于本机片头时等待，替代版先结束不会触发全房切集，房主使用替代版时可能需要手动切集。
 
 旧桥缺少 `substitute` 或 `source_offset` 时隐藏对应入口。直播、不可跳转、时长未知分别返回 `LIVE_STREAM`、`NOT_SEEKABLE`、`PLAYER_UNAVAILABLE`。遇 `BUSY` 等待同步或缓冲结束，打板需重新确认画面。遇 `STALE_ROOM` 或 `STALE_MEDIA` 不自动重发。已发跳转但确认超时时留在个人模式。
+
+## 片尾连播与音频输出
+
+桌面订阅 `playback`、个人点播自然结束、偏好为 `end:"next"` 且片单中紧接着有下一部时，`playback.updated` 和快照中的 `playback` 会在 `ended:true` 期间短暂包含以下字段。
+
+```json
+{"ending_next":{"id":"q-example","title":"第二集","remaining_ms":3875,"total_ms":4000}}
+```
+
+- 两个窗口共用后端的 4 秒倒计时。用 `remaining_ms` 校准进度，字段消失就收起，不由页面发到点切片命令。`id` 为下一条个人片单 ID，标题遵守本机文件名设置。命令带的 `entry` 取自当前 `playback.entry`。
+- `cancel` 成功返回 `{"cancelled":true}`，停在末帧，保留后续影片的连播偏好。`now` 与正常选播返回相同结果，仍校验片源和域名信任。倒计时已失效或当前影片已换返回 `STALE_MEDIA`，不要自动重试。禁传目标、路径和房间字段。
+- 播放、暂停、重播、拖动、停止、换片、进房、改为不连播或下一项被移除、替换时取消。跟房、睡前定时、活动中的个人路线和直播不启动该倒计时。没有桌面订阅者时沿用原有片尾策略。房间和同目录下一集建议各自独立。
+
+`player.capabilities.audio_devices` 为真时可用 `control.audio_devices`。查询和切换成功都返回同样结构。
+
+```json
+{"devices":[{"name":"auto","label":"跟随系统","current":true}],"current":"auto"}
+```
+
+- `label` 仅作文本展示，`name` 为 `auto` 或会话内不透明标识，不要持久化。仅列出 mpv 当前支持的跟随系统与 WASAPI 输出，当前值不在列表时顶层 `current` 为 `null`。没有系统默认设备写操作。设备拔出或标识过期返回 `AUDIO_DEVICE_GONE`，请重新查询。参数错误返回 `BAD_REQUEST`，外部播放器返回 `PLAYER_UNSUPPORTED`，播放器未确认返回 `PLAYER_UNAVAILABLE`，非桌面调用返回 `FORBIDDEN`。
+- `playback.audio_stalled:true` 表示点播有活动音轨且正常播放条件下，播放位置连续约 3 秒没动，音频时钟也未推进。仅提示可能的输出故障，不自动切设备。暂停、缓冲、跳转、换片、片尾和恢复后清除。未提供该字段时按 `false` 处理。
 
 ## 睡前定时与本机播放
 
@@ -840,6 +863,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | 能力 | 请求和返回 | 可用范围 |
 | --- | --- | --- |
 | `hwdec` | `control.hwdec {}` 查询，传 `{mode:"auto-safe"}`、`{mode:"d3d11va"}` 或 `{mode:"no"}` 立即应用。返回 `{mode,active}` | mpv。默认安全自动。写入本机 `playback-preferences.json` 并纳入资料备份。画面稳定后重查实际解码，`active:null` 表示未知，`"no"` 表示软解。指定 D3D11VA 后驱动仍可能回退 |
+| `audio_devices` | `control.audio_devices {}` 查询，带 `{name}` 切换。返回 `{devices,current}` | mpv 本机输出。详见[片尾连播与音频输出](#片尾连播与音频输出) |
 | `audio_delay` | `control.audio_delay {entry}` 查询。二选一加 `step`（±0.05 或 ±0.1）或 `reset:true`，返回 `{entry,delay}` | mpv、VLC。单位秒，正值声音晚，调整范围 ±10 秒。只在本机播放器生效，换片后重查 |
 | `loudness` | `control.loudness {entry}` 查询，加 `enabled:true` 或 `enabled:false` 设置夜间响度均衡。返回 `{entry,enabled}` | mpv 本机进程。压低强声并限峰，保持系统音量和音频延迟。与音效预设独立，音轨切换后保留，重开播放器默认关闭。同名外部滤镜冲突时保留原设置并返回 `AUDIO_FILTER_BUSY` |
 | `chapters` | `control.chapters {entry}` 返回 `{entry,chapters:[{index,start,title}],current,intro_end}`。最多读取前 160 项，索引从 0 开始，尚未到首章时为 −1 | mpv 点播。时间为秒，标题只用纯文本渲染。仅当前位置落在明确的片头章节且存在下一章时返回正文起点，否则为 null |

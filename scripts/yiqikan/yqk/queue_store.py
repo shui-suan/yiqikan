@@ -271,7 +271,7 @@ def local_filename(path):
     return name if bare_filename(name) else ""
 
 
-def _row(item, privacy, local_names):
+def display_row(item, privacy, local_names):
     row = public_item(item, privacy)
     if "_dav_key" in item:
         # Do not expose a DAV key as a queue ID, path, thumbnail or share token.
@@ -654,9 +654,9 @@ class QueueStore:
         out, size = [], 0
         for it in items[offset:offset + limit]:
             if trash:
-                it = dict(_row(it["item"], self.privacy, local_names), deleted_at=it["deleted_at"])
+                it = dict(display_row(it["item"], self.privacy, local_names), deleted_at=it["deleted_at"])
             else:
-                it = _row(it, self.privacy, local_names)
+                it = display_row(it, self.privacy, local_names)
             size += len(json.dumps(it, ensure_ascii=False).encode("utf-8"))
             if out and size > PAGE_BYTES:
                 break
@@ -690,7 +690,7 @@ class QueueStore:
         privacy = self.privacy
 
         def label(item):
-            public = _row(item, privacy, local_names)
+            public = display_row(item, privacy, local_names)
             site = host_of(public["uri"]) if item["kind"] == "url" else ""
             limit = MAX_FILENAME if local_names and item["kind"] == "file" else MAX_TITLE
             title = clean_text(public.get("title"), limit)

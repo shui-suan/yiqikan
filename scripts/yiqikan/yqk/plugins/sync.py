@@ -1862,6 +1862,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.coop = self._desktop
         net.spotlight = self._desktop
         net.afterglow = net.chain = self._desktop
+        # Keyboard/Lua connections do not pass through desktop plugin.call.
+        self.bridge.auto_next.cancel()
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
