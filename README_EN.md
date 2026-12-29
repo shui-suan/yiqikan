@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.18.0"><img src="docs/images/v018-platform.svg" width="634" alt="v0.18.0 preview · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · Script-free plugins"></a>
+  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.19.0"><img src="docs/images/v019-platform.svg" width="634" alt="v0.19.0 preview · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · Script-free plugins"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip">↓ Download for Windows x64</a></strong> ·
-  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip.sha256">SHA-256</a> ·
+  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-v0.19.0-Win64-Online.zip">↓ Download for Windows x64</a></strong> ·
+  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-v0.19.0-Win64-Online.zip.sha256">SHA-256</a> ·
   <a href="#quick-start">Quick&nbsp;start</a> ·
   <a href="docs/GUIDE.md">Guide</a> ·
   <a href="README.md">简体中文</a>
@@ -49,6 +49,8 @@
 
 **During the film.** While watching the same film in sync with mpv, hold `Q` to circle a detail in a window or full screen. The laser pointer stays on target across different aspect ratios. Release the key to clear the trail. In the pixel theater, point to a friend’s seat and press `5` to pass the popcorn. Hold `G` together for 2× speed until someone lets go.
 
+**Bracing for a jump scare?** Press `X` to shrink your mpv picture and lower the volume. Your friends keep watching while your avatar covers its eyes. Press `X` again to restore your view.
+
 **Give a character a new line.** Type `/dub I ordered that boat` in chat. Your caption (up to 40 characters) appears for about three seconds alongside the original subtitles. Anyone can hide these captions locally.
 
 <p align="center">
@@ -75,6 +77,8 @@
 
 **Did you both notice that?** Tap `E` within 2.5 seconds of each other and the screen edges glow gold. Gold ticks mark these moments on the seek bar alongside bookmarks, highlights and replay ticket cues. Click a tick or use `Ctrl + ← / →` to revisit a moment without moving anyone else.
 
+**Know who did it?** Click the lock next to chat to seal your guess. Friends see it when they reach the scene or finish the film. Peeking early only opens your copy. The server and receiving apps can read the text, so keep secrets out of capsules.
+
 **Someone buffering?** The member list shows who’s buffering, missing a file or rewinding. In on-demand rooms, hosts can opt to pause for anyone following along who buffers for about 2.5 seconds. Playback resumes when they’re ready or after 15 seconds, whichever comes first. The host can resume sooner.
 
 <p align="center">
@@ -82,7 +86,7 @@
   <img src="docs/images/v017-diary.png" width="21%" alt="A calendar with seven movie nights and a ticket for the selected date">
 </p>
 
-**Where did we leave off?** Browse your [Ticket Book (票夹)](docs/GUIDE.md#心跳与观影票夹) by month or year, with stills from local videos or public cover art when available. Pick a highlight or a shared reaction and confirm to jump back if the original video can be matched in your queue or enabled watch history. Live streams, private libraries and temporary substitutes are excluded from covers and jumps. Tickets and covers stay on your device and are included in profile backups. You can turn off automatic saving. A familiar nickname in an empty room may trigger a private suggestion for the next episode.
+**Where did we leave off?** Browse your [Ticket Book (票夹)](docs/GUIDE.md#心跳与观影票夹) by month or year, with stills from local videos or public cover art when available. Pick a highlight or a shared reaction and confirm to jump back if the original video can be matched in your queue or enabled watch history. Live streams, private libraries and temporary substitutes are excluded from covers and jumps. Tickets and covers stay on your device and are included in profile backups. You can turn off automatic saving. A familiar nickname in an empty room may trigger a private suggestion for the next episode. Save or copy a souvenir PNG with the film still and your shared highlights. Nicknames, reactions written after the film and private notes stay off the image.
 
 <a id="pick-a-player"></a>
 
@@ -113,6 +117,8 @@ Yiqikan works just as well when you are watching on your own:
 
 ## Can’t match schedules? Leave a replay ticket
 
+In mpv, press `[` and `]` to loop a scene and save it from the speed menu. A thin line on the seek bar marks the clip. Replay tickets use its start time.
+
 Press `B` to bookmark or `Shift+B` to mark a highlight, then export a `.yqk-replay.json` ticket. Check **带备注** when exporting if you want friends to see your notes. When they load the ticket later on the same film, your reactions appear on cue—remember to save the receipt before switching films.
 
 Open tickets in the bundled **安利票根工坊.html** to shift timestamps together, add timed quizzes, and combine a friend’s reply alongside the original ticket to compare reactions. [How replay tickets work](docs/REPLAY_STUDIO.md)
@@ -125,7 +131,7 @@ Draw or recolor custom sprites offline from a local image in the bundled **像�
 
 ## Quick start
 
-1. **Extract and choose a player.** [Download the Windows 10 / 11 x64 online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip) into a new writable folder and launch `Yiqikan.exe`. Choose **下载内置播放器** to download mpv or select a trusted local player; leave yt-dlp checked for online videos (some YouTube videos also need Deno under **组件**). Requires WebView2 Runtime; Python is included.
+1. **Extract and choose a player.** [Download the Windows 10 / 11 x64 online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-v0.19.0-Win64-Online.zip) into a new writable folder and launch `Yiqikan.exe`. Choose **下载内置播放器** to download mpv or select a trusted local player; leave yt-dlp checked for online videos (some YouTube videos also need Deno under **组件**). Requires WebView2 Runtime; Python is included.
 
    > This preview of `Yiqikan.exe` is unsigned. If SmartScreen says “Windows protected your PC”, first verify that you downloaded the ZIP from this project’s release page and that its SHA-256 matches. Only then, if you trust the source, choose **More info → Run anyway**. Stop if Windows detects a threat or your device policy blocks the app.
 
@@ -141,14 +147,14 @@ The first time you follow a room, a tip in the top bar shows how to rewind priva
 - Video plays locally. By default, the portable desktop app shares an alias and the file size with the room; sharing an online source sends its full URL, so avoid links with private parameters.
 - WebDAV requests go directly to your chosen library server. Your credentials, paths and video are not sent to the room—only placeholders and sync state are shared.
 - Replay tickets store comments and answers as plain text—review before sharing. Send invites only to people you trust, and never share your working `data` folder.
-- Room tests used multiple clients on one PC. Discovery across Wi-Fi devices, physical NAS hardware and native IPv6 between machines remain unverified. Try IPv4 if you have trouble connecting.
+- Room tests used multiple clients on one Windows PC. Native IPv6 was restricted in the test environment. IPv6 between machines, Wi-Fi discovery across devices and physical NAS hardware remain unverified. We tested synthesized waveforms and volume controls without listening through speakers.
 - Episode matching can share a temporary series identifier and episode number with the room. Your chosen local path stays private. A self-hosted relay can see connection metadata such as addresses and traffic volume.
 
 <details>
-<summary>v0.18.0 highlights & upgrading</summary>
+<summary>v0.19.0 highlights & upgrading</summary>
 
-- **v0.18.0**　Try the shared laser pointer, improvised captions and optional pauses for buffering. Revisit highlights from tickets or the seek bar, tidy your queue and customize skip lengths. A new tip shows you how to rewind privately. [Release notes](docs/TEST18_018.md) · [Previous v0.17.0](docs/TEST18_017.md) · [v0.16.2](docs/TEST18_0162.md) · [v0.16.1](docs/TEST18_0161.md) · [v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
-- **v0.14.0 – v0.17.0**　Clients can choose **下载并重启** to update in-app; update standalone room servers separately.
+- **v0.19.0**　Press `X` to soften a jump scare. Try four picture presets, seven locally synthesized sound effects, timed spoiler capsules, A–B clip bookmarks and printable PNG tickets. [Release notes](docs/TEST18_019.md) · [Previous v0.18.0](docs/TEST18_018.md) · [v0.17.0](docs/TEST18_017.md) · [v0.16.2](docs/TEST18_0162.md) · [v0.16.1](docs/TEST18_0161.md) · [v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
+- **v0.14.0 – v0.18.0**　Clients can choose **下载并重启** to update in-app; update standalone room servers separately.
 - **v0.13.0 or earlier**　[Migrate manually once](docs/TEST18_014.md#升级与兼容).
 
 </details>
@@ -160,8 +166,8 @@ Run inside an empty folder, then launch `Yiqikan.exe` from the extracted directo
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.18.0-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/$zip"
+    $zip = 'Yiqikan-v0.19.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -169,7 +175,7 @@ Run inside an empty folder, then launch `Yiqikan.exe` from the extracted directo
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne '4a550bee1e5bdb94a19750b7b2aa16d4f27ff9d054cf6d18f5a21d1ca848bd79') {
+    if ($hash -ne 'a12570b497ed149856478380c2764b420943a0b028c1c24b630cdd3eff49e05d') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
@@ -187,12 +193,12 @@ Run inside an empty folder, then launch `Yiqikan.exe` from the extracted directo
 
 </details>
 
-| [v0.18.0 · All downloads](https://github.com/shui-suan/yiqikan/releases/tag/v0.18.0) | Checksum | Docs |
+| [v0.19.0 · All downloads](https://github.com/shui-suan/yiqikan/releases/tag/v0.19.0) | Checksum | Docs |
 | --- | --- | --- |
-| [Windows x64 · Online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip.sha256) | [Guide](docs/GUIDE.md) |
-| [Standalone room server](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Server-Test18.zip.sha256) | [Server ops](docs/SERVER_OPERATIONS.md) |
-| [Plugin Kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin spec](docs/MARKET.md) |
-| [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
+| [Windows x64 · Online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-v0.19.0-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-v0.19.0-Win64-Online.zip.sha256) | [Guide](docs/GUIDE.md) |
+| [Standalone room server](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-Server-Test18.zip.sha256) | [Server ops](docs/SERVER_OPERATIONS.md) |
+| [Plugin Kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin spec](docs/MARKET.md) |
+| [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.19.0/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
 
 [Docs index](docs/README.md) · [Room setup](docs/GUIDE.md#联机方式) · [Build from source](packaging/BUILD.md) · [Contributing](CONTRIBUTING.md) · [Acceptance tests](acceptance/README.md) · [All releases](https://github.com/shui-suan/yiqikan/releases)
 
