@@ -91,6 +91,8 @@ test("看见朋友进度，三连盖章和撤销只认房间快照，收起后�
   }
   assert.match(await p.innerText(".bg-win"), /BINGO/);
   assert.equal(await p.locator(".bg-cell.linked").count(), 3);
+  assert.ok(await p.locator(".bg-cell.linked").evaluateAll(els => els.every(el =>
+    getComputedStyle(el, "::before").color === getComputedStyle(el).color)), "连线格的序号不能比字更淡");
   assert.equal(await p.locator(".bg-peer").count(), 2);
   await p.click(".yqk-bingo [data-act=drawer-close]");
   await p.click(open);

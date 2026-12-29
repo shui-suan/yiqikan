@@ -76,7 +76,7 @@
   top: 5px;
   left: 7px;
   font: 500 10px/1.1 var(--yqk-font-num, monospace);
-  color: color-mix(in srgb, currentColor 58%, transparent);
+  color: color-mix(in srgb, currentColor 66%, transparent);
 }
 .bg-grid .bg-cell[aria-pressed=true] {
   border-color: var(--yqk-accent-border);
@@ -103,6 +103,7 @@
   box-shadow: 0 1px 6px #ed982521;
 }
 .bg-grid .bg-cell.linked::after { content: "✦"; background: #edba50; color: #432800; }
+.bg-grid .bg-cell.linked::before { color: inherit; }
 /* 改格子时字还在原来的位置，点进去不会跳一下。写满十六个字才跟着长高。 */
 .bg-grid textarea.bg-cell {
   display: block;
