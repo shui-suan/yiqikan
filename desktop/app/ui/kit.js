@@ -111,12 +111,35 @@
 
   // ---------------------------------------------------------------- 小人：和放映厅同一套行走图
   const ROW = { front: 0, left: 1, right: 2, back: 3, laugh: 4, clap: 5, heart: 7, shock: 9, cry: 11 };
-  const sheet = m => global.YqkSprites.preset(m?.look || global.YqkCast.lookOf(m?.name || ""));
+  /** 自带的形象。自己做的那身由放映厅给，见 hall.js 的 figure。 */
+  const sheet = m => global.YqkSprites.preset(global.YqkCast.lookOf(m?.name || "", m?.look));
+  const boxes = new WeakMap();
+  /** 一格里人实际占哪块。自己画的图大小、留白都不一样，量过脚才踩得到地，头也不会被裁掉。 */
+  function bounds(s) {
+    let b = boxes.get(s); if (b) return b;
+    const i = global.YqkSprites.cell(s, 0), x0 = i % 3 * s.w, y0 = floor(i / 3) * s.h, rows = [];
+    for (let y = 0; y < s.h; y++) { let a = -1, z = -1; for (let x = 0; x < s.w; x++) if (s.pixels[(y0 + y) * s.img.width + x0 + x] >>> 24 > 60) { if (a < 0) a = x; z = x; } rows.push(a < 0 ? null : [a, z + 1]); }
+    const top = max(0, rows.findIndex(Boolean)), low = rows.findLastIndex(Boolean) + 1 || s.h, h = low - top, crown = rows.slice(top, top + ceil(h * .4)).filter(Boolean), left = min(s.w, ...crown.map(r => r[0])), right = max(0, ...crown.map(r => r[1]));
+    b = right > left ? { top, low, h, head: right - left, mid: (left + right) / 2 } : { top, low, h, head: s.w, mid: s.w / 2 };
+    boxes.set(s, b); return b;
+  }
+  /** 要画成 high 这么高，每格放几个像素。按屏幕像素的整数倍放，点才一样大。个头差不多的都按同一个倍数，站一起才像一个画风；特别大、特别小的图才照实际身高算。
+   * d 是一个页面像素合几个屏幕像素，least 是最少占默认身高的几成。 */
+  function fit(s, high, d, least = 0) {
+    const h = bounds(s).h, r = max(high * d, 45 * least) / (h > 33 && h < 57 ? 45 : h), n = floor(r);
+    return (r < .72 ? r : n < 1 ? 1 : r * r > n * (n + 1) ? n + 1 : n) / d;
+  }
+  const tall = (s, k) => bounds(s).h * k;
   /** 脚底在 (x, y)，k 是每格几个像素。sx、sy 是落地时压扁拉长。 */
   function doll(g, s, row, step, x, y, k, sx = 1, sy = 1) {
     const i = global.YqkSprites.cell(s, ROW[row], step);
     g.save(); g.translate(x, y); g.scale(sx, sy); g.imageSmoothingEnabled = k * g.getTransform().d < .99;       // 缩到比原图还小时才糊一点，不然掉像素
-    g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, -s.w / 2 * k, -(s.h - 1.5) * k, s.w * k, s.h * k); g.restore();
+    g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, -s.w / 2 * k, -(bounds(s).low - .5) * k, s.w * k, s.h * k); g.restore();
+  }
+  /** 只露脸，画进 (x, y) 起 w×h 的小窗：从头顶到下巴正好装下，下面的由调用的人裁掉。 */
+  function bust(g, s, x, y, w, h) {
+    const b = bounds(s), i = global.YqkSprites.cell(s, 0), k = min((h - 1) / min(b.h * .6, b.head * 1.5), w / b.head);
+    g.save(); g.imageSmoothingEnabled = k * g.getTransform().d < .99; g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, x + w / 2 - b.mid * k, y + 1 - b.top * k, s.w * k, s.h * k); g.restore();
   }
 
   /** 服务器给的抽签结果演到第几毫秒时亮着哪一个。越走越慢，最后正好停在中的那个。 */
@@ -155,5 +178,5 @@
     tick(k = 0) { this.tone(1500 + k * 500, 0, .035, .035); }, pop() { this.tone(420, 0, .12, .05, 1.9); }, ding() { [784, 1175, 1568].forEach((f, i) => this.tone(f, i * .07, .8, .04)); }, go() { this.tone(180, 0, .5, .055, 2.4); [523, 784].forEach((f, i) => this.tone(f, .08 + i * .06, .6, .035)); }, ping() { this.tone(980, 0, .22, .035, 1.25); },
     close() { this.ctx?.close().catch(() => {}); this.ctx = null; },
   };
-  global.YqkKit = { COLORS, Spring, canvas, poster, card, reel, put, brief, split, series, sheet, doll, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
+  global.YqkKit = { COLORS, Spring, canvas, poster, card, reel, put, brief, split, series, hash, sheet, bounds, fit, tall, doll, bust, drawAt, Sound, clamp, lerp, hypot, abs, FONT, NUM, POSTER: { W, H } };
 })(window);

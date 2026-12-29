@@ -3,7 +3,7 @@
  */
 (function (global) {
   "use strict";
-  const { COLORS, Spring, canvas, poster, card, split, series, sheet, doll, drawAt, reel: reelOf, put, Sound, clamp, lerp, FONT, NUM } = global.YqkKit;
+  const { COLORS, Spring, canvas, poster, card, split, series, sheet, fit, tall, doll, drawAt, reel: reelOf, put, Sound, clamp, lerp, FONT, NUM } = global.YqkKit;
   const { floor, round, ceil, min, max, abs, sin, cos, PI, hypot, pow, exp } = Math;
   const WAIT = "yqk.spot.wait", CALL = "yqk.spot.call", LAST = 3, HOLD = .6, CROWD = global.YqkLight.LAMPS - 1;
   const out = t => 1 - pow(1 - clamp(t), 3), smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); }, linear = hex => [1, 3, 5].map(i => pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2)), LIGHT = COLORS.map(linear);
@@ -21,8 +21,8 @@
     return [got[0], ...order.filter(it => it !== got[0] && got.includes(it))].filter(Boolean).map(it => it.id);
   }
 
-  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来；snapshot() 拿画面当墙；covers 是真封面；clear() 把别的大画面先收起来；redraw() 让入口那一条重画。 */
-  function create({ st, client, call, icon, esc, label, notify, shell, area, laid, roll, drives, reach, snapshot, covers, clear, redraw }) {
+  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来；snapshot() 拿画面当墙；covers 是真封面；figure(人) 给他在放映厅里穿的那身；clear() 把别的大画面先收起来；redraw() 让入口那一条重画。 */
+  function create({ st, client, call, icon, esc, label, notify, shell, area, laid, roll, drives, reach, snapshot, covers, figure, clear, redraw }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-spot", hidden: true });
     el.dataset.videoHole = "";
@@ -99,7 +99,9 @@
         const old = people.find(p => p.seat === seat && p.name === name), m = (st.room.members || []).find(m => m.name === name), n = (seat - 1) % COLORS.length;
         const p = old || { seat, name, x: new Spring(0, 40, 12), y: new Spring(0, 90, 14), hop: new Spring(0, 300, 15), sq: new Spring(1, 380, 14), lx: new Spring(W / 2, 120, 17), ly: new Spring(H * .4, 120, 17), on: new Spring(0, 260, 20), rad: 0, act: "", actEnd: 0, say: "", sayT: -9, pick: -1, pickT: 0, cur: null, run: null, bent: null };
         const pick = (s.voters || []).findIndex(v => v.includes(seat));
-        Object.assign(p, { me: seat === s.me, color: COLORS[n], c: LIGHT[n], pic: sheet({ name, look: m?.look }) });
+        const who = { name, look: m?.look, me: seat === s.me }, pic = figure?.(who) || sheet(who);
+        if (old && old.pic !== pic) old.sq.v = -5;            // 换了一身，蹦一下
+        Object.assign(p, { me: who.me, color: COLORS[n], c: LIGHT[n], pic });
         if (pick !== p.pick) { if (pick >= 0 && !first) { p.hop.v = 520; rings.push({ x: p.lx.x, y: p.ly.x, t: now, c: p.color, r: (posters[pick]?.w || 200) * .62 }); if (posters[pick]) posters[pick].s.v += .9; Sound.pop(); } p.pick = pick; p.pickT = now; }
         return p;
       });
@@ -327,9 +329,9 @@
     }
     function figures() {
       for (const p of [...people].sort((a, b) => (a.me ? 1 : 0) - (b.me ? 1 : 0))) {
-        const y = p.y.x - p.hop.x, step = p.moving || p.act ? [0, 1, 2, 1][floor(now * (p.moving ? 11 : 7)) % 4] : 1; g.fillStyle = "rgba(0,0,0,.5)"; g.beginPath(); g.ellipse(p.x.x, p.y.x, 13 * k * (1 - clamp(p.hop.x / 200) * .5), 3 * k, 0, 0, 7); g.fill();
-        doll(g, p.pic, p.row, quiet.matches ? 1 : step, p.x.x, y, k * 48 / p.pic.h, 2 - p.sq.x, p.sq.x);
-        const above = y - 47 * k; g.font = `500 12px ${FONT}`; g.textAlign = "center";
+        const y = p.y.x - p.hop.x, size = fit(p.pic, 45 * k, dpr), step = p.moving || p.act ? [0, 1, 2, 1][floor(now * (p.moving ? 11 : 7)) % 4] : 1; g.fillStyle = "rgba(0,0,0,.5)"; g.beginPath(); g.ellipse(p.x.x, p.y.x, 13 * k * (1 - clamp(p.hop.x / 200) * .5), 3 * k, 0, 0, 7); g.fill();
+        doll(g, p.pic, p.row, quiet.matches ? 1 : step, p.x.x, y, size, 2 - p.sq.x, p.sq.x);
+        const above = y - max(tall(p.pic, size), 40 * k) - 2; g.font = `500 12px ${FONT}`; g.textAlign = "center";
         if (now < p.sayT) { const w = g.measureText(p.say).width + 24, x = clamp(p.x.x - w / 2, 4, W - w - 4); g.fillStyle = "#fff"; g.beginPath(); g.roundRect(x, above - 34, w, 28, 14); g.fill(); g.fillStyle = "#0b0c10"; g.fillText(p.say, x + w / 2, above - 15.5); }
         else if (!won) { g.lineWidth = 3; g.strokeStyle = "rgba(7,8,11,.75)"; const name = clip(p.me ? "我" : p.name, 70); g.strokeText(name, p.x.x, above - 6); g.fillStyle = p.color; g.fillText(name, p.x.x, above - 6); }
       }
@@ -370,6 +372,8 @@
     return { press, close, place, signal, strip, tick, get visible() { return !el.hidden; }, get busy() { return Boolean(state()) && state().phase !== "idle" || waiting(); }, calm,
       /** 顺着放的下一部换成了谁，片单里标出来。 */
       get next() { const s = state(); return s?.override && s.next_id != null && !drawingNow(s) ? String(s.next_id) : ""; },
+      /** 有人换了形象，或者图刚到。 */
+      redress() { const s = state(); if (!el.hidden && s?.seats) crowd(s, true); },
       /** 房间、片单或者播放有变化时叫一声。 */
       changed() { sync(); for (const f of [...waits]) f(); opening(); follow(); tick(); },
       destroy() { clearTimeout(reveal); size.disconnect(); global.removeEventListener("storage", heardCall); cancelAnimationFrame(raf); light?.free(); Sound.close(); el.remove(); } };

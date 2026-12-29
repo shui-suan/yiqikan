@@ -5889,6 +5889,152 @@ const lightRoom = async (p, choose, host = true) => {
   await shine(p);
 };
 
+// ---------------------------------------------------------------- 散场短评和观影接龙。成员照旧是小明（我）、阿屿、老周
+const social = (p, more) => p.evaluate(more => { YqkPreview.mock.setSocial(more); }, more);
+const socialRoom = async (p, choose, { glow, chain, ...more } = {}) => {
+  await metroRoom(p, choose, more);
+  await p.evaluate(() => {
+    localStorage.setItem("yqk.show.sound", "off");
+    window.soc = document.querySelector("#yqk-social");
+    window.did = (kind, op) => sent("plugin.call").filter(d => d.action === "room." + kind && d.args.op === op).map(d => d.args);
+    window.order = () => YqkPreview.app.getState().room.playlist.map(it => Number(it.id));
+  });
+  await social(p, { glow, chain });
+};
+const OPEN_GLOW = { phase: "open", item: 10, eligible: true, total: 3 };
+
+check("散场短评：不自己弹，各写各的先扣着，心跳不冲掉打到一半的字，交齐了一起翻开", async (p, act, choose) => {
+  await socialRoom(p, choose, { ended: true, glow: OPEN_GLOW });
+  assert.equal(await p.locator("#yqk-social").isVisible(), false, "放完了不自己弹出来");
+  await act("social-glow");
+  await p.fill(".so-mine textarea", "片尾曲一响\n我就没忍住");
+  await social(p, { glow: { count: 1 } });
+  await p.waitForSelector(".so-down");
+  assert.deepEqual([await p.inputValue(".so-mine textarea"), await p.locator(".so-down").count(), await p.locator(".so-back:not(.so-down)").count()], ["片尾曲一响 我就没忍住", 1, 1], "只知道有一张扣着，不知道是谁的");
+  await p.click('.so-mine [data-mood="moved"]');
+  await p.click(".so-mine [type=submit]");
+  await p.waitForSelector(".so-own");
+  const wrote = await p.evaluate(() => did("afterglow", "submit")[0]);
+  assert.deepEqual([wrote.text, wrote.mood, Object.keys(wrote).sort().join()], ["片尾曲一响 我就没忍住", "moved", "mood,op,room_session,round,text"]);
+  assert.equal(await p.locator(".so-mine").count(), 0, "交了就不能再改");
+  await social(p, { glow: { cards: [{ by: "阿屿", text: "<b>路灯</b>那段太会了", mood: "love" }, { by: "老周", text: "值", mood: "wow" }] } });
+  await p.waitForFunction(() => soc.querySelectorAll(".so-shown").length === 3);
+  assert.deepEqual(await p.locator(".so-shown").evaluateAll(all => all.map(c => [c.querySelector("p").textContent, c.querySelector("b").textContent, c.dataset.mood])),
+    [["片尾曲一响 我就没忍住", "小明", "moved"], ["<b>路灯</b>那段太会了", "阿屿", "love"], ["值", "老周", "wow"]], "写的字原样显示，不当网页");
+  assert.match(await p.innerText('[data-act="social-glow"]'), /3 条/);
+});
+
+check("散场短评：没人写不能翻，不聊了要点两下，复制的纪念从后端来；来晚的只能看", async (p, act, choose) => {
+  await socialRoom(p, choose, { ended: true, glow: OPEN_GLOW });
+  await act("social-glow");
+  assert.equal(await p.locator('[data-act="social-reveal"]').count(), 0);
+  await act("social-cancel-glow");
+  assert.equal(await p.innerText('[data-act="social-cancel-glow"]'), "确定不聊了？");
+  assert.equal(await p.evaluate(() => did("afterglow", "cancel").length), 0);
+  await social(p, { glow: { cards: [{ by: "阿屿", text: "路灯那段太会了", mood: "love" }] } });
+  await act("social-reveal");
+  await p.waitForSelector(".so-shown");
+  await act("social-save-glow");
+  await p.waitForFunction(() => sent("window.copy_text").length === 1);
+  const text = await p.evaluate(() => sent("window.copy_text")[0].text);
+  assert(text.includes("路灯那段太会了") && !/阿屿|小明/.test(text));
+  await social(p, { glow: { phase: "open", eligible: false, submitted: false, count: 0, total: 2 } });
+  await p.waitForFunction(() => /这一轮先看看/.test(soc.textContent));
+  assert.deepEqual([await p.locator(".so-mine").count(), await p.locator('[data-act="social-glow"]').count()], [0, 0]);
+  await social(p, null);
+  await p.waitForFunction(() => soc.hidden);
+});
+
+check("观影接龙：轮到谁谁打一张，接在正在放的后面；别人打的飞进来，桌上旧的不重画", async (p, act, choose) => {
+  await socialRoom(p, choose, { chain: {} });
+  assert.deepEqual(await p.evaluate(() => order()), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+  await act("social-start");
+  await p.waitForSelector(".so-hand.mine .so-play:enabled");
+  await p.click('.so-play[data-id="14"]');
+  await p.waitForFunction(() => soc.querySelectorAll(".so-film").length === 3 && order()[1] === 14);
+  assert.deepEqual(await p.evaluate(() => did("chain", "pick").map(({ id, ...rest }) => [id, Object.keys(rest).sort().join()])), [[14, "op,room_session,round"]]);
+  assert.match(await p.innerText("#yqk-social h2"), /等 阿屿 出牌/);
+  assert.deepEqual([await p.locator(".so-play:enabled").count(), await p.locator('.so-play[data-id="14"]').count()], [0, 0], "不是自己的回合点不动，打出去的不在手里");
+  await p.evaluate(() => { soc.querySelector(".so-line").children[1].stayed = true; });
+  await social(p, { play: ["阿屿", 12] });
+  await p.waitForFunction(() => soc.querySelectorAll(".so-film").length === 4);
+  assert.deepEqual(await p.evaluate(() => [soc.querySelector(".so-line").children[1].stayed, [...soc.querySelectorAll(".so-film small")].map(x => x.textContent), order()]),
+    [true, ["正在放", "小明接的", "阿屿接的", "想想出哪张"], [10, 14, 12, 11, 13, 15, 16, 17, 18, 19]], "没打的照原来的先后");
+  assert.equal(await p.evaluate(() => sent("plugin.call").some(d => ["room.select", "room.next"].includes(d.action))), false, "只排队，不换片");
+});
+
+check("观影接龙：房主能跳过、收尾和再来，撤下的片不在手里，牌多了能翻页；成员没开局时没有入口", async (p, act, choose) => {
+  await socialRoom(p, choose, { chain: {}, host: false });
+  assert.equal(await p.locator('[data-act="social-start"]').count(), 0);
+  await coop(p, { host: true });
+  await act("social-start");
+  await p.waitForSelector(".so-hand.mine .so-play");
+  const first = await p.locator(".so-play").evaluateAll(all => all.map(b => b.dataset.id));
+  if (await p.locator(".so-turn").count()) {
+    await p.click('.so-turn[data-id="1"]');
+    assert.notDeepEqual(await p.locator(".so-play").evaluateAll(all => all.map(b => b.dataset.id)), first);
+  }
+  await p.click(".so-play");
+  await p.waitForSelector('[data-act="social-skip"]');
+  await act("social-skip");
+  await p.waitForFunction(() => /等 老周 出牌/.test(soc.innerText));
+  await p.evaluate(() => { YqkPreview.mock.request("plugin.call", { plugin_id: "sync", action: "room.remove", args: { id: "19" } }); });
+  await p.waitForFunction(() => !order().includes(19));
+  assert.equal(await p.locator('.so-play[data-id="19"]').count(), 0);
+  await act("social-finish");
+  await p.waitForSelector('[data-act="social-save-chain"]');
+  assert.equal(await p.locator(".so-play").count(), 0);
+  await act("social-save-chain");
+  await p.waitForFunction(() => /观影接龙/.test(sent("window.copy_text").at(-1)?.text));
+  await act("social-close");
+  assert.match(await p.innerText('[data-act="social-chain"]'), /接了 1 部/);
+});
+
+check("散场和接龙：轮到自己、放完了才说一声；跟专线互相让位，Esc 收起来；面板里点开由放映窗来摆", async (p, act, choose) => {
+  await socialRoom(p, choose, { chain: {}, glow: {}, host: false });
+  const told = () => p.evaluate(() => { const text = toastText(); YqkPreview.app.getState().toast = null; return text; });
+  await told();
+  await social(p, { chain: { phase: "active", round: "00000000000000a1", next: "阿屿", choices: [11, 12] } });
+  assert.match(await told(), /房主开了接龙/);
+  await social(p, { chain: { round: "00000000000000a2", next: "小明", eligible: true } });
+  assert.match(await p.evaluate(() => toastText()), /轮到你接片了/);
+  await act("social-chain");
+  await p.waitForSelector(".so-hand.mine");
+  assert.equal(await told(), "", "打开了就不用再提");
+  await social(p, { chain: { phase: "idle", round: "00000000000000a3", eligible: false, next: null } });
+  await p.waitForFunction(() => soc.hidden, null);
+  await social(p, { glow: { ...OPEN_GLOW, round: "00000000000000b1" } });
+  assert.equal(await told(), "", "片子还在放，不提散场");
+  await coop(p, { ended: true, host: true });               // 开局先到，「放完了」晚一步，等到了还得提
+  assert.match(await told(), /说一句刚才那部/);
+  await social(p, {});
+  assert.equal(await told(), "", "一轮只提一次");
+  // 互相让位
+  await act("social-glow");
+  await act("metro-open");
+  await p.waitForFunction(() => soc.hidden && !document.querySelector("#yqk-metro").hidden);
+  await act("social-glow");
+  await p.waitForFunction(() => !soc.hidden && document.querySelector("#yqk-metro").hidden);
+  await p.evaluate(() => document.activeElement.blur());
+  await p.keyboard.press("Escape");
+  assert.equal(await p.evaluate(() => soc.hidden), true);
+  // 画面在另一个窗口：面板只叫一声，由那边摆
+  const shut = (role, player_visible) => p.evaluate(([role, player_visible]) => YqkPreview.mock.hostEvent("window.presentation", { role, docked: "right", wide: true, player_visible, panel_visible: true, seam: 16 }), [role, player_visible]);
+  await shut("panel", true);
+  await p.evaluate(() => localStorage.removeItem("yqk.social.call"));
+  await act("social-glow");
+  assert.deepEqual(await p.evaluate(() => [JSON.parse(localStorage.getItem("yqk.social.call"))?.[1], soc.hidden]), ["glow", true]);
+  await shut("panel", false);
+  await p.evaluate(() => { YqkPreview.app.getState().playback.loaded = false; });
+  await act("social-glow");
+  await p.waitForSelector(".so-mine");
+  for (const width of [300, 440, 360]) {
+    await p.setViewportSize({ width, height: 640 });
+    await p.waitForTimeout(80);
+    assert.equal(await p.evaluate(() => { const box = soc.getBoundingClientRect(); return [...soc.querySelectorAll("header, .so-opts button, .so-foot button, .so-card, .so-mine *")].some(el => { const r = el.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1; }); }), false, width + " 宽装得下");
+  }
+});
+
 check("打光选片：旧桥和非房主无开灯按钮，候选顺播优先且不重排", async (p, act, choose) => {
   assert.equal(await p.locator('[data-act="spot-open"]').count(), 0);
   await lightRoom(p, choose, false);
@@ -6399,6 +6545,59 @@ check("放映厅只在有透明层的地方出现，别的预览不带它", asyn
   assert.equal(await p.locator("#yqk-btn-hall, .hall, #yqk-hall-quick").count(), 0);
   assert.equal(await p.evaluate(() => YqkPreview.app.hall), null);
   assert.equal(await p.evaluate(() => document.getElementById("video-slot").style.margin), "");
+});
+
+hallCheck("自己做的形象也上今晚专线和打光：图没到先用自带的，换装不闪，坏图不碍事，头不被车窗裁掉", async p => {
+  const art = id => JSON.parse(fs.readFileSync(path.join(__dirname, "../market/packages", id, "1.0.0.yqk.json"), "utf8")).png;
+  const four = art("yiqikan.conductor"), twelve = art("yiqikan.capybara");
+  await p.evaluate(() => {
+    const { mock, app } = YqkPreview, ask = mock.request;
+    let open; window.gate = new Promise(done => { open = done; });
+    window.shutGate = () => { gate = new Promise(done => { open = done; }); }; window.openGate = () => open();
+    mock.request = async (type, d) => { if (d?.action === "room.art_get") await gate; return ask(type, d); };
+    window.seen = () => app.hall.figure(app.getState().room.members.find(m => m.name === "阿屿"));
+    window.own = () => YqkSprites.preset(YqkCast.lookOf("阿屿"));
+  });
+  const wear = png => p.evaluate(png => { YqkPreview.mock.setWear({ 阿屿: png }); }, png);
+  await wear(four);
+  assert.equal(await p.evaluate(() => seen() === own()), true, "图还没到，先用自带的");
+  await p.evaluate(() => openGate());
+  await p.waitForFunction(() => seen().rows === 4);
+  await p.evaluate(() => shutGate());
+  await wear(twelve);
+  assert.equal(await p.evaluate(() => seen().rows), 4, "新的没到，留着刚才那身");
+  await p.evaluate(() => openGate());
+  await p.waitForFunction(() => seen().rows === 12);
+  await wear("iVBORw0KGgoAAAA");
+  await p.waitForTimeout(120);
+  assert.equal(await p.evaluate(() => seen().rows), 12, "图坏了也不会变没");
+  await wear(null);
+  await p.waitForFunction(() => seen() === own());
+  // 个头：差不多大的用同一个倍数；头顶留白多的，车窗里照样看得到脸
+  assert.deepEqual(await p.evaluate(async png => {
+    const { fit, bounds, bust, doll } = YqkKit, s = await YqkSprites.decode(png), c = document.createElement("canvas");
+    c.width = 144; c.height = 320;
+    let g = c.getContext("2d");
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 3; i++) { g.fillStyle = "#884422"; g.fillRect(i * 48 + 14, r * 80 + 38, 20, 40); g.fillStyle = "#112233"; g.fillRect(i * 48 + 18, r * 80 + 48, 4, 3); }
+    const low = await YqkSprites.decode(c.toDataURL().split(",")[1]), box = document.createElement("canvas"); box.width = 46; box.height = 30; g = box.getContext("2d"); bust(g, low, 0, 0, 46, 30);
+    const rows = y => { const d = g.getImageData(0, y, 46, 1).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) return true; return false; }, eye = [...g.getImageData(0, 0, 46, 30).data].some((v, i, all) => i % 4 === 0 && v < 40 && all[i + 2] > 40 && all[i + 3] > 200);
+    const act = document.createElement("canvas"); act.width = act.height = 60; const q = act.getContext("2d"); doll(q, s, "laugh", 1, 30, 58, 1);
+    return [fit(own(), 70, 1) === fit(s, 70, 1), bounds(low).top, rows(0) || rows(1) || rows(2), eye, q.getImageData(0, 0, 60, 60).data.some(Boolean)];
+  }, four), [true, 38, true, true, true], "只有四个方向的图，做动作时也不会空");
+  // 真的画到线路图上：站台上的小人用的是这张图里的颜色
+  await wear(four);
+  await p.waitForFunction(() => seen().rows === 4);
+  await p.evaluate(LINE => { const m = YqkPreview.mock; m.setCoop({ host: true, run: [["start", { layers: LINE }], ["resolve"], ["complete"]] }); m.setCoop({ ended: true }); }, LINE);
+  await p.waitForFunction(() => !document.querySelector("#yqk-metro").hidden);
+  const painted = () => p.evaluate(() => {
+    const s = seen(), tally = new Map(), c = document.querySelector("#yqk-metro canvas"), d = new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer);
+    for (let y = 0; y < s.h; y++) for (let x = s.w; x < 2 * s.w; x++) { const v = s.pixels[y * s.img.width + x]; if (v >>> 24 === 255) tally.set(v, (tally.get(v) || 0) + 1); }
+    const [[main]] = [...tally].filter(([v]) => (v & 255) > 20 && (v >> 8 & 255) > 20 && (v & 255) < 235).sort((a, b) => b[1] - a[1]);
+    return d.reduce((n, v) => n + (v === main), 0);
+  });
+  await p.evaluate(() => { YqkPreview.mock.setCoop({ vote: [2, 2] }); });
+  for (let i = 0; i < 30 && await painted() < 12; i++) await p.waitForTimeout(100);
+  assert(await painted() >= 12, "站上站台的是自己做的那个");
 });
 
 hallCheck("进房间坐后排，银幕给座位让出地方，H 换座位，关掉后恢复原样并记住", async p => {

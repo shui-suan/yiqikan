@@ -128,6 +128,7 @@ def programs(group, env):
         yield desktop("series")
         yield desktop("ballot")
         yield desktop("metro")
+        yield desktop("social")
         yield desktop("spot")
         yield desktop("title")
         yield desktop("tools")

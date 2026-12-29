@@ -694,7 +694,7 @@
     if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
       gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
-      openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); }, tonight: () => metro?.tonight() || "", covered: () => Boolean(metro?.visible || spot?.visible) });
+      openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); }, tonight: () => metro?.tonight() || "", covered: () => Boolean(metro?.visible || spot?.visible || social?.visible), dressed: () => queueMicrotask(() => { metro?.redress(); spot?.redress(); social?.redress(); }) });
 
     function explodeAt(x, y, edit) {
       if (st.locked && showPlayerStage()) return tools.lockedHint?.();
@@ -1351,8 +1351,8 @@
     }
 
     // 今晚专线：整张线路图盖在画面上，片子一放就收。单人片单不掺和
-    const covers = global.YqkCovers?.create({ st, client, changed: () => metro?.refreshArt() });
-    const cinema = { st, client, covers, call: syncCall, icon, esc, label: it => { const name = itemLabel(it); return name === "（隐藏的文件名）" ? "本地影片" : name; }, time: fmtTime, notify: showToast, shell: elShell, laid: notifyLayout,
+    const covers = global.YqkCovers?.create({ st, client, changed() { metro?.refreshArt(); social?.refreshArt(); } });
+    const cinema = { st, client, covers, figure: m => hall?.figure(m), call: syncCall, icon, esc, label: it => { const name = itemLabel(it); return name === "（隐藏的文件名）" ? "本地影片" : name; }, time: fmtTime, notify: showToast, shell: elShell, laid: notifyLayout,
       play: id => handleAction("pick-room", { dataset: { id } }),
       roll: () => client.request("control.play", { scope: "room" }).catch(() => showToast("info", "下一部准备好了，点一下播放就开场")),
       drives: () => st.role !== "panel" || Boolean(st.companion),
@@ -1366,23 +1366,32 @@
     const spot = global.YqkSpot?.create({ ...cinema, snapshot: requestSnapshot,
       drives: () => st.role === "combined" || st.companion || (st.role === "player" ? st.playerVisible !== false : st.playerVisible === false),
       clear() {
-        metro?.close(); tools.close();
+        metro?.close(); social?.close(); tools.close();
         if (st.toast?.level === "info" && /^(坐进放映厅了|按 H 坐进放映厅)/.test(st.toast.text)) dropToast();
       },
       redraw() { if (!destroyed) renderSideBody(); }
     });
+    // 散场短评和接龙：都由人自己点开，别的大画面一开就让位
+    const social = global.YqkSocial?.create({ ...cinema, taken: () => Boolean(metro?.visible || spot?.visible),
+      here: () => st.role === "combined" || Boolean(st.companion) || (st.role === "player" ? st.playerVisible !== false : st.playerVisible === false),
+      clear() { metro?.close(); spot?.close(); tools.close(); }, hush: dropToast,
+      redraw() { if (!destroyed) renderSideBody(); }
+    });
     function roomShows() {
+      const chaining = social?.chaining, busy = metro?.live() || spot?.busy;
       const fast = !metro?.live() && spot?.strip();
       const line = !spot?.busy && metro?.strip(true);
-      return fast && line ? '<div class="yqk-show-pair">' + fast + line + '</div>' : fast || line || "";
+      const relay = busy ? "" : social?.chainStrip(), idle = chaining ? [relay] : [fast, line, relay].filter(Boolean);
+      return (social?.glowStrip() || "") + (chaining ? "" : social?.doneStrip() || "") + (idle.length > 1 ? '<div class="yqk-show-pair">' + idle.join("") + '</div>' : idle.join(""));
     }
     function showsChanged() {
       if (destroyed) return;
       covers?.check();
       metro?.changed();
       spot?.changed();
+      social?.changed();
     }
-    const placeMetro = () => { metro?.place(); spot?.place(); };
+    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); };
     elShell.addEventListener("yqk-layout", placeMetro);
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
@@ -4554,6 +4563,10 @@
         dropToast(act);
         return spot?.press(act.slice(5), id);
       }
+      if (act.startsWith("social-")) {
+        dropToast(act);
+        return social?.press(act.slice(7), id);
+      }
       if (act.startsWith("metro-")) {
         dropToast(act);
         return metro?.press(act.slice(6), id);
@@ -5624,6 +5637,7 @@
         return;
       }
       if (e.key === "Escape" && metro?.visible) return metro.close();
+      if (e.key === "Escape" && social?.visible) return social.close();
       const active = document.activeElement;
       if (active && active.matches("input, textarea, select, [contenteditable='true']")) {
         return;
@@ -5703,6 +5717,7 @@
         if (seriesView) seriesView.destroy();
         if (ballotView) ballotView.destroy();
         metro?.destroy();
+        social?.destroy();
         spot?.destroy();
         covers?.destroy();
         elShell.removeEventListener("yqk-layout", placeMetro);
