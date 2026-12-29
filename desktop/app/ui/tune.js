@@ -11,7 +11,7 @@
   const FOLLOWING = "跟着房间时用不了，先点「自己看」";
 
   /** st 是主界面的状态，notice(字) 在画面上闪一句，placed() 弹层高矮变了，voices() 重新读一遍音轨。 */
-  function create({ st, client, track, fmt, icon, notice, showToast, placed, slider, paint, refreshed, voices = () => {} }) {
+  function create({ st, client, track, fmt, icon, notice, showToast, placed, slider, paint, refreshed, saveClip, voices = () => {} }) {
     let entry = null, turn = 0, stepping = false;
     let sound = null, delay = 0, loud = null, line = Promise.resolve();          // 声音：弹层里的那块、播放器说的数、排着队的加减
     let picture = null, view = null, shielded = false;
@@ -255,6 +255,7 @@
       const frame = can.frame(), loop = can.loop();
       host.innerHTML = (frame ? `<div class="tune-row"><span>逐帧</span><div class="tune-frame"><button type="button" class="yqk-btn sm plain" data-tune="frame" data-value="-1" title="退一帧（,）" aria-label="退一帧">${icon("back", 14)}</button><output></output><button type="button" class="yqk-btn sm plain" data-tune="frame" data-value="1" title="进一帧（.）" aria-label="进一帧">${icon("right", 14)}</button></div></div>` : "") +
         (loop ? `<div class="tune-row"><span>循环</span><div class="tune-loop"><button type="button" class="yqk-btn sm plain" data-tune="a" title="从现在这里开始（[）"></button><button type="button" class="yqk-btn sm plain" data-tune="b" title="到现在这里为止（]）"></button><button type="button" class="yqk-btn sm quiet icon" data-tune="clear" title="不循环了（\\）" aria-label="不循环了">${icon("close", 13)}</button></div></div>` : "") +
+        (loop && saveClip ? '<button type="button" class="yqk-btn sm plain" data-tune="save-clip" hidden>' + icon("flag", 14) + '存为片段书签</button>' : "") +
         (frame || loop ? "<small></small>" : "");
       paintPlay();
       if (loop) ring();
@@ -263,7 +264,12 @@
       if (!play?.isConnected) return;
       const off = tied(), out = play.querySelector(".tune-frame output"), note = play.querySelector("small");
       if (out) say(out, st.playback.paused ? fine(st.playback.pos, 2) : fmt(st.playback.pos));
-      for (const el of play.querySelectorAll("[data-tune]")) set(el, "aria-disabled", off || el.dataset.tune === "clear" && a == null);
+      for (const el of play.querySelectorAll("[data-tune]:not([data-tune=save-clip])")) set(el, "aria-disabled", off || el.dataset.tune === "clear" && a == null);
+      const save = play.querySelector("[data-tune=save-clip]");
+      if (save) {
+        const hide = off || !looping || a == null || b == null;
+        if (save.hidden !== hide) { save.hidden = hide; placed(); }
+      }
       const from = play.querySelector("[data-tune=a]"), to = play.querySelector("[data-tune=b]");
       if (from) {
         say(from, a == null ? "起点" : fine(a));
@@ -297,6 +303,15 @@
       }
       paintLoop();
     }
+    // A bookmark can start a loop while the speed menu is closed.
+    function fromClip(clip) {
+      if (clip.entry !== st.playback.entry || tied()) return;
+      a = clip.pos;
+      b = clip.end_pos;
+      looped = clip.entry;
+      looping = true;
+      paintLoop();
+    }
     const paintLoop = () => { paintPlay(); mark(); };
     /** which 是 a、b 或 clear。圈好两头才发，播放器会从起点放起。 */
     function loop(which) {
@@ -312,7 +327,7 @@
       const at = Number(now().toFixed(3));
       if (which === "a") {
         a = at;
-        if (b != null && b < a + SHORT) b = null;
+        if (b != null && b + 1e-9 < a + SHORT) b = null;
         if (b == null) {
           notice("循环从 " + fine(a) + " 开始");
           if (looping) { looping = false; ring({ clear: true }, a); }
@@ -320,7 +335,7 @@
         }
       } else {
         if (a == null) return notice("先定起点，再定终点");
-        if (at < a + SHORT) return notice("终点要在起点后面");
+        if (at + 1e-9 < a + SHORT) return notice("终点要在起点后面");
         b = at;
       }
       notice("循环 " + fine(a) + " – " + fine(b));
@@ -384,6 +399,9 @@
       else if (tune === "aspect") edit("aspect", value);
       else if (tune === "rotation") edit("rotation", Number(value));
       else if (tune === "frame") step(Number(value));
+      else if (tune === "save-clip") {
+        if (looping && !tied() && looped === st.playback.entry && a != null && b != null) saveClip(a, b);
+      }
       else loop(tune);
     }
     /** 认的是键的位置，中文输入法下也一样。返回真表示这里接了。 */
@@ -397,7 +415,7 @@
       return true;
     }
     return { can, openSound, openPicture, openPlay, watch, click, key, hasLevels, grade, custom, restore: () => edit("reset", true),
-      close() { sound = picture = play = null; } };
+      fromClip, close() { sound = picture = play = null; } };
   }
   global.YqkTune = { create };
 })(window);

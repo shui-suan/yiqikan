@@ -64,6 +64,27 @@ class BookmarksTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(self.store.add(self.key, 1e7, "😀" * 60)["pos"], 1e7)
 
+    def test_clip_range_persistence_and_point_replay(self):
+        mark = self.store.add(self.key, 1, "单点")
+        clip = self.store.add(self.key, 1, "片段", True, 26.0001)
+        self.assertNotIn("end_pos", mark)
+        self.assertEqual(clip["end_pos"], 26)
+        self.assertEqual(B.Bookmarks(self.root).page(self.key)["items"], [mark, clip])
+        text = self.store.ticket(self.key, "电影")
+        self.assertIn("00:00:01.000–00:00:26.000", text)
+        rows, counts = self.store.replay_rows(self.key, 100, 100)
+        self.assertEqual(rows, [dict(pos=1, note="片段", highlight=True)])
+        self.assertEqual(counts, dict(merged=1))
+        for end in (True, 0, 1.0999, "26", float("inf"), float("nan"), 1e7+1):
+            self.fails("BAD_REQUEST", self.store.add, self.key, 1, "", False, end)
+        data = json.loads(self.path.read_bytes())
+        for end in (False, None, -1, 1099, 1100.1, 10_000_000_001, "26000"):
+            data["items"][1]["end_ms"] = end
+            self.path.write_text(json.dumps(data), encoding="utf8")
+            page = self.store.page(self.key)
+            self.assertEqual(page["items"], [mark])
+            self.assertIn("warning", page)
+
     def test_last_page_isolated_from_other_readers_edits_and_restore(self):
         original = self.store.add(self.key, 4.5, "first")
         raw = self.path.read_bytes()
@@ -112,7 +133,7 @@ class BookmarksTest(unittest.TestCase):
 
     def test_bound_keeps_full_list_in_one_desktop_frame(self):
         for i in range(B.BOOKMARKS_PER_MEDIA):
-            self.store.add(self.key, i, "哈" * 80)
+            self.store.add(self.key, i, "哈" * 80, end_pos=9_999_999.999)
         before = self.path.read_bytes()
         page = self.store.page(self.key)
         self.assertLess(len(json.dumps(page, ensure_ascii=False).encode("utf-8")), 40 * 1024)

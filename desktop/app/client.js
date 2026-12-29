@@ -58,7 +58,7 @@
       // 系统文件对话框的等待时长取决于用户。其余请求超时后不自动重放。
       if (!["window.open_files", "window.open_subtitle", "window.open_substitute", "window.save_text",
         "window.choose_player", "window.open_replay", "window.save_replay", "window.open_list", "window.save_list", "window.open_folder",
-        "window.open_audio", "window.open_playlist", "window.open_library"].includes(type)) {
+        "window.open_audio", "window.open_playlist", "window.open_library", "window.save_ticket"].includes(type)) {
         entry.timer = setTimeout(() => settle(id, null,
           failure("TIMEOUT", "等待本机响应超时，请先查看播放和片单状态。")),
           { "window.snapshot": 80, "window.light": 2000, "window.track": 2000 }[type] || 50000);
@@ -168,6 +168,7 @@
       await navigator.clipboard.writeText(payload.text);
       return {};
     }
+    if (type === "window.copy_ticket" || type === "window.save_ticket") return send(type, payload);
     if (type === "window.copy_image") {
       const raw = Uint8Array.from(atob(payload.png), c => c.charCodeAt(0));
       await navigator.clipboard.write([new ClipboardItem({ "image/png": new Blob([raw], { type: "image/png" }) })]);

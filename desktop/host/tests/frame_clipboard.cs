@@ -79,9 +79,57 @@ class FrameChecks
         t.Join();
     }
 
+    static void TicketChecks(string root)
+    {
+        byte[] image;
+        using (var ticket = new Bitmap(1440, 864))
+        using (var stream = new MemoryStream())
+        {
+            ticket.SetPixel(22, 25, Color.Salmon);
+            ticket.Save(stream, ImageFormat.Png);
+            image = stream.ToArray();
+        }
+        var encoded = Convert.ToBase64String(image);
+        var p = Json.Obj("png", encoded);
+        foreach (var op in new[] { "window.save_ticket", "window.copy_ticket" })
+        {
+            MainWindow.CheckWebRequest(op, p);
+            foreach (var bad in new[] { Json.Obj("png", encoded, "filename", "private"), Json.Obj("png", 1),
+                                        Json.Obj("png", encoded, "path", root), Json.Obj("png", "data:image/png;base64," + encoded),
+                                        Json.Obj("png", "iVBORw0KGgo" + new string('a', 3000001)) })
+                Reject(() => MainWindow.CheckWebRequest(op, bad), "INVALID_PNG");
+        }
+        foreach (int offset in new[] { 0, 7, 11, 15, 16, 20, 24, 25, 28, 37, image.Length - 1 })
+        {
+            byte[] corrupt = (byte[])image.Clone();
+            corrupt[offset] ^= 1;
+            Reject(() => TicketPng.Encode(Convert.ToBase64String(corrupt)), "INVALID_PNG");
+        }
+        Reject(() => TicketPng.Encode(encoded.Substring(0, 64)), "INVALID_PNG");
+        var bytes = TicketPng.Encode(TicketPng.Payload(p));
+        var outpath = Path.Combine(root, "film.png");
+        Reject(() => TicketPng.SaveWith(bytes, () => outpath + ".exe", () => true), "INVALID_PATH");
+        Check(Json.Bool(Json.Dict(TicketPng.SaveWith(bytes, () => null, () => true)), "cancelled"), "PNG cancel");
+        Check(Json.Bool(Json.Dict(TicketPng.SaveWith(bytes, () => outpath, () => false)), "saved"), "PNG save");
+        Check(File.ReadAllBytes(outpath).SequenceEqual(bytes), "PNG changed on save");
+        File.WriteAllText(outpath, "keep");
+        TicketPng.SaveWith(bytes, () => outpath, () => false);
+        Check(File.ReadAllText(outpath) == "keep", "PNG overwrite without consent");
+        TicketPng.SaveWith(bytes, () => outpath, () => true);
+        Check(File.ReadAllBytes(outpath).SequenceEqual(bytes), "PNG overwrite");
+        Check(Json.Bool(Json.Dict(TicketPng.Copy(bytes)), "clipboard"), "PNG copy");
+        using (var raw = (MemoryStream)Clipboard.GetData("PNG"))
+            Check(raw.ToArray().SequenceEqual(bytes), "ticket clipboard bytes");
+        using (var bitmap = (Bitmap)Clipboard.GetImage())
+            Check(bitmap.Width == 1440 && bitmap.Height == 864 &&
+                  bitmap.GetPixel(22, 25).ToArgb() == Color.Salmon.ToArgb(), "ticket clipboard bitmap");
+        Console.WriteLine("PASS ticket PNG dimensions, data bounds, save/cancel/replace and native clipboard");
+    }
+
     static void Exercise(string[] argv)
     {
         var root = argv[0];
+        TicketChecks(root);
         var path = Path.Combine(root, "screenshots", file);
         foreach (var args in new[] { Json.Obj("save", false), Json.Obj("clipboard", 1), Json.Obj("clipboard", "true"),
                                      Json.Obj("clipboard", true, "path", root), Json.Obj("save", null) })

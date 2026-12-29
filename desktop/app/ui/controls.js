@@ -86,11 +86,11 @@
       mini();
     }
     const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown: () => booked(),
-      jumped: (from, to) => jump?.seeked(from, to) });
+      jumped: (from, to) => jump?.seeked(from, to), loopStarted: clip => tune?.fromClip(clip) });
     const chapters = window.YqkChapters?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() { booked(); opening(); },
       landed(from, to, undo, name) { if (jump) jump.landed(to, undo, name); else notice("跳到 " + (name || fmtTime(to))); } });
     const tune = window.YqkTune?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), voices: () => readAudio(),
-      slider: (...args) => slider(...args), paint, refreshed: () => refreshSlider() });
+      saveClip: (a, b) => marks?.saveClip(a, b), slider: (...args) => slider(...args), paint, refreshed: () => refreshSlider() });
     const episode = window.YqkEpisode?.create({ st, client, button: $("#yqk-btn-next"), redraw: () => mini(), showToast, dropToast });
     const align = window.YqkAlign?.create({ st, client, notice, showToast });
     let low = false;                                       // 横幅是默契加速的那条

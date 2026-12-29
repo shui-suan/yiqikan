@@ -24,7 +24,7 @@ from ..common import (DEFAULT_PORT, BridgeError, RateLimit, as_number, as_pos, f
 from ..config import parse_hostport
 from ..diagnostics import SyncDiagnostics
 from ..ballot import read_state as read_ballot
-from .. import social
+from .. import social, spoiler
 from ..spire_map import read_state as read_spire
 from .. import coop_map, map_signals, private_library, spotlight
 from ..live import expose_variants, probe_before_start
@@ -276,6 +276,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if kind == "lua.chat":
             if not self.entered:
                 return False
+            if spoiler.reserved(payload["text"]):
+                raise BridgeError("UNSUPPORTED", "请用桌面端发送防剧透胶囊")
             self._send({"t": "chat", "text": payload["text"]})
             return True
         if kind == "lua.key":
@@ -779,6 +781,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._send_ctl("seek", self._to_room(pos))
 
     async def _on_eof(self):
+        if self._spoilers:
+            self._spoilers.sample(self)
         if not self._on_current() or self._room_live() or self.rs["paused"]:
             return
         if self.source_offset or self._substitute_path(self._current_item()):
@@ -1452,7 +1456,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await self._on_playlist(msg)
         elif t == "members":
             self._on_members(msg)
+        elif t == "spoiler" and self._spoilers and self._in_room():
+            self._spoilers.receive(self, msg)
         elif t == "chat":
+            if spoiler.reserved(msg.get("text")):
+                return
             sender = msg.get("from", "?")
             kind = "me" if sender == self.my_name else "chat"
             entry = {"kind": kind, "from": sender, "text": msg.get("text", "")}
@@ -1611,6 +1619,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")
                          or previous.get("kind") == "file" and self._episode_key(previous) != self._episode_key(selected)))
         if self.current != old or replaced:
+            if self._spoilers:
+                self._spoilers = spoiler.Inbox()
             if old is not None and self.loaded_item == old and not self.private:
                 await self._clear_shield()
             self._landing = None
@@ -1776,6 +1786,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if self.private and not self._chase:
             self._review_sample(pos)
             self._changed()
+        if self._spoilers:
+            self._spoilers.sample(self)
         self._report(pos, sampled_at)
 
     def _report_recovery(self, pos):
@@ -1913,7 +1925,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.coop = self._desktop
         net.spotlight = self._desktop
         net.interactions = net.pulse = net.presence = net.episode_match = net.shield = self._desktop
-        net.afterglow = net.chain = self._desktop
+        net.afterglow = net.chain = net.spoiler = self._desktop
         # Keyboard/Lua connections do not pass through desktop plugin.call.
         self.bridge.auto_next.cancel()
         self.net = net
@@ -1944,7 +1956,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if net.writer is not None or msg["t"] not in ("bye", "chat", "error"):
                 return
         await self._on_server(msg)
-        if msg["t"] not in ("coop_signal", "spotlight_signal", "pulse", "laser", "dub"):
+        if msg["t"] not in ("coop_signal", "spotlight_signal", "pulse", "laser", "dub", "spoiler"):
             self._changed()
 
     async def _clear_shield(self):

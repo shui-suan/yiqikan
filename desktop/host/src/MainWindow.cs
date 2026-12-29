@@ -720,6 +720,11 @@ namespace Yiqikan
                     throw new AppError("BAD_REQUEST", "请直接拖入本机文件");
                 if (action == "room.add" || action == "add") RequireWebLink(Json.Dict(Json.Get(payload, "args")));
             }
+            if (type == "window.save_ticket" || type == "window.copy_ticket")
+            {
+                TicketPng.Payload(payload);
+                return;
+            }
             if (type == "control.screenshot")
             {
                 FrameClipboard.Validate(payload);
@@ -996,6 +1001,7 @@ namespace Yiqikan
                 case "window.open_folder": case "window.open_library":
                 case "window.open_audio": case "window.open_playlist":
                 case "window.choose_player":
+                case "window.save_ticket": case "window.copy_ticket":
                 case "window.open_substitute": case "window.save_text":
                 case "window.open_subtitle": case "window.open_files":
                     return await FileRequest(type, p, fromPanel);
@@ -1026,6 +1032,13 @@ namespace Yiqikan
             try
             {
                 await Task.Yield();
+                if (type == "window.save_ticket" || type == "window.copy_ticket")
+                {
+                    string png = TicketPng.Payload(p);
+                    var bytes = await Task.Run(() => TicketPng.Encode(png));
+                    if (closing || IsDisposed) return Json.Obj("cancelled", true);
+                    return type == "window.copy_ticket" ? TicketPng.Copy(bytes) : TicketPng.Save(DialogOwner(fromPanel), bytes);
+                }
                 if (closing || IsDisposed)
                     return type == "window.save_text" || type == "window.save_replay" || type == "window.save_list"
                         ? Json.Obj("saved", false, "cancelled", true) : Json.Obj("cancelled", true);

@@ -90,6 +90,18 @@ class Doctor(unittest.TestCase):
             self.assertEqual(check["status"], "ok" if ok else "error")
             self.assertEqual(path.read_bytes(), before)
 
+    def test_clips_validate_range_without_reading_or_emitting_notes(self):
+        path = self.data / "bookmarks.json"
+        self.assertEqual(d.bookmarks(self.data)["items"], 0)
+        mark = dict(id="b_" + "1" * 24, media="2" * 64, ms=12_000, note="private-clip")
+        for patch, ok in (({}, True), (dict(end_ms=12_100), True), (dict(end_ms=12_099), False),
+                          (dict(end_ms=True), False), (dict(end_ms=10_000_000_001), False)):
+            self.write(path, dict(v=1, items=[dict(mark, **patch)]))
+            raw = path.read_bytes()
+            check = self.invoke("check", code=1)["checks"]["bookmarks"]
+            self.assertEqual(check["status"], "ok" if ok else "error")
+            self.assertEqual(path.read_bytes(), raw)
+
     def test_diary_inventory_is_read_only_and_never_echoes_untrusted_fields(self):
         self.assertEqual(d.diary(self.data)["items"], 0)
         self.assertEqual(self.files(), {})

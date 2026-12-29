@@ -355,17 +355,20 @@ def _valid_note(value):
 
 
 def _valid_bookmark(item):
-    return (isinstance(item, dict) and item.keys() - {"highlight"} == {"id", "media", "ms", "note"}
+    return (isinstance(item, dict) and item.keys() - {"highlight", "end_ms"} == {"id", "media", "ms", "note"}
             and type(item.get("highlight", False)) is bool
             and isinstance(item["id"], str) and _BOOKMARK_ID.fullmatch(item["id"])
             and isinstance(item["media"], str) and _MEDIA_HASH.fullmatch(item["media"])
             and type(item["ms"]) is int and 0 <= item["ms"] <= 10_000_000_000
+            and ("end_ms" not in item or
+                 (type(item["end_ms"]) is int and item["ms"] + 100 <= item["end_ms"] <= 10_000_000_000))
             and _valid_note(item["note"]))
 
 
 def _public_bookmark(item):
     return {"id": item["id"], "pos": item["ms"] / 1000, "note": item["note"],
-            "highlight": item.get("highlight", False)}
+            "highlight": item.get("highlight", False),
+            **({"end_pos": item["end_ms"] / 1000} if "end_ms" in item else {})}
 
 
 def _for_media(items, media):
@@ -517,11 +520,16 @@ class Bookmarks:
         _check_media(media)
         return _public_bookmark(_find_mark(self._read()[0], media, bid))
 
-    def add(self, media, pos, note="", highlight=False):
+    def add(self, media, pos, note="", highlight=False, end_pos=None):
         _check_media(media)
         pos = as_pos(pos)
         if pos is None:
             raise BridgeError("BAD_REQUEST", "无效的书签时间")
+        if end_pos is not None:
+            end_pos = as_pos(end_pos)
+            if (end_pos is None or end_pos + 1e-9 < pos + .1
+                    or round(end_pos * 1000) < round(pos * 1000) + 100):
+                raise BridgeError("BAD_REQUEST", "片段终点至少要比起点晚 0.1 秒")
         if type(highlight) is not bool:
             raise BridgeError("BAD_REQUEST", "高能标记须为开关值")
         if not _valid_note(note):
@@ -533,6 +541,8 @@ class Bookmarks:
                 raise BridgeError("BOOKMARK_FULL", "当前影片书签已满，请先删除不需要的书签")
             item = {"id": "b_" + secrets.token_hex(12), "media": media,
                     "ms": round(pos * 1000), "note": note.strip(), "highlight": highlight}
+            if end_pos is not None:
+                item["end_ms"] = round(end_pos * 1000)
             items.append(item)
         return _public_bookmark(item)
 
@@ -555,7 +565,12 @@ class Bookmarks:
         for n, item in enumerate(marks, 1):
             label = "高能" if item.get("highlight") else "书签"
             note = " · " + _ticket_note(item["note"]) if include_notes and item["note"] else ""
-            lines.append(f"- {_ticket_stamp(item['ms'])} · {label} {n:02d}{note}")
+            stamp = _ticket_stamp(item["ms"])
+            if "end_ms" in item:
+                stamp += "–" + _ticket_stamp(item["end_ms"])
+                if not item.get("highlight"):
+                    label = "片段"
+            lines.append(f"- {stamp} · {label} {n:02d}{note}")
         if not marks:
             lines.append("暂未添加书签。")
         return "\n".join(lines) + "\n"

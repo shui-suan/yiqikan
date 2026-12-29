@@ -22,6 +22,7 @@ yqk/cdp.py
 yqk/avatar.py
 yqk/ballot.py
 yqk/social.py
+yqk/spoiler.py
 yqk/spire_map.py
 yqk/coop_map.py
 yqk/spotlight.py

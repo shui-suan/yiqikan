@@ -30,7 +30,7 @@ from ..media import desktop_label, host_of
 from ..local_video import local_video as _local_video
 from .hall import RoomArt
 from .room_extras import RoomExtras
-from .. import ballot, coop_map, map_signals, preferences, social, spire_map, spotlight
+from .. import ballot, coop_map, map_signals, preferences, social, spire_map, spoiler, spotlight
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
 log = logging.getLogger("yiqikan.sync")
@@ -191,7 +191,7 @@ class RoomApi(RoomExtras):
         if action in ("ballot", "spire", "coop", "chain") and args.get("op") == "start":
             if self._spotlight and self._spotlight["phase"] != "idle":
                 raise BridgeError("SPOTLIGHT_ACTIVE", "请先结束打光选片")
-        if action in ("pulse", "laser", "dub", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
+        if action in ("pulse", "laser", "dub", "spoiler", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -842,6 +842,8 @@ class RoomApi(RoomExtras):
         text = str(args.get("text") or "").strip()
         if not text:
             raise BridgeError("BAD_REQUEST", "还没写内容")
+        if spoiler.reserved(text):
+            raise BridgeError("BAD_REQUEST", "请使用防剧透胶囊发送")
         self._tell({"t": "chat", "text": text})
 
     async def _do_chat_log(self, args):
@@ -1285,6 +1287,7 @@ class RoomApi(RoomExtras):
                 "pulse": bool(self._pulse_capable and self._in_room()),
                 "laser": bool(self._interactions and self._in_room()),
                 "dub": bool(self._interactions and self._in_room()),
+                "spoiler": bool(self._spoilers and self._in_room()),
                 "auto_wait": self._auto_wait if self._in_room() else None,
                 "episode_available": bool(self._episode_offer and self._missing_now() and self._in_room()),
                 "afterglow": social.summary(self._afterglow) if self._in_room() else None,

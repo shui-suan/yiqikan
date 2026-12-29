@@ -18,8 +18,8 @@ _PRIVATE = re.compile(
     r"|yqk\s*\d+\s*[-‐‑‒–—−:]|bearer\s+\S", re.I)
 
 
-def _text(value):
-    if (not isinstance(value, str) or not 1 <= len(value) <= 80 or value != value.strip()
+def _text(value, *, limit=80):
+    if (not isinstance(value, str) or not 1 <= len(value) <= limit or value != value.strip()
             or any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp", "Cf") and c != "\u200d" for c in value)):
         return False
     check = unicodedata.normalize("NFKC", value)

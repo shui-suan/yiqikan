@@ -101,17 +101,28 @@
       }
       pump();
     }, { root: $(".dy-body"), rootMargin: "140px" });
+    const decoding = new Map();
+    function loadStill(id) {
+      if (pictures.has(id)) return Promise.resolve(pictures.get(id));
+      if (!decoding.has(id)) {
+        const request = client.request("diary.poster", { id }).then(async got => {
+          if (got?.id !== id || typeof got.image !== "string" || got.image.length > 43715 ||
+              !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(got.image)) return null;
+          const img = new Image(); img.src = got.image; await img.decode();
+          return img;
+        }).catch(() => null).finally(() => decoding.delete(id));
+        decoding.set(id, request);
+      }
+      return decoding.get(id);
+    }
     async function pump() {
       if (pumping) return;
       pumping = true;
       while (queue.length && !el.hidden) {
         const id = queue.shift(), stamp = generation;
         try {
-          const got = await client.request("diary.poster", { id });
-          if (got?.id !== id || typeof got.image !== "string" || got.image.length > 43715 ||
-              !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(got.image)) continue;
-          const img = new Image(); img.src = got.image; await img.decode();
-          if (stamp !== generation || !waiting.has(id) || !rowFor(id)?.poster || el.hidden) continue;
+          const img = await loadStill(id);
+          if (!img || stamp !== generation || !waiting.has(id) || !rowFor(id)?.poster || el.hidden) continue;
           if (pictures.size >= 96) pictures.delete(pictures.keys().next().value);
           pictures.set(id, img);
           for (const c of el.querySelectorAll(`canvas[data-art="${CSS.escape(id)}"]`)) artOn(c);
@@ -206,7 +217,13 @@
         ${section("散场时说的", cards.length ? `<div class="dy-said">${cards.map(c => `<blockquote data-mood="${Object.hasOwn(MOODS, c.mood) ? c.mood : "calm"}"><p>${esc(c.text.slice(0, 80))}</p><footer>${person(String(c.by || ""), FACE[c.mood] || "front", 40)}<span><b>${esc(String(c.by || "").slice(0, 32))}</b>${MOODS[c.mood] || ""}</span></footer></blockquote>`).join("")}</div>` : "")}
         ${section("接龙", relay.length ? `<ol class="dy-relay">${relay.map(r => `<li style="--c:${tone(pal, String(r.by || ""))}"><b>${esc(film(r.title).name)}</b><small>${esc(String(r.by || "").slice(0, 32))}接的</small></li>`).join("")}</ol>` : "")}
         ${section("今晚专线", rode.length ? `<ol class="dy-ride">${rode.map(x => `<li><b>${esc(film(x).name)}</b></li>`).join("")}${missed.slice(0, 6).map(x => `<li class="missed"><b>${esc(film(x).name)}</b><small>没坐到</small></li>`).join("")}</ol>` : "")}
-        <div class="dy-ops">${btn("copy", icon("copy", 15) + "复制成纪念", "big", ' title="里面没有昵称、房间名和网址"')}${btn("tear", sure ? "确定撕掉？" : "撕掉这张", sure ? "sure" : "")}</div></article>`;
+        <div class="dy-ops dy-exports">
+          ${btn("copy", icon("copy", 15) + "复制成纪念", "big", ' title="复制文字，不含昵称、房间名和网址"')}
+          ${btn("save-png", icon("download", 15) + "存成票图", "dy-image", full ? "" : " disabled")}
+          ${btn("copy-png", icon("ticket", 15) + "复制票图", "dy-image", full ? "" : " disabled")}
+          ${btn("tear", sure ? "确定撕掉？" : "撕掉这张", sure ? "sure" : "")}
+          <small>票图含片名和可用的剧照，不含昵称、短评和备注。</small>
+        </div></article>`;
     }
 
     function recapCard() {
@@ -337,6 +354,30 @@
       drawChoice();
       $(".dy-rewind")?.scrollIntoView({ block: "nearest" });
     }
+    let exporting = false;
+    async function exportTicket(copy) {
+      if (exporting || !full || full.id !== opened || el.hidden) return;
+      const ticket = full, mine = detailSeq, current = () => mine === detailSeq && full === ticket && !el.hidden;
+      exporting = true;
+      const buttons = el.querySelectorAll(".dy-image");
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        const still = ticket.poster ? await loadStill(ticket.id) : null;
+        if (!current()) return;
+        const png = await global.YqkTicket.render(ticket, still);
+        if (!current()) return;
+        const reply = await client.request(copy ? "window.copy_ticket" : "window.save_ticket", { png });
+        if (!current() || reply?.cancelled) return;
+        if (copy ? reply?.clipboard : reply?.saved) notify("ok", copy ? "票图已复制" : "票图已保存");
+        else notify("warn", "票图导出失败，请重试");
+      } catch (_) {
+        if (current()) notify("warn", copy ? "没能复制票图，可以试试存成票图" : "没能存成票图，请换个文件夹再试");
+      } finally {
+        buttons.forEach(b => { b.disabled = false; });
+        exporting = false;
+      }
+    }
+
     async function press(op, id) {
       if (op === "moment") { if (sure) { sure = false; paint(); } return pickMoment(id); }
       if (op === "revisit") {
@@ -368,6 +409,7 @@
       if (op === "month" && whole(id)) { month = id; picked = ""; items = []; stats = null; return load({ month: id }); }
       if (op === "day") { if (id === picked) { const list = items.filter(it => it.date === id); if (list.length === 1) return show(list[0].id); } picked = id; return paint(); }
       if (op === "open") return show(id);
+      if (op === "save-png" || op === "copy-png") return exportTicket(op === "copy-png");
       if (op === "copy") {
         try { const got = await client.request("diary.export", { id: opened }); await client.request("window.copy_text", { text: String(got?.markdown || "") }); notify("ok", "复制好了，里面没有昵称和房间名"); }
         catch (err) { notify("warn", err?.message || "没能复制"); }

@@ -1854,7 +1854,7 @@ class Bridge:
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
                                             "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
                                             "discover", "lan_code", "lan_join", "pulse",
-                                            "laser", "dub", "auto_wait",
+                                            "laser", "dub", "spoiler", "auto_wait",
                                             "episode_candidate", "match_episode") or relay or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):
@@ -2107,12 +2107,14 @@ class Bridge:
 
     async def _bookmark(self, action, args):
         """Only the current VOD can be addressed. Never accept a path or room ID."""
-        fields = {"list": (), "add": ("pos", "note", "highlight"), "remove": ("id",),
-                  "jump": ("id",), "export": ("include_notes",)}
+        fields = {"list": (), "add": ("pos", "note", "highlight", "end_pos"), "remove": ("id",),
+                  "jump": ("id", "loop"), "export": ("include_notes",)}
         if action not in fields or set(args) - {"entry", *fields[action]}:
             raise BridgeError("BAD_REQUEST", "无效的书签操作或参数")
         if action == "export" and type(args.get("include_notes", False)) is not bool:
             raise BridgeError("BAD_REQUEST", "请明确是否附带书签备注")
+        if action == "jump" and type(args.get("loop", False)) is not bool:
+            raise BridgeError("BAD_REQUEST", "请明确是否循环片段")
         if action in ("jump", "remove") and not isinstance(args.get("id"), str):
             raise BridgeError("BAD_REQUEST", "请选择当前影片的书签")
         entry = args.get("entry")
@@ -2127,6 +2129,11 @@ class Bridge:
         source, key = self.bookmark_media(entry)
         path = self.m.get("path")
         if action == "add":
+            end = None
+            if "end_pos" in args:
+                end = as_pos(args["end_pos"])
+                if "pos" not in args or end is None or end > duration or round(end * 1000) / 1000 > duration:
+                    raise BridgeError("BAD_REQUEST", "请检查片段起止点和影片长度")
             if "pos" in args:
                 point = as_pos(args["pos"])
             else:
@@ -2166,17 +2173,27 @@ class Bridge:
             mark = await loop.run_in_executor(None, store.get, key, args["id"])
             if mark["pos"] >= duration:
                 raise BridgeError("BAD_REQUEST", "该书签已超出当前影片长度")
+            if args.get("loop"):
+                end = mark.get("end_pos")
+                if end is None or end > duration:
+                    raise BridgeError("BAD_REQUEST", "片段无效或超出当前影片长度")
+                # A follower can only make a private seek, even as room owner.
+                # Reuse the normal local AB checks, not a caller-provided range.
+                if not self._owned() and self.capabilities.get("ab_loop"):
+                    await self.playback_tools.command("control.ab_loop", dict(entry=entry, a=mark["pos"], b=end))
+                    self.auto_next.cancel()
+                    return dict(entry=entry, pos=mark["pos"], end_pos=end, loop=True)
             try:
                 await self._jump_local(entry, path, mark["pos"])
                 self.seek_undo.record_local(self.pos)
             except (MpvError, asyncio.TimeoutError):
                 raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认跳转，请稍后重试") from None
-            return {"entry": entry, "pos": mark["pos"]}
+            return {"entry": entry, "pos": mark["pos"], **({"loop": False} if args.get("loop") else {})}
         if action == "list":
             return dict(entry=entry, **await loop.run_in_executor(None, store.page, key))
         if action == "add":
             item = await loop.run_in_executor(None, store.add, key, point, args.get("note", ""),
-                                              args.get("highlight", False))
+                                              args.get("highlight", False), end)
             result = {"item": item}
         else:
             result = await loop.run_in_executor(None, store.remove, key, args["id"])

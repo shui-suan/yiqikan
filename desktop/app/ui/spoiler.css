@@ -1,0 +1,31 @@
+/* The composer lives in the side panel, outside the native video region. */
+.sp-compose, .sp-compose label, .sp-stamp { display: flex; align-items: center; gap: 5px; }
+.sp-compose[hidden], .sp-compose input[hidden] { display: none; }
+.sp-compose {
+  flex: none; margin: 3px var(--yqk-pad-side) 0; padding: 6px 8px; border-radius: 12px;
+  color: var(--yqk-text-secondary); background: var(--yqk-accent-soft); font-size: var(--yqk-fs-xs);
+}
+.sp-compose label { color: var(--yqk-accent); margin-right: auto; }
+.sp-compose input, .sp-compose select {
+  height: 26px; border: 1px solid var(--yqk-line); border-radius: 7px; padding: 0 4px;
+  font: inherit; color: var(--yqk-text); background: var(--yqk-bg);
+}
+.sp-compose input { width: 63px; text-align: center; user-select: text; font-variant-numeric: tabular-nums; }
+.sp-compose select { cursor: pointer; }
+.yqk-chat-form [data-act=spoiler-compose][aria-pressed=true] { color: var(--yqk-accent); background: var(--yqk-accent-soft); }
+.sp-compose:not([hidden]) + .yqk-chat-form { padding-top: 5px; }
+.sp-compose:not([hidden]) + .yqk-chat-form [data-act=dub-compose] { display:none; }
+.sp-msg { padding-inline: 2px; }
+.sp-msg .yqk-msg-sender { gap: 3px; margin-bottom: 4px; }
+.sp-card {
+  padding: 7px 10px; border: 1px dashed color-mix(in srgb, var(--yqk-accent) 42%, var(--yqk-line)); border-radius: 12px;
+  background: repeating-linear-gradient(125deg,transparent 0 5px,color-mix(in srgb,var(--yqk-accent) 4%,transparent) 5px 7px), var(--yqk-accent-soft);
+}
+.sp-stamp { color: var(--yqk-accent); font-weight: 500; font-size: var(--yqk-fs-xs); font-variant-numeric: tabular-nums; }
+.sp-stamp .yqk-btn { margin-left: auto; padding: 3px 6px; font-size: 11px; color: var(--yqk-text-secondary); background: var(--yqk-bg); }
+.sp-card.opened { background: var(--yqk-surface-input); border: 1px solid var(--yqk-line); }
+.sp-card.opened .yqk-msg-text { margin-top: 4px; color: var(--yqk-text); line-height: 1.6; }
+@media (prefers-reduced-motion:no-preference) {
+  .sp-card.opened .yqk-msg-text { animation: sp-reveal .32s ease-out; }
+  @keyframes sp-reveal { from { opacity: 0; } to { opacity: 1; } }
+}

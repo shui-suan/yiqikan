@@ -243,6 +243,7 @@
         pulse: sim.pulse !== false,
         laser: sim.laser !== false,
         dub: sim.dub !== false,
+        spoiler: sim.spoiler !== false,
         auto_wait: sim.room.auto_wait || { enabled: false, waiting: [], remaining_ms: 0 },
         latency_ms: sim.room.latency_ms,
         sync_text: sim.room.sync_text,
@@ -701,7 +702,27 @@
       emit("queue.updated", Object.assign(queuePage(0, 50), { current_id: sim.currentId }));
     }
 
+    const sealed = new Map();
+    let capsuleId = 0, sealedScene;
+    function mockSpoilers() {
+      const scene = sim.room.active ? roomSeq + ":" + sim.room.current_id : "";
+      if (scene !== sealedScene) { sealed.clear(); sealedScene = scene; }
+      return scene;
+    }
+    function reveal(row) {
+      if (!row.opened) {
+        row.opened = true;
+        emit("plugin.event", {plugin_id:"sync", name:"room.spoiler", data:{...row}});
+      }
+      return {...row};
+    }
+    function checkSeals() {
+      if (!mockSpoilers() || sim.playback.item_id !== sim.room.current_id) return;
+      for (const row of sealed.values()) if (!row.opened && (row.at == null ?
+          sim.playback.ended : sim.playback.pos - sim.offset >= row.at)) reveal(row);
+    }
     function pushPlayback() {
+      checkSeals();
       replayTick();
       emit("playback.updated", Object.assign({}, sim.playback));
     }
@@ -1103,6 +1124,7 @@
         sim.players.saved = to ? to.engine : "bundled";
         return { saved: true, cancelled: false, restart_required: true, engine: to ? to.engine : "mpv" };
       }
+      if (type === "window.save_ticket" || type === "window.copy_ticket") return { saved: false, cancelled: true };
       if (type === "window.save_text") return { saved: false, cancelled: true };      // 预览页没有保存窗口
 
       if (type === "window.copy_image") {
@@ -1530,6 +1552,11 @@
         if (type === "bookmark.add") {
           if (all.length >= 80) throw { code: "BOOKMARK_FULL", message: "这部影片的书签已满，请先删掉几个" };
           const item = { id: "bm_" + ++sim.markSeq, pos: Number((p.pos == null ? pb.pos : p.pos).toFixed(3)), note: p.note || "", highlight: Boolean(p.highlight) };
+          if ("end_pos" in p) {
+            if (!(Number.isFinite(p.end_pos) && item.pos >= 0 && p.end_pos - item.pos >= .1 - 1e-8 && p.end_pos <= pb.dur))
+              throw Error("请检查片段起止时间");
+            item.end_pos = Number(p.end_pos.toFixed(3));
+          }
           all.push(item);
           all.sort(function (a, b) { return a.pos - b.pos; });
           emit("bookmark.updated", { entry: entry });
@@ -1544,10 +1571,12 @@
           return page();
         }
         if (type === "bookmark.jump") {
+          const loop = !!(p.loop && !(sim.room.active && sim.room.following) && all[at].end_pos != null);
           pb.pos = all[at].pos;
+          if (loop) (sim.tune ||= DEFAULTS()).loop = { a: pb.pos, b: all[at].end_pos };
           if (sim.room.active && sim.room.following) { sim.room.following = false; pushRoom(); }
           pushPlayback();
-          return { entry: entry, pos: pb.pos };
+          return { entry: entry, pos: pb.pos, ...(p.loop ? { loop } : {}), ...(loop ? { end_pos: all[at].end_pos } : {}) };
         }
       }
       if ((type === "control.toggle_pause" || type === "control.play" && p.scope !== "room") && sim.playback.ended) { endEnding(); Object.assign(sim.playback, { ended: false, paused: false, pos: 0 }); pushPlayback(); return { paused: false }; }
@@ -1799,6 +1828,26 @@
           const back = Object.assign({ from: sim.room.me, room_session: a.room_session }, a);
           setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
           return { sent: true };
+        }
+        if (act === "room.spoiler") {
+          if (!mockSpoilers() || sim.spoiler === false || a.room_session !== makeRoomPayload().room_session ||
+              a.room_item_id !== String(sim.room.current_id)) throw Error("房间影片已切换");
+          const visible = ({text,...row}) => row.opened ? {...row,text} : row;
+          if (a.op === "list") return { items:Array.from(sealed.values(), visible) };
+          if (a.op === "open" && sealed.has(a.id)) return reveal(sealed.get(a.id));
+          if (a.op !== "send" || !sim.room.following || !a.text || /https?:|[<>]/i.test(a.text)) throw Error("请在同看时发送纯文字");
+          if (sealed.size >= 30) {
+            const done = [...sealed.values()].find(x=>x.opened);
+            if (!done) throw Error("已有 30 条待拆胶囊");
+            sealed.delete(done.id);
+          }
+          const at = a.end ? null : a.at ?? (sim.playback.pos - sim.offset + a.after);
+          const row = {id:(++capsuleId).toString(16).padStart(16,"0"), by:sim.room.me, ts:Date.now()/1000,
+            room_session:a.room_session, room_item_id:a.room_item_id, at, opened:false, text:a.text};
+          sealed.set(row.id, row);
+          emit("plugin.event", {plugin_id:"sync", name:act, data:visible(row)});
+          checkSeals();
+          return {sent:true};
         }
         if (act === "room.dub") {
           if (sim.dub === false || !sim.room.following || a.room_item_id !== String(sim.room.current_id)) throw Error("请回到房间");

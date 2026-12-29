@@ -217,8 +217,10 @@ class ControlServer:
         """Only the authenticated first hello can choose the desktop view."""
         topic = TOPIC.get(kind)
         views = {} if view else None
+        desktop_only = kind in DESKTOP_EVENTS or (kind == "plugin.event" and isinstance(payload, dict)
+                                                   and payload.get("name") == "room.spoiler")
         for s in self.sessions:
-            if topic in s.topics and (s.desktop or kind not in DESKTOP_EVENTS):
+            if topic in s.topics and (s.desktop or not desktop_only):
                 if view and s.desktop not in views:
                     views[s.desktop] = view(local_names=s.desktop)
                 s.event(kind, views[s.desktop] if view else payload)

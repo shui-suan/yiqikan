@@ -1,4 +1,18 @@
 /* 书签用小旗，陪看票用青色短刻度，同频是金色光点。下沿留给章节。 */
+/* 片段放在主轨下方，小旗和同频刻度留在上方。命中仍归原生滑块。 */
+.yqk-clip-track { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.yqk-clip-track i {
+  position: absolute;
+  top: calc(50% + 5px);
+  left: calc(5.5px + (100% - 11px) * var(--a));
+  width: calc((100% - 11px) * (var(--b) - var(--a)));
+  height: 3px;
+  min-width: 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--yqk-accent) 62%, transparent);
+}
+.hall-room .yqk-clip-track i { top: auto; bottom: 0; height: 2px; background: #f7ba75; }
+.is-live .yqk-clip-track, .hall-room.cinema.idle .yqk-clip-track, .cinema.mini .yqk-clip-track { display: none; }
 .yqk-dots { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .yqk-dots i {
   position: absolute;

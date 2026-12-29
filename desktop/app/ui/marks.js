@@ -15,18 +15,25 @@
   };
 
   /** st 是主界面的状态。notice(字) 在画面上闪一句，placed() 弹层高矮变了，shown() 入口该不该露面变了。 */
-  function create({ st, client, track, fmt, icon, notice, showToast, placed, shown, jumped = () => {} }) {
+  function create({ st, client, track, fmt, icon, notice, showToast, placed, shown, jumped = () => {}, loopStarted = () => {} }) {
     let entry = null, items = [], points = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
     let loading = false, again = false, tries = 0, timer = 0, saving = false, choosing = false, dropped = null;
     let text = "", hot = false, at = null, editing = null;                       // 表单：备注、高能、停住的时刻、正在改哪一条
     let ticket = null, noted = false, box = null;                                // 票根的 Markdown，noted 是带不带备注，box 是开着的弹层
-    let flags = null, drawn = 0, shape = "", known = null;                        // known 是上次画过的，新插的才弹一下
+    let flags = null, ranges = null, drawn = 0, shape = "", known = null;                        // known 是上次画过的，新插的才弹一下
 
     // 直播和读不到片长的影片没有固定的时间轴。面板里没有进度条，也不查。外部播放器只有面板，例外。
     const usable = () => { const pb = st.playback; return (st.role !== "panel" || st.companion) && pb.loaded && pb.ready !== false && !pb.live && pb.dur > 0 && Number.isInteger(pb.entry) && pb.entry !== denied; };
     const ask = (type, args = {}) => client.request("bookmark." + type, { entry, ...args });
     const fail = err => showToast("error", err?.message || "书签没有存上，请再试一次");
-    const nameOf = m => m.note || (m.highlight ? "高能" : "书签");
+    const nameOf = m => m.note || (m.highlight ? "高能" : m.end_pos != null ? "片段" : "书签");
+    const extent = m => m.end_pos == null ? {} : { end_pos: m.end_pos };
+    const span = m => {
+      if (m.end_pos == null) return fmt(m.pos);
+      const clock = Math.floor(m.end_pos) === Math.floor(m.pos)
+        ? t => fmt(t) + (t % 1).toFixed(3).slice(1).replace(/0+$/, "").replace(/\.$/, "") : fmt;
+      return clock(m.pos) + " – " + clock(m.end_pos);
+    };
     const clear = () => { text = ""; hot = false; at = editing = null; };
 
     async function load() {
@@ -37,7 +44,6 @@
         const page = await ask("list");
         if (asked !== entry || !Array.isArray(page?.items)) return;
         items = page.items;
-        points = items.map(m => ({ pos: m.pos, label: nameOf(m) }));
         warning = page.warning || "";
         broken = "";
         ready = true;
@@ -77,15 +83,27 @@
     function plant() {
       const old = known;
       if (ready) known = new Set(items.map(m => m.id));
+      points = items.map(m => ({ pos: m.pos, label: nameOf(m) + (m.end_pos == null ? "" : " · " + span(m)) }));
       if (!flags) {
         if (!items.length) return;
         track.append(flags = make("span", "yqk-flags yqk-footprints"));
         flags.setAttribute("aria-hidden", "true");
       }
       drawn = st.playback.dur;
-      const next = drawn + items.map(m => m.id + m.highlight).join();
+      const next = drawn + items.map(m => m.id + m.highlight + "/" + m.pos + "/" + m.end_pos).join();
       if (next === shape) return;                                                 // 自己插完会连着读两遍，不变就不重画，刚落下的那面才弹得完
       shape = next;
+      const clips = items.filter(m => m.end_pos != null && m.end_pos <= drawn);
+      if (clips.length && !ranges) {
+        track.append(ranges = make("span", "yqk-clip-track"));
+        ranges.setAttribute("aria-hidden", "true");
+      }
+      ranges?.replaceChildren(...clips.map(m => {
+        const line = make("i");
+        line.style.setProperty("--a", (m.pos / drawn).toFixed(6));
+        line.style.setProperty("--b", (m.end_pos / drawn).toFixed(6));
+        return line;
+      }));
       flags.replaceChildren(...items.filter(m => m.pos <= drawn).map(m => {
         const flag = make("i", (m.highlight ? "hot" : "") + (old && !old.has(m.id) ? " fresh" : ""));
         flag.dataset.kind = m.highlight ? "hot" : "mark";
@@ -126,11 +144,22 @@
       const go = make("button", "mark-go");
       go.type = "button";
       go.dataset.mark = m.id;
-      go.title = nameOf(m);
-      go.setAttribute("aria-label", "跳到 " + fmt(m.pos) + "，" + nameOf(m));
-      go.append(make("b", "yqk-num", fmt(m.pos)), make("span", "", nameOf(m)));
+      go.title = m.end_pos == null ? nameOf(m) : span(m) + " · " + nameOf(m);
+      go.setAttribute("aria-label", "跳到 " + span(m) + "，" + nameOf(m));
+      go.append(make("b", "yqk-num", span(m)), make("span", "", nameOf(m)));
       line.setAttribute("role", "listitem");
       line.append(go);
+      if (m.end_pos != null) {
+        line.classList.add("clip");
+        if (st.player?.capabilities?.ab_loop) {
+          const loop = make("button", "yqk-btn sm plain", "循环重温");
+          loop.type = "button";
+          loop.dataset.markAct = "loop";
+          loop.title = "循环重温 " + span(m) + "，跟看时只跳到起点";
+          loop.setAttribute("aria-label", loop.title);
+          line.append(loop);
+        }
+      }
       line.insertAdjacentHTML("beforeend", act("edit", "改备注", "pen") + act("drop", "删除这个书签", "close"));
       for (const b of line.querySelectorAll("[data-mark-act]")) b.dataset.id = m.id;
       if (editing?.id === m.id) line.setAttribute("aria-current", "true");
@@ -174,6 +203,7 @@
           const li = make("li", /^高能/.test(m[2]) ? "hot" : ""), [, name, more] = /^(\S+ \S+)(?: · (.*))?$/.exec(m[2]) || [0, m[2]];
           const words = make("span", "", name);
           if (more) words.append(make("em", "", more.replace(/\\(.)/g, "$1").replace(/&(lt|gt|quot|amp|#39);/g, (_, c) => ({ lt: "<", gt: ">", quot: '"', amp: "&", "#39": "'" })[c])));
+          if (m[1].includes("–")) li.classList.add("clip");
           li.append(words, make("b", "yqk-num", m[1]));
           rows.push(li);
         }
@@ -215,7 +245,7 @@
     }
     // 后端没有「改」，先照原来的时刻加一条新的，成了再删旧的，中途出错也不会丢。
     async function change(old, next) {
-      const { item } = await ask("add", { pos: old.pos, note: old.note, highlight: old.highlight, ...next });
+      const { item } = await ask("add", { pos: old.pos, ...extent(old), note: old.note, highlight: old.highlight, ...next });
       await ask("remove", { id: old.id });
       return item;
     }
@@ -240,11 +270,27 @@
         load();
       });
     }
-    async function jump(id) {
+    function saveClip(pos, end_pos) {
+      if (entry == null || entry !== st.playback.entry) return;
+      if (items.some(m => m.pos === pos && m.end_pos === end_pos)) return notice("这段已经存过了");
+      return run(async () => {
+        const saved = await ask("add", { pos, end_pos });
+        if (entry !== saved.entry) return;
+        notice("片段已存入书签 · " + span(saved.item));
+        load();
+      });
+    }
+    async function jump(id, repeat = false) {
       const alone = st.room.active && st.room.following, from = st.playback.pos;
-      const { pos } = await ask("jump", { id });
-      notice((alone ? "只有你跳到 " : "跳到 ") + fmt(pos));
-      jumped(from, pos);
+      const result = await ask("jump", { id, ...(repeat && !alone ? { loop: true } : {}) });
+      if (result.entry !== entry) return;
+      if (result.loop) {
+        loopStarted(result);
+        notice("循环重温 " + span(result));
+        return;
+      }
+      notice(repeat ? "只有你跳到 " + fmt(result.pos) + "，朋友继续看" : (alone ? "只有你跳到 " : "跳到 ") + fmt(result.pos));
+      jumped(from, result.pos);
     }
     async function drop(id) {
       const old = items.find(m => m.id === id), page = await ask("remove", { id });
@@ -257,7 +303,7 @@
       const old = dropped;
       dropped = null;
       if (!old || old.entry !== entry) return showToast("warn", "影片已经换了，撤销不了");
-      return run(async () => { await ask("add", { pos: old.pos, note: old.note, highlight: old.highlight }); showToast("ok", "书签已放回"); load(); });
+      return run(async () => { await ask("add", { pos: old.pos, ...extent(old), note: old.note, highlight: old.highlight }); showToast("ok", "书签已放回"); load(); });
     }
     async function saveReplay(target) {
       if (entry == null || choosing || saving || st.player?.capabilities?.replay !== true) return;
@@ -303,6 +349,7 @@
       }
       if (what === "replay") { settle(target); saveReplay(target); return; }
       if (what === "hot") { hot = !hot; form(); field().focus({ preventScroll: true }); return; }
+      if (what === "loop" && m?.end_pos != null) { settle(target); return run(() => jump(m.id, true)); }
       if (what === "edit" && m) { editing = m; text = m.note; hot = m.highlight; paint(); field().focus({ preventScroll: true }); return; }
       if (what === "cancel") { clear(); paint(); box.focus({ preventScroll: true }); return; }
       if (what === "back") { ticket = null; paint(); return; }
@@ -319,13 +366,13 @@
       clock();
     }
     return {
-      watch, open, click, quick, typing, undo,
+      watch, open, click, quick, typing, undo, saveClip,
       get points() { return entry === st.playback.entry ? points : []; },
       close() { box = null; },
       submit() { box?.focus({ preventScroll: true }); submit(); },
       updated(id) { if (id === entry && entry != null) load(); },
       on: () => entry != null,
-      destroy() { clearTimeout(timer); flags?.remove(); }
+      destroy() { clearTimeout(timer); flags?.remove(); ranges?.remove(); }
     };
   }
   global.YqkMarks = { create };

@@ -1,8 +1,9 @@
 """Optional desktop-only room projections. Never accept a path from a peer."""
 import asyncio
 
-from .. import room_interactions
+from .. import room_interactions, spoiler
 from ..common import BridgeError, RateLimit, as_int, as_pos, now
+from ..mpvipc import sample_position
 
 
 class RoomExtras:
@@ -22,6 +23,7 @@ class RoomExtras:
         self._shield_capable = self._presence_capable and snapshot.get("shield") is True
         self._pulse_capable = desktop and snapshot.get("pulse") is True
         self._last_beat = None
+        self._spoilers = spoiler.Inbox() if desktop and snapshot.get("spoiler") is True else None
         self._interactions = desktop and snapshot.get("interactions") is True
         self._auto_wait = room_interactions.read_wait(snapshot.get("auto_wait")) if self._interactions else None
         self._last_dub = self._drawing = None
@@ -92,6 +94,43 @@ class RoomExtras:
         if "room_item_id" not in args or args["room_item_id"] != item:
             raise BridgeError("STALE_ITEM", "房间已换片，请重新操作")
         return {k: v for k, v in args.items() if k not in ("room_item_id", "room_session")}
+
+    async def _do_spoiler(self, args):
+        self._check_session(args)
+        box = self._spoilers
+        if box is None:
+            raise BridgeError("UNSUPPORTED", "房间服务器不支持防剧透胶囊")
+        if not self.current or args.get("room_item_id") != str(self.current):
+            raise BridgeError("STALE_ITEM", "请确认当前房间的影片")
+        if self._room_live():
+            raise BridgeError("LIVE_CONTROL", "防剧透胶囊仅在点播时可用")
+        data = {k: v for k, v in args.items() if k not in ("room_item_id", "room_session", "op")}
+        op = args.get("op")
+        if op == "list" and not data:
+            return {"items": [row.copy() for row in box.rows.values()]}
+        if op == "open" and data.keys() == {"id"}:
+            return box.open(self, data["id"])
+        text = data.pop("text", None)
+        if op != "send" or not spoiler.safe(text):
+            raise BridgeError("BAD_REQUEST", "请发 1–120 字单行纯文本，不含链接、标记或私密信息")
+        if (not self._on_current() or self.waiting or self._missing_now()
+                or self._between_files or self.after_load or self.bridge.loading):
+            raise BridgeError("NOT_FOLLOWING", "回到房间一起看时才能埋胶囊")
+        clock = None
+        if "after" in data:
+            pos = as_pos(await sample_position(self.mpv))
+            self._check_session(args)
+            if box is not self._spoilers or not self._on_current() or args["room_item_id"] != str(self.current):
+                raise BridgeError("STALE_ITEM", "影片已变更，请重新设置拆封时间")
+            if pos is not None:
+                clock = self._to_room(pos)
+        at = spoiler.deadline(data, clock)
+        if len(box.sealed) >= spoiler.MAX_PENDING:
+            raise BridgeError("SPOILER_LIMIT", "本片已有 30 条待拆胶囊，等拆开一些再发")
+        if not box.rate.allow(now()):
+            raise BridgeError("RATE_LIMIT", "发得太快了，稍等一下")
+        self._tell(dict(t="spoiler", item=self.current, rev=self.rs["rev"], text=text, at=at))
+        return {"sent": True}
 
     async def _do_auto_wait(self, args):
         payload = self._interaction_args(args)

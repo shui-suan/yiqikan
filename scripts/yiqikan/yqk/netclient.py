@@ -48,6 +48,7 @@ class NetClient:
         self.coop = False
         self.spotlight = False
         self.interactions = self.pulse = self.presence = self.episode_match = self.shield = False
+        self.spoiler = False
         self.afterglow = self.chain = False
         self.live_capable = False
         self.relay = None
@@ -188,7 +189,7 @@ class NetClient:
             if self.spire and self.sid and welcome.get("spire") is True:
                 hello["spire"] = True
             features = ("afterglow", "chain", "coop", "spotlight", "pulse", "presence",
-                        "episode_match", "interactions", "shield")
+                        "episode_match", "interactions", "shield", "spoiler")
             for key in features:
                 if self.sid and getattr(self, key) and welcome.get(key) is True:
                     hello[key] = True

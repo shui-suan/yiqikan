@@ -1498,6 +1498,9 @@
         const top = h.height && h.top <= s.top && h.bottom > s.top ? h.bottom : s.top, low = d.height > 20 && d.bottom >= s.bottom - 1 && d.top > top + 60 ? Math.min(d.top, s.bottom) : s.bottom;
         return s.width > 80 && low - top > 80 ? { x: Math.round(s.left), y: Math.round(top), w: Math.round(s.width), h: Math.round(low - top) } : null;
       } });
+    const capsules = global.YqkSpoiler.create({ st, side: elSideBody, call: syncCall, esc, icon, fmtTime,
+      render: renderChatMessagesOnly, foley, latest: nearChatEnd,
+      discard: sensitive => { if (sensitive(chatDraft)) chatDraft = ""; } });
     const liveRoom = global.YqkLiveRoom.create({
       st, shell: elShell, slot: elVideoSlot, deck: elDeck, header: elHeader, call: syncCall, notify: showToast, esc, laid: notifyLayout,
       layer: msg => client.hall === "layer" && hall ? hall.lend(msg) : false,
@@ -1643,7 +1646,7 @@
       if (typeof data.connected === "boolean") r.active = data.connected;
       if ("room_session" in data || !r.active) r.session = data.room_session || null;
       if (previousSession && previousSession !== r.session) {
-        r.laser = r.dub = false;
+        r.laser = r.dub = r.spoiler = false;
         r.autoWait = null;
         r.spotlight = null;
         if (st.toast?.action?.scope === "room") {
@@ -1706,6 +1709,7 @@
       if (typeof data.art === "boolean") r.art = data.art;
       if (typeof data.pulse === "boolean") r.pulse = data.pulse;
       if (typeof data.laser === "boolean") r.laser = data.laser;
+      if (typeof data.spoiler === "boolean") r.spoiler = data.spoiler;
       if (typeof data.dub === "boolean") r.dub = data.dub;
       if ("auto_wait" in data) r.autoWait = data.auto_wait || null;
       if (data.latency_ms !== undefined) r.latencyMs = data.latency_ms;
@@ -1739,7 +1743,7 @@
         items: data.playlist, total: data.playlistTotal ?? data.count, rev: data.playlistRev,
       });
       if (Array.isArray(data.items)) setRoomPage(data);
-      if (Array.isArray(data.chat)) r.chat = data.chat.slice(-300);
+      if (Array.isArray(data.chat)) r.chat = capsules.merge(data.chat);
 
       if (r.loading && r.following) clearTimeout(endTimer);
       if (st.playback.replacing && !st.playback.loading && !st.playback.loaded &&
@@ -1757,7 +1761,8 @@
         r.loading = false;
         r.waiting = false;
         r.hall = false;
-        r.art = r.pulse = r.laser = r.dub = false;
+        r.art = r.pulse = r.laser = r.dub = r.spoiler = false;
+        capsules.clearDraft();
         r.autoWait = null;
         r.title = "";
         chatDraft = "";
@@ -2283,6 +2288,8 @@
           metro?.signal(data);
         } else if (name === "spotlight_signal") {
           spot?.signal(data);
+        } else if (name === "room.spoiler") {
+          capsules.receive(data);
         } else if (name === "room.chat") {
           if (!st.room.active) return;
           st.room.chat.push(data);
@@ -4448,6 +4455,8 @@
 
     // -------------------------------------------------------- 侧栏成员、聊天、片单与插件
     function chatMessageHtml(m) {
+      const capsule = capsules.html(m);
+      if (capsule) return capsule;
       if (m.kind === "sys" || m.kind === "error") {
         return '<div class="yqk-msg sys">' + esc(m.text) + '</div>';
       }
@@ -4611,6 +4620,7 @@
     }
 
     function renderSideBody() {
+      capsules.changed();
       // 大厅态有房时固定展示成员与聊天；放映态按 sideTab 展示
       if (!showPlayerStage() && !st.room.active) {
         chatMounted = false;
@@ -4658,8 +4668,10 @@
           '</div>' +
           '<div class="yqk-messages" id="yqk-messages" role="log" aria-label="房间聊天"></div>' +
           (client.hall ? '<div class="hall-quick" id="yqk-hall-quick" role="group" aria-label="做动作" hidden></div>' : "") +
+          capsules.composer() +
           '<form class="yqk-chat-form" id="yqk-chat-form">' +
             '<input id="yqk-chat-input" type="text" maxlength="500" placeholder="发条消息…" autocomplete="off">' +
+            capsules.button() +
             '<button type="button" data-act="dub-compose" class="yqk-btn icon sm" hidden title="现场配音 · /dub 台词（最多 40 字）" aria-label="现场配音">' + icon("captions", 15) + '</button>' +
             '<span id="yqk-beat-slot"></span>' +
             '<button type="submit" class="yqk-btn icon sm" title="发送">' + icon("send", 15) + '</button>' +
@@ -4671,6 +4683,7 @@
         }, {passive:true});
         const inputEl = elSideBody.querySelector("#yqk-chat-input");
         inputEl.value = chatDraft;
+        capsules.mount();
         inputEl.addEventListener("input", liveRoom.chat);
         liveRoom.chat();
         let composing = false, pending = false;
@@ -4688,12 +4701,14 @@
             if (!text) return;
             pending = true;
             try {
-              await liveRoom.send(draft);
+              if (capsules.handles(draft)) await capsules.send(draft);
+              else await liveRoom.send(draft);
               if (destroyed || session !== chatSession) return;
               const field = elSideBody.querySelector("#yqk-chat-input");
               if (field && field.value === draft && !composing) field.value = "";
               if (chatDraft === draft) chatDraft = "";
               liveRoom.chat();
+              capsules.paint();
             } catch (err) {
               if (!destroyed && session === chatSession) showToast("error", err.message || "发送失败");
             } finally {
@@ -5628,6 +5643,8 @@
           showUnread(0);
           return;
         }
+        case "spoiler-compose": return capsules.toggle();
+        case "spoiler-open": return capsules.open(id);
         case "dub-compose": return liveRoom.compose();
         case "dub-toggle": return liveRoom.toggle();
         case "autowait-toggle": return liveRoom.control(false);
@@ -6149,6 +6166,7 @@
         if (ballotView) ballotView.destroy();
         metro?.destroy();
         social?.destroy();
+        capsules.destroy();
         liveRoom.destroy();
         shield.destroy();
         pulse?.destroy();

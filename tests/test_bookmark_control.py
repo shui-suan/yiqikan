@@ -188,6 +188,42 @@ class BookmarksControl(unittest.IsolatedAsyncioTestCase):
             await self.rejected("add", note=note, pos=42)
         self.assertFalse(self.b.emit_entry.called)
 
+    async def test_clip_rejects_stale_bounds_and_nonboolean_loop(self):
+        for bad in (None, False, "26", [], float("nan"), 11, 12, 12.099, 120.1):
+            await self.rejected("add", "BAD_REQUEST", pos=12, end_pos=bad)
+        await self.rejected("add", "BAD_REQUEST", end_pos=26)
+        plain = (await self.request("add", pos=10))["item"]
+        await self.rejected("jump", "BAD_REQUEST", id=plain["id"], loop=True)
+        clip = (await self.request("add", pos=12, end_pos=120))["item"]
+        self.assertEqual(clip["end_pos"], 120)
+        for bad in (1, "true", None, {}):
+            await self.rejected("jump", "BAD_REQUEST", id=clip["id"], loop=bad)
+        self.b.m["duration"] = 40
+        await self.rejected("jump", "BAD_REQUEST", id=clip["id"], loop=True)
+        self.b.m["duration"] = 120
+        self.b._native_entry_matches = AsyncMock(side_effect=[True, False])
+        await self.rejected("jump", "STALE_MEDIA", id=clip["id"], loop=True)
+
+    async def test_clip_replay_and_private_only_while_following(self):
+        clip = (await self.request("add", pos=.2, end_pos=.3))["item"]
+        b = self.b
+        result = await self.request("jump", id=clip["id"], loop=True)
+        self.assertEqual(result, dict(entry=11, pos=.2, end_pos=.3, loop=True))
+        self.assertEqual([a.args for a in b.mpv.command.await_args_list], [
+            ("set_property", "file-local-options/ab-loop-a", .2),
+            ("set_property", "file-local-options/ab-loop-b", .3),
+            ("seek", .2, "absolute+exact")])
+        await b.playback_tools.clear_loop()
+        b.mpv.command.reset_mock()
+        sync = b.plugins["sync"] = Mock()
+        sync.owns_playback.return_value = sync.can_jump_privately.return_value = True
+        sync.stay_private = AsyncMock()
+        result = await self.request("jump", id=clip["id"], loop=True)
+        self.assertEqual(result, dict(entry=11, pos=.2, loop=False))
+        sync.stay_private.assert_awaited_once()
+        b.mpv.command.assert_awaited_once_with("seek", .2, "absolute+exact", timeout=1.5)
+        self.assertIsNone(b.playback_tools.loop_entry)
+
     async def test_local_only_seek_and_no_overshoot(self):
         item = (await self.request("add", pos=33.333))["item"]
         args = {"id": item["id"]}

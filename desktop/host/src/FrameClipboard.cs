@@ -92,6 +92,11 @@ namespace Yiqikan
                     p += n;
                 }
             }
+            PublishPng(bytes);
+        }
+
+        internal static void PublishPng(byte[] bytes)
+        {
             uint width = Size(bytes, 16), height = Size(bytes, 20);
             if (Size(bytes, 0) != 0x89504e47 || Size(bytes, 4) != 0x0d0a1a0a ||
                 Size(bytes, 8) != 13 || Size(bytes, 12) != 0x49484452 ||

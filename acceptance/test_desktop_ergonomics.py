@@ -228,8 +228,10 @@ async def room_next(host, guest):
 async def rejoin(guest, viewer):
     await action(guest, "drawer-leave")
     await action(guest, "confirm-leave")
-    await guest.until("!room.connected && !room.connecting", 8)
+    # room.state can arrive before confirm-leave finishes closing its drawer.
+    await guest.until("!room.connected && !room.connecting && q('#yqk-drawer').hidden", 8)
     await action(guest, "drawer-join")
+    await guest.until("q('#yqk-join-nick')?.offsetWidth && q('#yqk-join-invite')?.offsetWidth", 5)
     await guest.js("""{q('#yqk-join-nick').value='阿蓝';q('#yqk-join-invite').value=window.testInvite;
         q('#yqk-form-join').requestSubmit()}""")
     await guest.until("room.connected && room.current && (room.waiting || room.private || !room.loading)", 10)

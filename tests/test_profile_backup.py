@@ -82,6 +82,20 @@ class ProfileTests(unittest.TestCase):
         pb.restore(self.target, self.archive, confirm=True)
         self.assertEqual(json.loads((self.target / name).read_bytes()), settings)
 
+    def test_clip_and_legacy_bookmarks_round_trip(self):
+        store = history.Bookmarks(self.source)
+        key = history.media_id("film")
+        one = store.add(key, 0)
+        two = store.add(key, 12, "片段", end_pos=26)
+        pb.backup(self.source, self.archive)
+        pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual(history.Bookmarks(self.target).page(key)["items"], [one, two])
+        data = json.loads(Path(store.path).read_bytes())
+        data["items"][1]["end_ms"] = 12_099
+        self.write("bookmarks.json", data)
+        with self.assertRaises(pb.ProfileError):
+            pb.backup(self.source, self.root / "bad.zip")
+
     def test_video_preset_round_trip_and_reader_floor(self):
         manifest = schema.package((ROOT / "market/packages/yiqikan.film/1.0.0.yqk.json").read_bytes())
         row = dict(state.make_release(manifest, "catalog"), enabled=False, grants=[], previous=None)

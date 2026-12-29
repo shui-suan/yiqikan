@@ -314,7 +314,9 @@
 | `bookmark.jump` | `{"entry":7,"id":"b_…"}` | `{entry,pos}`，仅跳到本片已存的时间点。 |
 | `bookmark.export` | `{"entry":7,"include_notes":false}` | `{entry,filename,markdown}`，建议文件名固定为 `Yiqikan.md`。 |
 
-- 单条为 `{id,pos,note,highlight}`。`pos` 为本机秒数，须非负，取整到毫秒前后均须小于片长。`note` 默认空字符串，限单行、80 字符且 UTF-8 不超过 240 字节，界面按纯文本显示。`highlight` 为布尔值，默认 `false`。
+- `bookmark.add` 可加 `end_pos`，片段满足 `0 ≤ pos < end_pos ≤ 片长`，跨度至少 0.1 秒，舍入至毫秒后也须合法。本机存为可选整数 `end_ms`。陪看票只记录起点，Markdown 票根保留区间。
+- `bookmark.jump` 可加布尔值 `loop:true`，只适用于片段。允许个人 A-B 循环时返回 `{entry,pos,end_pos,loop:true}`。跟房或播放器不支持循环时只跳起点，返回 `{entry,pos,loop:false}`，不会为朋友设置循环。
+- 单条为 `{id,pos,note,highlight,end_pos?}`。`pos` 为本机秒数，须非负，取整到毫秒前后均须小于片长。`note` 默认空字符串，限单行、80 字符且 UTF-8 不超过 240 字节，界面按纯文本显示。`highlight` 为布尔值，默认 `false`。
 - 本机 `bookmarks.json` 按媒体标识摘要区分影片，明文保存备注。关闭或清空观看历史不影响书签。每片最多 80 条，整库最多 2000 条，超限返回 `BOOKMARK_FULL`。没有 `bookmark.edit`。桌面端修改备注或高能标记时先新增、再删除原记录，需要空位。两步间失败可能保留两条，应刷新列表。
 - 跟房时只有跳转会转为个人回看，房主也不会带动其他人。播放器明确拒绝跳转时仍跟房，跳转已发出但确认超时时留在个人模式。书签、备注和跳转目标不发给房间。
 - 直播返回 `LIVE_STREAM`，时长未知返回 `PLAYER_UNAVAILABLE`，不支持跳转返回 `NOT_SEEKABLE`。`BOOKMARK_NOT_FOUND` 时重读列表，`STORAGE_BUSY` 时稍后重试。展示 `warning` 中的损坏提示，导出遇到损坏记录会返回 `STORAGE_ERROR`。
@@ -1049,3 +1051,15 @@ python -B tools/room_relay.py --listen 127.0.0.1 --port 19090 --key-file relay.k
 mpv、VLC、MPC-HC 和 MPC-BE 均走同一接口。仅在 `player.capabilities.next_episode` 为真且个人播放本机视频时调用。可在影片就绪后按 entry 查一次 `control.next_episode {entry}`，不要轮询。返回 `{entry,available:false}` 隐藏入口。可用时另有 `{title,episode,token}`。只展示纯文件名或隐私占位名。确认时会复核外部播放器当前影片，已从原生菜单切片时请重新查询。
 
 点「播放下一集」提交 `control.next_episode {entry,token}`。凭据单次使用，5 分钟内有效，确认时重查文件。拒绝原始路径、网址和手填集数。限定当前目录最多 4096 项，跳过链接、重解析点和网络共享。按同系列递增集号推荐，可跨缺集，不因推荐自动改片单。换片、文件变更、超时或正在跟房时返回 `STALE_MEDIA`，等待用户重新确认。
+
+## 房间防剧透胶囊
+
+内置同步插件的 `room.state.spoiler` 为真时可使用 `room.spoiler`。每次传 `room_session` 和字符串 `room_item_id`。限当前点播影片。
+
+- `op:"send"` 仅跟看时可用。传单行纯文本 `text`（1–120 字）和唯一一个时间条件，`at` 是正数公共秒数，`after` 是从本机进度算起的 1–86400 正整数秒，`end:true` 等到本机播完。返回 `{sent:true}` 仅表示已提交。错误或旧端不支持时禁止重发为聊天。
+- `op:"list"` 返回本机 `{items}`，`op:"open",id` 只提前拆开本机指定胶囊，返回该行。同名事件按 `{room_session,room_item_id,id,by,at,ts,opened,text?}` 增量更新，`at:null` 表示片尾。按会话、影片和 id 去重。只有已拆封的行含 `text`，按纯文字显示。
+- 进度以当前影片本机实际播放位置换算，排除加载中和跳转中的样本。换片、断线或离房清空，断线期间不补发。能力协商、上限及明文边界见[房间协议](PROTOCOL.md)。
+
+## 桌面电影票 PNG
+
+仅桌面宿主处理 `window.save_ticket` 和 `window.copy_ticket`。参数严格为 `{png}`，值是无前缀 Base64。宿主验证 PNG 签名、1440 × 864 尺寸与 2 MiB 上限，解码并重新编码。保存位置只能由系统对话框选择，网页不传路径。成功分别返回 `saved:true` 或 `clipboard:true`。票面使用本机已有剧照或离线绘制的插画和匿名像素头像，不绘制私人备注或短评。

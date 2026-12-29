@@ -25,7 +25,7 @@ from . import avatar
 from .ballot import Ballot
 from .social import Afterglow, Chain
 from .spire_map import Spire
-from . import coop_map, map_signals, room_interactions, spotlight
+from . import coop_map, map_signals, room_interactions, spoiler, spotlight
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
@@ -71,6 +71,7 @@ class Conn:
         self.coop = False
         self.spotlight = False
         self.interactions = self.presence = self.pulse = self.episode_match = self.shield = False
+        self.spoiler = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -159,6 +160,7 @@ class Member:
         self.social = RateLimit(3, 10)
         self.focus = RateLimit(3, 8)
         self.last_pulse = self.last_dub = None
+        self.spoilers = RateLimit(1, 3)
         self.laser = RateLimit(20, 6)
         self.drawing = False
         self.wait_controls = RateLimit(2, 4)
@@ -313,6 +315,7 @@ class Room:
         self.pulses = RateLimit(24, 50)
         self.lasers = RateLimit(72, 32)
         self.dubs = RateLimit(2, 3)
+        self.spoilers = spoiler.Gate()
         self.auto_wait = room_interactions.AutoWait()
         self.pending_pulse = None
         self.streak = 0
@@ -415,6 +418,7 @@ class Server:
             "pulse": self._on_pulse,
             "laser": self._on_interaction,
             "dub": self._on_interaction,
+            "spoiler": self._on_spoiler,
             "auto_wait": self._on_auto_wait,
             "afterglow": self._on_social, "chain": self._on_social,
             "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
@@ -479,6 +483,7 @@ class Server:
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
                        "presence": True, "pulse": True, "episode_match": True, "interactions": True, "shield": True,
+                       "spoiler": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -508,7 +513,7 @@ class Server:
                     continue
                 if msg["t"] in ("pulse", "auto_wait") and len(line) > 256:
                     continue
-                if msg["t"] in ("dub", "laser") and len(line) > (512 if msg["t"] == "dub" else 1024):
+                if msg["t"] in ("dub", "laser", "spoiler") and len(line) > (512 if msg["t"] == "dub" else 1024):
                     continue
                 if handler and conn.member is not None:
                     try:
@@ -556,6 +561,7 @@ class Server:
         conn.presence = msg.get("presence") is True and bool(sid)
         conn.shield = conn.presence and msg.get("shield") is True
         conn.pulse = msg.get("pulse") is True and bool(sid)
+        conn.spoiler = msg.get("spoiler") is True and bool(sid)
         conn.interactions = msg.get("interactions") is True and bool(sid)
         conn.episode_match = msg.get("episode_match") is True and bool(sid)
         conn.afterglow = msg.get("afterglow") is True and bool(sid)
@@ -647,7 +653,7 @@ class Server:
             snapshot = self._without_presence(snapshot)
         elif not conn.shield:
             snapshot = self._without_presence(snapshot, keep_activity=True)
-        for key in ("presence", "pulse", "episode_match", "shield"):
+        for key in ("presence", "pulse", "episode_match", "shield", "spoiler"):
             if getattr(conn, key, False) is True:
                 snapshot[key] = True
         if getattr(conn, "interactions", False) is True:
@@ -1557,8 +1563,23 @@ class Server:
             self._publish_playlist(room, m.name, "chain", False)
         self._publish_social(room, kind)
 
+    def _on_spoiler(self, m, msg):
+        room = m.room
+        if (getattr(m.conn, "spoiler", False) is not True or m.conn.closed
+                or room.members.get(m.name) is not m):
+            return
+        try:
+            data = encode(room.spoilers.publish(m, msg))
+        except BridgeError as err:
+            return self._error(m.conn, err.code.lower(), err.message)
+        for peer in room.members.values():
+            if getattr(peer.conn, "spoiler", False) is True and not peer.conn.closed:
+                peer.conn.send(data)
+
     def _on_chat(self, m, msg):
         text = clean_text(msg.get("text"), MAX_CHAT)
+        if spoiler.reserved(text):
+            return self._error(m.conn, "bad_request", "请用新版桌面端发送防剧透胶囊")
         if text:
             self._broadcast(m.room, {"t": "chat", "from": m.name, "text": text})
 
@@ -1580,6 +1601,7 @@ class Server:
         t = now()
         room.burst = None
         room.pending_pulse = None
+        room.spoilers.pending.clear()
         room.auto_wait.cancel(t)
         room.auto_wait.cooldown = 0
         room.auto_wait.latched.clear()

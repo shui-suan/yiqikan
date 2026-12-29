@@ -456,7 +456,7 @@ class PlaybackTools:
         elif params.keys() == {"a", "b"}:
             a, end = as_pos(params["a"]), as_pos(params["b"])
             duration = as_pos(self.b.m.get("duration"))
-            if a is None or end is None or not duration or not a + .1 <= end <= duration:
+            if a is None or end is None or not duration or end + 1e-9 < a + .1 or end > duration:
                 _bad()
             if not await self._get("seekable"):
                 raise BridgeError("NOT_SEEKABLE", "当前片源不支持循环")
