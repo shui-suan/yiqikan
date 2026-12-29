@@ -289,6 +289,39 @@ def display_row(item, privacy, local_names):
     return row
 
 
+def waiting_hint(page, items):
+    """A paged view needs at most three IDs to know if two remain after excluding the current film."""
+    if len(page["items"]) < len(items):
+        sample = []
+        for row in items:
+            if not row.get("played"):
+                sample.append(str(row["id"]))
+                if len(sample) == 3:
+                    break
+        page["waiting_sample"] = sample
+    return page
+
+
+def roll_offset(items, roll):
+    """Choose locally from a single snapshot. Return only the normal display row via page()."""
+    if (not isinstance(roll, dict) or set(roll) != {"current", "previous"}
+            or any(x is not None and (not isinstance(x, str) or not _ID.fullmatch(x)) for x in roll.values())):
+        raise BridgeError("BAD_REQUEST", "请重新打开片单抽取影片")
+    current, previous = roll["current"], roll["previous"]
+    at, waiting, indices = -1, 0, []
+    for i, item in enumerate(items):
+        if str(item["id"]) == current:
+            at = i
+        elif not item.get("played"):
+            waiting += 1
+            if str(item["id"]) != previous:
+                indices.append(i)
+    if waiting < 2 or not indices:
+        raise BridgeError("STALE_QUEUE", "待看影片不足两部")
+    offset = secrets.choice(indices)
+    return offset, {"count": waiting, "next": offset == at + 1}
+
+
 def _fold(value):
     return unicodedata.normalize("NFKC", value).casefold()
 
@@ -683,10 +716,15 @@ class QueueStore:
     def get(self, item_id):
         return next((it for it in self.load()["items"] if it["id"] == item_id), None)
 
-    def page(self, offset=0, limit=PAGE_ITEMS, data=None, trash=False, *, local_names=False):
+    def page(self, offset=0, limit=PAGE_ITEMS, data=None, trash=False, *, local_names=False, roll=None):
         """Part of the list, small enough for one message."""
         data = data or self._snapshot()
         items = data["trash" if trash else "items"]
+        if roll is not None:
+            if trash:
+                raise BridgeError("BAD_REQUEST", "只能从片单抽取影片")
+            picked, info = roll_offset(items, roll)
+            return dict(self.page(picked, 1, data, local_names=local_names), roll=info)
         offset = min(max(0, as_int(offset) or 0), len(items))
         limit = min(max(1, as_int(limit) or PAGE_ITEMS), PAGE_ITEMS)
         out, size = [], 0
@@ -703,7 +741,7 @@ class QueueStore:
                   "has_more": offset + len(out) < len(items), "items": out}
         if data.get("warning"):
             result["warning"] = data["warning"]
-        return result
+        return result if trash else waiting_hint(result, items)
 
     def search(self, payload, *, local_names=False):
         """Desktop-only, read-only view. Search only strings visible to the user.

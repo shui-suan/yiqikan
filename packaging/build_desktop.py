@@ -24,7 +24,7 @@ SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/market.js", "ui/market.css", "ui/library.js", "ui/series.js", "ui/ballot.js", "ui/kit.js", "ui/metro.js", "ui/metro.css",
          "ui/covers.js", "ui/spot-light.js", "ui/spot.js", "ui/spot.css", "ui/social.js", "ui/social.css", "ui/ending.js", "ui/ending.css", "ui/foley.js", "ui/shield.js", "ui/shield.css", "ui/pulse.js", "ui/pulse.css", "ui/laser.js", "ui/laser.css", "ui/live-room.js", "ui/live-room.css", "ui/presence.js", "ui/presence.css", "ui/spoiler.js", "ui/spoiler.css",
-         "ui/intermission.js", "ui/intermission.css", "ui/bingo.js", "ui/bingo.css", "ui/ticket.js", "ui/diary.js", "ui/diary.css", "ui/nearby.js", "ui/vault.js", "ui/remote.css",
+         "ui/countdown.js", "ui/countdown.css", "ui/intermission.js", "ui/intermission.css", "ui/bingo.js", "ui/bingo.css", "ui/ticket.js", "ui/diary.js", "ui/diary.css", "ui/nearby.js", "ui/vault.js", "ui/remote.css",
          "ui/updater.js", "ui/parts.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/motion.js", "ui/controls.js", "ui/controls.css",
          "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/keys.js", "ui/marks.js", "ui/footprints.js", "ui/footprints.css", "ui/organize.js", "ui/organize.css", "ui/chapters.js", "ui/tune.js", "ui/align.js", "ui/engine.js", "ui/langs.js", "ui/replay.js", "ui/jump.js", "ui/episode.js", "ui/nitro.js", "ui/netcheck.js", "ui/sleep.js", "ui/ui.js",

@@ -163,6 +163,7 @@
         offset: off,
         limit: lim,
         has_more: off + slice.length < sim.queue.length,
+        waiting_sample: sim.queue.filter(x => !x.played).slice(0, 3).map(x => String(x.id)),
         items: slice.map(function (x) { return Object.assign({}, x); }),
       };
     }
@@ -245,6 +246,9 @@
         dub: sim.dub !== false,
         spoiler: sim.spoiler !== false,
         party: sim.party !== false,
+        countdown_available: sim.party !== false,
+        countdown: sim.room.count?.item === sim.room.current_id && sim.room.count
+          ? {...sim.room.count.row, remaining_ms:Math.max(0, sim.room.count.until - Date.now())} : null,
         intermission: sim.room.rest?.item === sim.room.current_id && sim.room.rest
           ? {...sim.room.rest.row, remaining_ms:Math.max(0, sim.room.rest.until - Date.now())} : null,
         bingo: sim.room.bingo && sim.room.bingoItem === sim.room.current_id ? copyOf(sim.room.bingo) : null,
@@ -752,7 +756,7 @@
     }
 
     /** 房间时钟每变一次换个版本号，跟真的一样。 */
-    function tickRoom() { if (!sim.room.room_paused) sim.room.rest = null; sim.room.clock_rev = (sim.room.clock_rev || 0) + 1; }
+    function tickRoom() { sim.room.count = null; if (!sim.room.room_paused) sim.room.rest = null; sim.room.clock_rev = (sim.room.clock_rev || 0) + 1; }
 
     function protect(on) {
       const t = sim.tune ||= DEFAULTS(), v = t.view.tuning, pb = sim.playback;
@@ -1185,6 +1189,14 @@
       }
 
       if (type === "queue.list") {
+        if (p.roll) {
+          const { current, previous } = p.roll;
+          const waiting = sim.queue.filter(x => !x.played && String(x.id) !== current);
+          const choices = waiting.filter(x => String(x.id) !== previous);
+          if (waiting.length < 2) throw new Error("待看影片不足两部");
+          const pos = sim.queue.indexOf(choices[Math.floor(Math.random() * choices.length)]);
+          return { ...queuePage(pos, 1), roll: { count: waiting.length, next: pos === sim.queue.findIndex(x => String(x.id) === current) + 1 } };
+        }
         return queuePage(p.offset, p.limit);
       }
 
@@ -1619,7 +1631,7 @@
       }
       if (type === "control.toggle_pause") {
         sim.playback.paused = !sim.playback.paused;
-        if (sim.room.active && sim.room.following) { sim.room.room_paused = sim.playback.paused; tickRoom(); }
+        if (sim.room.active && sim.room.following) { sim.room.room_paused = sim.playback.paused; tickRoom(); pushRoom(); }
         pushPlayback();
         return { paused: sim.playback.paused };
       }
@@ -1640,6 +1652,7 @@
           if (!canControl) throw { code: "FORBIDDEN", message: "仅房主可控制房间进度" };
           const base = p.mode === "relative" ? sim.room.room_pos : 0;
           const nextRoomPos = Math.max(0, Math.min(dur, base + (Number(p.pos) || 0)));
+          sim.room.count = null;
           sim.room.room_pos = nextRoomPos;
           if (sim.room.following) sim.playback.pos = nextRoomPos;
           pushPlayback();
@@ -1820,6 +1833,7 @@
           return makeRoomPayload();
         }
         if (act === "room.leave") {
+          sim.room.count = null;
           if (sim.playback.shield) { protect(false); pushPlayback(); }
           endChase();
           sim.room.mapping = null;
@@ -1848,6 +1862,26 @@
           const back = Object.assign({ from: sim.room.me, room_session: a.room_session }, a);
           setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
           return { sent: true };
+        }
+        if (act === "room.countdown") {
+          const r = sim.room, state = makeRoomPayload();
+          if (!state.countdown_available || !state.can_control || !r.active || a.room_session !== state.room_session ||
+              a.room_item_id !== String(r.current_id)) throw Error("房间已改变");
+          if (a.op === "cancel" && r.count && r.count.row.id === a.id) r.count = null;
+          else if (a.op === "start" && !r.count && !r.rest && r.room_paused && r.following) {
+            const row = {id:String(++capsuleId), by:r.me, total_ms:3000};
+            const round = r.count = {item:r.current_id, row, until:Date.now() + 3000};
+            setTimeout(() => {
+              if (sim.room !== r || r.count !== round || !r.active || !r.room_paused ||
+                  r.current_id !== round.item || state.room_session !== makeRoomPayload().room_session) return;
+              r.room_paused = false;
+              tickRoom();
+              if (r.following) { sim.playback.paused = false; pushPlayback(); }
+              pushRoom();
+            }, 3000);
+          } else throw Error("倒数已改变");
+          pushRoom();
+          return {sent:true};
         }
         if (act === "room.intermission") {
           const r = sim.room;

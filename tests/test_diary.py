@@ -1,6 +1,6 @@
 """Local, synthetic viewing diaries. No room, network, player or user files."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -97,8 +97,8 @@ class Tickets(unittest.TestCase):
                                       ended_at=datetime(2026, 12, 26, 23, n).timestamp()))
         self.store.archive(ticket(5, kind="file", title="私密.mkv", room="", peers=[],
                                   moments=[], duration_s=61))
-        self.store.archive(ticket(6, title="春日", ended_at=datetime(2026, 1, 1).timestamp()))
-        self.store.archive(ticket(7, ended_at=datetime(2027, 1, 1).timestamp()))
+        self.store.archive(ticket(6, title="春日", ended_at=datetime(2026, 1, 1, 5).timestamp()))
+        self.store.archive(ticket(7, ended_at=datetime(2027, 1, 1, 5).timestamp()))
         raw = self.path.read_bytes()
         report = self.call("recap", value="2026-12")
         stats = report["stats"]
@@ -117,9 +117,38 @@ class Tickets(unittest.TestCase):
         self.call("delete", id=ticket(3)["id"])
         self.assertEqual(self.call("recap", value="2026-12")["top"]["title"], "云海")
 
+    def test_calendar_overnight_cutoff_counts_shared_night_across_years(self):
+        for n, at in enumerate((datetime(2026, 12, 31, 23, 50), datetime(2027, 1, 1),
+                                datetime(2027, 1, 1, 1, 20), datetime(2027, 1, 1, 4, 59, 59),
+                                datetime(2027, 1, 1, 5))):
+            self.store.archive(ticket(n, ended_at=at.timestamp()))
+        dec = self.call("list", month="2026-12")
+        self.assertEqual([r["date"] for r in dec["items"]], ["2026-12-31"] * 4)
+        self.assertEqual(dec["stats"]["nights"], 1)
+        self.assertEqual(dec["months"], [dict(month=m, nights=1) for m in ("2026-12", "2027-01")])
+        self.assertEqual(dec["items"][1]["ended_at"], datetime(2027, 1, 1, 1, 20).timestamp())
+        self.assertEqual(self.call("recap", period="year", value="2026")["stats"]["sessions"], 4)
+        self.assertEqual(self.call("recap", value="2027-01")["stats"]["sessions"], 1)
+        self.assertEqual(self.call("list")["items"][0]["date"], "2027-01-01")
+        with patch("yqk.diary.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2027, 1, 1, 4, 59)
+            self.assertEqual(self.call("recap")["value"], "2026-12")
+            self.assertEqual(self.call("recap", period="year")["value"], "2026")
+
+    def test_legacy_date_preserved_after_update_and_leap_day_boundary(self):
+        night = ticket(ended_at=datetime(2028, 3, 1, 1, 20).timestamp())
+        self.store.archive(night)
+        self.assertEqual(self.call("list")["items"][0]["date"], "2028-02-29")
+        legacy = json.loads(self.path.read_bytes())
+        legacy["items"][0]["date"] = "2028-03-01"
+        self.path.write_bytes(encode(legacy))
+        self.assertEqual(self.call("list")["items"][0]["date"], "2028-03-01")
+        self.assertTrue(self.store.archive(dict(id=night["id"], duration_s=124)))
+        self.assertEqual(self.call("list")["items"][0]["date"], "2028-03-01")
+
     def test_recap_no_records_or_unsafe_fields(self):
         empty = self.call("recap")
-        self.assertEqual((empty["period"], empty["value"]), ("month", datetime.now().strftime("%Y-%m")))
+        self.assertEqual((empty["period"], empty["value"]), ("month", (datetime.now() - timedelta(hours=5)).strftime("%Y-%m")))
         self.assertEqual(empty["stats"]["shared_seconds"], 0)
         self.assertIsNone(empty["top"])
         self.assertFalse(empty["labels"])

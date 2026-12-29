@@ -455,6 +455,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                        "rev": int(st.get("rev") or 0), "by": st.get("by"), "ref": st.get("ref")}
         except (TypeError, ValueError):
             return
+        if self._countdown and (self._launch_rev != self.rs["rev"] or not self.rs["paused"]):
+            self._countdown = None
         self._room_clock_at = now()
         self._take_nitro(st.get("nitro"))
         if live:
@@ -662,6 +664,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _on_private_open(self):
         """The bridge opens something this user asked for. It is his own business
         until he shares it."""
+        if self._countdown and self._countdown["by"] == self.my_name and self._in_room():
+            self.net.send(dict(t="countdown", item=self.current, rev=self._launch_rev,
+                               op="cancel", id=self._countdown["id"]))
         nitro = getattr(self, "_nitro", None)
         if nitro and nitro["count"] and self._on_current():
             self.net.send({"t": "nitro", "item": self.current, "round": nitro["round"],
@@ -1377,6 +1382,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self._spire = state
         elif t in ("laser", "dub") and self._in_room():
             self._receive_gesture(msg)
+        elif t == "countdown" and self._in_room():
+            self._receive_countdown(msg)
         elif t == "party" and self._in_room():
             self._receive_party(msg)
         elif t == "auto_wait" and self._in_room():
@@ -1621,7 +1628,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")
                          or previous.get("kind") == "file" and self._episode_key(previous) != self._episode_key(selected)))
         if self.current != old or replaced:
-            self._rest = self._bingo = None
+            self._rest = self._bingo = self._countdown = None
             if self._spoilers:
                 self._spoilers = spoiler.Inbox()
             if old is not None and self.loaded_item == old and not self.private:
@@ -1928,7 +1935,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.coop = self._desktop
         net.spotlight = self._desktop
         net.interactions = net.pulse = net.presence = net.episode_match = net.shield = self._desktop
-        net.afterglow = net.chain = net.spoiler = net.party = self._desktop
+        net.afterglow = net.chain = net.spoiler = net.party = net.countdown = self._desktop
         # Keyboard/Lua connections do not pass through desktop plugin.call.
         self.bridge.auto_next.cancel()
         self.net = net

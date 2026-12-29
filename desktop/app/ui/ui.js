@@ -122,7 +122,7 @@
     const limit = typeof obj.limit === "number" ? obj.limit : QUEUE_PAGE_LIMIT;
     const hasMore = typeof obj.has_more === "boolean" ? obj.has_more : offset + items.length < total;
     return { rev: obj.rev ?? null, total: total, offset: offset, limit: limit, has_more: hasMore, items: items,
-      warning: typeof obj.warning === "string" ? obj.warning : "" };
+      waiting_sample: obj.waiting_sample, warning: typeof obj.warning === "string" ? obj.warning : "" };
   }
 
   // 后台补名随首页一起送来。只有版本连续、首页顺序没变，才可留下已加载的后几页。
@@ -484,7 +484,8 @@
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
     const organizer = global.YqkOrganize.create({ st, client, esc, icon, syncCall, showToast, dropToast,
-      openDrawer, closeDrawer, renderDrawer, fetchTrashQuietly });
+      openDrawer, closeDrawer, renderDrawer, fetchTrashQuietly, itemLabel, playPersonal: requestQueueSelect,
+      playRoom: id => handleAction("pick-room", { dataset: { id } }) });
     const footprints = global.YqkFootprints?.create({ st, input: elSeek, marks: tools.marks, replay: tools.replay });
 
     // 悬停时说清楚松手会跳到哪、影响谁。
@@ -1513,7 +1514,13 @@
         if (!destroyed) showPlayerStage() ? renderSideBody() : renderLanding();
       } });
     const paintBeat = () => { const slot = elSideBody.querySelector("#yqk-beat-slot"); if (slot) global.YqkKit.put(slot, pulse?.button || ""); };
+    const opening = global.YqkCountdown.create({
+      st, shell: elShell, slot: elVideoSlot, foley, call: syncCall, notify: showToast, laid: notifyLayout,
+      here: () => st.room.following && showPlayerStage() && st.playback.loaded && !st.companion && !st.pip &&
+        st.role !== "panel" && st.playerVisible !== false && !(metro?.visible || spot?.visible || social?.visible || diary?.visible)
+    });
     const rest = global.YqkIntermission.create({
+      opening,
       st, shell: elShell, slot: elVideoSlot, header: elHeader, esc, icon, foley,
       call: syncCall, notify: showToast, laid: notifyLayout,
       here: () => showPlayerStage() && !st.companion && !st.pip && st.role !== "panel" && st.playerVisible !== false &&
@@ -1581,7 +1588,7 @@
       paintBeat();
       presence?.changed();
     }
-    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); diary?.place(); presence?.place(); liveRoom.place(); rest.place(); };
+    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); diary?.place(); presence?.place(); liveRoom.place(); rest.place(); opening.place(); };
     elShell.addEventListener("yqk-layout", placeMetro);
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
@@ -1641,6 +1648,7 @@
       st.room.playlist = page.items.slice();
       st.room.playlistTotal = typeof page.total === "number" ? page.total : page.items.length;
       st.room.playlistRev = page.rev ?? null;
+      st.room.waitingSample = page.waiting_sample;
       if (page.current_id !== undefined) st.room.currentItemId = page.current_id;
       queueMicrotask(showsChanged);
     }
@@ -1746,16 +1754,19 @@
       if ("untrusted" in data) r.untrusted = data.untrusted;
       if ("failed" in data) r.failed = data.failed;
       if (!r.active || r.session !== previousSession || ("current_id" in data && data.current_id !== r.currentItemId)) {
-        r.bingo = r.intermission = null;
+        r.bingo = r.intermission = r.countdown = null;
+        if (!r.active || r.session !== previousSession) r.countdownAvailable = false;
         if (!r.active || r.session !== previousSession) r.party = false;
       }
       if (data.current_id !== undefined) r.currentItemId = data.current_id;
       if (r.active && "party" in data) r.party = data.party === true;
+      if (r.active && "countdown_available" in data) r.countdownAvailable = data.countdown_available === true;
+      if ("countdown" in data) r.countdown = r.countdownAvailable && data.countdown || null;
       if ("bingo" in data) r.bingo = r.party && data.bingo || null;
       if ("intermission" in data) r.intermission = r.party && data.intermission || null;
       if (Array.isArray(data.members)) r.members = data.members.slice();
       if (Array.isArray(data.playlist)) setRoomPage({
-        items: data.playlist, total: data.playlistTotal ?? data.count, rev: data.playlistRev,
+        items: data.playlist, total: data.playlistTotal ?? data.count, rev: data.playlistRev, waiting_sample: data.waitingSample,
       });
       if (Array.isArray(data.items)) setRoomPage(data);
       if (Array.isArray(data.chat)) r.chat = capsules.merge(data.chat);
@@ -1816,6 +1827,7 @@
         st.listScope = "personal";
         if (st.sideTab === "room") st.sideTab = "list";
       }
+      opening.changed();
       rest.changed();
       global.YqkBingo?.sound(r, foley);
       bingoView?.changed();
@@ -2085,6 +2097,11 @@
         const previous = st.playback;
         const previousItem = previous.item_id;
         applyPlayback(payload);
+        if (st.room.countdownAvailable && (previous.paused !== st.playback.paused || previous.ready !== st.playback.ready ||
+            previous.buffering !== st.playback.buffering || previous.ended !== st.playback.ended)) {
+          rest.paint();
+          if (st.sideTab === "room") renderSideBody();
+        }
         if (previous.shield !== st.playback.shield) shield.sync();
         if (previous.ended !== st.playback.ended || previous.ready !== st.playback.ready || wasLoaded !== st.playback.loaded || previousItem !== st.playback.item_id || st.playback.ended && JSON.stringify(previous.ending_next || null) !== JSON.stringify(st.playback.ending_next)) queueMicrotask(showsChanged);
         else if (st.room.spotlight) spot?.tick();
@@ -2150,6 +2167,7 @@
         }
         libraryView?.changed();
         if (payload.current_id !== undefined) st.currentId = payload.current_id;
+        if (st.drawer?.type === "roll") renderDrawer(false);
         renderSideBody();
         if (!showPlayerStage()) renderLanding();
       } else if (type === "library.disconnected") {
@@ -2299,6 +2317,7 @@
           presence?.changed();
         } else if (name === "room.playlist") {
           if (Array.isArray(data.items)) setRoomPage(data);
+          if (st.drawer?.type === "roll") renderDrawer(false);
           renderStageBanner();
           renderSideBody();
           if (!showPlayerStage()) renderLanding();
@@ -3252,6 +3271,7 @@
             '<div class="yqk-list-head">' +
               tabsHtml +
               '<div class="yqk-list-head-ops">' +
+                organizer.rollEntry(scope) +
                 (scope === "personal" ? findButton : "") +
                 (scope === "room" && st.room.ballot?.phase === "open"
                   ? '<button type="button" class="yqk-btn sm lit" data-act="drawer-ballot">' + icon("vote", 14) + '投票中</button>' : "") +
@@ -3790,6 +3810,7 @@
       };
 
       if (d.type === "tidy") return head("整理我的片单") + organizer.body(d);
+      if (d.type === "roll") return head("随手抽一部") + organizer.rollBody(d);
       if (d.type === "vault") return '<section class="yqk-vault" aria-label="私有片库"></section>';
       if (d.type === "open") {
         return (
@@ -4212,6 +4233,7 @@
       }
       if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
       const nextKey = JSON.stringify([
+        st.drawer.type === "roll" ? organizer.rollKey(st.drawer.scope) : null,
         st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.type === "share" ? st.drawer.item_id : st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
         !!st.room.invite, st.prefs.end, st.prefs.follow, st.prefs.seek_step, st.prefs.rewind_seen, st.theme, st.role, st.docked,
         st.trash.scope, st.trash.personal.total, st.trash.room.total, st.trash.confirmClear,
@@ -4768,6 +4790,7 @@
                 '</div>'
               : '<div class="yqk-scope-tabs"><span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span></div>') +
             '<div class="yqk-list-head-ops">' +
+              organizer.rollEntry(showRoom ? "room" : "personal") +
               (showRoom ? (spot?.busy ? "" : metro?.strip() || "") : findButton) +
               (!showRoom ? organizer.entry() : "") +
               '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + (showRoom ? "room" : "personal") + '" title="' + (showRoom ? "房间回收站" : "回收站") + '">' +
@@ -5005,7 +5028,8 @@
       const valAttr = target && target.dataset ? target.dataset.value : "";
       if (act === "shield") return shield.toggle();
       if (act === "rewind-ack") return acknowledgeRewind();
-      if (act === "play-next" || act === "queue-tidy" || act.startsWith("tidy-")) return organizer.press(act, id, scopeAttr);
+      if (act === "queue-roll" || act.startsWith("roll-") || act === "play-next" || act === "queue-tidy" || act.startsWith("tidy-"))
+        return organizer.press(act, id, scopeAttr);
       if (act.startsWith("spot-")) {
         dropToast(act);
         return spot?.press(act.slice(5), id);
@@ -6201,6 +6225,7 @@
         if (libraryView) libraryView.destroy();
         vaultView?.destroy();
         if (seriesView) seriesView.destroy();
+        opening.destroy();
         rest.destroy();
         bingoView?.destroy();
         if (ballotView) ballotView.destroy();

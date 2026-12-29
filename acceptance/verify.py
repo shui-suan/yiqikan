@@ -54,7 +54,7 @@ def programs(group, env):
         yield test("multi", "--strict")
     if group == "web":
         for name in ("bridge.test.mjs", "browser-send.test.mjs", "browser-panel.cjs", "desktop-ui.cjs", "remote-ui.cjs", "avatar-market.cjs",
-                     "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "together.cjs", "footprints.cjs", "organize.cjs", "shield.cjs", "mood.cjs", "foley.cjs", "spoiler.cjs", "bingo.cjs", "intermission.cjs", "skip.cjs", "clips.cjs", "ticket.cjs", "diary-moments.cjs", "wave.cjs", "laser.cjs", "recap.cjs", "replay-studio.cjs"):
+                     "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "together.cjs", "footprints.cjs", "organize.cjs", "shield.cjs", "mood.cjs", "foley.cjs", "spoiler.cjs", "bingo.cjs", "intermission.cjs", "countdown.cjs", "roll.cjs", "skip.cjs", "clips.cjs", "ticket.cjs", "diary-moments.cjs", "wave.cjs", "laser.cjs", "recap.cjs", "replay-studio.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",
@@ -139,6 +139,7 @@ def programs(group, env):
         yield desktop("moments")
         yield desktop("ergonomics")
         yield desktop("capsules")
+        yield desktop("premiere")
         yield desktop("party")
         yield desktop("cinema")
         yield desktop("relay")
@@ -150,6 +151,7 @@ def programs(group, env):
         yield desktop("local")
         yield desktop("subtitle_room")
     if group == "single":
+        yield "desktop_premiere_single", desktop("premiere", "--single")[1], {}
         yield "desktop_party_single", desktop("party", "--single")[1], {}
         yield "desktop_capsules_single", desktop("capsules", "--single")[1], {}
         yield "desktop_cinema_single", desktop("cinema", "--single")[1], {}

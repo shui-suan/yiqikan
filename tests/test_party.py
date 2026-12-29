@@ -20,7 +20,7 @@ GAME = dict(op="start", theme="daily", cells=["说到第%d次" % n for n in rang
 KEY = "0123456789abcdef"
 
 
-class Wire(unittest.TestCase):
+class Wire(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.server = Server()
         self.host, self.b, self.c, self.legacy = self.join("h"), self.join("b"), self.join("c"), self.join("old", False)
@@ -35,7 +35,7 @@ class Wire(unittest.TestCase):
 
     def join(self, name, flag=True):
         c = Conn(None, Mock())
-        msg = dict(name=name, sid=name + "_SID", room="room", v=PROTO_VERSION, party=flag)
+        msg = dict(name=name, sid=name + "_SID", room="room", v=PROTO_VERSION, party=flag, countdown=flag)
         self.assertTrue(self.server._accept_hello(c, msg, "nonce"))
         return c.member
 
@@ -52,6 +52,119 @@ class Wire(unittest.TestCase):
             if data["t"] == tag:
                 out.append(data)
         return out
+
+    def launch(self, who=None):
+        m = who or self.host
+        self.server._on_ctl(m, dict(op="pause", pos=7))
+        self.server._on_report(m, dict(item=5, rev=self.room.rev, paused=True, synced=True, pos=7))
+        self.count(m)
+        self.assertIsNotNone(self.room.countdown)
+        return self.room.countdown
+
+    def count(self, m, **change):
+        message = dict(t="countdown", op="start", item=self.room.current, rev=self.room.rev)
+        message.update(change)
+        self.server._handlers["countdown"](m, message)
+
+    async def test_launch_standard_play_legacy_and_late_join(self):
+        self.assertNotIn("countdown", self.drain(self.legacy, "room")[0])
+        self.assertTrue(self.drain(self.host, "room")[0]["countdown"])
+        launch = self.launch()
+        before = self.room.rev
+        self.assertTrue(self.room.paused)
+        self.assertFalse(self.drain(self.legacy, "countdown"))
+        for m in (self.b, self.join("late")):
+            [packet] = self.drain(m, "countdown")
+            self.assertTrue(party.valid_countdown(packet))
+            self.assertEqual(packet["id"], launch.id)
+            self.assertTrue(0 < packet["remaining_ms"] <= 3000)
+        with patch("yqk.server.now", return_value=launch.until):
+            self.server._finish_countdown(launch)
+            self.server._finish_countdown(launch)
+        self.assertFalse(self.room.paused)
+        self.assertIsNone(self.room.countdown)
+        self.assertEqual(self.room.rev, before + 1)
+        self.assertEqual(self.room.pos, 7)
+        [packet] = self.drain(self.b, "countdown")
+        self.assertEqual(packet["remaining_ms"], 0)
+        [state] = self.drain(self.legacy, "state")
+        self.assertEqual((state["cause"], state["by"], state["pos"]), ("play", self.host.name, 7))
+
+    async def test_countdown_membership_permission_stale_timer_and_rate(self):
+        self.count(self.host)
+        self.assertIsNone(self.room.countdown)
+        self.room.control_mode = "host"
+        launch = self.launch()
+        self.count(self.b, op="cancel", id=launch.id)
+        self.count(self.host, op="cancel", id="0"*16)
+        self.count(self.host, op="cancel", id=launch.id, extra=1)
+        self.assertIs(self.room.countdown, launch)
+        self.count(self.host, op="cancel", id=launch.id)
+        self.assertTrue(launch.handle.cancelled())
+        self.assertTrue(self.room.paused)
+        self.assertIsNone(self.room.countdown)
+        self.count(self.legacy)
+        self.count(self.b)
+        for change in (dict(op="play"), dict(item=6), dict(rev=True), dict(item=5.0),
+                       dict(rev=self.room.rev - 1), dict(by="else"), dict(seconds=3)):
+            self.count(self.host, **change)
+        self.assertIsNone(self.room.countdown)
+        self.count(self.host)
+        self.server._finish_countdown(launch)
+        self.count(self.host, op="cancel", id=launch.id)
+        self.assertIsNotNone(self.room.countdown)
+        self.room.control_mode = "free"
+        self.count(self.b, op="cancel", id=self.room.countdown.id)
+        self.assertIsNone(self.room.countdown)
+        self.count(self.host)
+        self.count(self.host, op="cancel", id=self.room.countdown.id)
+        self.count(self.host)
+        self.assertIsNone(self.room.countdown)
+
+    async def test_countdown_aborted_by_room_actions(self):
+        for f in (lambda: self.server._on_ctl(self.legacy, dict(op="seek", pos=15)),
+                  lambda: self.server._on_ctl(self.b, dict(op="pause", pos=10)),
+                  lambda: self.server._on_ctl(self.b, dict(op="rate", pos=10, rate=1.5)),
+                  lambda: self.server._on_policy(self.host, dict(mode="host")),
+                  lambda: self.server._on_report(self.host, dict(view="away", rev=self.room.rev)),
+                  lambda: self.server._on_report(self.host, dict(item=5, rev=self.room.rev, buffering=True)),
+                  lambda: self.server._set_current(self.room, 6, "h"),
+                  lambda: self.server._leave(self.host.conn),
+                  lambda: self.send(self.b, REST),
+                  lambda: self.join("h")):
+            self.setUp()
+            launch = self.launch()
+            f()
+            self.assertIsNone(self.room.countdown)
+            self.server._finish_countdown(launch)
+            self.assertTrue(self.room.paused)
+        self.setUp()
+        launch = self.launch()
+        self.play()
+        before = self.room.rev
+        self.server._finish_countdown(launch)
+        self.assertFalse(self.room.paused)
+        self.assertEqual(self.room.rev, before)
+
+    async def test_countdown_requires_ready_vod_and_fresh_clock(self):
+        self.server._on_ctl(self.host, dict(op="pause", pos=1))
+        self.count(self.host)
+        self.assertIsNone(self.room.countdown)
+        self.server._on_report(self.host, dict(item=5, rev=self.room.rev, paused=True, pos=1))
+        for name in ("live", "ended"):
+            setattr(self.room, name, True)
+            self.count(self.host)
+            self.assertIsNone(self.room.countdown)
+            setattr(self.room, name, False)
+        self.room.auto_wait.revision = self.room.rev
+        self.count(self.host)
+        self.assertIsNone(self.room.countdown)
+        self.room.auto_wait.revision = None
+        launch = self.launch()
+        with patch("yqk.server.now", return_value=launch.until+2):
+            self.server._finish_countdown(launch)
+        self.assertTrue(self.room.paused)
+        self.assertIsNone(self.room.countdown)
 
     def test_negotiation_owner_return_and_quiet_legacy(self):
         self.assertNotIn("party", self.drain(self.legacy, "room")[0])
@@ -211,6 +324,48 @@ class Desktop(unittest.IsolatedAsyncioTestCase):
         s.rs.update(pos=9, rev=3, paused=True)
         self.msg = dict(t="party", item=5, bingo=None, bell=None, intermission=dict(
             id=KEY, by="b", kind="food", total_ms=120000, remaining_ms=101000))
+
+    async def test_countdown_bridge_permissions_and_clock(self):
+        s = self.s
+        args = dict(op="start", room_session="session", room_item_id="5")
+        self.assertFalse(s.get_ui_state()["countdown_available"])
+        with self.assertRaises(BridgeError):
+            await s.on_call("room.countdown", args)
+        s._room_features(dict(countdown=True))
+        self.assertTrue(s.get_ui_state()["countdown_available"])
+        s.owner, s.my_name, s.control_mode = "a", "b", "host"
+        with self.assertRaises(BridgeError):
+            await s.on_call("room.countdown", args)
+        s.control_mode = "free"
+        with self.assertRaises(BridgeError):
+            await s.on_call("room.countdown", args)
+        s.m["pause"] = s.bridge.frame_ready = True
+        s.bridge.pos = 9
+        s.net.server_now.return_value = 100
+        for bad in (dict(op="cancel"), dict(room_session="old"), dict(room_item_id=5), dict(until=0)):
+            with self.assertRaises(BridgeError):
+                await s.on_call("room.countdown", dict(args, **bad))
+        s.net.send.assert_not_called()
+        await s.on_call("room.countdown", args)
+        s.net.send.assert_called_with(dict(t="countdown", item=5, rev=3, op="start"))
+        packet = dict(t="countdown", item=5, rev=3, id=KEY, by="a", until=102.5, remaining_ms=3000)
+        for bad in (dict(item=6), dict(rev=2), dict(id="wrong"), dict(by="unknown"), dict(remaining_ms=3001),
+                    dict(remaining_ms=True), dict(extra=0), dict(until=float("nan")), dict(until=99)):
+            await s._on_server(dict(packet, **bad))
+        self.assertIsNone(s.get_ui_state()["countdown"])
+        with patch("yqk.plugins.room_extras.now", return_value=1):
+            await s._on_server(packet)
+            s._changed()
+        s.ctx.emit_plugin_event.reset_mock()
+        with patch("yqk.plugins.room_extras.now", return_value=2):
+            self.assertEqual(s.get_ui_state()["countdown"],
+                             dict(id=KEY, by="a", total_ms=3000, remaining_ms=1500))
+            s._changed()
+            s.ctx.emit_plugin_event.assert_not_called()
+            await s.on_call("room.countdown", dict(args, op="cancel", id=KEY))
+            s.net.send.assert_called_with(dict(t="countdown", item=5, rev=3, id=KEY, op="cancel"))
+            await s._on_server(dict(packet, remaining_ms=0))
+            self.assertIsNone(s.get_ui_state()["countdown"])
 
     async def test_session_legacy_and_invalid_outbound(self):
         s = self.s

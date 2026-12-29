@@ -2,7 +2,7 @@
 (function (global) {
   "use strict";
   const kinds = { water:"倒水", food:"拿外卖", wc:"去洗手间", stretch:"伸懒腰" };
-  function create({ st, shell, slot, header, esc, icon, foley, call, notify, laid, here, redraw }) {
+  function create({ opening, st, shell, slot, header, esc, icon, foley, call, notify, laid, here, redraw }) {
     const r = st.room, bar = document.createElement("div");
     bar.id = "yqk-intermission";
     bar.dataset.videoHole = "";
@@ -28,7 +28,7 @@
         (r.clock?.paused && r.canControl !== false ? '<button type="button" data-act="room-go-on">继续播放</button>' : "");
     }
     function markup(at) {
-      if (!available()) return "";
+      if (!available()) return opening.entry();
       const open = at === where, text = line(), game = r.bingo;
       const button = '<button type="button" class="yqk-btn plain sm" data-rest="open" aria-expanded="' + open + '">' +
         icon("cup",15) + "中场休息</button>";
@@ -37,7 +37,7 @@
       const pick = (key, label) => '<button type="button" data-rest="' + key + '" aria-pressed="' + (key === kind) + '">' + label + '</button>';
       return '<div class="yqk-party" data-rest-place="' + at + '">' +
         (text ? '<div class="br-line">' + icon(returned ? "bell" : "cup",16) + text + '</div>' : "") +
-        '<div class="br-entries">' + (text ? "" : button) + bingo + '</div>' +
+        '<div class="br-entries">' + (r.countdown || text ? "" : button) + bingo + opening.entry() + '</div>' +
         (!text && open ? '<div class="br-pick"><div>' + Object.entries(kinds).map(p=>pick(...p)).join("") +
           '</div><div class="br-minutes">' + [2,5,10].map(m => '<button type="button" data-rest="start" data-minutes="' +
             m + '">' + m + ' 分钟</button>').join("") + '</div><small>' +
@@ -93,6 +93,7 @@
       playing = r.clock?.paused;
       scene = key;
       clearInterval(timer);
+      if (r.countdown) where = "";
       if (a) {
         until = performance.now() + a.remaining_ms;
         timer = setInterval(tick, 250);

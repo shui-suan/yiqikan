@@ -499,7 +499,8 @@ check("首页那一条写着上次和谁看了什么，点开是月历，点那�
   assert.match(await p.locator(".dy-night h3").innerText(), /12 月 28 日 周一/, "先摊开最近的那晚");
   await press(p, "day", "2026-12-26");
   assert.deepEqual(await p.locator(".dy-night .dy-face > b").allInnerTexts(), ["海边的录像厅", "海边的录像厅", "海边的录像厅"]);
-  assert.match(await p.locator(".dy-night .dy-ticket").first().innerText(), /00:41 散场/, "过了零点还算前一晚");
+  assert.match(await p.locator(".dy-night .dy-ticket").first().innerText(), /次日 00:41 散场/, "过了零点还算前一晚，仍显示真实散场时间");
+  assert.doesNotMatch(await p.locator(".dy-night .dy-ticket").last().innerText(), /次日/, "同晚的早场不加跨日标记");
   await press(p, "month", "2026-11");
   await p.waitForFunction(() => document.querySelectorAll(".dy-day").length === 30);
   assert.equal(await p.locator(".dy-day.has").count(), 3);

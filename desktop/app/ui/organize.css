@@ -25,6 +25,39 @@
 .yqk-tidy-option:enabled :is(strong, svg) { color: var(--yqk-accent); }
 .yqk-tidy > div { display: flex; gap: 8px; justify-content: end; }
 
+/* 小面板只留一颗骰子。窄到放不下时整排动作折行，片单名不拆字。 */
+.yqk-list-head:has(.yqk-roll-draw) { container-type: inline-size; flex-wrap: wrap; }
+.yqk-list-head:has(.yqk-roll-draw) .yqk-scope-tabs { white-space: nowrap; }
+.yqk-list-head .yqk-btn.yqk-roll-draw { padding: 0 6px; color: var(--yqk-accent-text); }
+.yqk-roll-draw svg { transform: rotate(-12deg); }
+@container (max-width: 495px) {
+  .yqk-roll-draw span { display: none; }
+  .yqk-list-head .yqk-btn.yqk-roll-draw { width: 27px; padding: 0; }
+}
+@container (max-width: 360px) {
+  .yqk-list-head:has(.yqk-roll-draw) .yqk-scope-tabs { gap: 9px; }
+  .yqk-list-head:has(.yqk-roll-draw) .yqk-list-head-ops { margin-inline-start: auto; gap: 0; flex-wrap: wrap; }
+}
+.yqk-roll { display: grid; gap: 12px; }
+.yqk-roll-ticket {
+  display: grid; gap: 11px; padding: 17px 18px 20px; position: relative;
+  border-radius: 13px; border: 1px solid var(--yqk-line-strong);
+  background: radial-gradient(ellipse at 100% 0, var(--yqk-accent-soft), transparent 76%),
+    linear-gradient(135deg, var(--yqk-accent-soft), var(--yqk-surface-card));
+}
+.yqk-roll-ticket::before {
+  content: ""; position: absolute; top: 19px; right: 16px; width: 50px; height: 8px;
+  background: radial-gradient(circle, currentColor 1.6px, transparent 2px) 0 0 / 10px 8px;
+  color: var(--yqk-accent-text); opacity: .6;
+}
+.yqk-roll-ticket small { color: var(--yqk-accent-text); font-weight: 600; font-size: 12px; }
+.yqk-roll-title { font-size: 19px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+.yqk-roll-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.yqk-roll-actions .yqk-btn { padding-inline: 4px; }
+.yqk-roll-foot { display: flex; align-items: center; gap: 4px; justify-content: space-between; }
+.yqk-roll-foot small { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-xs); }
+.yqk-roll-foot .yqk-btn { color: var(--yqk-accent-text); }
+
 /* 复用顶栏居中的空位，视频、弹幕、字幕都沿用原来的边界。 */
 .yqk-rewind-space { flex: 1 1 0; min-width: 0; container-type: inline-size; }
 #yqk-rewind-hint:not([hidden]) {

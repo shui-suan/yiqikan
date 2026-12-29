@@ -11,6 +11,7 @@ from yqk import queue_store as Q
 from yqk.bridge import Bridge
 from yqk.common import BridgeError
 from yqk.config import Config
+from yqk.plugins.room_api import RoomApi
 
 
 def url(name):
@@ -210,6 +211,49 @@ class Tidy(unittest.TestCase):
 
 
 class DesktopTidy(unittest.IsolatedAsyncioTestCase):
+    async def test_draw_from_unloaded_tail_without_side_effects(self):
+        with tempfile.TemporaryDirectory() as root:
+            b = Bridge("yiqikan-desktop-test", Config(), data_dir=root)
+            rows = [dict(url(str(i)), played=i < 997) for i in range(1000)]
+            now, a, c = b.store.add(rows)["ids"][-3:]
+            b.item_id = now
+            before = Path(b.store.path).read_bytes()
+            page = await b.command("queue.list", {}, "entry:desktop")
+            self.assertEqual(page["waiting_sample"], [now, a, c])
+            self.assertTrue(all(it["played"] for it in page["items"]))
+            for previous, winner, is_next in [(a, c, False), (c, a, True)]:
+                req = {"roll": dict(current=now, previous=previous)}
+                got = await b.command("queue.list", req, "entry:desktop")
+                self.assertEqual(got["roll"], {"count": 2, "next": is_next})
+                self.assertEqual([it["id"] for it in got["items"]], [winner])
+                self.assertEqual(got["rev"], page["rev"])
+            self.assertEqual(Path(b.store.path).read_bytes(), before)
+            self.assertEqual(b.item_id, now)
+            for roll in [True, {}, {"current": 1, "previous": None}, {"current": None, "previous": "../x"}]:
+                with self.assertRaises(BridgeError):
+                    b.store.page(roll=roll)
+            with self.assertRaises(BridgeError):
+                Q.roll_offset(rows[:-1], dict(current=now, previous=None))
+
+    async def test_room_draw_reads_only_local_snapshot_and_requires_same_session(self):
+        room = RoomApi.__new__(RoomApi)
+        room._room_session = "session"
+        room._in_room = lambda: True
+        room.my_name, room.current, room._playlist_rev = "a", 85, 4
+        room.items = [dict(url(str(i)), id=i, played=i < 85) for i in range(1, 88)]
+        args = dict(room_session="session", roll={"current": "85", "previous": "86"})
+        got = await room._do_playlist(args)
+        self.assertEqual(got["waiting_sample"], ["85", "86", "87"])
+        self.assertEqual(got["roll"], {"count": 2, "next": False})
+        self.assertEqual([row["id"] for row in got["items"]], [87])
+        self.assertEqual([row["id"] for row in room.items], list(range(1, 88)))
+        self.assertEqual(room.current, 85)
+        with self.assertRaises(BridgeError):
+            await room._do_playlist(dict(args, room_session="expired"))
+        room.current = 86
+        with self.assertRaises(BridgeError):
+            await room._do_playlist(args)
+
     async def test_desktop_only_and_pending_selection_invalidated(self):
         with tempfile.TemporaryDirectory() as root:
             b = Bridge("yiqikan-desktop-test", Config(), data_dir=root)

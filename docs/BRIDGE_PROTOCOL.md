@@ -264,6 +264,8 @@
 
 ### 长列表翻页与一致性
 
+个人片单 `queue.list` 与房间 `room.playlist` 的本机分页可附 `waiting_sample`（前三个未播条目 ID），用于排除当前项后判断是否至少还有两部待看。整表加载时页面本地抽取；分页时可传 `roll:{current,previous}`（当前及上次抽中项的字符串 ID，无则 null，房间请求仍带 `room_session`）。从完整片单中排除已播、当前和上次抽中项，返回普通单条展示页及 `roll:{count,next}`（候选总数和是否已在下一位）。抽取不联网、不改变顺序。播放和重排另走标准受控命令。
+
 个人片单的 `queue.list` 和房间插件的 `room.playlist`、`room.trash_list` 都返回 `items`、`total`、`offset`、`has_more` 和 `rev`。个人回收站 `queue.trash.list` 传入 `paged: true` 可取相同字段，省略则保持旧版的 `items`、`total`。写入回收站的操作也支持该选项。页长受条数和字节数约束，下一次请求的 `offset` 等于已收到的实际条目数。不要将第一页长度作为总数或直接累加 50。
 
 只合并同一份订阅中版本号、总数相同且起始下标连续的页面。若版本不同，从零重读。收到新的首页、退房或重新连接后，丢弃之前尚未返回的后续页。房间版本号只在本机同步插件生命周期内用于比较，同一房间的两位观众不能据此比较谁的数据更新。
@@ -375,12 +377,12 @@ Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息
 `hello.snapshot.player.capabilities.diary === true` 时可用。以下是直接桥命令。订阅 `history` 主题的 `diary.updated {revision}` 后重读列表。本机索引 `data/diary.json` 默认开启，最多 500 张，索引上限 2 MiB。可选剧照单独保存在 `data/diary-posters/`，最多 500 × 32 KiB。两者均随个人资料备份迁移。勿将自动记录视作云同步或聊天记录。
 
 - `diary.list {month?, query?, limit?, offset?}` 接受 `YYYY-MM`、片名或同行昵称关键词（至多 60 字）、1–100 条（默认 60）、偏移 0–500。没有月份和关键词时显示最近有记录的月份。响应含 `enabled, month, months:[{month,nights}], stats, items, has_more`。统计 `sessions, hours, resonance_count, films, seconds, resonance, nights` 基于完整筛选结果。单页另有字节上限，下一页用实际返回条数递增偏移。
-- 摘要含 `id, date, ended_at, title, kind, duration_s, room, peers, marks, poster`。日期为当时的本地日期，时间戳单位为秒。个人票的 `room`、`peers` 为空。`marks` 为 `said, relay, stops, resonance, high` 计数。`diary.get {id}` 另含 `film_s, afterglow:[{by,mood,text}], relay:[{by,title}], metro:{rode,missed}, moments:[{pos,kind,peers?}]`。仅保存已揭晓的短评。同频与高能合计最多 60 个，优先保留同频。`resonance` 为记票时已加打板偏移的本机秒数，`high` 为本机高能书签秒数，不收集备注。
+- 摘要含 `id, date, ended_at, title, kind, duration_s, room, peers, marks, poster`。新票的 `date` 按散场地本地时间减 5 小时取日期，00:00–04:59 归前一晚，月历、月度及年度统计沿用该日期。旧票保留原日期。`ended_at` 为实际散场时间戳（秒），跨夜时票面标注次日。个人票的 `room`、`peers` 为空。`marks` 为 `said, relay, stops, resonance, high` 计数。`diary.get {id}` 另含 `film_s, afterglow:[{by,mood,text}], relay:[{by,title}], metro:{rode,missed}, moments:[{pos,kind,peers?}]`。仅保存已揭晓的短评。同频与高能合计最多 60 个，优先保留同频。`resonance` 为记票时已加打板偏移的本机秒数，`high` 为本机高能书签秒数，不收集备注。
 - `diary.poster {id}` 只读取本机已有的对应票图，返回 `{id,image}`。`image` 为去除 APP、EXIF、注释后不超过 32 KiB 的 JPEG 的 data URL，缺图或校验失败为空字符串。归档后异步取图，`poster:true` 表示已写入。接到 `diary.updated` 时可刷新已打开的票。没有图片时请保留文字海报。取图限符合条件的本机视频帧（允许显示本机文件名）与受信任的 B 站、YouTube 公开封面，不透传网址或播放凭据，跳过直播、私有片库和替代片源。
 - `player.capabilities.diary_revisit` 为真时，先发 `diary.revisit {id,kind,pos}`，参数取自本票的高能或同频记录。只在个人片单和已启用的观看历史中查找同一媒体。匹配返回 `{available:true,source:"queue"|"history",pos}`。用户确认后用原参数加 `confirm:true` 再次匹配，成功返回与 `history.resume` 一致的加载结果，仅本机播放。直播、私有片库、替代片源、旧票无标识、文件被替换或已无法匹配时返回 `{available:false}`。参数中不能指定文件、网址或未收录的时间点。索引内的匹配摘要不随命令、房间或纪念文本返回。
 - `diary.export {id}` 返回 `{markdown}`，隐藏本机及私有片库标题，移除署名并遮盖已知昵称和房间名。短评可能包含个人描述，分享前仍需预览。票夹本身可含昵称、房间名和本机纯文件名，不向房间发送。仅允许安全的公开标题，隐藏路径、链接与替代文件名。
 - `diary.delete {id}` 返回 `{id,deleted:true}`。记录不存在时为 `NOT_FOUND`。撕票或达到保留上限时一并回收对应剧照，迟到的图片回调不能重建已删除的票。`diary.prefs {enabled}` 只接受布尔值，关闭时丢弃未归档记录，保留既有票根。
-- 自然播完、切换或关闭时累计有效播放满 30 秒，或同看期间收到已揭晓短评、接龙路径、专线行程或同频点时归档。短片自然播完有画面也会保存。按实际推进的播放时间计时，暂停、缓冲、拖动跳跃和时钟冻结不累计。上一部的短评可在下一部播放时回填，离房清空关联。
+- 切换或关闭时检查有效播放时长。片长至少 5 分钟时，看满 180 秒或片长的 20% 即收票。短于 5 分钟须同时满足 30 秒和片长的 25%。未知片长及直播按 180 秒计。自然播完的有效点播、同频或已揭晓的短评可直接收票。接龙与专线路径随符合条件的票保存，单独同步历史路径不会收票。按实际推进的播放时间计时，暂停、缓冲、拖动跳跃和时钟冻结不累计。上一部的短评可在下一部播放时回填，离房清空关联。
 
 ### 本机月度与年度回顾
 
@@ -1073,6 +1075,19 @@ mpv、VLC、MPC-HC 和 MPC-BE 均走同一接口。仅在 `player.capabilities.n
 - 本机文件按所在目录和集数前缀区分剧集，无法识别集数的文件共用该目录的独立分组。B 站同一 BV / av 的分 P、ss 系列页、YouTube 带 PL 列表编号的链接按相应标识匹配。忽略其他网址和参数。桌面只收秒数，不能传路径、网址或指定摘要。仅在本机 `series-memory.json` 保存 SHA-256 分组摘要和秒数，最多保留最近更新的 400 组。
 - 进入记忆区间后，页面只提示。点击后发 `control.skip_intro {entry, remembered: "intro" | "outro", scope?, room_session?, room_item_id?}`，不能同时传 `seconds` 或 `smart`。后端复核当前影片、内置章节、范围和记忆，失效时不回退到固定秒数。片头跳到正片，片尾跳到结束前约一秒，避免直接越过片尾。若本机另有下一集候选，独立的「下一集」沿用 `control.next_episode`。
 - 两种跳转均沿用 `control.undo_seek` 的时限和校验。默认 `personal` 只跳自己，房间内须携带会话和当前条目 ID。仅有控权且跟播时可主动选 `room`，按打板偏移换算一次后发送公共进度。房间不会收到分组摘要或记忆设置。
+
+## 3-2-1 同步开演
+
+桌面端仅在 `room.state.countdown_available === true` 时提供倒数。原有直接播放按钮保持原行为。通过 `plugin.call` 调用 `sync` 的 `room.countdown`，始终带当前 `room_session` 和字符串 `room_item_id`。返回 `{sent:true}` 后等服务端确认。
+
+| 其余参数 | 条件与效果 |
+| --- | --- |
+| `{op:"start"}` | 有控权、正在跟播且本机就绪的成员可以在点播暂停时发起。片尾、直播、中场休息、自动等缓冲或已有倒数时不可发起。每房最多连续发起 3 次，之后每 2 秒补 1 次。 |
+| `{op:"cancel",id}` | 任意有控权成员都能取消当前倒数。只接受本轮 ID，取消不消耗发起次数。 |
+
+`room.state.countdown` 为 `null` 或 `{id,by,total_ms:3000,remaining_ms}`。桥会按房间时钟补偿传输时间，未校时时用收到的剩余毫秒数。页面以单调时钟本地递减，同一轮同一拍只提示一次，归零不自行发播放命令。手动控制播放、换片、更改控制策略、中场休息、发起人离房或转为私看均会中止。其他成员离房只清除本机提示。
+
+房间协议 1 通过 `welcome / hello / room` 协商布尔能力 `countdown`，未协商的客户端不会收到倒数包。独立 `t:"countdown"` 请求带当前 `item`、`rev` 和操作参数，服务端消息带 `item,rev,id,by,until,remaining_ms`，`until` 是服务器单调时间，剩余 0 表示撤下提示。归零时再次校验发起人、控权、当前影片、时钟版本和就绪报告，超时失效。通过后只发送一次标准同步播放，旧版也照常起播。
 
 ## 中场休息与看片宾果
 

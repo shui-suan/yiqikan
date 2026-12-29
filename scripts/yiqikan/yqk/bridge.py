@@ -1854,7 +1854,7 @@ class Bridge:
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
                                             "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
                                             "discover", "lan_code", "lan_join", "pulse",
-                                            "laser", "dub", "spoiler", "auto_wait", "bingo", "intermission",
+                                            "laser", "dub", "spoiler", "auto_wait", "bingo", "intermission", "countdown",
                                             "episode_candidate", "match_episode") or relay or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):
@@ -1941,7 +1941,8 @@ class Bridge:
                 self._queue_changed()
             return res
         if kind == "queue.list":
-            return self.store.page(payload.get("offset"), payload.get("limit"), local_names=local_names)
+            return self.store.page(payload.get("offset"), payload.get("limit"), local_names=local_names,
+                                   roll=payload.get("roll"))
         if kind in ("queue.add", "queue.remove", "queue.move", "queue.clear"):
             res = queue_store.handle(self.store, kind, payload)
             if kind in ("queue.remove", "queue.clear"):

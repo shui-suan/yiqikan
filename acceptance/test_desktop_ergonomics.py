@@ -236,9 +236,16 @@ async def rejoin(guest, viewer):
     await guest.until("q('#yqk-join-nick')?.offsetWidth && q('#yqk-join-invite')?.offsetWidth", 5)
     await guest.js("""{q('#yqk-join-nick').value='阿蓝';q('#yqk-join-invite').value=window.testInvite;
         q('#yqk-form-join').requestSubmit()}""")
-    await guest.until("room.connected && room.current && (room.waiting || room.private || !room.loading)", 10)
-    if await guest.js("room.waiting || room.private"):
-        await action(guest, "room-back")
+    # The room snapshot can precede both the panel transition and the playable
+    # state. Recheck on the same UI turn to avoid acting on a stale waiting flag.
+    await guest.until("""(() => {
+        if (!room.connected || !room.current || !q('#yqk-drawer').hidden) return false;
+        if (!room.waiting && !room.private) return !room.loading && !!room.playback;
+        const back = [...document.querySelectorAll('[data-act=room-back]:enabled')].find(b=>b.offsetWidth);
+        if (!back) return false;
+        back.click();
+        return true;
+    })()""", 10)
     await viewer.until("room.connected && !room.waiting && !room.private && !room.loading && last.ready && !last.paused", 10)
     for _ in range(13):
         assert not await viewer.js(HINT)

@@ -33,7 +33,10 @@
     try { if (localStorage.getItem(KEY) === "wall") view = "wall"; } catch (_) { /* 只是记住习惯 */ }
 
     // ---------------------------------------------------------------- 取
-    const whole = m => /^\d{4}-\d\d$/.test(m || "") ? m : null, thisMonth = () => { const d = new Date(); return d.getFullYear() + "-" + two(d.getMonth() + 1); };
+    const whole = m => /^\d{4}-\d\d$/.test(m || "") ? m : null;
+    // 月历跨到次日 05:00 才换晚。历史票直接沿用播放端保存的日期。
+    const tonight = () => { const d = new Date(); if (d.getHours() < 5) d.setDate(d.getDate() - 1); return d; };
+    const thisMonth = () => { const d = tonight(); return d.getFullYear() + "-" + two(d.getMonth() + 1); };
     const sane = it => it && typeof it.id === "string" && day(it.date) && typeof it.title === "string";
     const rows = got => (Array.isArray(got?.items) ? got.items : []).filter(sane);
     function take(got, list = rows(got)) {
@@ -189,7 +192,14 @@
     const count = (it, k) => { const n = it.marks?.[k]; return n > 0 ? Math.round(n) : 0; };
     const badges = it => [["resonance", "beat", "同频"], ["said", "pen", "短评"], ["relay", "link", "接龙"], ["stops", "metro", "专线"], ["high", "flag", "高能"]].filter(([k]) => count(it, k)).slice(0, 4).map(([k, pic, name]) => `<i class="is-${k}" title="${name}">${icon(pic, 12)}${count(it, k)}</i>`).join("");
     const dateOf = it => { const t = day(it.date); return `${t.m} 月 ${t.d} 日 周${WEEK[t.w]}`; };
-    const hour = it => { if (!(it.ended_at > 0)) return ""; const t = new Date(it.ended_at * 1000); return two(t.getHours()) + ":" + two(t.getMinutes()); };
+    function hour(it) {
+      if (!(it.ended_at > 0)) return "";
+      const t = new Date(it.ended_at * 1000), night = day(it.date);
+      if (!Number.isFinite(t.getTime()) || !night) return "";
+      const next = new Date(night.y, night.m - 1, night.d + 1);
+      const late = t.getHours() < 5 && t.toDateString() === next.toDateString();
+      return (late ? "次日 " : "") + two(t.getHours()) + ":" + two(t.getMinutes());
+    }
 
     /** 一张票。撕口的齿和虚线是样式画的，歪多少照编号定，每次打开都一样。 */
     function ticket(it, plain) {
@@ -198,7 +208,7 @@
         <span class="dy-face"><small>${plain ? hour(it) && hour(it) + " 散场" : dateOf(it)}</small><b>${esc(name)}</b>${ep ? `<em>${esc(ep)}</em>` : ""}<span class="dy-with">${(it.peers || []).slice(0, 3).map(n => person(String(n), "front", 26)).join("")}<span>${it.peers?.length ? "和" + esc(crowd(it.peers)) : ""}</span></span><span class="dy-marks"><i>${lasted(it.duration_s)}</i>${badges(it)}</span></span></span></button>`;
     }
     function calendar() {
-      const [y, m] = month.split("-").map(Number), first = (new Date(y, m - 1, 1).getDay() + 6) % 7, days = new Date(y, m, 0).getDate(), now = new Date(), today = now.getFullYear() === y && now.getMonth() + 1 === m ? now.getDate() : 0;
+      const [y, m] = month.split("-").map(Number), first = (new Date(y, m - 1, 1).getDay() + 6) % 7, days = new Date(y, m, 0).getDate(), now = tonight(), today = now.getFullYear() === y && now.getMonth() + 1 === m ? now.getDate() : 0;
       const nights = new Map(); for (const it of items) { if (!nights.has(it.date)) nights.set(it.date, []); nights.get(it.date).push(it); }
       let html = [...WEEK].map(w => `<span class="dy-week" aria-hidden="true">${w}</span>`).join("");
       for (let i = 1; i <= days; i++) {
@@ -289,7 +299,7 @@
       if (period) return recapCard();
       if (opened && (full || items.some(it => it.id === opened))) return inside();
       if (query) return items.length ? `<div class="dy-wall">${items.map(it => ticket(it)).join("")}</div>` : loading ? "" : empty("没找到", "试试片名里的一两个字，或者朋友的名字");
-      if (!months.length && !items.length) return loading ? "" : empty("还没有票", enabled ? "在房间里和朋友看完一部，这里就会多一张。" : "自动收票关着。打开以后，和朋友看完一部就会多一张。");
+      if (!months.length && !items.length) return loading ? "" : empty("还没有票", enabled ? "看完会自动收票。凌晨 5 点前散场，记在前一晚。" : "自动收票关着。打开以后，看完一部就会多一张。");
       if (view === "wall") return items.length ? `<div class="dy-wall">${items.map(it => ticket(it)).join("")}</div>${more ? '<p class="dy-more">这个月太多了，剩下的可以搜片名找</p>' : ""}` : empty("这个月还没一起看过", "翻到别的月份看看");
       return `<div class="dy-split">${calendar()}${night()}</div>`;
     }

@@ -17,7 +17,17 @@ from .reunion import Reunion
 from .spire_map import _public_label
 
 log = logging.getLogger("yiqikan.diary")
-MIN_WATCH = 30
+
+
+def _watched_enough(row):
+    """Use observed playback time, never the playhead after a seek."""
+    watched = row["duration_s"]
+    film = row["film_s"]
+    if not film or row["kind"] == "live":
+        return watched >= 180
+    if film < 300:
+        return watched >= max(30, film / 4)
+    return watched >= min(180, film / 5)
 
 
 def _fingerprint(digest, item):
@@ -130,7 +140,8 @@ class WatchJournal:
         if not self.store.enabled or not row:
             return
         if not row.get("ended_at"):
-            row["ended_at"] = int(time.time())
+            # A revealed review can arrive after the next film starts.
+            row["ended_at"] = row.get("_closed_at") or int(time.time())
         try:
             if self.store.archive(dict(row, moments=self._points(row))):
                 self._notify()
@@ -265,15 +276,16 @@ class WatchJournal:
             return
         if end:
             self.current = self.last = None
-        if (row["duration_s"] >= MIN_WATCH or row.get("ended_at")
-                or ended and (self.b.frame_ready or row["duration_s"] > 0)):
+        if end or ended:
+            row.setdefault("_closed_at", int(time.time()))
+        if (_watched_enough(row) or row.get("ended_at") or row["moments"] or row.get("afterglow")
+                or ended and row["kind"] != "live" and (self.b.frame_ready or row["duration_s"] > 0)):
             if row["kind"] in ("url", "live") and self.b.entry == self.entry:
                 title = self._online_title()
                 if title not in ("直播", "在线视频"):
                     row["title"] = title
-            if not row.get("ended_at") or not row.get("_finished"):
-                row["ended_at"] = int(time.time())
-                row["_finished"] = True
+            if "_closed_at" in row:
+                row["ended_at"] = row["_closed_at"]
             self._save(row)
 
     def resonance(self, sync, event):
@@ -319,5 +331,9 @@ class WatchJournal:
                     rode=[title(x["selected"]) if x["kind"] != "rest" else "中场小憩" for x in state["path"]],
                     missed=[title(i) for x in state["path"] for i in x.get("skipped", [])])
             else:
+                return
+            # Replayed route snapshots are not proof that this film was watched.
+            # Keep the route in memory until the ticket itself qualifies.
+            if not row.get("ended_at") and not _watched_enough(row):
                 return
         self._save(row)

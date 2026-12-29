@@ -7,7 +7,7 @@ Only opaque match digests and a local poster flag are retained, never a path or 
 from __future__ import annotations
 
 from collections import Counter, deque
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import re
@@ -29,6 +29,7 @@ MAX_DETAIL = 48 * 1024
 _ID = re.compile(r"d_[a-f0-9]{24}")
 _KINDS = ("url", "file", "live", "library")
 _HIDDEN = "影片已隐藏"
+_NIGHT_CUTOFF = timedelta(hours=5)
 _PRIVATE = re.compile(r"@|<|>|加入码|口令|[a-z0-9_-]{22,}|(?:[a-f0-9]{0,4}:){2,}", re.I)
 _ARCHIVE_ERROR = "票夹格式不兼容或内容损坏，已保留原文件"
 _DETAILS = ("afterglow", "relay", "metro", "moments", "film_s", "media_key")
@@ -97,13 +98,17 @@ def _ticket(row, *, stored=False):
             or as_pos(row.get("duration_s")) is None):
         raise ValueError()
     if stored:
-        # Keep the original local date when the user changes time zone.
+        # Backups can cross time zones. New tickets use local wall time minus
+        # five hours (UTC−12 through UTC+14); legacy dates had no subtraction.
         local_day = date.fromisoformat(row["date"])
-        if abs((local_day - datetime.fromtimestamp(stamp, timezone.utc).date()).days) > 1:
+        utc = datetime.fromtimestamp(stamp, timezone.utc)
+        if not ((utc - timedelta(hours=12) - _NIGHT_CUTOFF).date() <= local_day
+                <= (utc + timedelta(hours=14)).date()):
             raise ValueError()
         when = local_day.isoformat()
     else:
-        when = datetime.fromtimestamp(stamp).date().isoformat()
+        # Shift after converting to local civil time, even on a DST change.
+        when = (datetime.fromtimestamp(stamp) - _NIGHT_CUTOFF).date().isoformat()
     entry = dict(id=key, ended_at=stamp, date=when, kind=row["kind"],
                  title=_title(row.get("title"), row["kind"]), room=_text(row.get("room"), MAX_ROOM),
                  duration_s=round(row["duration_s"], 3), film_s=as_pos(row.get("film_s")) or 0,
@@ -239,7 +244,7 @@ def _markdown(row):
 def _recap(data, args, local_names):
     period = args.get("period", "month")
     size = 7 if period == "month" else 4
-    value = args.get("value", date.today().isoformat()[:size])
+    value = args.get("value", (datetime.now() - _NIGHT_CUTOFF).date().isoformat()[:size])
     if (args.keys() - {"period", "value"} or period not in ("month", "year")
             or not isinstance(value, str) or len(value) != size or value.startswith("0000")
             or not re.fullmatch(r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?", value)):
@@ -426,6 +431,9 @@ class Diary:
             incoming = dict(previous, **row)
             incoming.setdefault("ended_at", int(time.time()))
             entry = _ticket(incoming)
+            if previous and previous["ended_at"] == entry["ended_at"]:
+                # A late card or bookmark must not re-date an existing ticket.
+                entry["date"] = previous["date"]
             if previous == entry:
                 return False
             if previous:

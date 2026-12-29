@@ -66,6 +66,59 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.rows()[0]["title"], "第01集.mkv")
         self.assertNotIn("第01集", self.j.request("diary.export", {"id": self.rows()[0]["id"]})["markdown"])
 
+    def test_time_thresholds_exclude_previews_and_unknown_durations(self):
+        for length, watched, keep in (
+            (7200, 40, False), (7200, 179.99, False), (7200, 180, True),
+            (600, 119.99, False), (600, 120, True), (300, 60, True),
+            (299, 60, False), (299, 74.75, True), (180, 40, False), (180, 45, True),
+            (90, 29.99, False), (90, 30, True), (None, 40, False), (0, 180, True),
+        ):
+            with self.subTest(length=length, watched=watched):
+                self.b.m["duration"] = length
+                self.j.begin()
+                self.j.current["duration_s"] = watched
+                ident = self.j.current["id"]
+                self.j.finish(end=True)
+                self.assertEqual(ident in {r["id"] for r in self.rows()}, keep)
+
+    def test_seeking_near_end_does_not_earn_a_ticket(self):
+        self.b.m["duration"] = 7200
+        with patch("yqk.watch_journal.now", side_effect=range(50)):
+            self.j.begin()
+            for _ in range(40):
+                self.b.pos += 1
+                self.j.tick()
+            self.b.pos = 7190
+            self.j.tick()
+            self.assertEqual(self.j.current["duration_s"], 40)
+        self.j.finish(end=True)
+        self.assertFalse(self.rows())
+        self.assertFalse((self.root / "diary.json").exists())
+
+    def test_eof_without_frames_or_live_stream_disconnect_does_not_collect(self):
+        self.j.begin()
+        self.b.frame_ready = False
+        self.j.finish(ended=True, end=True)
+        self.b.frame_ready = True
+        self.b.m.update(path="https://example.org/live", duration=60)
+        self.b.live_window.live = True
+        self.j.begin()
+        self.j.current["duration_s"] = 40
+        self.j.finish(ended=True, end=True)
+        self.assertFalse(self.rows())
+
+    def test_late_review_of_preview_uses_original_end_time(self):
+        self.b.plugins["sync"] = self.s
+        self.j.begin()
+        self.j.current["duration_s"] = 2
+        with patch("yqk.watch_journal.time.time", return_value=1700000000):
+            self.j.finish(end=True)
+        self.assertFalse(self.rows())
+        self.j.social(self.s, "afterglow", dict(item=1, eligible=True, phase="revealed",
+                      cards=[dict(by="阿蓝", mood="love", text="喜欢海边")]))
+        self.assertEqual(self.rows()[0]["ended_at"], 1700000000)
+        self.assertEqual(self.rows()[0]["marks"]["said"], 1)
+
     def test_signed_media_never_persisted(self):
         self.b.m.update({"path": "https://local.invalid/private.mp4?token=012345", "media-title": "private"})
         self.j.begin()
@@ -105,6 +158,8 @@ class JournalTests(unittest.TestCase):
         self.j.begin()
         self.s.items = [{}, {"id": []}, {"id": True}]
         self.j.social(self.s, "chain", dict(round=1, path=[dict(by="朋友甲", id=1)]))
+        self.assertFalse(self.rows(), "a shared route alone must not collect a preview")
+        self.j.finish(ended=True)
         self.assertEqual(self.rows()[0]["marks"]["relay"], 1)
 
     def test_delete_and_opt_out_cancel_pending_writes(self):

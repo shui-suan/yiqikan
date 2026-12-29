@@ -31,7 +31,7 @@ from ..local_video import local_video as _local_video
 from .hall import RoomArt
 from .room_extras import RoomExtras
 from .. import ballot, coop_map, map_signals, preferences, social, spire_map, spoiler, spotlight
-from ..queue_store import PAGE_BYTES, PAGE_ITEMS
+from ..queue_store import PAGE_BYTES, PAGE_ITEMS, roll_offset, waiting_hint
 
 log = logging.getLogger("yiqikan.sync")
 
@@ -191,7 +191,7 @@ class RoomApi(RoomExtras):
         if action in ("ballot", "spire", "coop", "chain") and args.get("op") == "start":
             if self._spotlight and self._spotlight["phase"] != "idle":
                 raise BridgeError("SPOTLIGHT_ACTIVE", "请先结束打光选片")
-        if action in ("pulse", "laser", "dub", "spoiler", "intermission", "bingo", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
+        if action in ("pulse", "laser", "dub", "spoiler", "intermission", "bingo", "countdown", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -1102,11 +1102,17 @@ class RoomApi(RoomExtras):
             if out and size > PAGE_BYTES:
                 break
             out.append(x)
-        return {"items": out, "total": len(self.items), "offset": offset, "current_id": self.current,
-                "rev": self._playlist_rev,
-                "has_more": offset + len(out) < len(self.items)}
+        page = {"items": out, "total": len(self.items), "offset": offset, "current_id": self.current,
+                "rev": self._playlist_rev, "has_more": offset + len(out) < len(self.items)}
+        return waiting_hint(page, self.items)
 
     async def _do_playlist(self, args):
+        if "roll" in args:
+            self._check_session(args)
+            offset, info = roll_offset(self.items, args["roll"])
+            if args["roll"]["current"] != (str(self.current) if self.current is not None else None):
+                raise BridgeError("STALE_ROOM", "房间正在播放的影片已更换，请重新抽取")
+            return dict(self._playlist_page(offset, 1), roll=info)
         return self._playlist_page(args.get("offset"), args.get("limit"))
 
     async def _do_select(self, args):
@@ -1288,6 +1294,8 @@ class RoomApi(RoomExtras):
                 "laser": bool(self._interactions and self._in_room()),
                 "dub": bool(self._interactions and self._in_room()),
                 "party": bool(self._party and self._in_room()),
+                "countdown_available": bool(self._launch_capable and self._in_room()),
+                "countdown": self._countdown_view(),
                 "intermission": self._rest_view(),
                 "bingo": self._bingo if self._in_room() else None,
                 "spoiler": bool(self._spoilers and self._in_room()),
@@ -1325,6 +1333,8 @@ class RoomApi(RoomExtras):
                             for m in st["members"]])
         # The desktop counts down locally. Don't resend a whole card on
         # every position sample while the only change is a few milliseconds.
+        if st["countdown"]:
+            key["countdown"] = dict(st["countdown"], remaining_ms=0)
         if st["intermission"]:
             key["intermission"] = dict(st["intermission"], remaining_ms=0)
         if key != self._sent_state:

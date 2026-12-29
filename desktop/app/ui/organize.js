@@ -1,10 +1,94 @@
 /* 排片只调顺序。整理的范围和撤销凭证由本机片单提供，不在分页列表里猜。 */
 (function (global) {
   "use strict";
-  function create({ st, client, esc, icon, syncCall, showToast, dropToast, openDrawer, closeDrawer, renderDrawer, fetchTrashQuietly }) {
+  function create({ st, client, esc, icon, syncCall, showToast, dropToast, openDrawer, closeDrawer, renderDrawer, fetchTrashQuietly,
+                    itemLabel, playPersonal, playRoom }) {
     let pending = false, undo = null;
     const anchor = room => room ? st.room.currentItemId :
       (st.playback.loaded && !st.room.following && !st.room.replay ? st.playback.item_id ?? null : null);
+    const die = '<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="currentColor">' +
+      '<rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" stroke-width="1.8" fill="none"/>' +
+      '<circle cx="8" cy="8" r="1.5"/><circle cx="16" cy="8" r="1.5"/><circle cx="12" cy="12" r="1.5"/>' +
+      '<circle cx="8" cy="16" r="1.5"/><circle cx="16" cy="16" r="1.5"/></svg>';
+    function source(scope) {
+      const room = scope === "room", r = st.room, q = st.queue;
+      const cur = anchor(room);
+      return { room, items: room ? r.playlist : q.items, total: room ? r.playlistTotal : q.total,
+        sample: room ? r.waitingSample : q.waiting_sample, rev: room ? r.playlistRev : q.rev,
+        current: cur == null ? null : String(cur), session: room ? r.session : null,
+        blocked: room && (!r.active || r.connecting || !r.canControl) };
+    }
+    function available(src) {
+      if (src.items.length < src.total && src.sample) return src.sample.filter(id => String(id) !== src.current).length >= 2;
+      let count = 0;
+      for (const item of src.items)
+        if (!item.played && String(item.id) !== src.current && ++count === 2) return true;
+      return false;
+    }
+    function rollEntry(scope) {
+      return available(source(scope)) ? `<button type="button" class="yqk-btn quiet sm yqk-roll-draw"
+        data-act="queue-roll" data-scope="${scope}" aria-label="随手抽一部" title="随手抽一部">${die}<span>随手抽一部</span></button>` : "";
+    }
+    function rollKey(scope) {
+      const s = source(scope);
+      return [s.rev, s.total, s.session, s.current, s.blocked];
+    }
+    function valid(d, src) {
+      if (d.rev !== src.rev || d.total !== src.total || d.current !== src.current || d.session !== src.session) return false;
+      // Some older / simulated sessions have no revision. Re-check the selected row and its slot.
+      const row = src.items[d.offset];
+      return (row ? !row.played && String(row.id) === d.id : src.rev != null && src.items.length < src.total);
+    }
+    async function draw(scope, previous) {
+      const s = source(scope), before = st.drawer;
+      if (!available(s)) return showToast("info", "至少要有两部待看的影片");
+      let item, count, next, offset;
+      if (s.items.length === s.total) {
+        const picks = [];
+        count = 0;
+        s.items.forEach((it, i) => {
+          if (it.played || String(it.id) === s.current) return;
+          count++;
+          if (String(it.id) !== previous) picks.push(i);
+        });
+        offset = picks[Math.floor(Math.random() * picks.length)];
+        item = s.items[offset];
+        next = offset === s.items.findIndex(x => String(x.id) === s.current) + 1;
+      } else {
+        // A large list can have over 20 pages. Sample the complete snapshot locally in one request.
+        const roll = { current: s.current, previous: previous ?? null };
+        const page = s.room ? await syncCall("room.playlist", { roll, room_session: s.session }) :
+          await client.request("queue.list", { roll });
+        if (st.drawer !== before || s.session !== source(scope).session) return;
+        if (!page?.roll || page.rev !== s.rev || page.total !== s.total || page.items.length !== 1)
+          return showToast("info", "片单已变化，请重新抽取");
+        item = page.items[0];
+        offset = page.offset;
+        ({ count, next } = page.roll);
+      }
+      const d = { type: "roll", scope, count, next, offset, id: String(item.id), item,
+        rev: s.rev, session: s.session, total: s.total, current: s.current };
+      if (!valid(d, source(scope))) return showToast("info", "片单已变化，请重新抽取");
+      openDrawer(d);
+    }
+    function rollBody(d) {
+      const s = source(d.scope);
+      if (!valid(d, s)) return '<p class="yqk-tidy-note" role="status">片单或正在播放的影片变了，请回片单重新抽取。</p>';
+      const reason = s.blocked ? "没有控制权，只抽着玩" : d.next ? (s.current == null ? "已在队首" : "已是下一部") : "";
+      const name = itemLabel(d.item), hidden = name === "（隐藏的文件名）";
+      return `<div class="yqk-roll" data-id="${esc(d.id)}">
+        <div class="yqk-roll-ticket" aria-live="polite">
+          <small>${s.room ? "房间片单" : "我的片单"} · ${d.count} 部待看${hidden ? " · 片名已隐藏" : ""}</small>
+          <strong class="yqk-roll-title">${hidden ? "片单第 " + (d.offset + 1) + " 部" : esc(name)}</strong>
+        </div>
+        <div class="yqk-roll-actions">
+          <button class="yqk-btn primary" type="button" data-act="roll-play"${s.blocked ? " disabled" : ""}>${icon("play", 13)}立即播放</button>
+          <button class="yqk-btn plain" type="button" data-act="roll-next"${reason ? " disabled" : ""}>${!s.blocked && d.next ? reason : "排到下一部"}</button>
+        </div>
+        <div class="yqk-roll-foot"><small>${s.blocked ? reason : "片单顺序没变"}</small>
+          <button class="yqk-btn quiet sm" type="button" data-act="roll-again">${die}再抽一次</button>
+        </div></div>`;
+    }
     function rows(scope, items) {
       const room = scope === "room", current = anchor(room);
       const pos = current == null ? -1 : items.findIndex(x => String(x.id) === String(current));
@@ -61,6 +145,23 @@
       const d = st.drawer;
       pending = true;
       try {
+        if (act === "queue-roll") return await draw(scope);
+        if (act.startsWith("roll-")) {
+          if (d?.type !== "roll") return;
+          const s = source(d.scope);
+          if (!valid(d, s)) return closeDrawer();
+          if (act === "roll-again") return await draw(d.scope, d.id);
+          if (s.blocked) return;
+          if (act === "roll-play") {
+            closeDrawer();
+            return await (s.room ? playRoom(d.id) : playPersonal(d.id, { item: d.item }));
+          }
+          if (act !== "roll-next" || d.next) return;
+          closeDrawer();
+          act = "play-next";
+          id = d.id;
+          scope = d.scope;
+        }
         if (act === "play-next") {
           const room = scope === "room", current = anchor(room);
           if (room) {
@@ -96,7 +197,7 @@
         showToast("error", err?.message || "片单已变化，请重新整理");
       } finally { pending = false; }
     }
-    return { entry, rows, body, press };
+    return { entry, rows, body, press, rollEntry, rollKey, rollBody };
   }
   global.YqkOrganize = { create };
 })(window);

@@ -2,7 +2,7 @@
 import asyncio
 
 from .. import party, room_interactions, spoiler
-from ..common import BridgeError, RateLimit, as_int, as_pos, now
+from ..common import BridgeError, RateLimit, as_int, as_number, as_pos, now
 from ..mpvipc import sample_position
 
 
@@ -25,6 +25,8 @@ class RoomExtras:
         self._last_beat = None
         self._spoilers = spoiler.Inbox() if desktop and snapshot.get("spoiler") is True else None
         self._party = desktop and snapshot.get("party") is True
+        self._launch_capable = desktop and snapshot.get("countdown") is True
+        self._countdown = None
         self._rest = self._bingo = None
         self._rest_until = 0
         self._interactions = desktop and snapshot.get("interactions") is True
@@ -97,6 +99,58 @@ class RoomExtras:
         if "room_item_id" not in args or args["room_item_id"] != item:
             raise BridgeError("STALE_ITEM", "房间已换片，请重新操作")
         return {k: v for k, v in args.items() if k not in ("room_item_id", "room_session")}
+
+    async def _do_countdown(self, args):
+        self._check_session(args)
+        self._require_control()
+        if not self._launch_capable:
+            raise BridgeError("UNSUPPORTED", "请先更新房间服务器")
+        if self.current is None or args.get("room_item_id") != str(self.current):
+            raise BridgeError("STALE_ITEM", "请确认当前影片")
+        data = {k: v for k, v in args.items() if k not in ("room_session", "room_item_id")}
+        if not party.valid_command("countdown", data):
+            raise BridgeError("BAD_REQUEST", "请检查开演倒数选项")
+        if data["op"] == "start":
+            pos = as_pos(self.bridge.pos)
+            if (not self._on_current() or self.waiting or self._missing_now() or self._room_live()
+                    or not self.rs["paused"] or self.rs.get("ended") or self._rest or self._countdown
+                    or (self._auto_wait or {}).get("waiting") or self._between_files or self.after_load
+                    or not self.bridge.frame_ready or not self.m.get("pause") or self.m.get("paused-for-cache")
+                    or self.bridge.seek_stalled or self.m.get("eof-reached") or pos is None):
+                raise BridgeError("NOT_READY", "请在影片就绪并暂停后倒数开演")
+            # The last periodic report may predate a manual pause. Send one
+            # current, privacy-filtered report before the start request.
+            self._report(pos)
+        elif not self._countdown or data["id"] != self._countdown["id"]:
+            raise BridgeError("STALE_ITEM", "本次倒数已结束")
+        self._tell(dict(data, t="countdown", item=self.current, rev=self.rs["rev"]))
+        return {"sent": True}
+
+    def _countdown_view(self):
+        if self._countdown and self._in_room():
+            left = max(0, min(3000, round((self._launch_until - now()) * 1000)))
+            if left:
+                return dict(self._countdown, total_ms=3000, remaining_ms=left)
+
+    def _receive_countdown(self, msg):
+        if (not self._launch_capable or self.current is None or as_int(msg.get("item")) != self.current
+                or as_int(msg.get("rev")) != self.rs["rev"] or not party.valid_countdown(msg)):
+            return
+        if not msg["remaining_ms"]:
+            if self._countdown and self._countdown["id"] == msg["id"]:
+                self._countdown = None
+            return
+        if not self.rs["paused"] or self.rs.get("ended") or self._room_live() or msg["by"] not in self.members:
+            return
+        left = msg["remaining_ms"] / 1000
+        clock = as_number(self.net.server_now())
+        if clock is not None:
+            left = min(left, msg["until"] - clock)
+        if left <= 0:
+            return
+        self._launch_rev = self.rs["rev"]
+        self._launch_until = now() + left
+        self._countdown = dict(id=msg["id"], by=msg["by"])
 
     async def _do_intermission(self, args):
         return self._send_party("intermission", args)

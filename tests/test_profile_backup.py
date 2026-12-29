@@ -1,4 +1,5 @@
 """Offline profile transfer. Use isolated roots, never the user's player or data."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -111,6 +112,30 @@ class ProfileTests(unittest.TestCase):
         self.write("market/installed.json", dict(data, schema=7))
         with self.assertRaises(pb.ProfileError):
             pb.backup(self.source, self.root / "wrong-reader.zip")
+
+    def test_overnight_ticket_and_old_local_day_round_trip_across_time_zones(self):
+        # 16:59 UTC in UTC−12 is 04:59. An old ticket made in UTC+14 at
+        # local midnight keeps its calendar day, without the five-hour shift.
+        source = pb.diary.Diary(self.source)
+        path = self.source / pb.diary.FILENAME
+        for n, (utc, day) in enumerate(((datetime(2027, 1, 1, 16, 59), "2026-12-31"),
+                                        (datetime(2027, 1, 1, 10), "2027-01-02"))):
+            key = "d_" + str(n) * 24
+            source.archive(dict(id=key, title="午夜电影", kind="url", duration_s=1200,
+                                ended_at=utc.replace(tzinfo=timezone.utc).timestamp()))
+            data = json.loads(path.read_bytes())
+            row = next(t for t in data["items"] if t["id"] == key)
+            row["date"] = day
+            self.write(path.name, data)
+        pb.backup(self.source, self.archive)
+        pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual((self.target / path.name).read_bytes(), path.read_bytes())
+        items = pb.diary.Diary(self.target).request("diary.list", {"query": "午夜"})["items"]
+        self.assertEqual({t["date"] for t in items}, {"2026-12-31", "2027-01-02"})
+        row["date"] = "2027-01-03"
+        self.write(path.name, data)
+        with self.assertRaises(pb.ProfileError):
+            pb.backup(self.source, self.root / "out-of-window.zip")
 
     def test_private_round_trip_and_rollback(self):
         self.sample()

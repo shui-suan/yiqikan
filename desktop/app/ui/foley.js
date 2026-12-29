@@ -4,7 +4,7 @@
 
   // 每种动作只合成一份短的单声道 PCM，所有分量共用淡入和衰减包络。
   const lengths = new Map(Object.entries({
-    clap: .32, popcorn: .34, shock: .28, heart: .37, cheer: .52, beat: .36, gold: .76, bell: .86, bingo: .54,
+    clap: .32, popcorn: .34, shock: .28, heart: .37, cheer: .52, beat: .36, gold: .76, count: .17, bell: .86, bingo: .54,
   }));
   function make(ctx, kind) {
     const rate = ctx.sampleRate, size = Math.ceil(rate * lengths.get(kind));
@@ -53,6 +53,9 @@
       case "beat":
         drop(0, 123, 65, .057, .82);
         drop(.17, 108, 64, .048, .6);
+        break;
+      case "count":
+        drop(0, 870, 790, .036, .46);
         break;
       case "bell":
         // 轻敲金属铃。短起音、非整数泛音，尾部自然收住。

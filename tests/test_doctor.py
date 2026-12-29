@@ -1,5 +1,6 @@
 """Offline tests with synthetic app and data roots, never the user's player or profile."""
 from contextlib import redirect_stdout, redirect_stderr
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -120,6 +121,22 @@ class Doctor(unittest.TestCase):
         original = self.files()
         self.assertEqual(self.invoke("check", code=1)["checks"]["diary"]["status"], "error")
         self.assertEqual(self.files(), original)
+
+    def test_diary_utc_minus_twelve_overnight_cutoff(self):
+        stamp = datetime(2027, 1, 1, 16, 59, 59, tzinfo=timezone.utc).timestamp()
+        backup.diary.Diary(self.data).archive(dict(id="d_" + "a"*24, title="午夜",
+                                                  kind="url", duration_s=340, ended_at=stamp))
+        path = self.data / backup.diary.FILENAME
+        doc = json.loads(path.read_bytes())
+        doc["items"][0]["date"] = "2026-12-31"
+        self.write(path, doc)
+        self.assertEqual(self.invoke("check", code=1)["checks"]["diary"]["status"], "ok")
+        # 17:00 UTC is 05:00 even in the latest time zone, outside yesterday's window.
+        doc["items"][0]["ended_at"] += 1
+        self.write(path, doc)
+        before = self.files()
+        self.assertEqual(self.invoke("check", code=1)["checks"]["diary"]["status"], "error")
+        self.assertEqual(before, self.files())
 
     def poster_sample(self):
         key = "d_" + "a" * 24

@@ -223,6 +223,7 @@
         r.playlist = roomList(list).items;
         r.playlistTotal = list.total;
         r.playlistRev = list.rev;
+        r.waitingSample = list.waiting_sample;
         r.chat = chat.entries;
       }
       return { ...res, snapshot: s };

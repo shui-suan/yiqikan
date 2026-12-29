@@ -71,7 +71,7 @@ class Conn:
         self.coop = False
         self.spotlight = False
         self.interactions = self.presence = self.pulse = self.episode_match = self.shield = False
-        self.spoiler = self.party = False
+        self.spoiler = self.party = self.countdown = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -217,6 +217,27 @@ class Member:
         return out
 
 
+class Countdown:
+    """One cancellable, server-owned launch for exactly one playback revision."""
+    def __init__(self, member, t):
+        self.member = member
+        self.item, self.rev = member.room.current, member.room.rev
+        self.id = secrets.token_hex(8)
+        self.until = t + 3
+        self.handle = None
+
+    def message(self, clear=False):
+        left = 0 if clear else max(0, min(3000, round((self.until - now()) * 1000)))
+        return dict(t="countdown", item=self.item, rev=self.rev, id=self.id,
+                    by=self.member.name, until=self.until, remaining_ms=left)
+
+    def publish(self, clear=False):
+        packet = encode(self.message(clear))
+        for peer in self.member.room.members.values():
+            if getattr(peer.conn, "countdown", False) is True and not peer.conn.closed:
+                peer.conn.send(packet)
+
+
 class SeekBurst:
     """Count the longest run of matching taps from a shared starting point."""
 
@@ -319,6 +340,8 @@ class Room:
         self.dubs = RateLimit(2, 3)
         self.spoilers = spoiler.Gate()
         self.party = party.Party()
+        self.countdown = None
+        self.countdown_starts = RateLimit(0.5, 3)
         self.auto_wait = room_interactions.AutoWait()
         self.pending_pulse = None
         self.streak = 0
@@ -422,6 +445,7 @@ class Server:
             "laser": self._on_interaction,
             "dub": self._on_interaction,
             "spoiler": self._on_spoiler,
+            "countdown": self._on_countdown,
             "intermission": self._on_party,
             "bingo": self._on_party,
             "auto_wait": self._on_auto_wait,
@@ -457,6 +481,7 @@ class Server:
 
     async def stop(self):
         for room in list(self.rooms.values()):
+            self._cancel_countdown(room)
             if room.owner_until:
                 self._leave(room.owner.conn)
         for task in tuple(self._costumes):
@@ -488,7 +513,7 @@ class Server:
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
                        "presence": True, "pulse": True, "episode_match": True, "interactions": True, "shield": True,
-                       "spoiler": True, "party": True,
+                       "spoiler": True, "party": True, "countdown": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -516,7 +541,7 @@ class Server:
                     continue
                 if msg["t"] == "spotlight" and len(line) > 1536:
                     continue
-                if msg["t"] in ("pulse", "auto_wait") and len(line) > 256:
+                if msg["t"] in ("pulse", "auto_wait", "countdown") and len(line) > 256:
                     continue
                 if msg["t"] in ("dub", "laser", "spoiler") and len(line) > (512 if msg["t"] == "dub" else 1024):
                     continue
@@ -570,6 +595,7 @@ class Server:
         conn.pulse = msg.get("pulse") is True and bool(sid)
         conn.spoiler = msg.get("spoiler") is True and bool(sid)
         conn.party = msg.get("party") is True and bool(sid)
+        conn.countdown = msg.get("countdown") is True and bool(sid)
         conn.interactions = msg.get("interactions") is True and bool(sid)
         conn.episode_match = msg.get("episode_match") is True and bool(sid)
         conn.afterglow = msg.get("afterglow") is True and bool(sid)
@@ -604,6 +630,7 @@ class Server:
                     return False
         if old is not None and sid and old.sid == sid:
             # same companion reconnecting: replace the stale connection quietly
+            self._cancel_countdown(room, old)
             old.conn.member = None
             old.conn.close()
             del room.members[name]
@@ -663,7 +690,7 @@ class Server:
             snapshot = self._without_presence(snapshot)
         elif not conn.shield:
             snapshot = self._without_presence(snapshot, keep_activity=True)
-        for key in ("presence", "pulse", "episode_match", "shield", "spoiler", "party"):
+        for key in ("presence", "pulse", "episode_match", "shield", "spoiler", "party", "countdown"):
             if getattr(conn, key, False) is True:
                 snapshot[key] = True
         if getattr(conn, "interactions", False) is True:
@@ -698,6 +725,8 @@ class Server:
         if room.trash:
             conn.send(room.trash_msg())
         self._broadcast(room, room.members_msg(event))
+        if room.countdown and getattr(conn, "countdown", False) is True:
+            conn.send(room.countdown.message())
         # Keep the optional card separate from the bounded initial room frame.
         if party.subscribed(m) and (room.party.game or room.party.rest):
             self._publish_party(room, now())
@@ -714,6 +743,7 @@ class Server:
         t = now()
         room.owner_until = t + self.owner_grace
         conn.member = None
+        self._cancel_countdown(room, member)
         room.auto_wait.forget(member)
         member.conn = _ReservedOwner(member)
         self._leave_party(room, member)
@@ -733,6 +763,7 @@ class Server:
         conn.member = None
         room = m.room
         if room.members.get(m.name) is m:
+            self._cancel_countdown(room, m)
             del room.members[m.name]
             room.auto_wait.forget(m)
             self._leave_party(room, m)
@@ -871,6 +902,7 @@ class Server:
                     room.paused = False
                 room.auto_wait.cancel(t)
                 self._publish_wait(room, t)
+                self._cancel_countdown(room)
                 room.live = True
                 room.nitro.clear()
                 room.ended, room.burst, room.ref = False, None, None
@@ -926,6 +958,8 @@ class Server:
                 and rev != room.rev and m in room.auto_wait.blockers):
             return
         m.report = r
+        if room.countdown and room.countdown.member is m and not self._can_countdown(m, t):
+            self._cancel_countdown(room)
         if (view or r["missing"]) and room.pending_pulse and room.pending_pulse[0] == m.name:
             room.pending_pulse = None  # leaving follow mode does not reset the rate limit
         if m in room.nitro.votes and not room.nitro.watching(room, m, t):
@@ -1060,6 +1094,63 @@ class Server:
             if self._interacting(peer) and conn.queued_bytes < MAX_LINE and conn.queue.qsize() < 32:
                 conn.send(data)
 
+    @staticmethod
+    def _can_countdown(m, t):
+        room, r = m.room, m.report
+        return (room.paused and not room.live and not room.ended and not room.party.rest
+                and room.auto_wait.revision is None and room.current is not None
+                and room.members.get(m.name) is m and not m.conn.closed
+                and (room.owner is m or room.control_mode == "free")
+                and r and r["item"] == room.current and r["rev"] == room.rev
+                and r["paused"] and not r["buffering"] and not r["view"]
+                and r["pos"] is not None and t - r["at"] <= REPORT_FRESH)
+
+    @staticmethod
+    def _cancel_countdown(room, member=None):
+        launch = room.countdown
+        if launch and (member is None or launch.member is member):
+            room.countdown = None
+            launch.handle.cancel()
+            launch.publish(clear=True)
+
+    def _finish_countdown(self, launch):
+        m = launch.member
+        room, t = m.room, now()
+        if room.countdown is not launch:
+            return
+        if launch.until > t:  # Event loops can fire one clock tick early.
+            launch.handle = asyncio.get_running_loop().call_later(launch.until - t, self._finish_countdown, launch)
+            return
+        self._cancel_countdown(room)
+        if (launch.item == room.current and launch.rev == room.rev
+                and self._can_countdown(m, t) and t - launch.until <= 1):
+            # Same clock, played flag and broadcast path as a manual play.
+            self._on_ctl(m, dict(op="play", item=room.current, rev=room.rev, pos=room.pos))
+
+    def _on_countdown(self, m, msg):
+        room = m.room
+        if (getattr(m.conn, "countdown", False) is not True or m.conn.closed
+                or room.members.get(m.name) is not m or not self._allow(m)):
+            return
+        if room.current is None or not self._same_scene(room, msg):
+            return self._error(m.conn, "stale_item", "房间进度已变化，请重新操作")
+        data = {k: v for k, v in msg.items() if k not in ("t", "item", "rev")}
+        if not party.valid_command("countdown", data):
+            return
+        if data["op"] == "cancel":
+            if room.countdown and room.countdown.id == data["id"]:
+                self._cancel_countdown(room)
+            return
+        t = now()
+        if room.countdown or not self._can_countdown(m, t):
+            return self._error(m.conn, "not_ready", "请在影片就绪并暂停后倒数开演")
+        if not room.countdown_starts.allow(t):
+            return self._error(m.conn, "rate_limit", "稍等一下再倒数")
+        launch = Countdown(m, t)
+        launch.handle = asyncio.get_running_loop().call_later(3, self._finish_countdown, launch)
+        room.countdown = launch
+        launch.publish()
+
     def _on_auto_wait(self, m, msg):
         room = m.room
         if (not self._interacting(m) or room.members.get(m.name) is not m
@@ -1111,6 +1202,7 @@ class Server:
         if not self._allow(m, owner_only=True) or msg.get("mode") not in ("free", "host"):
             return
         if m.room.control_mode != msg["mode"]:
+            self._cancel_countdown(m.room)
             self._stop_nitro(m.room, now())
         m.room.control_mode = msg["mode"]
         self._broadcast(m.room, m.room.members_msg({"kind": "policy", "name": m.name}))
@@ -1240,6 +1332,7 @@ class Server:
             if index >= 0 and not room.items[index].get("played"):
                 room.items[index]["played"] = True
                 self._publish_playlist(room, m.name, "played", False)
+        self._cancel_countdown(room)
         if op == "seek" and not undo:
             m.last_seek = (room.rev + 1, t + 10, room.pos_now(t))
         if op in ("seek", "play"):
@@ -1617,6 +1710,8 @@ class Server:
             bell = room.party.apply(m, kind, data, t)
         except BridgeError as err:
             return self._error(m.conn, err.code.lower(), err.message)
+        if kind == "intermission" and data["op"] == "start":
+            self._cancel_countdown(room)
         # Many viewers often stamp the same scene at once. Limit fan-out
         # rather than rejecting valid moves from the last seats.
         if data["op"] == "mark" and not room.party.updates.allow(t):
@@ -1665,6 +1760,7 @@ class Server:
 
     # playlist ---------------------------------------------------------------
     def _set_current(self, room, item_id, by):
+        self._cancel_countdown(room)
         t = now()
         room.burst = None
         room.pending_pulse = None

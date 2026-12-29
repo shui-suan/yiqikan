@@ -3,7 +3,7 @@ import re
 import secrets
 
 from . import social, spoiler
-from .common import BridgeError, RateLimit, as_int
+from .common import BridgeError, RateLimit, as_int, as_number
 
 BREAKS = ("water", "food", "wc", "stretch")
 MINUTES = (2, 5, 10)
@@ -28,6 +28,9 @@ def _card(data):
 
 def valid_command(kind, data):
     op = data.get("op")
+    if kind == "countdown":
+        return (data == {"op": "start"} or
+                op == "cancel" and data.keys() == {"op", "id"} and _token(data["id"]))
     if kind == "intermission":
         if op == "start":
             return (data.keys() == {"op", "kind", "minutes"} and data["kind"] in BREAKS
@@ -42,6 +45,13 @@ def valid_command(kind, data):
     if op == "mark":
         return data.keys() == {"op", "id", "index"} and as_int(data["index"]) in range(9)
     return op == "stop" and data.keys() == {"op", "id"}
+
+
+def valid_countdown(msg):
+    return (msg.keys() == {"t", "id", "item", "rev", "by", "until", "remaining_ms"}
+            and _token(msg["id"]) and social._name(msg["by"])
+            and as_number(msg["until"]) is not None and 0 <= msg["until"] < 1e12
+            and as_int(msg["remaining_ms"]) is not None and 0 <= msg["remaining_ms"] <= 3000)
 
 
 def valid_rest(row):
