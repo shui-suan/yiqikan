@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.17.0"><img src="docs/images/v017-platform.svg" width="634" alt="v0.17.0 预览版 · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · 零脚本插件"></a>
+  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.18.0"><img src="docs/images/v018-platform.svg" width="634" alt="v0.18.0 预览版 · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · 零脚本插件"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-v0.17.0-Win64-Online.zip">↓ 下载 Windows x64 便携版</a></strong> ·
-  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-v0.17.0-Win64-Online.zip.sha256">SHA-256</a> ·
+  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip">↓ 下载 Windows x64 便携版</a></strong> ·
+  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip.sha256">SHA-256</a> ·
   <a href="#第一次打开">三步上手</a> ·
   <a href="docs/GUIDE.md">使用指南</a> ·
   <a href="README_EN.md">English</a>
@@ -47,7 +47,9 @@
 
 **开场**　房主建好房间，把邀请发给朋友，粘贴进来就在同一场了；等候时点「加入同看」。在 IPv4 局域网或虚拟组网里，房主也可选开「附近房间」，让同网朋友选中房间再输私发的 22 位加入码。mpv 一起放片默认坐后排，按 `H` 切换后排与贴近看。
 
-**看的时候**　聊天从小人头顶冒出来，按住 `Q` 可以指银幕，还能摸头、逗猫、指着朋友按 `5` 传爆米花。遇到无聊过场，大家一起按住 `G` 就是 2 倍速，任一人松手立刻恢复。
+**看的时候**　用 mpv 跟看同一部片时，在普通窗口或全屏下按住 `Q` 用激光笔圈出画面细节。笔迹跟着画面对齐，朋友的屏幕比例不同也能指准，松手即清。放映厅里还能摸头、逗猫、指着朋友按 `5` 传爆米花。大家一起按住 `G` 就是 2 倍速，任一人松手恢复。
+
+**给角色接一句台词**　在聊天框发 `/dub 这船是我叫的`，即兴配音字幕（最多 40 字）会在画面上停留约 3 秒，原字幕照常显示。每个人都能单独关掉配音。
 
 <p align="center">
   <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/v0161-rewind-still.png"><img src="docs/images/v0161-rewind-demo.webp" width="100%" alt="左边朋友继续往后放，右边的你按住 Shift 把进度拖回去重看一句，再点回到房间跟上"></picture><br>
@@ -71,14 +73,16 @@
 
 <sub>打光与专线支持 B 站、YouTube 公开封面和本机视频帧（画面不传给朋友）。在 mpv 放映厅穿上的自制或市场像素形象，也会一起走进打光和专线；关闭放映厅或用外部播放器时显示内置形象。</sub>
 
-**你也看到了？**　一起看到喜欢的镜头，按一下 `E`。朋友和你在 2.5 秒内先后按下，银幕边缘就亮起一圈金光。朋友那边正在缓冲、缺片，还是倒回去重看了几秒，瞄一眼成员状态就知道。
+**你也看到了？**　两个人在 2.5 秒内先后按下 `E`，银幕边缘就亮起一圈金光。进度条上的「足迹」标出同频金点、书签、高能和陪看票节点。点一下，或按 `Ctrl + ← / →` 跳到前后足迹，只回看自己的进度。
+
+**朋友卡住了？**　成员状态能看出谁在缓冲、缺片或回看。点播房主可开启「有人缓冲时等一下」（默认关）。跟播成员连续缓冲约 2.5 秒，大家就一起暂停，缓好自动继续。每次最多等 15 秒，房主随时可以继续放。
 
 <p align="center">
   <img src="docs/images/v017-pulse.png" width="77%" alt="小橘和阿蓝同时按下 E，暮色灯塔的银幕边缘亮起同频金光">
   <img src="docs/images/v017-diary.png" width="21%" alt="月历里的七个观影夜和选中那天的双人电影票">
 </p>
 
-**上次咱俩看到哪儿了？**　打开[观影票夹](docs/GUIDE.md#心跳与观影票夹)，按日子翻票根，看看这个月、这一年一起看了多久。票夹只存在本机，可以关闭自动收票。熟悉的昵称再次出现在空房时，如果能找到明确的下一集，你会先看到一条只有自己可见的续看建议。
+**上次咱俩看到哪儿了？**　[观影票夹](docs/GUIDE.md#心跳与观影票夹)用本机影片剧照或可用的公开封面做票面，可以翻月历、看年度回顾。点票上的同频或高能时刻，如果个人片单或已开启的观看记录能匹配原片，确认后就能跳回那一秒。直播、私有片库和临时替代片源不取图、不回跳。票夹和封面保存在本机，随个人资料一起备份。可关闭自动收票。熟悉的昵称重回空房时，如果有明确的下一集，只有你会看到续看建议。
 
 <a id="用顺手的播放器看片"></a>
 
@@ -93,6 +97,8 @@
 | **MPC-HC / MPC-BE** | 独立窗口 + 小面板 | 同步本机影片，切换音轨与内置字幕（沿用独立配置） |
 
 - **顺手接片**　整季文件夹或本机 `.m3u` / `.m3u8` 清单拖进来就排好（在线 HLS 请粘网址）；个人看本机影片时按 `N` 放同目录下一集（VLC / MPC 在小面板按）。用 mpv 可从群聊一次粘 2–50 条公开链接或 BV 号勾选入队，也可从 B 站、YouTube 合集一次选集最多 200 集；装上[浏览器扩展](extension/README.md)并登记本机桥后，还能批量收当前窗口多个标签页。
+- **整理片单**　「排到下一部」能把想看的片子移到当前影片之后，有控制权也能整理房间顺序。个人片单可「查重整理」或「清理已播完」（按已播标记，可能含没看完的片子）。确认数量后移入回收站，保留当前影片，点「撤销」即可恢复。
+- **快进快退**　在「偏好设置 → 播放」选 3、5、10 或 15 秒（默认 5 秒），`← / →`、播控按钮和快捷键卡一起更新。按住 `Shift` 再按方向键只调自己的进度。
 - **私有片库**　mpv 可在本机窗口连上 **WebDAV / AList**（建议 HTTPS，AList 需启用服务端代理并支持分段读取），可收藏站点且不保存账号密码，自动查找同目录及 `Subs` / `Subtitles` 下的同名字幕。
 - **看片小细节**　mpv 支持上下两条字幕（与弹幕互斥）、乱码换编码、按文件名区分外挂配音、夜里小声看、画面调色裁边、不带播放器叠加字幕和弹幕的原帧截图（`S` 复制、`Shift+S` 存 PNG）与睡前定时，都在[播放功能](docs/GUIDE.md#播放功能)里。开启观看记录后，mpv 可按片记住声音延迟和第二字幕（直播、临时替代片源与私有片库除外）；播放时钟疑似卡滞时，顶部会引导你到「声音」切换 mpv 输出设备，不动 Windows 默认设置。
 
@@ -119,12 +125,14 @@
 
 ## 第一次打开
 
-1. **解压，选播放器**　[下载 Windows 10 / 11 x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-v0.17.0-Win64-Online.zip)，完整解压到可写的新文件夹。双击 `Yiqikan.exe`，按提示下载内置 mpv，或选用你信任的本机播放器。看网页视频请保留勾选 yt-dlp（部分 YouTube 视频另需在「组件」补装 Deno）。需要 WebView2 Runtime，无需另装 Python。
+1. **解压，选播放器**　[下载 Windows 10 / 11 x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip)，完整解压到可写的新文件夹。双击 `Yiqikan.exe`，按提示下载内置 mpv，或选用你信任的本机播放器。看网页视频请保留勾选 yt-dlp（部分 YouTube 视频另需在「组件」补装 Deno）。需要 WebView2 Runtime，无需另装 Python。
 
    > 当前预览版的 `Yiqikan.exe` 未做代码签名。如遇 SmartScreen「Windows 已保护你的电脑」，先确认来自本项目发布页并核对 ZIP 的 SHA-256。来源可信且校验一致时，才可点「更多信息 → 仍要运行」。若报毒或系统策略禁止，请勿运行。
 
 2. **试播**　打开随包的 `media/SyncCheck.mkv`，有画面就行，它本来就没有声音。
 3. **建房，发邀请**　房主点「房间 → 创建房间」，朋友在「加入房间」里粘贴邀请；进房若显示等候，房主点「一起播放」，朋友点「加入同看」。看本机影片时，两边各放同名同大小的文件到 `media`，或在缺片提示里手动选本机视频。新房间玩法需要建房端与成员一起升级。
+
+第一次跟房间同步播放时，顶栏会提示怎样单独回看。点「知道了」或实际回看一次就不再提示，偏好设置里可以「重看私看提示」。
 
 **隐私和已知限制**
 
@@ -133,14 +141,14 @@
 - 影片在各自电脑上播放，桌面便携版默认用别名和文件大小匹配，不把本机原文件名发给房间；共享在线链接会向房间发送完整网址，勿分享带私人参数的链接。
 - WebDAV 请求发往你所选的片库服务器，账号、密码、路径和影片不发给房间（房间只收到占位条目与同步状态）。
 - 陪看票的文字和答案均为明文，分享前请自行核对；邀请只发给信任的人，运行后的 `data` 文件夹勿公开。
-- 附近房间跨设备 Wi-Fi、实体 NAS 与原生 IPv6 实连尚未完成验证；连不上时请优先使用 IPv4。
+- 联机回归使用同一台电脑上的多个客户端。跨设备 Wi-Fi 发现、实体 NAS 与原生 IPv6 跨机连接尚未验证。连不上时请优先使用 IPv4。
 - 按集续配会向房间提供临时剧集分组和集数，亲选文件的路径不会发给房间。自建中继节点能看到连接地址和流量大小等信息。
 
 <details>
-<summary>v0.17.0 最近更新与老版本升级</summary>
+<summary>v0.18.0 最近更新与老版本升级</summary>
 
-- **v0.17.0**　新增成员状态、心跳同频、观影票夹、按集续配和可选自建中继。mpv 遇到部分断流或硬解启动失败时会尝试恢复。[本版完整说明](docs/TEST18_017.md) · [上一版 v0.16.2](docs/TEST18_0162.md) · [v0.16.1](docs/TEST18_0161.md) · [v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
-- **v0.14.0 至 v0.16.2**　客户端收到更新提示后点「下载并重启」即可应用内升级；独立房间服务器需单独更新。
+- **v0.18.0**　跨画幅激光笔、现场配音、自动等缓冲，剧照票夹与足迹回跳，片单整理、步长自定义和首次私看提示。[本版完整说明](docs/TEST18_018.md) · [上一版 v0.17.0](docs/TEST18_017.md) · [v0.16.2](docs/TEST18_0162.md) · [v0.16.1](docs/TEST18_0161.md) · [v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
+- **v0.14.0 至 v0.17.0**　客户端收到更新提示后点「下载并重启」即可应用内升级；独立房间服务器需单独更新。
 - **v0.13.0 及更早版本**　请先[手动迁移一次](docs/TEST18_014.md#升级与兼容)。
 
 </details>
@@ -152,8 +160,8 @@
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.17.0-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/$zip"
+    $zip = 'Yiqikan-v0.18.0-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -161,7 +169,7 @@
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne 'e3d978a507ee64b1a8e3e222bf89501c51cae853f5c0039b4ed91ca47bce5d4e') {
+    if ($hash -ne '4a550bee1e5bdb94a19750b7b2aa16d4f27ff9d054cf6d18f5a21d1ca848bd79') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
@@ -179,12 +187,12 @@
 
 </details>
 
-| [v0.17.0 · 全部下载](https://github.com/shui-suan/yiqikan/releases/tag/v0.17.0) | 校验 | 文档 |
+| [v0.18.0 · 全部下载](https://github.com/shui-suan/yiqikan/releases/tag/v0.18.0) | 校验 | 文档 |
 | --- | --- | --- |
-| [Windows x64 · 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-v0.17.0-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-v0.17.0-Win64-Online.zip.sha256) | [使用指南](docs/GUIDE.md) |
-| [独立房间服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-Server-Test18.zip.sha256) | [部署与运维](docs/SERVER_OPERATIONS.md) |
-| [插件开发包 · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [插件规范](docs/MARKET.md) |
-| [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.17.0/Yiqikan-Danmaku-Studio.zip.sha256) | [离线导入](market/README.md#弹幕工坊) |
+| [Windows x64 · 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-v0.18.0-Win64-Online.zip.sha256) | [使用指南](docs/GUIDE.md) |
+| [独立房间服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Server-Test18.zip.sha256) | [部署与运维](docs/SERVER_OPERATIONS.md) |
+| [插件开发包 · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [插件规范](docs/MARKET.md) |
+| [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.18.0/Yiqikan-Danmaku-Studio.zip.sha256) | [离线导入](market/README.md#弹幕工坊) |
 
 [文档导航](docs/README.md) · [联机方式](docs/GUIDE.md#联机方式) · [从源码构建](packaging/BUILD.md) · [参与开发](CONTRIBUTING.md) · [分组测试](acceptance/README.md) · [历史版本](https://github.com/shui-suan/yiqikan/releases)
 
