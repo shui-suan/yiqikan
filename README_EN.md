@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1"><img src="docs/images/v0161-platform.svg" width="634" alt="v0.16.1 preview · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · Script-free plugins"></a>
+  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.16.2"><img src="docs/images/v0162-platform.svg" width="634" alt="v0.16.2 preview · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · Script-free plugins"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip">↓ Download for Windows x64</a></strong> ·
-  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip.sha256">SHA-256</a> ·
+  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip">↓ Download for Windows x64</a></strong> ·
+  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip.sha256">SHA-256</a> ·
   <a href="#quick-start">Quick&nbsp;start</a> ·
   <a href="docs/GUIDE.md">Guide</a> ·
   <a href="README.md">简体中文</a>
@@ -60,7 +60,7 @@
 
 <table>
   <tr>
-    <td width="50%" valign="top"><a href="docs/GUIDE.md#打光选片"><img src="docs/images/v015-spotlight.png" width="100%" alt="Two viewers shine beams onto posters while drawing a glowing blue heart"></a><br><strong><a href="docs/GUIDE.md#打光选片">Spotlight (打光选片)</a></strong>　The host picks 2–6 candidates; everyone has 10 seconds to aim a beam. Invite a friend to join your pick—it’s up to them. Unanimous picks lock immediately; split votes settle with a 1.8-second weighted draw without reordering the queue.</td>
+    <td width="50%" valign="top"><a href="docs/GUIDE.md#打光选片"><img src="docs/images/v015-spotlight.png" width="100%" alt="Two viewers shine beams onto posters while drawing a glowing blue heart"></a><br><strong><a href="docs/GUIDE.md#打光选片">Spotlight (打光选片)</a></strong>　When the host starts a vote, the app offers 2–6 films. Everyone has 10 seconds to aim a beam. Invite a friend to join your pick—it’s up to them. Unanimous picks lock immediately; split votes settle with a 1.8-second weighted draw without reordering the queue.</td>
     <td width="50%" valign="top"><a href="docs/GUIDE.md#今晚专线"><img src="docs/images/v015-metro.png" width="100%" alt="Tonight’s Line transit map with pixel avatars on station platforms"></a><br><strong><a href="docs/GUIDE.md#今晚专线">Tonight’s Line (今晚专线)</a></strong>　Map a marathon into a transit line with optional mystery stops and intermissions, then vote on each station between films.</td>
   </tr>
   <tr>
@@ -110,23 +110,27 @@ Draw or recolor custom sprites offline from a local image in the bundled **像�
 
 ## Quick start
 
-1. **Extract and choose a player.** [Download the Windows 10 / 11 x64 online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip) into a new writable folder and launch `Yiqikan.exe`. Choose **下载内置播放器** to download mpv or select a trusted local player; leave yt-dlp checked for online videos (some YouTube videos also need Deno under **组件**). Requires WebView2 Runtime; Python is included.
+1. **Extract and choose a player.** [Download the Windows 10 / 11 x64 online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip) into a new writable folder and launch `Yiqikan.exe`. Choose **下载内置播放器** to download mpv or select a trusted local player; leave yt-dlp checked for online videos (some YouTube videos also need Deno under **组件**). Requires WebView2 Runtime; Python is included.
+
+   > This preview of `Yiqikan.exe` is unsigned. If SmartScreen says “Windows protected your PC”, first verify that you downloaded the ZIP from this project’s release page and that its SHA-256 matches. Only then, if you trust the source, choose **More info → Run anyway**. Stop if Windows detects a threat or your device policy blocks the app.
+
 2. **Test playback.** Open the included clip `media/SyncCheck.mkv`—it is silent by design; verify the video plays smoothly.
 3. **Create a room.** Click **房间 → 创建房间** and share the invite to paste under **加入房间**. If waiting, the host clicks **一起播放** and friends click **加入同看**. For local films, place matching copies (same name and size) in `media` or pick a local copy when prompted. Update hosts and clients together for new room activities.
 
 **Privacy & known limitations**
 
+- Nearby discovery is off by default. When enabled, it advertises the room name, host nickname, version, IPv4 address and port on your network.
 - New desktop invites (`YQK4-`) use **TLS 1.3**. Standalone room servers can see shared playlists, chat and sync state.
-- Video plays locally. Local filenames are replaced with aliases and sizes for the room by default; sharing an online source sends its full URL, so avoid links with private parameters.
+- Video plays locally. By default, the portable desktop app shares an alias and the file size with the room; sharing an online source sends its full URL, so avoid links with private parameters.
 - WebDAV requests go directly to your chosen library server. Your credentials, paths and video are not sent to the room—only placeholders and sync state are shared.
 - Replay tickets store comments and answers as plain text—review before sharing. Send invites only to people you trust, and never share your working `data` folder.
 - Cross-device Wi-Fi nearby discovery, hardware NAS servers and native IPv6 connections have not been verified yet; prefer IPv4 if a connection fails.
 
 <details>
-<summary>v0.16.1 highlights & upgrading</summary>
+<summary>v0.16.2 highlights & upgrading</summary>
 
-- **v0.16.1**　[End cards](docs/GUIDE.md#放完以后) count down 4 seconds in solo autoplay mode or 3 seconds in auto-hide mode; press `Esc` to hold the last frame. When playback appears stalled, press `J` → **声音** to switch mpv’s audio output. Fixes frozen seek bars and restarting playback at the end of a video. [Full release notes](docs/TEST18_0161.md) · [Previous v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
-- **v0.14.0 – v0.16.0**　Clients can choose **下载并重启** to update in-app; update standalone room servers separately.
+- **v0.16.2**　The thumbnail closes when you release the seek bar. In mpv, both subtitle tracks move clear of the controls and return when they hide. Cinema chat leaves room for the button to rejoin your friends, and the lock stays clear of the sidebar handle. [Release notes](docs/TEST18_0162.md) · [Previous v0.16.1](docs/TEST18_0161.md) · [v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
+- **v0.14.0 – v0.16.1**　Clients can choose **下载并重启** to update in-app; update standalone room servers separately.
 - **v0.13.0 or earlier**　[Migrate manually once](docs/TEST18_014.md#升级与兼容).
 
 </details>
@@ -138,8 +142,8 @@ Run inside an empty folder, then launch `Yiqikan.exe` from the extracted directo
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.16.1-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/$zip"
+    $zip = 'Yiqikan-v0.16.2-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -147,7 +151,7 @@ Run inside an empty folder, then launch `Yiqikan.exe` from the extracted directo
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne '30c909114246ea1823e34963c8d2d26ac3e6f25f4332981b6930f0498feaf43a') {
+    if ($hash -ne 'd726fb075fb6964615c6bbcd6d5dcc9a85b29b0b180630d583867d5803f8e408') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
@@ -165,12 +169,12 @@ Run inside an empty folder, then launch `Yiqikan.exe` from the extracted directo
 
 </details>
 
-| [v0.16.1 · All downloads](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1) | Checksum | Docs |
+| [v0.16.2 · All downloads](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.2) | Checksum | Docs |
 | --- | --- | --- |
-| [Windows x64 · Online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip.sha256) | [Guide](docs/GUIDE.md) |
-| [Standalone room server](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Server-Test18.zip.sha256) | [Server ops](docs/SERVER_OPERATIONS.md) |
-| [Plugin Kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin spec](docs/MARKET.md) |
-| [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
+| [Windows x64 · Online portable ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip.sha256) | [Guide](docs/GUIDE.md) |
+| [Standalone room server](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Server-Test18.zip.sha256) | [Server ops](docs/SERVER_OPERATIONS.md) |
+| [Plugin Kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin spec](docs/MARKET.md) |
+| [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
 
 [Docs index](docs/README.md) · [Room setup](docs/GUIDE.md#联机方式) · [Build from source](packaging/BUILD.md) · [Contributing](CONTRIBUTING.md) · [Acceptance tests](acceptance/README.md) · [All releases](https://github.com/shui-suan/yiqikan/releases)
 

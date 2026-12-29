@@ -2,11 +2,13 @@
 
 [下载与首次试播](../README.md) · [联机方式](#联机方式) · [播放操作](#播放操作) · [打光选片](#打光选片) · [今晚专线](#今晚专线) · [附近与片库](#附近房间与私有片库) · [管理组件](#管理组件) · [应用内更新](#应用内更新) · [诊断与备份](#诊断与备份) · [常见问题](#常见问题)
 
-本指南以 v0.16.1（Test18）双窗口模式为例。[本版发布说明](TEST18_0161.md) · [从源码构建](../packaging/BUILD.md)。和朋友一起看时，建议同时更新客户端和建房端或独立服务器。
+本指南以 v0.16.2（Test18）双窗口模式为例。[本版发布说明](TEST18_0162.md) · [从源码构建](../packaging/BUILD.md)。和朋友一起看时，建议同时更新客户端和建房端或独立服务器。
 
-**第一次用**　将 [Windows x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip)完整解压到新的可写目录，双击 `Yiqikan.exe`。点「下载内置播放器」安装 mpv，看网页视频请保留同时安装 yt-dlp 的勾选。也可点「选择已有播放器…」选信任的本机程序。想沿用现有 mpv 配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
+**第一次用**　将 [Windows x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip)完整解压到新的可写目录，双击 `Yiqikan.exe`。点「下载内置播放器」安装 mpv，看网页视频请保留同时安装 yt-dlp 的勾选。也可点「选择已有播放器…」选信任的本机程序。想沿用现有 mpv 配置时，请看 [mpv 脚本指南](mpv-plugin.md)。
 
-**从 v0.16.0 升级**　打开小面板的「更新」，确认目标为 v0.16.1，再点「下载并重启」。自建的独立服务器要单独更新。
+**首次运行提示**　本预览版的 `Yiqikan.exe` 未做代码签名。如果 SmartScreen 显示「Windows 已保护你的电脑」，请确认压缩包来自[项目发布页](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.2)，并用 PowerShell 的 `Get-FileHash .\Yiqikan-v0.16.2-Win64-Online.zip -Algorithm SHA256` 与[发布的 SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip.sha256) 比对。仅在来源可信且摘要一致时，才可点「更多信息 → 仍要运行」。摘要不符、系统报毒或策略禁止时请停止，不要关闭安全防护。[了解 SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+
+**从 v0.16.1 升级**　打开小面板的「更新」，确认目标为 v0.16.2，再点「下载并重启」。自建的独立服务器要单独更新。
 
 **从 v0.13.0 升级**　旧版的「更新」只打开发布页，请先[手动下载并迁移一次](TEST18_014.md#升级与兼容)。下次有新版本就能在应用内更新。
 
@@ -206,7 +208,7 @@
 
 在 mpv 中按 **J**，到「字幕」给第二条选「放上方」。副轨与弹幕共用，先关弹幕再开双字幕。到「声音」可加载本机音轨或打开「夜里小声看」。外挂轨道显示本机文件名，不带目录。**S** 复制原帧，**Shift+S** 保存到数据目录的 `screenshots`，截图不含字幕与弹幕。
 
-播控出来时，字幕会自己往上让，不会压在按钮下面。双字幕上面那条也会让开顶栏。播控收起后，两条都回到原来的位置。拖完进度条松手，预览小图跟着收起，倒回去重看的那句能马上看清。
+mpv 播控出来时，可移动的底部字幕会自己往上让，不会压在按钮下面。双字幕上面那条也会让开顶栏。播控收起后，两条都回到原来的位置。压在画面里的硬字幕无法移动，弹幕和指定坐标的字幕特效保持原位。拖完进度条松手，预览小图跟着收起，倒回去重看的那句能马上看清。
 
 开启观看记录后，mpv 会为这部影片记住「声音早晚」和第二条字幕。下次打开时，只有能重新匹配字幕且副轨空闲才会恢复。手动外挂的文件如果无法自动发现，需要再选一次。把声音归零或关闭第二字幕就能分别清掉对应记忆。直播、临时替代片源与私有片库不保存这两项。
 
@@ -253,7 +255,7 @@
 
 **使用波浪进度条**　在「外观」的进度条一组里点「荒野血条」。鼠标靠近时波形增强，悬停显示目标位置，移开恢复。点标题右边的「调整」可以改起伏、流动速度和缭乱程度。更换进度条不会删除之前的设置。若要将同一份插件存档带回 v0.9.0，请先在新版卸载所有波浪进度条插件，停用后仍会保留新版存档格式。
 
-**整套形象换色**　在像素工坊里点「调色」，先选择当前帧、当前动作行或整套形象，再挑预设或调整色相、饱和度和明度。确认后可一次撤销。透明区域不变。独立[弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip)支持拖入旧预设，切换背景比较文字是否清晰。
+**整套形象换色**　在像素工坊里点「调色」，先选择当前帧、当前动作行或整套形象，再挑预设或调整色相、饱和度和明度。确认后可一次撤销。透明区域不变。独立[弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Danmaku-Studio.zip)支持拖入旧预设，切换背景比较文字是否清晰。
 
 ### 管理组件
 
@@ -309,6 +311,8 @@
 
 | Windows x64 预览版 | 对应构建 | 这一版可以做什么 |
 | --- | --- | --- |
+| [v0.16.1](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.16.1) | [片尾过渡与声音设备](TEST18_0161.md) |
+| [v0.16.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.16.0) | [观影接龙、散场短评与片库](TEST18_016.md) |
 | [v0.15.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.15.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.15.0) | [打光选片、今晚专线与私有片库](TEST18_015.md) |
 | [v0.14.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.14.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.14.0) | [底边唤出播控、组件与应用内更新](TEST18_014.md) |
 | [v0.13.0](https://github.com/shui-suan/yiqikan/releases/tag/v0.13.0) | [Test18](https://github.com/shui-suan/yiqikan/tree/v0.13.0) | [放映路线初版、在线选集与自选播放器](TEST18_NEXT.md) |

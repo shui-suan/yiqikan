@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1"><img src="docs/images/v0161-platform.svg" width="634" alt="v0.16.1 预览版 · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · 零脚本插件"></a>
+  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.16.2"><img src="docs/images/v0162-platform.svg" width="634" alt="v0.16.2 预览版 · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · 零脚本插件"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip">↓ 下载 Windows x64 便携版</a></strong> ·
-  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip.sha256">SHA-256</a> ·
+  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip">↓ 下载 Windows x64 便携版</a></strong> ·
+  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip.sha256">SHA-256</a> ·
   <a href="#第一次打开">三步上手</a> ·
   <a href="docs/GUIDE.md">使用指南</a> ·
   <a href="README_EN.md">English</a>
@@ -34,7 +34,7 @@
 | 平时 | 在一起看里 |
 | --- | --- |
 | 漏听一句，不好意思叫大家停下来 | 按住 **Shift** 拖进度条，只倒自己的；看完点「回到房间」或「追赶」 |
-| 「三、二、一，点播放！」还是差两秒 | 进同一间房，点播播放、暂停、跳转自动对齐 |
+| 「三、二、一，点播放！」还是差两秒 | 进同一间房，点播时自动同步播放、暂停和跳转 |
 | 共享屏幕，画面又糊又卡 | 各放各的本机影片或原站链接，免去共享屏幕的二次压缩 |
 | 两边的版本片头长短不一样 | 停在同一个镜头「打板」，补上固定的片头差（中途有删剪可重打） |
 | 一个要双语字幕，一个怕吵到家里人 | mpv 下字幕、音轨、音量、画面和「夜里小声看」各调各的，互不打扰 |
@@ -110,23 +110,27 @@
 
 ## 第一次打开
 
-1. **解压，选播放器**　[下载 Windows 10 / 11 x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip)，完整解压到可写的新文件夹。双击 `Yiqikan.exe`，按提示下载内置 mpv，或选用你信任的本机播放器。看网页视频请保留勾选 yt-dlp（部分 YouTube 视频另需在「组件」补装 Deno）。需要 WebView2 Runtime，无需另装 Python。
+1. **解压，选播放器**　[下载 Windows 10 / 11 x64 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip)，完整解压到可写的新文件夹。双击 `Yiqikan.exe`，按提示下载内置 mpv，或选用你信任的本机播放器。看网页视频请保留勾选 yt-dlp（部分 YouTube 视频另需在「组件」补装 Deno）。需要 WebView2 Runtime，无需另装 Python。
+
+   > 当前预览版的 `Yiqikan.exe` 未做代码签名。如遇 SmartScreen「Windows 已保护你的电脑」，先确认来自本项目发布页并核对 ZIP 的 SHA-256。来源可信且校验一致时，才可点「更多信息 → 仍要运行」。若报毒或系统策略禁止，请勿运行。
+
 2. **试播**　打开随包的 `media/SyncCheck.mkv`，有画面就行，它本来就没有声音。
 3. **建房，发邀请**　房主点「房间 → 创建房间」，朋友在「加入房间」里粘贴邀请；进房若显示等候，房主点「一起播放」，朋友点「加入同看」。看本机影片时，两边各放同名同大小的文件到 `media`，或在缺片提示里手动选本机视频。新房间玩法需要建房端与成员一起升级。
 
 **隐私和已知限制**
 
+- 附近房间默认关闭。开启后，同网用户能看到房名、房主昵称、版本、IPv4 地址及端口。
 - 新桌面邀请 `YQK4-` 使用 **TLS 1.3**。使用独立服务器时，服务端可读共享片单、聊天与同步状态。
-- 影片在各自电脑上播放，本机片名默认以别名和大小匹配，不发给房间；共享在线链接会向房间发送完整网址，勿分享带私人参数的链接。
+- 影片在各自电脑上播放，桌面便携版默认用别名和文件大小匹配，不把本机原文件名发给房间；共享在线链接会向房间发送完整网址，勿分享带私人参数的链接。
 - WebDAV 请求发往你所选的片库服务器，账号、密码、路径和影片不发给房间（房间只收到占位条目与同步状态）。
 - 陪看票的文字和答案均为明文，分享前请自行核对；邀请只发给信任的人，运行后的 `data` 文件夹勿公开。
 - 附近房间跨设备 Wi-Fi、实体 NAS 与原生 IPv6 实连尚未完成验证；连不上时请优先使用 IPv4。
 
 <details>
-<summary>v0.16.1 最近更新与老版本升级</summary>
+<summary>v0.16.2 最近更新与老版本升级</summary>
 
-- **v0.16.1**　[片尾小卡](docs/GUIDE.md#放完以后)在个人「播下一部」模式下倒数 4 秒，在「自动收起」模式下提前 3 秒提醒，按 `Esc` 留在末帧；播放时钟疑似卡滞时可按 `J` 在「声音」切换 mpv 输出设备；修复进度条拖动停滞与片尾重播。[本版完整说明](docs/TEST18_0161.md) · [上一版 v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
-- **v0.14.0 至 v0.16.0**　客户端收到更新提示后点「下载并重启」即可应用内升级；独立房间服务器需单独更新。
+- **v0.16.2**　拖完进度条松手，预览图收起。mpv 上下字幕会避开播控，收栏后恢复原位。放映厅的聊天气泡会让开「回到房间」，锁键和侧栏把手也分开了。[本版完整说明](docs/TEST18_0162.md) · [上一版 v0.16.1](docs/TEST18_0161.md) · [v0.16.0](docs/TEST18_016.md) · [v0.15.0](docs/TEST18_015.md)
+- **v0.14.0 至 v0.16.1**　客户端收到更新提示后点「下载并重启」即可应用内升级；独立房间服务器需单独更新。
 - **v0.13.0 及更早版本**　请先[手动迁移一次](docs/TEST18_014.md#升级与兼容)。
 
 </details>
@@ -138,8 +142,8 @@
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.16.1-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/$zip"
+    $zip = 'Yiqikan-v0.16.2-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -147,7 +151,7 @@
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne '30c909114246ea1823e34963c8d2d26ac3e6f25f4332981b6930f0498feaf43a') {
+    if ($hash -ne 'd726fb075fb6964615c6bbcd6d5dcc9a85b29b0b180630d583867d5803f8e408') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
@@ -165,12 +169,12 @@
 
 </details>
 
-| [v0.16.1 · 全部下载](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1) | 校验 | 文档 |
+| [v0.16.2 · 全部下载](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.2) | 校验 | 文档 |
 | --- | --- | --- |
-| [Windows x64 · 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip.sha256) | [使用指南](docs/GUIDE.md) |
-| [独立房间服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Server-Test18.zip.sha256) | [部署与运维](docs/SERVER_OPERATIONS.md) |
-| [插件开发包 · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Plugin-Kit-API1.zip.sha256) | [插件规范](docs/MARKET.md) |
-| [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip.sha256) | [离线导入](market/README.md#弹幕工坊) |
+| [Windows x64 · 联网便携包](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-v0.16.2-Win64-Online.zip.sha256) | [使用指南](docs/GUIDE.md) |
+| [独立房间服务端](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Server-Test18.zip.sha256) | [部署与运维](docs/SERVER_OPERATIONS.md) |
+| [插件开发包 · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Plugin-Kit-API1.zip.sha256) | [插件规范](docs/MARKET.md) |
+| [独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.2/Yiqikan-Danmaku-Studio.zip.sha256) | [离线导入](market/README.md#弹幕工坊) |
 
 [文档导航](docs/README.md) · [联机方式](docs/GUIDE.md#联机方式) · [从源码构建](packaging/BUILD.md) · [参与开发](CONTRIBUTING.md) · [分组测试](acceptance/README.md) · [历史版本](https://github.com/shui-suan/yiqikan/releases)
 
