@@ -186,6 +186,7 @@
     // ---------------------------------------------------------------- 开、关、按
     function open(id) {
       clear?.();
+      cut(area());                                           // 先定宽窄再露出来，搜索框才不会当着面缩一下
       el.hidden = false; opened = ""; full = null; sure = false; failed = ""; query = find.value = "";
       place(); paint(); laid();
       load().then(() => { if (id) show(id); });
@@ -198,13 +199,14 @@
       el.hidden = true; seq++; clearInterval(beat); clearTimeout(typing); beat = 0; opened = ""; full = null; queue.length = 0;
       laid(); redraw();
     }
+    const cut = r => { el.classList.toggle("slim", r.width < 620); el.classList.toggle("short", r.height < 460); };
     function place() {
       if (el.hidden) return;
       if (taken()) return close();
       const r = area(), at = [r.left, r.top, r.width, r.height].map(Math.round).join();
       if (el.dataset.at === at) return;
       el.dataset.at = at;
-      el.classList.toggle("slim", r.width < 620); el.classList.toggle("short", r.height < 460);
+      cut(r);
       const [left, top, width, height] = at.split(",");
       el.style.cssText = `left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
       laid();

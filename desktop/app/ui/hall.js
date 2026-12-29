@@ -238,13 +238,13 @@
         list = st.room.members.slice().sort((x, y) => (x.name < y.name ? -1 : 1)).map(m => {
           const { state: s, text } = global.YqkPresence.read(m, online());
           const mine = !!m.me, state = !mine && s === "away" ? "away" : s === "buffering" || s === "loading" ? "doze" : "watch";
-          return { name: m.name, me: mine, look: mine ? myLook() : m.look || null, state, note: text && !(mine && s === "away") ? m.name + " · " + text : "" };
+          return { name: m.name, me: mine, look: mine ? myLook() : m.look || null, state, note: text && !(mine && s === "away") ? m.name + " · " + text : "", brief: text };
         });
       } else list = [{ name: "我", me: true, look: myLook(), state: "watch", note: "" }];
       if (withCat()) list.push({ ...CAT, name: catName() });
       if (st.ghost) list.push({ name: ghostName(), npc: true, ghost: true, look: { kind: "mochi", hue: 200 }, state: "watch" });
       const me = list.find(m => m.me);
-      if (me && st.playback.loaded && st.playback.buffering) { me.state = "doze"; me.note = me.name + " · 缓冲中"; }
+      if (me && st.playback.loaded && st.playback.buffering) { me.state = "doze"; me.note = me.name + " · 缓冲中"; me.brief = "缓冲中"; }
       return list;
     }
 

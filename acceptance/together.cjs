@@ -79,7 +79,7 @@ check("朋友卡住过一会儿才提，写清多久，能点「等一下」，�
   await settle(1200);
   assert.equal(await chip.isVisible(), false, "一闪而过的不提");
   await settle(500);
-  assert.match(await text(), /阿屿 缓冲中 等一下$/);
+  assert.match(await text(), /阿屿 缓冲中 1 秒 等一下$/);
   assert(await chip.evaluate(e => e.hasAttribute("data-video-hole") && getComputedStyle(e).translate === "none"), "画面上的框只能淡入");
   await settle(6000);
   assert.match(await text(), /缓冲中 ?[67] 秒/);
@@ -104,14 +104,41 @@ check("朋友卡住过一会儿才提，写清多久，能点「等一下」，�
   assert.equal(await chip.isVisible(), false, "没到时候就好了，当没发生过");
 });
 
+check("鼠标伸过去时顶栏滑出来，小条不溜走，按着的按钮不会被换掉", { clock: true }, async (p, settle) => {
+  await p.mouse.move(600, 300);
+  await settle(4000);
+  assert(await p.locator("#yqk-shell.idle").count(), "播控先收着");
+  await p.evaluate(() => YqkPreview.mock.setActivity("阿屿", "buffering"));
+  await settle(1700);
+  const chip = p.locator(CHIP), at = await chip.boundingBox(), b = await p.locator(CHIP + " button").boundingBox();
+  await p.mouse.move(600, 4);
+  await settle(400);
+  const bar = await p.locator("#yqk-header").boundingBox();
+  assert(bar?.height > 30, "顶栏出来了");
+  assert.deepEqual(await chip.boundingBox(), at);
+  assert(at.y >= bar.y + bar.height, "也不压着顶栏");
+  await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await p.mouse.down();
+  await settle(2300);                                      // 秒数跳了两下
+  assert.match(await chip.innerText(), /4 秒/);
+  assert.deepEqual(await chip.boundingBox(), at, "跳秒数时宽窄也不变");
+  await p.mouse.up();
+  assert.equal(await p.evaluate(() => of("room.pause_wait").length), 1);
+});
+
 check("坐在放映厅里时写在椅背名牌上，左上角不重复说", { hall: true }, async p => {
   await p.waitForFunction(() => YqkPreview.app.hall?.view === "room" && YqkPreview.app.hall.stage.actors.size > 1);
   await p.evaluate(() => YqkPreview.mock.setActivity("阿屿", "rewinding", 12));
   await p.waitForFunction(() => YqkPreview.app.hall.stage.actors.get("阿屿")?.note === "阿屿 · 落后 12 秒");
   await p.evaluate(() => YqkPreview.mock.setActivity("阿屿", "buffering"));
-  await p.waitForFunction(() => YqkPreview.app.hall.stage.actors.get("阿屿")?.note === "阿屿 · 缓冲中");
+  await p.waitForFunction(() => { const m = YqkPreview.app.hall.stage.actors.get("阿屿"); return m?.note === "阿屿 · 缓冲中" && m.brief === "缓冲中"; });
   await p.waitForTimeout(1900);
   assert.equal(await p.locator(CHIP).isVisible(), false);
+  // 靠近看的时候小人平时藏在画面底下，打瞌睡的 z 也别自己飘出来
+  await p.evaluate(() => { quietly(); YqkPreview.app.hall.setView("front"); });
+  await p.waitForFunction(() => YqkPreview.app.hall.view === "front" && YqkPreview.app.hall.stage.actors.get("阿屿")?.peek < .1);
+  await p.waitForTimeout(2200);
+  for (let i = 0; i < 12; i++) { assert(await p.evaluate(() => document.querySelector(".hall-air").hidden)); await p.waitForTimeout(130); }
 });
 
 // -------------------------------------------------------------------------------- 心跳
@@ -295,6 +322,10 @@ test("正式页面：没坐进放映厅时，心跳借透明层画，过几秒�
   await p.evaluate(() => host.mock.pulse("阿屿", "tap", 1));
   await layer.waitForFunction(() => document.querySelector(".yqk-pulse b")?.textContent === "阿屿");
   assert.deepEqual(await asked(), [true, false, true]);
+  // 小条两头是圆的。告诉宿主的圆角比半高还大的话，会被裁成一个扁椭圆
+  await p.evaluate(() => host.mock.setActivity("阿屿", "buffering"));
+  await p.waitForSelector("#yqk-company:not([hidden])");
+  await p.waitForFunction(() => { const r = document.getElementById("yqk-company").getBoundingClientRect(), box = host.asked.filter(a => a[0] === "window.video").at(-1)[1], cut = box.holes.find(h => h.x === r.x && h.y === r.y); return cut && cut.radius === r.height / 2; });
 });
 
 // -------------------------------------------------------------------------------- 票夹
@@ -377,6 +408,22 @@ check("搜片名和朋友，两种看法记得住，Esc 一层层退，按键不
   await p.keyboard.press("Escape");
   await settle(600);
   assert.equal(await p.locator(DIARY).isVisible(), false);
+});
+
+check("小面板里平时只有一个放大镜，点开才是搜索框，搜完按 Esc 回到月历", narrow, async p => {
+  await enter(p);
+  const box = p.locator(".dy-find"), wide = () => box.evaluate(b => b.offsetWidth);
+  assert.equal(await wide(), 34);
+  await box.click();
+  await p.waitForFunction(() => document.querySelector(".dy-find").offsetWidth > 120);
+  await p.keyboard.type("老周");
+  await p.clock.runFor(400);
+  await p.waitForFunction(() => /找到 5 张/.test(document.querySelector(".dy-found")?.textContent || ""));
+  assert(await p.evaluate(() => { const b = document.querySelector("#yqk-diary .dy-body"), r = document.querySelector("#yqk-diary .dy-opts").getBoundingClientRect(); return b.scrollWidth <= b.clientWidth && r.right <= innerWidth; }), "展开以后不往外挤");
+  await p.keyboard.press("Escape");
+  await p.waitForSelector(".dy-day.has");
+  await p.locator(DIARY + " h2").click();
+  await p.waitForFunction(() => document.querySelector(".dy-find").offsetWidth === 34);
 });
 
 check("外面来的字只当文字，坏海报不用，关掉自动收票和失败都说得明白，旧播放端没有入口", narrow, async (p, settle) => {

@@ -1412,12 +1412,14 @@
     const diary = global.YqkDiary?.create({ ...cinema, able: () => ability("diary"), taken: () => Boolean(metro?.visible || spot?.visible || social?.visible),
       clear() { metro?.close(); spot?.close(); social?.close(); tools.close(); }, redraw() { if (!destroyed && !showPlayerStage()) renderLanding(); } });
     // 朋友卡住时画面左上角那一条。坐在放映厅里时名牌上已经写着，不重复说
+    let lid = 48;
     const presence = global.YqkPresence?.create({ st, shell: elShell, icon, esc, avatar, laid: notifyLayout, online: roomOnline, can: () => canControlRoom(),
       here: () => st.room.active && !st.room.connecting && showPlayerStage() && !st.companion && !st.pip && st.playerVisible !== false && st.playback.loaded &&
         !elShell.classList.contains("hall-room") && !(metro?.visible || spot?.visible || social?.visible || diary?.visible),
-      spot() {                                               // 陪看票的卡片也在这个角，往下让
-        const s = elStage.getBoundingClientRect(), h = elHeader.getBoundingClientRect(), c = root.querySelector("#yqk-cues"), low = c && !c.hidden ? c.getBoundingClientRect().bottom : 0;
-        return { left: s.left + 14, top: Math.max(s.top, h.height ? h.bottom : 0, low) + 14 };
+      spot() {                                               // 鼠标一过来顶栏就滑出来，先把它的位置留好，小条才不会从手底下溜走。陪看票的卡片也在这个角，往下让
+        const s = elStage.getBoundingClientRect(), c = root.querySelector("#yqk-cues"), low = c && !c.hidden ? c.getBoundingClientRect().bottom : 0;
+        lid = elHeader.offsetHeight || lid;
+        return { left: s.left + 14, top: Math.max(s.top, lid, low) + 14 };
       } });
     // 心跳：按 E 让朋友那边的画面边上亮一下，差不多同时按就是同频
     const pulse = global.YqkPulse?.create({ st, call: syncCall, notify: showToast, shell: elShell, icon,

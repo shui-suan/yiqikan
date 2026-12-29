@@ -6,7 +6,8 @@
 #yqk-company :is(.busy, .warn) { color: var(--yqk-warn); } #yqk-company .fine { color: var(--yqk-ok); }
 #yqk-company i { min-width: 3.1em; color: var(--yqk-text-muted); font-style: normal; font-variant-numeric: tabular-nums; }
 #yqk-company small { color: var(--yqk-text-muted); white-space: nowrap; }
-#yqk-company:has(button) { padding-right: 5px; } #yqk-company button { border-radius: 99px; }
+#yqk-company:has(button) { padding-right: 5px; } #yqk-company button { border-radius: 99px; background: var(--yqk-accent-soft); color: var(--yqk-accent); }
+#yqk-company button:hover { background: var(--yqk-accent); color: var(--yqk-accent-ink); }
 #yqk-company em, .yqk-member-state em, .yqk-peers em { width: 9px; height: 9px; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: yqk-turn .9s linear infinite; }
 @keyframes yqk-turn { to { rotate: 1turn; } }
 

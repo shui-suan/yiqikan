@@ -45,11 +45,11 @@
     shell.append(el);
     let who = "", since = 0, shownAt = 0, gone = 0, timer = 0, html = "";
 
-    function put(next) {
-      if (next === html) return;
-      html = el.innerHTML = next;
-      place();
-      laid();
+    /** 秒数单独换。要是每秒整条重画，按钮会在手底下被换掉，那一下就白点了。 */
+    function put(next, long = 0) {
+      if (next !== html) { html = el.innerHTML = next; place(); laid(); }
+      const i = el.querySelector("i"), text = long ? gap(long) : "";
+      if (i && i.textContent !== text) i.textContent = text;
     }
     function place() {
       if (el.hidden) return;
@@ -77,9 +77,9 @@
         const long = Math.floor((now - since) / 1000);
         if (el.hidden && now - since < LATE) { timer = setTimeout(look, LATE - (now - since) + 20); return; }
         if (el.hidden) { el.hidden = false; shownAt = now; }
-        const text = stuck.text + (long >= 3 && stuck.state !== "missing" ? `<i>${long} 秒</i>` : "");
+        const text = stuck.text + (stuck.state === "missing" ? "" : "<i></i>");
         put(line(stuck.name, stuck.state === "missing" ? "warn" : "busy", (stuck.state === "missing" ? icon("alert", 13) : '<em aria-hidden="true"></em>') + text,
-          (stuck.same > 1 ? `<small>还有 ${stuck.same - 1} 人</small>` : "") + (can() && stuck.state !== "missing" ? '<button type="button" class="yqk-btn sm" data-act="room-pause-wait" title="先暂停，等他好了再放">等一下</button>' : "")));
+          (stuck.same > 1 ? `<small>还有 ${stuck.same - 1} 人</small>` : "") + (can() && stuck.state !== "missing" ? '<button type="button" class="yqk-btn sm" data-act="room-pause-wait" title="先暂停，等他好了再放">等一下</button>' : "")), long);
         timer = setTimeout(look, 1000 - (now - since) % 1000 + 10);
         return;
       }
