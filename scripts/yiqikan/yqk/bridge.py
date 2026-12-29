@@ -158,7 +158,7 @@ class Bridge:
             from .watch_journal import WatchJournal
             self.journal = WatchJournal(self)
             self.capabilities["diary"] = True
-            self.capabilities.update(diary_recap=True, diary_reunion=True)
+            self.capabilities.update(diary_recap=True, diary_reunion=True, diary_revisit=True)
         self._bookmarks = Bookmarks(self.store.dir, lock_timeout=.04)
         self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"),
                                lock_timeout=.04)
@@ -866,6 +866,7 @@ class Bridge:
         self._last_origin = origin or IN_MPV
         # Prefer the URL the user requested over a resolved stream URL. A property
         # change alone (including path changes between files) is not confirmation.
+        self._poster_private = bool(ld and (ld.get("item") or {}).get("local_no_export"))
         self._share_source = (self.entry, path, ld["target"] if ld else path) if path else None
         await self.live_window.identify(self.mpv, ld["target"] if ld else path)
         if self.live_window.live:
@@ -1687,6 +1688,14 @@ class Bridge:
             **({"title_update": title_update} if title_update else {})))
 
     # ======================================================= requests (entries)
+    def poster_service(self):
+        if self._posters is None:
+            from .posters import Posters
+            executable = os.path.abspath(os.path.join(self.script_dir, "..", "..", "..", "mpv.exe"))
+            self._posters = Posters((os.environ.get("YQK_DESKTOP_MPV") or executable)
+                                    if self.engine == "mpv" else None)
+        return self._posters
+
     async def command(self, kind, payload, origin):
         """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
         for it. Raises BridgeError."""
@@ -1694,6 +1703,8 @@ class Bridge:
         if kind.startswith("diary."):
             if origin != "entry:desktop" or not self.journal:
                 raise BridgeError("FORBIDDEN", "票夹仅限本机桌面播放器")
+            if kind == "diary.revisit":
+                return await self.journal.revisit(payload)
             if kind == "diary.reunion":
                 return asyncio.create_task(self.journal.reunion.request(payload))
             return self.journal.request(kind, payload)
@@ -1790,12 +1801,7 @@ class Bridge:
         if kind == "queue.poster":
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "请在桌面播放器中读取片单封面")
-            if self._posters is None:
-                from .posters import Posters
-                executable = os.path.abspath(os.path.join(self.script_dir, "..", "..", "..", "mpv.exe"))
-                self._posters = Posters((os.environ.get("YQK_DESKTOP_MPV") or executable)
-                                        if self.engine == "mpv" else None)
-            return self._posters.request(self, payload)
+            return self.poster_service().request(self, payload)
         if kind == "playback.preview":
             if self.live_window.live:
                 raise BridgeError("LIVE_STREAM", "直播没有固定时间轴，无法预览历史画面")
@@ -2142,6 +2148,8 @@ class Bridge:
             result = {"item": item}
         else:
             result = await loop.run_in_executor(None, store.remove, key, args["id"])
+        if getattr(self, "journal", None):
+            self.journal.bookmarks_changed(key)
         self.emit_entry("bookmark.updated", {"entry": entry})
         return dict(entry=entry, **result)
 

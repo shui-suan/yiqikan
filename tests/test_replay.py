@@ -25,7 +25,7 @@ def kinds(rows):
 class Clock(unittest.TestCase):
     def test_initial_state_and_early_export(self):
         clock = Replay(build([question(), cue(2, "秘密", unlock_at=6)]))
-        self.assertEqual(clock.state(), dict(offset=0, count=2, reactions=0, quizzes=[]))
+        self.assertEqual(clock.state(), dict(offset=0, count=2, reactions=0, quizzes=[], markers=[1, 6]))
         self.assertNotIn("秘密", str(clock.state()))
         for action in (clock.receipt, lambda: clock.react("你好"), lambda: clock.answer(1, 0)):
             with self.assertRaises(ReplayError):
@@ -35,6 +35,16 @@ class Clock(unittest.TestCase):
         with self.assertRaises(ReplayError):
             clock.answer(1, 1)
         self.assertEqual(clock.state()["reactions"], 0)
+
+    def test_markers_are_in_ticket_seconds_without_spoilers(self):
+        clock = Replay(build([cue(1, "秘密", unlock_at=6.5), question(2, 5), cue(2, kind="highlight")]))
+        markers = clock.state()["markers"]
+        self.assertEqual(markers, [2, 6.5])
+        markers.clear()
+        clock.set_offset(1.5, 1)
+        self.assertEqual(clock.state()["markers"], [2, 6.5])
+        self.assertNotIn("秘密", str(clock.state()))
+        self.assertNotIn("answer", str(clock.state()))
 
     def test_spoiler_boundary_and_two_windows(self):
         doc = build([question(1, 3.001), cue(1.2, "秘密", unlock_at=4)])

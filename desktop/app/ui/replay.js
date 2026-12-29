@@ -18,7 +18,7 @@
     let entry = null, state = null, rev = -1, denied = null, busy = false, touched = false, warned = 0, ended = false;
     const cards = new Map(), score = { right: 0, all: 0, done: new Set() };
     let box = null, page = "", text = "", hot = false, at = null, draft = [], books = false, notes = false, form = blank();
-    let beat = 0, last = 0;
+    let beat = 0, last = 0, markersChanged;
     function blank() { return { kind: "note", text: "", options: ["", ""], answer: 0, after: 10, at: null }; }
 
     const on = () => { const pb = st.playback; return st.player?.capabilities?.replay === true && (st.role !== "panel" || st.companion) && pb.loaded && pb.ready !== false && !pb.live && pb.dur > 0 && Number.isInteger(pb.entry) && pb.entry !== denied; };
@@ -28,6 +28,7 @@
     // ------------------------------------------------ 跟后端对上
     function reset() {
       state = null; rev = -1; touched = ended = false;
+      markersChanged?.();
       Object.assign(score, { right: 0, all: 0 });
       score.done.clear();
       draft = []; form = blank(); text = ""; hot = books = notes = false; at = null; page = "";
@@ -50,6 +51,7 @@
       if (got.rev !== rev) wipe();
       const was = loaded();
       state = got; rev = got.rev;
+      markersChanged?.(state);
       if (was !== loaded()) shown();
       const open = new Set((got.quizzes || []).map(q => q.id));
       for (const q of got.quizzes || []) ask(q);
@@ -428,7 +430,7 @@
       else if (b.dataset.cueAct === "save") keep();
       else pick(c, Number(b.dataset.cuePick));
     });
-    return { on, loaded, watch, event, open, click, typing, submit, hold, save: keep, close() { box = null; }, destroy() { clearInterval(beat); } };
+    return { on, loaded, watch, event, onMarkers(fn) { markersChanged = fn; }, open, click, typing, submit, hold, save: keep, close() { box = null; }, destroy() { clearInterval(beat); } };
   }
   global.YqkReplay = { create };
 })(window);

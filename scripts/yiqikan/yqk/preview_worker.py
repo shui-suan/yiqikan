@@ -29,6 +29,11 @@ _FLAGS = (
     "--vf=lavfi=[scale=192:108:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1]",
 )
 
+# Some older mpv builds have no curl options and reject the entire command
+# line. Only the isolated poster decoder denies *all* nested protocols.
+# Timeline previews (including URLs) retain every network limit.
+_LOCAL_FLAGS = tuple(f for f in _FLAGS if not f.startswith("--curl-"))
+
 
 def _pipe():
     return r"\\.\pipe\yqk-preview-" + secrets.token_hex(16)
@@ -84,8 +89,11 @@ class PreviewWorker:
 
     async def _start(self, pos):
         # Pass neither the source nor the headers through the command line.
+        offline = (self.options.get("demuxer-lavf-o") == "protocol_whitelist=none"
+                   and os.path.isabs(self.source) and not self.source.startswith(("\\\\", "//")))
+        flags = _LOCAL_FLAGS if offline else _FLAGS
         self.proc = await asyncio.create_subprocess_exec(
-            self.executable, *_FLAGS, "--input-ipc-server=" + self.ipc.path,
+            self.executable, *flags, "--input-ipc-server=" + self.ipc.path,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         while self.proc.returncode is None:

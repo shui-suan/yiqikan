@@ -17,6 +17,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import doctor as d
+sys.path.insert(0, str(ROOT / "tests"))
+from test_public_posters import JPEG
 from yqk import profile_backup as backup, queue_store
 from yqk.market import schema, state
 
@@ -91,6 +93,63 @@ class Doctor(unittest.TestCase):
         original = self.files()
         self.assertEqual(self.invoke("check", code=1)["checks"]["diary"]["status"], "error")
         self.assertEqual(self.files(), original)
+
+    def poster_sample(self):
+        key = "d_" + "a" * 24
+        backup.diary.Diary(self.data).archive(dict(id=key, title="private-title", kind="url",
+                                                  duration_s=125, ended_at=1700000000))
+        index = self.data / backup.diary.FILENAME
+        obj = json.loads(index.read_bytes())
+        obj["items"][0]["poster"] = True
+        self.write(index, obj)
+        folder = self.data / backup.diary_posters.DIR
+        linked = folder / (key + ".jpg")
+        orphan = folder / ("d_" + "b" * 24 + ".jpg")
+        self.write(linked, JPEG)
+        self.write(orphan, JPEG)
+        self.write(folder / "private-name.jpg", b"other")
+        return index, linked, orphan
+
+    def test_posters_readonly_scan_confirmed_cleanup_and_missing_images(self):
+        index, linked, orphan = self.poster_sample()
+        original = self.files()
+        inventory = self.invoke("check", code=1)["checks"]["diary"]
+        self.assertEqual((inventory["posters"], inventory["missing_posters"], inventory["orphan_posters"],
+                          inventory["ignored_files"]), (1, 0, 1, 1))
+        plan = self.invoke("clean-posters")
+        self.assertEqual(self.files(), original)
+        for secret in (linked.stem, orphan.stem):
+            self.assertNotIn(secret, json.dumps([plan, inventory]))
+        self.invoke("clean-posters", "--conf", code=2)
+        self.invoke("clean-posters", "--confirm", "--sha256", "0"*64, code=1)
+        with queue_store.file_lock(str(index.with_suffix(".lock")), timeout=0):
+            self.invoke("clean-posters", "--confirm", code=1)
+        self.assertTrue(orphan.exists())
+        report = self.invoke("clean-posters", "--confirm", "--sha256", plan["sha256"])
+        self.assertEqual(report["removed"], 1)
+        self.assertFalse(orphan.exists())
+        self.assertEqual(linked.read_bytes(), JPEG)
+        self.assertEqual((linked.parent / "private-name.jpg").read_bytes(), b"other")
+        linked.unlink()
+        self.assertEqual(d.diary(self.data)["missing_posters"], 1)
+        self.assertEqual(index.read_bytes(), original[index.relative_to(self.root)])
+
+    def test_posters_never_repair_untrusted_data_or_follow_links(self):
+        index, linked, orphan = self.poster_sample()
+        for image in (JPEG[:2] + b"\xff\xfe\x00\x05GPS" + JPEG[2:], b"invalid", bytes(32769)):
+            self.write(linked, image)
+            self.assertEqual(self.invoke("check", code=1)["checks"]["diary"]["status"], "error")
+            self.invoke("clean-posters", "--confirm", code=1)
+            self.assertTrue(orphan.exists())
+        self.write(linked, JPEG)
+        os.link(orphan, self.root / "private-name.jpg")
+        self.invoke("clean-posters", "--confirm", code=1)
+        (self.root / "private-name.jpg").unlink()
+        self.write(index, b"{}")
+        self.invoke("clean-posters", "--confirm", code=1)
+        index.unlink()
+        self.invoke("clean-posters", "--confirm", code=1)
+        self.assertTrue(orphan.exists())
 
     def test_custom_data_never_follows_configuration_or_changes_old_default(self):
         self.sample()

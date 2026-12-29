@@ -367,12 +367,14 @@ Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息
 
 ### 本机观影票夹（仅桌面）
 
-`hello.snapshot.player.capabilities.diary === true` 时可用。以下是直接桥命令。订阅 `history` 主题的 `diary.updated {revision}` 后重读列表。只在本机写 `data/diary.json`，默认开启，最多 500 张、总计 2 MiB，随个人资料备份迁移。勿将自动记录视作云同步或聊天记录。
+`hello.snapshot.player.capabilities.diary === true` 时可用。以下是直接桥命令。订阅 `history` 主题的 `diary.updated {revision}` 后重读列表。本机索引 `data/diary.json` 默认开启，最多 500 张，索引上限 2 MiB。可选剧照单独保存在 `data/diary-posters/`，最多 500 × 32 KiB。两者均随个人资料备份迁移。勿将自动记录视作云同步或聊天记录。
 
 - `diary.list {month?, query?, limit?, offset?}` 接受 `YYYY-MM`、片名或同行昵称关键词（至多 60 字）、1–100 条（默认 60）、偏移 0–500。没有月份和关键词时显示最近有记录的月份。响应含 `enabled, month, months:[{month,nights}], stats, items, has_more`。统计 `sessions, hours, resonance_count, films, seconds, resonance, nights` 基于完整筛选结果。单页另有字节上限，下一页用实际返回条数递增偏移。
-- 摘要含 `id, date, ended_at, title, kind, duration_s, room, peers, marks, poster`。日期为当时的本地日期，时间戳单位为秒。个人票的 `room`、`peers` 为空。`marks` 为 `said, relay, stops, resonance, high` 计数。`diary.get {id}` 另含 `film_s, afterglow:[{by,mood,text}], relay:[{by,title}], metro:{rode,missed}, moments:[{pos,kind,peers?}]`。仅保存已揭晓的短评。同频点每张最多 60 个。当前 `poster:false`，`diary.poster {id}` 返回空图，请使用文字卡。
+- 摘要含 `id, date, ended_at, title, kind, duration_s, room, peers, marks, poster`。日期为当时的本地日期，时间戳单位为秒。个人票的 `room`、`peers` 为空。`marks` 为 `said, relay, stops, resonance, high` 计数。`diary.get {id}` 另含 `film_s, afterglow:[{by,mood,text}], relay:[{by,title}], metro:{rode,missed}, moments:[{pos,kind,peers?}]`。仅保存已揭晓的短评。同频与高能合计最多 60 个，优先保留同频。`resonance` 为记票时已加打板偏移的本机秒数，`high` 为本机高能书签秒数，不收集备注。
+- `diary.poster {id}` 只读取本机已有的对应票图，返回 `{id,image}`。`image` 为去除 APP、EXIF、注释后不超过 32 KiB 的 JPEG 的 data URL，缺图或校验失败为空字符串。归档后异步取图，`poster:true` 表示已写入。接到 `diary.updated` 时可刷新已打开的票。没有图片时请保留文字海报。取图限符合条件的本机视频帧（允许显示本机文件名）与受信任的 B 站、YouTube 公开封面，不透传网址或播放凭据，跳过直播、私有片库和替代片源。
+- `player.capabilities.diary_revisit` 为真时，先发 `diary.revisit {id,kind,pos}`，参数取自本票的高能或同频记录。只在个人片单和已启用的观看历史中查找同一媒体。匹配返回 `{available:true,source:"queue"|"history",pos}`。用户确认后用原参数加 `confirm:true` 再次匹配，成功返回与 `history.resume` 一致的加载结果，仅本机播放。直播、私有片库、替代片源、旧票无标识、文件被替换或已无法匹配时返回 `{available:false}`。参数中不能指定文件、网址或未收录的时间点。索引内的匹配摘要不随命令、房间或纪念文本返回。
 - `diary.export {id}` 返回 `{markdown}`，隐藏本机及私有片库标题，移除署名并遮盖已知昵称和房间名。短评可能包含个人描述，分享前仍需预览。票夹本身可含昵称、房间名和本机纯文件名，不向房间发送。仅允许安全的公开标题，隐藏路径、链接与替代文件名。
-- `diary.delete {id}` 返回 `{id,deleted:true}`。记录不存在时为 `NOT_FOUND`。`diary.prefs {enabled}` 只接受布尔值，关闭时丢弃未归档记录，保留既有票根。
+- `diary.delete {id}` 返回 `{id,deleted:true}`。记录不存在时为 `NOT_FOUND`。撕票或达到保留上限时一并回收对应剧照，迟到的图片回调不能重建已删除的票。`diary.prefs {enabled}` 只接受布尔值，关闭时丢弃未归档记录，保留既有票根。
 - 自然播完、切换或关闭时累计有效播放满 30 秒，或同看期间收到已揭晓短评、接龙路径、专线行程或同频点时归档。短片自然播完有画面也会保存。按实际推进的播放时间计时，暂停、缓冲、拖动跳跃和时钟冻结不累计。上一部的短评可在下一部播放时回填，离房清空关联。
 
 ### 本机月度与年度回顾
@@ -543,7 +545,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 订阅 `playback`。仅桌面收到 `replay.updated` 状态和 `replay.cue` 事件，丢弃旧影片或旧版本的消息。
 
-- 状态为 `{entry, rev, loaded}`，载入后另含 `offset`、原事件数 `count`、已记录反应数 `reactions` 和当前可见题目 `quizzes`。题目含 `{kind: "quiz", id, at, text, options, reveal_at, choice}`，未作答时 `choice` 为 null。
+- 状态为 `{entry, rev, loaded}`，载入后另含 `offset`、原事件数 `count`、已记录反应数 `reactions` 和当前可见题目 `quizzes`。可选 `markers` 是去重、递增的票面秒数（最多 200 项）。延迟留言按解锁时刻，猜题只标发题时刻，列表不含文字或答案。刻度以票面时刻加 `offset` 定位，超出影片范围的点不显示。题目含 `{kind: "quiz", id, at, text, options, reveal_at, choice}`，未作答时 `choice` 为 null。
 - 事件为 `{entry, rev, cue}`。普通事件随带整数 `id`，延迟吐槽到解锁时才下发。猜题只在 `kind: "reveal"` 时附 `answer`。跳转后只补落点附近的事件及仍开放的题目，倒回再经过可重新触发。展示文字请用纯文本，`pause_prompt` 仅提示，不自动暂停。
 - `STALE_MEDIA` 或 `STALE_REPLAY` 时重新取状态，不自动重发。直播返回 `LIVE_STREAM`，票根格式、容量或作答无效返回 `INVALID_REPLAY`。
 

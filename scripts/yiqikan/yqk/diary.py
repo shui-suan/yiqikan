@@ -2,7 +2,7 @@
 
 Untrusted text (including titles and nicknames) is checked on the way in.
 The desktop receives summaries and may open one complete ticket at a time.
-No media reference, room identifier, session key, URL or poster is retained.
+Only opaque match digests and a local poster flag are retained, never a path or URL.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import stat
 import time
 import unicodedata
 
-from . import queue_store, replay_format
+from . import diary_posters, queue_store, replay_format
 from .common import BridgeError, MAX_LINE, MAX_NAME, MAX_ROOM, as_pos, bare_filename, encode, fmt_time
 from .local_video import VIDEO_EXTENSIONS
 from .market import schema
@@ -31,7 +31,7 @@ _KINDS = ("url", "file", "live", "library")
 _HIDDEN = "影片已隐藏"
 _PRIVATE = re.compile(r"@|<|>|加入码|口令|[a-z0-9_-]{22,}|(?:[a-f0-9]{0,4}:){2,}", re.I)
 _ARCHIVE_ERROR = "票夹格式不兼容或内容损坏，已保留原文件"
-_DETAILS = ("afterglow", "relay", "metro", "moments", "film_s")
+_DETAILS = ("afterglow", "relay", "metro", "moments", "film_s", "media_key")
 
 
 def _text(value, limit, default=""):
@@ -108,6 +108,15 @@ def _ticket(row, *, stored=False):
                  title=_title(row.get("title"), row["kind"]), room=_text(row.get("room"), MAX_ROOM),
                  duration_s=round(row["duration_s"], 3), film_s=as_pos(row.get("film_s")) or 0,
                  peers=_names(row.get("peers"), 49), **_details(row))
+    if "poster" in row:
+        if row["poster"] is not True:
+            raise ValueError()
+        entry["poster"] = True
+    if "media_key" in row:
+        token = row["media_key"]
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token):
+            raise ValueError()
+        entry["media_key"] = token
     # Worst case is a full room, with long Unicode text in every field.
     # Drop complete tail entries only. Never split a string or emit half a card.
     remaining = len(encode(entry))
@@ -145,7 +154,7 @@ def _face(row):
                  resonance=_beats(row),
                  high=sum(m["kind"] == "high" for m in moments))
     return {k: v for k, v in row.items() if k not in _DETAILS} | dict(
-        peers=list(row["peers"]), marks=marks, poster=False)
+        peers=list(row["peers"]), marks=marks, poster=row.get("poster", False))
 
 
 def _beats(row):
@@ -313,6 +322,7 @@ def _fits(obj):
 
 class Diary:
     def __init__(self, data_dir, *, lock_timeout=3.0):
+        self.folder = data_dir
         self.path = os.path.join(data_dir, FILENAME)
         self.lock = os.path.join(data_dir, "diary.lock")
         self.timeout = lock_timeout
@@ -351,7 +361,7 @@ class Diary:
         self._cache = (raw, data)
         return data
 
-    def _change(self, edit):
+    def _change(self, edit, *, installing=None):
         try:
             _safe_file(self.lock)
             with queue_store.file_lock(self.lock, timeout=self.timeout):
@@ -362,13 +372,49 @@ class Diary:
                 if not edit(data):
                     return False
                 data["rev"] = (data["rev"] + 1) % 2**53
-                _safe_file(self.path)
-                raw = queue_store.write_json(self.path, data)
+                try:
+                    _safe_file(self.path)
+                    raw = queue_store.write_json(self.path, data)
+                except Exception:
+                    if installing:
+                        diary_posters.discard(self.folder, installing)
+                    raise
+                remaining = {r["id"] for r in data["items"]}
+                for r in old["items"]:
+                    if r.get("poster") and r["id"] not in remaining:
+                        diary_posters.discard(self.folder, r["id"])
                 self._cache = (raw, data)
                 self.revision, self.enabled = data["rev"], data["enabled"]
                 return True
         except OSError:
             raise BridgeError("STORAGE_ERROR", "写入票夹失败，已保留原文件") from None
+
+    def install_poster(self, key, image):
+        """Late decoder result. Recheck under the same lock as deletion and restore."""
+        def edit(data):
+            if not data["enabled"]:
+                return False
+            for index, row in enumerate(data["items"]):
+                if row["id"] == key and not row.get("poster"):
+                    entry = data["items"][index] = dict(row, poster=True)
+                    return (len(encode(entry)) <= MAX_DETAIL and _fits(data)
+                            and diary_posters.write(self.folder, key, image))
+            return False
+        return self._change(edit, installing=key)
+
+    def moment_key(self, args):
+        """Private bridge lookup. Only an exact, already recorded point is playable."""
+        if (not isinstance(args, dict) or set(args) - {"id", "pos", "kind", "confirm"}
+                or not isinstance(args.get("id"), str) or not _ID.fullmatch(args["id"])
+                or args.get("kind") not in ("resonance", "high")
+                or as_pos(args.get("pos")) is None or type(args.get("confirm", False)) is not bool):
+            raise BridgeError("BAD_REQUEST", "请从电影票选择一个时刻")
+        for row in self._read()["items"]:
+            if (row["id"] == args["id"] and row["kind"] in ("file", "url") and row.get("media_key")
+                    and (not row["film_s"] or args["pos"] < row["film_s"])
+                    and any(m["kind"] == args["kind"] and m["pos"] == args["pos"] for m in row["moments"])):
+                return row["kind"], row["media_key"]
+        return None
 
     def archive(self, row):
         """Local coordinator only. Update one session in place, including late reveals."""
@@ -438,6 +484,9 @@ class Diary:
         if kind == "diary.export":
             return {"markdown": _markdown(row)}
         if kind == "diary.poster":
-            return {"id": key, "image": ""}
+            image = diary_posters.image(self.folder, key) if row.get("poster") else ""
+            return {"id": key, "image": image}
         # Never give callers a mutable reference to the cached nested data.
-        return json.loads(encode(row | _face(row)))
+        reply = row | _face(row)
+        reply.pop("media_key", None)
+        return json.loads(encode(reply))

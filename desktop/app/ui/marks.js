@@ -16,7 +16,7 @@
 
   /** st 是主界面的状态。notice(字) 在画面上闪一句，placed() 弹层高矮变了，shown() 入口该不该露面变了。 */
   function create({ st, client, track, fmt, icon, notice, showToast, placed, shown, jumped = () => {} }) {
-    let entry = null, items = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
+    let entry = null, items = [], points = [], ready = false, warning = "", broken = "", denied = null;      // denied：后端说这一部不能用，旧版后端每部都会这么说
     let loading = false, again = false, tries = 0, timer = 0, saving = false, choosing = false, dropped = null;
     let text = "", hot = false, at = null, editing = null;                       // 表单：备注、高能、停住的时刻、正在改哪一条
     let ticket = null, noted = false, box = null;                                // 票根的 Markdown，noted 是带不带备注，box 是开着的弹层
@@ -37,6 +37,7 @@
         const page = await ask("list");
         if (asked !== entry || !Array.isArray(page?.items)) return;
         items = page.items;
+        points = items.map(m => ({ pos: m.pos, label: nameOf(m) }));
         warning = page.warning || "";
         broken = "";
         ready = true;
@@ -58,7 +59,7 @@
       const now = usable() ? st.playback.entry : null;
       if (now !== entry) {
         entry = now;
-        items = [];
+        items = []; points = [];
         ready = false;
         warning = broken = "";
         tries = 0;
@@ -78,7 +79,7 @@
       if (ready) known = new Set(items.map(m => m.id));
       if (!flags) {
         if (!items.length) return;
-        track.append(flags = make("span", "yqk-flags"));
+        track.append(flags = make("span", "yqk-flags yqk-footprints"));
         flags.setAttribute("aria-hidden", "true");
       }
       drawn = st.playback.dur;
@@ -87,18 +88,10 @@
       shape = next;
       flags.replaceChildren(...items.filter(m => m.pos <= drawn).map(m => {
         const flag = make("i", (m.highlight ? "hot" : "") + (old && !old.has(m.id) ? " fresh" : ""));
+        flag.dataset.kind = m.highlight ? "hot" : "mark";
         flag.style.setProperty("--at", (m.pos / drawn).toFixed(5));
         return flag;
       }));
-    }
-    /** 指着进度条时，附近有小旗就把它的备注也写出来。k 是 0 到 1，width 是滑块能走的宽度。 */
-    function near(k, width) {
-      let best = null, gap = 5 / Math.max(1, width);
-      for (const m of items) {
-        const d = Math.abs(m.pos / st.playback.dur - k);
-        if (d <= gap) { best = m; gap = d; }
-      }
-      return best ? nameOf(best) : "";
     }
 
     // ------------------------------------------------ 弹层
@@ -326,7 +319,8 @@
       clock();
     }
     return {
-      watch, open, click, quick, near, typing, undo,
+      watch, open, click, quick, typing, undo,
+      get points() { return entry === st.playback.entry ? points : []; },
       close() { box = null; },
       submit() { box?.focus({ preventScroll: true }); submit(); },
       updated(id) { if (id === entry && entry != null) load(); },

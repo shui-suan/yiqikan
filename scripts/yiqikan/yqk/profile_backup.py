@@ -19,7 +19,7 @@ import unicodedata
 from urllib.parse import urlsplit
 import zipfile
 
-from . import diary, history, plugin, preferences, queue_store
+from . import diary, diary_posters, history, plugin, preferences, queue_store
 from .common import BridgeError, MAX_NAME, as_pos, clean_text
 from .market import schema, state
 from .plugins.danmaku import DanmakuPlugin
@@ -44,10 +44,11 @@ LIMITS = {
 }
 MANIFEST = "manifest.json"
 MAX_ARCHIVE = 24 * MIB
-MAX_MANIFEST = 16 * 1024
+MAX_MANIFEST = 160 * 1024  # Up to 500 poster digests in both files and expected.
+MAX_POSTER_BYTES = diary.MAX_ITEMS * diary_posters.MAX_BYTES
 PLAYERS = ("bundled", "mpv", "vlc", "mpc-hc", "mpc-be")
 FORMAT = "yiqikan-profile"
-PRIVACY = "未加密，可能含本机路径、私人网址、片库站点、昵称、票夹短评和备注。请勿分享。"
+PRIVACY = "未加密，可能含本机路径、私人网址、片库站点、昵称、票夹剧照、短评和备注。请勿分享。"
 PLAYER_NOTICE = "仅记录引擎名，保留本机播放器设置。请在桌面重新选择并确认外部程序。"
 
 
@@ -223,7 +224,29 @@ def _library_sites(raw):
     return {"items": len(rows)}
 
 
+def _is_poster(name):
+    prefix = diary_posters.DIR + "/"
+    return name.startswith(prefix) and bool(diary_posters.NAME.fullmatch(name[len(prefix):]))
+
+
+def _limit(name):
+    return diary_posters.MAX_BYTES if _is_poster(name) else LIMITS.get(name, 0)
+
+
+def _poster_refs(validated_diary):
+    if validated_diary is None:
+        return set()
+    return {diary_posters.DIR + "/" + item["id"] + ".jpg"
+            for item in _object(validated_diary, diary.MAX_BYTES)["items"] if item.get("poster") is True}
+
+
 def _validate(name, raw):
+    if _is_poster(name):
+        try:
+            diary_posters.validate(raw)
+        except ValueError:
+            raise ProfileError("票夹剧照格式异常或超过限制") from None
+        return {}
     try:
         if name == LIBRARY_SITES:
             return _library_sites(raw)
@@ -293,7 +316,7 @@ def _unpack(raw):
         # Bound the central directory before ZipFile constructs any ZipInfo list.
         marker, disk, start, count, total, size, offset, comment = struct.unpack("<4s4H2IH", raw[-22:])
         _check(marker == b"PK\x05\x06" and not (disk or start or comment)
-               and count == total and 1 <= total <= len(LIMITS) + 1 and size <= 4096
+               and count == total and 1 <= total <= len(LIMITS) + diary.MAX_ITEMS + 1 and size <= 65536
                and offset + size == len(raw) - 22 and raw[-42:-38] != b"PK\x06\x07")
         files = {}
         cursor = 0
@@ -301,7 +324,7 @@ def _unpack(raw):
             _check(len(archive.infolist()) == count)
             for info in archive.infolist():
                 name = info.filename
-                limit = MAX_MANIFEST if name == MANIFEST else LIMITS.get(name, 0)
+                limit = MAX_MANIFEST if name == MANIFEST else _limit(name)
                 _check(name == info.orig_filename and name not in files and 0 < info.file_size <= limit
                        and info.compress_type == zipfile.ZIP_STORED and info.file_size == info.compress_size
                        and not (info.flag_bits or info.extra or info.comment)
@@ -323,14 +346,27 @@ def _unpack(raw):
         # bytes created by the previous restore, even with explicit consent.
         expected = meta["expected"]
         if expected is not None:
-            _check(isinstance(expected, dict) and expected and files.keys() <= expected.keys() <= LIMITS.keys())
+            _check(isinstance(expected, dict) and expected and files.keys() <= expected.keys()
+                   and all(_limit(k) for k in expected)
+                   and sum(_is_poster(k) for k in expected) <= diary.MAX_ITEMS)
             for name, digest in expected.items():
                 _check((digest is None and name in files) or
                        (isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest)))
                 files.setdefault(name, None)
         _check(files or meta["player"] != "bundled")
         stats = {name: dict(bytes=len(data), **_validate(name, data))
-                 for name, data in files.items() if data is not None}
+                 for name, data in files.items() if data is not None and name in LIMITS}
+        posters = files.keys() - LIMITS.keys()
+        if posters:
+            _check(diary.FILENAME in files)
+            active = {name for name in posters if files[name] is not None}
+            _check(active <= _poster_refs(files[diary.FILENAME]))
+            amount = sum(len(files[k]) for k in active)
+            _check(amount <= MAX_POSTER_BYTES)
+            for name in active:
+                _validate(name, files[name])
+            if active:
+                stats[diary.FILENAME].update(posters=len(active), poster_bytes=amount)
         return files, expected, dict(sha256=_sha(raw), created=meta["created"], files=stats,
                                     player=meta["player"], player_notice=PLAYER_NOTICE, privacy=PRIVACY)
     except (KeyError, ValueError, TypeError, OverflowError, zipfile.BadZipFile, struct.error, EOFError,
@@ -404,6 +440,8 @@ def _locked(root, names, *, restore=False):
             _check(_object(runtime, MIB).get("instances") == [],
                    "仍有播放器登记在运行，请退出所有实例后重试")
         for name in sorted(names):
+            if _is_poster(name):
+                continue  # diary.lock covers the index and every JPEG.
             path = root / name
             if name == LIBRARY_SITES:
                 lock(path.with_suffix(".json.lock"), site=True)
@@ -415,11 +453,15 @@ def _locked(root, names, *, restore=False):
 def _snapshot(root, names):
     result = {}
     total = 0
+    poster_bytes = 0
     for name in sorted(names):
-        data = _read(root / name, LIMITS[name])
+        data = _read(root / name, _limit(name))
         if data is not None:
             total += len(data)
             _check(total <= MAX_ARCHIVE, "个人数据合计超过大小限制")
+            if _is_poster(name):
+                poster_bytes += len(data)
+                _check(poster_bytes <= MAX_POSTER_BYTES, "票夹剧照合计超过大小限制")
             _validate(name, data)
         result[name] = data
     return result
@@ -430,6 +472,10 @@ def backup(data_dir, output=None):
     path = _path(output) if output is not None else _generated(root, "profile")
     with _locked(root, LIMITS):
         files = _snapshot(root, LIMITS)
+        # Only names derived from validated, marked tickets. Never walk a directory.
+        posters = _snapshot(root, _poster_refs(files[diary.FILENAME]))
+        files.update(posters)
+        _check(sum(len(v) for v in files.values() if v) <= MAX_ARCHIVE, "个人数据合计超过大小限制")
         player = _player(root)
         _check(any(files.values()) or player != "bundled", "没有可备份的个人数据，请检查 --data-dir")
         return _save(path, files, player)
@@ -437,6 +483,12 @@ def backup(data_dir, output=None):
 
 def _plan(root, files, expected, summary):
     before = _snapshot(root, files)
+    posters = files.keys() - LIMITS.keys()
+    if posters:
+        # No restoring over or deleting an unrelated orphan, even with a forged rollback.
+        linked = _poster_refs(before[diary.FILENAME])
+        _check(all(before[k] is None or k in linked or before[k] == files[k] for k in posters),
+               "目标含未关联剧照，请先用离线体检核对")
     if expected is not None:
         _check(expected == {k: _sha(v) for k, v in before.items()},
                "回滚目标已改变，请保留现有文件并核对数据目录")
@@ -448,7 +500,10 @@ def _plan(root, files, expected, summary):
             actions[name] = "remove"
         else:
             actions[name] = "create" if data is None else "replace"
-    summary.update(actions=actions, data_dir=str(root), is_rollback=expected is not None)
+    if posters:
+        summary["poster_actions"] = dict(Counter(actions[k] for k in posters))
+    summary.update(actions={k: v for k, v in actions.items() if k in LIMITS},
+                   data_dir=str(root), is_rollback=expected is not None)
     return {k: v for k, v in before.items() if actions[k] != "unchanged"}
 
 
@@ -473,17 +528,22 @@ def _stage(stack, target, value):
 
 def _swap(root, name, staged, current, desired):
     target = root / name
-    _check(_read(target, LIMITS[name]) == current, "目标在恢复期间发生变化")
+    _check(_read(target, _limit(name)) == current, "目标在恢复期间发生变化")
     if staged is None:
         target.unlink()
     else:
-        _check(_read(staged, LIMITS[name]) == desired, "临时文件发生变化")
+        _check(_read(staged, _limit(name)) == desired, "临时文件发生变化")
         os.replace(staged, target)
 
 
 def _apply(root, before, files, rollback):
     # Allocate both sets before committing. A full disk during staging leaves
     # all originals intact. Every swap is local to the destination directory.
+    if any(_is_poster(k) for k in before):
+        folder = root / diary_posters.DIR
+        if not _regular(folder, directory=True):
+            folder.mkdir(mode=0o700)
+            _regular(folder, directory=True)
     with ExitStack() as stack:
         original = {k: _stage(stack, root / k, v) for k, v in before.items()}
         incoming = {k: _stage(stack, root / k, files[k]) for k in before}
@@ -514,6 +574,10 @@ def restore(data_dir, archive, *, confirm=False, sha256=None):
         rollback = None
         if before:
             rollback = _generated(root, "rollback")
-            _save(rollback, before, _player(root), {k: _sha(files[k]) for k in before})
+            undo = before.copy()
+            if any(_is_poster(k) for k in before):
+                # Also bind a poster-only rollback to the exact diary it came from.
+                undo.setdefault(diary.FILENAME, files[diary.FILENAME])
+            _save(rollback, undo, _player(root), {k: _sha(files[k]) for k in undo})
             _apply(root, before, files, rollback)
         return dict(summary, rollback=str(rollback) if rollback else None)

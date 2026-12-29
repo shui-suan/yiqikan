@@ -228,6 +228,8 @@ python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-se
 
 `dual` 中的 `acceptance/test_desktop_sleep.py` 用两个双窗客户端同看一部片，验收睡前定时的按钮和弹层：放映窗设定、小面板同步显示和取消、旧版本号被拒绝、播完本集模式，以及到点只暂停自己，朋友和房间继续播放。声音渐弱、断线重连和切集由 `acceptance/test_sleep_timer.py` 验收。设置 `YQK_SHOTS` 可保存截图。
 
+`dual` 的 `acceptance/test_desktop_moments.py` 启动两个双窗桌面客户端。它通过文件选择框打开本机陪看票，在主进度条上核对书签、同频和陪看票刻度，测两端独立走时。出房后检查月历、票根墙、单票的剧照和高能重温落点。默认使用测试包的短片，也可用 `YQK_WAVE_CLIP` 指向长度超过 35 秒的本机 MKV 测试片。设置 `YQK_SHOTS` 可保存窗口图。网页用例 `footprints.cjs` 与 `diary-moments.cjs` 覆盖偏移、私看、键盘、迟到回包和坏图回退。
+
 `dual` 中的 `acceptance/test_desktop_marks.py` 用两个双窗客户端同看一部片，验收书签、音轨和字幕时间：按钮和 `B` 键插眼，写备注时停在那一刻，另一窗口的改动即时出现，跳转只动自己，票根不含备注、片名、房间和昵称，再换一部双音轨影片，在真 mpv 上核对音轨号和字幕偏移，全程朋友那边不变。复制只写进页面里的假剪贴板。加 `--dialog` 会真的打开两次系统保存窗口，一次取消，一次存下并核对内容，只发窗口消息，不动鼠标和键盘，`verify.py` 默认不带这个参数。
 
 `dual` 中的 `acceptance/test_desktop_align.py` 用两个双窗客户端验收片源校准：一方差 5 秒时打板，直接问两边的 mpv 差了几秒，再微调和归零，房主全程不受影响。加 `--dialog` 会打开真的文件窗口，朋友选一个多 5 秒片头的版本，打板后比较两边的截图。它只向测试进程发窗口消息，不动鼠标和键盘，但窗口看得见，所以不在默认回归里。

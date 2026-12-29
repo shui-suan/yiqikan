@@ -482,6 +482,8 @@
       ? global.YqkControls.mount(elShell, st, client, { icon, showToast, dropToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, redrawMini: () => renderLanding(), fmtTime, hall: () => hall })
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
+    const footprints = global.YqkFootprints?.create({ st, input: elSeek, marks: tools.marks, replay: tools.replay });
+
     // 悬停时说清楚松手会跳到哪、影响谁。
     const bar = global.YqkSeekbar ? global.YqkSeekbar.mount({
       shell: elShell, stack: elDeck.querySelector(".yqk-seek-stack"), tracks: [elSeek, elSeekPublic],
@@ -497,12 +499,13 @@
         duration: () => st.playback.dur,
         request: (entry, pos) => client.request("playback.preview", { entry, pos })
       },
-      time(el, sec, e) {
+      marker: (el, at, width) => el === elSeek && (seekGesture ? seekGesture.hit : footprints?.near(at, width)),
+      time(el, sec, e, hit) {
         if (!st.room.active) return fmtTime(sec);
-        const mine = el === elSeek && (isPrivateInRoom() || !canControlRoom() || (st.draggingSeek ? seekGesture?.personal : e.shiftKey));
+        const mine = el === elSeek && (hit || isPrivateInRoom() || !canControlRoom() || (st.draggingSeek ? seekGesture?.personal : e.shiftKey));
         return fmtTime(sec) + (mine ? " · 仅自己" : " · 全房间");
       },
-      note: (el, at, width) => tools.marks?.near(at, width) || tools.chapters?.near(at) || ""
+      note: (el, at) => tools.chapters?.near(at) || ""
     }) : { follow() {}, hold() {}, drag() {}, release() {}, state() {}, hide() {}, apply() {}, destroy() {} };
 
     // 后排把片名和同步信号搬到顶栏。复用原控件（包括评论入口），离座时原样放回。
@@ -1008,8 +1011,10 @@
       // Keep the pointer id and the original Shift modifier through the compatibility mousedown.
       if (e?.type === "mousedown" && seekGesture?.track === track && !seekGesture.ending) return;
       if (seekGesture) clearSeek(seekGesture);
+      const spot = track === elSeek && e && bar.coordinate?.(track, e.clientX);
+      const hit = spot && footprints?.near(spot.at, spot.width);
       seekGesture = { track, publicTrack, companion, valid: controlGuard(companion),
-        personal: Boolean(e?.shiftKey), pointerId: e?.pointerId };
+        personal: Boolean(e?.shiftKey || hit), hit, startX: e?.clientX, startY: e?.clientY, pointerId: e?.pointerId };
       if (companion) return;
       if (publicTrack) {
         st.draggingPublicSeek = true;
@@ -1029,16 +1034,25 @@
         renderTimes();
       }
     }
+    // 足迹附近的单击精确落在记录的秒数。拖动仍能自由选点，但不把个人手势升成全房跳转。
+    function movedFromTick(e) {
+      const g = seekGesture;
+      if (g?.hit && e && !g.ending && (g.pointerId == null || e.pointerId == null || g.pointerId === e.pointerId) &&
+          Math.hypot(e.clientX - g.startX, e.clientY - g.startY) >= 5) g.hit = null;
+    }
     function endSeekDrag(e) {
       const current = seekGesture;
       if (!current || (e?.pointerId != null && current.pointerId != null && e.pointerId !== current.pointerId)) return;
       if (!e || e.type === "pointercancel" || e.type === "blur") current.cancelled = true;
       if (current.ending) return;
+      movedFromTick(e);
       current.ending = true;
       // Chromium may deliver change *after* pointerup and lostpointercapture,
       // or never deliver it at all when the thumb didn't move.
       setTimeout(() => {
-        if (!destroyed && seekGesture === current) clearSeek(current);
+        if (destroyed || seekGesture !== current) return;
+        if (current.hit && !current.cancelled && (e.type === "pointerup" || e.type === "mouseup")) finishMainSeek();
+        else clearSeek(current);
       }, 0);
     }
     function finishSeekDrag(track) {
@@ -1067,10 +1081,23 @@
       bar.drag(elSeek, p);
       elTimeCur.textContent = fmtTime(st.dragPos);
     });
-    elSeek.addEventListener("change", async function () {
+    elSeek.addEventListener("change", finishMainSeek);
+    elSeek.addEventListener("keydown", e => {
+      if (seekGesture || !e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      if (e.repeat || elSeek.disabled || !controlGuard(false)()) return;
+      const hit = footprints?.step(e.key === "ArrowLeft" ? -1 : 1);
+      if (!hit) return;
+      beginSeekDrag(elSeek);
+      seekGesture.hit = hit;
+      seekGesture.personal = true;
+      finishMainSeek();
+      showToast("info", fmtTime(hit.pos) + " · " + hit.label);
+    });
+    async function finishMainSeek() {
       const gesture = finishSeekDrag(elSeek);
       if (!gesture) return;
-      const target = Number(elSeek.value) || 0;
+      const target = gesture.hit?.pos ?? (Number(elSeek.value) || 0);
       bar.release(elSeek, { pos: target, pct: target / (Number(st.playback.dur) || 1) * 100 });
       const personalOnly = st.room.active && (isPrivateInRoom() || gesture.personal || !canControlRoom());
       try {
@@ -1084,7 +1111,7 @@
       } catch (err) {
         showToast("error", (err && err.message) || "跳转失败");
       }
-    });
+    }
 
     elSeekPublic.addEventListener("input", function () {
       if (st.locked || !canControlRoom()) { renderDeck(); return; }
@@ -1115,6 +1142,7 @@
     document.addEventListener("visibilitychange", () => { if (document.hidden) endSeekDrag(); }, seekCapture);
     // A native video window can receive the release instead of WebView2.
     window.addEventListener("pointermove", e => {
+      movedFromTick(e);
       if (seekGesture && e.pointerType === "mouse" && !(e.buttons & 1)) endSeekDrag(e);
     }, seekCapture);
 
@@ -1410,7 +1438,8 @@
       redraw() { if (!destroyed) renderSideBody(); }
     });
     // 票夹：和朋友一起看过的每一晚。在哪个窗口点开就在哪个窗口看
-    const diary = global.YqkDiary?.create({ ...cinema, able: () => ability("diary"), taken: () => Boolean(metro?.visible || spot?.visible || social?.visible),
+    const diary = global.YqkDiary?.create({ ...cinema, able: () => ability("diary"),
+      revisit: moment => requestHistoryResume(null, { moment }), taken: () => Boolean(metro?.visible || spot?.visible || social?.visible),
       clear() { metro?.close(); spot?.close(); social?.close(); tools.close(); }, redraw() { if (!destroyed && !showPlayerStage()) renderLanding(); } });
     // 朋友卡住时画面左上角那一条。坐在放映厅里时名牌上已经写着，不重复说
     let lid = 48;
@@ -1424,6 +1453,7 @@
       } });
     // 心跳：按 E 让朋友那边的画面边上亮一下，差不多同时按就是同频
     const pulse = global.YqkPulse?.create({ st, call: syncCall, notify: showToast, shell: elShell, icon,
+      resonated: (event, peers, me) => footprints?.beat(event, peers, me),
       answered() { if (st.toast?.level === "info" && st.toast.text.endsWith("发来一下心跳，按 E 回一个")) dropToast(); },
       seen: () => showPlayerStage() && !st.companion && st.playerVisible !== false && !document.hidden,
       layer: msg => hall ? hall.lend(msg) : false, pair: names => hall?.pair(names),
@@ -2373,7 +2403,7 @@
 
     async function requestHistoryResume(historyId, opts) {
       const o = opts || {};
-      const entry = st.history.find(function (h) { return h.id === historyId; });
+      const entry = o.moment ? { title: "重温这一刻" } : st.history.find(function (h) { return h.id === historyId; });
       if (!entry) return false;
       if (tools.replay?.hold()) return false;               // 陪看的反应还没带走，先提醒一次
       const attempt = ++loadAttempt;
@@ -2390,7 +2420,8 @@
         payload.trust_host = String(o.trust_host).trim().toLowerCase();
       }
       try {
-        const data = await client.request("history.resume", payload);
+        const data = o.moment ? await client.request("diary.revisit", { ...o.moment, confirm: true })
+                              : await client.request("history.resume", payload);
         if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
         if (data && data.status === "loaded") {
@@ -2403,12 +2434,19 @@
           return true;
         }
         st.view = prevView;
-        showToast("error", "播放器未确认加载完成");
+        if (o.moment && data?.available === false) showToast("warn", "原片已不在片单或最近看过里");
+        else showToast("error", "播放器未确认加载完成");
         renderAll();
         return false;
       } catch (err) {
         if (destroyed || attempt !== loadAttempt) return false;
         st.loadingLabel = "";
+        if (o.moment) {
+          st.view = prevView;
+          showToast("warn", err?.message || "暂时无法重温这一刻");
+          renderAll();
+          return false;
+        }
         if (err && err.code === "UNTRUSTED_DOMAIN") {
           st.view = prevView;
           const host = err.host || entry.host || "未知网站";
@@ -3417,6 +3455,7 @@
     }
 
     function renderTimes() {
+      footprints?.sync();
       const pb = st.playback;
       const hasDur = pb.loaded && typeof pb.dur === "number" && pb.dur > 0;
       const shownPos = st.draggingSeek ? st.dragPos : (typeof pb.pos === "number" ? pb.pos : 0);

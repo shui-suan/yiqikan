@@ -15,7 +15,7 @@
   const clock = sec => { const s = Math.max(0, Math.floor(sec || 0)), h = Math.floor(s / 3600); return (h ? h + ":" + two(Math.floor(s / 60) % 60) : two(Math.floor(s / 60))) + ":" + two(s % 60); };
 
   /** able() 说播放端会不会收票；area() 是能盖住的那块；taken() 说别的大画面开着；redraw() 让首页的入口重画。 */
-  function create({ st, client, icon, esc, notify, shell, area, laid, figure, fade, clear, taken, able, redraw }) {
+  function create({ st, client, icon, esc, notify, shell, area, laid, figure, fade, clear, taken, able, redraw, revisit }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-diary", hidden: true });
     el.dataset.videoHole = "";
@@ -26,7 +26,9 @@
     shell.append(el);
     const $ = s => el.querySelector(s), quiet = global.matchMedia("(prefers-reduced-motion: reduce)"), find = $("input");
     let view = "month", month = null, months = [], stats = null, items = [], more = false, enabled = true, query = "", picked = "", full = null, opened = "", loading = false, failed = "", sure = false, seq = 0, step = 0, beat = 0, latest = null, typing = 0;
-    let period = "", recap = null;
+    let period = "", recap = null, choice = null, detailSeq = 0, dirty = false;
+    const moments = it => (it?.moments || []).filter(m => Number.isFinite(m?.pos) && m.pos >= 0 && ["high", "resonance"].includes(m.kind)).slice(0, 60);
+    const canRevisit = () => !!revisit && st.player?.capabilities?.diary_revisit === true;
     const recapAble = () => st.player?.capabilities?.diary_recap === true;
     try { if (localStorage.getItem(KEY) === "wall") view = "wall"; } catch (_) { /* 只是记住习惯 */ }
 
@@ -83,43 +85,64 @@
       if (!able()) { latest = null; return; }
       try { const got = await client.request("diary.list", { limit: 1 }), it = (got?.items || []).find(sane); latest = it || null; redraw(); } catch (_) { /* 首页少一条，不打扰 */ }
     }
-    const pictures = new Map(), queue = [];
-    let pumping = false;
-    /** 海报一张张要，要到一张换一张。没有的就用按片名画的那张。 */
-    function picture(id) {
-      if (pictures.has(id)) return pictures.get(id);
-      const it = items.find(x => x.id === id) || (full?.id === id ? full : null);
-      pictures.set(id, null);
-      if (it?.poster) { queue.push(id); pump(); }
-      return null;
-    }
+    const pictures = new Map(), waiting = new Set(), queue = [];
+    let pumping = false, generation = 0;
+    const rowFor = id => full?.id === id ? full : items.find(x => x.id === id);
+    // Only request an archived photo near the viewport. Never keep a negative
+    // cache entry while the bridge may still be extracting the first frame.
+    const nearby = new IntersectionObserver(entries => {
+      for (const { target: c, isIntersecting } of entries) {
+        if (!isIntersecting || el.hidden || !el.contains(c)) continue;
+        const id = c.dataset.art;
+        nearby.unobserve(c);
+        if (pictures.has(id)) { artOn(c); continue; }
+        if (waiting.has(id) || !rowFor(id)?.poster) continue;
+        waiting.add(id); queue.push(id);
+      }
+      pump();
+    }, { root: $(".dy-body"), rootMargin: "140px" });
     async function pump() {
       if (pumping) return;
       pumping = true;
       while (queue.length && !el.hidden) {
-        const id = queue.shift();
+        const id = queue.shift(), stamp = generation;
         try {
           const got = await client.request("diary.poster", { id });
-          if (got?.id !== id || !/^data:image\/(?:jpeg|png|webp);base64,[\w+/=]{16,65536}$/.test(got.image || "")) continue;
+          if (got?.id !== id || typeof got.image !== "string" || got.image.length > 43715 ||
+              !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(got.image)) continue;
           const img = new Image(); img.src = got.image; await img.decode();
-          if (pictures.size > 160) pictures.clear();
+          if (stamp !== generation || !waiting.has(id) || !rowFor(id)?.poster || el.hidden) continue;
+          if (pictures.size >= 96) pictures.delete(pictures.keys().next().value);
           pictures.set(id, img);
           for (const c of el.querySelectorAll(`canvas[data-art="${CSS.escape(id)}"]`)) artOn(c);
-        } catch (_) { /* 这张就用画的 */ }
+        } catch (_) { /* 文字票面照常可用 */ }
+        finally { if (stamp === generation) waiting.delete(id); }
       }
       pumping = false;
     }
 
-    // ---------------------------------------------------------------- 画
     function artOn(c) {
-      const it = items.find(x => x.id === c.dataset.art) || (full?.id === c.dataset.art ? full : null); if (!it) return;
-      const img = picture(it.id), d = Math.min(global.devicePixelRatio || 1, 2), w = c.clientWidth || 90, h = c.clientHeight || 90, key = [w, h, d, img ? 1 : 0, it.title].join();
+      const it = rowFor(c.dataset.art); if (!it) return;
+      const img = it.poster && pictures.get(it.id), d = Math.min(global.devicePixelRatio || 1, 2), w = c.clientWidth || 90, h = c.clientHeight || 90, key = [w, h, d, img ? 1 : 0, it.title].join();
+      if (it.poster && !img && !waiting.has(it.id)) nearby.observe(c);
       if (c.dataset.drawn === key) return;
-      c.dataset.drawn = key; c.width = Math.round(w * d); c.height = Math.round(h * d);
+      const blend = img && !quiet.matches && c.dataset.drawn && c.width === Math.round(w * d) && c.height === Math.round(h * d);
+      c.dataset.drawn = key;
+      if (!blend) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
       const g = c.getContext("2d"), src = img || art(it.title), sw = img ? img.naturalWidth : 240, sh = img ? img.naturalHeight : 340, z = Math.max(c.width / sw, c.height / sh);
       g.imageSmoothingQuality = "high";
-      // 画的那张好看的在下半截，照片取中间
-      g.drawImage(src, (sw - c.width / z) / 2, (sh - c.height / z) * (img ? .4 : .82), c.width / z, c.height / z, 0, 0, c.width, c.height);
+      const draw = () => g.drawImage(src, (sw - c.width / z) / 2, (sh - c.height / z) * (img ? .4 : .82), c.width / z, c.height / z, 0, 0, c.width, c.height);
+      if (!blend) return draw();
+      // Blend in place so there is no blank canvas between the type card and the still.
+      const start = performance.now();
+      function step(t) {
+        if (!c.isConnected || c.dataset.drawn !== key || el.hidden) return;
+        g.globalAlpha = Math.min(1, Math.max(0, (t - start) / 160));
+        draw();
+        if (g.globalAlpha < 1) requestAnimationFrame(step);
+        g.globalAlpha = 1;
+      }
+      requestAnimationFrame(step);
     }
     function figureOn(c) {
       const who = (st.room.active && st.room.members || []).find(m => m.name === c.dataset.who) || { name: c.dataset.who }, s = figure?.(who) || sheet(who), d = Math.min(global.devicePixelRatio || 1, 2), high = +c.dataset.high, k = fit(s, high, d), w = Math.ceil(s.w * k), h = Math.ceil(bounds(s).h * k + 4);
@@ -167,14 +190,19 @@
     function inside() {
       const it = full || items.find(x => x.id === opened), { name, ep } = film(it.title), t = day(it.date), ink = inkOf(it.title), peers = (it.peers || []).map(String), pal = [...peers.map(name => ({ name }))];
       const cards = (it.afterglow || []).filter(c => typeof c?.text === "string").slice(0, 24), relay = (it.relay || []).filter(r => typeof r?.title === "string").slice(0, 40), rode = (it.metro?.rode || []).filter(x => typeof x === "string"), missed = (it.metro?.missed || []).filter(x => typeof x === "string");
-      const marks = (it.moments || []).filter(m => m?.pos >= 0).slice(0, 60), long = it.film_s > 0 ? it.film_s : Math.max(...marks.map(m => m.pos), 1) * 1.04;
+      const marks = moments(it), long = it.film_s > 0 ? it.film_s : Math.max(...marks.map(m => m.pos), 1) * 1.04;
       const said = m => m.kind === "resonance" ? "和" + crowd((m.peers || []).filter(n => peers.includes(n))).replace(/^$/, "朋友") + "同频" : m.note ? "高能：" + String(m.note).slice(0, 80) : "高能";
       const section = (title, html, cls = "") => html ? `<section class="${cls}"><h4>${title}</h4>${html}</section>` : "";
       return `<article class="dy-full" style="--c:${ink[1]};--deep:${ink[0]}">
         <div class="dy-big"><div class="dy-main"><canvas data-art="${esc(it.id)}" aria-hidden="true"></canvas><div class="dy-face"><small>${esc([hour(it) && hour(it) + " 散场", it.room].filter(Boolean).join(" · "))}</small><h3>${esc(name)}</h3>${ep ? `<em>${esc(ep)}</em>` : ""}<div class="dy-with">${peers.slice(0, 5).map((n, i) => person(n, i % 2 ? "left" : "front", 52)).join("")}<span>${peers.length ? "和" + esc(crowd(peers)) : "自己看的"}<small>${peers.length ? "一起" : ""}看了 ${lasted(it.duration_s)}</small></span></div></div></div>
           <div class="dy-stub"><small>${t.y} 年 ${t.m} 月</small><b>${t.d}</b><small>周${WEEK[t.w]} · ${["单人场", "双人场"][peers.length] || peers.length + 1 + " 人场"}</small>${count(it, "resonance") ? `<u>${icon("beat", 14)}同频 ×${count(it, "resonance")}</u>` : ""}</div></div>
         ${full ? "" : '<p class="dy-wait" role="status">正在翻这一晚…</p>'}
-        ${section("那晚的几个瞬间", marks.length ? `<div class="dy-line">${marks.map(m => `<i class="is-${m.kind === "resonance" ? "resonance" : "high"}" style="left:${(clamp(m.pos / long) * 100).toFixed(2)}%" title="${clock(m.pos)} ${esc(said(m))}"></i>`).join("")}</div><ul class="dy-when">${marks.slice(0, 8).map(m => `<li class="is-${m.kind === "resonance" ? "resonance" : "high"}"><b>${clock(m.pos)}</b>${esc(said(m))}</li>`).join("")}${marks.length > 8 ? `<li>还有 ${marks.length - 8} 个</li>` : ""}</ul>` : "")}
+        ${section("那晚的几个瞬间", marks.length ? `<div class="dy-line">${marks.map((m, i) =>
+          `<i class="is-${m.kind}" style="left:${(clamp(m.pos / long) * 100).toFixed(2)}%" title="${clock(m.pos)} ${esc(said(m))}">${canRevisit() ? btn("moment", "", "", ` data-id="${i}" tabindex="-1" aria-label="重温 ${clock(m.pos)}"`) : ""}</i>`).join("")}</div>
+          <ul class="dy-when">${marks.map((m, i) => {
+            const label = `<b>${clock(m.pos)}</b>${esc(said(m))}`;
+            return `<li class="is-${m.kind}">${canRevisit() ? btn("moment", label, "", ` data-id="${i}" data-kind="${m.kind}" title="在这台电脑重温"`) : label}</li>`;
+          }).join("")}</ul><div class="dy-rewind dy-ops" aria-live="polite"></div>` : "")}
         ${section("散场时说的", cards.length ? `<div class="dy-said">${cards.map(c => `<blockquote data-mood="${Object.hasOwn(MOODS, c.mood) ? c.mood : "calm"}"><p>${esc(c.text.slice(0, 80))}</p><footer>${person(String(c.by || ""), FACE[c.mood] || "front", 40)}<span><b>${esc(String(c.by || "").slice(0, 32))}</b>${MOODS[c.mood] || ""}</span></footer></blockquote>`).join("")}</div>` : "")}
         ${section("接龙", relay.length ? `<ol class="dy-relay">${relay.map(r => `<li style="--c:${tone(pal, String(r.by || ""))}"><b>${esc(film(r.title).name)}</b><small>${esc(String(r.by || "").slice(0, 32))}接的</small></li>`).join("")}</ol>` : "")}
         ${section("今晚专线", rode.length ? `<ol class="dy-ride">${rode.map(x => `<li><b>${esc(film(x).name)}</b></li>`).join("")}${missed.slice(0, 6).map(x => `<li class="missed"><b>${esc(film(x).name)}</b><small>没坐到</small></li>`).join("")}</ol>` : "")}
@@ -235,12 +263,14 @@
       put($(".dy-views"), (opened || period ? "" : [["month", "calendar", "月历"], ["wall", "ticket", "票根"]].map(([id, pic, name]) => btn("view", icon(pic, 16), "ico", ` data-id="${id}" aria-pressed="${view === id && !query}" title="${name}" aria-label="${name}"`)).join("")) + btn("close", icon("close", 17), "ico", ' title="收起来 (Esc)" aria-label="收起来"'));
       put($(".dy-bar"), bar());
       const box = $(".dy-body"), what = [opened, query ? "find" : view, month, period].join("/"), top = box.scrollTop;
+      nearby.disconnect();
       put(box, body());
       box.classList.toggle("wait", loading && !opened);
       if (what !== shown) { shown = what; box.scrollTop = 0; } else box.scrollTop = top;
       const report = recapAble() && month && !query && !failed && months.length ? btn("recap", icon("film", 15) + "观影回顾", "dy-review", loading ? " disabled" : "") : "";
       put($(".dy-foot"), opened || period ? "" : `<button type="button" class="dy-keep" data-act="diary-keep" role="switch" aria-checked="${enabled}"><span class="yqk-toggle ${enabled ? "yes" : ""}"><i></i></span>看完自动收进来</button>${report}`);
       dress();
+      drawChoice();
     }
 
     // ---------------------------------------------------------------- 开、关、按
@@ -256,7 +286,8 @@
     function close() {
       if (el.hidden) return;
       fade?.(el);
-      el.hidden = true; seq++; clearInterval(beat); clearTimeout(typing); beat = 0; opened = period = ""; full = recap = null; queue.length = 0;
+      el.hidden = true; seq++; clearInterval(beat); clearTimeout(typing); beat = 0; opened = period = ""; full = recap = null; choice = null; detailSeq++;
+      generation++; nearby.disconnect(); queue.length = 0; waiting.clear(); pictures.clear();
       laid(); redraw();
     }
     const cut = r => { el.classList.toggle("slim", r.width < 620); el.classList.toggle("short", r.height < 460); };
@@ -272,12 +303,52 @@
       laid();
       dress();
     }
-    async function show(id) {
-      opened = id; full = null; sure = false; paint();
-      try { const got = await client.request("diary.get", { id }); if (opened !== id) return; if (!sane(got)) throw new Error("这张票打不开了"); full = got; paint(); }
-      catch (err) { if (opened !== id) return; opened = ""; notify("warn", err?.message || "这张票打不开了"); load(); }
+    async function show(id, refresh = false) {
+      if (!refresh) { choice = null; opened = id; full = null; sure = false; paint(); }
+      const mine = ++detailSeq;
+      try {
+        const got = await client.request("diary.get", { id });
+        if (opened !== id || mine !== detailSeq) return;
+        if (!sane(got) || got.id !== id) throw new Error("这张票打不开了");
+        full = got; paint();
+      } catch (err) {
+        if (opened !== id || mine !== detailSeq) return;
+        opened = ""; choice = full = null; notify("warn", err?.message || "这张票打不开了"); load();
+      }
+    }
+    function drawChoice() {
+      const out = $(".dy-rewind");
+      if (!out) return;
+      const prompt = choice && choice.id === opened;
+      put(out, !prompt ? "" : choice.message ? `<small>${esc(choice.message)}</small>` :
+        `<span>${st.room.active ? "只在自己这边播放" : "在本机找到原片"}</span>${btn("revisit", "从 " + clock(choice.pos) + " 重温", "big")}${btn("stay", "取消")}`);
+    }
+    async function pickMoment(index) {
+      const m = moments(full)[index];
+      if (!canRevisit() || !m || choice?.busy) return;
+      const args = { id: opened, pos: m.pos, kind: m.kind };
+      const picked = choice = { ...args, message: "正在本机找原片…" };
+      drawChoice();
+      try {
+        const result = await client.request("diary.revisit", args);
+        picked.message = result?.available === true ? "" : "我的片单和最近看过里找不到原片了";
+      } catch (_) { picked.message = "暂时找不到原片，稍后再试试"; }
+      if (choice !== picked || opened !== picked.id) return;
+      drawChoice();
+      $(".dy-rewind")?.scrollIntoView({ block: "nearest" });
     }
     async function press(op, id) {
+      if (op === "moment") { if (sure) { sure = false; paint(); } return pickMoment(id); }
+      if (op === "revisit") {
+        if (!choice || choice.id !== opened || choice.message || choice.busy || !canRevisit()) return;
+        const picked = choice;
+        picked.busy = true; picked.message = "正在打开原片…"; drawChoice();
+        const ok = await revisit({ id: opened, pos: picked.pos, kind: picked.kind });
+        if (choice === picked) { choice = null; if (ok) close(); else drawChoice(); }
+        return;
+      }
+      if (choice) { choice = null; drawChoice(); }
+      if (op === "stay") return;
       if (op !== "tear" && sure) { sure = false; if (op !== "back" && op !== "close") paint(); }
       if (op === "show") return open(id);
       if (op === "close") return close();
@@ -291,7 +362,7 @@
         catch (err) { notify("warn", err?.message || "没能复制回顾"); }
         return;
       }
-      if (op === "back") { opened = ""; full = null; return paint(); }
+      if (op === "back") { opened = ""; full = null; if (dirty) { dirty = false; return load(); } return paint(); }
       if (op === "again") return load();
       if (op === "view") { view = id; try { localStorage.setItem(KEY, id); } catch (_) { /* 只是记住习惯 */ } if (query) { query = find.value = ""; return load(); } return paint(); }
       if (op === "month" && whole(id)) { month = id; picked = ""; items = []; stats = null; return load({ month: id }); }
@@ -305,10 +376,12 @@
       if (op === "tear") {
         if (!sure) { sure = true; return paint(); }
         const gone = opened, big = el.querySelector(".dy-big");
+        detailSeq++;
+        try { await client.request("diary.delete", { id: gone }); } catch (err) { sure = false; paint(); return notify("warn", err?.message || "没能撕掉"); }
         sure = false;
-        try { await client.request("diary.delete", { id: gone }); } catch (err) { paint(); return notify("warn", err?.message || "没能撕掉"); }
         if (big && !quiet.matches) { big.classList.add("torn"); await new Promise(done => setTimeout(done, 460)); }
         if (opened === gone) { opened = ""; full = null; }
+        pictures.delete(gone); waiting.delete(gone);
         items = items.filter(it => it.id !== gone);
         load(); peek();
         return;
@@ -344,8 +417,15 @@
         return `<button type="button" class="mt-strip dy-strip" data-act="diary-show" title="和朋友一起看过的每一晚，只存在这台电脑">${icon("ticket", 16)}<b>票夹</b><small>${when}${latest.peers?.length ? "和" + esc(crowd(latest.peers)) : ""}看了《${esc(film(latest.title).name)}》</small></button>`;
       },
       get latest() { return latest; },
-      heard(type) { if (type !== "diary.updated") return; peek(); if (!el.hidden && !opened) { if (period) review(period); else load(); } },
-      destroy() { clearInterval(beat); clearTimeout(typing); size.disconnect(); el.remove(); } };
+      heard(type) {
+        if (type !== "diary.updated") return;
+        peek();
+        if (!el.hidden) {
+          if (opened) { dirty = true; if (!sure) show(opened, true); }
+          else if (period) review(period);
+          else load();
+        } },
+      destroy() { clearInterval(beat); clearTimeout(typing); size.disconnect(); generation++; nearby.disconnect(); queue.length = 0; pictures.clear(); el.remove(); } };
   }
   global.YqkDiary = { create };
 })(window);

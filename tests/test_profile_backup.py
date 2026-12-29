@@ -14,6 +14,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/yiqikan"))
+sys.path.insert(0, str(ROOT / "tests"))
+from test_public_posters import JPEG
 from yqk import history, plugin, profile_backup as pb, queue_store, runtime
 from yqk.market import schema, state
 
@@ -155,6 +157,85 @@ class ProfileTests(unittest.TestCase):
         saved = untouched.read_bytes()
         pb.restore(self.target, self.archive, confirm=True)
         self.assertEqual(saved, untouched.read_bytes())
+
+    def poster_sample(self, count=1):
+        key = "d_" + "1" * 24
+        pb.diary.Diary(self.source).archive(dict(id=key, title="本地样片", kind="url",
+                                               ended_at=1700000000, duration_s=125))
+        index = self.source / pb.diary.FILENAME
+        obj = json.loads(index.read_bytes())
+        row = obj["items"][0]
+        obj["items"] = [dict(row, id=f"d_{n:024x}", poster=True) for n in range(1, count + 1)]
+        index.write_bytes(json.dumps(obj).encode())
+        return index, [pb.diary_posters.DIR + "/" + r["id"] + ".jpg" for r in obj["items"]]
+
+    def test_diary_posters_bound_to_tickets_and_rollback(self):
+        index, names = self.poster_sample(2)
+        name = names[0]
+        folder = (self.source / name).parent
+        folder.mkdir()
+        (self.source / name).write_bytes(JPEG)
+        (folder / ("d_" + "f" * 24 + ".jpg")).write_bytes(b"unrelated")
+        (folder / "secret.jpg").write_bytes(b"private")
+        result = pb.backup(self.source, self.archive)
+        self.assertEqual(result["files"][index.name]["poster_bytes"], len(JPEG))
+        self.assertNotIn(name, json.dumps(result))
+        with zipfile.ZipFile(self.archive) as z:
+            self.assertEqual(set(z.namelist()), {"plugins.json", index.name, name, pb.MANIFEST})
+        self.assertEqual(pb.preview(self.target, self.archive)["poster_actions"], {"create": 1})
+        self.assertFalse(self.target.exists())
+        undo = pb.restore(self.target, self.archive, confirm=True)["rollback"]
+        image = self.target / name
+        self.assertEqual(image.read_bytes(), JPEG)
+        self.assertFalse((self.target / names[1]).exists())  # Missing art keeps its ticket.
+        self.assertIsNone(pb.restore(self.target, self.archive, confirm=True)["rollback"])
+        pb.restore(self.target, undo, confirm=True)
+        self.assertFalse(image.exists())
+        self.assertFalse((self.target / index.name).exists())
+        shutil.copyfile(index, self.target / index.name)
+        (self.target / "plugins.json").write_bytes((self.source / "plugins.json").read_bytes())
+        undo = pb.restore(self.target, self.archive, confirm=True)["rollback"]
+        self.assertEqual(pb.preview(self.target, undo)["poster_actions"], {"remove": 1})
+        pb.restore(self.target, undo, confirm=True)
+        self.assertFalse(image.exists())
+        self.assertEqual((self.target / index.name).read_bytes(), index.read_bytes())
+
+    def test_diary_posters_reject_spoofed_members_and_limits(self):
+        index, (name,) = self.poster_sample()
+        diary = (index.name, index.read_bytes())
+        for entries in ([(name, JPEG)], [diary, (name.replace(".jpg", ".jpeg"), JPEG)],
+                        [diary, (name.replace("/", "/../"), JPEG)],
+                        [diary, (name.replace("1.jpg", "2.jpg"), JPEG)],
+                        [diary, (name, JPEG[:2] + b"\xff\xe1\x00\x05GPS" + JPEG[2:])],
+                        [diary, (name, JPEG + bytes(32768))],
+                        [diary, (name, JPEG + b"private")]):
+            self.make_archive(entries)
+            self.rejects()
+        self.archive.unlink()
+        image = self.source / name
+        image.parent.mkdir()
+        image.write_bytes(JPEG)
+        with patch.object(pb, "MAX_POSTER_BYTES", len(JPEG) - 1):
+            self.assertRaises(pb.ProfileError, pb.backup, self.source, self.archive)
+            self.make_archive([diary, (name, JPEG)])
+            self.rejects()
+        self.archive.unlink()
+        os.link(image, self.root / "outside.jpg")
+        self.assertRaises(pb.ProfileError, pb.backup, self.source, self.archive)
+        orphan = name.replace("1.jpg", "2.jpg")
+        target = self.target / orphan
+        target.parent.mkdir(parents=True)
+        target.write_bytes(JPEG)
+        (self.target / index.name).write_bytes(diary[1])
+        self.make_archive([diary], expected={diary[0]: pb._sha(diary[1]), orphan: pb._sha(JPEG)})
+        self.assertRaises(pb.ProfileError, pb.restore, self.target, self.archive, confirm=True)
+        self.assertEqual(target.read_bytes(), JPEG)
+
+    def test_diary_posters_complete_catalog_fits_bounded_manifest(self):
+        index, names = self.poster_sample(pb.diary.MAX_ITEMS)
+        self.make_archive([(index.name, index.read_bytes())] + [(name, JPEG) for name in names])
+        _, _, result = pb._unpack(self.archive.read_bytes())
+        self.assertEqual(result["files"][index.name]["posters"], len(names))
 
     def test_rollback_requires_unchanged_target(self):
         pb.backup(self.source, self.archive)

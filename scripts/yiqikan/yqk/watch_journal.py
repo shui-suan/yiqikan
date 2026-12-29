@@ -1,9 +1,13 @@
 """Local ticket lifecycle. Only observed playback and revealed room projections enter it."""
+import asyncio
 import logging
+import os
 import secrets
 import time
 from collections import OrderedDict
 
+from . import diary, history, posters, public_titles, queue_store
+from .local_video import local_video
 from .common import BridgeError, as_pos, now
 from .diary import Diary
 from .media import is_url
@@ -14,6 +18,44 @@ from .spire_map import _public_label
 
 log = logging.getLogger("yiqikan.diary")
 MIN_WATCH = 30
+
+
+def _fingerprint(digest, item):
+    # Check only a matching path. Replacing a file under the same name invalidates the ticket.
+    if item["kind"] == "file":
+        path = local_video(item["local_path"])
+        if not path:
+            return None
+        info = os.lstat(path)
+        stamp = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+        return digest[:32] + history.media_id(f"{digest}:{stamp}")[:32]
+    return digest if public_titles.public_key(item["uri"]) else None
+
+
+def _match(folder, use_history, kind, token):
+    """Fresh read-only snapshots, never resolve a title, scan a folder or consult the room."""
+    queue, recent = queue_store.QueueStore(folder), history.History(folder)
+    for where in (("queue", "history") if use_history else ("queue",)):
+        diary._safe_file(queue.path if where == "queue" else recent.path)
+        if where == "queue":
+            data, damaged = queue._read_disk()
+            rows = data["items"]
+        else:
+            rows, damaged = recent._read()
+        if damaged is not None:
+            continue
+        for row in rows:
+            if row["kind"] != kind or row.get("local_no_export"):
+                continue
+            key = history.key_of(row)
+            if where == "history" and row.get("key") != key:
+                continue
+            digest = history.media_id(key)
+            if digest[:32] != token[:32] or _fingerprint(digest, row) != token:
+                continue
+            # Never carry play flags, saved offsets, queue IDs or a trust override.
+            return where, history.item_for(row["local_path"] if kind == "file" else row["uri"])
+    return None
 
 
 class WatchJournal:
@@ -40,14 +82,61 @@ class WatchJournal:
             self._notify()
         return value
 
+    async def revisit(self, payload):
+        match = self.store.moment_key(payload)
+        missing = {"available": False}
+        if not match:
+            return missing
+        b = self.b
+        try:
+            found = await asyncio.to_thread(_match, self.store.folder, b.history.enabled, *match)
+        except (BridgeError, OSError, KeyError, ValueError, TypeError):
+            return missing
+        if not found or self.store.moment_key(payload) != match:
+            return missing
+        where, item = found
+        if where == "history" and not b.history.enabled:
+            return missing
+        if item["kind"] == "url" and (b.engine != "mpv" or not b.trusted(item["uri"])):
+            return missing
+        if not payload.get("confirm"):
+            return dict(available=True, source=where, pos=payload["pos"])
+        item["start_pos"] = payload["pos"]
+        return await b.play(item, "entry:desktop", keep=False)
+
+    def bookmarks_changed(self, key):
+        row = self.current
+        if not row or row.get("_bookmark_key") != key:
+            return
+        row.pop("_highs", None)
+        if row.get("ended_at"):
+            self._save(row)
+
+    def _points(self, row):
+        # Snapshot just the seconds. Notes (including those on high marks) stay in bookmarks.
+        beats = row["moments"]
+        if not row.get("media_key"):
+            return beats
+        if "_highs" not in row:
+            try:
+                page = self.b._bookmarks.page(row["_bookmark_key"])
+                row["_highs"] = [dict(kind="high", pos=m["pos"]) for m in page["items"]
+                                 if m["highlight"] and (not row["film_s"] or m["pos"] < row["film_s"])]
+            except (BridgeError, OSError, AttributeError, ValueError):
+                return beats
+        return sorted((beats + row["_highs"])[:60], key=lambda m: m["pos"])
+
     def _save(self, row):
         if not self.store.enabled or not row:
             return
         if not row.get("ended_at"):
             row["ended_at"] = int(time.time())
         try:
-            if self.store.archive(row):
+            if self.store.archive(dict(row, moments=self._points(row))):
                 self._notify()
+                source = row.pop("_poster_source", None)
+                if source and row["kind"] in ("file", "url"):
+                    self.b.poster_service().archive(source, self.store, row["id"], self._notify)
                 self.warned = False
         except (BridgeError, OSError, ValueError):
             # A broken/locked optional archive must never prevent playback or reconnect.
@@ -119,6 +208,19 @@ class WatchJournal:
             title = (local_filename(path) if b._local_names else None) or "本机影片"
         self.current = dict(id="d_" + secrets.token_hex(12), kind=kind, title=title,
                             duration_s=0, film_s=as_pos(b.m.get("duration")), moments=[])
+        src = getattr(b, "_share_source", None)
+        if (kind in ("url", "file") and src and src[:2] == (b.entry, path)
+                and not b.is_substitute() and not getattr(b, "_poster_private", False)):
+            self.current["_poster_source"] = posters.diary_source(b)
+            try:
+                item = history.item_for(src[2])
+                if item["kind"] == kind and (kind == "file" or b.trusted(item["uri"])):
+                    digest = history.media_id(history.key_of(item))
+                    token = _fingerprint(digest, item)
+                    if token:
+                        self.current.update(media_key=token, _bookmark_key=digest)
+            except (BridgeError, ValueError, TypeError, OSError, AttributeError):
+                pass  # optional matching must never interfere with playback
         self.entry = b.entry
         self.last = (now(), as_pos(b.pos))
 
@@ -146,6 +248,8 @@ class WatchJournal:
         self.last = (t, pos)
         if b.live_window.live:
             row["kind"] = "live"
+            row.pop("media_key", None)
+            row.pop("_poster_source", None)
         if not row.get("film_s"):
             row["film_s"] = as_pos(b.m.get("duration"))
         if (b.m.get("pause") or b.m.get("paused-for-cache") or b.m.get("eof-reached")
@@ -176,7 +280,11 @@ class WatchJournal:
         self._join(sync)
         row = self.recent.get((sync._room_session, sync.current))
         if row and row is self.current and len(row["moments"]) < 60:
-            row["moments"].append(dict(kind="resonance", pos=event.get("pos", 0), peers=event["peers"]))
+            # The room clock may be calibrated to a different opening sequence.
+            # Revisit is a local seek, so freeze this session's offset in the ticket.
+            at = as_pos(event.get("pos")) or 0
+            local = max(0, at + getattr(sync, "source_offset", 0))
+            row["moments"].append(dict(kind="resonance", pos=local, peers=event["peers"]))
             self._save(row)
 
     def social(self, sync, kind, state):

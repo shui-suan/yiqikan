@@ -26,7 +26,7 @@ PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js
          "ui/covers.js", "ui/spot-light.js", "ui/spot.js", "ui/spot.css", "ui/social.js", "ui/social.css", "ui/ending.js", "ui/ending.css", "ui/pulse.js", "ui/pulse.css", "ui/laser.js", "ui/laser.css", "ui/live-room.js", "ui/live-room.css", "ui/presence.js", "ui/presence.css", "ui/diary.js", "ui/diary.css", "ui/nearby.js", "ui/vault.js", "ui/remote.css",
          "ui/updater.js", "ui/parts.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/motion.js", "ui/controls.js", "ui/controls.css",
-         "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/keys.js", "ui/marks.js", "ui/chapters.js", "ui/tune.js", "ui/align.js", "ui/engine.js", "ui/langs.js", "ui/replay.js", "ui/jump.js", "ui/episode.js", "ui/nitro.js", "ui/netcheck.js", "ui/sleep.js", "ui/ui.js",
+         "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/keys.js", "ui/marks.js", "ui/footprints.js", "ui/footprints.css", "ui/chapters.js", "ui/tune.js", "ui/align.js", "ui/engine.js", "ui/langs.js", "ui/replay.js", "ui/jump.js", "ui/episode.js", "ui/nitro.js", "ui/netcheck.js", "ui/sleep.js", "ui/ui.js",
          "hall.html", "ui/hall.css", "ui/hall-cast.js", "ui/hall-doll.js", "ui/hall-sprites.js", "ui/hall-pixel.js",
          "ui/hall-closet.js", "ui/hall-stage.js", "ui/hall.js")
 NOTICES = ("mpv-Copyright.txt", "GPLv2.txt", "GPLv3.txt", "LGPLv2.1.txt",

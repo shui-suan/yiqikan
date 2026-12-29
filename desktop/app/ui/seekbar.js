@@ -127,7 +127,7 @@
   }
 
   // note(el, at, 滑块能走的宽度) 可选，返回要写在时间后面的一句话，比如附近那个书签的备注。
-  function mount({ shell, stack, tracks, time, preview, notifyLayout, note = () => "" }) {
+  function mount({ shell, stack, tracks, time, preview, notifyLayout, note = () => "", marker }) {
     let skin = null, wavy = false, quiet = 0, stalled = false;
     const waves = global.YqkWave?.create(stack, tracks, el => el === tracks[0] && Boolean(el.closest(".is-personal-scope")));
     const seen = new Map(), held = new Map();
@@ -154,12 +154,18 @@
       shell.dispatchEvent(new CustomEvent("yqk-aim", { detail: at }));
     }
     const thumbOf = el => el.id === "yqk-seek-public" ? 9 : 11;      // 与滑块的换算一致
+    function coordinate(el, x, box = el.getBoundingClientRect()) {
+      const thumb = thumbOf(el), width = box.width - thumb;
+      return { at: clamp((x - box.left - thumb / 2) / width, 0, 1), width };
+    }
     function point() {
       if (!aimed) return;
       const { el, at } = aimed, box = el.getBoundingClientRect(), base = stack.getBoundingClientRect(), thumb = thumbOf(el);
       if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
       const x = k => box.left - base.left + thumb / 2 + k * (box.width - thumb);
-      const second = Math.round(at * Number(el.max)), text = time(el, second, aimed), more = note(el, at, box.width - thumb);
+      const hit = marker?.(el, at, box.width - thumb);
+      const second = hit?.pos ?? Math.round(at * Number(el.max));
+      const text = time(el, second, aimed, hit), more = hit?.label || note(el, at, box.width - thumb);
       const rear = shell.classList.contains("hall-room");
       const changed = tip.hidden || stamp.textContent !== text || aside.textContent !== more;
       if (changed) {
@@ -168,7 +174,7 @@
         aside.hidden = !more;
       }
       if (rear) lookAt(at);
-      frames.aim(second);
+      frames.aim(Math.floor(second));                     // 预览接口只收整秒，点击足迹仍按原时间落点
       if (rear && !tip.hasAttribute("data-video-hole")) tip.setAttribute("data-video-hole", "");
       tip.hidden = false;
       const half = tip.offsetWidth / 2;
@@ -266,7 +272,7 @@
         if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
         if (dropped && e.type === "pointermove" && Math.hypot(e.clientX - dropped[0], e.clientY - dropped[1]) < 4) return;
         dropped = null;
-        const at = clamp((e.clientX - box.left - thumb / 2) / (box.width - thumb), 0, 1);
+        const { at } = coordinate(el, e.clientX, box);
         aimed = { el, at, shiftKey: e.shiftKey, x: e.clientX, y: e.clientY };
         point();
         stack.classList.add("is-aimed");
@@ -278,7 +284,7 @@
     }
 
     return {
-      follow, hold, drag, release, state,
+      follow, hold, drag, release, state, coordinate,
       hide() { hide(); leave(); },
       apply(look) {
         const wave = waves ? paintWave(shell, look.wavebar) : null;

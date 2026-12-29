@@ -1,4 +1,4 @@
-"""一起看离线体检与插件降级助手。默认只读，报告不含本机路径和插件内容。"""
+"""一起看离线体检、票夹剧照清理与插件降级助手。默认只读，报告不含本机路径和插件内容。"""
 from __future__ import annotations
 
 import argparse
@@ -389,14 +389,89 @@ def library_sites(data):
     return result("ok", msg, items=count)
 
 
-def diary(data):
+def _poster_inventory(data):
+    """Fail closed on unsafe or corrupt images. Never derive a path from a directory listing."""
     name = backup.diary.FILENAME
     path = data / name
     raw = backup._read(path, backup.LIMITS[name]) if _regular(path) else None
-    if raw is None:
-        return result("ok", "尚未保存票夹。", items=0)
-    info = backup._validate(name, raw)
-    return result("ok", f"格式正常，共 {info['items']} 张票。", **info)
+    info = backup._validate(name, raw) if raw is not None else dict(items=0)
+    refs = backup._poster_refs(raw)
+    images = backup.diary_posters
+    stale = {}
+    total = count = ignored = 0
+    if backup._regular(data / images.DIR, directory=True):
+        for filename in sorted(images.list_names(data)):
+            match = images.NAME.fullmatch(filename)
+            if not match:
+                ignored += 1
+                continue
+            ticket = match.group(1)
+            if not _regular(data / images.DIR / (ticket + ".jpg")):
+                raise ValueError()
+            image = images.read(data, ticket)
+            if images.DIR + "/" + filename in refs:
+                count += 1
+                total += len(image)
+            else:
+                stale[ticket] = backup._sha(image)
+    if total > backup.MAX_POSTER_BYTES:
+        raise ValueError()
+    info.update(posters=count, poster_bytes=total, missing_posters=len(refs) - count,
+                orphan_posters=len(stale), ignored_files=ignored)
+    return raw, info, stale
+
+
+def diary(data):
+    raw, info, stale = _poster_inventory(data)
+    message = "尚未保存票夹。" if raw is None else f"共 {info['items']} 张票，{info['posters']} 张剧照。"
+    if info["missing_posters"]:
+        message += f"缺少 {info['missing_posters']} 张剧照，仍可查看票根。"
+    if stale:
+        message += (f"有 {len(stale)} 张未关联剧照。" if raw is not None
+                    else "找不到票夹索引，请先恢复票夹，保留剧照。")
+    if info["ignored_files"]:
+        message += "已跳过其他文件。"
+    warn = stale or info["missing_posters"] or info["ignored_files"]
+    return result("warning" if warn else "ok", message, **info)
+
+
+def clean_posters(data, *, confirm=False, sha256=None):
+    """Preview without creating locks. Rebuild the plan under both writer locks before unlinking."""
+    def scan():
+        raw, info, stale = _poster_inventory(data)
+        if raw is None and stale:
+            raise ValueError()
+        digest = backup._sha(json.dumps([backup._sha(raw), stale], sort_keys=True).encode())
+        return raw, info, stale, digest
+
+    images = backup.diary_posters
+    removed = 0
+    try:
+        if confirm is not True:
+            _, info, stale, digest = scan()
+            return dict(info, ok=True, changed=False, sha256=digest,
+                        message=f"可清理 {len(stale)} 张未关联剧照，尚未删除。")
+        with backup._locked(data, [backup.diary.FILENAME]):
+            raw, _, stale, digest = scan()
+            index = data / backup.diary.FILENAME
+            if sha256 is not None and digest != sha256:
+                raise ValueError()
+            if stale:
+                prior = index.lstat()
+                if backup._read(index, backup.diary.MAX_BYTES) != raw:
+                    raise ValueError()
+            for ticket, expected in stale.items():
+                current = index.lstat()
+                if (not os.path.samestat(prior, current) or prior.st_mtime_ns != current.st_mtime_ns
+                        or prior.st_size != current.st_size
+                        or backup._sha(images.read(data, ticket)) != expected):
+                    raise ValueError()
+                images.remove(data, ticket)
+                removed += 1
+        return dict(ok=True, changed=bool(removed), removed=removed, message=f"已清理 {removed} 张未关联剧照。")
+    except (OSError, ValueError, backup.ProfileError):
+        return dict(ok=False, changed=bool(removed), removed=removed,
+                    message=f"清理已停止，已删除 {removed} 张。请退出播放器，核对票夹与剧照后重新预览。")
 
 
 def check(root, data, *, probe_ipc=False):
@@ -425,7 +500,7 @@ def check(root, data, *, probe_ipc=False):
         "library_sites": uncertain if data is None else inspect(
             lambda: library_sites(data), "站点文件异常或不可读。请保留原件，仍可使用临时连接。"),
         "diary": uncertain if data is None else inspect(
-            lambda: diary(data), "票夹异常或不可读，请保留原件并检查备份。"),
+            lambda: diary(data), "票夹或剧照异常、不可读，请保留原件并检查备份。"),
     }
     return dict(ok=all(item["status"] != "error" for item in checks.values()), command="check", checks=checks)
 
@@ -523,6 +598,15 @@ def interactive(root, data):
 
     report = check(root, data)
     display(report)
+    if report["checks"].get("diary", {}).get("orphan_posters"):
+        plan = clean_posters(data)
+        display(plan)
+        if plan["ok"] and plan["orphan_posters"]:
+            if input("退出所有窗口后输入大写 CLEAN 永久删除未关联剧照，回车跳过 > ").strip() == "CLEAN":
+                completed = clean_posters(data, confirm=True, sha256=plan["sha256"])
+                display(completed)
+                if not completed["ok"]:
+                    return finish(False)
     if (report["checks"]["plugins"].get("schema") or 0) < 6:
         return finish(report["ok"])
     choice = input("\n降级预检。输入目标格式 5（v0.12.0）、6 或 7，直接回车退出 > ").strip()
@@ -554,19 +638,20 @@ class UsageError(Exception):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     parser = Parser(prog="doctor.py", description=__doc__, allow_abbrev=False)
-    parser.add_argument("command", nargs="?", choices=["check", "interactive", "preview", "downgrade"],
+    parser.add_argument("command", nargs="?", choices=["check", "interactive", "preview", "downgrade", "clean-posters"],
                         default="check")
     parser.add_argument("--root", help="便携包默认检查自身。从源码运行时请指定含 Yiqikan.exe 的便携包根目录")
     parser.add_argument("--data-dir", help="本机数据目录，默认为便携版下的 data")
     parser.add_argument("--target", type=int, choices=TARGETS, help="旧客户端支持的最高插件格式")
-    parser.add_argument("--confirm", action="store_true", help="明确确认卸载")
-    parser.add_argument("--sha256", help="要求插件存档与预览摘要一致")
+    parser.add_argument("--confirm", action="store_true", help="明确确认卸载或清理")
+    parser.add_argument("--sha256", help="要求与预览摘要一致")
     parser.add_argument("--json", action="store_true", help="输出脱敏 JSON")
     parser.add_argument("--probe-ipc", action="store_true", help="仅 check 时启动已校验的内置 mpv 副本实测 IPC")
     try:
         args = parser.parse_args(argv)
         if ((args.command in ("preview", "downgrade")) != (args.target is not None)
-                or (args.command != "downgrade" and (args.confirm or args.sha256 is not None))
+                or (args.command not in ("downgrade", "clean-posters") and (args.confirm or args.sha256 is not None))
+                or (args.command == "clean-posters" and not args.confirm and args.sha256 is not None)
                 or (args.command != "check" and args.probe_ipc)
                 or (args.command == "interactive" and args.json)
                 or (args.sha256 is not None and not re.fullmatch("[a-f0-9]{64}", args.sha256))):
@@ -581,6 +666,8 @@ def main(argv=None):
             report = dict(ok=False, message="无法确认数据位置，请用 --data-dir 指定本机数据目录。")
         elif args.command == "preview":
             report = preview(data, args.target)
+        elif args.command == "clean-posters":
+            report = clean_posters(data, confirm=args.confirm, sha256=args.sha256)
         else:
             report = downgrade(data, args.target, confirm=args.confirm, sha256=args.sha256)
     except UsageError:

@@ -52,6 +52,9 @@ class Replay:
                 schedule.append((_unlock(item), key, item["kind"]))
         self._schedule = sorted(schedule)
         self._times = [t for t, _, _ in self._schedule]
+        # Only the time a cue first appears: no early timestamp for a
+        # delayed comment, no second marker for a quiz's answer.
+        self._markers = sorted({t / 1000 for t, _, kind in schedule if kind != "reveal"})
 
     def _active(self, key):
         if self._now is None or key not in self._quizzes:
@@ -73,7 +76,7 @@ class Replay:
     def state(self):
         """Safe to send to a second window or a newly connected page."""
         return dict(offset=self._offset / 1000, count=len(self._events),
-                    reactions=len(self._replies),
+                    reactions=len(self._replies), markers=self._markers.copy(),
                     quizzes=[self._question(k) for k in self._quizzes if self._active(k)])
 
     def set_offset(self, offset, pos):

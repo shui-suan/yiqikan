@@ -184,7 +184,7 @@
   const SPOTS = [.64, .4, .82, .24];                         // 一侧坐了好几个人时，各在多高的地方亮
 
   /** screen() 是画面露出来的那一块，没有就返回空；layer(消息) 交给透明层画，画不了返回假；pair(名字们) 让放映厅里的小人互相看一眼；seen() 说这个窗口看不看得见画面。 */
-  function create({ st, call, notify, shell, screen, layer, pair, seen, icon, answered }) {
+  function create({ st, call, notify, shell, screen, layer, pair, seen, icon, answered, resonated }) {
     const { Sound, tone } = global.YqkKit;
     let own = null, press = null, sentAt = -1e9, echo = 0, warned = false, count = 0, film = "", glowing = 0, hush = 0;
     /** 一阵子没人按，就把声音那头关了，别一直占着设备。 */
@@ -262,6 +262,7 @@
       }
       const peers = (Array.isArray(d.peers) ? d.peers : [d.by]).filter(n => typeof n === "string" && known(n)).slice(0, 8);
       if (mine || peers.includes(me())) answered?.();
+      resonated?.(d, peers, me());
       count = d.streak > 0 ? round(d.streak) : count + 1;
       draw({ k: "meet", people: peers.map(person), streak: count });
       pair(peers);

@@ -109,6 +109,14 @@ def _download(source, deadline):
     return None
 
 
+def cached(key):
+    """Retain an existing cover in memory for the duration of a selected film."""
+    with _LOCK:
+        expires, result = _CACHE.get(key, (0, None))
+        if expires > now() and result and result[0] == "image/jpeg":
+            return result[1]
+
+
 def fetch(uri: str) -> tuple[str, bytes] | None:
     """A source must first pass the bridge's entry, trust and opt-in checks."""
     key = public_key(uri)

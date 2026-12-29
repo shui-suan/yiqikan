@@ -296,7 +296,7 @@
 
     function abilities(engine) {
       const own = engine === "mpv", out = {};
-      for (const key of ["public_lists", "queue_labels", "diary", "diary_recap", "diary_reunion"]) out[key] = !(sim.noDiary && key.startsWith("diary"));
+      for (const key of ["public_lists", "queue_labels", "diary", "diary_recap", "diary_reunion", "diary_revisit"]) out[key] = !(sim.noDiary && key.startsWith("diary"));
       for (const key of ["series", "video_color", "track_preferences", "subtitle_encoding"]) out[key] = own;
       for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
       out.subtitles = own || ["vlc", "mpc-hc", "mpc-be"].includes(engine);
@@ -319,6 +319,7 @@
     function replayState() {
       const r = sim.replay, t = r.mark;
       return { entry: sim.playback.entry, rev: r.rev, loaded: !!r.events, ...(r.events ? { offset: r.offset, count: r.events.length, reactions: r.replies.length,
+        markers: [...new Set(r.events.map(e => e.unlock_at ?? e.at))].sort((a, b) => a - b),
         quizzes: r.events.map((e, i) => e.kind === "quiz" && t != null && e.at <= t && t < e.reveal_at ? quizOf(e, i + 1) : null).filter(Boolean) } : {}) };
     }
     function replayTick() {
@@ -648,6 +649,15 @@
         return Object.assign(page(all.filter(x => month && x.date.startsWith(month))), { month });
       }
       if (op === "get") return Object.assign(face(it), { film_s: it.film_s, afterglow: it.afterglow || [], relay: it.relay || [], metro: it.metro || { rode: [], missed: [] }, moments: it.moments || [] });
+      if (op === "revisit") {
+        if (it.missing || !it.moments?.some(m => m.kind === p.kind && m.pos === p.pos)) return { available: false };
+        if (!p.confirm) return { available: true, source: "history", pos: p.pos };
+        if (sim.room.active) sim.room.following = false;
+        loadItemIntoPlayback({ kind: it.kind || "file", title: it.title, dur: it.film_s || 600 }, p.pos);
+        pushPlayback();
+        if (sim.room.active) pushRoom();
+        return { status: "loaded", item_id: null, driver: "mpv" };
+      }
       if (op === "poster") return { id: it.id, image: sim.diaryPosters?.[it.id] || "" };
       if (op === "delete") { const month = it.date.slice(0, 7); sim.diary = all.filter(x => x !== it); setTimeout(diaryNote, 20); return diaryCall("list", { month }); }
       if (op === "export") return { markdown: "# " + it.title.replace(/\.\w+$/, "") + "\n\n" + it.date + " · 一起看了 " + Math.round(it.duration_s / 60) + " 分钟\n" + (it.afterglow || []).map(c => "\n> " + c.text).join("") };

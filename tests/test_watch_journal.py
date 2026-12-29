@@ -13,6 +13,14 @@ from yqk.watch_journal import WatchJournal
 
 
 class JournalTests(unittest.TestCase):
+    def test_resonance_saves_calibrated_local_timestamp(self):
+        self.j.begin()
+        self.s.source_offset = 4.5
+        self.j.resonance(self.s, {"pos": 12.7, "peers": list(self.s.members)})
+        self.s.source_offset = 0
+        saved = self.j.request("diary.get", {"id": self.rows()[0]["id"]})
+        self.assertEqual(saved["moments"][0]["pos"], 17.2)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

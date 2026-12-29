@@ -6,9 +6,10 @@ import os
 import re
 import stat
 
-from . import public_posters
+from . import diary_posters, public_posters
 from .common import BridgeError, RateLimit, bare_filename, now
 from .local_video import local_video
+from .media import is_url, same_target
 from .preview import MAX_JPEG
 from .preview_worker import PreviewWorker
 from .queue_store import checked_ids
@@ -61,6 +62,38 @@ def _source(bridge, session, key):
         path = item.get("local_path")
         if isinstance(path, str) and os.path.basename(path) == name:
             return "file", path, size
+    return None
+
+
+def diary_source(bridge):
+    """Freeze the confirmed playing source in memory, never a room suggestion.
+
+    Prefer a cached public cover, even if the film outlasts the cache entry.
+    A local file must still have the very same identity at archive time.
+    """
+    try:
+        path = bridge.m.get("path")
+        confirmed = bridge._share_source
+        if (not path or not confirmed or confirmed[:2] != (bridge.entry, path)
+                or bridge.entry is None or bridge.live_window.live or bridge.is_substitute()
+                or bridge.m.get("vid") is False or getattr(bridge, "_poster_private", False)):
+            return None
+        original = confirmed[2]
+        if is_url(original):
+            key = public_posters.public_key(original)
+            if key and bridge.trusted(original) and bridge.trusted(key):
+                if bridge.item_id:
+                    row = bridge.store.get(bridge.item_id)
+                    if not row or row.get("local_no_export") or public_posters.public_key(row.get("uri")) != key:
+                        return None
+                return "url", key, public_posters.cached(key)
+        elif (bridge._local_names and local_video(path) and local_video(original)
+              and same_target(path, original)):
+            info = os.lstat(path)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                return "file", path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    except (OSError, AttributeError, BridgeError, TypeError, ValueError):
+        pass
     return None
 
 
@@ -134,6 +167,7 @@ class Posters:
     def __init__(self, executable):
         self.executable = executable
         self.active = {}
+        self.archiving = {}
         self.local = OrderedDict()
         self.decode = asyncio.Semaphore(1)
         self.network = asyncio.Semaphore(2)
@@ -179,11 +213,53 @@ class Posters:
             pass
         return result
 
-    async def _frame(self, path, size):
+    def archive(self, source, store, key, notify):
+        """Enqueue once after a successful save. Only the diary may install art."""
+        if (self.closed or not source or not store.enabled or not isinstance(key, str)
+                or not diary_posters.NAME.fullmatch(key + ".jpg") or key in self.archiving
+                or len(self.archiving) >= 4):
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        task = loop.create_task(self._archive(source, store, key, notify))
+        self.archiving[key] = task
+        task.add_done_callback(lambda _: self.archiving.pop(key, None))
+        return task
+
+    async def _archive(self, source, store, key, notify):
+        try:
+            kind, loc, captured = source
+            async with self.network if kind == "url" else self.decode:
+                if not store.enabled:
+                    return
+                if kind == "url":
+                    raw = captured
+                    if not raw:
+                        reply = await asyncio.to_thread(public_posters.fetch, loc)
+                        raw = reply[1] if reply and reply[0] == "image/jpeg" else None
+                elif kind == "file" and self.executable:
+                    frame = await self._frame(loc, captured[2], captured)
+                    raw = base64.b64decode(frame.partition(",")[2], validate=True) if frame else None
+                else:
+                    return
+            # No room event or source identifier. The locked diary rechecks
+            # that the ticket still exists and archiving is still allowed.
+            image = diary_posters.clean(raw)
+            if image and store.enabled and store.install_poster(key, image):
+                notify()
+        except Exception:
+            # Optional art must neither interrupt playback nor log a source.
+            pass
+
+    async def _frame(self, path, size, expected=None):
         stream, stamp = await asyncio.to_thread(_inspect, path, size)
         if stamp is None:
             return None
         with stream:
+            if expected and expected != stamp[2:]:
+                return None
             return await self._decode(stamp)
 
     async def _decode(self, stamp):
@@ -212,4 +288,10 @@ class Posters:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # A stop triggered by shutdown may itself have just archived a film.
+        if self.archiving:
+            _, pending = await asyncio.wait(list(self.archiving.values()), timeout=.55)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         self.local.clear()
