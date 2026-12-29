@@ -193,13 +193,20 @@ async def onward(panel, player, pipe):
 
 async def lists(panel, player, pipe, folder):
     before, count = await player.js("last.entry"), await panel.js("personal.length")
+    # onward 已将前三集加入片单。此时才放入新样片，避免干扰「下一集」探测。
+    for name in ("EP11.mkv", "EP12.mkv"):
+        shutil.copyfile(folder / "EP1.mkv", folder / name)
     wanted = folder / "清单.m3u8"
-    wanted.write_text("#EXTM3U\n#EXTINF:-1,乱写的名字\nEP10.mkv\nEP1.mkv\n", encoding="utf-8")
+    wanted.write_text("#EXTM3U\n#EXTINF:-1,乱写的名字\nEP12.mkv\nEP11.mkv\n", encoding="utf-8")
     await give(panel, wanted, "#yqk-landing")
     await panel.until("personal.length===%d" % (count + 2), 10)
-    assert await panel.js("personal.slice(-2).map(i=>i.title)") == ["EP10.mkv", "EP1.mkv"], "照清单里的顺序"
+    assert await panel.js("personal.slice(-2).map(i=>i.title)") == ["EP12.mkv", "EP11.mkv"], "照清单里的顺序"
     said = " ".join((await panel.js(SAID)).split())
     await shot(panel, "导入播放列表")
+    queued = await panel.js("personal.map(i=>i.id)")
+    await give(panel, wanted, "#yqk-landing")
+    await panel.until("/都已经在片单里/.test(%s)" % SAID, 8)
+    assert await panel.js("personal.map(i=>i.id)") == queued, "再次导入同一份清单不重复添加"
     wanted.write_text("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\npart.ts\n", encoding="utf-8")
     await give(panel, wanted, "#yqk-landing")
     await panel.until("!!q('#yqk-toast [data-act=drawer-url]')", 8)
