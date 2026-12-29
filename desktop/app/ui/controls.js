@@ -1379,6 +1379,7 @@
         close();
         focusButton?.focus({ preventScroll: true });
       }
+      if (e.key.toLowerCase() === "e" && st.room.active && !insideText()) return;      // 心跳是盲按的，别把播控叫出来
       wake();
     }, { capture: true });
     on(document, "pointerdown", e => {

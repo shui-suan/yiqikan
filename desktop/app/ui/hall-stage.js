@@ -1662,6 +1662,14 @@
         }
         wake(.3);
       },
+      /** 同频了：光碰到一起的时候，几个人互相看一眼，轻轻蹦一下。 */
+      pair(m) {
+        const list = m.names.map(name => actors.get(name)).filter(a => a && !gone(a));
+        if (S.calm || list.length < 2) return;
+        list.forEach((a, i) => { a.nap = a.idle = 0; a.glance = { at: list[(i + 1) % list.length], t: -.35, for: 1.5 }; });
+        setTimeout(() => { if (dead) return; for (const a of list) a.body.kick("y", 2.2); wake(1.2); }, 420);
+        wake(2.2);
+      },
       relay: setRelay,
       "return-pass"(m) { reply.hidden = !m.on; if (m.on) placeReply(); },
       fly: setFly,

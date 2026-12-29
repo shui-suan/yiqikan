@@ -1,0 +1,109 @@
+/* 票夹。盖住画面的那块只能淡入，里面的票随便动。 */
+#yqk-diary {
+  --bg: #f6f3ec; --ink: #15171d; --soft: #6d7280; --card: #fff; --line: rgba(21, 23, 29, .12); --gold: #c98a10;
+  position: fixed; z-index: 23; overflow: hidden; isolation: isolate;
+  display: grid; grid-template: "head opts" auto "bar bar" auto "body body" minmax(0, 1fr) "foot foot" auto / minmax(0, 1fr) auto;
+  background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .3s ease-out;
+}
+:root[data-theme="dark"] #yqk-diary { --bg: #11131a; --ink: #f4f3ee; --soft: #9198a8; --card: #1c202b; --line: rgba(244, 243, 238, .14); --gold: #ffc95c; }
+#yqk-diary[hidden] { display: none; }
+#yqk-diary button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+#yqk-diary button:focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 2px; }
+#yqk-diary button:disabled { opacity: .28; cursor: default; }
+#yqk-diary :is(small, p) { color: var(--soft); }
+#yqk-diary > header { grid-area: head; padding: clamp(14px, 3%, 28px) 0 0 clamp(16px, 3%, 40px); }
+#yqk-diary > header small { display: block; font-size: 13px; }
+#yqk-diary h2 { margin: 0; font-size: clamp(22px, 2.6vw, 38px); font-weight: 900; line-height: 1.24; letter-spacing: -.015em; }
+.dy-opts { grid-area: opts; display: flex; align-items: center; gap: 8px; padding: clamp(12px, 3%, 28px) clamp(12px, 2.4%, 30px) 0 0; }
+.dy-find { display: flex; align-items: center; gap: 7px; box-sizing: border-box; width: 210px; height: 34px; padding: 0 12px; border-radius: 99px; background: var(--line); color: var(--soft); }
+.dy-find:focus-within { outline: 2px solid var(--yqk-accent); color: var(--ink); }
+.dy-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; user-select: text; }
+.dy-find input::placeholder { color: var(--soft); }
+.dy-views { display: flex; gap: 2px; } #yqk-diary:has(.dy-full) .dy-find { visibility: hidden; }
+#yqk-diary .ico { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; color: var(--soft); transition: background-color .15s, color .15s; }
+#yqk-diary .ico:hover:not(:disabled) { color: var(--ink); background: var(--line); }
+#yqk-diary .ico[aria-pressed="true"] { color: var(--bg); background: var(--ink); }
+
+.dy-bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; min-height: 44px; padding: 10px clamp(16px, 3%, 40px) 8px; }
+.dy-month { display: flex; align-items: center; gap: 4px; margin-left: -8px; } .dy-month b { min-width: 3.6em; font-size: 19px; font-weight: 800; text-align: center; }
+.dy-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; color: var(--soft); font-size: 13px; } .dy-stats b { margin-right: 4px; color: var(--ink); font: 700 24px/1 Bahnschrift, "Segoe UI", sans-serif; }
+.dy-stats span:last-child:not(:first-child) b { color: var(--gold); }
+#yqk-diary .dy-back { display: flex; align-items: center; gap: 5px; margin-left: -10px; padding: 7px 14px 7px 9px; border-radius: 99px; font-weight: 600; } #yqk-diary .dy-back:hover { background: var(--line); }
+.dy-found { font-size: 17px; font-weight: 800; }
+.dy-body { grid-area: body; min-width: 0; min-height: 0; overflow: auto; padding: 4px clamp(16px, 3%, 40px) 14px; scrollbar-width: thin; transition: opacity .15s; } .dy-body.wait { opacity: .55; }
+.dy-foot { grid-area: foot; padding: 8px clamp(16px, 3%, 40px) 14px; } .dy-foot:empty { display: none; }
+#yqk-diary .dy-keep { display: flex; align-items: center; gap: 9px; padding: 0; color: var(--soft); font-size: 13px; }
+
+/* 月历：看过片的那天放海报，别的日子只是个数 */
+.dy-split { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(290px, 1fr); gap: 34px; height: 100%; }
+.dy-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); gap: 7px; min-height: 0; }
+.dy-week { padding-bottom: 2px; color: var(--soft); font-size: 12px; text-align: center; }
+.dy-day { position: relative; display: block; box-sizing: border-box; min-width: 0; min-height: 0; padding: 6px 8px; border-radius: 11px; color: color-mix(in srgb, var(--ink) 34%, transparent); font: 600 13px/1.2 Bahnschrift, "Segoe UI", sans-serif; text-align: left; }
+.dy-day:not(.has) { background: color-mix(in srgb, var(--ink) 3.5%, transparent); }
+.dy-day.now:not(.has) { color: var(--yqk-accent); box-shadow: inset 0 0 0 1.5px var(--yqk-accent); }
+#yqk-diary .dy-day.has { padding: 0; overflow: hidden; color: #fff; font: 700 15px/1 Bahnschrift, "Segoe UI", sans-serif; transition: transform .18s cubic-bezier(.2, 1.3, .4, 1), box-shadow .18s; }
+.dy-day.has canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
+.dy-day.has::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(#0008, transparent 46%); }
+.dy-day.has :is(b, i, u) { position: absolute; z-index: 1; text-shadow: 0 1px 3px #000a; font-style: normal; text-decoration: none; }
+.dy-day.has b { left: 8px; top: 7px; } .dy-day.has i { left: 8px; bottom: 6px; font-size: 11px; font-weight: 600; } .dy-day.has u { right: 6px; top: 7px; color: #ffd57a; }
+.dy-day.has svg { display: block; fill: currentColor; }
+#yqk-diary .dy-day.has:hover { transform: scale(1.05); z-index: 2; box-shadow: 0 12px 24px -12px #0c0e16b0; }
+#yqk-diary .dy-day.has[aria-pressed="true"] { z-index: 1; box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--yqk-accent); }
+.dy-night { display: grid; align-content: start; gap: 14px; min-height: 0; padding: 2px 6px 14px; overflow: auto; scrollbar-width: thin; }
+.dy-night h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0; font-size: 18px; font-weight: 800; } .dy-night h3 small { overflow: hidden; font-size: 12.5px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.dy-night.empty { place-content: center; text-align: center; }
+
+/* 一张票：左边撕口上下各缺一个半圆 */
+.dy-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(312px, 1fr)); gap: 20px 24px; padding: 8px 4px 20px; }
+#yqk-diary .dy-ticket { --cut: 104px; display: block; width: 100%; padding: 0; color: var(--ink); text-align: left; rotate: var(--tilt); filter: drop-shadow(0 9px 14px #0c0e1624); transition: rotate .22s, translate .22s, filter .22s; }
+#yqk-diary .dy-ticket:is(:hover, :focus-visible) { rotate: 0deg; translate: 0 -3px; filter: drop-shadow(0 16px 20px #0c0e1638); }
+.dy-paper { position: relative; display: grid; grid-template-columns: var(--cut) minmax(0, 1fr); min-height: 128px; overflow: hidden; border-radius: 14px; background: var(--card); mask: radial-gradient(circle at var(--cut) 0, #0000 8px, #000 8.6px), radial-gradient(circle at var(--cut) 100%, #0000 8px, #000 8.6px); mask-composite: intersect; }
+.dy-paper::after { content: ""; position: absolute; left: calc(var(--cut) - 1px); top: 15px; bottom: 15px; border-left: 2px dashed color-mix(in srgb, var(--card) 72%, transparent); }
+.dy-paper > canvas { width: 100%; height: 100%; }
+.dy-face { display: flex; flex-direction: column; min-width: 0; padding: 12px 14px 11px 18px; }
+.dy-face small { font-size: 12px; } .dy-face > b { display: -webkit-box; overflow: hidden; margin-top: 1px; font-size: 17px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .dy-face > em { color: color-mix(in srgb, var(--c) 58%, var(--ink)); font-size: 12.5px; font-style: normal; font-weight: 700; }
+.dy-with { display: flex; align-items: flex-end; gap: 3px; margin-top: auto; padding-top: 6px; color: var(--soft); font-size: 12.5px; } .dy-with > span { overflow: hidden; margin-left: 4px; text-overflow: ellipsis; white-space: nowrap; }
+.dy-marks { display: flex; flex-wrap: wrap; gap: 2px 11px; margin-top: 5px; color: var(--soft); font-size: 12px; } .dy-marks i { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-variant-numeric: tabular-nums; } .dy-marks .is-resonance { color: var(--gold); }
+.dy-more { padding: 0 4px 12px; font-size: 13px; text-align: center; }
+
+/* 点开的那一张 */
+.dy-full { display: grid; gap: 26px; max-width: 980px; margin: 0 auto; padding-bottom: 24px; }
+.dy-full section { min-width: 0; } .dy-full h4 { margin: 0 0 10px; font-size: 15px; font-weight: 800; } .dy-wait { margin: 0; }
+.dy-big { display: grid; grid-template-columns: minmax(0, 1fr) 176px; padding-top: 6px; filter: drop-shadow(0 20px 30px #0c0e1633); }
+.dy-main, .dy-stub { --n: 11px; background: var(--card); mask-composite: intersect !important; transition: transform .46s cubic-bezier(.5, 0, .9, .6), opacity .46s; }
+.dy-main { position: relative; display: grid; grid-template-columns: minmax(0, 43%) minmax(0, 1fr); min-height: 232px; overflow: hidden; border-radius: 20px 4px 4px 20px; mask: radial-gradient(circle at 100% 0, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 100% 100%, #0000 var(--n), #000 calc(var(--n) + .6px)); }
+.dy-main > canvas { width: 100%; height: 100%; }
+.dy-main .dy-face { padding: 22px 24px 20px 28px; } .dy-main h3 { margin: 4px 0 0; font-size: clamp(22px, 2.7vw, 36px); font-weight: 900; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.dy-main .dy-face > em { font-size: 16px; } .dy-main .dy-with { gap: 6px; padding-top: 16px; color: var(--ink); font-size: 15px; font-weight: 600; } .dy-main .dy-with > span { white-space: normal; } .dy-main .dy-with small { display: block; font-size: 13px; font-weight: 400; }
+.dy-stub { display: grid; align-content: center; justify-items: center; gap: 2px; border-left: 3px dashed var(--bg); border-radius: 4px 20px 20px 4px; background: var(--deep); color: #fff; mask: radial-gradient(circle at 0 0, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 0 100%, #0000 var(--n), #000 calc(var(--n) + .6px)); }
+#yqk-diary .dy-stub small { color: #ffffffb8; font-size: 13px; white-space: nowrap; } .dy-stub b { font: 700 76px/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: -.03em; } .dy-stub u { display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 3px 10px; border-radius: 99px; background: #ffc95c; color: #2a1c00; font-size: 13px; font-weight: 700; text-decoration: none; }
+.dy-stub svg { fill: currentColor; }
+.torn .dy-stub { transform: translate(46px, 96px) rotate(17deg); opacity: 0; } .torn .dy-main { transform: translate(-22px, 16px) rotate(-3.5deg); opacity: 0; }
+.dy-line { position: relative; height: 6px; margin: 14px 8px 16px; border-radius: 3px; background: var(--line); } .dy-line i { position: absolute; top: 50%; width: 14px; height: 14px; box-sizing: border-box; border: 3px solid var(--bg); border-radius: 50%; background: var(--yqk-accent); translate: -50% -50%; } .dy-line .is-resonance { width: 17px; height: 17px; background: var(--gold); }
+.dy-when { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; color: var(--soft); font-size: 13px; list-style: none; } .dy-when b { margin-right: 6px; color: var(--yqk-accent); font: 700 14px/1 Bahnschrift, "Segoe UI", sans-serif; } .dy-when .is-resonance b { color: var(--gold); }
+.dy-said { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.dy-said blockquote { --mood: #5b687c; display: flex; flex-direction: column; justify-content: space-between; min-height: 132px; margin: 0; padding: 16px 16px 10px; border-radius: 18px; background: var(--mood); color: #fff; }
+.dy-said [data-mood="love"] { --mood: #ea3d64; } .dy-said [data-mood="laugh"] { --mood: #d9700c; } .dy-said [data-mood="moved"] { --mood: #3576e0; } .dy-said [data-mood="wow"] { --mood: #7a4fdd; } .dy-said [data-mood="think"] { --mood: #0f8a6b; }
+#yqk-diary .dy-said p { margin: 0; color: #fff; font-size: 18px; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; } .dy-said footer { display: flex; align-items: flex-end; gap: 7px; font-size: 12px; color: #ffffffd0; } .dy-said footer b { display: block; max-width: 110px; overflow: hidden; color: #fff; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.dy-relay, .dy-ride { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.dy-relay li { padding: 9px 14px; border-radius: 12px; background: var(--card); box-shadow: inset 4px 0 0 var(--c); } .dy-relay b, .dy-ride b { display: block; font-size: 14px; } .dy-relay small, .dy-ride small { font-size: 12px; }
+.dy-ride { gap: 14px 0; padding-top: 4px; } .dy-ride li { position: relative; min-width: 96px; padding: 24px 20px 0 0; } .dy-ride li::before { content: ""; position: absolute; left: 6px; right: -6px; top: 7px; height: 5px; background: #ff6a26; } .dy-ride li:last-child::before { display: none; }
+.dy-ride li::after { content: ""; position: absolute; left: 0; top: 0; width: 19px; height: 19px; box-sizing: border-box; border: 5px solid var(--ink); border-radius: 50%; background: var(--bg); }
+.dy-ride .missed { opacity: .55; } .dy-ride .missed::before { background: repeating-linear-gradient(90deg, var(--soft) 0 6px, transparent 6px 11px); } .dy-ride .missed::after { border-color: var(--soft); border-width: 3px; }
+.dy-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } #yqk-diary .dy-ops button { display: flex; align-items: center; gap: 7px; padding: 10px 18px; border-radius: 99px; color: var(--soft); transition: background-color .15s, color .15s; } #yqk-diary .dy-ops button:hover { color: var(--ink); background: var(--line); }
+#yqk-diary :is(.dy-ops, .dy-none) .big { padding: 12px 24px; background: var(--ink); color: var(--bg); font-weight: 700; } #yqk-diary :is(.dy-ops, .dy-none) .big:hover { background: var(--yqk-accent); color: var(--bg); } #yqk-diary .dy-ops .sure { background: var(--yqk-danger); color: #fff; }
+.dy-none { display: grid; place-content: center; justify-items: center; gap: 4px; min-height: 100%; text-align: center; } .dy-none b { margin-top: 8px; font-size: 20px; font-weight: 800; } .dy-none p { max-width: 300px; margin: 0 0 10px; } .dy-none .big { border-radius: 99px; }
+
+/* 小面板里：月历在上，那一晚在下 */
+.slim .dy-find { width: 34px; padding: 0 9px; transition: width .2s; } .slim .dy-find:is(:focus-within, :has(input:not(:placeholder-shown))) { width: 142px; } .slim .dy-find input { opacity: 0; } .slim .dy-find:is(:focus-within, :has(input:not(:placeholder-shown))) input { opacity: 1; }
+#yqk-diary.slim > header { padding: 14px 0 0 16px; } #yqk-diary.slim h2 { font-size: 22px; } .slim .dy-opts { gap: 4px; padding: 12px 10px 0 0; } .slim .dy-bar { gap: 0 12px; padding: 6px 16px; } .slim .dy-body { padding: 2px 16px 12px; } .slim .dy-foot { padding: 6px 16px 12px; }
+.slim .dy-month b { font-size: 17px; } .slim .dy-stats { gap: 0 10px; font-size: 12px; } .slim .dy-stats b { margin-right: 2px; font-size: 18px; }
+.slim .dy-split { display: block; height: auto; } .slim .dy-cal { grid-auto-rows: auto; gap: 5px; margin-bottom: 18px; } .slim .dy-day { aspect-ratio: 1; padding: 5px 6px; border-radius: 9px; font-size: 12px; } #yqk-diary.slim .dy-day.has { font-size: 13px; } .slim .dy-day.has b { left: 6px; top: 5px; } .slim .dy-day.has i { left: 5px; bottom: 4px; font-size: 10px; } .slim .dy-day.has u { right: 4px; top: 5px; }
+.slim .dy-night { padding: 0; overflow: visible; } .slim .dy-wall { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 4px 0 12px; } #yqk-diary.slim .dy-ticket { --cut: 88px; } .slim .dy-paper { min-height: 116px; }
+.slim .dy-big { grid-template-columns: minmax(0, 1fr); } .slim .dy-main { grid-template: 128px auto / minmax(0, 1fr); border-radius: 16px 16px 4px 4px; mask: radial-gradient(circle at 0 100%, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 100% 100%, #0000 var(--n), #000 calc(var(--n) + .6px)); } .slim .dy-main .dy-face { padding: 14px 16px 16px; } .slim .dy-main h3 { font-size: 22px; } .slim .dy-main .dy-with { padding-top: 12px; }
+.slim .dy-stub { grid-template: "day when chip" auto "day hall chip" auto / auto minmax(0, 1fr) auto; align-items: center; justify-items: start; gap: 0 12px; padding: 11px 18px; border-left: 0; border-top: 3px dashed var(--bg); border-radius: 4px 4px 16px 16px; mask: radial-gradient(circle at 0 0, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 100% 0, #0000 var(--n), #000 calc(var(--n) + .6px)); } .slim .dy-stub b { grid-area: day; font-size: 40px; } .slim .dy-stub small { grid-area: when; align-self: end; } .slim .dy-stub small ~ small { grid-area: hall; align-self: start; } .slim .dy-stub u { grid-area: chip; margin: 0; }
+.slim .dy-said { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .slim .dy-said blockquote { min-height: 118px; padding: 12px 12px 8px; border-radius: 14px; } #yqk-diary.slim .dy-said p { font-size: 15px; } .slim .dy-said footer b { max-width: 64px; }
+/* 画面很矮的时候 */
+.short > header small { display: none !important; } .short .dy-split { height: auto; } .short .dy-cal { grid-auto-rows: 54px; }
+.dy-strip small { opacity: .8; }
+@media (prefers-reduced-motion: reduce) { #yqk-diary, #yqk-diary * { animation: none !important; transition: none !important; } #yqk-diary .dy-ticket { rotate: 0deg; } }

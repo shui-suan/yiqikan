@@ -48,6 +48,9 @@
 - `ending.js` 和 `ending.css`：放完以后右下角的小卡，由有画面的那个窗口摆。自动连播的几秒由播放端数（`playback.ending_next`），页面只显示和发 `control.auto_next`，不自己切片。播完收起的三秒由界面数，两个窗口用 `localStorage` 的 `yqk.ending.keep` 对齐「留在这部」。同文件夹的下一集、房间里能玩的几样也在卡上，别处不再另弹提示。
 - 大画面收起时由 `ui.js` 的 `cinema.fade` 垫一块幕布，取一张影片现在的样子慢慢淡回去。
 - `social.js` 和 `social.css`：散场短评（`room.afterglow`）和观影接龙（`room.chain`）。房间推来的只有人数和轮到谁，写了什么、接了哪些在界面开着时用 `get` 另取，换轮、换房后迟到的回复不用。`glowStrip()`、`chainStrip()`、`doneStrip()` 是成员下面的入口，`press(op, id)` 接 `data-act="social-…"`。专线和打光一开它就让位。
+- `presence.js` 和 `presence.css`：朋友那边怎么了。`read(成员, 是不是网上的片子)` 把一个人现在的样子翻成几个字，成员列表、顶栏、椅背名牌都用它，说法才一致。新字段 `activity`、`lag_s` 有就用，没有照旧看 `status`。画面左上角那一条只在朋友卡住 1.5 秒以上时出来，坐在放映厅里不出。
+- `pulse.js` 和 `pulse.css`：心跳（`room.pulse`，按键 E）。`stage` 只管画，平时在透明层 `hall.html` 里，没坐进放映厅时由 `hall.lend` 临时把透明层叫起来，4 秒没人用就还回去。光贴着画面的边跑，不进中间。一次同频算不算数、第几次以房间服务器为准。
+- `diary.js` 和 `diary.css`：票夹（`diary.*`）。列表里只有票面，短评、接龙、专线点开一张才去要，海报一张张要。从哪个窗口点开就在哪个窗口看，窄于 620 像素换成小面板的排法。播放端没有 `diary` 能力时没有入口。
 - 大画面里的小人统一用 `hall.figure(人)` 取图：自己做的、市场里的形象由形象柜（`hall-closet.js`）取来，没到或取不到就用自带的。`kit.js` 的 `bounds`、`fit`、`bust` 负责量身高、定倍数和露脸，不要直接按格子大小画。
 - `spot.js`、`spot-light.js` 和 `spot.css` 负责打光选片。聚光灯用 WebGL2 绘制，设备不支持时切换到 Canvas 2D。光绘和邀请走临时信号，只有本人接受邀请才改变自己的选择。两个窗口都按服务器的结果和剩余时间揭晓，片尾由负责放映的一页推进。
 - `nearby.js` 控制局域网和组网的发现选项、临时加入码及扫描结果。`vault.js` 管理私有片库浏览、播放、占位分享、匹配和断开。两者共用 `remote.css`。连接凭据只在宿主原生对话框输入。

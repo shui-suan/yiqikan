@@ -54,7 +54,7 @@ def programs(group, env):
         yield test("multi", "--strict")
     if group == "web":
         for name in ("bridge.test.mjs", "browser-send.test.mjs", "browser-panel.cjs", "desktop-ui.cjs", "remote-ui.cjs", "avatar-market.cjs",
-                     "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "replay-studio.cjs"):
+                     "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "together.cjs", "replay-studio.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",

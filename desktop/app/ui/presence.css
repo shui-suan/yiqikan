@@ -1,0 +1,18 @@
+/* 朋友那边怎么了。画面上那一条挖洞，只能淡入，不能挪着进来。 */
+#yqk-company { position: fixed; z-index: 24; display: flex; align-items: center; gap: 8px; max-width: min(420px, 74vw); box-sizing: border-box; padding: 5px 12px 5px 6px; border: 1px solid var(--yqk-line-strong); border-radius: 99px; background: var(--yqk-surface-card); color: var(--yqk-text); font-size: 13px; animation: yqkFadeIn .2s ease-out; }
+#yqk-company[hidden] { display: none; }
+#yqk-company b { overflow: hidden; max-width: 150px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+#yqk-company span:not(.yqk-avatar) { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+#yqk-company :is(.busy, .warn) { color: var(--yqk-warn); } #yqk-company .fine { color: var(--yqk-ok); }
+#yqk-company i { min-width: 3.1em; color: var(--yqk-text-muted); font-style: normal; font-variant-numeric: tabular-nums; }
+#yqk-company small { color: var(--yqk-text-muted); white-space: nowrap; }
+#yqk-company:has(button) { padding-right: 5px; } #yqk-company button { border-radius: 99px; }
+#yqk-company em, .yqk-member-state em, .yqk-peers em { width: 9px; height: 9px; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: yqk-turn .9s linear infinite; }
+@keyframes yqk-turn { to { rotate: 1turn; } }
+
+/* 顶栏：平时写人数，有人卡住就换成他 */
+.yqk-peers .yqk-who { display: inline-flex; align-items: center; gap: 5px; max-width: 190px; overflow: hidden; white-space: nowrap; }
+.yqk-who b { overflow: hidden; color: var(--yqk-text); font-weight: 600; text-overflow: ellipsis; }
+.yqk-who.warn, .yqk-who.busy { color: var(--yqk-warn); } .yqk-who.away { color: var(--yqk-private); }
+.yqk-peer-stack .is-stuck { outline: 2px solid var(--yqk-warn); outline-offset: -1px; } .yqk-peer-stack .is-away { outline: 2px solid var(--yqk-private); outline-offset: -1px; }
+@media (prefers-reduced-motion: reduce) { #yqk-company { animation: none; } #yqk-company em, .yqk-member-state em, .yqk-peers em { animation-duration: 3s; } }
