@@ -119,6 +119,19 @@ class Collections:
             from .share_text import extract
             require(args.keys() == {"text"})
             return extract(args["text"])
+        if kind in ("link.preview", "link.add") and not b.capabilities["share_text"]:
+            raise BridgeError("PLAYER_UNSUPPORTED", "请切换到 mpv 后添加在线链接")
+        if kind == "link.preview":
+            from .share_text import extract_batch
+            require(args.keys() == {"text"})
+            rows, duplicates, skipped = extract_batch(args["text"])
+            room = b.plugins.get("sync")
+            session = room._room_session if room and room._in_room() else None
+            items = [dict(row, index=i, trusted=b.trusted(row["url"])) for i, row in enumerate(rows, 1)]
+            require(len(encode(items)) <= PAGE_BYTES)
+            return dict(token=self._remember("links", rows, session), items=items, count=len(items),
+                        duplicates=duplicates, skipped=skipped, room_session=session,
+                        can_share=bool(session and room._can_control()))
         if kind in ("queue.import_folder", "queue.import_playlist"):
             from .local_inputs import scan_playlist
             from .local_video import scan_folder
@@ -167,17 +180,20 @@ class Collections:
         if kind == "series.page":
             require(args.keys() == {"token", "offset"})
             return self._page(args["token"], args["offset"])
-        if kind in ("series.add", "queue.public.add"):
-            series = kind == "series.add"
+        if kind in ("series.add", "queue.public.add", "link.add"):
+            source = {"series.add": "series", "link.add": "links", "queue.public.add": "file"}[kind]
             fields = {"token", "indices"}
-            if series:
+            if source != "file":
                 fields.add("target")
                 if args.get("target") == "room":
                     require(args.keys() == fields | {"room_session"})
-                    session, rows = self._selected(args, "series")
+                    session, rows = self._selected(args, source)
                     room = b.plugins.get("sync")
                     if not room or not session or session != args["room_session"]:
-                        raise BridgeError("STALE_ROOM", "请在当前房间重新预览分集")
+                        raise BridgeError("STALE_ROOM", "请在当前房间重新预览片单")
+                    if source == "links":
+                        room._check_session(args)
+                        room._require_control()
                     result = room.publish_series(session, rows)
                     if getattr(b, "_titles", None):
                         for row in rows:
@@ -186,8 +202,9 @@ class Collections:
                     return result
                 require(args.get("target") == "personal")
             require(not args.keys() - fields - {"group", "tags"})
-            _, rows = self._selected(args, "series" if series else "file")
-            result = b.store.add_batch(rows, group=args.get("group", ""), tags=args.get("tags", []))
+            _, rows = self._selected(args, source)
+            result = b.store.add_batch(rows, group=args.get("group", ""), tags=args.get("tags", []),
+                                       shared_links=source == "links")
             if result["added"]:
                 b._queue_changed()
                 if getattr(b, "_titles", None):

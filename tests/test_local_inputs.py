@@ -18,10 +18,53 @@ from yqk.local_inputs import PLAYLIST_BYTES, scan_playlist
 from yqk.local_video import scan_folder
 from yqk.mpvipc import MpvError
 from yqk.player_adapter import capabilities
-from yqk.share_text import extract
+from yqk.share_text import extract, extract_batch
 
 
 class ShareTests(unittest.TestCase):
+    def test_batch_uses_only_public_ids_and_first_valid_time_per_video(self):
+        text = ("【群聊】 BV1qW4y1a7fU\nhttps://m.bilibili.com/video/BV1qW4y1a7fU?t=2m3s&token=PRIVATE，"
+                "BV1qW4y1a7fU?t=55；BV1qW4y1a7fU?p=2&start=99.5\n"
+                "https://youtu.be/ABCDefgH_34?si=PRIVATE#t=1h2m3s "
+                "https://youtube.com/watch?v=ABCDefgH_34&list=PL0123456789012345\n"
+                "b23.tv/abc/?token=PRIVATE，https://b23.tv/abc\n"
+                "https://twitch.tv/videos/123?t=85s https://twitch.tv/Test_User?t=8")
+        with patch("urllib.request.urlopen", side_effect=AssertionError("network")), \
+                patch("yqk.bridge.expand_short_url", side_effect=AssertionError("resolved")):
+            rows, dup, skipped = extract_batch(text)
+        self.assertEqual((dup, skipped), (4, 0))
+        self.assertEqual([r.get("start_pos") for r in rows], [123, 99.5, 3723, None, 85, None])
+        self.assertEqual([r["url"] for r in rows], [
+            "https://www.bilibili.com/video/BV1qW4y1a7fU/",
+            "https://www.bilibili.com/video/BV1qW4y1a7fU/?p=2",
+            "https://www.youtube.com/watch?v=ABCDefgH_34", "https://b23.tv/abc",
+            "https://www.twitch.tv/videos/123", "https://www.twitch.tv/test_user"])
+        self.assertNotIn("PRIVATE", repr(rows))
+
+    def test_batch_rejects_nested_targets_and_never_returns_raw_text(self):
+        for bad in ("https://evil.test/watch?v=BV1qW4y1a7fU", "http://localhost/BV1qW4y1a7fU",
+                    "https://b23.tv.evil.test/abc", "https://b23.tv@evil.test/a",
+                    "https://b23.tv/../a", "https://u:PRIVATE@b23.tv/a", "https://b23.tv:443/a",
+                    "https://bilibili.com/bangumi/play/ep1/../../private",
+                    "https://evil.test/?next=https://b23.tv/abc", "file:///C:/private/BV1qW4y1a7fU",
+                    "javascript:BV1qW4y1a7fU", r"C:\private\BV1qW4y1a7fU", "https://localhost/x.mp4",
+                    "https://www.bilibili.com/video/BV1qW4y1a7fU?p=1&p=2", "https://twitch.tv/settings"):
+            with self.subTest(bad=bad):
+                rows, dup, _ = extract_batch("看这个 b23.tv/ok " + bad)
+                self.assertEqual(([r["url"] for r in rows], dup), (["https://b23.tv/ok"], 0))
+        for bad in ("t=-1", "t=1e10", "t=4&start=5", "t=1#t=2", "start=604801", "t=4.0001", "t=NaN"):
+            self.assertNotIn("start_pos", extract_batch("BV1qW4y1a7fU?" + bad)[0][0])
+        for bad in (None, "b23.tv/a \u202e", "B" * 16385, "https://example.org/no"):
+            with self.assertRaises(BridgeError):
+                extract_batch(bad)
+
+    def test_batch_limit_before_deduplication(self):
+        raw = "\n".join(f"b23.tv/id{i}" for i in range(50))
+        self.assertEqual(len(extract_batch(raw)[0]), 50)
+        with self.assertRaises(BridgeError) as more:
+            extract_batch(raw + " b23.tv/id1")
+        self.assertEqual(more.exception.code, "LINK_LIMIT")
+
     def test_public_routes_preserve_video_part_playlist_and_live(self):
         refs = {
             "【雨天】-哔哩哔哩 https://b23.tv/FAke7?share=private，快来看！": "b23.tv/FAke7",

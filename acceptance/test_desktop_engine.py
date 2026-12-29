@@ -133,7 +133,52 @@ async def check_onward(panel, engine):
     print("通过", engine, "小面板点下一集到 EP2，按 N 到 EP10，末集收起入口")
 
 
-async def run(panel, choice, fallback=False):
+async def check_subtitles(panel, engine, *, empty=False, paused=False):
+    """Use the actual companion panel. Re-read the player after each change."""
+    button = ".yqk-co-tools [data-tool=subtitles]"
+    await panel.until("!!q('%s')" % button, 6)
+    assert await panel.js("caps.subtitles && !caps.secondary_subtitle && !caps.subtitle_encoding")
+    assert await panel.js("caps.sub_delay") == (engine == "vlc")
+    await click(panel, button)
+    await panel.until("!!q('#subtitle-list [data-track],#subtitle-list small')", 8)
+    assert not await panel.js("!!q('[data-action=subtitle-open],[data-second],[data-action=recode]')")
+    info = await call(panel, "control.subtitles")
+    if empty:
+        assert not info["tracks"] and "没有可选" in await panel.js("q('#subtitle-list').innerText")
+        await click(panel, "#yqk-tools [data-action=close]")
+        print("通过", engine, "换到无字幕的下一集后没有残留旧轨")
+        return
+    ids = [t["id"] for t in info["tracks"]]
+    assert len(ids) == len(set(ids)) == 2 and all(type(i) is int and i > 0 for i in ids), ids
+    for key in (ids[1], ids[0]):
+        sel = '[data-track="%d"]' % key
+        await click(panel, sel)
+        await panel.until("!!q('%s[aria-pressed=true]') && !q('#subtitle-list[aria-busy]')" % sel, 6)
+        state = await call(panel, "control.subtitles")
+        assert state["visible"] and [t["id"] for t in state["tracks"] if t["selected"]] == [key]
+    for visible in (False, True):
+        await click(panel, "[data-action=subtitle-toggle]")
+        await panel.until("!!q('[data-action=subtitle-toggle][aria-pressed=%s]')" % str(visible).lower(), 6)
+        state = await call(panel, "control.subtitles")
+        assert state["visible"] is visible
+        if visible:
+            assert [t["id"] for t in state["tracks"] if t["selected"]] == ids[:1]
+    assert await panel.js("!!q('#subtitle-list [data-shift]')") == (engine == "vlc")
+    if engine == "vlc":
+        for step, target in (("0.1", .1), ("-0.5", -.4), ("0", 0)):
+            await click(panel, '[data-shift="%s"]' % step)
+            await panel.until("Math.abs(Number(q('#subtitle-list').dataset.delay) - %s) < 0.001" % target, 6)
+            assert abs((await call(panel, "control.subtitles"))["delay"] - target) < .001
+            if target == -.4 and not paused:
+                await shot(panel, "字幕延迟-" + engine)
+    assert await panel.js("(r=>r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight)(q('#yqk-tools').getBoundingClientRect())")
+    if not paused:
+        await shot(panel, "内置字幕-" + engine)
+    await click(panel, "#yqk-tools [data-action=close]")
+    print("通过", engine, "暂停时" if paused else "播放中", "内置字幕切换、隐藏恢复、延迟能力与原生回读")
+
+
+async def run(panel, choice, fallback=False, subtitle_fixture=None):
     rig.HOST = panel.host_dir
     assert panel.settings.get("windows") == "dual"
     folder = Path(panel.config).parent
@@ -148,7 +193,8 @@ async def run(panel, choice, fallback=False):
     embedded = engine == "mpv"
     if not embedded:
         for n in (1, 2, 10):
-            shutil.copyfile(folder / "media/SyncCheck.mkv", folder / f"media/海上来信 EP{n}.mkv")
+            media = subtitle_fixture if n == 1 and subtitle_fixture else folder / "media/SyncCheck.mkv"
+            shutil.copyfile(media, folder / f"media/海上来信 EP{n}.mkv")
         panel.args = [str(folder / "media/海上来信 EP1.mkv")]
     handles = []
     try:
@@ -179,6 +225,8 @@ async def run(panel, choice, fallback=False):
         else:
             assert not rig.u.IsWindowVisible(player.hwnd)
         await panel.js("window.caps=" + json.dumps(state["capabilities"]))
+        if subtitle_fixture:
+            await check_subtitles(panel, engine)
         await check_page(panel, engine, fallback)
         table = children(panel.proc.pid)
         executable = Path(choice["path"]).name.lower()
@@ -191,12 +239,16 @@ async def run(panel, choice, fallback=False):
                 handles.append((handle, name))
         await call(panel, "control.pause")
         await panel.until("last.ready && last.paused", 6)
+        if subtitle_fixture:
+            await check_subtitles(panel, engine, paused=True)
         await call(panel, "control.seek", pos=20, mode="absolute")
         await panel.until("last.paused && Math.abs(last.pos-20)<1.5", 8)
         await call(panel, "control.play")
         await panel.until("!last.paused && last.pos>21", 8)
         if not embedded:
             await check_onward(panel, engine)
+            if subtitle_fixture:
+                await check_subtitles(panel, engine, empty=True)
     finally:
         try:
             if getattr(panel, "hwnd", None):
@@ -219,8 +271,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, help="Only use a trusted local player executable")
     parser.add_argument("--quiet", action="store_true", help="Real VLC without a picture or sound, patched in the temporary copy only")
+    parser.add_argument("--subtitle-fixture", type=Path, help="60 s silent MKV with two embedded SRT tracks for VLC / MPC")
     args = parser.parse_args()
     selected = local_player(args.player) if args.player else None
+    if args.subtitle_fixture and (not selected or selected["engine"] == "mpv" or not args.subtitle_fixture.is_file()):
+        parser.error("--subtitle-fixture requires an external --player and a local test file")
     with tempfile.TemporaryDirectory(prefix="yiqikan-engine-", ignore_cleanup_errors=True) as tmp:
         custom, fallback = released(tmp)
         external = Path(tmp) / "本机 播放器" / "mpv.exe"
@@ -232,7 +287,7 @@ def main():
             source, last = launcher.read_text(encoding="utf-8"), '"--no-video-title-show", "--quiet")'
             assert choice["engine"] == "vlc" and source.count(last) == 1
             launcher.write_text(source.replace(last, '"--no-video-title-show", "--vout=vdummy", "--aout=adummy", "--quiet")'), encoding="utf-8")
-        asyncio.run(run(custom, choice))
+        asyncio.run(run(custom, choice, subtitle_fixture=args.subtitle_fixture))
         if choice["engine"] == "mpv":
             absent = Path(tmp) / "moved" / "mpv.exe"
             asyncio.run(run(fallback, {"engine": "mpv", "path": str(absent)}, fallback=True))

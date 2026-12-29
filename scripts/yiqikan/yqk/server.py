@@ -1353,7 +1353,7 @@ class Server:
         idx = room.find(item_id) if item_id is not None else -1
         room.live = idx >= 0 and live_page(room.items[idx].get("uri"))
         room.paused = True
-        room.pos = 0.0
+        room.pos = room.items[idx].get("start_pos", 0.0) if idx >= 0 and not room.live else 0.0
         room.at = t
         room.rev += 1
         room.selection_rev = room.rev
@@ -1398,6 +1398,13 @@ class Server:
             it = validate_item(raw)
             if it is None:
                 continue
+            # An explicit queue-only link batch can suggest a VOD start point.
+            # Never treat this as a seek on the current movie or a live stream.
+            if (msg.get("queue_only") is True and not msg.get("select") and it["kind"] == "url"
+                    and (room.owner is m or room.control_mode == "free") and not live_page(it["uri"])):
+                start = as_pos(raw.get("start_pos"))
+                if start and start <= 604800:
+                    it["start_pos"] = round(start, 3)
             candidates = staged
             if batch:
                 key = item_key(it)

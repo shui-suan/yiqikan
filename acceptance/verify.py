@@ -132,6 +132,7 @@ def programs(group, env):
         yield desktop("spot")
         yield desktop("title")
         yield desktop("tools")
+        yield desktop("links")
         yield desktop("local")
     if group == "single":
         yield accept("server_package")

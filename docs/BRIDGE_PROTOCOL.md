@@ -426,7 +426,11 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `audio_tracks` | 支持 | 仅 MPC-HC、MPC-BE，按整数 ID 选轨，换片重查 |
 | `audio_delay` | 支持 | 仅 VLC |
 | `hwdec`、`chapters`、`video_view`、`frame_step`、`ab_loop`、`share_text` | 支持 | 不支持 |
-| `audio_filter`、`video_color`、`subtitle_style`、`subtitles`、`sub_delay`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
+| `subtitles` | 支持 | VLC、MPC-HC 和 MPC-BE 可读、选、隐藏及恢复内置轨 |
+| `sub_delay` | 支持 | 仅 VLC，须同时检查当前列表的 `can_delay` |
+| `audio_filter`、`video_color`、`subtitle_style`、`danmaku`、`sleep_fade` | 支持 | 一起看不接管这些设置 |
+
+外部播放器复用 `control.subtitles {}` 与 `control.subtitle {entry,id}` 或 `{entry,visible}`。ID 为本次列表中的正整数，切换影片后重新查询。VLC 可使用现有的 `step`、`delay` 或 `reset`。显示以回读结果为准，轨道标签仅取识别出的语言，不转发原生标题或路径。外播不开放第二轨、添加字幕文件或转码。
 
 外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
 
@@ -844,13 +848,18 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `video_view` 微调 | 仍用同一请求。每次只传一项，`brightness`、`contrast`、`saturation`、`gamma` 为 −100 至 100 的整数，`panscan` 为 0–1，`zoom` 为 0.5–3 倍，或 `reset:true` | `tuning` 返回六项与 `preset` 布尔值。调色数值是叠加市场预设前的本次运行基值，裁边和缩放换片复原。还原只撤销仍受控的手调项，保留原配置、外部新调整和预设 |
 | `frame_step` | `control.frame_step {entry,step:1}` 或 `step:-1`，返回 `{entry,step}`，实际位置等播放事件 | mpv 可跳转视频。暂停后步进，限单人或个人回看 |
 | `ab_loop` | `control.ab_loop {entry}` 查询，附 `a,b` 从 A 开始循环，附 `clear:true` 取消。返回 `{entry,a,b,available}`，未设置时两点均为 null | mpv。两点为非负秒数，间隔至少 0.1 秒，B 不超过片长。跟随房间时不可设置，回房、追赶和换片时清空 |
-| `audio_tracks` | 沿用 `control.audio_tracks {}`、`control.audio_track {entry,id}`，按返回的正整数轨号切换，成功后按 `selected` 刷新 | mpv、MPC-HC、MPC-BE。MPC 不保存单片轨道记忆。外部播放器的字幕选择和微调仍用其原生菜单 |
+| `audio_tracks` | 沿用 `control.audio_tracks {}`、`control.audio_track {entry,id}`，按返回的正整数轨号切换，成功后按 `selected` 刷新 | mpv、MPC-HC、MPC-BE。MPC 不保存单片轨道记忆。 |
 
 **跳片头**　沿用 `control.skip_intro` 和现有房间会话校验、十秒撤销。默认 90 秒优先识别当前 OP、Opening、片头、オープニング等章节，其他自定秒数默认按秒跳。可传布尔 `smart` 覆盖策略。没有可靠章节或不在片头内时回退原逻辑。返回值新增 `chapter`（是否命中）与 `target`（秒）。需明确选全房间且有控权才能带大家一起跳。
 
 **整季导入**　`folder_import` 为真时调用 `window.open_folder {}`，将其加入原生窗口免超时名单。取消返回 `{cancelled:true}`，成功返回 `{cancelled:false,added,duplicates,total,rev}`。仅追加个人片单，按 `queue.updated` 刷新，不开播。只扫描本层，最多 4096 个目录项、200 个有效视频，超限整批取消。网页不能传路径，也不能调用宿主私有的 `queue.import_folder`。拖入一个目录时用 `window.drop {mode:"folder"}`，随消息附带系统提供的单个 File 对象，成功返回同样统计并附 `folder:true`。目录从任意落点只加入个人片单，混合拖入时拒绝整批。
 
 **分享文案**　`share_text` 为真时将分享文案或 BV 号交给 `link.extract {text}`，最多 8192 字符。仅将返回的 `{url,host,short}` 中的 url 送入原有链接确认流程。支持 B 站分 P、b23.tv、YouTube 和 Twitch 等。纯网址、签名直链和邀请码走原流程。提取不联网，短链展开后仍须确认不受信任的最终域。不要自动确认或把整段文案存作片名。
+
+**批量粘贴**　仅桌面 mpv 主链接入口，单条仍用 `link.extract`。
+
+- `link.preview {text}` 在本机提取 1–50 个有效引用，最多 16384 字符，超限报 `LINK_LIMIT` 或 `INVALID_MEDIA`。仅按公开视频 ID 重建 URL，不展开短链。按 URL 去重，不同分 P 分列。返回 `{token,count,items,duplicates,skipped,room_session,can_share}`。条目含 `index`（从 1 起）、`url`、`short`、`trusted` 和可选的 `start_pos` 秒数。起点支持唯一的 `t` 或 `start`，如 `90`、`1m30s`、`#t=3.5`，非直播且不超过七天。重复项取首个有效值，已存在的片单条目不改写。
+- `link.add {token,indices,target:"personal"}` 一次追加到个人片单，返回 `added` 等计数。`target:"room"` 必须另传预览时的 `room_session`，校验当前控权并一次提交 `pl_add`，返回 `submitted` 数量。两者均按原顺序入队，不接受网页回传 URL、标题或时间。令牌失效或房间已变报 `STALE_LIST` / `STALE_ROOM`，须重新粘贴。播放时仍走原信任流程。新版服务器选择影片时应用可选起点，旧服可忽略它。
 
 **IPv6**　`window.networks` 和 `room.networks` 保留 `{name,address,kind}`。建房的 `address` 可传裸 IPv6 或带方括号的 IPv6。地址带端口时写成 `[地址]:端口`。局域网自动选择优先 IPv4，不自动用公网 IPv6。链路本地、组播和回环不列入。仅开发环境手动指定 `::1` 进行本机验收。沿用 YQK4 和 TLS-PSK。
 

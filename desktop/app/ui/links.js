@@ -83,20 +83,106 @@
   }
 
   /** 像不像一段分享文案：不是单独一个网址，里面夹着链接，或者写着一个 BV 号。认不认得出由本机后端说了算，这里不取。 */
-  const shared = text => text.length <= 8192 && !mediaUrl(text) && !/^YQK\d-/i.test(text) &&
-    /https?:\/\/|(?:^|[^\w.@-])(?:b23\.tv|(?:www\.|m\.)?(?:bilibili\.com|youtu\.be|youtube\.com|twitch\.tv))\/|(?:^|[^\w./@\\%=&?])BV[\da-z]{10}(?!\w)/i.test(text);
+  // Only choose the request here. The local bridge is the only URL parser for a batch.
+  function multiple(text) {
+    let count = 0;
+    for (const word of text.split(/[\s"'<>“”‘’【】《》「」『』，。！？（）、；：…]|[,;](?=https?:\/\/|BV[\da-z]{10}\b|b23\.tv\/)/i)) {
+      if (/https?:\/\/|(?:^|[^\w./@%=&?-])(?:(?:b23\.tv|(?:www\.|m\.)?(?:bilibili\.com|youtu\.be|youtube\.com|twitch\.tv))\/|BV[\da-z]{10}(?!\w))/i.test(word.replace(/^\(?\d{1,3}[.):]/, "")) && ++count > 1) return true;
+    }
+    return false;
+  }
+  const shared = text => !/^YQK\d-/i.test(text) && (multiple(text) || text.length <= 8192 && !mediaUrl(text) &&
+    /https?:\/\/|(?:^|[^\w.@-])(?:b23\.tv|(?:www\.|m\.)?(?:bilibili\.com|youtu\.be|youtube\.com|twitch\.tv))\/|(?:^|[^\w./@\\%=&?])BV[\da-z]{10}(?!\w)/i.test(text));
+
+  const previews = new WeakMap();
+  function showBatch(input, preview) { previews.get(input)?.(preview); }
+  function batch(input, client, say, preview) {
+    const { token, room_session, items, duplicates, skipped, can_share } = preview;
+    const form = input.form;
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const panel = document.createElement("section");
+    panel.className = "link-batch";
+    panel.innerHTML = '<div class="links-head"><strong></strong><button type="button" class="yqk-btn quiet sm"></button></div>' +
+      '<div class="links-list" role="group" aria-label="可加入的链接"></div>' +
+      '<div class="yqk-drawer-note"></div><div class="yqk-drawer-foot">' +
+      '<button type="button" class="yqk-btn primary sm wide" data-links="personal">加入我的片单</button>' +
+      '<button type="button" class="yqk-btn plain sm wide" data-links="room">加入房间</button></div>';
+    const list = panel.querySelector(".links-list"), all = panel.querySelector(".links-head button");
+    const buttons = panel.querySelectorAll("[data-links]"), room = buttons[1];
+    const roomHere = room_session && form.querySelector('[data-act="url-room"]');
+    room.hidden = !roomHere;
+    const parts = ["仅加入片单，不会播放。"];
+    if (roomHere) parts.push(can_share ? "选「加入房间」会分享勾选的网址。" : "当前仅房主可批量分享。");
+    if (duplicates) parts.push("已合并 " + duplicates + " 条重复。");
+    if (skipped) parts.push("已跳过 " + skipped + " 条不支持的链接。");
+    panel.querySelector(".yqk-drawer-note").textContent = parts.join("");
+    const checks = items.map(it => {
+      const row = document.createElement("label");
+      const checkbox = document.createElement("input"), info = document.createElement("span");
+      checkbox.type = "checkbox"; checkbox.checked = true;
+      const url = new URL(it.url), blocked = it.short ? "短链 · 播放时展开" : !it.trusted ? "播放前需确认" : "";
+      const path = document.createElement("b"), meta = document.createElement("small");
+      path.textContent = url.searchParams.get("v") || url.pathname.replace(/^\/(?:(?:video|bangumi\/play|videos)\/)?/, "").replace(/\/$/, "") +
+        (url.searchParams.has("p") ? " · P" + url.searchParams.get("p") : "");
+      path.title = it.url;
+      meta.textContent = [url.hostname.replace(/^www\./, ""), it.start_pos ? "从 " + it.start_pos + " 秒起" : "", blocked].filter(Boolean).join(" · ");
+      info.append(path, meta); row.append(checkbox, info); list.append(row);
+      return checkbox;
+    });
+    const selected = () => items.filter((_, i) => checks[i].checked).map(it => it.index);
+    let busy = false, stale = false;
+    function paint() {
+      const count = selected().length;
+      panel.querySelector("strong").textContent = "已选 " + count + " / " + items.length + " 条链接";
+      all.textContent = count === items.length ? "清空" : "全选";
+      all.disabled = input.readOnly = busy;
+      checks.forEach(c => { c.disabled = busy; });
+      buttons.forEach(b => { b.disabled = busy || !count || stale || b === room && !can_share; });
+    }
+    all.onclick = () => { const on = selected().length !== items.length; checks.forEach(c => { c.checked = on; }); paint(); };
+    list.onchange = paint;
+    for (const button of buttons) button.onclick = async () => {
+      if (busy || button.disabled) return;
+      const target = button.dataset.links, indices = selected();
+      busy = true; paint(); say("正在加入…");
+      try {
+        const result = await client.request("link.add", { token, indices, target, ...(target === "room" ? { room_session } : {}) });
+        if (!panel.isConnected) return;
+        say(target === "room" ? "已向房间提交 " + indices.length + " 条链接" :
+          result.added ? "我的片单新增 " + result.added + " 条" : "所选链接已在我的片单中");
+        checks.forEach(c => { c.checked = false; });
+      } catch (err) {
+        stale = err?.code === "STALE_LIST" || err?.code === "STALE_ROOM";
+        if (panel.isConnected) say(stale ? "预览或房间已变化，请重新粘贴" : err?.message || "未能加入片单", true);
+      } finally { busy = false; paint(); }
+    };
+    form.append(panel);
+    paint();
+  }
 
   /** 让一个链接框也收整段文案。粘贴时就把网址取出来写回框里，照旧要人确认。
    * on() 宿主认不认，say(字, 是不是没成) 在框边说一声。返回的函数在提交前叫：给出网址，取不出来给空的。
    */
   function accept(input, { client, on, say }) {
     let turn = 0;
+    const list = input.id === "yqk-url-input";
+    if (list) {
+      input.placeholder = "粘贴网址、BV 号或多条链接（最多 50 条）";
+      previews.set(input, result => batch(input, client, say, result));
+    }
     async function take(raw = input.value) {
       const text = raw.trim();
       if (!on() || !shared(text)) return text;
       const mine = ++turn, was = input.value;
       say("正在取出链接…");
       try {
+        if (list && multiple(text)) {
+          if (text.length > 16384) throw new Error("分享文案过长，请分批粘贴");
+          const result = await client.request("link.preview", { text });
+          if (mine === turn && input.value === was && input.isConnected) showBatch(input, result);
+          return "";
+        }
         const { url } = await client.request("link.extract", { text });
         if (mine !== turn || input.value !== was) return "";                       // 等的时候又改过，不去盖掉
         input.value = url;
@@ -108,10 +194,14 @@
         return "";
       }
     }
-    input.addEventListener("input", () => say(""));
+    input.addEventListener("input", () => {
+      ++turn;
+      if (list) input.form.querySelector(".link-batch")?.remove();
+      say("");
+    });
     input.addEventListener("paste", e => {
       const raw = e.clipboardData?.getData("text/plain") || "";                    // 单行框会把换行吞掉，标题和网址就粘在一起了，所以自己收
-      if (!on() || !shared(raw.trim())) return;
+      if (input.readOnly || !on() || !shared(raw.trim())) return;
       e.preventDefault();
       input.value = raw.replace(/\s+/g, " ").trim();
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -120,5 +210,5 @@
     return take;
   }
 
-  global.YqkLinks = { mediaUrl, imageName, biliVideo, readDropLink, shared, accept };
+  global.YqkLinks = { mediaUrl, imageName, biliVideo, readDropLink, shared, accept, multiple, showBatch };
 })(window);

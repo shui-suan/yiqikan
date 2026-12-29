@@ -5078,7 +5078,55 @@ check("导入播放列表：照原来的顺序加进片单，取消不出声，�
   assert.deepEqual(await p.evaluate(() => args("window.open_playlist")), [{}, {}, {}]);
 });
 
+check("旧伴侣没有字幕能力时收起入口，重新连接后只恢复一个按钮", async (p, act, choose) => {
+  await asPanel(p, choose, "solo", "vlc");
+  const button = p.locator(".yqk-co-tools [data-tool=subtitles]");
+  await button.waitFor();
+  await p.evaluate(async () => {
+    const mock = YqkPreview.mock, { snapshot } = await mock.request("hello");
+    delete snapshot.player.capabilities.subtitles;
+    mock.hostEvent("state.snapshot", snapshot);
+  });
+  await button.waitFor({ state: "detached" });
+  assert.equal(await p.evaluate(() => sent("control.subtitles").length), 0);
+  await p.evaluate(() => { YqkPreview.mock.setEngine("vlc"); YqkPreview.mock.setEngine("vlc"); });
+  await button.waitFor();
+  assert.equal(await button.count(), 1);
+});
+
 for (const [engine, hint, asks] of [["vlc", "声音早晚", ["control.audio_delay"]], ["mpc-hc", "音轨", ["control.audio_tracks"]], ["mpc-be", "音轨", ["control.audio_tracks"]]]) {
+  check("外部播放器的内置字幕可以切换和收起，延迟只给支持它的播放器：" + engine, async (p, act, choose) => {
+    await asPanel(p, choose, "room", engine);
+    await p.setViewportSize({ width: 320, height: 650 });
+    const btn = p.locator(".yqk-co-tools [data-tool=subtitles]");
+    await btn.click();
+    await p.click('[data-track="2"]');
+    await p.waitForSelector('[data-track="2"][aria-pressed=true]');
+    const toggle = p.locator("[data-action=subtitle-toggle]");
+    await toggle.click();
+    await p.waitForSelector("[data-action=subtitle-toggle][aria-pressed=false]");
+    await toggle.click();
+    await p.waitForSelector("[data-action=subtitle-toggle][aria-pressed=true]");
+    const delays = engine === "vlc";
+    assert.equal(await p.locator("[data-action=subtitle-open],[data-action=recode],[data-second]").count(), 0);
+    assert.equal(await p.locator(".tool-sub-shift").count(), Number(delays));
+    if (delays) {
+      await p.click('[data-shift="-0.1"]');
+      await p.waitForFunction(() => document.querySelector("#subtitle-list output").textContent === "早 0.1 秒");
+      await p.click('[data-shift="0"]');
+      await p.waitForFunction(() => document.querySelector("#subtitle-list output").textContent === "0 秒");
+    }
+    assert.deepEqual(await p.evaluate(() => sent("control.subtitle").map(({ entry, ...arg }) => arg)),
+      [{ id: 2 }, { visible: false }, { visible: true }, ...(delays ? [{ step: -.1 }, { reset: true }] : [])]);
+    const box = await p.locator("#yqk-tools").boundingBox();
+    assert(box.x >= 0 && box.x + box.width <= 320 && box.y + box.height <= 650, JSON.stringify(box));
+    await p.click("#yqk-tools [data-action=close]");
+    await p.evaluate(() => { stub["control.subtitles"] = () => ({ entry: YqkPreview.app.getState().playback.entry, tracks: [] }); });
+    await btn.click();
+    await p.waitForSelector("#subtitle-list small");
+    assert.match(await p.innerText("#subtitle-list"), /没有可选的内置字幕/);
+    assert.equal(await p.locator("[data-action=subtitle-open], [data-shift], [data-track]").count(), 0);
+  });
   check("外部播放器的声音按钮只摆它会的：" + engine, async (p, act, choose) => {
     await asPanel(p, choose, "room", engine);
     const b = p.locator('.yqk-co-tools [data-tool="audio"]');
@@ -5240,6 +5288,58 @@ check("整季导入只请宿主选文件夹，取消不出声，写清加了几�
   await p.waitForFunction(() => /都已经在片单里了/.test(toastText()) && document.querySelector("#yqk-drawer").hidden);
 });
 
+check("批量粘贴先勾选，房间只提交当前预览的下标，关闭或重贴不会沿用旧选择", async (p, act, choose) => {
+  await asPanel(p, choose, "room");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await act("drawer-url");
+  const input = "#yqk-url-input", box = p.locator(input);
+  await pasteInto(p, input, "BV1xx411c7mD\nhttps://b23.tv/a?sig=hidden\nBV1xx411c7mD");
+  await p.waitForSelector(".links-list");
+  assert.equal(await box.inputValue(), "");
+  assert.doesNotMatch(await p.innerText(".link-batch"), /sig=hidden/);
+  assert.equal(await p.isVisible('#yqk-form-url [type="submit"]'), false);
+  await p.click(".links-head button");
+  assert.equal(await p.isDisabled('[data-links="room"]'), true);
+  await p.click(".links-list label:nth-child(2)");
+  await p.click('[data-links="room"]');
+  await p.waitForFunction(() => sent("link.add").length === 1);
+  const got = await p.evaluate(() => sent("link.add")[0]);
+  assert.deepEqual(got.indices, [2]);
+  assert.equal(got.target, "room");
+  assert.ok(got.room_session && got.token && !("text" in got) && !("items" in got));
+  await box.fill("https://b23.tv/c");
+  assert.equal(await p.locator(".link-batch").count(), 0);
+  assert.equal(await p.isVisible('#yqk-form-url [type="submit"]'), true);
+  await p.evaluate(() => { stub["link.preview"] = () => new Promise(done => { window.oldPreview = done; }); });
+  await pasteInto(p, input, "BV1xx411c7mD BV17Ky6zqETA");
+  await box.fill("https://b23.tv/new");
+  await p.evaluate(() => oldPreview({ items: [] }));
+  await p.waitForTimeout(70);
+  assert.equal(await box.inputValue(), "https://b23.tv/new");
+  assert.equal(await p.locator(".link-batch").count(), 0);
+});
+
+check("批量粘贴 50 条可逐条键盘选择，窄面板不溢出，失效后不重试", async (p, act, choose) => {
+  await asPanel(p, choose, "room");
+  await p.setViewportSize({ width: 320, height: 638 });
+  await p.evaluate(() => {
+    YqkPreview.mock.setEngine("mpv");
+    stub["link.preview"] = () => ({ token: "opaque", can_share: false, room_session: "room",
+      items: Array.from({ length: 50 }, (_, n) => ({ index: n + 1, url: "https://b23.tv/" + "x".repeat(60) + n, short: true })) });
+    stub["link.add"] = () => { throw { code: "STALE_LIST" }; };
+  });
+  await act("drawer-url");
+  await pasteInto(p, "#yqk-url-input", "https://b23.tv/a，https://b23.tv/b");
+  await p.waitForSelector(".link-batch");
+  assert.ok(await p.isDisabled('[data-links="room"]'));
+  assert.ok(await p.evaluate(() => [...document.querySelectorAll(".links-list,.link-batch")].every(el => el.scrollWidth <= el.clientWidth)));
+  await p.locator(".links-list input").last().press("Space");
+  assert.equal(await p.locator(".links-list input:checked").count(), 49);
+  await p.click('[data-links="personal"]');
+  await p.waitForFunction(() => /重新粘贴/.test(document.querySelector(".yqk-url-said").innerText));
+  assert.equal(await p.isDisabled('[data-links="personal"]'), true);
+});
+
 check("分享文案和 BV 号粘进链接框就取出网址，照旧要人点；认不出说明白，普通网址不多问", async (p, act, choose) => {
   await asPanel(p, choose, "room");
   await act("drawer-url");
@@ -5262,7 +5362,9 @@ check("分享文案和 BV 号粘进链接框就取出网址，照旧要人点；
   await act("drawer-url");
   await box.fill("两个 https://b23.tv/a 和 https://b23.tv/b");
   await p.locator('[data-act="url-room"]').evaluate(b => { b.click(); b.click(); });
-  await said("检测到多个链接");
+  await p.waitForSelector(".link-batch");
+  assert.equal(await p.locator(".links-list input:checked").count(), 2);
+  assert.equal(await p.evaluate(() => sent("link.add").length), 0, "输入后先预览，不能误发到房间");
   await box.fill("今晚看什么");
   await p.press("#yqk-url-input", "Enter");
   await said("没有认出链接");
@@ -5442,7 +5544,15 @@ test("正式页面：粘贴分享文案先开链接窗口，单个文件夹直�
   await p.click('[data-act="drawer-close"]');
   await paste("两个 https://b23.tv/a https://b23.tv/b");
   await p.clock.runFor(200);
-  await p.waitForFunction(() => /检测到多个链接/.test(document.querySelector("#yqk-toast").innerText) && !document.querySelector("#yqk-url-input"));
+  await p.waitForSelector(".link-batch");
+  assert.equal(await p.locator(".links-list label").count(), 2);
+  assert.equal(await p.isVisible('[data-links="room"]'), false);
+  assert.equal(await p.evaluate(() => sent("link.add").length), 0);
+  await p.click(".links-list label");
+  await p.click('[data-links="personal"]');
+  await p.clock.runFor(200);
+  assert.deepEqual(await p.evaluate(() => sent("link.add")), [{ token: "preview-links", target: "personal", indices: [2] }]);
+  await p.click('[data-act="drawer-close"]');
   // 拖来的：文案和文件夹都读不到第二次，当场就要记下
   const drop = (text, folder) => p.evaluate(([text, folder]) => {
     const r = document.querySelector("#video-slot").getBoundingClientRect(), e = new DragEvent("drop", { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });

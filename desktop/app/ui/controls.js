@@ -657,25 +657,27 @@
         const info = data || await client.request("control.subtitles");
         if (!current()) return;
         if (info.entry !== subtitleEntry) { close(); return; }
-        const selected = info.tracks.find(t => t.selected), able = st.player?.capabilities?.secondary_subtitle === true;
+        const caps = st.player?.capabilities, remote = !!st.companion;
+        const selected = info.tracks.find(t => t.selected), able = !remote && caps?.secondary_subtitle === true;
         const twice = able && !info.secondary_blocked && info.tracks.length > 1;
-        host.innerHTML = '<button type="button" class="yqk-btn quiet" data-action="subtitle-open">加载本地字幕…</button>' +
+        host.innerHTML = (remote ? "" : '<button type="button" class="yqk-btn quiet" data-action="subtitle-open">加载本地字幕…</button>') +
           (info.tracks.length ? '<div class="tool-sub-tracks" aria-label="字幕轨道"></div>' :
+            remote ? '<small>没有可选的内置字幕。可以在播放器里加载字幕文件。</small>' :
             '<small>也可直接拖入 SRT、ASS、SSA、VTT 或 LRC 字幕，仅自己可见。</small>') +
           (able && info.secondary_blocked ? '<small>弹幕占着画面上方的字幕位。想同时放两条字幕，先停用弹幕。</small>' : able && info.tracks.length === 1 ? '<small>再加载一份字幕，就能上下各放一条。</small>' : "") +
           (selected ? '<div class="tool-row"><span>显示字幕</span>' +
             option('data-action="subtitle-toggle"', info.visible ? "已显示" : "已隐藏", info.visible) + '</div>' +
-            (selected.can_recode ? '<div class="tool-row"><span>字是乱码？</span><button type="button" class="yqk-btn sm plain" data-action="recode" aria-expanded="' + recoding + '">换编码</button></div>' +
+            (!remote && selected.can_recode ? '<div class="tool-row"><span>字是乱码？</span><button type="button" class="yqk-btn sm plain" data-action="recode" aria-expanded="' + recoding + '">换编码</button></div>' +
               '<div class="tool-rates tool-codes" role="group" aria-label="字幕编码"' + (recoding ? "" : " hidden") + '>' + CODES.map(([code, name]) => option('data-encoding="' + code + '"', name, code.toLowerCase() === (selected.encoding || "").toLowerCase())).join("") + '</div>' : "") +
-            (info.can_delay ? '<div class="tool-row"><span>字幕时间</span><button type="button" class="yqk-btn sm plain" data-shift="0">归零</button></div>' +
+            (info.can_delay && (!remote || caps?.sub_delay === true) ? '<div class="tool-row"><span>字幕时间</span><button type="button" class="yqk-btn sm plain" data-shift="0">归零</button></div>' +
               '<div class="tool-sub-shift" role="group" aria-label="字幕时间">' + nudge(-.5) + nudge(-.1) + '<output></output>' + nudge(.1) + nudge(.5) + '</div>' +
-              '<small>加是晚一点出现，不影响弹幕。</small>' : "") : "");
+              (remote ? '<small>加是晚一点出现，只调自己这边。</small>' : '<small>加是晚一点出现，不影响弹幕。</small>') : "") : "");
         for (const track of info.tracks) {
           const button = document.createElement("button");
           button.type = "button";
           button.className = "yqk-btn sm";
           button.dataset.track = String(track.id);
-          const file = track.external && localTrack(track);
+          const file = !remote && track.external && localTrack(track);
           const name = file ? track.id + " · " + file : trackLabel(track);
           const label = name + (track.secondary && !twice ? " · 第二字幕" : "");
           if (file) trackName(button, label, trackLabel(track));
@@ -823,14 +825,39 @@
     /** 小面板上的书签、校准按钮该不该在，变了才请它重画。 */
     let miniKey = "|";
     function mini() {
-      const key = [co() && st.companion ? [!!marks?.on(), !!align?.on(), align?.chip()].join() : "", chip()].join("|");
+      const key = [co() && st.companion ? [!!marks?.on(), !!align?.on(), align?.chip(), st.player?.capabilities?.subtitles].join() : "", chip()].join("|");
       if (key === miniKey) return;
       miniKey = key;
-      if (co()) redrawMini();
+      if (co()) { redrawMini(); companionCaptions(); }
     }
     /** 小面板上的「下一集」。放映窗开着时看播控就行，放完了、或者画面在外部播放器里才摆。 */
     const chip = () => co() && episode?.offer && (st.companion || st.playback.ended) ? episode.offer.title : "";
-    // 外部播放器没有放映窗，这三样从小面板的按钮下面打开
+    // 伴侣的小面板会整块换掉。只观察落地页的直接子节点，不监听进度和聊天。
+    function companionCaptions() {
+      if (!st.companion) return;
+      const row = $(".yqk-co-tools");
+      if (!row) return;
+      const old = row.querySelector("[data-tool=subtitles]");
+      if (st.player?.capabilities?.subtitles !== true) {
+        old?.remove();
+        if (menu === "subtitles") close();
+        return;
+      }
+      if (old) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "yqk-btn icon quiet sm";
+      btn.dataset.tool = "subtitles";
+      btn.setAttribute("aria-expanded", String(menu === "subtitles"));
+      btn.title = "字幕";
+      btn.setAttribute("aria-label", btn.title);
+      btn.innerHTML = icon("captions", 15);
+      row.insertBefore(btn, row.querySelector("[data-tool=audio], [data-tool=sleep]"));
+    }
+    const landing = $("#yqk-landing");
+    const captions = landing && new MutationObserver(companionCaptions);
+    captions?.observe(landing, {childList: true});
+    // 外部播放器没有放映窗，从小面板的按钮下面打开
     // 诊断在哪种播放器的小面板里都能看
     const co = () => st.role === "panel", inBook = kind => kind === "marks" || kind === "chapters" || kind === "replay";
     /** 书签弹层上面那排页签。只有一页时就写标题。 */
@@ -852,7 +879,7 @@
       focusButton?.setAttribute("aria-expanded", "true");
       panel.classList.toggle("is-keys", kind === "keys");
       panel.classList.toggle("is-marks", inBook(kind));
-      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", chapters: "章节", audio: "声音", volume: "音量", brightness: tune?.can.view() ? "画面" : "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅", align: "片源校准", replay: "陪看票", intro: "跳过片头", net: "连接诊断" };
+      const titles = { keys: "快捷键和手势", sleep: "睡前定时", marks: "书签", chapters: "章节", subtitles: "字幕", audio: "声音", volume: "音量", brightness: tune?.can.view() ? "画面" : "画面亮度", rate: "播放速度", quality: "清晰度", danmaku: "弹幕设置", hall: "放映厅", align: "片源校准", replay: "陪看票", intro: "跳过片头", net: "连接诊断" };
       let body;
       if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
       else if (["marks", "chapters", "replay", "intro", "net"].includes(kind)) body = '<div class="' + kind + '-box" tabindex="-1"></div>';
@@ -917,7 +944,7 @@
       if (kind === "quality") qualities();
       if (kind === "subtitles") readSubtitles();
       if (kind === "audio") paintAudio();
-      if (textTracks && st.playback.loaded) readAudio();
+      if (textTracks && st.playback.loaded && (!co() || kind === "audio")) readAudio();
       wake();
     }
 
@@ -1432,6 +1459,7 @@
       net?.destroy();
       letGo();
       size.disconnect();
+      captions?.disconnect();
       abort.abort();
       clearTimeout(idleTimer);
       clearTimeout(lockTimer);

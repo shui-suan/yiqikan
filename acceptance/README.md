@@ -236,6 +236,8 @@ python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-se
 
 `dual` 中的 `acceptance/test_desktop_series.py` 用一个双窗客户端导入公开片单、分组贴标签、导出核对内容，装上画面预设后直接读 mpv 的四项颜色，再给 Big5 字幕换编码。它会打开系统文件窗口。默认不联网，加 `--online <公开链接>` 从真网站读一次目录，不加入片单。
 
+`dual` 中的 `acceptance/test_desktop_links.py` 在两个双窗客户端模拟链接框和全局粘贴，验证多条文案去重、跨域拒绝、按勾选入队、保留起点与当前播放。只在临时测试副本拦截公网元数据与短链解析，测试不读写系统剪贴板。
+
 `dual` 中的 `acceptance/test_desktop_tools.py` 用一个双窗客户端走一遍本机播放工具：解码方式、章节和跳片头、画面比例和旋转、声音早晚、逐帧和循环、整季导入、从分享文字里取链接。每一步从按钮或按键走，再直接读 mpv 的属性。章节样片由自带测试片现场加一张章节表得来。它会打开一次系统的选文件夹窗口，只向测试进程发窗口消息。加 `--only sound,season` 只走其中几步，`YQK_TEST_FOLDER` 供不弹窗口的测试宿主指定文件夹。
 
 `dual` 中的 `acceptance/test_desktop_ballot.py` 用两个双窗客户端从小面板匿名塞片、投票、否决和开牌，确认胜出的进了房间片单，当前影片没有被打断。全程不联网。

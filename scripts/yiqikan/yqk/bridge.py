@@ -1614,7 +1614,9 @@ class Bridge:
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             return await self.playback_tools.command(kind, payload)
-        if getattr(self, "engine", "mpv") != "mpv" and (kind.startswith("control.sub") or
+        if getattr(self, "engine", "mpv") != "mpv" and (
+                (kind.startswith("control.sub") and (kind not in ("control.subtitles", "control.subtitle")
+                                                     or not self.capabilities.get("subtitles"))) or
                 (kind.startswith("control.audio_") and not self.capabilities.get("audio_tracks")) or kind in (
                 "control.track_preferences", "playback.preview", "control.brightness", "control.quality", "control.live_edge")):
             raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器不提供这项功能，请在播放器中操作或切回 mpv")
@@ -1674,7 +1676,8 @@ class Bridge:
         if kind in ("control.subtitles", "control.subtitle", "control.subtitle_file"):
             if origin != "entry:desktop":
                 raise BridgeError("BAD_REQUEST", "请在桌面播放器中设置字幕")
-            if "encoding" in payload and "yiqikan-desktop-" not in str(self.mpv.path):
+            if (("encoding" in payload or getattr(self, "engine", "mpv") != "mpv")
+                    and "yiqikan-desktop-" not in str(self.mpv.path)):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             return await subtitles.control(self, kind, payload, local_names=local_names)
         if kind == "plugin.toggle":
@@ -1715,7 +1718,7 @@ class Bridge:
                 self.plugins["sync"].follow_pref = follow
             return {"end": end, "follow": follow}
         if kind in ("queue.labels", "queue.import_folder", "queue.import_playlist",
-                    "link.extract") or kind.startswith(("series.", "queue.public.")):
+                    "link.extract", "link.preview", "link.add") or kind.startswith(("series.", "queue.public.")):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
             if self._lists is None:

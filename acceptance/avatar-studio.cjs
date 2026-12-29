@@ -255,3 +255,171 @@ print(f"schema.package + avatar.inspect OK: {len(exports)}/{len(exports)} export
 `],{cwd:root,input:JSON.stringify(exports),windowsHide:true,encoding:"utf8"});
   t.diagnostic(info.trim());
 });
+
+async function colorPage(t, blockStorage=false) {
+  const browser = await chromium.launch({channel:process.env.YQK_AVATAR_BROWSER || "msedge", headless:true,
+    args:["--disable-background-networking","--disable-extensions","--no-first-run"]});
+  const p = await browser.newPage({viewport:{width:1360,height:928},deviceScaleFactor:1.5,
+    offline:true,locale:"zh-CN",colorScheme:"dark"});
+  p.setDefaultTimeout(5000);
+  const errors=[];
+  t.after(async()=>{ await browser.close(); assert.deepEqual(errors,[]); });
+  p.on("pageerror",e=>errors.push(e.message));
+  await p.route(/^https?:/,r=>{ errors.push("Unexpected network"); return r.abort(); });
+  if (blockStorage) await p.addInitScript(()=>{
+    Object.defineProperty(window,"localStorage",{get(){throw new Error("Storage blocked");}});
+  });
+  await p.goto(pathToFileURL(path.join(root,"tools/avatar_studio.html")).href);
+  await p.waitForSelector("#frames canvas");
+  return p;
+}
+
+test("像素工坊切换双主题，调色不叠加误差，按帧、行、全图应用及撤销重做", async t=>{
+  const p=await colorPage(t);
+  const shot=async name=>{
+    const out=process.env.YQK_AVATAR_COLOR_SHOTS;
+    if (!out) return;
+    fs.mkdirSync(out,{recursive:true});
+    await p.evaluate(()=>document.fonts.ready);
+    await p.screenshot({path:path.join(out,name+".png"),animations:"disabled"});
+  };
+  const theme=()=>p.locator('#theme [aria-pressed=true]').getAttribute("data-theme");
+  const frame=selector=>p.locator(selector).evaluate(c=>c.toDataURL());
+  assert.equal(await theme(),"dark");
+  await p.emulateMedia({colorScheme:"light"});
+  await p.waitForSelector('#theme [data-theme=light][aria-pressed=true]');
+  const source=await frame("#paint");
+  await shot("01-warm-editor");
+  await p.click("#theme [data-theme=dark]");
+  assert.equal(await theme(),"dark");
+  await p.reload(); await p.waitForSelector("#frames canvas");
+  assert.equal(await theme(),"dark");
+  assert.equal(await frame("#paint"),source);
+  await shot("02-night-editor");
+  await p.click("#grading");
+  assert(await p.isDisabled("#grade-apply"));
+  for (const name of ["色相偏移","饱和度","明度"]) assert(await p.getByRole("slider",{name}).isVisible());
+  const scope=key=>p.click("[data-scope="+key+"]");
+  const look=name=>p.locator(".grade-presets button").filter({hasText:name}).click();
+  await look("薄荷");
+  const next=await frame("#grade-after");
+  assert.notEqual(next,source);
+  assert.equal(await frame("#grade-before"),source);
+  await look("黑白");
+  assert(await p.evaluate(()=>{
+    const c=document.querySelector("#grade-after");
+    const a=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+    return a.every((v,i)=>i%4!==0 || v===a[i+1]&&v===a[i+2]);
+  }));
+  await look("薄荷");
+  assert.equal(await frame("#grade-after"),next);
+  await p.click("#grade-next");
+  assert.match(await p.textContent("#grade-label"),/第 3 帧/);
+  await p.click("#grade-prev");
+  await shot("03-night-hsl");
+  await p.keyboard.press("h");
+  await p.keyboard.press("Escape");
+  assert(await p.isHidden("#grade"));
+  assert.equal(await frame("#paint"),source);
+  assert(await p.isDisabled("#undo"));
+  await p.click("#theme [data-theme=light]");
+  await p.click("#grading");
+  await scope("row");
+  await look("莓果");
+  await shot("04-warm-hsl");
+  for (const width of [320,681,861,1024,1360]) {
+    await p.setViewportSize({width,height:790});
+    assert(await p.evaluate(()=>{
+      const dialog=document.querySelector("#grade");
+      return document.documentElement.scrollWidth<=innerWidth && dialog.scrollWidth<=dialog.clientWidth;
+    }));
+    if (width===320) await shot("05-narrow");
+  }
+  await p.click("#grade-reset");
+  assert.equal(await frame("#grade-after"),source);
+  assert(await p.isDisabled("#grade-apply"));
+  await p.click("#grade-cancel");
+  await p.evaluate(()=>{ window.originalFrames=cells.map(c=>c.slice()); });
+  const changes=()=>p.evaluate(()=>cells.flatMap((f,n)=>f.some((v,j)=>v!==originalFrames[n][j])?[n]:[]));
+  for (const [key,targets] of [["frame",[1]],["row",[0,1,2]],["all",Array.from({length:12},(_,n)=>n)]]) {
+    await p.click("#grading");
+    await scope(key);
+    await look("薄荷");
+    assert.equal(await frame("#grade-after"),next);
+    assert.equal(await p.isDisabled("#grade-next"),key==="frame");
+    await p.click("#grade-apply");
+    assert.deepEqual(await changes(),targets);
+    assert.equal(await frame("#paint"),next);
+    await p.keyboard.press("Control+z");
+    assert(await p.isDisabled("#undo"));
+    assert.deepEqual(await changes(),[]);
+    await p.keyboard.press("Control+Shift+z");
+    assert.deepEqual(await changes(),targets);
+    await p.click("#undo");
+  }
+});
+
+test("整图调色保留透明通道和动作行，阻止超出色数限制，实际安装包可解析", async t=>{
+  const p=await colorPage(t,true);
+  await p.click("#theme [data-theme=light]");
+  await p.click("#copy");
+  await p.selectOption("#choose","1");
+  await p.click("#paste");
+  await p.click("#fillrow");
+  await p.evaluate(()=>{
+    cells[13].set([0xff000080,0x808080ff,0xff0000ff,0,0x0000ffff]);
+    window.before=cells.map(c=>c.slice());
+  });
+  const set=(id,value)=>p.locator("#"+id).evaluate((el,v)=>{
+    el.value=v;el.dispatchEvent(new Event("input",{bubbles:true}));
+  },value);
+  await p.click("#grading");
+  await p.click("[data-scope=row]");
+  await set("hue",120);
+  await set("lightness",100);
+  assert(await p.evaluate(()=>remap.get(0xff000080)===0xffffff80));
+  await set("lightness",-100);
+  assert(await p.evaluate(()=>remap.get(0xff000080)===0x00000080));
+  await set("lightness",0);
+  await set("saturation",-100);
+  assert(await p.evaluate(()=>remap.get(0xff000080)===0x80808080));
+  await set("saturation",100);
+  await p.click("#grade-apply");
+  assert.deepEqual(await p.evaluate(()=>[...cells[13].slice(0,5)]),[0x00ff0080,0x808080ff,0x00ff00ff,0,0xff0000ff]);
+  assert(await p.evaluate(()=>cells.every((f,n)=>f.every((v,j)=>(v&255)===(before[n][j]&255))
+    && f.some((v,j)=>v!==before[n][j])===(n>=12 && n<15))));
+  const pending=p.waitForEvent("download");
+  await p.click("#pack");
+  const data=fs.readFileSync(await (await pending).path());
+  execFileSync(process.env.YQK_PYTHON||"python",["-B","-X","utf8","-c",`
+import sys
+sys.path.insert(0, 'scripts/yiqikan')
+from yqk.market.schema import package
+from yqk.avatar import inspect
+item=package(sys.stdin.buffer.read())
+assert item["kind"]=="avatar" and inspect(item["png"])["rows"]==12
+`],{cwd:root,input:data,windowsHide:true});
+  await p.locator("#file").setInputFiles({name:"graded.yqk.json",mimeType:"application/json",buffer:data});
+  await p.waitForFunction(()=>document.querySelector("#undo").disabled);
+  assert(await p.evaluate(()=>cells[13][0]===0x00ff0080));
+  await p.selectOption("#choose","2");
+  await p.click("#grading");
+  await p.click("[data-scope=frame]");
+  await set("hue",-100);
+  assert(await p.isDisabled("#grade-apply"));
+  assert.match(await p.innerText("#grade-total"),/没有画面/);
+  await p.click("#grade-cancel");
+  await p.evaluate(()=>{
+    reset(24,24);
+    for (let i=0;i<64;i++) cells[0][i]=cells[1][i]=((150+i)<<24|255)>>>0;
+    refresh();
+  });
+  await p.click("#grading");
+  await p.click("[data-scope=frame]");
+  await set("hue",-120);
+  assert.match(await p.innerText("#grade-total"),/超过 64 色/);
+  assert(await p.isDisabled("#grade-apply"));
+  await p.click("[data-scope=all]");
+  await p.click("#grade-apply");
+  assert(await p.evaluate(()=>colors().length===64 && cells[0][0]===0x96ff));
+});

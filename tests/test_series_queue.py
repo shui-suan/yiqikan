@@ -57,6 +57,57 @@ class Cases(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.b.mpv.command.assert_not_awaited()
 
+    async def test_paste_preview_is_inert_personal_add_is_atomic_and_url_only(self):
+        with patch.object(self.b, "defer_link", side_effect=AssertionError("no redirects")):
+            preview = await self.request("link.preview", text="私聊 b23.tv/abc?auth=PRIVATE\n" + LINK +
+                                         "&t=90 https://evil.test/x " + URL)
+            self.assertEqual((preview["count"], preview["skipped"]), (3, 1))
+            self.assertNotIn("PRIVATE", str(preview))
+            self.assertFalse(preview["items"][0]["trusted"])
+            self.assertEqual(self.b.store.page()["total"], 0)
+            payload = dict(target="personal", indices=[2, 1], token=preview["token"])
+            for indices in ([1, 0], [True], [1, 1], [4], []):
+                await self.rejected("BAD_REQUEST", "link.add", **dict(payload, indices=indices))
+            await self.rejected("BAD_REQUEST", "link.add", **payload, items=self.rows)
+            await self.rejected("STALE_LIST", "series.add", **payload)
+            with self.assertRaises(BridgeError) as err:
+                await self.b.command("link.add", payload, "entry:browser-ext")
+            self.assertEqual(err.exception.code, "FORBIDDEN")
+            for n in [2, 0]:
+                self.assertEqual((await self.request("link.add", **payload))["added"], n)
+            items = self.b.store.load()["items"]
+            self.assertEqual([(r["uri"], r["start_pos"]) for r in items], [("https://b23.tv/abc", 0), (LINK, 90)])
+            self.assertNotIn("PRIVATE", repr(items))
+            self.room._tell.assert_not_called()
+            self.source.resolve.assert_not_awaited()
+            self.b.emit_entry.assert_called_once()
+            with patch("yqk.collections_api.now", return_value=10**12):
+                await self.rejected("STALE_LIST", "link.add", **payload)
+
+    async def test_paste_room_permission_and_start_not_applied_until_selected(self):
+        from yqk.server import Server, Room, Member
+        preview = await self.request("link.preview", text="私聊 " + LINK + "&t=45 https://b23.tv/other")
+        payload = dict(token=preview["token"], target="room", indices=[1], room_session="session")
+        self.room.owner, self.room.my_name, self.room.control_mode = "owner", "friend", "host"
+        await self.rejected("FORBIDDEN", "link.add", **payload)
+        self.room.control_mode = "free"
+        await self.rejected("STALE_ROOM", "link.add", **dict(payload, room_session="other"))
+        self.room._tell.assert_not_called()
+        self.assertEqual((await self.request("link.add", **payload))["submitted"], 1)
+        msg = self.room._tell.call_args.args[0]
+        self.assertTrue(msg["queue_only"] and not msg["select"])
+        self.assertEqual(msg["items"], [dict(uri=LINK, kind="url", start_pos=45)])
+        server, room, member = Server(), Room("room"), Member(Mock(), "owner", "a")
+        member.room = room
+        room.members[member.name] = room.owner = member
+        server._on_pl_add(member, msg)
+        self.assertIsNone(room.current)
+        server._on_pl_select(member, {"id": room.items[0]["id"]})
+        self.assertEqual(room.pos, 45)
+        self.room._room_session = "other"
+        await self.rejected("STALE_ROOM", "link.add", **payload)
+        self.assertEqual(self.b.store.page()["total"], 0)
+
     async def test_bounded_pages_and_safe_selection(self):
         for row in self.rows:
             row["title"] = "🍿"*200

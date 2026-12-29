@@ -66,6 +66,23 @@ class Files(unittest.TestCase):
 
 
 class Protocol(unittest.IsolatedAsyncioTestCase):
+    async def test_vlc_start_failure_drops_private_web_root(self):
+        player = players.create_remote("vlc", "vlc.exe")
+        roots = []
+
+        def fail(_exe, *args):
+            roots.append(Path(next(v.split("=", 1)[1] for v in args if v.startswith("--http-src="))))
+            self.assertTrue((roots[0] / "requests/status.json").is_file())
+            raise ConnectionError("startup failed")
+
+        player._launch = fail
+        with self.assertRaises(ConnectionError):
+            await player.start()
+        self.assertFalse(roots[0].exists())
+        self.assertIsNone(player._web)
+        self.assertIsNone(player._auth)
+        await player.close()
+
     async def test_vlc_http(self):
         calls = []
         data = {"state": "stopped", "volume": 128}
@@ -103,12 +120,20 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                 with patch.object(player, "_launch", launch), patch.dict(
                         os.environ, HTTP_PROXY="http://127.0.0.1:1", NO_PROXY=""):
                     await player.start()
+                web = Path(next(s.split("=", 1)[1] for s in launch_args if s.startswith("--http-src=")))
+                password = next(s.split("=", 1)[1] for s in launch_args if s.startswith("--http-password="))
+                auth = base64.b64encode((":" + password).encode()).decode()
+                self.assertEqual({p.name for p in (web / "requests").iterdir()}, {"playlist.json", "status.json"})
+                for endpoint in (web / "requests").iterdir():
+                    template = endpoint.read_text(encoding="ascii")
+                    self.assertNotIn(str(web), template)
+                    self.assertNotIn("_GET[\"input\"]", template)
+                    self.assertNotIn(auth, template)
+                    self.assertNotIn(password, template)
                 for option in ("--ignore-config", "--no-one-instance", "--no-media-library",
                                "--no-volume-save", "--http-host=127.0.0.1"):
                     self.assertIn(option, launch_args)
-                password = next(s.split("=", 1)[1] for s in launch_args if s.startswith("--http-password="))
                 self.assertGreaterEqual(len(password), 32)
-                auth = base64.b64encode((":" + password).encode()).decode()
                 self.assertIn("Authorization: Basic " + auth, calls[-1][0])
                 self.assertNotIn(password, calls[-1][0][0])
                 if os.name == "nt":
@@ -160,6 +185,115 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                 await player.close()
                 await player.close()
         proc.terminate.assert_called_once()
+        self.assertFalse(web.exists())
+
+    async def test_vlc_subtitles_only_verified_ids_and_readback(self):
+        player = players.create_remote("vlc", "vlc.exe")
+        player._item, player._target = "1", "file:///test.mkv"
+        proc = player.process = Mock()
+        proc.poll.return_value = None
+        data = dict(state="paused", currentplid=1, spu_ids=[-1, 0, 17], spu=-1,
+                    spu_names=["Disable", r"C:\private\captions.srt [Chinese]", "Track 2 [English]"],
+                    subtitledelay=-.05)
+        writes = []
+        change = True
+
+        def request(path):
+            self.assertEqual(path, "status.json?subs=1")
+            return data
+
+        async def command(cmd, **params):
+            writes.append((cmd, params))
+            if change:
+                if cmd == "subtitle_track":
+                    data["spu"] = params["val"]
+                else:
+                    data["subtitledelay"] = float(params["val"])
+
+        player._request, player._command = request, command
+        rows, delay = await player.subtitle_tracks()
+        self.assertEqual(delay, -.05)
+        self.assertEqual([(t["id"], t["lang"], t["selected"]) for t in rows],
+                         [(1, "zho", False), (2, "eng", False)])
+        self.assertNotIn("private", str(rows))
+        for target in (-1, 3, "1", False, 17):
+            with self.assertRaises(ValueError):
+                await player.subtitle_tracks(target)
+        for delay in (True, 31, -31, float("nan"), ".25"):
+            with self.assertRaises(ValueError):
+                await player.subtitle_tracks(delay=delay)
+        with self.assertRaises(ConnectionError):
+            await player.subtitle_tracks(delay=.05)
+        self.assertFalse(writes)
+        self.assertTrue((await player.subtitle_tracks(2))[0][1]["selected"])
+        self.assertEqual(writes[-1], ("subtitle_track", dict(val=17)))
+        self.assertEqual((await player.subtitle_tracks(delay=.25))[1], .25)
+        self.assertEqual(writes[-1], ("subdelay", dict(val="0.250")))
+        change = False
+        with self.assertRaises(ConnectionError):
+            await player.subtitle_tracks(1)
+        with self.assertRaises(ConnectionError):
+            await player.subtitle_tracks(delay=-.25)
+        change = True
+        self.assertFalse(any(r["selected"] for r in (await player.subtitle_tracks(0))[0]))
+        self.assertEqual(writes[-1], ("subtitle_track", dict(val=-1)))
+        writes.clear()
+        with self.assertRaises(ConnectionError):
+            players._vlc_subtitles(dict(state="paused", currentplid=1, subtitledelay=0))
+        for bad in (dict(spu_ids=None), dict(spu_ids=[-1, 2, 2]), dict(spu=8),
+                    dict(spu_ids=[-1, 0, True]), dict(spu_names=["x"]), dict(spu_names=None)):
+            with self.assertRaises(ConnectionError):
+                players._vlc_subtitles(dict(data, **bad))
+        data["currentplid"] = 2
+        with self.assertRaises(ConnectionError):
+            await player.subtitle_tracks(1)
+        self.assertFalse(writes)
+
+    async def test_mpc_subtitles_handles_hc_and_be_disabled_states(self):
+        for kind in ("mpc-hc", "mpc-be"):
+            hc = kind == "mpc-hc"
+            player = players.create_remote(kind, "player.exe")
+            player.loaded = player._verified = True
+            selected = 0
+            change = True
+            writes = []
+
+            async def send(cmd, arg=""):
+                nonlocal selected
+                if cmd == 0xA0003000:
+                    names = (r"S: private\|name [eng] (ass)|S: 日本語 [jpn] (ass)|S: No subtitles"
+                             if hc else r"English [Default]|Japanese (jpn), C:\private")
+                    suffix = "" if not hc and selected == -1 else "|" + str(selected)
+                    player._update(0x50000004, names + suffix)
+                else:
+                    writes.append((cmd, arg))
+                    if change:
+                        selected = int(arg)
+
+            player._send = send
+            rows, delay = await player.subtitle_tracks()
+            self.assertEqual([t["lang"] for t in rows], ["eng", "jpn"])
+            self.assertNotIn("private", str(rows))
+            self.assertIsNone(delay)
+            for target in (False, -1, "1", 3):
+                with self.assertRaises(ValueError):
+                    await player.subtitle_tracks(target)
+            with self.assertRaises(ValueError):
+                await player.subtitle_tracks(delay=.1)
+            self.assertFalse(writes)
+            self.assertTrue((await player.subtitle_tracks(2))[0][1]["selected"])
+            self.assertFalse(any(r["selected"] for r in (await player.subtitle_tracks(0))[0]))
+            self.assertEqual(writes, [(0xA0002005, "1"), (0xA0002005, "-1")])
+            change = False
+            with self.assertRaises(ConnectionError):
+                await player.subtitle_tracks(1)
+            player._verified = False
+            with self.assertRaises(ConnectionError):
+                await player.subtitle_tracks(1)
+            self.assertEqual(len(writes), 3)
+            self.assertEqual(players._mpc_subtitles("-1", not hc), [])
+            for malformed in ("", "A|2", "a||b|0", "x|" * 129 + "0"):
+                self.assertIsNone(players._mpc_subtitles(malformed, not hc))
 
     async def test_vlc_delay_requires_matching_item_and_readback(self):
         player = players.create_remote("vlc", "vlc.exe")
@@ -351,11 +485,21 @@ class Native(unittest.IsolatedAsyncioTestCase):
             try:
                 await player.start()
                 proc = player.process
-                portable = player._folder.name if kind != "vlc" else None
+                portable = player._folder.name if kind != "vlc" else player._web.name
+                if kind == "vlc":
+                    # Even the read-only query must be private to the adapter.
+                    import http.client
+                    conn = http.client.HTTPConnection("127.0.0.1", player._port, timeout=2)
+                    try:
+                        conn.request("GET", "/requests/status.json?subs=1")
+                        self.assertEqual(conn.getresponse().status, 401)
+                    finally:
+                        conn.close()
                 await player.load(str(media))
                 await wait(lambda s: s["loaded"] and s["position"] > 0 and s["duration"] == 12)
                 await player.set_paused(True)
                 await wait(lambda s: s["paused"])
+                self.assertEqual((await player.subtitle_tracks())[0], [])
                 await player.seek(5.35)
                 await wait(lambda s: abs(s["position"] - 5.35) < .2)
                 await player.set_rate(1.25)
@@ -373,8 +517,7 @@ class Native(unittest.IsolatedAsyncioTestCase):
             finally:
                 await player.close()
             self.assertIsNotNone(proc.poll())
-            if portable:
-                self.assertFalse(Path(portable).exists())
+            self.assertFalse(Path(portable).exists())
 
     async def test_vlc(self):
         await self.exercise("vlc")

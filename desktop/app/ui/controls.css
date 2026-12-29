@@ -57,6 +57,10 @@
 }
 #yqk-tools .tool-seg button { height: 26px; font-size: var(--yqk-fs-xs); }
 #yqk-tools .tool-caption-tabs { flex: 1; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+/* 伴侣遥控里把「下一集」和内置字幕留在同一行，按钮仍有 28px 高。 */
+.yqk-mini-actions:has(.yqk-co-tools [data-tool=subtitles]) { gap: 2px; }
+.yqk-mini-actions:has(.yqk-co-tools [data-tool=subtitles]) > .sm:not(.icon) { padding-inline: 5px; gap: 2px; }
+.yqk-co-tools:has([data-tool=subtitles]) { gap: 0; }
 #subtitle-list, #audio-list, .tool-sub-tracks { display: grid; gap: 9px; min-width: 0; }
 .tool-sub-tracks { gap: 3px; max-height: 126px; overflow: auto; }
 .tool-sub-tracks button { justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 28px; }

@@ -7,7 +7,7 @@
 <title>像素工坊 · 一起看</title>
 <style>
 :root{color-scheme:light;--ink:#242535;--dim:#777784;--muted:#666473;--surface:#fffefa;--paper:#f4f2ed;--line:#e3dfd7;--brand:#ed6932;--tag:#fbebdd;--tagtext:#a54218;--shade:rgba(38,34,22,.045);--check:#ffffff;--mat:#edece8}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#f4eee7;--dim:#b3adab;--muted:#c3baba;--surface:#292834;--paper:#1a1a22;--line:#43414c;--brand:#ff9257;--tag:#503729;--tagtext:#ffc59e;--shade:#16151b;--mat:#383844;--check:#41404c}}
+:root[data-theme=dark]{color-scheme:dark;--ink:#f4eee7;--dim:#b3adab;--muted:#c3baba;--surface:#292834;--paper:#1a1a22;--line:#43414c;--brand:#ff9257;--tag:#503729;--tagtext:#ffc59e;--shade:#16151b;--mat:#383844;--check:#41404c}
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif}
 button,input,select{font:inherit;color:inherit}
@@ -41,6 +41,9 @@ header>div{min-height:74px;padding:12px 0}
 .heading span{display:flex;gap:7px;align-items:center}
 .badge{border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--muted);font-weight:500;font-size:11px}
 nav.row{flex-wrap:wrap}
+.segments{display:flex;background:var(--paper);border-radius:11px;padding:3px;gap:2px}
+.segments button{flex:auto;background:none;border-color:transparent;white-space:nowrap;color:var(--muted);padding:5px 9px;min-height:32px;border-radius:8px}
+.segments button[aria-pressed=true]{background:var(--surface);color:var(--ink);border-color:var(--line);box-shadow:0 2px 4px var(--shade);font-weight:600}
 main{display:grid;grid-template-columns:224px minmax(0,1fr) 284px;gap:16px;margin:22px auto 14px;align-items:start}
 aside{display:grid;gap:14px}
 .block{background:var(--surface);border:1px solid var(--line);border-radius:17px;padding:16px;box-shadow:0 3px 10px var(--shade);min-width:0}
@@ -57,6 +60,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}
 input[type=color]::-webkit-color-swatch{border-radius:5px;border:0}
 #hex{font:13px Consolas,monospace;letter-spacing:.03em}
 #recolor{width:100%;margin:9px 0 7px}
+#grading{margin-top:11px;font-weight:600;gap:9px}
+.wheel{display:inline-block;flex:none;width:16px;height:16px;border-radius:50%;background:conic-gradient(#ff8754,#ffd245,#66d580,#59c7e3,#8280ff,#ee67b3,#ff8754);mask-image:radial-gradient(transparent 31%,black 35%)}
 .full{width:100%}
 .divider{border:none;border-top:1px solid var(--line);margin:14px 0}
 .caction{display:grid;gap:7px;margin-top:12px}
@@ -138,6 +143,30 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
 .actions button{min-height:39px;font-weight:600}
 .actions .help{margin-top:-5px}
 #single:disabled + #apply-error{color:var(--tagtext)}
+#grade{background:var(--surface);color:var(--ink);padding:22px;border:1px solid var(--line);border-radius:20px;box-shadow:0 18px 70px #15121f44;width:min(814px,95vw);max-width:none;max-height:94vh;overscroll-behavior:contain}
+#grade::backdrop{background:#14122075;backdrop-filter:blur(4px)}
+#grade h2{font-size:17px}
+#grade .wheel{width:21px;height:21px}
+.grade-layout{display:grid;grid-template-columns:minmax(0,1fr) 42%;gap:24px;margin:20px 0}
+.grade-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.grade-pair figure{margin:0;border:1px solid var(--line);border-radius:13px;background:var(--paper);overflow:hidden}
+.grade-pair figcaption{text-align:center;font-size:12px;font-weight:600;padding:5px 0}
+.grade-pair figure:last-child figcaption{background:var(--tag);color:var(--tagtext)}
+.grade-pair canvas{width:100%;height:auto;aspect-ratio:1;object-fit:contain;background:conic-gradient(var(--mat) 25%,var(--check) 0 50%,var(--mat) 0 75%,var(--check) 0) 0 0 / 20px 20px}
+.grade-sample{height:19px;display:flex}
+.grade-sample span{flex:1}
+.grade-step{margin-top:8px;justify-content:center;font-size:13px}
+#grade-label{min-width:112px;text-align:center}
+.grade-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:9px 0 14px}
+.grade-presets button{padding-inline:3px;font-size:12px;gap:5px}
+.grade-presets button:before{content:"";background:var(--chip);width:11px;height:11px;border-radius:50%}
+.grade-knob{display:flex;flex-wrap:wrap;justify-content:space-between;margin-top:8px;font-size:13px}
+.grade-knob output{font-variant-numeric:tabular-nums;color:var(--muted)}
+#grade input::-webkit-slider-runnable-track{background:var(--track);height:8px;box-shadow:inset 0 0 0 1px #7772}
+#grade input::-webkit-slider-thumb{margin-top:-4px;border-color:var(--surface);background:var(--ink);box-shadow:0 0 0 1px #6666,0 2px 5px #0003}
+.grade-end{padding-top:16px;border-top:1px solid var(--line)}
+#grade-total[data-alert=true]{color:var(--tagtext)}
+#grade-apply{min-width:96px}
 [hidden]{display:none!important}
 @media(max-width:1020px){
   main{grid-template-columns:202px minmax(0,1fr) 238px;gap:10px}
@@ -145,6 +174,7 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
   #frames{grid-template-columns:repeat(2,minmax(0,1fr))}
   .block{padding:12px}
   nav.row{gap:4px}
+  #theme svg{display:none}
   #palette{gap:6px}
 }
 @media(max-width:860px){
@@ -153,6 +183,19 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
   aside.right{grid-column:1/-1;grid-template-columns:1fr 1fr}
   .heading small{display:none}
   header>div{flex-wrap:wrap}
+  #theme svg{display:block}
+  .grade-layout{gap:15px;grid-template-columns:minmax(0,1fr) 46%}
+  #grade{padding:16px}
+}
+@media(max-width:680px){
+  .grade-layout{grid-template-columns:100%;gap:5px;margin:12px 0}
+  .grade-pair{max-width:330px;margin:auto}
+  .grade-step{margin-top:4px}
+  #grade-scope{width:100%}
+  #grade-scope button{padding-inline:3px}
+  .grade-presets{margin:5px 0}
+  .grade-end{padding-top:10px}
+  .grade-end .row{margin-left:auto}
 }
 @media(max-width:600px){
   header>div,main,footer{width:94%}
@@ -169,6 +212,11 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
   #palette{grid-template-columns:repeat(10,1fr);gap:5px;margin:6px 0;max-height:92px}
   #recolor{width:auto;margin:0;flex:none}
   .colorrow{display:flex;gap:6px}
+  #theme{margin-left:auto}
+  #theme svg{display:none}
+  #theme button{padding:4px 8px}
+  .grade-presets button{gap:3px}
+  #grading{margin-top:7px}
   .divider{margin:8px 0}
   #editor{min-height:0}
   aside.right{grid-template-columns:1fr}
@@ -190,6 +238,10 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
 <header><div class="row between">
   <div class="row heading"><span class="brand"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 2h3v2h3v2h8V4h3V2h3v16h-2v2h-4v2H8v-2H4v-2H2z"/><path fill="#242336" d="M6 10h3v4H6zm9 0h3v4h-3zm-5 5h4v2h-4z"/></svg></span>
     <div><span><h1>像素工坊</h1><b class="badge">一起看</b></span><small>放映厅 · 形象制作工具</small></div>
+  </div>
+  <div class="segments" id="theme" role="group" aria-label="工坊外观">
+   <button data-theme="light" data-icon="sun">暖昼</button>
+   <button data-theme="dark" data-icon="moon">暮夜</button>
   </div>
   <nav class="row"><button id="new" class="edit-only" title="创建空白角色">新建</button>
     <button id="open" class="edit-only" data-icon="open" title="打开 PNG 行走图或形象插件">打开作品</button>
@@ -240,6 +292,7 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
     </div>
     <button id="recolor" class="small" data-icon="swap">整套换色</button></div>
     <p class="help hide-xs">点一个色块，选择新颜色，再点「整套换色」同步到所有帧。</p>
+    <button id="grading" class="full" aria-haspopup="dialog" aria-controls="grade"><span aria-hidden="true" class="wheel"></span>整图调色</button>
   </section>
   <section class="block extra">
     <div class="row between"><h2>帧操作</h2><span id="group-label"></span></div>
@@ -322,12 +375,60 @@ input[type=range]{accent-color:var(--brand);width:100%;min-width:0;cursor:pointe
   <small class="import-only">底图沿用当前帧尺寸 · 按 Esc 返回原作品</small>
   <button class="small ghost edit-only" id="example">重置为列车猫</button>
 </footer>
+<dialog id="grade" aria-labelledby="grade-title">
+ <div class="row between wrap">
+  <h2 id="grade-title" class="row"><span aria-hidden="true" class="wheel"></span>整图调色</h2>
+  <div class="segments" id="grade-scope" role="group" aria-label="调色范围">
+   <button data-scope="frame">当前帧</button>
+   <button data-scope="row">当前动作行</button>
+   <button data-scope="all">整套形象</button>
+  </div>
+ </div>
+ <div class="grade-layout">
+  <div>
+   <div class="grade-pair">
+    <figure><figcaption>原色</figcaption><canvas id="grade-before"></canvas><div id="grade-old" class="grade-sample"></div></figure>
+    <figure><figcaption>调色预览</figcaption><canvas id="grade-after"></canvas><div id="grade-new" class="grade-sample"></div></figure>
+   </div>
+   <div class="row grade-step">
+    <button id="grade-prev" class="small ghost" data-icon="prev" aria-label="预览上一帧"></button>
+    <span id="grade-label"></span>
+    <button id="grade-next" class="small ghost" data-icon="forward" aria-label="预览下一帧"></button>
+   </div>
+  </div>
+  <div>
+   <div class="row between"><h2>一键换色</h2><button id="grade-reset" class="small ghost" data-icon="undo">还原</button></div>
+   <div class="grade-presets" role="group" aria-label="换色预设">
+    <button data-shift="-40,16,4" style="--chip:#fc737d">莓果</button>
+    <button data-shift="122,-8,3" style="--chip:#35c89b">薄荷</button>
+    <button data-shift="176,8,0" style="--chip:#4995ed">海风</button>
+    <button data-shift="0,-100,0" style="--chip:#96949a">黑白</button>
+   </div>
+   <div class="grade-knob"><label for="hue">色相偏移</label><output id="hue-val" for="hue"></output>
+    <input type="range" id="hue" min="-180" max="180" value="0" style="--track:linear-gradient(90deg,#44bbed,#7455db,#e95497,#ff9c38,#c0d54f,#36cf86,#44bbed)">
+   </div>
+   <div class="grade-knob"><label for="saturation">饱和度</label><output id="saturation-val" for="saturation"></output>
+    <input type="range" id="saturation" min="-100" max="100" value="0">
+   </div>
+   <div class="grade-knob"><label for="lightness">明度</label><output id="lightness-val" for="lightness"></output>
+    <input type="range" id="lightness" min="-100" max="100" value="0">
+   </div>
+  </div>
+ </div>
+ <div class="row between wrap grade-end">
+  <small role="status" id="grade-total"></small>
+  <div class="row"><button id="grade-cancel" class="ghost">取消</button><button id="grade-apply" class="primary">应用调色</button></div>
+ </div>
+</dialog>
 <div role="status" aria-live="polite" id="message" hidden></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const demo = "iVBORw0KGgoAAAANSUhEUgAAAJAAAADACAMAAADcFhp9AAAALVBMVEUAAAAiHTj/9dvrw5Hthzf/wmjAP0D/aVH/m5UkQGAoaYpQt7z/21n//6////9Nf3QQAAAAAXRSTlMAQObYZgAABR1JREFUeNrtnNt64jAMhJO2wMIC7/+4RZ9Q5YNki90qzEV8Uwj/JFMTQuzBWpamrU1bJi2bxzJEwN9HuzwbPR6Jsnk0QwQLen00ldmSbB7LEJ9gDJzP1+vt0a7X85m39KdfNo9o6OtrXc8/jbpUn/GrW/KIhg6HddDo1S15TEN1p9Ydah0gk8c09PFoVnfSdusAmTyuIa95B8ji0QzRafUxaeWlS3jp8LLJNouP7h/RUL0z71HP3+8tdb+P+Nj+MQ39eTTtwM9H02f8Wn0A2qY7U562eXx0/5iG6hOTBP3WrXg8QySpO7FuLF825PEM8W34p9OswVw2j2eIJKdnOz6bPPcGfrk8miEeiqzrsWm0rRukBPhWMefNkRmEIb2VpMGuDG9l2EsDXf5CaAfGY76+5YrwPwowQ+tKw1r+ULKAIJ4u4cf8SvlFwIoxX17qSDHnnwpIQ7cbPaSD8tBNUBnI1ae1KMa8rfD4QgFoSAeyKtAuJUF7MyEKj/cUPl8o4AzxW2VPantT3PJsXV9TeJxcGFEN9QNe/pjzDZVMNNlflz5vKca8eU8EZ2jW9dvyeIb2tOy1tEwm/d/Foxnim4qL0byPfC6Paeh20y88upzPDpDJ4xnSmwkWaBTgCbJ5LENWYMQS7w3I5dEM1bER33AfDsVYcmMez1DdpTzRzyL/BM3l8Qz1U7d0yo06NZtHM9THTCQZnaZ9PDXn4/tHM9RHRSqxhzNtPBXlY/vHM6QRUaxLJYKKvmWv7h/PkHXKGZHRZjyeIYmPygjJjIw24/EMydffNDLajMczVMZHEhrNDpHLIxqSwEjCNXpcT4vGeFsx4k0FoCGeDJAgiUQ8mWtf4j3eU/i8owA0xIGICHR63L6Iebyn8HlHAWiIfzDLgZpOArRh04z3FD7vKAAN6XCXu7Yc2tlvmc3bihFvKgAN9bERd6Q9ye3xnsLnHQWgIYmONEIahQBj3voHxrzx1QFn6LUoJZvHM7RnZtHMrAxGIgu0Mnk0QzVcLr3yhsi5PK6hcmnR5UILr8YHyOIRDZVLY8owYHkLj2eIP5YyoR25gGXzeIZkyEYT/+3yK/8nO5k8piG+rWyXXy1v4dEMSTjbLr4a7T6TRzVkLU4bn6L9cq4oP53ThzRkLWCzJT1vLef69/2jGmq7VKKl6Fsm0dX/7x/P0J6dxbOzMkaKRE95PJ6hdunVfMCbzaMZopfbIGl5I49hqIwFJDqSIKkMkayFAjFeFwqEeDBDZThE3Xk8aohEkwHWBKYoYrwqQjygofLSxJNKLJAQYBkoInypCPCAhtrlVxoiUeEZe8mkKuZ8rZjygIbaQZsuR7MHua1ixreKCQ9oyI6XRkGKFWCNo5py6V8wdoEx1E/38w2U/p0FBHO+Vkx5OEN7cravMNvrMS4b12OsQ7Z5OcMMHstQWZ7QWpI2KmeYwSMa8grLxcoZ/jaPaGivxxipx6jLrLTZy4qyeXRDcisbPcDv84iGaKN0aCngrdbHOJNHMyTR9ai15QwzeURDh0ArD5DLoxqSBVYSH5XPrAPk8YiGPgLNL2f42zyeob0e416Pca/HuGxcj/F0op+DSoQ0L39o8aPyhzY/qMcIYkjKE57PjJ5OUnyvLX8Y4fub2BnfFc2GM8TlCUmiAp4KsD6YM966NI75RgFnSII1+VGxPvJP6xFvLefyeWc5F5ihtqSKTpb48YLNRxaA1byjADQUK2YY4yMLwKblD+EM7fUY93qML/PfkDgMjOA72aQAAAAASUVORK5CYII=";
 const icons = {
+  sun:"M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4",
+  moon:"M21 15A9.5 9.5 0 0 1 9 3a9.5 9.5 0 1 0 12 12Z",
+  prev:"m15 6-6 6 6 6", forward:"m9 6 6 6-6 6",
   heart:"M20 5a5 5 0 0 0-8 2 5 5 0 0 0-8-2c-5 5 1 10 8 16 7-6 13-11 8-16Z",
   spark:"m11 4 2.3 6.7L20 13l-6.7 2.3L11 22l-2.3-6.7L2 13l6.7-2.3zM19 2v6m-3-3h6",
   pen:"M4 16 16 4l4 4L8 20H4zm10-10 4 4",
@@ -349,6 +450,23 @@ const icons = {
 for (const el of document.querySelectorAll("[data-icon]")) {
   el.insertAdjacentHTML("afterbegin", '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[el.dataset.icon]+'"/></svg>');
 }
+const themeButtons = $("theme").querySelectorAll("button");
+function setTheme(value) {
+  document.documentElement.dataset.theme = value;
+  for (const b of themeButtons) b.setAttribute("aria-pressed", b.dataset.theme === value);
+}
+const systemTheme = matchMedia("(prefers-color-scheme:dark)");
+let theme;
+try { theme = localStorage.getItem("yqk.avatar.theme"); } catch {}
+function autoTheme() {
+  setTheme(["dark","light"].includes(theme) ? theme : systemTheme.matches ? "dark" : "light");
+}
+autoTheme();
+systemTheme.addEventListener("change",autoTheme);
+for (const b of themeButtons) b.onclick = () => {
+  setTheme(theme = b.dataset.theme);
+  try { localStorage.setItem("yqk.avatar.theme",theme); } catch {}
+};
 const directions = ["正面","向左","向右","背面","大笑","鼓掌","打 Call","比心","爆米花","震惊","不敢看","哭"];
 directions.forEach((name, n) => $("pose").add(new Option(name, String(n))));
 let width = 48, height = 48, selected = 1, cells = [], copied, ink = 0xed8737ff, replace = ink;
@@ -545,6 +663,7 @@ function scale() {
 function reset(w, h, data, meta) {
   ++fileRequest; ++revision;
   closePhoto();
+  if ($("grade").open) $("grade").close();
   setGuide(null);
   width = w; height = h;
   undo = []; redo = []; copied = null; editing = null;
@@ -1169,6 +1288,118 @@ $("recolor").onclick = () => {
   });
   chooseColor(ink); msg("已替换整套形象中的这个颜色");
 };
+// Preview from the unmodified palette on every drag. HSL is independent of
+// alpha; achromatic pixels have no hue and only respond to lightness.
+function tone(pixel, degrees, saturation, lightness) {
+  const [red,green,blue,alpha] = rgba(pixel);
+  if (!alpha || !(degrees || saturation || lightness)) return pixel;
+  const r=red/255, g=green/255, b=blue/255;
+  const hi=Math.max(r,g,b), lo=Math.min(r,g,b), span=hi-lo;
+  const l=(hi+lo)/2;
+  const adjust = (value, amount) => value + amount/100 * (amount < 0 ? value : 1-value);
+  const s=span ? adjust(span/(1-Math.abs(2*l-1)),saturation) : 0;
+  const h=!span ? 0 : hi===r ? (g-b)/span : hi===g ? (b-r)/span+2 : (r-g)/span+4;
+  const hue=(h+degrees/60+6)%6;
+  const light=adjust(l,lightness), a=s*Math.min(light,1-light);
+  function channel(offset) {
+    const k=(offset+2*hue)%12;
+    return Math.round(255*(light-a*clamp(Math.min(k-3,9-k),-1,1)));
+  }
+  return (channel(0)<<24 | channel(8)<<16 | channel(4)<<8 | alpha) >>> 0;
+}
+const knobs = [$("hue"),$("saturation"),$("lightness")];
+const scopes = $("grade-scope").querySelectorAll("button");
+const looks = $("grade").querySelectorAll("[data-shift]");
+let gradeFrames, gradePreview, gradeColors, fixedColors, remap;
+function gradeScope(scope) {
+  for (const b of scopes) b.setAttribute("aria-pressed",b.dataset.scope===scope);
+  gradeFrames=[]; gradeColors=new Set(); fixedColors=new Set();
+  cells.forEach((frame,i)=>{
+    const target=scope==="all" || (scope==="row" ? Math.floor(i/3)===Math.floor(selected/3) : i===selected);
+    const palette=target ? gradeColors : fixedColors;
+    for (const v of frame) if (v&255) palette.add(v);
+    if (target && frame.some(Boolean)) gradeFrames.push(i);
+  });
+  gradePreview=Math.max(0,gradeFrames.indexOf(selected));
+  updateGrade();
+}
+function gradePair() {
+  const n=gradeFrames[gradePreview]??selected;
+  const frame=cells[n], swatch=[...new Set(frame)].filter(v=>v&255).slice(0,16);
+  draw($("grade-before"),frame);
+  draw($("grade-after"),frame.map(v=>remap.get(v)??v));
+  $("grade-label").textContent=directions[Math.floor(n/3)]+" · 第 "+(1+n%3)+" 帧";
+  $("grade-prev").disabled=$("grade-next").disabled=gradeFrames.length<2;
+  for (const id of ["grade-old","grade-new"]) {
+    $(id).replaceChildren(...swatch.map(v=>{
+      const chip=document.createElement("span");
+      chip.title=chip.style.background=hex(id==="grade-old" ? v : remap.get(v));
+      return chip;
+    }));
+  }
+}
+function updateGrade() {
+  const values=knobs.map(input=>input.valueAsNumber);
+  knobs.forEach((input,i)=>{
+    const label=(values[i]>0?"+":"")+values[i]+(i?"%":"°");
+    $(input.id+"-val").textContent=label;
+    input.setAttribute("aria-valuetext",label);
+  });
+  const hue=30+values[0];
+  $("saturation").style.setProperty("--track","linear-gradient(90deg,#999,hsl("+hue+" 100% 54%))");
+  $("lightness").style.setProperty("--track","linear-gradient(90deg,#111,hsl("+hue+" 80% 50%),white)");
+  for (const b of looks) b.setAttribute("aria-pressed",b.dataset.shift===values.join());
+  remap=new Map();
+  const total=new Set(fixedColors);
+  let different=false;
+  for (const v of gradeColors) {
+    const next=tone(v,...values);
+    remap.set(v,next);
+    total.add(next);
+    if (next!==v) different=true;
+  }
+  const overflow=total.size>64;
+  $("grade-total").dataset.alert=String(overflow);
+  $("grade-total").textContent=!gradeFrames.length ? "范围内没有画面，请换个范围。" :
+    overflow ? "调色后共 "+total.size+" 色，超过 64 色。请调整范围或合并颜色。" :
+    gradeFrames.length+" 帧有画面 · 整套 "+total.size+" / 64 色 · 保留透明度";
+  $("grade-apply").disabled=overflow || !different;
+  gradePair();
+}
+function gradePreset(values) {
+  knobs.forEach((input,i)=>input.value=values[i]);
+  updateGrade();
+}
+for (const input of knobs) input.oninput=updateGrade;
+for (const b of looks) b.onclick=()=>gradePreset(b.dataset.shift.split(","));
+for (const b of scopes) b.onclick=()=>gradeScope(b.dataset.scope);
+for (const [id,delta] of [["grade-prev",-1],["grade-next",1]]) $(id).onclick=()=>{
+  gradePreview=(gradePreview+delta+gradeFrames.length)%gradeFrames.length;
+  gradePair();
+};
+$("grading").onclick=()=>{
+  if (editing || photo || !cells.length) return;
+  ++fileRequest; ++playId;
+  show(selected);
+  $("message").hidden=true;
+  for (const input of knobs) input.value="0";
+  gradeScope("all");
+  $("grade").showModal();
+  $("grade").scrollTop=0;
+};
+$("grade-reset").onclick=()=>gradePreset([0,0,0]);
+$("grade-cancel").onclick=()=>$("grade").close();
+$("grade-apply").onclick=()=>{
+  if (!$("grade").open || $("grade-apply").disabled) return;
+  $("grade").close();
+  operation(()=>{
+    for (const i of gradeFrames) {
+      const frame=cells[i];
+      for (let j=0;j<frame.length;j++) frame[j]=remap.get(frame[j])??frame[j];
+    }
+  });
+  msg("调色已应用到 "+gradeFrames.length+" 帧，按 Ctrl+Z 撤销");
+};
 $("mirror").onclick = () => $("mirror").setAttribute("aria-pressed",mirrored=!mirrored);
 $("grid").onclick = () => $("grid").setAttribute("aria-pressed",$("tile").classList.toggle("grid"));
 $("seat").onclick = () => {
@@ -1218,7 +1449,7 @@ for (const el of document.querySelectorAll(".fields input")) el.oninput=mark;
 // Only a deliberate paste outside the metadata form may open a costume.
 // Ignore other clipboard data, including links and ordinary screenshots.
 document.addEventListener("paste",async e=>{
-  if (photo || editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if ($("grade").open || photo || editing || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   const prefix="YQK-AVATAR-1/", text=e.clipboardData?.getData("text/plain");
   if (!text?.startsWith(prefix)) return;
   e.preventDefault();
@@ -1229,6 +1460,10 @@ document.addEventListener("paste",async e=>{
   } catch(err) { msg("无法打开这张形象图",true); }
 });
 document.addEventListener("keydown",e=>{
+  if ($("grade").open) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s") e.preventDefault();
+    return;
+  }
   if (photo) {
     if (e.key === "Escape") $("cancel-photo").click();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s") e.preventDefault();

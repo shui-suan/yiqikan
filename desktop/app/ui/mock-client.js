@@ -278,7 +278,9 @@
       const own = engine === "mpv", out = {};
       for (const key of ["public_lists", "queue_labels"]) out[key] = true;
       for (const key of ["series", "video_color", "track_preferences", "subtitle_encoding"]) out[key] = own;
-      for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "sub_delay", "subtitles", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
+      for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
+      out.subtitles = own || ["vlc", "mpc-hc", "mpc-be"].includes(engine);
+      out.sub_delay = own || engine === "vlc";
       for (const key of ["hwdec", "chapters", "video_view", "frame_step", "ab_loop", "share_text"]) out[key] = own;
       for (const key of ["secondary_subtitle", "audio_file", "screenshot", "loudness"]) out[key] = own;
       for (const key of ["playlist_import", "next_episode"]) out[key] = true;
@@ -854,6 +856,18 @@
         pushQueue();
         return { cancelled: false, added: 3, duplicates: 1, total: sim.queue.length, rev: sim.queueRev };
       }
+      if (type === "link.preview") {
+        // Standalone preview only. Real extraction, validation and token binding run in the bridge.
+        const refs = p.text.match(/https?:\/\/b23\.tv\/[a-z0-9_-]+|\bBV[a-z0-9]{10}\b/gi) || [];
+        const items = [...new Set(refs)].map((ref, i) => ({
+          url: ref.startsWith("http") ? ref : "https://www.bilibili.com/video/" + ref + "/",
+          index: i + 1, short: ref.startsWith("http"), trusted: !ref.startsWith("http")
+        }));
+        if (!items.length) throw { code: "INVALID_MEDIA", message: "未识别到可用的公开视频链接" };
+        return { token: "preview-links", count: items.length, items, duplicates: refs.length - items.length,
+          skipped: 0, room_session: makeRoomPayload().room_session, can_share: true };
+      }
+      if (type === "link.add") return p.target === "room" ? { submitted: p.indices.length } : { added: p.indices.length };
       if (type === "link.extract") {
         const found = p.text.match(/https?:\/\/[^\s，。！？）】」]+/g) || [], bv = /BV[\da-zA-Z]{10}/.exec(p.text);
         if (found.length > 1) throw { code: "MULTIPLE_LINKS", message: "检测到多个链接，请一次粘贴一个" };
@@ -1260,11 +1274,12 @@
           c.second = p.id;
         } else if (type === "control.subtitle") {
           if (p.entry !== sim.playback.entry) throw { code: "STALE_MEDIA", message: "影片已切换或尚未就绪" };
-          if ("id" in p) Object.assign(c, { id: p.id, delay: 0 });
+          if ("id" in p) Object.assign(c, { id: p.id, delay: 0, visible: true });
           else if ("visible" in p) c.visible = p.visible;
           else c.delay = p.reset ? 0 : Number(("step" in p ? c.delay + p.step : p.delay).toFixed(3));
         }
-        return { entry: sim.playback.entry, visible: c.visible, can_delay: true, delay: c.delay, secondary_id: c.second ?? null, secondary_blocked: Boolean(sim.danmakuOn), tracks: [["chi", "ass"], ["jpn", "subrip"]].map(function (t, i) {
+        const can_delay = !sim.engine || sim.engine === "mpv" || (sim.engine === "vlc" && c.visible);
+        return { entry: sim.playback.entry, visible: c.visible, can_delay, delay: c.delay, secondary_id: c.second ?? null, secondary_blocked: Boolean(sim.danmakuOn), tracks: [["chi", "ass"], ["jpn", "subrip"]].map(function (t, i) {
           return { id: i + 1, selected: c.id === i + 1, secondary: c.second === i + 1, language: t[0], codec: t[1], external: false }; }) };
       }
       if (type.startsWith("bookmark.")) {

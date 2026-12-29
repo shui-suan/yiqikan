@@ -922,19 +922,25 @@ class QueueStore:
                 added += 1
         return dict(added=added, duplicates=len(prepared) - added, total=len(items), rev=data["rev"])
 
-    def add_batch(self, rows, *, group="", tags=()):
+    def add_batch(self, rows, *, group="", tags=(), shared_links=False):
         """Append selected public videos once, atomically, without changing playback."""
         from .public_list import MAX_ITEMS as BATCH_LIMIT, public_url, safe_title
+        if shared_links:
+            from .share_text import batch_url
+            check_url = batch_url
+        else:
+            check_url = public_url
         fields = dict(group=_label(group, group=True), tags=_tags(tags))
         if not isinstance(rows, list) or not 1 <= len(rows) <= BATCH_LIMIT:
             raise BridgeError("BAD_REQUEST", "请选择 1 至 %d 集" % BATCH_LIMIT)
         prepared = []
         for row in rows:
-            url = public_url(row.get("url")) if isinstance(row, dict) else None
+            url = check_url(row.get("url")) if isinstance(row, dict) else None
             if not url:
                 raise BridgeError("INVALID_LIST", "片单中有不支持的公开网址")
             item = make_item(dict(input=url, title=safe_title(row.get("title"), None),
-                                  dur=row.get("duration")), allow_path=False)
+                                  dur=row.get("duration"), start_pos=row.get("start_pos") if shared_links else 0),
+                             allow_path=False)
             _set_labels(item, fields)
             prepared.append(item)
         ids, deduped = [], []
@@ -943,7 +949,7 @@ class QueueStore:
             known = {}
             for old in items:
                 if old.get("kind") == "url":
-                    known.setdefault(public_url(old["uri"]), old["id"])
+                    known.setdefault(check_url(old["uri"]), old["id"])
             for item in prepared:
                 key = item["uri"]
                 if key in known:

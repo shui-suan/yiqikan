@@ -30,7 +30,7 @@ def create_remote(kind, path):
     if kind == "vlc":
         return _Vlc(path)
     if kind in ("mpc-hc", "mpc-be"):
-        return _Mpc(path)
+        return _Mpc(path, be=kind == "mpc-be")
     raise ValueError("不支持的播放器")
 
 
@@ -140,6 +140,72 @@ class _Child:
                     position=0., duration=0., rate=1., volume=self.volume, muted=self.muted)
 
 
+# VLC 3's stock HTTP status exposes the subtitle delay but not the
+# selected track. Use the bundled HTTP module with two fixed templates in
+# this process's own web root. Only the subtitle query adds read-only
+# spu-es values. No script, path or command is supplied by the web view.
+_VLC_STATUS = """<?vlc
+local h = require "httprequests"
+local allowed = {in_play=true, pl_stop=true, pl_empty=true, pl_forcepause=true,
+                 pl_forceresume=true, seek=true, volume=true, rate=true,
+                 audiodelay=true, subdelay=true, subtitle_track=true}
+if allowed[_GET["command"]] then h.processcommands() end
+local s = h.getstatus(false)
+if _GET["subs"] == "1" then
+    local i = vlc.object.input()
+    if i then
+        s.spu_ids, s.spu_names = vlc.var.get_list(i, "spu-es")
+        s.spu = vlc.var.get(i, "spu-es")
+    end
+end
+h.printTableAsJson(s)
+?>"""
+_VLC_PLAYLIST = """<?vlc
+local h = require "httprequests"
+h.printTableAsJson(h.playlisttable())
+?>"""
+
+_LANGUAGES = {"english": "eng", "chinese": "zho", "japanese": "jpn", "korean": "kor",
+              "german": "deu", "french": "fra", "spanish": "spa", "russian": "rus",
+              "italian": "ita", "portuguese": "por", "cantonese": "yue", "mandarin": "cmn",
+              "中文": "zho", "英语": "eng", "日语": "jpn", "韩语": "kor", "简体中文": "zho",
+              "繁體中文": "zho", "日本語": "jpn", "英語": "eng"}
+
+
+def _subtitle_row(i, label, selected):
+    # Player labels may be arbitrary text, paths or URLs. Return only
+    # known language codes, never the player's own title or a filename.
+    lang = ""
+    for tag in re.findall(r"[\[(]([^\[\]()]{1,24})[\])]", label):
+        name = tag.lower()
+        if name in _LANGUAGES.values() or name == "chi":
+            lang = name
+            break
+        if name in _LANGUAGES:
+            lang = _LANGUAGES[name]
+    if not lang:
+        lang = _LANGUAGES.get(re.split(r"[,\s]", label.lower(), maxsplit=1)[0], "")
+    return dict(type="sub", id=i, lang=lang, selected=selected)
+
+
+def _vlc_subtitles(data):
+    ids, labels, current = data.get("spu_ids"), data.get("spu_names"), data.get("spu")
+    if (type(ids) is not list or type(labels) is not list or len(ids) != len(labels)
+            or len(ids) > 129 or type(current) is not int
+            or any(type(i) is not int or not -1 <= i <= 0x7fffffff for i in ids)
+            or any(type(s) is not str or len(s) > 2048 for s in labels)
+            or len(set(ids)) != len(ids) or (current != -1 and current not in ids)):
+        raise ConnectionError("VLC 未提供可确认的字幕列表")
+    # IDs sent to the desktop are dense and one-based, like MPC.
+    rows = {}
+    for native, label in zip(ids, labels):
+        if native != -1:
+            rows[native] = _subtitle_row(len(rows) + 1, label, native == current)
+    if len(rows) > 128:
+        raise ConnectionError("VLC 字幕轨过多")
+    return rows
+
+
 class _Vlc(_Child):
     def __init__(self, path):
         super().__init__(path)
@@ -147,7 +213,7 @@ class _Vlc(_Child):
         self._target = self._item = None
         self._duration = 0.0
         self._seek_sample = self._precise_length = None
-        self._auth = None
+        self._auth = self._web = None
 
     async def start(self):
         with socket.socket() as sock:
@@ -155,11 +221,18 @@ class _Vlc(_Child):
             self._port = sock.getsockname()[1]
         password = secrets.token_hex(24)
         self._auth = "Basic " + base64.b64encode((":" + password).encode()).decode()
-        self._launch(self.path, "--ignore-config", "--no-one-instance",
-                     "--intf=dummy", "--extraintf=http", "--http-host=127.0.0.1",
-                     "--http-port=%d" % self._port, "--http-password=" + password,
-                     "--no-media-library", "--no-volume-save", "--no-video-title-show", "--quiet")
         try:
+            self._web = tempfile.TemporaryDirectory(prefix="yiqikan-vlc-")
+            root = Path(self._web.name)
+            requests = root / "requests"
+            requests.mkdir()
+            (requests / "status.json").write_text(_VLC_STATUS, encoding="ascii")
+            (requests / "playlist.json").write_text(_VLC_PLAYLIST, encoding="ascii")
+            self._launch(self.path, "--ignore-config", "--no-one-instance",
+                         "--intf=dummy", "--extraintf=http", "--http-host=127.0.0.1",
+                         "--http-port=%d" % self._port, "--http-password=" + password,
+                         "--http-src=" + root.as_posix(),
+                         "--no-media-library", "--no-volume-save", "--no-video-title-show", "--quiet")
             deadline = asyncio.get_running_loop().time() + 12
             while True:
                 self._check()
@@ -290,6 +363,39 @@ class _Vlc(_Child):
             raise ConnectionError("播放器未确认延迟调整")
         return actual
 
+    async def subtitle_tracks(self, target=None, delay=None):
+        async def read():
+            self._check()
+            data = await _worker(self._request, "status.json?subs=1")
+            if (not self._target or data.get("state") not in ("playing", "paused")
+                    or not await self._verify(data.get("currentplid"))):
+                raise ConnectionError("影片已切换")
+            value = data.get("subtitledelay")
+            if type(value) not in (int, float) or not -30 <= value <= 30:
+                value = None
+            return _vlc_subtitles(data), value
+
+        rows, value = await read()
+        if target is not None:
+            if type(target) is not int or not 0 <= target <= len(rows) or delay is not None:
+                raise ValueError("无效的字幕轨")
+            native = list(rows)[target - 1] if target else -1
+            await self._command("subtitle_track", val=native)
+            confirmed, value = await read()
+            if list(confirmed) != list(rows) or any(r["selected"] != (i == native) for i, r in confirmed.items()):
+                raise ConnectionError("VLC 未确认切换字幕")
+            rows = confirmed
+        elif delay is not None:
+            if type(delay) not in (float, int) or not -30 <= delay <= 30 or value is None:
+                raise ValueError("无效的字幕延迟")
+            if not any(r["selected"] for r in rows.values()):
+                raise ConnectionError("请先选择字幕")
+            await self._command("subdelay", val="%.3f" % delay)
+            confirmed, value = await read()
+            if rows != confirmed or value is None or abs(value - delay) > .0005:
+                raise ConnectionError("VLC 未确认字幕延迟")
+        return list(rows.values()), value
+
     async def seek(self, seconds):
         seconds = _number(seconds)
         self._seek_sample = None
@@ -317,8 +423,13 @@ class _Vlc(_Child):
         await self._command("pl_empty")
 
     async def close(self):
-        await super().close()
-        self._auth = None
+        try:
+            await super().close()
+        finally:
+            self._auth = None
+            if self._web:
+                self._web.cleanup()
+                self._web = None
 
 
 def _portable_copy(exe, target):
@@ -477,9 +588,33 @@ def _mpc_audio(value):
     return tracks
 
 
+def _mpc_subtitles(value, be):
+    if value in ("-1", "-2"):
+        return []
+    parts = re.split(r"(?<!\\)\|", value)
+    if not 1 <= len(parts) <= 130 or any(not s or len(s) > 2048 for s in parts):
+        return None
+    # Disabled: HC appends -1; BE omits the selected-index field entirely.
+    if re.fullmatch(r"-1|[0-9]{1,3}", parts[-1]):
+        current = int(parts.pop())
+        if not parts or current >= len(parts):
+            return None
+    elif be:
+        current = -1
+    else:
+        return None
+    # LAV adds a final synthetic off option on HC. Keep other indices intact.
+    if not be and parts[-1] == "S: No subtitles":
+        parts.pop()
+    if len(parts) > 128:
+        return None
+    return [_subtitle_row(i + 1, label, i == current) for i, label in enumerate(parts)]
+
+
 class _Mpc(_Child):
-    def __init__(self, path):
+    def __init__(self, path, *, be=False):
         super().__init__(path)
+        self._be = be
         self._folder = self._window = self._peer = None
         self._audio_api = False
         self._level = self.volume
@@ -492,7 +627,7 @@ class _Mpc(_Child):
         self.rate = 1.0
         self._target = None
         self._verified = None
-        self._audio = None
+        self._audio = self._subs = None
 
     async def start(self):
         if os.name != "nt":
@@ -548,6 +683,8 @@ class _Mpc(_Child):
                 self.ended = False
         elif command == 0x50000003:  # NOWPLAYING, metadata may contain escaped |
             self.duration = _number(value.rsplit("|", 1)[-1].replace(",", "."))
+        elif command == 0x50000004:  # LISTSUBTITLETRACKS
+            self._subs = _mpc_subtitles(value, self._be)
         elif command == 0x50000005:  # AUDIOTRACKS
             self._audio = _mpc_audio(value)
         elif command == 0x50000006:  # PLAYLIST: files | selected index
@@ -615,6 +752,27 @@ class _Mpc(_Child):
             if target > len(tracks) or not tracks[target - 1]["selected"]:
                 raise ConnectionError("播放器未确认切换音轨")
         return tracks
+
+    async def subtitle_tracks(self, target=None, delay=None):
+        async def read():
+            self._subs = None
+            await self._send(0xA0003000)  # GETSUBTITLETRACKS
+            if not self.loaded or not self._verified or self._subs is None:
+                raise ConnectionError("播放器没有可确认的字幕列表")
+            return self._subs
+
+        if delay is not None:
+            raise ValueError("此播放器无法确认字幕延迟")
+        tracks = await read()
+        if target is not None:
+            if type(target) is not int or not 0 <= target <= len(tracks):
+                raise ValueError("无效的字幕轨")
+            await self._send(0xA0002005, str(target - 1))  # SETSUBTITLETRACK, -1 disables
+            confirmed = await read()
+            if len(tracks) != len(confirmed) or any(t["selected"] != (t["id"] == target) for t in confirmed):
+                raise ConnectionError("播放器未确认切换字幕")
+            tracks = confirmed
+        return tracks, None
 
     async def seek(self, seconds):
         target = _number(seconds)

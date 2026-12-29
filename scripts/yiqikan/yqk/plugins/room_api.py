@@ -956,6 +956,9 @@ class RoomApi:
         """
         self._check_session({"room_session": session})
         items = [{"kind": "url", "uri": row["url"]} for row in rows]
+        for row, item in zip(rows, items):
+            if row.get("start_pos"):
+                item["start_pos"] = row["start_pos"]
         msg = {"t": "pl_add", "items": items, "select": False, "queue_only": True}
         # Retain every URL even for 200 long Chinese titles in a 64 KiB frame.
         # Budget the JSON-escaped title bytes fairly and never split a batch.

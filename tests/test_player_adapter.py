@@ -74,7 +74,9 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(capabilities(name)["next_episode"])
             self.assertEqual(capabilities(name)["audio_tracks"], name != "vlc")
             self.assertEqual(capabilities(name)["audio_delay"], name == "vlc")
-            self.assertFalse(capabilities(name)["sub_delay"])
+            self.assertTrue(capabilities(name)["subtitles"])
+            self.assertEqual(capabilities(name)["sub_delay"], name == "vlc")
+            self.assertFalse(capabilities(name)["secondary_subtitle"])
             self.assertFalse(capabilities(name)["online_video"])
             self.assertFalse(capabilities(name)["track_preferences"])
             self.assertFalse(capabilities(name)["subtitle_encoding"])
@@ -140,6 +142,70 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.p.get("aid"))
         self.assertFalse(await self.p.set("file-local-options/aid", 1))
         self.assertFalse(await self.p.set("audio-delay", .05))
+
+    async def test_external_subtitle_selection_is_private_and_bound_to_item(self):
+        await self.open()
+        with self.assertRaises(MpvError):
+            await self.p.command("companion_subtitles", 1, None, None, None)
+        self.native.subtitle_tracks.assert_not_called()
+        await self.p._sample()
+        b = Bridge(self.p.path, Config({}), data_dir=str(self.root), adapter=self.p)
+        b.entry = 1
+        b.m.update(path=str(self.movie), duration=40.)
+        selected, delay = 0, 0.
+
+        async def subtitles(target=None, value=None):
+            nonlocal selected, delay
+            if target is not None:
+                selected = target
+            if value is not None:
+                delay = value
+            return [dict(id=i, type="sub", selected=i == selected, title="private", lang="eng")
+                    for i in (1, 2)], delay
+
+        self.native.subtitle_tracks.side_effect = subtitles
+        async def request(kind="subtitle", **payload):
+            return await b.command("control." + kind, payload, "entry:desktop")
+
+        with self.assertRaises(BridgeError):
+            await b.command("control.subtitles", {}, "entry:browser-ext")
+        for payload in (dict(entry=2, id=1), dict(entry=1, id=True), dict(entry=1, path="x.srt"),
+                        dict(entry=1, encoding="gbk", id=1), dict(entry=1, visible=1)):
+            with self.assertRaises(BridgeError):
+                await request(**payload)
+        self.native.subtitle_tracks.assert_not_called()
+        data = await request("subtitles")
+        self.assertFalse(data["visible"] or data["can_delay"])
+        self.assertNotIn("private", json.dumps(data))
+        with self.assertRaises(BridgeError):
+            await request(entry=1, id=3)
+        data = await request(entry=1, id=2)
+        self.assertTrue(data["visible"] and data["can_delay"] and data["tracks"][1]["selected"])
+        self.assertEqual((await request(entry=1, step=-.125))["delay"], -.125)
+        self.assertEqual((await request(entry=1, reset=True))["delay"], 0)
+        with self.assertRaises(BridgeError):
+            await request(entry=1, delay=True)
+        data = await request(entry=1, visible=False)
+        self.assertFalse(data["visible"] or data["can_delay"])
+        self.assertTrue(data["tracks"][1]["selected"])
+        self.assertEqual(selected, 0)
+        self.assertTrue((await request(entry=1, visible=True))["visible"])
+        self.assertEqual(selected, 2)
+        await request(entry=1, visible=False)
+        await self.p.command("loadfile", str(self.movie), "replace")
+        await self.p._sample()
+        b.entry = 2
+        data = await request("subtitles")
+        self.assertFalse(any(row["selected"] for row in data["tracks"]))
+        with self.assertRaises(MpvError):
+            await self.p.command("companion_subtitles", 1, 2, None, None)
+        self.assertEqual(selected, 0)
+        self.p.engine = "mpc-hc"
+        b.capabilities = capabilities("mpc-hc")
+        self.assertFalse((await request(entry=2, id=2))["can_delay"])
+        with self.assertRaises(BridgeError) as err:
+            await request(entry=2, delay=.25)
+        self.assertEqual(err.exception.code, "PLAYER_UNSUPPORTED")
 
     async def test_replacement_and_late_state(self):
         await self.open()

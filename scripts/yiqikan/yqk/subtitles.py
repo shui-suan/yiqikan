@@ -565,6 +565,50 @@ def _display(bridge, track, selected, secondary):
             "encoding": caption.encoding if caption else "", "converted": bool(caption and caption.converted)}
 
 
+async def _companion(bridge, kind, payload, entry, path):
+    """Only built-in tracks. No file, encoding, secondary slot, or metadata forwarding."""
+    keys = set(payload) - {"entry"}
+    if kind == "control.subtitles":
+        if payload:
+            raise BridgeError("BAD_REQUEST", "读取字幕无需参数")
+    elif kind != "control.subtitle":
+        raise BridgeError("PLAYER_UNSUPPORTED", "当前播放器仅支持选择内置字幕")
+    elif keys in ({"delay"}, {"step"}, {"reset"}):
+        if not bridge.capabilities.get("sub_delay"):
+            raise BridgeError("PLAYER_UNSUPPORTED", "此播放器无法确认字幕时间，请在播放器中调整")
+    elif not ((keys == {"id"} and type(payload["id"]) is int)
+              or (keys == {"visible"} and type(payload["visible"]) is bool)):
+        raise BridgeError("BAD_REQUEST", "无效的字幕轨或时间调整")
+
+    async def native(target=None, delay=None, hiding=None):
+        await _current(bridge, entry, path)
+        raw, selected, visible, value = await bridge.mpv.command(
+            "companion_subtitles", entry, target, delay, hiding)
+        await _current(bridge, entry, path)
+        return _by_type(raw, "sub"), selected, visible, as_number(value)
+
+    tracks, selected, visible, delay = await native()
+    if keys:
+        if keys == {"id"}:
+            if payload["id"] not in tracks:
+                raise BridgeError("BAD_REQUEST", "无效的字幕轨")
+            tracks, selected, visible, delay = await native(target=payload["id"])
+        elif selected not in tracks:
+            raise BridgeError("NO_SUBTITLE", "请先选择内置字幕")
+        elif keys == {"visible"}:
+            if visible != payload["visible"]:
+                tracks, selected, visible, delay = await native(
+                    target=selected if payload["visible"] else 0, hiding=selected)
+        else:
+            if not visible or delay is None:
+                raise BridgeError("NO_SUBTITLE", "请先显示字幕并确认播放器支持时间调整")
+            tracks, selected, visible, delay = await native(delay=_delay(keys, payload, delay))
+    return {"entry": entry, "visible": visible, "delay": round(delay or 0, 3),
+            "can_delay": visible and delay is not None and bool(bridge.capabilities.get("sub_delay")),
+            "secondary_id": None, "secondary_blocked": False, "encoding": "", "converted": False,
+            "tracks": [_display(bridge, t, selected, None) for t in tracks.values()]}
+
+
 async def _control(bridge, kind, payload, local_names):
     mpv, entry, source = bridge.mpv, bridge.entry, bridge.m.get("path")
     if type(entry) is not int or not source or bridge.loading or bridge._short_open:
@@ -575,6 +619,11 @@ async def _control(bridge, kind, payload, local_names):
         raise BridgeError("STALE_MEDIA", "已切换影片，请重新选择轨道")
     if kind in ("control.audio_tracks", "control.audio_track", "control.audio_file"):
         return await _audio(bridge, kind, payload, entry, source, local_names)
+    if getattr(bridge, "engine", "mpv") != "mpv":
+        try:
+            return await _companion(bridge, kind, payload, entry, source)
+        except MpvError:
+            raise BridgeError("SUBTITLE_FAILED", "播放器未确认字幕轨或调整结果，请在播放器中查看") from None
     try:
         primary_overlay = any(not layer.secondary for layer in bridge._overlays.values())
         secondary = await mpv.get("secondary-sid")

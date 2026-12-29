@@ -15,7 +15,8 @@ from .mpvipc import MpvError, MpvIpc
 def capabilities(engine):
     embedded = engine == "mpv"
     return dict(embedded_video=embedded, hall=embedded, audio_filter=embedded,
-                video_color=embedded, subtitle_style=embedded, sub_delay=embedded, subtitles=embedded,
+                video_color=embedded, subtitle_style=embedded, sub_delay=embedded or engine == "vlc",
+                subtitles=embedded or engine in ("vlc", "mpc-hc", "mpc-be"),
                 audio_tracks=embedded or engine in ("mpc-hc", "mpc-be"), audio_delay=embedded or engine == "vlc",
                 track_preferences=embedded, subtitle_encoding=embedded,
                 preview_frames=embedded, live=embedded,
@@ -54,6 +55,7 @@ class ExternalAdapter:
                        "paused-for-cache": False, "vid": False, "eof-reached": False}
         self._remote = self._poller = None
         self._entry = 0
+        self._hidden_sid = None
         self._pending = self._media = None
         self._start = 0.
         self._errors = 0
@@ -125,6 +127,7 @@ class ExternalAdapter:
             return
         self._deadline = None
         self._media = self._pending = self.confirmed_position = None
+        self._hidden_sid = None
         self._emit("end-file", playlist_entry_id=self._entry, reason=reason)
         for field in ("path", "time-pos", "duration", "file-size", "playlist-pos", "playlist/0/id", "aid"):
             self._update(field, None)
@@ -189,6 +192,20 @@ class ExternalAdapter:
 
     async def _command(self, op, args):
         if self._remote and self._media and not self._pending:
+            if op == "companion_subtitles":
+                entry, target, delay, hiding = args
+                if (entry != self._entry or self._state["eof-reached"]
+                        or (delay is not None and self.engine != "vlc")):
+                    raise MpvError("当前影片不支持调整字幕")
+                tracks, value = await self._remote.subtitle_tracks(target, delay)
+                selected = next((t["id"] for t in tracks if t["selected"]), None)
+                if target == 0:
+                    self._hidden_sid = hiding
+                if selected is not None or not any(t["id"] == self._hidden_sid for t in tracks):
+                    self._hidden_sid = None
+                # Native off deselects every track. Keep the user's explicit
+                # hide choice for restoring this item only, never guess a track.
+                return tracks, selected or self._hidden_sid, selected is not None, value
             if self.engine == "vlc":
                 if op == "get_property" and args == ("audio-delay",):
                     return await self._remote.audio_delay()

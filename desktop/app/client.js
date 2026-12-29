@@ -184,6 +184,12 @@
       return result;
     }
     if (type === "open") checkUrl(payload.input);
+    if (type === "link.add" && payload.target === "room") {
+      const { drawer, room } = ui.getState();
+      if (!payload.room_session || drawer?.session !== payload.room_session || !room.active ||
+          room.connecting || room.session !== payload.room_session) throw failure("STALE_ROOM", "请重新确认当前房间");
+      if (room.canControl === false) throw failure("FORBIDDEN", "当前仅房主可批量分享");
+    }
     if (type === "queue.add") payload.items.forEach(item => checkUrl(item.input));
     if (type === "plugin.call" && payload.plugin_id === "sync") return roomRequest(payload.action, payload.args);
     if (ui && (/^control\.(?:seek|pause|toggle_pause|play|rate|live_edge)$/.test(type) ||
@@ -495,6 +501,15 @@
   /** 整段分享文案：取出网址填进链接窗口，放不放、加到哪照旧由人点。 */
   async function openShared(text) {
     try {
+      if (window.YqkLinks.multiple(text)) {
+        if (text.length > 16384) return toast("分享文案过长，请分批粘贴", "warn");
+        const result = await request("link.preview", { text });
+        if (!ui.getState().drawer) {
+          ui.openUrlWithValue(result.items[0].url);
+          window.YqkLinks.showBatch(document.getElementById("yqk-url-input"), result);
+        }
+        return;
+      }
       const { url } = await request("link.extract", { text });
       if (!ui.getState().drawer) ui.openUrlWithValue(url);
     } catch (err) { toast(err.message, "warn"); }
@@ -503,8 +518,8 @@
     if (!online || !ui || e.defaultPrevented || editing(e) || ui.getState().drawer) return;
     const text = e.clipboardData?.getData("text/plain").trim() || "";
     if (/^YQK4-/i.test(text) && !ui.getState().room.active) ui.openJoinWithInvite(text);
-    else if (mediaUrl(text)) ui.openUrlWithValue(text);
     else if (able("share_text") && shared(text)) openShared(text);
+    else if (mediaUrl(text)) ui.openUrlWithValue(text);
     else return;
     e.preventDefault();
   });
