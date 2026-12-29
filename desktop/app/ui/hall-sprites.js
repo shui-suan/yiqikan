@@ -9,16 +9,17 @@
   const valid = art => typeof art === "string" && /^[0-9a-f]{32}$/.test(art);
   function fromCanvas(img, rows, pixels) {
     const w = img.width / 3, h = img.height / rows;
-    const present = [];
+    const present = [], tops = Array(rows).fill(h);        // tops：每个动作三格里，最高的点在第几行
     for (let i = 0; i < rows * 3; ++i) {
       let found = false;
       for (let y = 0; !found && y < h; ++y) {
         const start = (Math.floor(i / 3) * h + y) * img.width + (i % 3) * w;
         for (let x = 0; x < w; x++) if (pixels[start + x] >>> 24) { found = true; break; }
+        if (found) tops[Math.floor(i / 3)] = Math.min(tops[Math.floor(i / 3)], y);
       }
       present.push(found);
     }
-    return { img, w, h, rows, present, pixels, extra: rows > 12 };
+    return { img, w, h, rows, present, tops, pixels, extra: rows > 12 };
   }
   /** more：多画眯眼、眨眼、打盹三格，只给自带的形象在本机演。 */
   function compose(recipe, more) {
@@ -66,13 +67,16 @@
     if (s.present[1]) return 1;
     return Math.max(0, s.present.indexOf(true));
   }
-  /** 画到 side 见方的地方：只按整数倍放大，放不下就取上半身。g 可以带缩放。 */
+  /** 画到 side 见方的地方：只按整数倍放大，放不下就取上半身。g 可以带缩放。
+   *  耳朵、帽尖顶得高的，取图往上让几行，别把头顶切平。返回让了几行。 */
   function paint(g, sprite, index, cx, cy, side) {
     const { img, w, h } = sprite, k = g.getTransform().a || 1, room = side * k;
     const cw = Math.min(w, Math.max(16, Math.round(w * .78))), ch = Math.min(h, Math.round(h * .78)), n = Math.max(1, Math.floor(room / Math.max(cw, ch) + .08));
     const dx = cw * n / k, dy = ch * n / k, at = v => Math.round(v * k) / k;
+    const row = Math.floor(index / 3), skip = Math.round((h - ch) * .3), top = Math.min(skip, sprite.tops[row]);
     g.imageSmoothingEnabled = false;
-    g.drawImage(img, index % 3 * w + Math.floor((w - cw) / 2), Math.floor(index / 3) * h + Math.round((h - ch) * .3), cw, ch, at(cx - dx / 2), at(cy - dy / 2), dx, dy);
+    g.drawImage(img, index % 3 * w + Math.floor((w - cw) / 2), row * h + top, cw, ch, at(cx - dx / 2), at(cy - dy / 2), dx, dy);
+    return skip - top;
   }
   function preview(canvas, sprite, row = 0, col = 1) {
     const n = canvas.width = canvas.height = Math.max(sprite.w, sprite.h), i = cell(sprite, row, col);
@@ -121,8 +125,8 @@
     g.save();
     if (id === "cheer") {                                  // seen from behind on stage: as an icon show the face and two glow sticks
       const c = global.YqkPixel.sprite("cheer"), k = g.getTransform().a || 1, n = Math.max(1,Math.floor(side*k/37 + .08)) / k, at = v => Math.round(v*k)/k;
-      paint(g,sprite,cell(sprite,0),cx,cy,side);
-      g.drawImage(c, at(cx - c.width*n/2), at(cy + (step === undefined ? 5 : 4 + step)*n), c.width*n, c.height*n);
+      const lift = paint(g,sprite,cell(sprite,0),cx,cy,side);
+      g.drawImage(c, at(cx - c.width*n/2), at(cy + (lift + (step === undefined ? 5 : 4 + step))*n), c.width*n, c.height*n);
     } else paint(g,sprite,cellIndex,cx,cy,side);
     g.restore();
     return true;

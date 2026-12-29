@@ -228,6 +228,13 @@ test("从市场穿上要确认，四向行走图没有动作时仍能辨认轮�
     const s=await YqkSprites.decode(png),d=document.createElement("canvas").getContext("2d");
     return [s.rows,YqkSprites.reaction(d,s,"laugh",24,24,48)];
   },png),[4,false]);
+  // 兔耳朵顶到格子上沿，缩成小图标也要留全
+  assert.deepEqual(await p.evaluate(()=>{
+    const s=YqkSprites.preset({kind:"bunny",hue:25}),d=Object.assign(document.createElement("canvas"),{width:37,height:37}).getContext("2d");
+    YqkSprites.reaction(d,s,"laugh",18.5,18.5,37);
+    const line=(g,x,y)=>g.getImageData(x,y,37,1).data.join();
+    return [s.tops[4],line(d,0,0)===line(s.img.getContext("2d"),s.w+5,4*s.h)];
+  }),[0,true]);
 });
 
 test("朋友从中间离开或加座、切换坐席和缩放时图格不相穿，默契字样不压着人、也不进画面",{timeout:60000},async t=>{
