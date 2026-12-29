@@ -192,6 +192,7 @@
       const list = [], cinema = shell.classList.contains("cinema"), closing = shell.classList.contains("tucking"), room = shell.classList.contains("hall-room");
       const bars = { top: 0, bottom: 0 };
       for (const el of shell.querySelectorAll(OVER)) {
+        if (el.hasAttribute("data-await-paint")) continue;
         if (slot.contains(el) || (closing && el.dataset.float === "ear")) continue;
         const r = el.getBoundingClientRect(), x = r.left - box.x, y = r.top - box.y;
         if (!r.width || !r.height || x >= box.w || y >= box.h || x + r.width <= 0 || y + r.height <= 0) continue;

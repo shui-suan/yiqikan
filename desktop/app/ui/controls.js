@@ -106,6 +106,19 @@
     const net = window.YqkNetcheck?.create({ st, client, icon, showToast });
     let audio = { entry: null, tracks: [] }, alone = false;
     const layout = () => shell.dispatchEvent(new Event("yqk-layout", { bubbles: true }));
+    // window.video 可比同一帧的 WebView2 内容先到宿主。让新浮层在 mpv
+    // 背后先画出来，再通知原生窗口和放映厅一起开孔。切页不重复遮住菜单。
+    let revealId = 0;
+    function revealTool(el) {
+      if (!el.hidden) return;
+      const id = el.dataset.awaitPaint = String(++revealId);
+      el.hidden = false;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (el.dataset.awaitPaint !== id) return;
+        delete el.dataset.awaitPaint;
+        if (el.isConnected && !el.hidden) layout();
+      }));
+    }
     const fail = err => showToast("error", err?.message || "暂时无法调节");
     const mode = (kind, enabled) => client.request("window." + kind, { enabled }).catch(fail);
     const controls = (kind, data) => client.request("control." + kind, data);
@@ -928,7 +941,7 @@
         '<button type="button" class="yqk-btn sm icon" data-action="close" aria-label="关闭设置">' + icon("close", 14) + '</button></div>' + body;
       panel.setAttribute("aria-label", textTracks && !co() ? "弹幕、字幕、声音和校准" : titles[kind]);
       tabs();
-      panel.hidden = false;
+      revealTool(panel);
       if (kind === "hall") hall().bind(panel);
       else for (const input of panel.querySelectorAll("input[type=range]")) {
         input.dataset.initial = input.value;
@@ -1004,7 +1017,7 @@
     }
     // Brightness on the left half of the picture, volume on the right half. Centered for notices.
     function flashMeter(ms) {
-      meter.hidden = false;
+      revealTool(meter);
       const r = slot.getBoundingClientRect(), side = meter.dataset.side;
       const w = meter.offsetWidth, h = meter.offsetHeight;
       const gap = Math.min(72, r.width / 12);          // 给画面两侧的锁和拉耳让出位置

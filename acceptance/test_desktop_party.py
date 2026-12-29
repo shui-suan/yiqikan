@@ -1,5 +1,6 @@
 """双端中场休息、宾果与单窗跨集实测。只在隔离目录下使用测试片。"""
 import asyncio
+import os
 import shutil
 import sys
 import tempfile
@@ -18,6 +19,44 @@ from test_desktop_tools import near, press, value
 async def snap(page, name):
     await asyncio.sleep(.38)
     keep(page, name)
+
+
+async def check_chapter_frame(page):
+    # HWND clipping and WebView2 painting are independent. Check actual ink inside
+    # the text runs, not the corners, the underlying video, or the DOM alone.
+    boxes = await page.until("""(() => {
+      const t=q('#yqk-tools'), m=q('#yqk-meter');
+      if (!t.offsetWidth || !m.offsetWidth || m.textContent!=='已记住，只在本机提示' ||
+          [t,m].some(el=>Number(getComputedStyle(el).opacity)<.99)) return false;
+      return [t.querySelector('.series-setting strong'), t.querySelector('[data-series=now]'),
+              t.querySelector('.series-setting b'), m].map(el=>{
+        const range=document.createRange();
+        range.selectNodeContents(el);
+        const r=range.getBoundingClientRect();
+        return [r.left,r.top,r.width,r.height].map(n=>Math.round(n*devicePixelRatio));
+      });
+    })()""", 2)
+    stable = 0
+    for _ in range(20):
+        shot = page.shot()
+        raw = shot.data.raw
+        counts = []
+        for x, y, w, h in boxes:
+            assert 0 <= x < x+w <= shot.w and 0 <= y < y+h <= shot.h, boxes
+            colors = {raw[i:i+3] for row in range(y, y+h)
+                      for i in range((row*shot.w+x)*4, (row*shot.w+x+w)*4, 4)}
+            spread = max(max(c)-min(c) for c in zip(*colors))
+            counts.append((len(colors), spread))
+        stable = stable + 1 if all(n >= 8 and delta >= 60 for n, delta in counts) else 0
+        if stable == 2:
+            if os.environ.get("YQK_SHOTS"):
+                folder = Path(os.environ["YQK_SHOTS"])
+                folder.mkdir(parents=True, exist_ok=True)
+                shot.save(folder / "片头-01-章节设置.png")
+            print("通过  连续两帧章节标题、按钮、时间与提示均有文字像素", boxes, counts)
+            return
+        await asyncio.sleep(.05)
+    raise AssertionError(("章节弹窗或提示未稳定绘制", boxes, counts))
 
 
 async def together(host, player, guest, viewer):
@@ -81,7 +120,7 @@ async def episodes(page, pipe):
         await click(page, ".book-tabs [data-action=chapters]")
     await click(page, "[data-series=now]")
     await page.until("q('.series-setting b')?.textContent==='00:08'", 4)
-    await snap(page, "片头-01-章节设置")
+    await check_chapter_frame(page)
     await press(page, "Escape", "Escape")
     await page.js("document.activeElement?.blur()")
     await page.until("!q('#yqk-btn-next').hidden", 6)

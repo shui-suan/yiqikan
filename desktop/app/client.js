@@ -329,6 +329,7 @@
           if (f) rect.floats.push(f);
         }
         for (const el of shell.querySelectorAll(selector + ",[data-video-hole]")) {
+          if (el.hasAttribute("data-await-paint")) continue;
           if (cinema && closing && edge[el.id]) continue;
           const b = over(el);
           if (b) {
