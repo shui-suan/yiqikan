@@ -692,6 +692,11 @@ async def watch_history(tmp):
     check(await until(lambda: A.mpv.props["eof-reached"], 6), "it plays to the end")
     check(await until(lambda: A.bridge.history.page()["items"][0]["done"], 3), "now it counts as seen")
     check(e.seen("history.updated")[-1]["items"][0]["done"], "... and the page is told (no more \"continue\")")
+    check((await e.ask("control.toggle_pause"))["ok"], "play at EOF accepted")
+    check(await until(lambda: not A.mpv.props["pause"] and not A.mpv.props["eof-reached"]
+                      and .1 < (A.pos() or 0) < 3), "keep-open restarts and the clock advances")
+    A.mpv.user_seek(599.8)
+    check(await until(lambda: A.bridge.m["eof-reached"] and A.bridge.m["pause"], 3), "can finish again")
     r = await e.ask("history.resume", id=hid)
     check(r["ok"] and (A.pos() or 0) < 3, "a seen video starts from the beginning")
 

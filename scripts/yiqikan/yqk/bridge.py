@@ -2138,6 +2138,23 @@ class Bridge:
         bili = is_url(path) and is_trusted(path, ["bilibili.com", "b23.tv"])
         return {"entry": self.entry, "tracks": result[:128], "bilibili": bili}
 
+    async def _restart_ended(self):
+        """mpv keep-open pauses on the final frame. Unpausing alone hits EOF again."""
+        if (self.engine != "mpv" or self.live_window.live or not self.m.get("eof-reached")
+                or self._owned()):
+            return False
+        # A next-file request or a seek back into this film may already have
+        # reached mpv while its property-change events are still in our queue.
+        # Do not rewind the next episode or replace the user's seek target.
+        if (self.loading is not None or self._short_open or not self.frame_ready
+                or not await self._native_entry_matches(self.entry, self.m.get("path"))):
+            raise BridgeError("STALE_MEDIA", "影片已更换或正在加载，请稍后重试")
+        if await self.mpv.get("seeking") or await self.mpv.get("eof-reached") is not True:
+            return False
+        await self.mpv.command("seek", 0, "absolute+exact")
+        await self.mpv.command("set_property", "pause", False)
+        return True
+
     async def _control(self, what, payload):
         # in a room these look like something the user did in mpv, which is
         # exactly what they are: the sync plugin passes them on
@@ -2153,6 +2170,9 @@ class Bridge:
         if not self.m.get("path"):
             raise BridgeError("PLAYER_UNAVAILABLE", "现在没有在放视频")
         try:
+            if (what in ("play", "toggle_pause") and payload.get("scope") != "room"
+                    and await self._restart_ended()):
+                return {}
             if what in ("play", "pause"):
                 await self.mpv.command("set_property", "pause", what == "pause")
             elif what == "toggle_pause":

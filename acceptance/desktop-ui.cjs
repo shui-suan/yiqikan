@@ -499,6 +499,52 @@ check("进度条松手之前换片、换房、切权限或取消手势都不跨�
   assert.deepEqual(await p.evaluate(()=>window.ops), [{mode:"absolute",pos:9,scope:"personal"}]);
 });
 
+check("进度条松手消息丢失、失焦或收起后跟上实播，触屏松手仍只提交一次", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForSelector("#yqk-seek");
+  const result = await p.evaluate(async () => {
+    const { mock, app } = YqkPreview, request = mock.request.bind(mock);
+    await request("control.pause", {});
+    const slider = document.querySelector("#yqk-seek"), ops = [], samples = [];
+    mock.request = (type, data) => {
+      if (type !== "control.seek") return request(type, data);
+      ops.push(data.pos); return Promise.resolve({});
+    };
+    mock.hostEvent("window.presentation", { role: "player", player_visible: true });
+    const tick = pos => mock.hostEvent("playback.updated", { ...app.getState().playback, pos, dur: 300 });
+    const pointer = (type, buttons, pointerType = "mouse") => slider.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType, buttons }));
+    const turns = () => new Promise(resolve => setTimeout(resolve, 10));
+    tick(50);
+    for (const signal of ["lostpointercapture", "pointermove", "blur", "hide"]) {
+      slider.focus();
+      pointer("pointerdown", 1);
+      slider.value = 60;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      tick(90);
+      samples.push(slider.value);
+      if (signal === "hide") {
+        mock.hostEvent("window.presentation", { player_visible: false });
+        mock.hostEvent("window.presentation", { player_visible: true });
+      } else if (signal === "blur") slider.blur();
+      else pointer(signal, 0);
+      await turns();
+      tick(120);
+      samples.push(slider.value, slider.style.getPropertyValue("--v"), document.querySelector("#yqk-time-cur").textContent);
+    }
+    pointer("pointerdown", 1, "touch");
+    slider.value = 75;
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    pointer("pointerup", 0, "touch");
+    pointer("lostpointercapture", 0, "touch");
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+    await turns();
+    return { ops, samples };
+  });
+  assert.deepEqual(result.samples, Array(4).fill(["60", "120", "40.00%", "02:00"]).flat());
+  assert.deepEqual(result.ops, [75]);
+});
+
 check("长按拖动进度条期间，播放推送保留原来的滑块", async p => {
   const slider = await p.waitForSelector("#yqk-seek");
   const rect = await slider.boundingBox();
@@ -4585,6 +4631,26 @@ check("偏好设置里能换播放器：写明正在用哪个、重启后用哪�
   await p.evaluate(() => { delete stub["window.players"]; });
   await p.click('[data-value="reload"]');
   await p.waitForSelector(".yqk-engine");
+});
+
+check("外播进度条原地按下松手不跳转，下一次心跳仍更新滑块和时间", async (p, act, choose) => {
+  await asPanel(p, choose, "room", "vlc");
+  const slider = p.locator(".yqk-co-seek");
+  await slider.waitFor();
+  const tick = pos => p.evaluate(pos => {
+    const { mock, app } = YqkPreview;
+    mock.hostEvent("playback.updated", { ...app.getState().playback, pos, dur: 120 });
+  }, pos);
+  await p.evaluate(async () => { await YqkPreview.mock.request("control.pause", {}); asked.length = 0; });
+  await tick(60);
+  await slider.click({ modifiers: ["Shift"] });
+  await p.waitForTimeout(30);
+  await tick(75);
+  assert.deepEqual(await p.evaluate(() => sent("control.seek")), []);
+  assert.equal(await slider.inputValue(), "75");
+  assert.equal(await p.innerText(".yqk-mini-bar .yqk-hero-sub"), "01:15 / 02:00");
+  await slider.press("ArrowRight");
+  assert.deepEqual(await p.evaluate(() => sent("control.seek")), [{ mode: "absolute", pos: 75.1 }]);
 });
 
 check("用外部播放器时小面板当遥控：拖进度、书签、校准、定时都在面板里，只有 mpv 才有的入口收起", async (p, act, choose) => {

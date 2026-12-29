@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
 from yqk.bridge import Bridge
@@ -39,6 +39,63 @@ class Loading(unittest.IsolatedAsyncioTestCase):
     async def title(self, value):
         self.props["media-title"] = value
         await self.b._on_mpv({"event": "property-change", "name": "media-title", "data": value})
+
+    def at_eof(self):
+        b = self.b
+        b.entry, b.frame_ready, b.pos = 28, True, 499.96
+        b.m.update({"pause": True, "eof-reached": True})
+        self.props.update({"playlist-pos": 0, "playlist/0/id": b.entry, "time-pos": b.pos,
+                           "pause": True, "eof-reached": True, "seeking": False})
+        return b
+
+    async def test_keep_open_play_restarts_without_reloading_or_changing_queue(self):
+        b = self.at_eof()
+        before = b.store.load()
+        for command in ("control.toggle_pause", "control.play"):
+            b.mpv.command.reset_mock()
+            await b.command(command, {}, "entry:desktop")
+            self.assertEqual(b.mpv.command.await_args_list, [
+                call("seek", 0, "absolute+exact"), call("set_property", "pause", False)])
+        self.assertEqual(before, b.store.load())
+        self.assertIsNone(b.item_id)  # also works for a direct open outside the playlist
+
+    async def test_play_does_not_clobber_seek_while_eof_event_is_stale(self):
+        b = self.at_eof()
+        await b.command("control.seek", {"pos": 12}, "entry:desktop")
+        for seeking, eof in ((True, True), (False, False)):
+            self.props.update({"seeking": seeking, "eof-reached": eof, "time-pos": 12})
+            b.mpv.command.reset_mock()
+            await b.command("control.play", {}, "entry:desktop")
+            b.mpv.command.assert_awaited_once_with("set_property", "pause", False)
+
+    async def test_play_on_previous_eof_cannot_rewind_an_autoplay_replacement(self):
+        b = self.at_eof()
+        for loading, native in (({"entry": 29}, 28), (None, 29)):
+            b.loading = loading
+            self.props["playlist/0/id"] = native
+            with self.assertRaises(BridgeError) as err:
+                await b.command("control.toggle_pause", {}, "entry:desktop")
+            self.assertEqual(err.exception.code, "STALE_MEDIA")
+        b.mpv.command.assert_not_awaited()
+
+    async def test_eof_pause_live_and_room_controls_do_not_rewind(self):
+        b = self.at_eof()
+        await b.command("control.pause", {}, "entry:desktop")
+        b.mpv.command.assert_awaited_once_with("set_property", "pause", True)
+        b.mpv.command.reset_mock()
+        b.live_window.live = True
+        await b.command("control.toggle_pause", {}, "entry:desktop")
+        b.mpv.command.assert_awaited_once_with("cycle", "pause")
+        b.live_window.live = False
+        b.mpv.command.reset_mock()
+        sync = Mock(plugin_id="sync", on_intercept_command=AsyncMock(return_value=True))
+        b.plugins["sync"] = sync
+        self.assertEqual(await b.command("control.play", {"scope": "room"}, "entry:desktop"),
+                         {"handled_by": "sync"})
+        sync.on_intercept_command.side_effect = BridgeError("NO_CONTROL", "无控制权")
+        with self.assertRaises(BridgeError):
+            await b.command("control.toggle_pause", {"scope": "room"}, "entry:desktop")
+        b.mpv.command.assert_not_awaited()
 
     async def test_identical_pending_open_shares_load_but_not_cancellation(self):
         b = self.b

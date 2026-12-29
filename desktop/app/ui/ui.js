@@ -986,57 +986,75 @@
 
     // A click and its release can straddle a new file, another room or a
     // change in control rights. Never promote a pending personal action.
-    function controlGuard() {
+    function controlGuard(companion) {
       const entry = st.playback.entry;
       const { active, session, currentItemId, following } = st.room;
       const canControl = canControlRoom();
       return () => !destroyed && st.connected && st.playback.loaded && entry === st.playback.entry &&
-        !st.locked && !st.drawer && showPlayerStage() && st.room.active === active &&
+        !st.locked && !st.drawer && (companion ? st.companion : showPlayerStage()) && st.room.active === active &&
         (!active || (session === st.room.session && currentItemId === st.room.currentItemId &&
           following === st.room.following && canControl === canControlRoom()));
     }
 
     let seekGesture = null;
-    function beginSeekDrag(e) {
-      if (elSeek.disabled || st.locked) return;
-      seekGesture = { valid: controlGuard(), personal: Boolean(e?.shiftKey) };
-      st.draggingSeek = true;
-      st.dragPos = Number(elSeek.value) || 0;
-      bar.hold(elSeek);
+    function beginSeekDrag(track, e) {
+      if (track.disabled || st.locked || (e && e.button !== 0)) return;
+      const publicTrack = track === elSeekPublic, companion = track === coSeek;
+      if (publicTrack && !canControlRoom()) return;
+      // Keep the pointer id and the original Shift modifier through the compatibility mousedown.
+      if (e?.type === "mousedown" && seekGesture?.track === track && !seekGesture.ending) return;
+      if (seekGesture) clearSeek(seekGesture);
+      seekGesture = { track, publicTrack, companion, valid: controlGuard(companion),
+        personal: Boolean(e?.shiftKey), pointerId: e?.pointerId };
+      if (companion) return;
+      if (publicTrack) {
+        st.draggingPublicSeek = true;
+        st.dragPublicPos = Number(track.value) || 0;
+      } else {
+        st.draggingSeek = true;
+        st.dragPos = Number(track.value) || 0;
+      }
+      bar.hold(track);
+    }
+    function clearSeek(current) {
+      seekGesture = null;
+      st.draggingSeek = st.draggingPublicSeek = false;
+      if (current.companion) updateLandingTime();
+      else {
+        bar.release(current.track);
+        renderTimes();
+      }
     }
     function endSeekDrag(e) {
       const current = seekGesture;
-      st.draggingSeek = false;
-      st.draggingPublicSeek = false;
-      if (!current) return;
-      if (e.type === "pointercancel" || e.type === "blur") current.cancelled = true;
-      // Chromium can dispatch change after pointerup. Expire the gesture
-      // on the next turn even if the slider never moved.
+      if (!current || (e?.pointerId != null && current.pointerId != null && e.pointerId !== current.pointerId)) return;
+      if (!e || e.type === "pointercancel" || e.type === "blur") current.cancelled = true;
+      if (current.ending) return;
+      current.ending = true;
+      // Chromium may deliver change *after* pointerup and lostpointercapture,
+      // or never deliver it at all when the thumb didn't move.
       setTimeout(() => {
-        if (!destroyed && seekGesture === current) {
-          seekGesture = null;
-          bar.release(current.publicTrack ? elSeekPublic : elSeek);
-          renderTimes();
-        }
+        if (!destroyed && seekGesture === current) clearSeek(current);
       }, 0);
     }
-    function finishSeekDrag(publicTrack) {
+    function finishSeekDrag(track) {
       const g = seekGesture;
+      const publicTrack = track === elSeekPublic;
+      if (g && g.track !== track) return null;
       seekGesture = null;
       st.draggingSeek = st.draggingPublicSeek = false;
       if (st.locked || !st.playback.loaded || (publicTrack && (elSeekPublicRow.hidden || !canControlRoom())) ||
-          (g && (g.cancelled || Boolean(g.publicTrack) !== publicTrack || !g.valid()))) {
-        bar.release(publicTrack ? elSeekPublic : elSeek);
+          (g && (g.cancelled || !g.valid()))) {
+        if (track === coSeek) { updateLandingTime(); return null; }
+        bar.release(track);
         renderDeck();
         return null;
       }
       return g || {};
     }
-    elSeek.addEventListener("pointerdown", beginSeekDrag);
-    elSeek.addEventListener("mousedown", beginSeekDrag);
     elSeek.addEventListener("input", function () {
       if (st.locked) { renderDeck(); return; }
-      if (!seekGesture) beginSeekDrag();
+      if (!seekGesture) beginSeekDrag(elSeek);
       st.draggingSeek = true;
       st.dragPos = Number(elSeek.value) || 0;
       const dur = Number(st.playback.dur) || 0;
@@ -1046,7 +1064,7 @@
       elTimeCur.textContent = fmtTime(st.dragPos);
     });
     elSeek.addEventListener("change", async function () {
-      const gesture = finishSeekDrag(false);
+      const gesture = finishSeekDrag(elSeek);
       if (!gesture) return;
       const target = Number(elSeek.value) || 0;
       bar.release(elSeek, { pos: target, pct: target / (Number(st.playback.dur) || 1) * 100 });
@@ -1064,18 +1082,9 @@
       }
     });
 
-    function beginPublicSeekDrag() {
-      if (elSeekPublic.disabled || st.locked || !canControlRoom()) return;
-      seekGesture = { valid: controlGuard(), publicTrack: true };
-      st.draggingPublicSeek = true;
-      st.dragPublicPos = Number(elSeekPublic.value) || 0;
-      bar.hold(elSeekPublic);
-    }
-    elSeekPublic.addEventListener("pointerdown", beginPublicSeekDrag);
-    elSeekPublic.addEventListener("mousedown", beginPublicSeekDrag);
     elSeekPublic.addEventListener("input", function () {
       if (st.locked || !canControlRoom()) { renderDeck(); return; }
-      if (!seekGesture) beginPublicSeekDrag();
+      if (!seekGesture) beginSeekDrag(elSeekPublic);
       st.draggingPublicSeek = true;
       st.dragPublicPos = Number(elSeekPublic.value) || 0;
       const dur = Number(st.playback.dur) || 0;
@@ -1086,7 +1095,7 @@
       elTimeRoom.textContent = " · 房间 " + fmtTime(st.dragPublicPos);
     });
     elSeekPublic.addEventListener("change", async function () {
-      if (!finishSeekDrag(true)) return;
+      if (!finishSeekDrag(elSeekPublic)) return;
       const target = Number(elSeekPublic.value) || 0;
       bar.release(elSeekPublic, { pos: target, pct: target / (Number(st.playback.dur) || 1) * 100 });
       try {
@@ -1095,10 +1104,15 @@
         showToast("error", (err && err.message) || "修改房间进度失败");
       }
     });
-    window.addEventListener("pointerup", endSeekDrag);
-    window.addEventListener("mouseup", endSeekDrag);
-    window.addEventListener("pointercancel", endSeekDrag);
-    window.addEventListener("blur", endSeekDrag);
+    const seekEvents = new AbortController();
+    const seekCapture = { capture: true, signal: seekEvents.signal };
+    for (const event of ["pointerup", "mouseup", "pointercancel"]) window.addEventListener(event, endSeekDrag, seekCapture);
+    window.addEventListener("blur", endSeekDrag, { signal: seekEvents.signal });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) endSeekDrag(); }, seekCapture);
+    // A native video window can receive the release instead of WebView2.
+    window.addEventListener("pointermove", e => {
+      if (seekGesture && e.pointerType === "mouse" && !(e.buttons & 1)) endSeekDrag(e);
+    }, seekCapture);
 
     // -------------------------------------------------------- 主题、偏好与辅助判断
     function hasStageMedia() {
@@ -1978,7 +1992,10 @@
         }
         if ((st.role === "player" && payload.player_visible === false) ||
             (st.role === "panel" && payload.panel_visible === false) ||
-            (st.role !== "panel" && payload.pip)) boom.abort();
+            (st.role !== "panel" && payload.pip)) {
+          boom.abort();
+          endSeekDrag();
+        }
         if (typeof payload.player_visible === "boolean" && payload.player_visible !== st.playerVisible) {
           st.playerVisible = payload.player_visible;
           if (!payload.player_visible && st.role === "panel" && st.playerExpanded) {
@@ -2708,22 +2725,29 @@
     const coSeek = document.createElement("input");
     Object.assign(coSeek, { type: "range", min: 0, max: 1, step: 0.1, className: "yqk-co-seek" });
     coSeek.setAttribute("aria-label", "播放进度");
-    let coDrag = false, coShift = false;
+    for (const track of [elSeek, elSeekPublic, coSeek]) {
+      for (const event of ["pointerdown", "mousedown"]) track.addEventListener(event, e => beginSeekDrag(track, e));
+      for (const event of ["blur", "lostpointercapture"]) track.addEventListener(event, e => {
+        if (seekGesture?.track === track) endSeekDrag(e);
+      });
+    }
     function paintCoSeek() {
       if (!st.companion) return;
       const { pos, dur } = st.playback, own = st.room.active && (isPrivateInRoom() || !canControlRoom());
-      if (!coDrag) { coSeek.max = dur || 1; coSeek.value = pos || 0; }
+      if (!seekGesture?.companion) { coSeek.max = dur || 1; coSeek.value = pos || 0; }
       coSeek.style.setProperty("--at", (coSeek.value / coSeek.max * 100).toFixed(1) + "%");
       const hint = !st.room.active ? "" : own ? "只影响自己" : "带着大家一起跳，按住 Shift 只动自己";
       if (coSeek.title !== hint) coSeek.title = hint;
     }
-    coSeek.addEventListener("pointerdown", e => { coDrag = true; coShift = e.shiftKey; });
-    coSeek.addEventListener("pointercancel", () => { coDrag = false; paintCoSeek(); });
-    coSeek.addEventListener("input", updateLandingTime);
+    coSeek.addEventListener("input", () => {
+      if (!seekGesture) beginSeekDrag(coSeek);
+      updateLandingTime();
+    });
     coSeek.addEventListener("change", async () => {
+      const gesture = finishSeekDrag(coSeek);
+      if (!gesture) return;
       const payload = { pos: Number(coSeek.value), mode: "absolute" };
-      if (st.room.active && (coShift || isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
-      coDrag = coShift = false;
+      if (st.room.active && (gesture.personal || isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
       coSeek.blur();
       const from = st.playback.pos;
       try { await client.request("control.seek", payload); tools.jump?.seeked(from, payload.pos); }
@@ -2733,7 +2757,7 @@
     function updateLandingTime() {
       const sub = elLanding.querySelector(".yqk-hero-sub");
       if (sub && st.playback.loaded) {
-        const time = coDrag ? fmtTime(Number(coSeek.value)) + " / " + fmtTime(st.playback.dur) : playedText();
+        const time = seekGesture?.companion ? fmtTime(Number(coSeek.value)) + " / " + fmtTime(st.playback.dur) : playedText();
         if (sub.textContent !== time) sub.textContent = time;
         paintCoSeek();
         const rail = elLanding.querySelector(".is-panel-only > .yqk-progress-rail > i");
@@ -5741,10 +5765,7 @@
         root.removeEventListener("dragover", onRootDragOver);
         root.removeEventListener("drop", onRootDrop);
         document.removeEventListener("keydown", onKeyDown);
-        window.removeEventListener("pointerup", endSeekDrag);
-        window.removeEventListener("mouseup", endSeekDrag);
-        window.removeEventListener("pointercancel", endSeekDrag);
-        window.removeEventListener("blur", endSeekDrag);
+        seekEvents.abort();
         if (typeof unsubEvents === "function") unsubEvents();
         root.innerHTML = "";
       },
