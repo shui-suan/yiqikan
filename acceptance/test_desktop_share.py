@@ -6,11 +6,12 @@ TLS room. This test has its own data, videos and ephemeral loopback ports.
 import asyncio
 import json
 from pathlib import Path
-import shutil
 import tempfile
 
 from test_desktop_dual import action
+from test_desktop_metro import trust_local
 from test_desktop_upgrade import call, click, pages, released, rig
+from test_room_stall import Stream
 
 
 async def sync(page, method, **args):
@@ -30,11 +31,12 @@ async def run(work):
     app = released(work)[0]
     assert app.settings.get("windows") == "dual"
     rig.HOST = app.host_dir
-    first = app.args[0]
-    second = work / "另一个窗口刚打开的影片.mkv"
-    shutil.copyfile(first, second)
-    with second.open("ab") as f:   # EBML Void makes file sizes distinct even with hidden labels
-        f.write(b"\xec\x83\x00\x00\x00")
+    # 网页不能用路径打开本机视频。没有片单编号的片子从本机起的小服务打开
+    trust_local(app)
+    stream = Stream(Path(app.args[0]).read_bytes())
+    stream.resume.set()
+    server = await asyncio.start_server(stream.serve, "127.0.0.1", 0)
+    first, second = ("http://127.0.0.1:%d/%s.mkv" % (server.sockets[0].getsockname()[1], n) for n in "ab")
     try:
         await app.start()
         player = await pages(app)
@@ -51,7 +53,7 @@ async def run(work):
         assert await app.js("!!q('#yqk-create-share').checked")
         # A different video opens between the checkbox and the submit,
         # including the case where the video has no personal queue ID.
-        await call(player, "open", input=str(second), add_to_queue=False)
+        await call(player, "open", input=second, add_to_queue=False)
         await app.until("last.ready && !last.item_id && last.entry && last.entry!==%d" % original)
         assert await app.js("!!q('#yqk-create-share')?.checked")
         await player.until("last.ready && last.entry===%d" % await app.js("last.entry"))
@@ -95,13 +97,14 @@ async def run(work):
         await app.until("room.count===1 && !room.current", 5)
         items = (await sync(app, "playlist"))["items"]
         payload = json.dumps(items, ensure_ascii=False)
-        assert len(items) == 1 and items[0]["size"] == Path(first).stat().st_size, items
+        assert len(items) == 1 and items[0].get("uri") == first and "size" not in items[0], items
         assert "SyncCheck" not in payload, items
         assert "另一个窗口" not in payload and "local_path" not in payload and "room_session" not in payload
         assert str(work).replace("\\", "\\\\") not in payload
         print("通过  重新确认后只发选中的影片，不切片、不含本地路径")
     finally:
         await app.close()
+        server.close()
 
 
 if __name__ == "__main__":
