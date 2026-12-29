@@ -274,10 +274,18 @@ class PlaybackPresets:
 
     async def _write(self, values):
         # Enqueue one batch. Wait for every reply before considering rollback.
+        # Our records keep the plain position. Only the written value makes
+        # room for controls that currently cover the edge of the picture.
+        room, sent = self.bridge.subtitle_room, dict(values)
+        if "sub-pos" in sent:
+            sent["sub-pos"] = room.aim(values["sub-pos"])
         replies = await asyncio.gather(*(self.mpv.command("set_property", "file-local-options/" + k, v,
-                                                          timeout=.5) for k, v in values.items()),
+                                                          timeout=.5) for k, v in sent.items()),
                                        return_exceptions=True)
-        return [k for k, result in zip(values, replies) if isinstance(result, BaseException)]
+        failed = [k for k, result in zip(sent, replies) if isinstance(result, BaseException)]
+        if "sub-pos" in sent and "sub-pos" not in failed:
+            room.keep("sub-pos", values["sub-pos"], sent["sub-pos"])
+        return failed
 
     async def _subtitle(self):
         wanted = self.subtitle
@@ -304,7 +312,10 @@ class PlaybackPresets:
                 style = subtitle_style(wanted)
         if style == self.applied:
             return
+        room = self.bridge.subtitle_room
+        room.settle()
         actual = dict(zip(SUB_OPTIONS, await self._read(*SUB_OPTIONS)))
+        actual["sub-pos"] = room.base("sub-pos", actual["sub-pos"])
         # A user may adjust an option externally while a preset is active.
         # Only revert our own writes, preserving the user's newer selection.
         original = {k: self.original[k] if k in self.applied and _same(v, self.applied[k]) else v

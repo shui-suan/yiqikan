@@ -14,6 +14,7 @@
 | `python tests/test_comments.py` | 公开评论解析、分页和体积限制、换片时丢弃旧响应、刷新失败保留、Unicode 异常 |
 | `python tests/test_bridge.py` | 桥：单机播放、待播列表、房间里的隐私、插件出错隔离、本机控制口（假 mpv） |
 | `python tests/test_quality.py` | 切画质的合并、超时回退、切片隔离、取消和 IPC 清理。另用 `python acceptance/test_player.py Player.test_quality_burst` 在真实 mpv 中验证多轨切换，需要 SyncCheck.mkv |
+| `python tests/test_subtitle_room.py` | 播控盖住画面时字幕往里让：半路折返、换片、桥接重开都回到原位，和字幕预设互不覆盖。ASS 与图形字幕按影片画面算，黑边够宽就不动 |
 | `python tests/test_integration.py` | 同步：真服务器 + 真伴随程序 + 假 mpv |
 | `python -B -X utf8 acceptance/verify.py room` | 房间传输、集成测试（正常与双向各 120 ms 延迟）和严格多人场景 |
 | `python tests/test_multi.py [场景名…] [--strict]` | 多人场景：每人一条可设延迟、可断线的链路，覆盖同时快进、同时暂停、延迟抖动、缓冲、切清晰度、断线重连、片尾换片、房主锁定、房间倍速。`--strict` 将「待实现」也计为失败 |

@@ -279,7 +279,7 @@
 
   // 仅在几何位置、可见性或缩放改变时通知宿主。空状态、正在加载和错误页都需露出网页。
   function followVideo(slot) {
-    let frame = 0, last = "", transitioning = false, needsReveal = true;
+    let frame = 0, last = "", transitioning = false, needsReveal = true, covered = "";
     let placed = Promise.resolve();
     const drawn = new Set();                // 宿主已经收到的按钮图
     function recalc() {
@@ -339,6 +339,20 @@
         return rect.holes.some(h => h.x < b.right && h.x + h.width > b.left && h.y < b.bottom && h.y + h.height > b.top);
       };
       rect.floats = rect.floats.filter(f => !under(f));
+      if (!online) covered = "";            // 重新连上以后再说一遍
+      else if (visible && !rect.cover) {
+        // 顶栏和播控压在画面上时，字幕往里让。它们一开始收就放回去。
+        const [top, bottom] = ["top", "bottom"].map(side => {
+          const b = rect.holes.find(h => h.edge === side);
+          const deep = !b ? 0 : side === "top" ? b.y + b.height - y : y + height - b.y;
+          return Math.min(600, Math.max(0, Math.round(deep / height * 1000))) / 1000;
+        });
+        if (covered !== top + "|" + bottom) {
+          // 刚打开还没有东西压着时不用说
+          if (covered || top || bottom) send("control.subtitle_room", { top, bottom, smooth: !window.YqkMotion?.off() }).catch(() => {});
+          covered = top + "|" + bottom;
+        }
+      }
       const key = JSON.stringify(rect);
       if (key === last) return placed;
       const reveal = rect.visible && needsReveal;

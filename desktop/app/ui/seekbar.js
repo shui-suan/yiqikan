@@ -147,7 +147,7 @@
     span.className = "yqk-seek-span";
     stack.append(span, aim, tip);
     const leave = sense(stack, tracks, waves, abort.signal);
-    let aimed = null, gaze = null;
+    let aimed = null, gaze = null, dropped = null;
     function lookAt(at) {
       if (at === gaze) return;
       gaze = at;
@@ -215,7 +215,10 @@
     function release(el, to) {
       const from = held.get(el);
       held.delete(el);
-      if (aimed?.el === el) point();
+      if (to && aimed?.el === el) {                        // 跳过去了，小图就不用看了，别挡着刚让上来的字幕。再动鼠标才出来
+        dropped = [aimed.x, aimed.y];
+        hide();
+      } else if (aimed?.el === el) point();
       el.style.removeProperty("--yqk-trail");
       if (wavy) waves.hold(el, null);
       if (!from || !to || !skin) return;
@@ -261,8 +264,10 @@
       const target = e => {
         const box = el.getBoundingClientRect(), thumb = thumbOf(el);
         if (el.disabled || box.width <= thumb || !(Number(el.max) > 0)) return hide();
+        if (dropped && e.type === "pointermove" && Math.hypot(e.clientX - dropped[0], e.clientY - dropped[1]) < 4) return;
+        dropped = null;
         const at = clamp((e.clientX - box.left - thumb / 2) / (box.width - thumb), 0, 1);
-        aimed = { el, at, shiftKey: e.shiftKey };
+        aimed = { el, at, shiftKey: e.shiftKey, x: e.clientX, y: e.clientY };
         point();
         stack.classList.add("is-aimed");
       };

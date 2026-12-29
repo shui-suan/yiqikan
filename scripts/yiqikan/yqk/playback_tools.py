@@ -15,7 +15,7 @@ from .mpvipc import MpvError
 COMMANDS = frozenset(("control.hwdec", "control.audio_devices", "control.audio_delay",
                       "control.loudness", "control.chapters",
                       "control.chapter", "control.video_view", "control.frame_step",
-                      "control.ab_loop"))
+                      "control.ab_loop", "control.subtitle_room"))
 DECODERS = ("auto-safe", "d3d11va", "no")
 ASPECTS = {"original": -1, "16:9": 16/9, "4:3": 4/3, "21:9": 21/9}
 COLORS = ("brightness", "contrast", "saturation", "gamma")
@@ -405,6 +405,8 @@ class PlaybackTools:
                 return await self._hwdec(args)
             if name == "control.audio_devices":
                 return await self._audio_devices(args)
+            if name == "control.subtitle_room":
+                return await b.subtitle_room.command(args)
             path, entry = b.m.get("path"), args.get("entry")
             await self._check(entry, path)
             params = {k: v for k, v in args.items() if k != "entry"}
