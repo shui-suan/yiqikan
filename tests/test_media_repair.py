@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/yiqikan"))
 from yqk.bridge import Bridge
 from yqk.common import now
 from yqk.config import Config
-from yqk.media_repair import DECODER, FAIL_NOTE, NETWORK, RETRY_NOTE, SOFT_NOTE, classify
+from yqk.media_repair import DECODER, FAIL_NOTE, NETWORK, RETRY_NOTE, SOFT_FAIL, SOFT_NOTE, classify
 from yqk.mpvipc import MpvError
 from yqk.queue_store import make_item
 
@@ -87,6 +87,51 @@ class Repair(IsolatedAsyncioTestCase):
                 self.props[key] = value
                 self.assertFalse(await self.r.terminal())
                 self.props[key] = before
+        self.b.mpv.command.assert_not_awaited()
+
+    async def test_late_native_lookup_does_not_replace_a_new_decision(self):
+        b, r = self.b, self.r
+        for update in ("seek", "cancel", "new-open", "room", "trust", "same-page"):
+            with self.subTest(update=update):
+                b._seek_started, b.loading = None, None
+                b.plugins.clear()
+                b.trusted = lambda source: True
+                r.start()
+                r.loaded_file({"target": PAGE})
+                r.hint(NETWORK)
+                waiting, release = asyncio.Event(), asyncio.Event()
+
+                async def native_reply(name):
+                    if name == "path":
+                        waiting.set()
+                        await release.wait()
+                    return self.props.get(name)
+
+                b.mpv.get.side_effect = native_reply
+                job = asyncio.create_task(r.terminal())
+                await asyncio.wait_for(waiting.wait(), 2)
+                if update == "seek":
+                    b._seek_started = now()
+                elif update == "cancel":
+                    r.cancelled = True
+                elif update == "new-open":
+                    b.loading = {"entry": 99}
+                elif update == "room":
+                    b.plugins["sync"] = Mock(_room_session="another")
+                elif update == "trust":
+                    b.trusted = lambda source: False
+                else:
+                    r.end(False)
+                    r.start()
+                    r.loaded_file({"target": PAGE})
+                release.set()
+                self.assertFalse(await job)
+                b.mpv.command.assert_not_awaited()
+
+    async def test_broken_native_pipe_is_not_authority_to_retry(self):
+        self.b.mpv.get.side_effect = BrokenPipeError(RAW)
+        self.assertFalse(await self.r.terminal())
+        self.b.toast.assert_not_called()
         self.b.mpv.command.assert_not_awaited()
 
     async def test_loading_shortlink_seek_quality_stop_and_live_win(self):
@@ -181,6 +226,31 @@ class Repair(IsolatedAsyncioTestCase):
         self.assertEqual(b.playback_tools.decoder, "auto-safe")
         self.assertFalse(Path(b.playback_tools.config).exists())
 
+    async def test_simultaneous_frame_checks_change_the_decoder_once(self):
+        b, r = self.b, self.r
+        b.frame_ready = False
+        r.loaded = now() - 8
+        self.props["eof-reached"] = False
+        await asyncio.gather(r.tick(), r.tick(), r.tick())
+        b.mpv.command.assert_awaited_once()
+        b.toast.assert_called_once_with("info", SOFT_NOTE)
+
+    async def test_decoder_probe_may_outlive_the_stall(self):
+        b, r = self.b, self.r
+        b.frame_ready = False
+        r.loaded = now() - 8
+        self.props["eof-reached"] = False
+
+        def recovered(name):
+            if name == "hwdec-current":
+                b.frame_ready = True
+            return self.props.get(name)
+
+        b.mpv.get.side_effect = recovered
+        await r.tick()
+        b.mpv.command.assert_not_awaited()
+        b.toast.assert_not_called()
+
     async def test_not_hardware_or_paused_or_prebuffered(self):
         b, r = self.b, self.r
         b.frame_ready = False
@@ -212,6 +282,56 @@ class Repair(IsolatedAsyncioTestCase):
         self.assertFalse(pending.done())
         self.assertEqual(b.loading["entry"], 8)
         self.assertFalse(await r.terminal(ended=True))
+
+    async def test_damaged_native_ack_cannot_become_a_replacement_entry(self):
+        b, r = self.b, self.r
+        self.props.update({"idle-active": True, "playlist-pos": -1, "playlist-count": 1})
+        b._load_failed = AsyncMock()
+        for invalid in (None, {}, {"playlist_entry_id": []}, {"playlist_entry_id": True}):
+            with self.subTest(ack=invalid):
+                r.start()
+                r.hint(DECODER)
+                b.loading = {"future": asyncio.get_running_loop().create_future(),
+                             "deadline": now() + 10, "entry": 7, "target": PAGE, "replaced": ()}
+                b.mpv.command.return_value = invalid
+                b._load_failed.reset_mock()
+                self.assertTrue(await r.terminal(ended=True))
+                b._load_failed.assert_awaited_once_with("LOAD_FAILED", SOFT_FAIL)
+                self.assertIsNone(r.replacement)
+                b.mpv.set.assert_not_awaited()
+
+    async def test_native_playlist_query_cancelled_before_software_retry(self):
+        b, r = self.b, self.r
+        pending = asyncio.get_running_loop().create_future()
+        b.loading = {"future": pending, "deadline": now() + 12, "entry": 7, "target": PAGE, "replaced": ()}
+        self.props.update({"idle-active": True, "playlist-pos": -1, "playlist-count": 1})
+
+        def cancel(name):
+            if name == "playlist/0/id":
+                pending.cancel()
+            return self.props.get(name)
+
+        r.hint(DECODER)
+        b.mpv.get.side_effect = cancel
+        self.assertFalse(await r.terminal(ended=True))
+        b.mpv.command.assert_not_awaited()
+
+    async def test_recheck_page_permission_after_startup_probe(self):
+        b, r = self.b, self.r
+        r.start()
+        r.hint(DECODER)
+        b.loading = {"future": asyncio.get_running_loop().create_future(), "deadline": now() + 12,
+                     "entry": 7, "target": PAGE, "replaced": ()}
+        self.props.update({"idle-active": True, "playlist-pos": -1, "playlist-count": 1})
+
+        def revoke(name):
+            if name == "playlist/0/id":
+                b.trusted = lambda source: False
+            return self.props.get(name)
+
+        b.mpv.get.side_effect = revoke
+        self.assertFalse(await r.terminal(ended=True))
+        b.mpv.command.assert_not_awaited()
 
     async def test_room_recovery_has_no_shared_seek_or_local_open(self):
         b, r = self.b, self.r

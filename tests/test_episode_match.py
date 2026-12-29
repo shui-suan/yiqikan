@@ -93,6 +93,71 @@ class Pairing(unittest.TestCase):
             with timer:
                 self.assertIsNone(self.match.confirm(self.session, self.next, found.token))
 
+    def test_season_numbers_and_multi_episode_ranges_never_offer_a_single_episode(self):
+        for name in ("片名第2季", "Series S02", "Series Season 2", "剧 第3集至04集", "剧 第3集-04集",
+                     "Show E03—04", "Show E03–04", "Show Episode 3 to 4", "剧 第03话、04话"):
+            with self.subTest(name=name):
+                self.assertEqual(match.episode_hint(name + ".mkv", self.tokens), {})
+        self.assertEqual(match.episode_hint("片名第2季第3集.mkv", self.tokens)["episode"], 3)
+
+    def test_corrupt_room_metadata_never_triggers_a_scan(self):
+        with patch("os.scandir", side_effect=AssertionError("unexpected scan")):
+            for key, bad in (("size", True), ("size", []), ("size", 2 ** 53),
+                             ("size", -1), ("id", 2 ** 53), ("id", True)):
+                with self.subTest(key=key, value=bad):
+                    self.assertIsNone(self.match.suggest(self.session, dict(self.next, **{key: bad})))
+        for by in (None, [], "", " ", "a\nb"):
+            first = dict(kind="file", id=10, name="片名 01.mkv", by=by)
+            self.assertIsNone(match.EpisodeMatch.bind(self.session, first, str(self.path)))
+
+    def test_file_changed_in_place_while_being_checked(self):
+        found = self.match.suggest(self.session, self.next)
+        check = match.checked_file
+
+        def during_probe(path, extensions):
+            result = check(path, extensions)
+            self.other.write_bytes(b"#EXTM3U\nhttps://invalid.example/stream")
+            return result
+
+        with patch.object(match, "checked_file", side_effect=during_probe):
+            self.assertIsNone(self.match.confirm(self.session, self.next, found.token))
+
+    def test_stalled_confirm_cannot_consume_a_newer_offer(self):
+        old = self.match.suggest(self.session, self.next)
+        start, finish = threading.Event(), threading.Event()
+        original = self.match._find
+        result = []
+
+        def wait(number):
+            if threading.current_thread() is worker:
+                start.set()
+                finish.wait(5)
+            return original(number)
+
+        with patch.object(self.match, "_find", side_effect=wait):
+            worker = threading.Thread(target=lambda: result.append(
+                self.match.confirm(self.session, self.next, old.token)))
+            worker.start()
+            try:
+                self.assertTrue(start.wait(3))
+                self.assertIsNone(self.match.confirm(self.session, self.next, old.token))
+                self.match.invalidate()
+                current = self.match.suggest(self.session, self.next)
+            finally:
+                finish.set()
+                worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(result, [None])
+        self.assertEqual(self.match.confirm(self.session, self.next, current.token), str(self.other))
+
+    def test_disconnected_disk_consumes_old_offer_and_new_scan_recovers(self):
+        found = self.match.suggest(self.session, self.next)
+        with patch("os.scandir", side_effect=OSError(str(self.root))):
+            self.assertIsNone(self.match.confirm(self.session, self.next, found.token))
+            self.assertIsNone(self.match.suggest(self.session, self.next))
+        self.assertIsNone(self.match.confirm(self.session, self.next, found.token))
+        self.assertIsNotNone(self.match.suggest(self.session, self.next))
+
     def test_selection_change_during_slow_disk_check(self):
         start, ready = threading.Event(), threading.Event()
         original = self.match._find

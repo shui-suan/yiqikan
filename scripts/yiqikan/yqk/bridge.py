@@ -143,6 +143,7 @@ class Bridge:
             from .watch_journal import WatchJournal
             self.journal = WatchJournal(self)
             self.capabilities["diary"] = True
+            self.capabilities.update(diary_recap=True, diary_reunion=True)
         self._bookmarks = Bookmarks(self.store.dir, lock_timeout=.04)
         self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"),
                                lock_timeout=.04)
@@ -1675,6 +1676,8 @@ class Bridge:
         if kind.startswith("diary."):
             if origin != "entry:desktop" or not self.journal:
                 raise BridgeError("FORBIDDEN", "票夹仅限本机桌面播放器")
+            if kind == "diary.reunion":
+                return asyncio.create_task(self.journal.reunion.request(payload))
             return self.journal.request(kind, payload)
         if kind in ("control.next_episode", "control.auto_next") or kind.startswith("library."):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):

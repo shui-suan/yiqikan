@@ -48,6 +48,7 @@ class MediaRepair:
         # A manually re-opened copy of the same URL gets a new budget. An
         # automatic replacement must inherit the old one (also across redirects).
         b = self.b
+        self._generation = object()
         self.resuming = self.replacement is not None and b._entry_now(self.replacement) == b.entry
         if not self.resuming:
             self.software = self.retried = self.warned = False
@@ -58,6 +59,7 @@ class MediaRepair:
         self.pos = self.duration = self.item_id = None
 
     def end(self, redirect):
+        self._generation = object()
         if redirect and self.resuming:
             self.replacement = self.b.entry
         self.loaded = self.target = self.scope = None
@@ -106,49 +108,72 @@ class MediaRepair:
             self.b.toast("warn", text)
             self.warned = True
 
-    async def _still_current(self, *, ended=False, eof=False):
+    async def _still_current(self, *, ended=False, eof=False, hardware=False):
         b = self.b
+        entry, path, loading = b.entry, b.m.get("path"), b.loading
+
+        # A probe can complete after a seek, a room change or even a fresh
+        # attempt on the exact same URL. Never apply that stale result.
+        def state():
+            return (self._generation, b.entry, b.m.get("path"), b.item_id, self._scope(),
+                    b._seek_started, b.m.get("pause"), b.frame_ready, self.software, self.retried)
+
+        before = state()
 
         async def verify():
             if ended:
                 # After an error mpv idles at index -1. An empty player or a
                 # newly selected entry is not authority to start anything.
                 return (await b.mpv.get("idle-active") is True and await b.mpv.get("playlist-pos") == -1
-                        and await b.mpv.get("playlist-count") == 1 and await b.mpv.get("playlist/0/id") == b.entry)
+                        and await b.mpv.get("playlist-count") == 1 and await b.mpv.get("playlist/0/id") == entry)
+            if hardware:
+                current = await b.mpv.get("hwdec-current")
+                if current == "no" or not current and not self.decode_error:
+                    return False
             if eof:
                 if await b.mpv.get("eof-reached") is not True:
                     return False
             elif await b.mpv.get("pause") is not False or await b.mpv.get("eof-reached"):
                 return False
-            return await b._native_entry_matches(b.entry, b.m.get("path"))
+            return await b._native_entry_matches(entry, path)
 
         try:
-            return await asyncio.wait_for(verify(), .6)
-        except (asyncio.TimeoutError, MpvError):
+            valid = await asyncio.wait_for(verify(), 1 if hardware else .6)
+        except (asyncio.TimeoutError, OSError, MpvError):
             return False
+        return (valid and not self._busy() and b.loading is loading and state() == before
+                and (not self.target or b.trusted(self.target)))
 
     async def _soft_open(self):
         """A failed load has not resolved its original future. Reuse its deadline."""
         b, ld = self.b, self.b.loading
-        if (not ld or ld.get("entry") is None or b._entry_now(ld["entry"]) != b.entry
+        if (not ld or type(ld.get("entry")) is not int or b._entry_now(ld["entry"]) != b.entry
                 or b._owned() or self.software or not self.decode_error
                 or b.playback_tools.decoder in (None, "no") or ld["future"].done()
                 or now() + 1 >= ld["deadline"] or relay(ld["target"])
-                or is_url(ld["target"]) and not b.trusted(ld["target"])
                 or not await self._still_current(ended=True)):
+            return False
+        if (ld["future"].done() or now() + 1 >= ld["deadline"]
+                or is_url(ld["target"]) and not b.trusted(ld["target"])):
             return False
         options = [*ld.get("repair_options", ()), "hwdec=no"]
         self.software = True
         b.toast("info", SOFT_NOTE)
         try:
             reply = await b.mpv.command("loadfile", ld["target"], "replace", -1, ",".join(options))
+            if b.loading is not ld or ld["future"].done():
+                return True
+            if not isinstance(reply, dict) or type(reply.get("playlist_entry_id")) is not int:
+                await b._load_failed("LOAD_FAILED", SOFT_FAIL)
+                return True
             ld["replaced"] = (*ld["replaced"], b.entry)
             ld["soft_open"] = True
             ld.pop("watch", None)
             self.replacement = ld["entry"] = reply.get("playlist_entry_id")
             await b.mpv.set("pause", False)
-        except (MpvError, AttributeError):
-            await b._load_failed("LOAD_FAILED", SOFT_FAIL)
+        except (MpvError, OSError):
+            if b.loading is ld:
+                await b._load_failed("LOAD_FAILED", SOFT_FAIL)
         return True
 
     async def tick(self):
@@ -178,12 +203,9 @@ class MediaRepair:
             if self.software:
                 self._warn(SOFT_FAIL)
                 return
-            if not await self._still_current():
+            if not await self._still_current(hardware=True):
                 return
             try:
-                current = await asyncio.wait_for(b.mpv.get("hwdec-current"), .4)
-                if current == "no" or not current and not self.decode_error:
-                    return
                 # In-place reconfiguration retains room ownership, position,
                 # external tracks and user pause. mpv restores hwdec at unload.
                 self.software = True
@@ -191,7 +213,7 @@ class MediaRepair:
                 self.decode_error = False
                 await b.mpv.command("set_property", "file-local-options/hwdec", "no", timeout=.8)
                 b.toast("info", SOFT_NOTE)
-            except (asyncio.TimeoutError, MpvError):
+            except (asyncio.TimeoutError, OSError, MpvError):
                 self._warn(SOFT_FAIL)
 
     async def terminal(self, *, ended=False):
@@ -269,7 +291,7 @@ class MediaRepair:
             else:
                 await b.retry_media(item, source, pos or 0, self.software, growing)
                 loading = b.loading
-            if loading:
+            if loading and type(loading.get("entry")) is int:
                 self.replacement = loading.get("entry")
             if not self.replacement:
                 self._warn(SOFT_FAIL if soft else FAIL_NOTE)

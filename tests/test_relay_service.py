@@ -2,11 +2,13 @@
 import asyncio
 import base64
 import contextlib
+import json
 import os
 from pathlib import Path
 import secrets
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +30,7 @@ class Operators(unittest.TestCase):
             path.write_bytes(b"invalid")
             with self.assertRaises(ValueError):
                 relay.load_code(path)
+            self.assertEqual(relay.probe_key(path), "invalid")
             self.assertEqual(path.read_bytes(), b"invalid")
 
     def test_alias_rejected(self):
@@ -38,8 +41,38 @@ class Operators(unittest.TestCase):
                 os.link(path, Path(d) / "other.key")
             except OSError:
                 self.skipTest("hard links unavailable")
+            self.assertEqual(relay.probe_key(path), "invalid")
             with self.assertRaises(ValueError):
                 relay.load_code(path)
+
+    def test_unsafe_parents_and_damaged_records(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            key = root / "private.key"
+            original = relay.load_code(key)
+            for raw in (b"", b"\xff", b"A" * 4096, b" " + original.encode(),
+                        b"A" * 42 + b"B", original.encode() + b"\x00"):
+                key.write_bytes(raw)
+                self.assertEqual(relay.probe_key(key), "invalid")
+                with self.assertRaises(ValueError):
+                    relay.load_code(key)
+                self.assertEqual(key.read_bytes(), raw)
+            key.write_bytes(original.encode() + b"\r\n")
+            self.assertEqual(relay.probe_key(key), "valid")
+            self.assertEqual(relay.probe_key(root / "missing" / "key"), "unavailable")
+            self.assertEqual(relay.probe_key(key / "other"), "unavailable")
+            with patch.object(os, "access", return_value=False):
+                self.assertEqual(relay.probe_key(root / "new"), "unavailable")
+            with patch.object(relay, "_linked", return_value=True):
+                self.assertEqual(relay.probe_key(root / "new"), "unavailable")
+                with self.assertRaises(OSError):
+                    relay.load_code(root / "new")
+            if os.name == "nt":
+                self.assertEqual(relay.probe_key(str(key) + ":stream"), "unavailable")
+            else:
+                key.chmod(0o644)
+                self.assertEqual(relay.probe_key(key), "invalid")
+            self.assertEqual(list(root.iterdir()), [key])
 
     def test_strict_keys_and_limits(self):
         code = secrets.token_urlsafe(32)
@@ -49,6 +82,86 @@ class Operators(unittest.TestCase):
         for bad in (False, 1.2, -1, 0, 257):
             with self.assertRaises(ValueError):
                 relay.RelayService(code, bad)
+
+
+class Diagnostics(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.key = self.root / "private-probe.key"
+        self.command = [sys.executable, "-B", "-X", "utf8", relay.__file__]
+
+    def probe(self, *options, rc=0):
+        command = [*self.command, "--key-file", str(self.key), *options]
+        result = subprocess.run(command, cwd=self.root, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, rc)
+        self.assertFalse(result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        self.assertNotIn(self.key.name.encode(), result.stdout)
+        return json.loads(result.stdout)
+
+    def test_handshake_only_never_touches_config_or_listener(self):
+        status = dict(status="ready", python313=True, tls13_psk=True)
+        self.assertEqual(self.probe("--check", "--listen", "invalid.domain"), status)
+        self.assertFalse(list(self.root.iterdir()))
+        self.key.write_bytes(b"corrupt")
+        self.assertEqual(self.probe("--check"), status)
+        self.assertEqual(self.key.read_bytes(), b"corrupt")
+        with patch.object(socket, "socket", side_effect=AssertionError("network")):
+            self.assertTrue(relay.probe_tls())
+        with patch.object(ssl, "HAS_PSK", False):
+            self.assertFalse(relay.probe_tls())
+
+    def test_bind_in_use_then_released_new_and_existing_codes(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            port = busy.getsockname()[1]
+            params = ("--preflight", "--port", str(port), "--max-rooms", "256")
+            in_use = self.probe(*params, "--json", rc=1)
+            self.assertIn(in_use["bind"], ("in_use", "denied"))
+            self.assertEqual(in_use["status"], "unavailable")
+        ready = dict(status="ready", python313=True, tls13_psk=True, key_file="new",
+                     bind="ready", max_rooms=256)
+        self.assertEqual(self.probe(*params), ready)
+        self.assertFalse(list(self.root.iterdir()))
+        code = relay.load_code(self.key)
+        modified = self.key.stat().st_mtime_ns
+        self.assertEqual(self.probe(*params, "--json"), {**ready, "key_file": "valid"})
+        self.assertEqual(self.key.stat().st_mtime_ns, modified)
+        self.assertEqual(self.key.read_bytes(), code.encode() + b"\n")
+        with socket.socket() as released:
+            released.bind(("127.0.0.1", port))
+
+    def test_invalid_input_has_only_safe_fields(self):
+        for args in (("--check", "--preflight"), ("--json",), ("--check", "--secret-flag"),
+                     ("--preflight", "--port", "private-text"), ("--preflight", "--max-rooms", "bad")):
+            self.assertEqual(self.probe(*args, rc=2), {"status": "invalid_arguments"})
+        self.assertFalse(list(self.root.iterdir()))
+        damaged = b"private-text" * 8
+        self.key.write_bytes(damaged)
+        report = self.probe("--preflight", "--json", "--listen", "private.invalid", "--max-rooms", "257", rc=1)
+        self.assertEqual(report, dict(status="unavailable", python313=True, tls13_psk=True,
+                                      key_file="invalid", bind="invalid", max_rooms=None))
+        self.assertEqual(self.key.read_bytes(), damaged)
+
+    def test_missing_ssl_no_traceback(self):
+        self.command[4:4] = ["-c", "import sys,runpy;sys.modules['ssl']=None;"
+                             "sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')"]
+        self.assertEqual(self.probe("--check", rc=1),
+                         dict(status="unavailable", python313=True, tls13_psk=False))
+
+    def test_literal_only_and_no_outbound_traffic(self):
+        with patch.object(socket, "getaddrinfo", side_effect=AssertionError("DNS")), \
+                patch.object(socket, "socket", side_effect=AssertionError("socket")):
+            for host, port in (("localhost", 80), ("fake.invalid", 8080), ("[::1]", 8080),
+                               ("ff02::1", 80), ("fe80::1%2", 80), ("127.0.0.1", 0), ("::", 65536)):
+                self.assertEqual(relay.probe_bind(host, port), "invalid")
+        with patch.object(socket, "socket", side_effect=PermissionError("private")):
+            self.assertEqual(relay.probe_bind("::", 8080), "denied")
+        with patch.object(socket, "socket", side_effect=OSError("private")):
+            self.assertEqual(relay.probe_bind("::", 8080), "unavailable")
 
 
 async def until(test):
@@ -249,6 +362,33 @@ class Channels(unittest.IsolatedAsyncioTestCase):
             await expect_eof(r)
         await self.service.stop()
         await expect_eof(reader)
+
+    async def test_two_shutdown_requests_then_restart(self):
+        owner, _ = await self.host()
+        pending, _ = await self.join(owner)
+        await asyncio.gather(self.service.stop(), self.service.stop())
+        await expect_eof(pending[0])
+        self.assertFalse(self.service._workers or self.service._routes or self.service._tickets)
+        await self.service.start("127.0.0.1", 0)
+        self.endpoint = ("127.0.0.1", self.service.port)
+        await self.host()
+
+    async def test_cancel_before_first_worker_step_releases_slot(self):
+        create = asyncio.create_task
+
+        def cancel_new_worker(coro):
+            task = create(coro)
+            if coro.__name__ == "_client":
+                task.cancel()
+            return task
+
+        with patch.object(asyncio, "create_task", cancel_new_worker):
+            reader, w = await asyncio.open_connection(*self.endpoint)
+            self.writers.append(w)
+            await expect_eof(reader)
+        self.assertEqual(self.service._pending, 0)
+        self.assertFalse(self.service._workers)
+        await self.host()
 
 
 if __name__ == "__main__":

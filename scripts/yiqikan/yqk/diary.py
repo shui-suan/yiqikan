@@ -6,7 +6,7 @@ No media reference, room identifier, session key, URL or poster is retained.
 """
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from datetime import date, datetime, timezone
 import json
 import os
@@ -142,10 +142,21 @@ def validate(obj):
 def _face(row):
     moments = row["moments"]
     marks = dict(said=len(row["afterglow"]), relay=len(row["relay"]), stops=len(row["metro"]["rode"]),
-                 resonance=sum(m["kind"] == "resonance" for m in moments),
+                 resonance=_beats(row),
                  high=sum(m["kind"] == "high" for m in moments))
     return {k: v for k, v in row.items() if k not in _DETAILS} | dict(
         peers=list(row["peers"]), marks=marks, poster=False)
+
+
+def _beats(row):
+    return sum(m["kind"] == "resonance" for m in row["moments"])
+
+
+def _stats(rows):
+    seconds = round(sum(row["duration_s"] for row in rows), 3)
+    beats = sum(map(_beats, rows))
+    return dict(sessions=len(rows), hours=round(seconds / 3600, 3), resonance_count=beats,
+                films=len(rows), seconds=seconds, resonance=beats, nights=len({row["date"] for row in rows}))
 
 
 def _page(data, args):
@@ -166,13 +177,9 @@ def _page(data, args):
         month = max(calendar, default=None)
     rows = [row for row in all_rows if (not month or row["date"].startswith(month))
             and (not query or any(query in word.casefold() for word in [row["title"], *row["peers"]]))]
-    seconds = round(sum(row["duration_s"] for row in rows), 3)
-    beats = sum(m["kind"] == "resonance" for row in rows for m in row["moments"])
-    stats = dict(sessions=len(rows), hours=round(seconds / 3600, 3), resonance_count=beats,
-                 films=len(rows), seconds=seconds, resonance=beats, nights=len({row["date"] for row in rows}))
     result = dict(enabled=data["enabled"], month=month,
                   months=[dict(month=k, nights=len(v)) for k, v in sorted(calendar.items())],
-                  stats=stats, items=[], has_more=False)
+                  stats=_stats(rows), items=[], has_more=False)
     budget = MAX_LINE // 2 - len(encode(result))
     for row in rows[offset:offset+limit]:
         item = _face(row)
@@ -184,12 +191,17 @@ def _page(data, args):
     return result
 
 
-def _markdown(row):
-    """Visible text only. Do not attribute cards or expose private file titles."""
+def _aliases(row):
     names = {row["room"], *row["peers"]}
     names.update(x["by"] for x in row["afterglow"] + row["relay"])
     for m in row["moments"]:
         names.update(m.get("peers", ()))
+    return names
+
+
+def _markdown(row):
+    """Visible text only. Do not attribute cards or expose private file titles."""
+    names = _aliases(row)
     names = sorted((re.escape(n) for n in names if n), key=len, reverse=True)
     aliases = re.compile("|".join(names), re.I) if names else None
 
@@ -213,6 +225,72 @@ def _markdown(row):
             lines.extend(["", "## " + label, ""])
             lines.extend("- " + s for s in bullets)
     return "\n".join(lines) + "\n"
+
+
+def _recap(data, args, local_names):
+    period = args.get("period", "month")
+    size = 7 if period == "month" else 4
+    value = args.get("value", date.today().isoformat()[:size])
+    if (args.keys() - {"period", "value"} or period not in ("month", "year")
+            or not isinstance(value, str) or len(value) != size or value.startswith("0000")
+            or not re.fullmatch(r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?", value)):
+        raise BridgeError("BAD_REQUEST", "请选择回顾月份 YYYY-MM 或年份 YYYY")
+    rows = [r for r in data["items"] if r["date"].startswith(value)]
+    stats = _stats(rows)
+    shared = [r for r in rows if r["peers"]]
+    watched = round(sum(r["duration_s"] for r in shared), 3)
+    stats.update(shared_sessions=len(shared), shared_seconds=watched, shared_hours=round(watched / 3600, 3))
+    # Use the recorded calendar day, even if the local time zone has changed.
+    # The original schema knows the end time, not how a session spans hours.
+    slots = Counter()
+    weekend = 0
+    totals, newest = Counter(), {}
+    for row in rows:
+        hour = datetime.fromtimestamp(row["ended_at"]).hour
+        slot = "夜猫子" if hour < 6 or hour >= 22 else "早场" if hour < 12 else (
+            "午后场" if hour < 18 else "晚场")
+        slots[slot] += 1
+        weekend += date.fromisoformat(row["date"]).weekday() >= 5
+        beats = _beats(row)
+        if beats:
+            # A generic privacy placeholder has no reliable identity.
+            title = row["title"]
+            key = (row["kind"], row["id"] if title in (
+                _HIDDEN, "本机影片", "本机替代片源", "私有片库", "在线视频", "直播") else title)
+            totals[key] += beats
+            newest.setdefault(key, row)
+    labels = []
+    if rows:
+        labels.append(slots.most_common(1)[0][0])
+        if weekend * 2 > len(rows):
+            labels.append("周末档")
+    lines = [f"# {value} 观影回顾", "",
+             f"- 看了 {stats['sessions']} 场，共 {fmt_time(stats['seconds'])}",
+             f"- 和朋友一起看了 {len(shared)} 场，共 {fmt_time(watched)}",
+             f"- 同频 {stats['resonance_count']} 次"]
+    if labels:
+        lines.append("- 常看时段 · " + " · ".join(labels))
+    top = None
+    if totals:
+        key, count = totals.most_common(1)[0]
+        row = newest[key]
+        title = row["title"]
+        private = row["kind"] in ("file", "library")
+        top = dict(id=row["id"], title=_HIDDEN if private and not local_names else title,
+                   resonance_count=count)
+        # Recheck the complete public title, including aliases from other tickets.
+        # Never place user-authored notes, URLs, filenames or IDs in a recap export.
+        text = _fold(title)
+        if (private or not all(c.isalnum() or c in " 《》、,。!?·" for c in text)
+                or any(_fold(n) in text for item in rows for n in _aliases(item) if n)):
+            title = _HIDDEN
+        lines.append(f"- 最多同频 · 《{title}》 · {count} 次")
+    return dict(enabled=data["enabled"], period=period, value=value, stats=stats, labels=labels,
+                top=top, markdown="\n".join(lines) + "\n")
+
+
+def _fold(s):
+    return re.sub("[\u200d\ufe00-\ufe0f\U000e0100-\U000e01ef]", "", unicodedata.normalize("NFKC", s)).casefold()
 
 
 def _safe_file(path):
@@ -318,11 +396,13 @@ class Diary:
         except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
             raise BridgeError("BAD_REQUEST", "票夹记录格式有误") from None
 
-    def request(self, kind, payload):
+    def request(self, kind, payload, *, local_names=False):
         if not isinstance(payload, dict):
             raise BridgeError("BAD_REQUEST", "请检查票夹参数")
         if kind == "diary.list":
             return _page(self._read(), payload)
+        if kind == "diary.recap":
+            return _recap(self._read(), payload, local_names)
         if kind == "diary.prefs":
             if payload.keys() != {"enabled"} or type(payload["enabled"]) is not bool:
                 raise BridgeError("BAD_REQUEST", "请明确选择是否记录")

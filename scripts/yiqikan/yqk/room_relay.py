@@ -199,6 +199,22 @@ class Link:
         """Guest side. Hand the existing NetClient a real, end-to-end TLS stream."""
         if self.host or self._closed or not tls or self._tasks:
             raise ConnectionError("中继会话不可用")
+        # Reserve the link before the first await. close() must also interrupt a
+        # guest waiting for a ticket, before its bidirectional pump even exists.
+        dial = self._track(self._connect(tls))
+        try:
+            stream = await dial
+        except asyncio.CancelledError:
+            # Cancellation can race delivery of a just-completed handshake.
+            if dial.done() and not dial.cancelled() and dial.exception() is None:
+                _abort(dial.result()[1])
+            raise
+        if self._closed:
+            _abort(stream[1])
+            raise ConnectionError("中继会话已关闭")
+        return stream
+
+    async def _connect(self, tls):
         pair = inner = outer = local = pump = None
         try:
             outer = await self._open(b"YRG1", self._route)
@@ -229,11 +245,14 @@ class Link:
             for raw in (pair, inner):
                 if raw:
                     raw.close()
+            if pump:
+                await asyncio.gather(pump, return_exceptions=True)
 
     async def close(self):
         self._closed = True
         jobs = tuple(self._tasks)
         for task in jobs:
-            task.cancel()
+            if not task.cancelling():
+                task.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
         self._tasks.clear()

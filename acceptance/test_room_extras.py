@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from test_market_playback import desktop
+from test_market_playback import Entry, desktop, make_item, runtime
 from test_room_stall import Server, client, make_clip, submit, until
 
 
@@ -108,6 +108,53 @@ async def exercise(root, clip, host, guest, window, room):
     print("PASS confirmed EP02 only once, resumed both players, protected paths, delete and disable")
 
 
+async def reunion(root, port, clip):
+    """A returning peer must only trigger an offer inside the local desktop."""
+    async with client(root, "returning", port, control=True) as (host, _), desktop(host) as window:
+        host._local_names = True
+        sync = host.plugins["sync"]
+        movie = root / "NightTrain S02E06.mkv"
+        movie.write_bytes(clip)
+        target = make_item({"input": str(movie)})
+        host.store.add([target])
+        host.journal.store.archive(dict(id="d_" + "a"*24, duration_s=360, room="Last Night",
+                                        peers=["friend"], title="NightTrain S02E05.mkv", kind="file",
+                                        moments=[dict(kind="resonance", pos=5, peers=["friend"])]))
+        assert (await window.ask("subscribe", topics=["history"]))["ok"]
+        other = Entry(runtime.instances(host.store.dir)[0], "entry:browser")
+        original, outgoing = sync.net.send, []
+
+        def record(frame):
+            outgoing.append(frame.copy())
+            return original(frame)
+
+        sync.net.send = record
+        try:
+            assert (await other.connect())["ok"]
+            assert (await other.ask("subscribe", topics=["history"]))["ok"]
+            async with client(root, "friend", port, control=True) as (guest, _), desktop(guest) as visitor:
+                await until(lambda: window.seen("diary.reunion"))
+                event, = window.seen("diary.reunion")
+                assert event["candidate"]["id"] == target["id"] and event["candidate"]["episode"] == 6
+                queried = await window.ask("diary.reunion", room_session=sync._room_session)
+                assert queried["data"] == event and str(root) not in str(event)
+                recap = (await window.ask("diary.recap"))["data"]
+                assert recap["stats"]["shared_sessions"] == recap["top"]["resonance_count"] == 1
+                assert "NightTrain" not in recap["markdown"] and "friend" not in recap["markdown"]
+                for action in ("diary.recap", "diary.reunion"):
+                    assert (await other.ask(action))["error"]["code"] == "FORBIDDEN"
+                assert not other.seen("diary.reunion")
+                assert sync.current is None and not sync.items and host.entry is None
+                for data in (str(outgoing), visitor.raw, str(guest.plugins["sync"].get_ui_state())):
+                    assert "NightTrain" not in data and target["id"] not in data and "diary.reunion" not in data
+                print("PASS returning peer: local EP06 hint and private recap, no playback or room disclosure")
+            await until(lambda: len(sync.members) == 1)
+            assert (await window.ask("diary.reunion"))["data"]["candidate"] is None
+        finally:
+            other.close()
+            sync.net.send = original
+
+
 async def main(root):
     clip = make_clip(root)
     server = Server()
@@ -118,6 +165,14 @@ async def main(root):
             await exercise(root, clip, host, guest, window, server.rooms["test"])
     finally:
         await server.stop()
+    # A server retains the current item of an empty room for 30 minutes.
+    # Use an actual empty lobby for the opt-in suggestion.
+    lobby = Server()
+    await lobby.start(host="127.0.0.1", port=0)
+    try:
+        await reunion(root, lobby.port, clip)
+    finally:
+        await lobby.stop()
 
 
 if __name__ == "__main__":

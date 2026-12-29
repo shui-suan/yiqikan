@@ -91,6 +91,86 @@ class Tickets(unittest.TestCase):
                 self.call(op, id=row["id"])
             self.assertEqual(err.exception.code, "NOT_FOUND")
 
+    def test_recap_calendar_shared_time_ties_and_privacy(self):
+        for n in range(1, 5):
+            self.store.archive(ticket(n, title="云海" if n <= 2 else "雨巷",
+                                      ended_at=datetime(2026, 12, 26, 23, n).timestamp()))
+        self.store.archive(ticket(5, kind="file", title="私密.mkv", room="", peers=[],
+                                  moments=[], duration_s=61))
+        self.store.archive(ticket(6, title="春日", ended_at=datetime(2026, 1, 1).timestamp()))
+        self.store.archive(ticket(7, ended_at=datetime(2027, 1, 1).timestamp()))
+        raw = self.path.read_bytes()
+        report = self.call("recap", value="2026-12")
+        stats = report["stats"]
+        self.assertEqual((stats["sessions"], stats["seconds"], stats["shared_sessions"],
+                          stats["shared_seconds"], stats["shared_hours"]), (5, 7261, 4, 7200, 2))
+        self.assertEqual(stats["resonance_count"], 4)
+        self.assertEqual(report["labels"], ["夜猫子", "周末档"])
+        self.assertEqual(report["top"], dict(id=ticket(4)["id"], title="雨巷", resonance_count=2))
+        self.assertIn("雨巷", report["markdown"])
+        for secret in ("阿屿", "小明", "私密", "小放映室", "好看", "偷偷", "春日", "d_"):
+            self.assertNotIn(secret, report["markdown"])
+        annual = self.call("recap", period="year", value="2026")
+        self.assertEqual(annual["stats"]["shared_sessions"], 5)
+        self.assertEqual(annual["stats"]["sessions"], 6)
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.call("delete", id=ticket(3)["id"])
+        self.assertEqual(self.call("recap", value="2026-12")["top"]["title"], "云海")
+
+    def test_recap_no_records_or_unsafe_fields(self):
+        empty = self.call("recap")
+        self.assertEqual((empty["period"], empty["value"]), ("month", datetime.now().strftime("%Y-%m")))
+        self.assertEqual(empty["stats"]["shared_seconds"], 0)
+        self.assertIsNone(empty["top"])
+        self.assertFalse(empty["labels"])
+        self.assertFalse(self.home.exists())
+        for args in (dict(period="day"), dict(value="2026"), dict(period="year", value="2026-01"),
+                     dict(value="２０２６-０２"), dict(value="2026-13"), dict(value="0000-12"),
+                     dict(value=None), dict(period=[]), dict(query="abc"), dict(include_names=True)):
+            with self.assertRaises(BridgeError) as err:
+                self.call("recap", **args)
+            self.assertEqual(err.exception.code, "BAD_REQUEST")
+        self.store.archive(ticket(1, kind="file", title="私人文件 第2集.mkv"))
+        detail = self.store.request("diary.recap", dict(value="2026-12"), local_names=True)
+        self.assertIn("私人文件", detail["top"]["title"])
+        self.assertNotIn("私人文件", detail["markdown"])
+        self.assertNotIn("私人文件", str(self.call("recap", value="2026-12")))
+        for n, title in enumerate(("新片 阿屿", "小明的电影", "来自小放映室", "今晚 [点我]", "私有片库"), 2):
+            self.store.archive(ticket(n, title=title, kind="library" if n == 6 else "url"))
+            summary = self.call("recap", value="2026-12")
+            self.assertNotIn(title, summary["markdown"])
+            self.assertEqual(summary["top"]["resonance_count"], 1)
+        self.call("prefs", enabled=False)
+        self.assertEqual(self.call("recap", value="2026-12")["stats"]["sessions"], 6)
+
+    def test_recap_damaged_same_timestamp_and_atomic_recovery(self):
+        self.store.archive(ticket())
+        raw = self.path.read_bytes()
+        when = self.path.stat().st_mtime_ns
+        broken = raw.replace(b"2026-12-", b"2026-13-")
+        self.assertNotEqual(raw, broken)
+        for damaged in (broken, raw[:30], raw + b"[]", b"[" * 1000 + b"]" * 1000):
+            self.path.write_bytes(damaged)
+            os.utime(self.path, ns=(when, when))
+            with self.assertRaises(BridgeError) as err:
+                self.call("recap")
+            self.assertEqual(err.exception.code, "STORAGE_ERROR")
+            self.assertEqual(self.path.read_bytes(), damaged)
+        self.path.write_bytes(raw)
+        self.assertEqual(self.call("recap", value="2026-12")["stats"]["sessions"], 1)
+
+    def test_recap_during_writes_only_observes_complete_tickets(self):
+        def work(n):
+            store = diary.Diary(self.home)
+            store.archive(ticket(n))
+            return store.request("diary.recap", {"value": "2026-12"})["stats"]
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for stats in pool.map(work, range(24)):
+                self.assertEqual(stats["shared_seconds"], 1800 * stats["resonance_count"])
+                self.assertEqual(stats["sessions"], stats["shared_sessions"])
+        self.assertEqual(self.call("recap", value="2026-12")["top"]["resonance_count"], 24)
+
     def test_disabled_cross_instance_and_resumed(self):
         other = diary.Diary(self.home)
         self.store.archive(ticket())

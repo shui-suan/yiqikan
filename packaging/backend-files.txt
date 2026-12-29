@@ -44,6 +44,7 @@ yqk/control.py
 yqk/danmaku.py
 yqk/history.py
 yqk/diary.py
+yqk/reunion.py
 yqk/watch_journal.py
 yqk/episode_match.py
 yqk/live.py

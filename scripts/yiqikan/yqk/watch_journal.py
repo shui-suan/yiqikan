@@ -9,6 +9,7 @@ from .diary import Diary
 from .media import is_url
 from .private_library import relay
 from .queue_store import local_filename
+from .reunion import Reunion
 from .spire_map import _public_label
 
 log = logging.getLogger("yiqikan.diary")
@@ -19,6 +20,7 @@ class WatchJournal:
     def __init__(self, bridge):
         self.b = bridge
         self.store = Diary(bridge.store.dir, lock_timeout=.04)
+        self.reunion = Reunion(self)
         self.recent = OrderedDict()
         self.current = None
         self.last = None
@@ -29,8 +31,9 @@ class WatchJournal:
 
     def request(self, kind, payload):
         revision = self.store.revision
-        value = self.store.request(kind, payload)
+        value = self.store.request(kind, payload, local_names=self.b._local_names)
         if not self.store.enabled:
+            self.reunion.clear()
             self.current = self.last = None
             self.recent.clear()
         if kind in ("diary.prefs", "diary.delete") and self.store.revision != revision:
@@ -53,6 +56,7 @@ class WatchJournal:
                 log.warning("local ticket could not be saved")
 
     def leave(self):
+        self.reunion.clear()
         self.recent.clear()
         if self.current and "_room_key" in self.current:
             retain = self.entry == self.b.entry and not self.b.m.get("eof-reached")

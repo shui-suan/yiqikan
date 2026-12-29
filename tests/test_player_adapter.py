@@ -87,13 +87,19 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
         b = Bridge(self.p.path, cfg, data_dir=str(self.root), adapter=self.p)
         self.assertEqual(list(b._available_plugins()), ["sync"])
         # The diary belongs to the desktop bridge, independently of the media engine.
-        self.assertEqual(b.snapshot()["player"], {"engine": "vlc", "capabilities": dict(capabilities("vlc"), diary=True)})
+        expected = dict(capabilities("vlc"), diary=True, diary_recap=True, diary_reunion=True)
+        self.assertEqual(b.snapshot()["player"], {"engine": "vlc", "capabilities": expected})
         self.assertTrue((await b.command("diary.list", {}, "entry:desktop"))["enabled"])
         with self.assertRaises(BridgeError) as rejected:
             await b.command("diary.list", {}, "entry:browser")
         self.assertEqual(rejected.exception.code, "FORBIDDEN")
         plain = Bridge("external-mpv", cfg, data_dir=str(self.root))
         self.assertNotIn("diary", plain.snapshot()["player"]["capabilities"])
+        for op in ("diary.recap", "diary.reunion"):
+            for owner, origin in ((b, "entry:browser"), (plain, "entry:desktop")):
+                with self.assertRaises(BridgeError) as err:
+                    await owner.command(op, {}, origin)
+                self.assertEqual(err.exception.code, "FORBIDDEN")
         with self.assertRaises(BridgeError) as rejected:
             await plain.command("diary.list", {}, "entry:desktop")
         self.assertEqual(rejected.exception.code, "FORBIDDEN")

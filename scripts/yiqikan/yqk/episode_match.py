@@ -9,7 +9,7 @@ import time
 import unicodedata
 from typing import NamedTuple
 
-from .common import BridgeError, bare_filename
+from .common import MAX_NAME, BridgeError, bare_filename, clean_text
 from .local_inputs import checked_file
 from .local_video import MAX_ENTRIES, VIDEO_EXTENSIONS, _checked, long_local_path
 from .next_episode import _MARKED, episode
@@ -19,6 +19,8 @@ _MAX_GROUPS = 512
 _SERIES = re.compile(r"[0-9a-f]{16}")
 _EXTRA = re.compile(r"(?:^|[\W_])(?:ova|oad|sp|pv|op|ed|extra|trailer|special)(?![a-z])|花絮|预告|番外")
 _TAG = re.compile(r"[\[(](?:[0-9a-f]{8}|[0-9]{3,4}p|[hx]\.?26[45]|av1|hevc|4k|bdrip|web-dl)[\])]$")
+_RANGE = re.compile(r"\s*[集话話]?\s*(?:[-–—+~&至.、到]|and|to)\s*(?!\d{3,4}p)\d")
+_SEASON = re.compile(r"(?<![a-z])(?:s|season[ ._-]*)\d{1,3}(?![0-9a-z])")
 
 
 def _number(name):
@@ -32,13 +34,14 @@ def _number(name):
             or re.fullmatch(r"(?:本机影片\s*)?#[0-9a-f]+", stem)):
         return None
     # Preserve season numbers in the series key rather than reading 第2季 as episode 2.
-    stem = re.sub(r"第\s*(\d{1,3})\s*季", r"s\1 ", stem)
+    stem = re.sub(r"第\s*(\d{1,3})\s*季", r" s\1 ", stem).strip()
     while tag := _TAG.search(stem):
         stem = stem[:tag.start()].rstrip(" .-_")
     marks = list(_MARKED.finditer(stem))
     if len(marks) > 1 or _EXTRA.search(stem):
         return None
-    if marks and re.match(r"\s*[-+~&至.]\s*(?!\d{3,4}p)\d", stem[marks[0].end():]):
+    if (marks and _RANGE.match(stem[marks[0].end():])
+            or not marks and _SEASON.search(stem)):
         return None
     pair = episode(stem + ext)
     if not pair or not 1 <= pair[1] <= 99999:
@@ -61,7 +64,11 @@ def episode_hint(name, series_tokens, *, folder=None):
 
 def _room_episode(item):
     if (not isinstance(item, dict) or item.get("kind") != "file"
-            or type(item.get("id")) is not int or item["id"] <= 0 or not bare_filename(item.get("name"))):
+            or type(item.get("id")) is not int or not 0 < item["id"] < 2 ** 53
+            or not bare_filename(item.get("name"))):
+        return None
+    size = item.get("size")
+    if size is not None and (type(size) is not int or not 0 <= size < 2 ** 53):
         return None
     if "series_id" in item or "episode" in item:
         group, number = item.get("series_id"), item.get("episode")
@@ -71,9 +78,12 @@ def _room_episode(item):
         return None
     # Older rooms may expose a real filename, but a privacy alias or playlist
     # index cannot establish a relationship between two independent files.
+    by = item.get("by")
+    if not by or clean_text(by, MAX_NAME) != by:
+        return None
     pair = _number(item["name"])
     if pair and pair[0] and not re.fullmatch(r"(?:s\d{1,3})?(?:ep(?:isode)?|e|第)", pair[0]):
-        return ("plain", item.get("by"), pair[0]), pair[1]
+        return ("plain", by, pair[0]), pair[1]
     return None
 
 
@@ -84,15 +94,19 @@ class Offer(NamedTuple):
 
 
 def _signature(path):
+    def stamp(info):
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
     info = os.lstat(path)
     if info.st_nlink != 1:
         return None
     if not checked_file(path, VIDEO_EXTENSIONS):
         return None
     after = os.lstat(path)
-    if not os.path.samestat(info, after) or after.st_nlink != 1:
+    # Reject observable edits during header inspection, even on the same inode.
+    if after.st_nlink != 1 or stamp(info) != stamp(after):
         return None
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return stamp(after)
 
 
 class EpisodeMatch:

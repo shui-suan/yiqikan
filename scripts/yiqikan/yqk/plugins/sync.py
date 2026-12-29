@@ -1563,6 +1563,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._entered_room()
         if again and self._journal:
             self._journal.reconnect(self, previous_session)
+        elif self._journal:
+            self._journal.reunion.arrived()
         if self.current is None:
             return
         if self.private and (self._desktop or (again and self.current == before)):
@@ -1695,6 +1697,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         if kind == "join":
             self.notify("%s 加入了房间" % name)
+            if self._journal:
+                self._journal.reunion.arrived()
         elif kind == "leave":
             self.notify("%s 离开了房间" % name)
             if not self._desktop and self.cfg.bool("pause_on_leave") and not self.rs["paused"] and self._on_current():
