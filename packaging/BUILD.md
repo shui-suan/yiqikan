@@ -57,11 +57,11 @@ Test18 使用[播放版本平铺选项](https://mpv.io/manual/master/#options-fl
 
 ## 联网便携版
 
-准备和上面相同的输入。以下命令生成四份附件和对应的 SHA-256 文件。`--online` 的标签只用于命名，本次为 v0.16.0。复现已发布版本请使用对应标签的源码。请使用新的输出目录，以免混入本地完整包。
+准备和上面相同的输入。以下命令生成四份附件和对应的 SHA-256 文件。`--online` 的标签只用于命名，本次为 v0.16.1。复现已发布版本请使用对应标签的源码。请使用新的输出目录，以免混入本地完整包。
 
 ~~~powershell
 python -B tools/build_market.py --check
-python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.16.0 --out dist/public
+python -B packaging/build_desktop.py --deps ..\yiqikan-deps --dual --online v0.16.1 --out dist/public
 python -B packaging/build_market_kit.py --out dist/public
 python -B packaging/build_danmaku_studio.py --out dist/public
 ~~~
@@ -70,7 +70,7 @@ python -B packaging/build_danmaku_studio.py --out dist/public
 
 将联网包解压到全新可写目录，确认已安装 WebView2 Runtime。
 
-- **v0.16.0 联网包**可直接双击 `Yiqikan.exe`。缺少播放器时，点「下载内置播放器」安装 mpv，可取消勾选 yt-dlp。点「选择已有播放器…」会跳过下载。mpv 播放本机文件和直链无需解析器。启动 mpv 时，宿主先校验 `app/yt-dlp.exe`，找不到匹配版本时再检查所选本机 mpv 旁的同名文件。
+- **v0.16.1 联网包**可直接双击 `Yiqikan.exe`。缺少播放器时，点「下载内置播放器」安装 mpv，可取消勾选 yt-dlp。点「选择已有播放器…」会跳过下载。mpv 播放本机文件和直链无需解析器。启动 mpv 时，宿主先校验 `app/yt-dlp.exe`，找不到匹配版本时再检查所选本机 mpv 旁的同名文件。
 - **已发布的 v0.13.0 联网包**先运行 `Setup.cmd`。当前源码也保留此脚本。首次按回车选内置 mpv，按编号选本机程序，或按 P 粘贴完整路径。选择本机播放器可跳过 mpv 下载。脚本在所有模式下都会准备 `app/yt-dlp.exe`，先校验已有文件，再下载缺项，哈希不符会停止并保留原件。
 
 [宿主组件管理](../desktop/host/README.md#组件管理)支持可选的 Deno。两种桌面包都只附 `licenses/deno-LICENSE.txt`，无需准备 Deno 二进制文件。离线安装步骤和官方校验文件见[组件清单](THIRD_PARTY.md#可选组件-deno)。升级 Deno 时同步核对清单、许可、[宿主的 ZIP 与程序摘要](../desktop/host/src/ComponentFiles.cs)及[本机桥的程序摘要](../scripts/yiqikan/yqk/components.py)。

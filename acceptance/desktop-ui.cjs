@@ -6468,6 +6468,25 @@ check("声音从哪儿出来：照播放端给的列，切换只传标识；刚�
   assert.equal(await p.locator("[data-tune=outs]").count(), 0);
 });
 
+check("播控收起后仍能看到设备停滞提醒，底栏保持收起，点击可直接选设备", async (p, act, choose) => {
+  await choose("solo");
+  await p.evaluate(() => YqkPreview.mock.setEngine("mpv"));
+  await p.setViewportSize({ width: 1100, height: 680 });
+  await p.click("#btn-hide-ribbon");
+  await p.clock.install();
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation",
+    { role: "player", docked: "right", player_visible: true, panel_visible: true, wide: true }));
+  await p.clock.runFor(6500);
+  await p.waitForSelector("#yqk-shell.cinema.idle", { state: "attached" });
+  await p.evaluate(() => YqkPreview.mock.setStalled(true));
+  await p.clock.runFor(500);
+  const button = p.locator("#yqk-stage-banner [data-act=audio-outs]");
+  assert.equal(await button.isVisible(), true);
+  assert.equal(await p.isVisible("#yqk-deck"), false);
+  await button.click();
+  await p.waitForSelector("[data-tune=out]");
+});
+
 check("声音设备没反应：画面上方说一声，换设备直达，恢复了自己撤掉，点过知道了这一部不再提", async (p, act, choose) => {
   await tuned(p, choose);
   const stalled = on => p.evaluate(on => { YqkPreview.mock.setStalled(on); }, on), banner = p.locator("#yqk-stage-banner [data-act=audio-outs]");

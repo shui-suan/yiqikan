@@ -3,14 +3,14 @@
 <p align="center"><strong>Watch in sync on Windows. Rewind on your own. Take turns picking the next film.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.16.0"><img src="docs/images/v016-platform.svg" width="634" alt="v0.16.0 preview · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · Script-free plugins"></a>
+  <a href="https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1"><img src="docs/images/v0161-platform.svg" width="634" alt="v0.16.1 preview · Windows 10/11 x64 · GPL-3.0 · TLS 1.3 · Script-free plugins"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-v0.16.0-Win64-Online.zip">↓ Download for Windows x64</a></strong> ·
-  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-v0.16.0-Win64-Online.zip.sha256">SHA-256</a> ·
+  <strong><a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip">↓ Download for Windows x64</a></strong> ·
+  <a href="https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip.sha256">SHA-256</a> ·
   <a href="#quick-start">Quick&nbsp;start</a> ·
-  <a href="docs/TEST18_016.md">What’s new</a> ·
+  <a href="docs/TEST18_0161.md">What’s new</a> ·
   <a href="README.md">简体中文</a>
 </p>
 
@@ -21,9 +21,11 @@
 
 **Yiqikan** is a watch-party player for Windows with a Chinese interface. Each viewer plays their own copy while the room keeps playback in sync. Missed a line? Hold **Shift** and drag the seek bar to rewind privately. Click **回到房间** to catch up with friends.
 
+> **v0.16.1**　The [end card](docs/GUIDE.md#放完以后) gives you four seconds before autoplay or three before the video window folds away. Press Esc to hold the last frame. If playback stalls, press J and open **声音** to switch the mpv audio output.
+>
 > **First run**　Extract the entire ZIP and open `Yiqikan.exe`. Choose **下载内置播放器** to download mpv or **选择已有播放器…** to use an existing player. Try the included clip, `media/SyncCheck.mkv`.
 >
-> **Upgrading**　On v0.14.0 or v0.15.0, choose **下载并重启** when notified. On v0.13.0 or earlier, [migrate manually once](docs/TEST18_014.md#升级与兼容). Update the host or standalone server and participating clients to use the new room features.
+> **Upgrading**　On v0.14.0 through v0.16.0, choose **下载并重启** when notified. On v0.13.0 or earlier, [migrate manually once](docs/TEST18_014.md#升级与兼容).
 
 ## Pick the next film or plan an evening
 
@@ -48,7 +50,7 @@ Use a custom avatar in the mpv pixel cinema and it follows you into Spotlight an
 
 Both modes can display public Bilibili and YouTube covers. With mpv, a local video frame can double as a poster. That frame stays on your device. Titles stand in for missing artwork.
 
-[Spotlight](docs/GUIDE.md#打光选片) · [Tonight’s Line](docs/GUIDE.md#今晚专线) · [Room setup](docs/GUIDE.md#联机方式) · [Release notes](docs/TEST18_016.md)
+[Spotlight](docs/GUIDE.md#打光选片) · [Tonight’s Line](docs/GUIDE.md#今晚专线) · [Room setup](docs/GUIDE.md#联机方式) · [Release notes](docs/TEST18_0161.md)
 
 ## Pick a player
 
@@ -102,7 +104,7 @@ Use the puzzle icon to install a player or video resolver, or connect a browser.
 
 ## Quick start
 
-1. **Extract and set up.** [Download the Windows 10 / 11 x64 ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-v0.16.0-Win64-Online.zip) and unpack it into a new writable folder. Open `Yiqikan.exe` and choose a trusted local player or download mpv. Leave yt-dlp selected if you plan to open video pages. WebView2 Runtime is required. Python is included.
+1. **Extract and set up.** [Download the Windows 10 / 11 x64 ZIP](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip) and unpack it into a new writable folder. Open `Yiqikan.exe` and choose a trusted local player or download mpv. Leave yt-dlp selected if you plan to open video pages. WebView2 Runtime is required. Python is included.
 2. **Try the same clip.** Both viewers should play the included silent test clip, `media/SyncCheck.mkv`. For local films, put matching copies with the same name and size in each viewer's `media` folder, or pick a local substitute when prompted.
 3. **Invite a friend.** The host chooses **房间 → 创建房间**. The other viewer chooses **加入房间** and pastes the invitation. Connect over a LAN, an existing virtual network, a forwarded port or a standalone server. Update the host or standalone server to use new room features.
 
@@ -115,8 +117,8 @@ Run in an empty folder. After extraction, run `Yiqikan.exe` from the new folder.
 
 ```powershell
 & {
-    $zip = 'Yiqikan-v0.16.0-Win64-Online.zip'
-    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/$zip"
+    $zip = 'Yiqikan-v0.16.1-Win64-Online.zip'
+    $url = "https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/$zip"
     $folder = [IO.Path]::GetFileNameWithoutExtension($zip)
     if ((Test-Path -LiteralPath $zip) -or (Test-Path -LiteralPath $folder)) {
         throw 'Use an empty folder.'
@@ -124,7 +126,7 @@ Run in an empty folder. After extraction, run `Yiqikan.exe` from the new folder.
     curl.exe -fL --retry 3 -o $zip $url
     if ($LASTEXITCODE -ne 0) { throw 'Download failed.' }
     $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
-    if ($hash -ne '94dd07e92bc50290af7bf0f19bbe0ff2bcaff80fe4406081c7b557ef17db1617') {
+    if ($hash -ne '30c909114246ea1823e34963c8d2d26ac3e6f25f4332981b6930f0498feaf43a') {
         throw 'SHA-256 mismatch.'
     }
     Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
@@ -142,12 +144,12 @@ Run in an empty folder. After extraction, run `Yiqikan.exe` from the new folder.
 
 </details>
 
-| [v0.16.0 · All downloads](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.0) | Checksum | Guide |
+| [v0.16.1 · All downloads](https://github.com/shui-suan/yiqikan/releases/tag/v0.16.1) | Checksum | Guide |
 | --- | --- | --- |
-| [Windows x64 client](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-v0.16.0-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-v0.16.0-Win64-Online.zip.sha256) | [User guide](docs/GUIDE.md) |
-| [Standalone room server](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-Server-Test18.zip.sha256) | [Server operations](docs/SERVER_OPERATIONS.md) |
-| [Plugin kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin format](docs/MARKET.md) |
-| [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.0/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
+| [Windows x64 client](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-v0.16.1-Win64-Online.zip.sha256) | [User guide](docs/GUIDE.md) |
+| [Standalone room server](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Server-Test18.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Server-Test18.zip.sha256) | [Server operations](docs/SERVER_OPERATIONS.md) |
+| [Plugin kit · API 1](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Plugin-Kit-API1.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Plugin-Kit-API1.zip.sha256) | [Plugin format](docs/MARKET.md) |
+| [Danmaku Studio](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip) | [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.16.1/Yiqikan-Danmaku-Studio.zip.sha256) | [Offline import](market/README.md#弹幕工坊) |
 
 [Documentation index (中文)](docs/README.md) · [Build from source](packaging/BUILD.md) · [Contribute](CONTRIBUTING.md) · [Run tests](acceptance/README.md) · [Previous release notes](docs/TEST18_015.md) · [Past releases](https://github.com/shui-suan/yiqikan/releases)
 
