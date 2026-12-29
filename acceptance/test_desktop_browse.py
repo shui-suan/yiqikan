@@ -58,6 +58,23 @@ async def drag(app, data, side, mask=1):
     await app.until("q('#yqk-drop-zone').hidden", 3)
 
 
+async def close_before_restart(app):
+    # The next test launch uses the same profile with a different CDP port.
+    # The browser process may still own that profile after the host has exited.
+    info = await app.cdp.send("SystemInfo.getProcessInfo", {})
+    pid = next(row["id"] for row in info["processInfo"] if row["type"] == "browser")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = w.HANDLE
+    handle = kernel.OpenProcess(0x100000, False, int(pid))  # SYNCHRONIZE only
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        await app.close()
+        assert kernel.WaitForSingleObject(w.HANDLE(handle), 5000) == 0, "旧测试窗口的 WebView2 仍未退出"
+    finally:
+        kernel.CloseHandle(w.HANDLE(handle))
+
+
 async def check(app, clip):
     await launch(app)
     await app.until("last.pos>1", 6)
@@ -65,7 +82,7 @@ async def check(app, clip):
     await playhead(app, 24)
     await action(app, "ctrl-toggle")
     await app.until("last.paused && last.pos>=23")
-    await app.close()
+    await close_before_restart(app)
     app.args = []
     await launch(app)
     await app.until("!!q('#yqk-resume')", 6)
@@ -125,7 +142,7 @@ async def check(app, clip):
     await action(app, "toggle-history")
     await action(app, "history-clear")
     await app.until("!q('[data-act=toggle-history]')")
-    await app.close()
+    await close_before_restart(app)
     await launch(app)
     assert await app.js("!q('#yqk-resume') && !q('[data-act=toggle-history]')")
     await drag(app, {"items": [], "files": [str(other)]}, "play")

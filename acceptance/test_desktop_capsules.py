@@ -184,6 +184,7 @@ async def single(tmp):
     try:
         rig.HOST = page.host_dir
         await page.start()
+        await page.until("!!document.querySelector('#yqk-shell')", 10)
         await page.js("""window.q=s=>document.querySelector(s);window.last={};window.problems=[];
             window.addEventListener('error',e=>problems.push(e.message));
             window.addEventListener('unhandledrejection',e=>problems.push(String(e.reason)));
