@@ -37,6 +37,8 @@ MAX_ITEMS = 1000
 HELLO_TIMEOUT = 15
 IDLE_TIMEOUT = 60
 REPORT_FRESH = 3.5
+PULSE_WINDOW = 2.5       # pair two distinct, unconsumed key presses
+PULSE_GAP = 0.30
 SEEK_TOGETHER = 0.15     # two keyboards can race a local round trip
 SEEK_HISTORY = 2.0       # retain per-member progress for delayed packets
 SEND_QUEUE = 2000
@@ -68,6 +70,7 @@ class Conn:
         self.spire = False
         self.coop = False
         self.spotlight = False
+        self.presence = self.pulse = self.episode_match = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -155,6 +158,10 @@ class Member:
         self.spires = RateLimit(4, 16)
         self.social = RateLimit(3, 10)
         self.focus = RateLimit(3, 8)
+        self.last_pulse = None
+        # Do not echo the sender's local series identifier or let another
+        # contributor reuse the public one to extend their series.
+        self.series_key = secrets.token_bytes(32) if getattr(conn, "episode_match", False) is True else None
         self.popcorn = None  # (expiry, passes), belongs to this seat only
         self.last_seek = None  # one public position, bound to this connection and revision
         self.room = None
@@ -166,14 +173,21 @@ class Member:
         # Retire just the old movie's telemetry. Keep the member's preferences
         # and independent lobby/away state across switches and silent periods.
         r = self.report
-        if r and (r["item"] or r["loading"] or r["missing"]):
+        if r and (r["item"] or r["loading"] or r["missing"] or r.get("activity")):
             r.update(item=None, loading=None, missing=None, pos=None, file=None,
                      buffering=False, synced=False, paused=True)
+            r.pop("activity", None)
+            r.pop("lag_s", None)
             self.room.members_dirty = True
+
+    def can_pulse(self):
+        r = self.report or {}
+        return (getattr(self.conn, "pulse", False) is True and not self.conn.closed
+                and not r.get("view") and not r.get("missing"))
 
     def public(self):
         r = self.report or {}
-        return {
+        out = {
             "name": self.name, "look": self.look,
             "ready": self.ready,
             "item": r.get("item"),
@@ -185,6 +199,11 @@ class Member:
             "synced": r.get("synced", False),
             "noslow": self.noslow, "view": r.get("view"),
         }
+        if r.get("activity"):
+            out["activity"] = r["activity"]
+            if "lag_s" in r:
+                out["lag_s"] = r["lag_s"]
+        return out
 
 
 class SeekBurst:
@@ -284,6 +303,9 @@ class Room:
         # Bound fan-out even when many people use the laser simultaneously.
         self.gestures = RateLimit(24, 50)
         self.pointers = RateLimit(60, 16)
+        self.pulses = RateLimit(24, 50)
+        self.pending_pulse = None
+        self.streak = 0
         self.members_dirty = False
 
     def effective_rate(self):
@@ -380,6 +402,7 @@ class Server:
             "ballot": self._on_ballot, "spire": self._on_spire,
             "coop": self._on_coop,
             "spotlight": self._on_spotlight,
+            "pulse": self._on_pulse,
             "afterglow": self._on_social, "chain": self._on_social,
             "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
@@ -442,6 +465,7 @@ class Server:
             continuity = {"owner_grace": self.owner_grace} if self.owner_grace else {}
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
+                       "presence": True, "pulse": True, "episode_match": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -468,6 +492,8 @@ class Server:
                 if msg["t"] == "coop" and len(line) > (1536 if msg.get("op") in map_signals.OPS else 8192):
                     continue
                 if msg["t"] == "spotlight" and len(line) > 1536:
+                    continue
+                if msg["t"] == "pulse" and len(line) > 256:
                     continue
                 if handler and conn.member is not None:
                     try:
@@ -512,6 +538,9 @@ class Server:
         conn.spire = msg.get("spire") is True and bool(sid)
         conn.coop = msg.get("coop") is True and bool(sid)
         conn.spotlight = msg.get("spotlight") is True and bool(sid)
+        conn.presence = msg.get("presence") is True and bool(sid)
+        conn.pulse = msg.get("pulse") is True and bool(sid)
+        conn.episode_match = msg.get("episode_match") is True and bool(sid)
         conn.afterglow = msg.get("afterglow") is True and bool(sid)
         conn.chain = msg.get("chain") is True and bool(sid)
         conn.art = msg.get("art") is True
@@ -593,6 +622,11 @@ class Server:
             self._publish_social(room, "spotlight", conn)
         conn.send({"t": "joined", "name": name, "room": room.name})
         snapshot = room.snapshot(t)
+        if getattr(conn, "presence", False) is not True:
+            snapshot = self._without_presence(snapshot)
+        for key in ("presence", "pulse", "episode_match"):
+            if getattr(conn, key, False) is True:
+                snapshot[key] = True
         snapshot["seek_undo"] = True
         if getattr(conn, "ballot", False) is True:
             snapshot["ballot"] = room.ballot.state(m)
@@ -686,15 +720,33 @@ class Server:
             else:
                 room.empty_since = now()
 
+    @staticmethod
+    def _without_presence(packet):
+        """Strip optional fields without mutating a shared member snapshot."""
+        basic = []
+        for row in packet["members"]:
+            if "activity" in row:
+                row = row.copy()
+                row.pop("activity")
+                row.pop("lag_s", None)
+            basic.append(row)
+        return dict(packet, members=basic)
+
     def _broadcast(self, room, msg, *, exclude=None):
         if room.members:
             # All connections queue the same immutable bytes, even for a full
             # list. A subsequent mutation cannot change an earlier revision.
             data = encode(msg)
+            has_activity = msg.get("t") == "members" and any("activity" in p for p in msg["members"])
+            basic = None
             for m in list(room.members.values()):
                 if m.conn is exclude:
                     continue
-                if room.live and msg.get("t") in ("state", "sync") and getattr(m.conn, "live", False) is not True:
+                if has_activity and getattr(m.conn, "presence", False) is not True:
+                    if basic is None:
+                        basic = encode(self._without_presence(msg))
+                    m.conn.send(basic)
+                elif room.live and msg.get("t") in ("state", "sync") and getattr(m.conn, "live", False) is not True:
                     legacy = self._legacy_live_state(m, msg)
                     if legacy is not None:
                         m.conn.send(encode(legacy))
@@ -790,7 +842,24 @@ class Server:
             "at": at,
         }
         old = m.public()
+        # Use the same current-item and freshness checks as the playback
+        # clock. Never publish a peer-provided status, path or private PTS.
+        if getattr(m.conn, "presence", False) is True:
+            if r["missing"]:
+                r["activity"] = "missing"
+            elif r["loading"]:
+                r["activity"] = "loading"
+            elif active:
+                r["activity"] = ("buffering" if buffering else
+                                 "paused" if r["paused"] and not room.paused else "ready")
+            elif (view == "away" and not room.live and room.current is not None
+                  and rev == room.rev and msg.get("item") is None):
+                lag = as_int(msg.get("lag_s"))
+                if lag is not None and abs(lag) <= 86400:
+                    r.update(activity="rewinding", lag_s=lag)
         m.report = r
+        if (view or r["missing"]) and room.pending_pulse and room.pending_pulse[0] == m.name:
+            room.pending_pulse = None  # leaving follow mode does not reset the rate limit
         if m in room.nitro.votes and not room.nitro.watching(room, m, t):
             self._stop_nitro(room, t)
         m.noslow = bool(msg.get("noslow", False))
@@ -847,6 +916,39 @@ class Server:
             return
         m.ready = ready
         self._broadcast(m.room, m.room.members_msg({"kind": "ready", "name": m.name, "ready": ready}))
+
+    def _on_pulse(self, m, msg):
+        """A seat can contribute once per pair. Only send short-lived, bounded events."""
+        room = m.room
+        kind, strength = msg.get("kind"), as_int(msg.get("strength", 1))
+        if (not m.can_pulse() or room.members.get(m.name) is not m
+                or set(msg) - {"t", "item", "kind", "strength"} or "item" not in msg
+                or kind not in ("tap", "hold") or strength not in (1, 2, 3)
+                or msg["item"] != room.current or (room.current is not None and as_int(msg["item"]) is None)):
+            return
+        t = now()
+        if (m.last_pulse is not None and t - m.last_pulse < PULSE_GAP) or not room.pulses.allow(t):
+            return
+        event = dict(t="pulse", item=room.current, by=m.name, kind=kind, strength=strength, resonance=False)
+        if room.current is not None and not room.live:
+            event["pos"] = round(room.pos_now(t), 3)
+        # Bind the pending press to this seat, not a reused display name.
+        # No socket or member reference is retained after a leave.
+        if room.pending_pulse:
+            name, at, rev = room.pending_pulse
+            peer = room.members.get(name)
+            if (peer and peer.sid != m.sid and peer.last_pulse == at and peer.can_pulse()
+                    and rev == room.rev and t - at < PULSE_WINDOW):
+                room.streak = min(1000000, room.streak + 1)
+                event.update(resonance=True, peers=[name, m.name], streak=room.streak)
+        m.last_pulse = t
+        room.pending_pulse = None if event["resonance"] else (m.name, t, room.rev)
+        data = encode(event)
+        for peer in room.members.values():
+            conn = peer.conn
+            if (getattr(conn, "pulse", False) is True and not conn.closed
+                    and conn.queued_bytes < MAX_LINE and conn.queue.qsize() < 32):
+                conn.send(data)
 
     def _allow(self, m, owner_only=False):
         if m.room.owner is m or not owner_only and m.room.control_mode == "free":
@@ -1345,6 +1447,8 @@ class Server:
     def _set_current(self, room, item_id, by):
         t = now()
         room.burst = None
+        room.pending_pulse = None
+        room.streak = 0
         room.ended = False
         room.nitro.clear()
         room.current = item_id
@@ -1417,6 +1521,12 @@ class Server:
                 return self._error(m.conn, "playlist_full", "房间片单已满，本次没有添加影片")
             it["id"] = room.next_id + len(staged) - len(room.items)
             it["by"] = m.name
+            if it["kind"] == "file" and m.series_key is not None:
+                group, episode = raw.get("series_id"), as_int(raw.get("episode"))
+                if (isinstance(group, str) and len(group) == 16 and all(c in "0123456789abcdef" for c in group)
+                        and episode is not None and 1 <= episode <= 99999):
+                    alias = hmac.digest(m.series_key, group.encode("ascii"), "sha256")[:8].hex()
+                    it.update(series_id=alias, episode=episode)
             staged.insert(to, it)
             if batch:
                 left[key].append(it)

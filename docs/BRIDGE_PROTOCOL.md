@@ -332,6 +332,33 @@ Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息
 
 临时关联只留在本机内存，换片、另开影片、离房或重连时解除并将偏移归零。替代文件不加入片单、搜索目录或自动观看历史，不能用「分享当前播放」发到房间。主动添加的书签按替代文件单独保存。房间仍使用原条目和公共时间，不接收替代文件的名称、路径、大小、时长或校准值。
 
+### 按集续配（可选）
+
+第一次仍须在缺片时通过原生窗口手选替代文件。仅在本次连接内，将当前房间片源与亲选文件的剧集编号关联。例如远端第 13 集对应本机第 1 集，切到同剧第 14 集仍缺片时，可建议本机第 2 集。只读亲选目录这一层（最多 4096 项，4 秒后放弃过慢的查询），遇到多解、链接、硬链接、替换过的文件或无法确定系列时不自动选片。**收到建议不会开始播放。**
+
+1. 以 `room.state.episode_available === true` 为入口。通过 `plugin.call` 调 `sync` 的 `room.episode_candidate`，只传当前 `{room_session, room_item_id}`（两项均为字符串）。响应为 `{pending, candidate}`。无结果时 `candidate:null`，有结果时为 `{token, episode, local_title?}`。数字 `episode` 为本机目标集数，`local_title` 只在允许本机显示文件名时提供纯文件名。
+2. 用户确认后调用 `room.match_episode`，原样携带上述两项与 `token`。令牌单次有效、约 5 分钟过期，不接受网页提供路径。按替代片源流程等待状态确认。换片、退出、断线、手选替换或 `STALE_MEDIA` / `STALE_ROOM` 时丢弃旧候选，不自动重试。
+3. 协商 `episode_match` 后，分享可识别的本机剧集会向房间额外提供本次连接随机生成的系列分组和集数（`series_id`、`episode`）。同一目录同系列共用分组，服务器按发布者重新编号。这会让同房者知道剧集关联和集数，即使隐藏了文件名。不会传输目录、亲选文件名或续配令牌。旧端缺少分组时仅凭同一分享者明确可辨的公开剧名和集数续配，不猜测摘要或片单顺序。
+
+### 成员状态与心跳共鸣（可选）
+
+桌面桥和房间服务通过握手分别协商 `presence`、`pulse`、`episode_match`。旧服务不发送标志时不发新信令。成员不支持状态报告时保留原 `status`、`ready`、`lag` 显示。三项能力均不改变房间的公共时钟和控制权。
+
+- `room.state.members[]` 可能提供 `activity`。加载为 `loading`，缺片为 `missing`，缓冲为 `buffering`，房间正在放而成员单独暂停为 `paused`，普通跟随为 `ready`（与手动准备按钮无关）。同一部点播片自己回看时为 `rewinding`，附 `lag_s`，整数秒，房间位置减本人位置，正值为落后，范围 ±86400。仅上报粗略差值，个人另看片源不公布片名或位置。状态缺失即清除上次附加值。
+- `room.state.pulse === true` 时可用 `plugin.call` 请求 `{"plugin_id":"sync","action":"room.pulse","args":{"room_session":"当前会话","kind":"tap","strength":1}}`。只允许 `tap` / `hold` 及可选整数 1、2、3（默认 1）。拒绝额外键、文本和自报昵称。缺片、回看、等待及追赶时返回 `NOT_FOLLOWING`，旧服返回 `UNSUPPORTED`。响应 `{sent:true}` 仅表示本机已提交，节流则 `{sent:false}`。
+- 订阅 `plugin.event`，只处理 `plugin_id:"sync", name:"room.pulse"` 且 `data.room_session` 与当前连接一致的事件。`data` 含 `by, kind, strength, resonance`，点播时附公共 `pos`。同一房间播放修订内两位不同成员相隔不足 2.5 秒触发时，第二次事件带 `resonance:true, peers:[昵称一,昵称二], streak`，配对后重新计数下一对。没有颜色字段时按成员配色。实时事件不重放，不要用它驱动播放。
+- 线上的心跳只携带 `t:"pulse", item, kind, strength?`，单帧不超过 256 字节，每人间隔至少 300 毫秒，每房每秒补充 24 次、突发容量 50。服务端可静默丢弃过期、过限或队列拥堵的心跳。
+
+### 本机观影票夹（仅桌面）
+
+`hello.snapshot.player.capabilities.diary === true` 时可用。以下是直接桥命令。订阅 `history` 主题的 `diary.updated {revision}` 后重读列表。只在本机写 `data/diary.json`，默认开启，最多 500 张、总计 2 MiB，随个人资料备份迁移。勿将自动记录视作云同步或聊天记录。
+
+- `diary.list {month?, query?, limit?, offset?}` 接受 `YYYY-MM`、片名或同行昵称关键词（至多 60 字）、1–100 条（默认 60）、偏移 0–500。没有月份和关键词时显示最近有记录的月份。响应含 `enabled, month, months:[{month,nights}], stats, items, has_more`。统计 `sessions, hours, resonance_count, films, seconds, resonance, nights` 基于完整筛选结果。单页另有字节上限，下一页用实际返回条数递增偏移。
+- 摘要含 `id, date, ended_at, title, kind, duration_s, room, peers, marks, poster`。日期为当时的本地日期，时间戳单位为秒。个人票的 `room`、`peers` 为空。`marks` 为 `said, relay, stops, resonance, high` 计数。`diary.get {id}` 另含 `film_s, afterglow:[{by,mood,text}], relay:[{by,title}], metro:{rode,missed}, moments:[{pos,kind,peers?}]`。仅保存已揭晓的短评。同频点每张最多 60 个。当前 `poster:false`，`diary.poster {id}` 返回空图，请使用文字卡。
+- `diary.export {id}` 返回 `{markdown}`，隐藏本机及私有片库标题，移除署名并遮盖已知昵称和房间名。短评可能包含个人描述，分享前仍需预览。票夹本身可含昵称、房间名和本机纯文件名，不向房间发送。仅允许安全的公开标题，隐藏路径、链接与替代文件名。
+- `diary.delete {id}` 返回 `{id,deleted:true}`。记录不存在时为 `NOT_FOUND`。`diary.prefs {enabled}` 只接受布尔值，关闭时丢弃未归档记录，保留既有票根。
+- 自然播完、切换或关闭时累计有效播放满 30 秒，或同看期间收到已揭晓短评、接龙路径、专线行程或同频点时归档。短片自然播完有画面也会保存。按实际推进的播放时间计时，暂停、缓冲、拖动跳跃和时钟冻结不累计。上一部的短评可在下一部播放时回填，离房清空关联。
+
 ### 片源校准
 
 同看或个人回看房间当前点播时，桌面端可调用 `plugin.call`。无需公共播控权。使用当前会话、房间条目和本机 `entry`，示例为打板对齐。
@@ -458,7 +485,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 外部伴侣只加载用户选定的本机普通媒体文件。时间点书签、个人回看、片源校准和睡前暂停沿用既有请求。倒计时返回 `fade_seconds: 0`。外部引擎不执行 mpv 滤镜或载入弹幕，保留已安装的预设，回到 mpv 后重新应用。在线播放、预览及专属控制请求可返回 `PLAYER_UNSUPPORTED`。播放器独立换片时取消原片关联，不把外部程序的新片名或路径发给房间。应从一起看片单切片。
 
-[VLC 控制接口](https://raw.githubusercontent.com/videolan/vlc/3.0.x/share/lua/intf/modules/httprequests.lua)使用随机回环端口和每次启动生成的口令，发送请求前核对监听进程。口令通过 VLC 启动参数传递，不写入应用日志。[MPC-HC](https://github.com/clsid2/mpc-hc/blob/2.8.7/src/mpc-hc/MpcApi.h) 和 [MPC-BE](https://raw.githubusercontent.com/Aleksoid1978/MPC-BE/1.9.3/src/apps/mplayerc/mpcapi.h) 使用各自的 `/slave` 窗口消息，按进程核对所属窗口，不必启用 Web 服务器。MPC 会话复制所选程序和限定的运行库至临时目录，使用单独的 INI。不要假定能沿用个人滤镜、热键或进度。VLC 使用独立配置和视频窗口，MPC 的状态只能反映一起看最近发出的倍速指令。外部播放器的读数精度受版本和封装影响，不保证逐帧同步。另见 [PotPlayer 调研](https://github.com/shui-suan/yiqikan/blob/v0.16.1/docs/POTPLAYER.md)。
+[VLC 控制接口](https://raw.githubusercontent.com/videolan/vlc/3.0.x/share/lua/intf/modules/httprequests.lua)使用随机回环端口和每次启动生成的口令，发送请求前核对监听进程。口令通过 VLC 启动参数传递，不写入应用日志。[MPC-HC](https://github.com/clsid2/mpc-hc/blob/2.8.7/src/mpc-hc/MpcApi.h) 和 [MPC-BE](https://raw.githubusercontent.com/Aleksoid1978/MPC-BE/1.9.3/src/apps/mplayerc/mpcapi.h) 使用各自的 `/slave` 窗口消息，按进程核对所属窗口，不必启用 Web 服务器。MPC 会话复制所选程序和限定的运行库至临时目录，使用单独的 INI。不要假定能沿用个人滤镜、热键或进度。VLC 使用独立配置和视频窗口，MPC 的状态只能反映一起看最近发出的倍速指令。外部播放器的读数精度受版本和封装影响，不保证逐帧同步。另见 [PotPlayer 调研](https://github.com/shui-suan/yiqikan/blob/v0.16.2/docs/POTPLAYER.md)。
 
 ## 幽灵回放票根
 
@@ -476,7 +503,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `replay.answer` | `{rev, id, choice}` | 返回 `{entry, rev, item: {id, choice}}`。同题同选项可重复提交，不能改选。容量已满仍可作答，`item` 额外带 `recorded: false` 时该选择不会写入回执。 |
 | `replay.react` | `{rev, text, highlight?}` | 在当前票根时间记录吐槽或高能，返回 `{entry, rev, item}`，`item` 为新增事件。原轨与反应合计不得超限。 |
 
-两个保存请求均返回 `{saved, cancelled}`，成功附 `count`。文件选择、读取和原子写入由[桌面宿主](https://github.com/shui-suan/yiqikan/blob/v0.16.1/desktop/host/README.md)完成。网页不能提交文件路径、导入原文或直接调用宿主内部的 `replay.import` / `replay.export`。
+两个保存请求均返回 `{saved, cancelled}`，成功附 `count`。文件选择、读取和原子写入由[桌面宿主](https://github.com/shui-suan/yiqikan/blob/v0.16.2/desktop/host/README.md)完成。网页不能提交文件路径、导入原文或直接调用宿主内部的 `replay.import` / `replay.export`。
 
 书签页直接发送 `{entry, mode:"create", include_bookmarks:true}`，仅本次明确勾选时附 `include_notes:true`。桥接按当前影片读本机存档，普通书签转成 `note`，高能转成 `highlight`。同一毫秒的书签合并，高能优先，不合并手写事件。保存成功时可另返 `merged`（合并数）、`skipped`（越界数）、`hidden_notes`（隐藏的备注数）与 `damaged:true`（有损坏记录），缺省按零或假处理。摘要不会写入 v1 文件。
 
@@ -500,7 +527,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ### 离线安利票根工坊
 
-便携包根目录的 `安利票根工坊.html` 对应 [tools/replay_studio.html](https://github.com/shui-suan/yiqikan/blob/v0.16.1/tools/replay_studio.html)。可双击打开，选本地视频预览或只用时间轴编排。导出的是上述 v1 明文文件，视频、文件名和播放路径不会附在票根里。工具不依赖本机桥，浏览器可预览的格式取决于浏览器解码能力。参见[制作与回执对照](https://github.com/shui-suan/yiqikan/blob/v0.16.1/docs/REPLAY_STUDIO.md)。
+便携包根目录的 `安利票根工坊.html` 对应 [tools/replay_studio.html](https://github.com/shui-suan/yiqikan/blob/v0.16.2/tools/replay_studio.html)。可双击打开，选本地视频预览或只用时间轴编排。导出的是上述 v1 明文文件，视频、文件名和播放路径不会附在票根里。工具不依赖本机桥，浏览器可预览的格式取决于浏览器解码能力。参见[制作与回执对照](https://github.com/shui-suan/yiqikan/blob/v0.16.2/docs/REPLAY_STUDIO.md)。
 
 先打开原票，再单独选择回执可对照已解锁的反应。比较模式不将回执追加到原稿。猜题回执沿用 `note` 文字，文件没有可验证的答题人身份。作答对照供朋友交流，不能作为可信成绩。作者编辑页和文件本身能直接看到答案，只有播放预演及播放器按时间揭晓。
 
@@ -531,7 +558,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `window.save_list {ids?}` | 指定 1 至 200 个互异的个人片单 ID，按给定顺序导出。省略 `ids` 则按片单顺序取全部。保存返回 `{saved:true, cancelled:false, count, skipped}`，取消返回 `{saved:false, cancelled:true}`。 |
 | `window.open_list {}` | 一次返回整份预览 `{cancelled:false, token, count, items:[{index, url, title}]}`，取消返回 `{cancelled:true}`。读取文件不联网、不入队、不播放。 |
 
-两个窗口共用一个[系统文件框](https://github.com/shui-suan/yiqikan/blob/v0.16.1/desktop/host/README.md)，等待用户操作时不设固定超时，不自动重试。网页不能传路径、文件原文或直接调用内部的 `queue.public.import`、`queue.public.export`。
+两个窗口共用一个[系统文件框](https://github.com/shui-suan/yiqikan/blob/v0.16.2/desktop/host/README.md)，等待用户操作时不设固定超时，不自动重试。网页不能传路径、文件原文或直接调用内部的 `queue.public.import`、`queue.public.export`。
 
 `.yqk-list.json` 使用 UTF-8，原文和规范化结果均不超过 64 KiB。含 1 至 200 条，每条仅有网址与 1 至 200 字单行纯文本标题。示例文件如下。
 
@@ -618,7 +645,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ## 浏览器侧栏投送
 
-仅由已登记的本机 Native Messaging 主机处理，来源为 `entry:browser-ext`。扩展从用户选中的网页提取公开链接，不转发 Cookie、请求头、播放器直链或跟踪参数。手填链接与原有右键个人收藏仍按个人数据对待。详见 [扩展安装及登记](https://github.com/shui-suan/yiqikan/blob/v0.16.1/extension/README.md)。
+仅由已登记的本机 Native Messaging 主机处理，来源为 `entry:browser-ext`。扩展从用户选中的网页提取公开链接，不转发 Cookie、请求头、播放器直链或跟踪参数。手填链接与原有右键个人收藏仍按个人数据对待。详见 [扩展安装及登记](https://github.com/shui-suan/yiqikan/blob/v0.16.2/extension/README.md)。
 
 | 请求 | 参数 | 约束 |
 | --- | --- | --- |
@@ -629,7 +656,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `browser.series.add` | `{token,indices,target,room_session?}` | `indices` 为从 1 起的序号。`target` 为 `personal` 或 `room`，仅后者必须带当前房间会话。不可提交任意分集地址 |
 | `browser.series.tabs` | `{urls,room_session}` | 仅用于当前窗口显式勾选后送入当前房间。1–50 个去重的规范公开播放页，重新校验窗口、标签和房间会话。仅提交排队请求，`submitted` 不代表已写入房间。个人投送仍用 `queue.add` |
 
-选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](https://github.com/shui-suan/yiqikan/blob/v0.16.1/docs/PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。
+选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](https://github.com/shui-suan/yiqikan/blob/v0.16.2/docs/PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。
 
 ## 画面色彩预设
 
@@ -859,7 +886,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ## 播放功能与兼容
 
-以下为 v0.16.1 Windows 桌面接口。新页面从 `hello.snapshot.player.capabilities` 逐项判断。无字段即隐藏，外部播放器不按引擎名猜功能。硬解配置和音频输出设备可无片调用。其余播放请求带当前 `playback.entry` 整数，换片后丢弃旧响应，`STALE_MEDIA` 时刷新，勿重发旧条目的操作。
+以下为 v0.16.2 Windows 桌面接口。新页面从 `hello.snapshot.player.capabilities` 逐项判断。无字段即隐藏，外部播放器不按引擎名猜功能。硬解配置和音频输出设备可无片调用。其余播放请求带当前 `playback.entry` 整数，换片后丢弃旧响应，`STALE_MEDIA` 时刷新，勿重发旧条目的操作。
 
 | 能力 | 请求和返回 | 可用范围 |
 | --- | --- | --- |

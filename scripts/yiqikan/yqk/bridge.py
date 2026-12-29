@@ -137,6 +137,11 @@ class Bridge:
         self.store = QueueStore(data_dir, cfg.str("filename_privacy"), lock_timeout=.04)
         self._local_names = ("yiqikan-desktop-" in str(getattr(self.mpv, "path", ""))
                              and cfg.bool("desktop_filenames"))
+        self.journal = None
+        if "yiqikan-desktop-" in str(getattr(self.mpv, "path", "")):
+            from .watch_journal import WatchJournal
+            self.journal = WatchJournal(self)
+            self.capabilities["diary"] = True
         self._bookmarks = Bookmarks(self.store.dir, lock_timeout=.04)
         self.history = History(self.store.dir, cfg.str("filename_privacy"), cfg.bool("watch_history"),
                                lock_timeout=.04)
@@ -848,6 +853,8 @@ class Bridge:
                                self.m.get("media-title"))
         if self.m.get("vid") is False:
             self.frame_ready = True
+        if self.journal:
+            self.journal.begin()
         return True
 
     def _late_title(self, title, path):
@@ -1174,6 +1181,8 @@ class Bridge:
             if self.pos is not None:
                 self.tick_sample_at = now()
             self.audio_stall.tick()
+            if self.journal:
+                self.journal.tick()
             self._playback_tick()
             if not self.m.get("pause") or self.history.retry_due():
                 self._history()
@@ -1555,6 +1564,8 @@ class Bridge:
 
     def _history(self, force=False, ended=False, end=False):
         """Keep the watch history up to date; tell the page only when its list changes."""
+        if (end or ended) and getattr(self, "journal", None):
+            self.journal.finish(ended=ended, end=end)
         h = self.history
         session = h.session
         if session is None:
@@ -1618,6 +1629,10 @@ class Bridge:
         """One request of BRIDGE_PROTOCOL.md. Returns the answer, or a future
         for it. Raises BridgeError."""
         local_names = origin == "entry:desktop" and getattr(self, "_local_names", False)
+        if kind.startswith("diary."):
+            if origin != "entry:desktop" or not self.journal:
+                raise BridgeError("FORBIDDEN", "票夹仅限本机桌面播放器")
+            return self.journal.request(kind, payload)
         if kind in ("control.next_episode", "control.auto_next") or kind.startswith("library."):
             if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
                 raise BridgeError("FORBIDDEN", "仅限本机桌面播放器")
@@ -1750,7 +1765,8 @@ class Bridge:
             method = action[5:] if action.startswith("room.") else action
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
                                             "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
-                                            "discover", "lan_code", "lan_join") or
+                                            "discover", "lan_code", "lan_join", "pulse",
+                                            "episode_candidate", "match_episode") or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):

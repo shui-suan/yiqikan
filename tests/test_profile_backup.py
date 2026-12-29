@@ -50,6 +50,9 @@ class ProfileTests(unittest.TestCase):
         h.track(90, 180)
         h.end()
         history.Bookmarks(self.source).add(history.media_id("影片"), 23, "私密备注样本", True)
+        pb.diary.Diary(self.source).archive(dict(id="d_" + "1"*24, ended_at=1700000000,
+                                               duration_s=63, title="票夹片名", kind="url",
+                                               room="测试影厅", peers=["某位朋友"]))
         manifest = schema.package((ROOT / "market/packages/yiqikan.break/1.0.0.yqk.json").read_bytes())
         row = dict(state.make_release(manifest, "catalog"), enabled=True, grants=manifest["permissions"], previous=None)
         state.LocalState(self.source / "market").transaction(
@@ -91,6 +94,8 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(set(backup["files"]), set(pb.LIMITS))
         self.assertEqual(backup["files"]["queue.json"]["trash"], 1)
         self.assertEqual(backup["files"]["track-preferences.json"]["items"], 2)
+        self.assertEqual(backup["files"]["diary.json"]["items"], 1)
+        self.assertIs(backup["files"]["diary.json"]["enabled"], True)
         self.assertEqual(backup["player"], "vlc")
         with zipfile.ZipFile(self.archive) as z:
             self.assertEqual(set(z.namelist()), set(pb.LIMITS) | {pb.MANIFEST})
@@ -105,7 +110,8 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(snapshot, list(self.target.rglob("*")))
         self.assertEqual(preview["actions"]["plugins.json"], "replace")
         self.assertEqual(preview["actions"]["history.json"], "create")
-        for private in ("本地影片", "私密备注样本", "个人昵称", "本机片库", "example.org", "-secret"):
+        for private in ("本地影片", "私密备注样本", "个人昵称", "本机片库", "example.org", "-secret",
+                        "票夹片名", "测试影厅", "某位朋友"):
             self.assertNotIn(private, json.dumps(preview, ensure_ascii=False))
         result = pb.restore(self.target, self.archive, confirm=True, sha256=preview["sha256"])
         self.assertTrue(Path(result["rollback"]).is_file())
@@ -114,6 +120,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(orig, {k: (self.target / k).read_bytes() for k in pb.LIMITS})
         self.assertIsNone(state.LocalState(self.target / "market").load()[1])
         self.assertEqual(len(history.History(self.target).load()), 1)
+        self.assertEqual(pb.diary.Diary(self.target).request("diary.list", {})["items"][0]["title"], "票夹片名")
         self.assertIsNone(pb.restore(self.target, self.archive, confirm=True)["rollback"])
         plan = pb.preview(self.target, result["rollback"])
         self.assertEqual(plan["actions"]["queue.json"], "remove")

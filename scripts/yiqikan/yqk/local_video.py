@@ -49,6 +49,35 @@ def local_video(path):
     return _checked(path)
 
 
+def long_local_path(path):
+    """Expand an existing local DOS alias for comparison, never follow a link.
+
+    Normal paths, missing files, network drives and virtual DAV keys keep their
+    original spelling. Avoid resolving the filesystem on ordinary comparisons.
+    """
+    if os.name != "nt" or "~" not in path or not re.search(r"~[0-9]", path):
+        return path
+    import ctypes
+    try:
+        ext = os.path.splitext(path)[1].lower()
+        if not _checked(path, extensions=(ext,)):
+            return path
+        buf = ctypes.create_unicode_buffer(4097)
+        n = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+        if 0 < n < len(buf) and buf.value != path:
+            full = buf.value
+            if (_checked(full, extensions=(os.path.splitext(full)[1].lower(),))
+                    and os.path.samestat(os.lstat(path), os.lstat(full))):
+                return full
+    except (OSError, ValueError):
+        pass
+    return path
+
+
+def local_path_key(path):
+    return os.path.normcase(long_local_path(path))
+
+
 def _natural_key(name):
     parts = re.split(r"([0-9]+)", name.casefold())
     return tuple(int(part) if i % 2 else part for i, part in enumerate(parts)), name

@@ -86,7 +86,17 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(capabilities(name)["source_offset"])
         b = Bridge(self.p.path, cfg, data_dir=str(self.root), adapter=self.p)
         self.assertEqual(list(b._available_plugins()), ["sync"])
-        self.assertEqual(b.snapshot()["player"], {"engine": "vlc", "capabilities": capabilities("vlc")})
+        # The diary belongs to the desktop bridge, independently of the media engine.
+        self.assertEqual(b.snapshot()["player"], {"engine": "vlc", "capabilities": dict(capabilities("vlc"), diary=True)})
+        self.assertTrue((await b.command("diary.list", {}, "entry:desktop"))["enabled"])
+        with self.assertRaises(BridgeError) as rejected:
+            await b.command("diary.list", {}, "entry:browser")
+        self.assertEqual(rejected.exception.code, "FORBIDDEN")
+        plain = Bridge("external-mpv", cfg, data_dir=str(self.root))
+        self.assertNotIn("diary", plain.snapshot()["player"]["capabilities"])
+        with self.assertRaises(BridgeError) as rejected:
+            await plain.command("diary.list", {}, "entry:desktop")
+        self.assertEqual(rejected.exception.code, "FORBIDDEN")
         self.assertNotIn(str(self.root), json.dumps(b.snapshot()))
         for kind in ("control.quality", "control.live_edge", "control.audio_tracks", "control.audio_devices",
                      "control.track_preferences", "control.subtitle_file", "control.brightness", "playback.preview"):

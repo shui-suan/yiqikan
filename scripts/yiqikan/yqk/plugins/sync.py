@@ -117,6 +117,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._diagnostics = SyncDiagnostics()
         self._landing = None
         self._last_index = 0
+        self._room_features({})
         self._substitute = None
         self.source_offset = 0.0
 
@@ -905,6 +906,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             except OSError:
                 pass
             self.finder.note_path(text)
+            if self._episode_capable:
+                from ..episode_match import episode_hint
+                from ..local_video import long_local_path
+                source = long_local_path(text)
+                it.update(episode_hint(os.path.basename(source), self._series_tokens, folder=os.path.dirname(source)))
         if with_duration and isinstance(self.m.get("duration"), (int, float)):
             it["dur"] = round(self.m["duration"], 3)
         return it
@@ -1056,6 +1062,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     async def _found_room_file(self, item, target, expired):
         if not target:
             self.missing = item["id"]
+            self._suggest_episode(item)
             await self._set_pause(True)
             self.sys("查找文件超时，请检查媒体文件夹后重试" if expired else
                      "找不到文件：%s 。把它放进媒体文件夹（media_dirs）后输入 /rescan" % item_label(item), "error")
@@ -1362,6 +1369,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             state = read_spire(msg.get("spire"))
             if state:
                 self._spire = state
+        elif t == "pulse" and self._in_room():
+            self._receive_pulse(msg)
         elif t == "spotlight" and self._spotlight is not None and self._in_room():
             state = spotlight.read_state(msg.get("spotlight"))
             if state:
@@ -1378,6 +1387,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 if state["round"] != self._coop.get("round"):
                     self._coop_signals.reset()
                 self._coop = state
+                if self._journal:
+                    self._journal.social(self, t, state)
         elif t == "coop_signal" and self._coop and self._in_room() and self._coop["phase"] in coop_map.ACTIVE:
             event = map_signals.read_event(msg.get("signal"), self._coop["layers"], self._coop["round"])
             if event and any(p["seat"] == event["seat"] for p in self._coop["seats"]):
@@ -1386,6 +1397,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             state = social.read_state(t, msg.get(t))
             if state:
                 setattr(self, "_" + t, state)
+                if self._journal:
+                    self._journal.social(self, t, state)
                 self._changed()
         elif t == "trash":
             self._set_trash([it for it in msg.get("items", []) if isinstance(it, dict)])
@@ -1470,7 +1483,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.lookup.disconnect()
         await self._forget_calibration()
         self.joined = True
+        previous_session = getattr(self, "_room_session", None)
         self._room_session = secrets.token_hex(12)
+        self._room_features(msg)
         self._ballot = read_ballot(msg.get("ballot")) if self._desktop else None
         self._spire = read_spire(msg.get("spire")) if self._desktop else None
         self._coop_signals.reset()
@@ -1544,6 +1559,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._list_changed()
         self._changed()
         self._entered_room()
+        if again and self._journal:
+            self._journal.reconnect(self, previous_session)
         if self.current is None:
             return
         if self.private and (self._desktop or (again and self.current == before)):
@@ -1583,7 +1600,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if by == self.my_name and cause in ("add", "select", "next", "prev"):
             self._follow_selection = False
         replaced = (old is not None and self.current == old and previous and selected
-                    and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")))
+                    and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")
+                         or previous.get("kind") == "file" and self._episode_key(previous) != self._episode_key(selected)))
         if self.current != old or replaced:
             self._landing = None
             self._clear_substitute()
@@ -1687,6 +1705,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._was_connected = True
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
+            self._room_features({})
             self._diagnostics.retrying = getattr(self, "entered", False)
             self._landing = None
             self.lookup.disconnect()
@@ -1768,6 +1787,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self.synced = True
         f = None
         ended = False
+        review = {}
+        if (self._presence_capable and self.private and not self._chase and not self.waiting
+                and self.current is not None and self._review_source == (self.current, self.bridge.entry)
+                and as_pos(pos) is not None and self._same_video()):
+            # One coarse difference for the same room film, never a private position.
+            review["lag_s"] = max(-86400, min(86400, round(self._projected() - pos)))
         # During a slow room.back mpv still exposes the previous *private*
         # path until file-loaded. Never build reports from the local path.
         if not on_cur:
@@ -1802,7 +1827,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if pos is not None and at is not None and sampled_at is not None:
             at -= max(0, now() - sampled_at)
         self.net.send({
-            "t": "report", "rev": self.rs["rev"], "pos": None if live else pos,
+            "t": "report", "rev": self.rs["rev"], "pos": None if live else pos, **review,
             **({"live_offset": self.bridge.live_window.opening_offset}
                if live and self._local_live() and self.bridge.live_window.opening_offset else {}),
             "live": live, "ended": ended,
@@ -1846,7 +1871,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 t = now()
                 if self.bridge.queue.qsize() < 32 and incoming.allow(t):
                     post(self._receive_act, net.writer, msg, t)
-            elif msg.get("t") in ("spotlight_signal", "coop_signal"):
+            elif msg.get("t") in ("spotlight_signal", "coop_signal", "pulse"):
                 if self.bridge.queue.qsize() < 32 and gestures.allow(now()):
                     post(self._from_socket, net, net.writer, msg)
             else:
@@ -1861,6 +1886,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.spire = self._desktop
         net.coop = self._desktop
         net.spotlight = self._desktop
+        net.pulse = net.presence = net.episode_match = self._desktop
         net.afterglow = net.chain = self._desktop
         # Keyboard/Lua connections do not pass through desktop plugin.call.
         self.bridge.auto_next.cancel()
@@ -1886,10 +1912,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if net.writer is not None or msg["t"] not in ("bye", "chat", "error"):
                 return
         await self._on_server(msg)
-        if msg["t"] not in ("coop_signal", "spotlight_signal"):
+        if msg["t"] not in ("coop_signal", "spotlight_signal", "pulse"):
             self._changed()
 
     async def _disconnect(self, quiet=False):
+        self._room_features({})
         if getattr(self, "_lan", None):
             self._lan.stop()
         self._diagnostics = SyncDiagnostics()
@@ -1902,6 +1929,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._room_clock_at = None
         if self.net is None:
             return
+        if self._journal:
+            self._journal.leave()
         self._entered_room(BridgeError("CANCELLED", "连接已经结束"))
         self._invitation = None
         self._map_code = None

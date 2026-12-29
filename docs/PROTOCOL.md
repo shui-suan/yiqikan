@@ -7,11 +7,11 @@ TCP 连接上每行一个 UTF-8 JSON 对象，以 `t` 区分消息。服务端�
 
 ## 握手
 
-使用桌面版 `YQK4-` 邀请时，客户端先建立 TLS 1.3 连接，再交换 v1 消息。下例中的密码认证字段只适用于旧版握手，新邀请无需发送这些字段。连接方式和兼容范围见[桌面窗口增量](#桌面窗口增量兼容-v1)。旧版明文服务仅适合可信内网。部署桌面版配套服务请看[独立服务器指南](https://github.com/shui-suan/yiqikan/blob/v0.16.1/packaging/secure-server-guide.txt)。
+使用桌面版 `YQK4-` 邀请时，客户端先建立 TLS 1.3 连接，再交换 v1 消息。下例中的密码认证字段只适用于旧版握手，新邀请无需发送这些字段。连接方式和兼容范围见[桌面窗口增量](#桌面窗口增量兼容-v1)。旧版明文服务仅适合可信内网。部署桌面版配套服务请看[独立服务器指南](https://github.com/shui-suan/yiqikan/blob/v0.16.2/packaging/secure-server-guide.txt)。
 
 ```
-S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.16.1","nonce":"<hex>","auth":true,"motd":""}
-C→S  {"t":"hello","v":1,"client":"yiqikan/0.16.1","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
+S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.16.2","nonce":"<hex>","auth":true,"motd":""}
+C→S  {"t":"hello","v":1,"client":"yiqikan/0.16.2","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
 S→C  {"t":"joined","name":"A","room":"r1"}        名字重复时服务器会改名（A_2）
 S→C  {"t":"room", ...快照，见下...}
 失败  {"t":"error","code":"bad_password"|"version"|"room_full"|"too_many_rooms","text":"..."} 然后断开
@@ -198,7 +198,7 @@ S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"ad
 - 激光笔只传视频内容区域的归一化坐标，左上角为 [0,0]，右下角为 [1,1]。每批 1～12 点，按四位小数传输。松手后 `on:false` 丢弃全部坐标。接收时只在同一房间影片 `item` 和同一播放版本 `rev` 下绘制。切片、快进、等待、缓冲和个人观看期间不展示旧轨迹。
 - 动作 `tease` 必须带 `to`，表示正在用红点逗这位成员，发送端约每 1.6 秒一次。不传坐标，接收端在他身边自己画约两秒，不记进散场小票。旧版当作未知动作忽略。
 - 每个成员普通动作每秒 2 次，最多连发 3 次。激光笔每秒 16 批，最多连发 4 批，抬笔可独立送出一次。全房每秒最多补充 24 次动作和 60 批坐标的发送额度。网络拥塞时优先保留播控，丢弃积压的互动。已校时的动作超过 2.5 秒、指针超过 1.2 秒会在对应收发环节过期。断线后不补发。
-- 复测见 [放映厅联机验收](https://github.com/shui-suan/yiqikan/blob/v0.16.1/acceptance/README.md#放映厅联机验收)。
+- 复测见 [放映厅联机验收](https://github.com/shui-suan/yiqikan/blob/v0.16.2/acceptance/README.md#放映厅联机验收)。
 
 ## 其他
 

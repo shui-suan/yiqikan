@@ -19,7 +19,7 @@ import unicodedata
 from urllib.parse import urlsplit
 import zipfile
 
-from . import history, plugin, preferences, queue_store
+from . import diary, history, plugin, preferences, queue_store
 from .common import BridgeError, MAX_NAME, as_pos, clean_text
 from .market import schema, state
 from .plugins.danmaku import DanmakuPlugin
@@ -32,6 +32,7 @@ LIMITS = {
     "queue.json": min(16 * MIB, queue_store.MAX_QUEUE_BYTES),
     "history.json": 16 * MIB,
     "bookmarks.json": history.BOOKMARK_BYTES,
+    diary.FILENAME: diary.MAX_BYTES,
     "market/installed.json": schema.MAX_STATE,
     "plugins.json": preferences.MAX_BYTES,
     "plugins/sync/profile.json": preferences.MAX_BYTES,
@@ -46,7 +47,7 @@ MAX_ARCHIVE = 24 * MIB
 MAX_MANIFEST = 16 * 1024
 PLAYERS = ("bundled", "mpv", "vlc", "mpc-hc", "mpc-be")
 FORMAT = "yiqikan-profile"
-PRIVACY = "未加密，可能含本机路径、私人网址、片库站点、昵称和备注。请勿分享。"
+PRIVACY = "未加密，可能含本机路径、私人网址、片库站点、昵称、票夹短评和备注。请勿分享。"
 PLAYER_NOTICE = "仅记录引擎名，保留本机播放器设置。请在桌面重新选择并确认外部程序。"
 
 
@@ -234,6 +235,8 @@ def _validate(name, raw):
                 _check(type(obj[key]) is int and obj[key] == 1)
         if name == "queue.json":
             return _queue(obj)
+        if name == diary.FILENAME:
+            return diary.validate(obj)
         if name in ("bookmarks.json", "history.json"):
             rows = obj["items"]
             _check(not obj.keys() - {"v", "items"} and isinstance(rows, list))

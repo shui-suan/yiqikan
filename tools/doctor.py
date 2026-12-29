@@ -56,7 +56,8 @@ PRESETS = {"video": "画面", "audio": "音效", "subtitle": "字幕"}
 TARGETS = (5, 6, 7, 8)
 LABELS = {"player": "播放器与 IPC", "yt_dlp": "yt-dlp", "deno": "Deno", "browser": "浏览器本机桥",
           "webview2": "WebView2",
-          "managed": "受管文件", "plugins": "插件存档", "library_sites": "WebDAV 常用站点"}
+          "managed": "受管文件", "plugins": "插件存档", "library_sites": "WebDAV 常用站点",
+          "diary": "本地观影票夹"}
 
 
 def result(status, message, **fields):
@@ -388,6 +389,16 @@ def library_sites(data):
     return result("ok", msg, items=count)
 
 
+def diary(data):
+    name = backup.diary.FILENAME
+    path = data / name
+    raw = backup._read(path, backup.LIMITS[name]) if _regular(path) else None
+    if raw is None:
+        return result("ok", "尚未保存票夹。", items=0)
+    info = backup._validate(name, raw)
+    return result("ok", f"格式正常，共 {info['items']} 张票。", **info)
+
+
 def check(root, data, *, probe_ipc=False):
     def inspect(call, message):
         try:
@@ -413,6 +424,8 @@ def check(root, data, *, probe_ipc=False):
             lambda: plugins(data), "存档异常或不可读。保留原件，请用新版检查插件存档。"),
         "library_sites": uncertain if data is None else inspect(
             lambda: library_sites(data), "站点文件异常或不可读。请保留原件，仍可使用临时连接。"),
+        "diary": uncertain if data is None else inspect(
+            lambda: diary(data), "票夹异常或不可读，请保留原件并检查备份。"),
     }
     return dict(ok=all(item["status"] != "error" for item in checks.values()), command="check", checks=checks)
 
