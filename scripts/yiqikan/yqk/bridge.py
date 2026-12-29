@@ -41,6 +41,7 @@ from .playback_tools import COMMANDS as TOOL_COMMANDS, AudioStall, PlaybackTools
 from .quality import QualitySwitch
 from .sleep_timer import AutoNext, SleepTimer
 from .seek_undo import SeekUndo
+from .subtitle_room import SubtitleRoom
 from .watch_cache import WatchAttempt
 from .queue_store import QueueStore, make_item, public_label, target_of
 
@@ -162,6 +163,7 @@ class Bridge:
         self.seek_undo = SeekUndo(self)
         self.playback_tools = PlaybackTools(self)
         self.audio_stall = AudioStall(self)
+        self.subtitle_room = SubtitleRoom(self)
         self.auto_next = AutoNext(self)
         self._spire = None  # in-memory solo route, independent of any room
         self.replay = None  # lazy, desktop-only local timeline
@@ -729,6 +731,7 @@ class Bridge:
         elif name == "file-loaded":
             if not await self._on_file_loaded():
                 return
+            await self.subtitle_room.refresh()
             if self.market:
                 self.market.media_changed()
         elif name == "end-file":
@@ -942,6 +945,7 @@ class Bridge:
                             self.history.begin(item, self.m.get("media-title"))
                     except (BridgeError, ValueError, OSError):
                         log.info("could not restore previous history entry")
+                await self.subtitle_room.adopt()
                 if self.market:
                     self.market.media_changed(adopted=True)
                 self._push_playback()

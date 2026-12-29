@@ -14,6 +14,7 @@ from yqk.market.runtime import Runtime
 from yqk.market.service import Market
 from yqk.market.state import active
 from yqk.mpvipc import MpvError
+from yqk.subtitle_room import SubtitleRoom
 
 INDEX = (ROOT / "market/index.v3.json").read_bytes()
 CATALOG = schema.parse_index(INDEX)
@@ -245,6 +246,7 @@ class PresetSafety(unittest.IsolatedAsyncioTestCase):
         self.mpv = Mock(command=AsyncMock(side_effect=self.command),
                         observe=AsyncMock(), get=AsyncMock(side_effect=self.props.get))
         self.bridge = Mock(entry=9, loading=None, _overlays={}, mpv=self.mpv)
+        self.bridge.subtitle_room = SubtitleRoom(self.bridge)
         self.p = PlaybackPresets(self.bridge)
 
     async def command(self, op, name, *args, **kwargs):

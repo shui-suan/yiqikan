@@ -126,6 +126,7 @@
 | `control.play` / `control.pause` | 本机 | `{}` | 继续 / 暂停播放。 |
 | `control.auto_next` | Windows 桌面 | `{"op":"cancel","entry":7}` 或 `{"op":"now","entry":7}` | 留在末帧或立刻接播倒计时中的下一部。传当前播放编号，不能指定下一部。 |
 | `control.audio_devices` | Windows 桌面 mpv | `{}` 或 `{"name":"auto"}` | 读取或切换本次播放进程的音频输出。只用返回列表中的 `name`。 |
+| `control.subtitle_room` | Windows 桌面 mpv | `{"top":0.06,"bottom":0.13,"smooth":true}` | 顶栏和播控压住画面上下各多少（占画面高度的比例，0–0.6），字幕据此往里让开。收起时传 0 放回原位。只动当前影片，不写偏好，也不改字幕预设记下的位置。 |
 | `control.toggle_pause` | 本机 | `{}` | 切换播放/暂停。 |
 | `sleep.get` / `sleep.cancel` | Windows 桌面 | `{}` / `{ "rev": 2 }` | 读取或撤销本机定时，返回完整状态。撤销时版本可省略。 |
 | `sleep.set` | Windows 桌面 | `{ "mode": "countdown", "seconds": 1800 }` 或 `{ "mode": "episode", "entry": 7 }` | 替换本机定时。支持版本校验，见下文睡前定时。 |

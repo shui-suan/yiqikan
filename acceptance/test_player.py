@@ -354,6 +354,29 @@ else:
         await self._property("sub-pos", 83)
         self.assertTrue(await self.bridge.mpv.get("pause"))
 
+    async def test_subtitle_room_survives_bridge_restart(self):
+        # The controls cover the picture while the controller restarts. The
+        # new one first undoes the shift, then the page reports it again.
+        m, _ = await self._subtitles()
+        size = await m.get("sub-font-size")
+
+        async def cover(bottom, smooth=False):
+            await self.bridge.subtitle_room.command({"top": 0, "bottom": bottom, "smooth": smooth})
+        await cover(.13)
+        await self._property("sub-pos", 87)
+        await self.install("yiqikan.large-text")
+        await self._property("sub-font-size", 54)
+        self.assertEqual(await m.get("sub-pos"), 87)
+        await self._reattach_presets()
+        await self._property("sub-pos", 94)            # the preset's own position
+        await cover(.3, smooth=True)
+        await self._property("sub-pos", 70)
+        await self.market("permissions", id="yiqikan.large-text", grants=[])
+        await self._property("sub-font-size", size)
+        self.assertEqual(await self.bridge.mpv.get("sub-pos"), 70)
+        await cover(0, smooth=True)
+        await self._property("sub-pos", 100)
+
     async def test_subtitle_presets_with_danmaku(self):
         m, ass = await self._subtitles()
         layer = "danmaku/danmaku"

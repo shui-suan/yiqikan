@@ -1162,29 +1162,51 @@
     }
 
     // ---------------------------------------------------------------- 气泡
+    const HANG = 150;                                      // 墙上少于这么宽就不挂
+    /** 墙上那句话的上沿：中间跟头一样高，又不压到最下面那排按钮。 */
+    const shelf = tall => min(seatY - (dots() ? 21 * u : R * 1.4) - tall / 2, S.h - PLATES - tall);
+    const print = () => dots() ? max(14, u * 4.2) : 14;    // 字号，和 hall.css 里的 .hall-say 一致
+    /** 那面墙还能挂多宽的话。自己看时右下角多一块「回到房间」的牌子，它占的地方要扣掉。 */
+    function berth(side) {
+      const from = seats.length * pitch / 2 + beside(), tall = print() * 3.9, top = shelf(tall);
+      let room = wall();
+      for (const q of blinds.values()) {
+        const near = side < 0 ? S.w / 2 - q.x - q.w : q.x - S.w / 2;
+        if (q.to && near > 0 && q.foot - q.to < top + tall - 4 && q.foot > top + 4) room = min(room, near - from - 12);
+      }
+      return room;
+    }
     /** 坐后排时话挂在两边墙上，跟头一样高，不进画面。墙太窄就在自己的名牌上走字。 */
     function say(name, text) {
       const m = actors.get(name);
       if (!m || gone(m)) return;
-      const cut = [...String(text)], line = cut.length > 42 ? cut.slice(0, 41).join("") + "…" : String(text), room = wall();
+      const cut = [...String(text)], line = cut.length > 42 ? cut.slice(0, 41).join("") + "…" : String(text);
       let time = clamp(1600 + cut.length * 130, 2400, 6500);
       m.nap = 0; m.idle = 0;
       for (const o of actors.values()) if (o !== m && !o.act && !gone(o) && !S.calm && random() < .5) o.glance = { at: m, t: -random() * .3, for: .8 };
       m.talk = S.calm ? 0 : min(2.2, .5 + cut.length * .07);
       if (m.tag) m.tag.remove();
       m.tag = null; m.wing = 0;
-      if (rear() && room < 150) { note(m, line, time); return; }
+      const on = side => [...actors.values()].find(o => o.tag && o.wing === side);
+      const need = ([...line].reduce((n, c) => n + (c > "\u2000" ? 1 : .55), 1.6)) * print() + 4;      // 不换行要多宽
+      const fits = side => wall() >= HANG && berth(side) >= min(HANG, need);
+      let side = outer(m);
+      if (rear()) {
+        if (on(side) && !on(-side) && fits(-side)) side = -side;
+        if (!fits(side) && fits(-side) && !on(-side)) side = -side;       // 自己这边让牌子占了，借对面空着的墙
+        if (!fits(side)) { note(m, line, time); return; }
+      }
       const tag = el("div", "hall-say", tags);
       tag.textContent = line;
       if (rear()) {
-        const on = side => [...actors.values()].find(o => o.tag && o.wing === side), side = outer(m), edge = o => seats.indexOf(o.name) === (o.wing < 0 ? 0 : seats.length - 1);
-        m.wing = on(side) && !on(-side) ? -side : side;
-        const old = on(m.wing);
+        const edge = o => seats.indexOf(o.name) === (o.wing < 0 ? 0 : seats.length - 1);
+        m.wing = side;
+        const old = on(side);
         if (old) { note(old, old.words, 1800); old.tag.remove(); old.tag = null; old.wing = 0; }      // 两面墙都满了：早说的那句搬到他自己的名牌上
         m.words = line;
         if (!edge(m)) tag.textContent = short(name, 8 * 14) + "：" + line;       // 中间隔着人，写上是谁说的
         tag.classList.add(m.wing < 0 ? "to-r" : "to-l");
-        tag.style.maxWidth = `min(23em, ${round(room)}px)`;
+        tag.style.maxWidth = `min(23em, ${floor(berth(side))}px)`;
       }
       m.tag = tag;
       tag.style.setProperty("--tint", css(m.paint.name));
@@ -1201,6 +1223,13 @@
       setTimeout(() => { tag.classList.add("out"); setTimeout(() => { tag.remove(); if (m.tag === tag) { m.tag = null; m.wing = 0; wake(.05); } }, 260); }, time);
       wake(2);
     }
+    /** 话还挂着，牌子冒出来了：挤不下的搬到自己的名牌上。 */
+    function clearWalls() {
+      for (const m of actors.values()) if (m.tag && m.wing && berth(m.wing) < m.tagW - 2) {
+        note(m, m.words, 1800);
+        m.tag.remove(); m.tag = null; m.wing = 0;
+      }
+    }
     // 提示避开字幕和座位名，靠近看时留在自己一侧的角落。坐后排时挂在自己那边的墙上，墙太窄就写在自己的名牌上。
     const reply = el("div", "hall-pass", tags);
     reply.hidden = true;
@@ -1208,7 +1237,7 @@
     el("span", "", reply).textContent = "回传";
     function placeReply() {
       const p = [...actors.values()].find(m => m.me);
-      const left = p && p.x < S.w / 2, side = left ? -1 : 1;
+      const left = p && p.x < S.w / 2, own = left ? -1 : 1, side = rear() && berth(own) < 84 && berth(-own) >= 84 ? -own : own;
       const x = rear() ? S.w / 2 + side * (seats.length * pitch / 2 + beside() + 38) : (left ? 52 : S.w - 52);
       const y = rear() ? max(PLATES, S.h - seatY) : bars.bottom.now + 10 + 3.9 * R;
       const pos = round(clamp(x, 48, S.w - 48)) + "," + round(S.h - y);
@@ -1223,7 +1252,7 @@
       const put2 = (m, x, y) => { const key = x + "," + y, fresh = m.tag.dataset.at !== key; if (fresh) { m.tag.dataset.at = key; m.tag.style.transform = `translate(${x}px,${y}px)`; } return fresh; };
       for (const m of [...actors.values()].filter(m => m.tag).sort((p, q) => q.said - p.said)) {
         if (m.wing) {
-          const from = seats.length * pitch / 2 + beside(), y = min(seatY - (dots() ? 21 * u : R * 1.4) - m.tagH / 2, S.h - PLATES - m.tagH);
+          const from = seats.length * pitch / 2 + beside(), y = shelf(m.tagH);
           m.tagY = 0;
           put2(m, round((m.wing < 0 ? S.w / 2 - from - m.tagW : S.w / 2 + from) * k) / k, round(y * k) / k);
           continue;
@@ -1581,7 +1610,7 @@
         if (m.calm || (m.view && m.view !== S.view)) slide = 0;
         const was = [S.view, S.pic.x, S.pic.y, S.pic.w, S.pic.h].join();
         for (const key of ["pic", "view", "bars", "floor", "house", "open", "calm", "playing"]) if (key in m) S[key] = m[key];
-        if (m.holes) unroll(m.holes, m.snap);
+        if (m.holes) { unroll(m.holes, m.snap); clearWalls(); }
         if (m.snap) for (const key of ["house", "open", "floor"]) smooth[key] = S[key];
         if (m.snap) smooth.view = S.view === "front" ? 1 : 0;
         if (m.box) {

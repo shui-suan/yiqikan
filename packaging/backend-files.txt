@@ -85,5 +85,6 @@ yqk/runtime.py
 yqk/server.py
 yqk/subtitles.py
 yqk/subtitle_encoding.py
+yqk/subtitle_room.py
 yqk/track_preferences.py
 yqk/winapi.py
