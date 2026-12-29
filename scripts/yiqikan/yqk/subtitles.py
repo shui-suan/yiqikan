@@ -110,9 +110,9 @@ def _metadata(value):
     return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,16}", value) else ""
 
 
-async def _current(bridge, entry, path):
+async def _current(bridge, entry, path, *, timeout=.5):
     # An external load can reuse track IDs before the queued start-file event.
-    if not await asyncio.wait_for(bridge._native_entry_matches(entry, path), .5):
+    if not await asyncio.wait_for(bridge._native_entry_matches(entry, path), timeout):
         raise BridgeError("STALE_MEDIA", "影片已切换，请重新选择轨道")
 
 
@@ -185,7 +185,7 @@ def _local_labels(bridge, rows, tracks):
                 budget -= cost
 
 
-async def _load_caption(bridge, tracks, path, requested, secondary):
+async def _load_caption(bridge, tracks, path, requested, secondary, *, check_timeout=.5):
     """Select a caption, keeping the old track until its replacement is confirmed."""
     mpv, entry, source = bridge.mpv, bridge.entry, bridge.m["path"]
     if not isinstance(path, str) or not path or "\0" in path:
@@ -198,7 +198,7 @@ async def _load_caption(bridge, tracks, path, requested, secondary):
     if old:
         _primary_only(old["id"], secondary)
     if previous and requested == previous.requested:
-        await _current(bridge, entry, source)
+        await _current(bridge, entry, source, timeout=check_timeout)
         await mpv.command("set_property", "file-local-options/sid", old["id"])
         return old["id"]
     loop = asyncio.get_running_loop()
@@ -206,7 +206,7 @@ async def _load_caption(bridge, tracks, path, requested, secondary):
                else subtitle_encoding.prepare)
     caption = await loop.run_in_executor(None, prepare, path, requested)
     try:
-        await _current(bridge, entry, source)
+        await _current(bridge, entry, source, timeout=check_timeout)
         if old and same_target(old.get("external-filename"), caption.path):
             selected = old["id"]
             await mpv.command("set_property", "file-local-options/sid", selected)
@@ -218,7 +218,7 @@ async def _load_caption(bridge, tracks, path, requested, secondary):
                              and same_target(t.get("external-filename"), caption.path)), None)
             if selected is None or await mpv.get("sid") != selected:
                 raise BridgeError("INVALID_SUBTITLE", "无法解析字幕内容")
-            await _current(bridge, entry, source)
+            await _current(bridge, entry, source, timeout=check_timeout)
             if (old and same_target(current.get(old["id"], {}).get("external-filename"),
                                     old.get("external-filename")) and old["id"] != await mpv.get("secondary-sid")):
                 await mpv.command("sub-remove", old["id"])
@@ -242,8 +242,13 @@ async def restore(bridge):
             _discover_remote(bridge, library.library, key)
             return
     try:
+        # Initial seek / video output setup can delay mpv's identity replies
+        # past the interactive 500 ms deadline. Share this single budget with
+        # discovery and initial track selection. Never skip the identity check.
         await asyncio.wait_for(_restore(bridge), 1.5)
-    except (asyncio.TimeoutError, BridgeError, MpvError, ValueError, OSError):
+    except asyncio.TimeoutError:
+        log.warning("local track restore timed out")
+    except (BridgeError, MpvError, ValueError, OSError):
         # Failed preferences or a malformed sidecar must never fail playback.
         log.info("could not apply local track preferences")
 
@@ -334,7 +339,7 @@ async def _discover(bridge, tracks, row):
         except (BridgeError, OSError, ValueError):
             continue
         try:
-            await _current(bridge, entry, movie)
+            await _current(bridge, entry, movie, timeout=None)
             try:
                 await mpv.command("sub-add", caption.path, "auto", "本地字幕", language)
             except MpvError:
@@ -357,14 +362,14 @@ async def _restore(bridge):
     if not _local_path(source) and not row and not any(defaults.values()):
         return
     if "audio_delay" in row:
-        await _current(bridge, entry, source)
+        await _current(bridge, entry, source, timeout=None)
         await mpv.set("file-local-options/audio-delay", row["audio_delay"])
     raw = await mpv.get("track-list")
     if not isinstance(raw, list):
         return
     audio = track_preferences.choose(_by_type(raw, "audio"), row.get("audio"), defaults.get("audio"))
     if audio:
-        await _current(bridge, entry, source)
+        await _current(bridge, entry, source, timeout=None)
         await mpv.command("set_property", "file-local-options/aid", audio)
     tracks = _local_tracks(bridge, _by_type(raw, "sub"))
     if any(not o.secondary for o in bridge._overlays.values()):
@@ -397,16 +402,17 @@ async def _restore(bridge):
             saved = None
         path = _sidecar(bridge, tracks[selected])
         if path:
-            selected = await _load_caption(bridge, tracks, path, saved["encoding"] if saved else "auto", secondary)
+            selected = await _load_caption(bridge, tracks, path, saved["encoding"] if saved else "auto",
+                                           secondary, check_timeout=None)
         elif wanted or selected == first:
-            await _current(bridge, entry, source)
+            await _current(bridge, entry, source, timeout=None)
             await mpv.command("set_property", "file-local-options/sid", selected)
         if saved and await mpv.get("sid") == selected:
-            await _current(bridge, entry, source)
+            await _current(bridge, entry, source, timeout=None)
             await mpv.command("set_property", "file-local-options/sub-delay", saved["delay"])
             await mpv.command("set_property", "file-local-options/sub-visibility", saved["visible"])
     if second and second != selected and await mpv.get("secondary-sid") == secondary:
-        await _secondary(bridge, second, tracks, entry, source)
+        await _secondary(bridge, second, tracks, entry, source, check_timeout=None)
 
 
 async def _audio_tracks(mpv):
@@ -532,7 +538,7 @@ async def _select(bridge, kind, payload, tracks, secondary):
     return target
 
 
-async def _secondary(bridge, target, tracks, entry, source):
+async def _secondary(bridge, target, tracks, entry, source, *, check_timeout=.5):
     # Hidden danmaku still owns its track. Even an explicit "off" request
     # must not clear it, or change its visibility / ASS rendering settings.
     if bridge._overlays:
@@ -542,7 +548,7 @@ async def _secondary(bridge, target, tracks, entry, source):
     mpv = bridge.mpv
     if target is not None and target == await mpv.command("get_property", "sid"):
         raise BridgeError("SUBTITLE_BUSY", "该轨道已用作主字幕，请为第二字幕选择其他轨道")
-    await _current(bridge, entry, source)
+    await _current(bridge, entry, source, timeout=check_timeout)
     await mpv.command("set_property", "file-local-options/secondary-sid", target or False)
     selected = await mpv.command("get_property", "secondary-sid")
     if target is None:
@@ -551,7 +557,7 @@ async def _secondary(bridge, target, tracks, entry, source):
     elif type(selected) is not int or selected != target:
         raise BridgeError("SUBTITLE_FAILED", "播放器未确认第二字幕切换")
     elif await mpv.get("secondary-sub-visibility") is False:
-        await _current(bridge, entry, source)
+        await _current(bridge, entry, source, timeout=check_timeout)
         await mpv.command("set_property", "file-local-options/secondary-sub-visibility", True)
     return target
 

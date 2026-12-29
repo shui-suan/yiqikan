@@ -251,17 +251,26 @@ async def rejoin(guest, viewer):
     print("通过  朋友可从偏好设置重新开启提示")
 
 
+async def check_sidecar(page, role):
+    # Both the local open and the late room load must attach the fixture.
+    # Allow mpv to display the cue after its room seek, without selecting it for the user.
+    for _ in range(50):
+        if "海风" in (await mpv(page, "sub-text") or ""):
+            break
+        await asyncio.sleep(.1)
+    sid = await mpv(page, "sid")
+    tracks = [(t["id"], t.get("external"), t.get("selected"))
+              for t in await mpv(page, "track-list") if t.get("type") == "sub"]
+    assert (sid, True, True) in tracks and "海风" in (await mpv(page, "sub-text") or ""), (
+        "样片外挂字幕未就绪", role, sid, tracks, await mpv(page, "time-pos"))
+    print("通过  %s 外挂字幕轨 %s 已选中且显示样片台词" % (role, sid))
+
+
 async def together(host, player, guest, viewer):
     for page in (viewer, player):
         await page.until(HINT, 6)
     await viewer.until("last.pos>3.5", 6)
-    # The playback clock may be ready before the external track after a room seek.
-    for _ in range(50):
-        if "海风" in (await mpv(viewer, "sub-text") or ""):
-            break
-        await asyncio.sleep(.1)
-    else:
-        raise AssertionError(("样片字幕未就绪", await mpv(viewer, "sid"), await mpv(viewer, "time-pos")))
+    await asyncio.gather(check_sidecar(player, "房主"), check_sidecar(viewer, "来宾"))
     await clear_notice(viewer)
     await viewer.js(WAKE)
     await asyncio.sleep(.4)

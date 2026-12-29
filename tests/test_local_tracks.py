@@ -1,4 +1,5 @@
 """Local-only caption conversion and track recall, including negative cases."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -389,6 +390,70 @@ class Preferences(unittest.IsolatedAsyncioTestCase):
                 await subtitles.restore(self.b)
             probe.assert_not_called()
         self.b.mpv.command.assert_not_called()
+
+    def sidecar_player(self):
+        Path(self.movie).write_bytes(b"video")
+        Path(self.movie).with_suffix(".srt").write_bytes(b"1\n00:00:00,000 --> 00:00:04,000\nHello\n")
+        self.addCleanup(subtitles.clear, self.b)
+        state = {"track-list": [], "sid": False, "secondary-sid": False}
+
+        async def command(action, prop, *args):
+            if action == "sub-add":
+                state["track-list"].append(dict(self.subtitle, external=True, **{"external-filename": prop}))
+            else:
+                self.assertEqual((action, prop), ("set_property", "file-local-options/sid"))
+                state["sid"], = args
+
+        self.b.mpv.get = AsyncMock(side_effect=state.get)
+        self.b.mpv.command = AsyncMock(side_effect=command)
+        return state
+
+    async def test_slow_initial_seek_still_checks_identity_before_auto_add(self):
+        state = self.sidecar_player()
+
+        async def busy(entry, path):
+            self.assertEqual((entry, path), (33, self.movie))
+            if not state["track-list"]:
+                await asyncio.sleep(.6)  # first frame can block IPC past the interactive deadline
+            return True
+
+        self.b._native_entry_matches.side_effect = busy
+        await subtitles.restore(self.b)
+        self.assertEqual(state["sid"], 2)
+        self.assertIn(2, self.b._caption_files)
+        self.assertGreaterEqual(self.b._native_entry_matches.await_count, 2)
+
+    async def test_slow_identity_check_after_sub_add_still_selects(self):
+        state = self.sidecar_player()
+
+        async def busy(entry, path):
+            if state["track-list"]:
+                await asyncio.sleep(.6)  # mpv has attached the track but has not selected it yet
+            return True
+
+        self.b._native_entry_matches.side_effect = busy
+        await subtitles.restore(self.b)
+        self.assertEqual(state["sid"], 2)
+        self.assertIn(2, self.b._caption_files)
+
+    async def test_stale_and_stalled_auto_add_never_attach(self):
+        state = self.sidecar_player()
+        self.b._native_entry_matches.return_value = False
+        await subtitles.restore(self.b)
+        self.b._native_entry_matches.assert_awaited_once_with(33, self.movie)
+        self.b.mpv.command.assert_not_called()
+
+        async def stalled(*_):
+            await asyncio.Event().wait()
+
+        self.b._native_entry_matches.side_effect = stalled
+        with self.assertLogs("yiqikan.subtitles", level="WARNING") as logged:
+            await asyncio.wait_for(subtitles.restore(self.b), 3.)
+        self.assertIn("restore timed out", logged.output[0])
+        self.assertNotIn(self.movie, logged.output[0])
+        self.b.mpv.command.assert_not_called()
+        self.assertIs(state["sid"], False)
+        self.assertFalse(self.b._caption_files)
 
     async def test_bad_sidecar_is_nonfatal_and_keeps_native_track(self):
         path = self.root / "secret.srt"
