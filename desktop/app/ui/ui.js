@@ -1416,7 +1416,7 @@
     let lid = 48;
     const presence = global.YqkPresence?.create({ st, shell: elShell, icon, esc, avatar, laid: notifyLayout, online: roomOnline, can: () => canControlRoom(), still: () => st.playback.paused,
       here: () => st.room.active && !st.room.connecting && showPlayerStage() && !st.companion && !st.pip && st.playerVisible !== false && st.playback.loaded &&
-        !elShell.classList.contains("hall-room") && !(metro?.visible || spot?.visible || social?.visible || diary?.visible),
+        !elShell.classList.contains("hall-room") && !liveRoom?.notice() && !(metro?.visible || spot?.visible || social?.visible || diary?.visible),
       spot() {                                               // 鼠标一过来顶栏就滑出来，先把它的位置留好，小条才不会从手底下溜走。陪看票的卡片也在这个角，往下让
         const s = elStage.getBoundingClientRect(), c = root.querySelector("#yqk-cues"), low = c && !c.hidden ? c.getBoundingClientRect().bottom : 0;
         lid = elHeader.offsetHeight || lid;
@@ -1432,6 +1432,12 @@
         const top = h.height && h.top <= s.top && h.bottom > s.top ? h.bottom : s.top, low = d.height > 20 && d.bottom >= s.bottom - 1 && d.top > top + 60 ? Math.min(d.top, s.bottom) : s.bottom;
         return s.width > 80 && low - top > 80 ? { x: Math.round(s.left), y: Math.round(top), w: Math.round(s.width), h: Math.round(low - top) } : null;
       } });
+    const liveRoom = global.YqkLiveRoom.create({
+      st, shell: elShell, slot: elVideoSlot, deck: elDeck, header: elHeader, call: syncCall, notify: showToast, esc, laid: notifyLayout,
+      layer: msg => client.hall === "layer" && hall ? hall.lend(msg) : false,
+      here: () => showPlayerStage() && !st.companion && !st.pip && st.role !== "panel" && st.playerVisible !== false &&
+        st.playback.loaded && st.playback.has_video !== false && !(metro?.visible || spot?.visible || social?.visible || diary?.visible)
+    });
     const reunion = global.YqkPresence?.reunion?.({ st, client, esc, notify: showToast,
       select: requestQueueSelect, resume: requestHistoryResume, fetchHistory: fetchHistoryQuietly,
       closed: () => destroyed, redraw() {
@@ -1493,10 +1499,11 @@
       st.lingering = Boolean(ending?.lingering);
       social?.changed();
       pulse?.changed();
+      liveRoom.changed();
       paintBeat();
       presence?.changed();
     }
-    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); diary?.place(); presence?.place(); };
+    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); diary?.place(); presence?.place(); liveRoom.place(); };
     elShell.addEventListener("yqk-layout", placeMetro);
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
@@ -1569,6 +1576,8 @@
       if (typeof data.connected === "boolean") r.active = data.connected;
       if ("room_session" in data || !r.active) r.session = data.room_session || null;
       if (previousSession && previousSession !== r.session) {
+        r.laser = r.dub = false;
+        r.autoWait = null;
         r.spotlight = null;
         if (st.toast?.action?.scope === "room") {
           st.toast = null;
@@ -1629,6 +1638,9 @@
       if (typeof data.hall === "boolean") r.hall = data.hall;
       if (typeof data.art === "boolean") r.art = data.art;
       if (typeof data.pulse === "boolean") r.pulse = data.pulse;
+      if (typeof data.laser === "boolean") r.laser = data.laser;
+      if (typeof data.dub === "boolean") r.dub = data.dub;
+      if ("auto_wait" in data) r.autoWait = data.auto_wait || null;
       if (data.latency_ms !== undefined) r.latencyMs = data.latency_ms;
       if (typeof data.sync_text === "string") r.syncText = data.sync_text;
       if (data.missing_file !== undefined) r.missingFile = data.missing_file || "";
@@ -1678,7 +1690,8 @@
         r.loading = false;
         r.waiting = false;
         r.hall = false;
-        r.art = r.pulse = false;
+        r.art = r.pulse = r.laser = r.dub = false;
+        r.autoWait = null;
         r.title = "";
         chatDraft = "";
         chatSession++;
@@ -1777,6 +1790,7 @@
         audio_stalled: pb.audio_stalled === true,
         ready: nextReady,
         has_video: pb.has_video !== false,
+        video_rect: typeof pb.video_rect === "string" ? pb.video_rect : "",
         title: pb.title !== undefined ? String(pb.title || "") : prev.title,
         // 快照和心跳都带本片的显示名。换片、卸载或字段缺失时绝不沿用上一部。
         local_title: nextLoaded && !nextLoading && typeof pb.local_title === "string" &&
@@ -1961,6 +1975,7 @@
         explodeAt(r.left + r.width * payload.x, r.top + r.height * payload.y);
         return;
       }
+      if (type === "plugin.event" && payload?.name === "room.dub" && payload.plugin_id === "sync") return liveRoom.heard(payload.data);
       if (type === "plugin.event" && payload?.name === "room.pulse" && payload.plugin_id === "sync") return pulse?.heard(payload.data);
       if (hall && hall.event(type, payload)) return;
       if (type.indexOf("window.") === 0) tools.event(type, payload);
@@ -4347,7 +4362,7 @@
         return '<span class="yqk-member-state warn">' + icon("alert", 12) + '缺文件</span>';
       }
       if (s === "buffering") {
-        const waitBtn = !m.me && canControlRoom()
+        const waitBtn = !m.me && !liveRoom.notice() && canControlRoom()
           ? '<button type="button" class="yqk-btn plain xs yqk-wait-btn" data-act="room-pause-wait" title="暂停房间等待对方缓冲">等一下</button>'
           : "";
         return '<span class="yqk-member-ops">' + waitBtn + '<span class="yqk-member-state buffering">缓冲中…</span></span>';
@@ -4411,7 +4426,7 @@
           '</div>' +
         '</div>' +
         (st.room.relayStatus ? '<span class="yqk-relay-status" role="status">' + esc(global.YqkNetwork.relayText(st.room.relayStatus)) + '</span>' : "") +
-        '<div class="yqk-member-list">' + membersHtml + '</div>' + (showPlayerStage() ? reunion?.strip() || "" : "") + roomShows()
+        liveRoom.strip() + '<div class="yqk-member-list">' + membersHtml + '</div>' + (showPlayerStage() ? reunion?.strip() || "" : "") + roomShows()
       );
     }
 
@@ -4477,6 +4492,8 @@
           '<section class="yqk-room-members" id="yqk-room-members">' + membersHtml + '</section>' +
           '<div class="yqk-chat-head">' +
             '<span>房间聊天</span>' +
+            '<button type="button" class="yqk-switch" data-act="dub-toggle" title="只在本机显示或隐藏现场配音" aria-label="显示现场配音" hidden>' +
+              '配音<span class="yqk-toggle"><i></i></span></button>' +
             '<button type="button" class="yqk-chat-latest" data-act="chat-latest" hidden></button>' +
             (engine.can("danmaku") ? '<button type="button" class="yqk-switch" data-act="room-osd-chat">' +
               '<span>画面弹幕</span><span id="yqk-osd-toggle" class="yqk-toggle ' + (st.room.osdChat ? "yes" : "") + '"><i></i></span>' +
@@ -4486,6 +4503,7 @@
           (client.hall ? '<div class="hall-quick" id="yqk-hall-quick" role="group" aria-label="做动作" hidden></div>' : "") +
           '<form class="yqk-chat-form" id="yqk-chat-form">' +
             '<input id="yqk-chat-input" type="text" maxlength="500" placeholder="发条消息…" autocomplete="off">' +
+            '<button type="button" data-act="dub-compose" class="yqk-btn icon sm" hidden title="现场配音 · /dub 台词（最多 40 字）" aria-label="现场配音">' + icon("captions", 15) + '</button>' +
             '<span id="yqk-beat-slot"></span>' +
             '<button type="submit" class="yqk-btn icon sm" title="发送">' + icon("send", 15) + '</button>' +
           '</form>';
@@ -4496,6 +4514,8 @@
         }, {passive:true});
         const inputEl = elSideBody.querySelector("#yqk-chat-input");
         inputEl.value = chatDraft;
+        inputEl.addEventListener("input", liveRoom.chat);
+        liveRoom.chat();
         let composing = false, pending = false;
         inputEl.addEventListener("compositionstart", () => { composing = true; });
         inputEl.addEventListener("compositionend", () => { composing = false; });
@@ -4511,11 +4531,12 @@
             if (!text) return;
             pending = true;
             try {
-              await syncCall("room.chat", { text: text });
+              await liveRoom.send(draft);
               if (destroyed || session !== chatSession) return;
               const field = elSideBody.querySelector("#yqk-chat-input");
               if (field && field.value === draft && !composing) field.value = "";
               if (chatDraft === draft) chatDraft = "";
+              liveRoom.chat();
             } catch (err) {
               if (!destroyed && session === chatSession) showToast("error", err.message || "发送失败");
             } finally {
@@ -5434,6 +5455,10 @@
           showUnread(0);
           return;
         }
+        case "dub-compose": return liveRoom.compose();
+        case "dub-toggle": return liveRoom.toggle();
+        case "autowait-toggle": return liveRoom.control(false);
+        case "autowait-resume": return liveRoom.control(true);
         case "room-osd-chat":
           try {
             const nextOsd = !st.room.osdChat;
@@ -5946,6 +5971,7 @@
         if (ballotView) ballotView.destroy();
         metro?.destroy();
         social?.destroy();
+        liveRoom.destroy();
         pulse?.destroy();
         presence?.destroy();
         diary?.destroy();

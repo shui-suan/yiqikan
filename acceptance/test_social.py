@@ -105,6 +105,14 @@ async def exercise(host, guest, room, origin):
         await call(owner, "afterglow", "reveal")
         await until(lambda: both("phase", "revealed"))
         assert len((await call(peer, "afterglow", "get"))["cards"]) == 1
+        # Room selection can reach both clients while frame_ready still
+        # describes the *previous* mpv entry. Keep the review racing the
+        # transition, but inspect the next ticket only after both loads.
+        await until(lambda: all(
+            sync.loaded_item == third and player.entry != old_entry
+            and player.frame_ready and player.journal.entry == player.entry
+            and player.journal.current is not None
+            for player, sync, old_entry in ((host, a, before[0]), (guest, b, before[1]))))
         for player, key in zip((host, guest), tickets):
             previous = player.journal.request("diary.get", {"id": key})
             assert previous["afterglow"][0]["text"] == "片尾还在回味" and len(previous["relay"]) == 2

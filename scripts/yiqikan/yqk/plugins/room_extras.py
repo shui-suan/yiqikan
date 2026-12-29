@@ -1,7 +1,8 @@
 """Optional desktop-only room projections. Never accept a path from a peer."""
 import asyncio
 
-from ..common import BridgeError, as_int, as_pos, now
+from .. import room_interactions
+from ..common import BridgeError, RateLimit, as_int, as_pos, now
 
 
 class RoomExtras:
@@ -20,6 +21,10 @@ class RoomExtras:
         self._presence_capable = desktop and snapshot.get("presence") is True
         self._pulse_capable = desktop and snapshot.get("pulse") is True
         self._last_beat = None
+        self._interactions = desktop and snapshot.get("interactions") is True
+        self._auto_wait = room_interactions.read_wait(snapshot.get("auto_wait")) if self._interactions else None
+        self._last_dub = self._drawing = None
+        self._laser_rate = RateLimit(20, 6)
 
     def _member_activity(self, mm):
         if not self._presence_capable:
@@ -75,6 +80,72 @@ class RoomExtras:
             if self._on_current() and self._journal:
                 self._journal.resonance(self, event)
         self.ctx.emit_plugin_event("room.pulse", event)
+
+    def _interaction_args(self, args):
+        self._check_session(args)
+        if not self._interactions:
+            raise BridgeError("UNSUPPORTED", "请先更新房间服务器")
+        item = str(self.current) if self.current is not None else None
+        if "room_item_id" not in args or args["room_item_id"] != item:
+            raise BridgeError("STALE_ITEM", "房间已换片，请重新操作")
+        return {k: v for k, v in args.items() if k not in ("room_item_id", "room_session")}
+
+    async def _do_auto_wait(self, args):
+        payload = self._interaction_args(args)
+        if self.owner != self.my_name:
+            raise BridgeError("FORBIDDEN", "请让房主操作")
+        if not room_interactions.wait_command(payload):
+            raise BridgeError("BAD_REQUEST", "请检查自动等待选项")
+        if self._room_live() and payload.get("enabled"):
+            raise BridgeError("LIVE_CONTROL", "仅在点播房间里使用自动等待")
+        self._tell(dict(payload, t="auto_wait", item=self.current, rev=self.rs["rev"]))
+        return {"sent": True}
+
+    async def _do_laser(self, args):
+        return self._send_gesture("laser", args)
+
+    async def _do_dub(self, args):
+        return self._send_gesture("dub", args)
+
+    def _send_gesture(self, kind, args):
+        payload = room_interactions.gesture(kind, self._interaction_args(args))
+        if not payload:
+            raise BridgeError("BAD_REQUEST", "请发 1–40 字单行纯文本，不含链接、标记或私密信息"
+                              if kind == "dub" else "请检查激光笔坐标")
+        t = now()
+        if payload.get("op") == "end":
+            if self._drawing != self.current or self.current is None:
+                return {"sent": False}
+            self._drawing = None
+        elif not self._on_current() or self.waiting or self._chase or self._missing_now():
+            raise BridgeError("NOT_FOLLOWING", "回到房间一起看的时候再发")
+        elif kind == "laser":
+            if not self._laser_rate.allow(t):
+                return {"sent": False}
+            self._drawing = self.current
+        else:
+            if self._last_dub is not None and t - self._last_dub < 3:
+                return {"sent": False}
+            self._last_dub = t
+        self._tell(dict(payload, t=kind, item=self.current, rev=self.rs["rev"]))
+        return {"sent": True}
+
+    def _receive_gesture(self, msg):
+        by = msg.get("by")
+        if (not self._interactions or not isinstance(by, str) or by not in self.members
+                or not self._on_current() or self.waiting or self._chase or self._missing_now()
+                or as_int(msg.get("item")) != self.current or as_int(msg.get("rev")) != self.rs["rev"]):
+            return
+        payload = room_interactions.gesture(msg["t"], {k: v for k, v in msg.items()
+                                                       if k not in ("t", "by", "item", "rev")})
+        if payload:
+            event = dict(payload, by=by, room_session=self._room_session, room_item_id=str(self.current))
+            self.ctx.emit_plugin_event("room." + msg["t"], event)
+
+    def _receive_wait(self, msg):
+        state = room_interactions.read_wait(msg.get("auto_wait"))
+        if self._interactions and state is not None:
+            self._auto_wait = state
 
     def _forget_timer(self):
         if getattr(self, "_offer_timer", None):

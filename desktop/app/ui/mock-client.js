@@ -240,6 +240,9 @@
         hall: !!api.hall,
         art: !!sim.wear,
         pulse: sim.pulse !== false,
+        laser: sim.laser !== false,
+        dub: sim.dub !== false,
+        auto_wait: sim.room.auto_wait || { enabled: false, waiting: [], remaining_ms: 0 },
         latency_ms: sim.room.latency_ms,
         sync_text: sim.room.sync_text,
         missing_file: sim.room.missing_file,
@@ -1680,6 +1683,18 @@
           const back = Object.assign({ from: sim.room.me, room_session: a.room_session }, a);
           setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
           return { sent: true };
+        }
+        if (act === "room.dub") {
+          if (sim.dub === false || !sim.room.following || a.room_item_id !== String(sim.room.current_id)) throw Error("请回到房间");
+          const data = { ...a, by: sim.room.me };
+          setTimeout(() => emit("plugin.event", { plugin_id: "sync", name: act, data }), 20);
+          return { sent: true };
+        }
+        if (act === "room.auto_wait") {
+          if (!sim.room.is_host && !sim.room.hosting) throw Error("仅房主可以设置");
+          sim.room.auto_wait = { enabled: a.op === "resume" || a.enabled, waiting: [], remaining_ms: 0 };
+          pushRoom();
+          return {};
         }
         if (act === "room.pulse") {
           if (sim.pulse === false) throw { code: "UNSUPPORTED", message: "房间服务器还不支持" };

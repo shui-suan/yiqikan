@@ -1,0 +1,5 @@
+/* 画在宿主透明层，绝不改变 video-slot、挖洞或鼠标命中区域。 */
+.yqk-laser { position: fixed; z-index: 29; pointer-events: none; }
+.yqk-laser[hidden] { display: none; }
+.yqk-laser.in-page { z-index: 21; }
+.laser-pen #video-slot { cursor: crosshair; }

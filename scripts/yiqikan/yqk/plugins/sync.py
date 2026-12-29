@@ -1371,6 +1371,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             state = read_spire(msg.get("spire"))
             if state:
                 self._spire = state
+        elif t in ("laser", "dub") and self._in_room():
+            self._receive_gesture(msg)
+        elif t == "auto_wait" and self._in_room():
+            self._receive_wait(msg)
         elif t == "pulse" and self._in_room():
             self._receive_pulse(msg)
         elif t == "spotlight" and self._spotlight is not None and self._in_room():
@@ -1884,9 +1888,10 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 t = now()
                 if self.bridge.queue.qsize() < 32 and incoming.allow(t):
                     post(self._receive_act, net.writer, msg, t)
-            elif msg.get("t") in ("spotlight_signal", "coop_signal", "pulse"):
-                if self.bridge.queue.qsize() < 32 and gestures.allow(now()):
-                    post(self._from_socket, net, net.writer, msg)
+            elif msg.get("t") in ("spotlight_signal", "coop_signal", "pulse", "laser", "dub"):
+                t = now()
+                if self.bridge.queue.qsize() < 32 and gestures.allow(t):
+                    post(self._from_socket, net, net.writer, msg, t)
             else:
                 post(self._from_socket, net, net.writer, msg)
 
@@ -1901,7 +1906,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.spire = self._desktop
         net.coop = self._desktop
         net.spotlight = self._desktop
-        net.pulse = net.presence = net.episode_match = self._desktop
+        net.interactions = net.pulse = net.presence = net.episode_match = self._desktop
         net.afterglow = net.chain = self._desktop
         # Keyboard/Lua connections do not pass through desktop plugin.call.
         self.bridge.auto_next.cancel()
@@ -1920,7 +1925,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             await fn(*args)
             self._changed()
 
-    async def _from_socket(self, net, writer, msg):
+    async def _from_socket(self, net, writer, msg, received_at=None):
+        # A blocked local decoder can delay bridge callbacks even on the
+        # same TCP stream. Drop obsolete overlays without dropping controls.
+        if msg["t"] in ("laser", "dub") and received_at is not None and now() - received_at > 1:
+            return
         # A NetClient survives reconnects. A queued packet from its old TCP
         # stream must never load a movie, seek or close the replacement room.
         if net is not self.net:
@@ -1929,7 +1938,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             if net.writer is not None or msg["t"] not in ("bye", "chat", "error"):
                 return
         await self._on_server(msg)
-        if msg["t"] not in ("coop_signal", "spotlight_signal", "pulse"):
+        if msg["t"] not in ("coop_signal", "spotlight_signal", "pulse", "laser", "dub"):
             self._changed()
 
     async def _disconnect(self, quiet=False):

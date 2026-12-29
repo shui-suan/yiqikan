@@ -191,7 +191,7 @@ class RoomApi(RoomExtras):
         if action in ("ballot", "spire", "coop", "chain") and args.get("op") == "start":
             if self._spotlight and self._spotlight["phase"] != "idle":
                 raise BridgeError("SPOTLIGHT_ACTIVE", "请先结束打光选片")
-        if action in ("pulse", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
+        if action in ("pulse", "laser", "dub", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -1263,6 +1263,9 @@ class RoomApi(RoomExtras):
                 "coop": (self._coop or None) if self._in_room() else None,
                 "spotlight": self._light_snapshot(),
                 "pulse": bool(self._pulse_capable and self._in_room()),
+                "laser": bool(self._interactions and self._in_room()),
+                "dub": bool(self._interactions and self._in_room()),
+                "auto_wait": self._auto_wait if self._in_room() else None,
                 "episode_available": bool(self._episode_offer and self._missing_now() and self._in_room()),
                 "afterglow": social.summary(self._afterglow) if self._in_room() else None,
                 "chain": social.summary(self._chain) if self._in_room() else None,

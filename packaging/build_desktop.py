@@ -23,7 +23,7 @@ APP = "Yiqikan-Win64-UI-" + VERSION
 SERVER = "Yiqikan-Server-" + VERSION
 PAGES = ("index.html", "client.js", "network.js", "network.css", "ui/comments.js", "ui/comments.css",
          "ui/market.js", "ui/market.css", "ui/library.js", "ui/series.js", "ui/ballot.js", "ui/kit.js", "ui/metro.js", "ui/metro.css",
-         "ui/covers.js", "ui/spot-light.js", "ui/spot.js", "ui/spot.css", "ui/social.js", "ui/social.css", "ui/ending.js", "ui/ending.css", "ui/pulse.js", "ui/pulse.css", "ui/presence.js", "ui/presence.css", "ui/diary.js", "ui/diary.css", "ui/nearby.js", "ui/vault.js", "ui/remote.css",
+         "ui/covers.js", "ui/spot-light.js", "ui/spot.js", "ui/spot.css", "ui/social.js", "ui/social.css", "ui/ending.js", "ui/ending.css", "ui/pulse.js", "ui/pulse.css", "ui/laser.js", "ui/laser.css", "ui/live-room.js", "ui/live-room.css", "ui/presence.js", "ui/presence.css", "ui/diary.js", "ui/diary.css", "ui/nearby.js", "ui/vault.js", "ui/remote.css",
          "ui/updater.js", "ui/parts.js", "ui/library.css",
          "ui/theme.css", "ui/ui.css", "ui/icons.js", "ui/motion.js", "ui/controls.js", "ui/controls.css",
          "ui/appearance.js", "ui/appearance.css", "ui/wave.js", "ui/explode-fx.js", "ui/explode.js", "ui/explode.css", "ui/floats.js", "ui/seekbar.js", "ui/seekbar.css", "ui/links.js", "ui/keys.js", "ui/marks.js", "ui/chapters.js", "ui/tune.js", "ui/align.js", "ui/engine.js", "ui/langs.js", "ui/replay.js", "ui/jump.js", "ui/episode.js", "ui/nitro.js", "ui/netcheck.js", "ui/sleep.js", "ui/ui.js",
@@ -112,7 +112,7 @@ def make_server(tmp, scripts):
         z.write(scripts / "yiqikan_secure_server.py", "__main__.py")
         for name in ("__init__.py", "avatar.py", "ballot.py", "spire_map.py", "social.py",
                      "coop_map.py", "map_signals.py", "spotlight.py",
-                     "common.py", "room_transport.py", "server.py"):
+                     "common.py", "room_transport.py", "room_interactions.py", "server.py"):
             z.write(scripts / "yqk" / name, "yqk/" + name)
     subprocess.run([sys.executable, "-I", "-B", str(pyz), "--help"], check=True, stdout=subprocess.DEVNULL)
     with ZipFile(tmp / (SERVER + ".zip"), "w", ZIP_DEFLATED) as z:

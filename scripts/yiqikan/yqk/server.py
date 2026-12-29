@@ -25,7 +25,7 @@ from . import avatar
 from .ballot import Ballot
 from .social import Afterglow, Chain
 from .spire_map import Spire
-from . import coop_map, map_signals, spotlight
+from . import coop_map, map_signals, room_interactions, spotlight
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
@@ -70,7 +70,7 @@ class Conn:
         self.spire = False
         self.coop = False
         self.spotlight = False
-        self.presence = self.pulse = self.episode_match = False
+        self.interactions = self.presence = self.pulse = self.episode_match = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -158,7 +158,10 @@ class Member:
         self.spires = RateLimit(4, 16)
         self.social = RateLimit(3, 10)
         self.focus = RateLimit(3, 8)
-        self.last_pulse = None
+        self.last_pulse = self.last_dub = None
+        self.laser = RateLimit(20, 6)
+        self.drawing = False
+        self.wait_controls = RateLimit(2, 4)
         # Do not echo the sender's local series identifier or let another
         # contributor reuse the public one to extend their series.
         self.series_key = secrets.token_bytes(32) if getattr(conn, "episode_match", False) is True else None
@@ -170,6 +173,7 @@ class Member:
         self.report = None
 
     def clear_playback(self):
+        self.drawing = False
         # Retire just the old movie's telemetry. Keep the member's preferences
         # and independent lobby/away state across switches and silent periods.
         r = self.report
@@ -304,6 +308,9 @@ class Room:
         self.gestures = RateLimit(24, 50)
         self.pointers = RateLimit(60, 16)
         self.pulses = RateLimit(24, 50)
+        self.lasers = RateLimit(72, 32)
+        self.dubs = RateLimit(2, 3)
+        self.auto_wait = room_interactions.AutoWait()
         self.pending_pulse = None
         self.streak = 0
         self.members_dirty = False
@@ -403,6 +410,9 @@ class Server:
             "coop": self._on_coop,
             "spotlight": self._on_spotlight,
             "pulse": self._on_pulse,
+            "laser": self._on_interaction,
+            "dub": self._on_interaction,
+            "auto_wait": self._on_auto_wait,
             "afterglow": self._on_social, "chain": self._on_social,
             "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
             "act": self._on_act, "look": self._on_look,
@@ -465,7 +475,7 @@ class Server:
             continuity = {"owner_grace": self.owner_grace} if self.owner_grace else {}
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
-                       "presence": True, "pulse": True, "episode_match": True,
+                       "presence": True, "pulse": True, "episode_match": True, "interactions": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -493,7 +503,9 @@ class Server:
                     continue
                 if msg["t"] == "spotlight" and len(line) > 1536:
                     continue
-                if msg["t"] == "pulse" and len(line) > 256:
+                if msg["t"] in ("pulse", "auto_wait") and len(line) > 256:
+                    continue
+                if msg["t"] in ("dub", "laser") and len(line) > (512 if msg["t"] == "dub" else 1024):
                     continue
                 if handler and conn.member is not None:
                     try:
@@ -540,6 +552,7 @@ class Server:
         conn.spotlight = msg.get("spotlight") is True and bool(sid)
         conn.presence = msg.get("presence") is True and bool(sid)
         conn.pulse = msg.get("pulse") is True and bool(sid)
+        conn.interactions = msg.get("interactions") is True and bool(sid)
         conn.episode_match = msg.get("episode_match") is True and bool(sid)
         conn.afterglow = msg.get("afterglow") is True and bool(sid)
         conn.chain = msg.get("chain") is True and bool(sid)
@@ -607,6 +620,10 @@ class Server:
         # Restore the base clock before the newcomer sees the first snapshot.
         # This includes SID replacement when the old socket never sent key-up.
         self._stop_nitro(room, t)
+        if old is not None and event is None:
+            room.auto_wait.forget(old)
+        if room.owner is m and room.auto_wait.enabled and getattr(conn, "interactions", False) is not True:
+            self._set_wait(room, False, t)
         room.members[name] = m
         room.empty_since = None
         if old is not None and event is None:
@@ -627,6 +644,9 @@ class Server:
         for key in ("presence", "pulse", "episode_match"):
             if getattr(conn, key, False) is True:
                 snapshot[key] = True
+        if getattr(conn, "interactions", False) is True:
+            snapshot["interactions"] = True
+            snapshot["auto_wait"] = room.auto_wait.public(t)
         snapshot["seek_undo"] = True
         if getattr(conn, "ballot", False) is True:
             snapshot["ballot"] = room.ballot.state(m)
@@ -669,6 +689,7 @@ class Server:
         t = now()
         room.owner_until = t + self.owner_grace
         conn.member = None
+        room.auto_wait.forget(member)
         member.conn = _ReservedOwner(member)
         member.ready = member.pointing = False
         member.report = member.popcorn = member.last_seek = None
@@ -687,6 +708,9 @@ class Server:
         room = m.room
         if room.members.get(m.name) is m:
             del room.members[m.name]
+            room.auto_wait.forget(m)
+            if room.owner is m and room.auto_wait.enabled:
+                self._set_wait(room, False, now())
             self._stop_nitro(room, now())
             if room.selected_by is m:
                 room.selected_by = None
@@ -809,6 +833,10 @@ class Server:
             if not room.legacy_offset and offset is not None and .5 < offset <= 120:
                 room.legacy_offset = round(offset, 3)
             if not room.live:
+                if room.auto_wait.revision == room.rev:
+                    room.paused = False
+                room.auto_wait.cancel(t)
+                self._publish_wait(room, t)
                 room.live = True
                 room.nitro.clear()
                 room.ended, room.burst, room.ref = False, None, None
@@ -825,7 +853,7 @@ class Server:
             dur = as_pos(f.get("dur"))
             if not room.live and dur is not None:
                 file_info["dur"] = round(dur, 3)
-        buffering = active and bool(msg.get("buffering"))
+        buffering = active and msg.get("buffering") is True
         r = {
             "pos": as_pos(msg.get("pos")) if active else None,
             "auto_next": msg.get("auto_next") is True,
@@ -857,12 +885,16 @@ class Server:
                 lag = as_int(msg.get("lag_s"))
                 if lag is not None and abs(lag) <= 86400:
                     r.update(activity="rewinding", lag_s=lag)
+        if (room.auto_wait.enabled and m.report and m.report.get("rev") == room.rev
+                and rev != room.rev and m in room.auto_wait.blockers):
+            return
         m.report = r
         if (view or r["missing"]) and room.pending_pulse and room.pending_pulse[0] == m.name:
             room.pending_pulse = None  # leaving follow mode does not reset the rate limit
         if m in room.nitro.votes and not room.nitro.watching(room, m, t):
             self._stop_nitro(room, t)
         m.noslow = bool(msg.get("noslow", False))
+        room.auto_wait.observe(m, t)
         if m.public() != old:
             m.room.members_dirty = True
         if msg.get("ended") is True:
@@ -949,6 +981,88 @@ class Server:
             if (getattr(conn, "pulse", False) is True and not conn.closed
                     and conn.queued_bytes < MAX_LINE and conn.queue.qsize() < 32):
                 conn.send(data)
+
+    @staticmethod
+    def _interacting(m):
+        return getattr(m.conn, "interactions", False) is True and not m.conn.closed
+
+    @staticmethod
+    def _same_scene(room, msg):
+        return ("item" in msg and msg["item"] == room.current and type(msg["item"]) is type(room.current)
+                and as_int(msg.get("rev")) == room.rev)
+
+    def _on_interaction(self, m, msg):
+        room, kind = m.room, msg["t"]
+        if (not self._interacting(m) or room.members.get(m.name) is not m
+                or room.current is None or not self._same_scene(room, msg)):
+            return
+        t = now()
+        event = room_interactions.gesture(kind, {k: v for k, v in msg.items() if k not in ("t", "item", "rev")})
+        if not event:
+            return
+        end = event.get("op") == "end"
+        r = m.report or {}
+        if end:
+            if not m.drawing:
+                return
+            m.drawing = False  # One free release per accepted stroke, even when the bucket is empty.
+        elif (r.get("view") or r.get("missing") or r.get("loading")
+              or r.get("item") not in (None, room.current)):
+            return
+        elif kind == "laser":
+            if not m.laser.allow(t) or not room.lasers.allow(t):
+                return
+            m.drawing = True
+        else:
+            if (m.last_dub is not None and t - m.last_dub < 3) or not room.dubs.allow(t):
+                return
+            m.last_dub = t
+        data = encode(dict(event, t=kind, item=room.current, rev=room.rev, by=m.name))
+        for peer in room.members.values():
+            conn = peer.conn
+            if self._interacting(peer) and conn.queued_bytes < MAX_LINE and conn.queue.qsize() < 32:
+                conn.send(data)
+
+    def _on_auto_wait(self, m, msg):
+        room = m.room
+        if (not self._interacting(m) or room.members.get(m.name) is not m
+                or not self._same_scene(room, msg) or not self._allow(m, owner_only=True)):
+            return
+        payload = {k: v for k, v in msg.items() if k not in ("t", "item", "rev")}
+        t = now()
+        if not room_interactions.wait_command(payload) or not m.wait_controls.allow(t):
+            return
+        if payload["op"] == "resume":
+            self._tick_wait(room, t, resume=True)
+        elif not room.live or not payload["enabled"]:
+            self._set_wait(room, payload["enabled"], t)
+
+    def _set_wait(self, room, enabled, t):
+        wait = room.auto_wait
+        if wait.enabled != enabled:
+            wait.enabled = enabled
+            self._tick_wait(room, t, resume=not enabled)
+            if not enabled:
+                wait.cancel(t)
+                wait.latched.clear()
+
+    def _tick_wait(self, room, t, resume=False):
+        cause = room.auto_wait.tick(room, t, resume)
+        if cause:
+            room.nitro.clear()
+            room.at, room.by, room.ref, room.burst = t, None, None, None
+            room.rev += 1
+            room.members_dirty = True
+            self._broadcast(room, room.state_msg(t, cause))
+        self._publish_wait(room, t)
+
+    def _publish_wait(self, room, t):
+        state = room.auto_wait.dirty(t)
+        if state:
+            packet = encode(dict(t="auto_wait", auto_wait=state))
+            for peer in room.members.values():
+                if self._interacting(peer):
+                    peer.conn.send(packet)
 
     def _allow(self, m, owner_only=False):
         if m.room.owner is m or not owner_only and m.room.control_mode == "free":
@@ -1097,6 +1211,8 @@ class Server:
         room.by = m.name
         room.ref = None
         self._broadcast(room, room.state_msg(t, op))
+        room.auto_wait.cancel(t)
+        self._publish_wait(room, t)
 
     def _on_look(self, m, msg):
         if not m.conn.hall or "look" not in msg:
@@ -1448,6 +1564,10 @@ class Server:
         t = now()
         room.burst = None
         room.pending_pulse = None
+        room.auto_wait.cancel(t)
+        room.auto_wait.cooldown = 0
+        room.auto_wait.latched.clear()
+        self._publish_wait(room, t)
         room.streak = 0
         room.ended = False
         room.nitro.clear()
@@ -1698,6 +1818,8 @@ class Server:
                 for room in list(self.rooms.values()):
                     self._expire_owner(room, t)
                     self._tick_spotlight(room, t)
+                    if room.auto_wait.enabled:
+                        self._tick_wait(room, t)
                     if room.nitro.votes:
                         self._advance_nitro(room, t)
                     if room.members_dirty and room.members:

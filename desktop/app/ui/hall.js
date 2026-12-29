@@ -92,14 +92,17 @@
       await Promise.race([met, wait(2500)]);
     }
 
-    let lent = 0;
-    /** 画面上临时要画点别的（心跳）：没坐进放映厅时也把透明层叫起来，过几秒没人用再还回去。没有透明层就返回假，让它画在本页。 */
+    let lent = 0, opening = null;
+    function acquire() {
+      return opening ||= link().finally(() => { opening = null; });
+    }
+    /** 心跳、激光笔按需借透明层。启动期间按原顺序交付，避免松手后又补画第一笔。 */
     async function lend(msg) {
       const out = Boolean(lent);
       clearTimeout(lent);
       lent = setTimeout(() => { lent = 0; if (!dead && applied === "off" && !busy && line) client.request("window.hall", { on: false }).catch(() => {}); }, 4000);
-      if (applied === "off" && !out) await link();
-      if (dead || local || !line) return false;
+      if (opening || applied === "off" && !out) await acquire();
+      if (dead || local || !line?.ready) return false;
       line.postMessage(msg);
       return true;
     }
@@ -254,6 +257,8 @@
       frame = 0;
       if (dead) return;
       const want = goal();
+      if (want !== applied) laser?.end();
+      laser?.sync();
       penBoundary(want);
       if (pendingPass && !canPass(want)) dropPass();
       if (want !== applied && !busy) { move(want); return; }
@@ -286,7 +291,7 @@
       try {
         const from = applied, p = st.playback;
         if (want !== "off" && from === "off") {
-          await link();
+          await acquire();
           if (dead) return;
           want = goal();
         }
@@ -635,6 +640,13 @@
     }
 
     // ---------------------------------------------------------------- 激光笔
+    // 放映厅里的 Q 仍兼顾逗猫、摸头和旧版指点。关掉放映厅也能共享画圈，
+    // 朋友在另一种布局上则按各自画框重投影，始终不动视频窗和挖洞的位置。
+    const laser = global.YqkLaser?.create({
+      st, shell, slot, track, lend, call, aspect: () => aspect, me: myName,
+      visible: () => !dead && !busy && !hidden && !flipping() && !covered() &&
+        st.player?.capabilities?.hall !== false && playing() && !loading(),
+    });
     let pen = null, penScene = null;
     const pointing = () => inRoom() && st.room.hall && st.room.following && !st.room.waiting && !st.room.connecting &&
       st.room.members.length > 1 && !st.room.loading && !loading() && !st.playback.buffering;
@@ -808,7 +820,7 @@
     });
     on(stage, "wheel", e => { if (onWall(e) && e.target === stage && e.deltaY && !e.ctrlKey) { e.preventDefault(); pass("wheel", e); } }, { passive: false });
     on(document, "contextmenu", e => { if (applied !== "off" && onWall(e)) e.preventDefault(); });
-    const moved = at => { mouse = at; if (ring) aim(at); if (pen && !rub?.live) draw(at); if (rub) stroke(at); };
+    const moved = at => { mouse = at; laser?.move(at); if (ring) aim(at); if (pen && !rub?.live) draw(at); if (rub) stroke(at); };
     let hover = false;
     on(global, "pointermove", e => {
       moved({ x: e.clientX, y: e.clientY });
@@ -819,6 +831,7 @@
     // 松开右键时宿主会挪一下焦点，失焦可能比松手先到。等一下再收，别把刚选好的动作丢了。
     on(global, "blur", () => {
       const was = ring;
+      laser?.end();
       endPen();
       encore = null;
       if (rub && rub.pointer != null) endRub();           // 原生画面按下时由宿主报告松手，网页按下时自己处理失焦
@@ -827,6 +840,7 @@
     });
 
     function key(e) {
+      if (e.key.toLowerCase() === "q" && applied === "off") return !!laser?.key(e);
       if (!available() || st.role === "panel" || st.locked || hidden || !playing()) return false;
       const k = e.key.toLowerCase();
       if (k === "h") {
@@ -865,7 +879,7 @@
     }
     on(document, "keyup", e => {
       const k = e.key.toLowerCase();
-      if (k === "q") endPen(true);
+      if (k === "q") { laser?.end(); endPen(true); }
       else if (k === "r" && held) closeRing(true);
       else if (encore && k === String(WHEEL.indexOf(encore.id) + 1)) encore = null;
     });
@@ -882,11 +896,13 @@
     }
     /** 每条宿主和房间消息先从这里过。返回 true 表示不用再往下传。 */
     function event(type, p) {
+      if (type === "plugin.event" && p.plugin_id === "sync" && p.name === "room.laser") { laser?.heard(p.data); return true; }
+      if (type === "window.track") { moved(place(p)); return true; }
+      if (type === "window.gesture" && laser?.holding) return true;
       if (!available() && type !== "window.presentation") return false;
       if (type === "plugin.event" && p.plugin_id === "market" && p.name === "changed") closet.changed();
       if (type === "window.gesture" && p.kind === "up") { if (rub && rub.pointer == null) endRub(); return true; }
       if (type === "window.gesture") return st.role !== "panel" && !st.locked && !hidden && applied !== "off" && onGesture(p);
-      if (type === "window.track") { moved(place(p)); return true; }
       if (type === "window.presentation" && p.aspect > .2 && p.aspect < 6 && Math.abs(p.aspect - aspect) > .002) { aspect = p.aspect; later(); }
       if (type === "window.drag") later();
       if (type === "ui.toast" && inRoom()) {               // 「小明 暂停了（12:34）」：谁动的就让谁举一下遥控器
@@ -908,13 +924,21 @@
         if (mine) dropPass();
         else if (d.to === myName() && !st.locked && (applied !== "off" || st.role === "panel")) catchPass(d.from);
       }
-      if (applied === "off") return;
       if (d.a === "point") {
         if (d.room_revision != null && d.room_revision !== st.room.clock?.rev) return;
         if (d.room_item_id != null && String(d.room_item_id) !== String(st.room.currentItemId)) return;
+        // 对方在放映厅、我把放映厅关了：同一笔走原指点通道，不重复发送。
+        if (applied === "off") {
+          if (pointing() && d.room_item_id != null) laser?.heard({
+            room_session: d.room_session, room_item_id: String(d.room_item_id),
+            by: d.from, op: d.on ? "move" : "end", pts: d.pts,
+          });
+          return;
+        }
         if (!mine && pointing() && (d.on === false || Array.isArray(d.pts))) tell({ t: "point", from: d.from, pts: d.pts || [], on: d.on !== false });
         return;
       }
+      if (applied === "off") return;
       if (d.a === "tease") { if (!mine && d.to) tell({ t: "tease", from: d.from, to: d.to }); return; }
       if (!Object.hasOwn(ACTS, d.a)) return;                              // 新版本才有的动作，不认识就算了
       const t = now();
@@ -1047,6 +1071,7 @@
       /** 页面要用整块画面时（拆解特效、大小窗过渡），舞台先退场。自己换座位时不算。 */
       hide(on) { if (busy || hidden === on) return; hidden = on; if (on) { closeRing(false); endPen(); endRub(); } sync(); },
       destroy() {
+        laser?.destroy();
         dropPass();
         dead = true;
         closet.destroy();

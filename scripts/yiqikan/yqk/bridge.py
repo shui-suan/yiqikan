@@ -48,6 +48,21 @@ from .queue_store import QueueStore, make_item, public_label, target_of
 
 log = logging.getLogger("yiqikan.core")
 
+
+def video_rect(dims):
+    """mpv 的实际画面相对于窗口的位置。裁切放大时负边距有意义，不能截到零。"""
+    if not isinstance(dims, dict):
+        return None
+    values = [dims.get(k) for k in ("w", "h", "ml", "mt", "mr", "mb")]
+    if not all(type(v) in (float, int) and -1e7 <= v <= 1e7 for v in values):
+        return None
+    w, h, left, top, right, bottom = values
+    if min(w, h, w - left - right, h - top - bottom) < 1:
+        return None
+    return ",".join(f"{v:.8g}" for v in (left / w, top / h,
+                                          (w - left - right) / w, (h - top - bottom) / h))
+
+
 OBSERVED = ["pause", "path", "duration", "file-size", "eof-reached",
             "paused-for-cache", "speed", "media-title", "sub-visibility", "focused",
             "volume", "mute", "brightness", "height", "vid", "secondary-sub-visibility"]
@@ -235,7 +250,7 @@ class Bridge:
                         log.warning("optional runtime unavailable")
         # Each observer has its own request ID. Queue the registrations together,
         # then wait for all replies before starting the event consumer.
-        observe = OBSERVED + ["aid"] if self.engine == "mpv" else OBSERVED
+        observe = OBSERVED + ["aid", "osd-dimensions"] if self.engine == "mpv" else OBSERVED
         await asyncio.gather(*(self.mpv.observe(prop) for prop in observe))
         self.lua("state", {"hello": True, "connected": False})
         consumer = asyncio.ensure_future(self._consume())
@@ -1582,6 +1597,9 @@ class Bridge:
         # overwrite it with the private label, even for a desktop subscriber.
         if self.audio_stall.stalled:
             state["audio_stalled"] = True
+        # 画框只有比例，关掉本机文件名显示后仍需按同一画框指点。
+        if path and (rect := video_rect(self.m.get("osd-dimensions"))):
+            state["video_rect"] = rect
         pending = self.auto_next.state(local_names)
         if pending:
             state["ending_next"] = pending
@@ -1817,6 +1835,7 @@ class Bridge:
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
                                             "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
                                             "discover", "lan_code", "lan_join", "pulse",
+                                            "laser", "dub", "auto_wait",
                                             "episode_candidate", "match_episode") or relay or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):

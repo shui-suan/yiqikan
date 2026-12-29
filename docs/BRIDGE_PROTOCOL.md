@@ -349,6 +349,22 @@ Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息
 - 订阅 `plugin.event`，只处理 `plugin_id:"sync", name:"room.pulse"` 且 `data.room_session` 与当前连接一致的事件。`data` 含 `by, kind, strength, resonance`，点播时附公共 `pos`。同一房间播放修订内两位不同成员相隔不足 2.5 秒触发时，第二次事件带 `resonance:true, peers:[昵称一,昵称二], streak`，配对后重新计数下一对。没有颜色字段时按成员配色。实时事件不重放，不要用它驱动播放。
 - 线上的心跳只携带 `t:"pulse", item, kind, strength?`，单帧不超过 256 字节，每人间隔至少 300 毫秒，每房每秒补充 24 次、突发容量 50。服务端可静默丢弃过期、过限或队列拥堵的心跳。
 
+### 共享激光笔、现场配音与等缓冲
+
+桌面端通过 `plugin.call` 调用 `sync`。按 `room.state` 的可选字段逐项显示入口。旧服务器无此能力时，`laser`、`dub` 为假或缺省，`auto_wait` 为空或缺省。不要把失败的配音改发为聊天。
+
+三个命令都必须带当前 `room_session` 与 `room_item_id`（片目 ID 字符串，空房设置开关时为 `null`）。成功返回 `{sent:true}` 仅表示本机提交，`{sent:false}` 表示本机已节流或无需重复收笔。换片或跨房的命令会被拒绝。
+
+| action | 能力 | 其余参数与行为 |
+| --- | --- | --- |
+| `room.laser` | `laser === true` | `{op:"move",pts:[[x,y],...]}`，1–12 个有限数坐标对，每维在 0–1 内。松手发 `{op:"end"}`。每人每秒补充 20 包，突发 6 包，每房 72 包、突发 32 包。每段已接受的笔迹可额外收笔一次。 |
+| `room.dub` | `dub === true` | `{text:"海鸥送来的船票"}`，1–40 个 Unicode 码点，单行纯文本。与散场短评共用链接、标记及私密信息过滤，额外拒绝长数字串等。每人间隔至少 3 秒，每房每秒补充 2 包、突发 3 包。 |
+| `room.auto_wait` | `auto_wait` 为对象 | 仅房主。点播时用 `{op:"set",enabled:true}` 开启，传 `false` 关闭。等待中 `{op:"resume"}` 立即继续，保留开关。以服务端回传的 `{enabled,waiting:[昵称,…],remaining_ms}` 与公共时钟为准，页面不自行计时发播放命令。 |
+
+激光和配音只用于跟看同一部影片。订阅 `plugin.event` 的 `plugin_id:"sync"` 及同名事件。`data` 含 `room_session, room_item_id, by` 及上表的动作参数，包含发送者回显。放弃非当前场次、影片、播放修订和滞留事件。激光按本机 `playback.updated.video_rect`（逗号分隔的相对左、上、宽、高，裁切时边距可为负）投影到视频内容区，黑边不发送。约 2 秒淡出，收笔即清。配音仅在透明层用 `textContent` 显示约 3 秒，新句替换旧句，本机显示偏好不发给房间。两者都不落入聊天与回放，不调用播放器指令。
+
+房间端在握手双方都支持 `interactions` 时转发新消息，检查 `item` 和 `rev`。线上单帧上限为激光 1024、配音 512、等待指令 256 字节。旧端继续接收常规播放时钟。自动等待默认关闭，只统计当前点播跟看者的连续缓冲报告，跳过缺片、加载、独自回看及 `/noslow`。约 2.5 秒后统一暂停，最后一位恢复后稳定 0.5 秒再继续。单次最长 15 秒，冷却 12 秒，持续未恢复的同一人不会反复触发。手动播控和换片优先，手动暂停不会被自动恢复。
+
 ### 本机观影票夹（仅桌面）
 
 `hello.snapshot.player.capabilities.diary === true` 时可用。以下是直接桥命令。订阅 `history` 主题的 `diary.updated {revision}` 后重读列表。只在本机写 `data/diary.json`，默认开启，最多 500 张、总计 2 MiB，随个人资料备份迁移。勿将自动记录视作云同步或聊天记录。

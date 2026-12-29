@@ -47,7 +47,7 @@ class NetClient:
         self.spire = False
         self.coop = False
         self.spotlight = False
-        self.pulse = self.presence = self.episode_match = False
+        self.interactions = self.pulse = self.presence = self.episode_match = False
         self.afterglow = self.chain = False
         self.live_capable = False
         self.relay = None
@@ -187,11 +187,13 @@ class NetClient:
                 hello["ballot"] = True
             if self.spire and self.sid and welcome.get("spire") is True:
                 hello["spire"] = True
-            features = ("afterglow", "chain", "coop", "spotlight", "pulse", "presence", "episode_match")
+            features = ("afterglow", "chain", "coop", "spotlight", "pulse", "presence", "episode_match", "interactions")
             for key in features:
                 if self.sid and getattr(self, key) and welcome.get(key) is True:
                     hello[key] = True
             unsupported = {k for k in features if k not in hello}
+            if "interactions" in unsupported:
+                unsupported.update(("dub", "laser", "auto_wait"))
             if "spotlight" in unsupported:
                 unsupported.add("spotlight_signal")
             if "coop" in unsupported:
