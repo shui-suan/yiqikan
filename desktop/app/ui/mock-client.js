@@ -236,6 +236,7 @@
         ready: sim.room.ready,
         osd_chat: sim.room.osd_chat,
         hall: !!api.hall,
+        art: !!sim.wear,
         latency_ms: sim.room.latency_ms,
         sync_text: sim.room.sync_text,
         missing_file: sim.room.missing_file,
@@ -244,7 +245,9 @@
         missing: sim.room.missing_file ? { id: sim.room.current_id, label: sim.room.missing_file } : null,
         source_offset: sim.offset,
         ...(sim.nitro !== undefined ? { nitro: sim.nitro } : {}),
-        ...(sim.coop !== undefined ? { coop: sim.coop && copyOf(sim.coop), afterglow: sim.glow && { ...copyOf(sim.glow), cards: [] } } : {}),
+        ...(sim.coop !== undefined ? { coop: sim.coop && copyOf(sim.coop) } : {}),
+        ...(sim.glow !== undefined ? { afterglow: sim.glow && { ...copyOf(sim.glow), cards: [] } } : {}),
+        ...(sim.chain !== undefined ? { chain: sim.chain && (({ path, choices, ...rest }) => copyOf(rest))(sim.chain) } : {}),
         ...(sim.lights !== undefined ? { spotlight: sim.lights && copyOf(sim.lights) } : {}),
         ...(sim.ballot !== undefined ? { ballot: sim.ballot && JSON.parse(JSON.stringify(sim.ballot)) } : {}),
         substitute: sim.substitute,
@@ -452,10 +455,43 @@
     function glowDo(a) {
       const w = sim.glow;
       if (a.op === "get") return w.phase === "revealed" && w.eligible ? w : { ...w, cards: [] };
+      if (a.op === "export") return { markdown: ["# 散场纪念", "", ...w.cards.map(c => "- " + c.mood + " · " + c.text), ""].join("\n") };
       if (a.round !== w.round) bad("STALE_SOCIAL", "本轮已经变化，请重新确认");
       if (a.op === "submit") { w.cards.push({ by: sim.room.me, text: a.text, mood: a.mood }); w.submitted = true; w.count++; }
-      if (a.op === "reveal" || w.count === w.total) glowOpen();
+      if (a.op === "start") sim.glow = { ...newGlow(), phase: "open", item: a.item, eligible: true, total: sim.room.members.length };
+      else if (a.op === "cancel") sim.glow = newGlow();
+      else if (a.op === "reveal" || w.count === w.total) glowOpen();
       return null;
+    }
+    // 接龙：轮着打，每人一张。第一棒是房主
+    const newChain = () => ({ phase: "idle", round: turnOf(), eligible: false, next: null, count: 0, path: [], choices: [] });
+    const chainTurn = who => Object.assign(sim.chain, { round: turnOf(), next: who, eligible: who === sim.room.me, count: sim.chain.path.length });
+    function chainDo(a, by = sim.room.me) {
+      const s = sim.chain, crew = sim.room.members.map(m => m.name), list = sim.room.playlist, named = id => list.find(x => String(x.id) === String(id))?.title || "影片已隐藏";
+      if (a.op === "get") return s;
+      if (a.op === "export") return { markdown: ["# 今晚的观影接龙", "", ...s.path.map((x, i) => (i + 1) + ". " + named(x.id)), ""].join("\n") };
+      if (a.round !== s.round) bad("STALE_SOCIAL", "本轮已经变化，请重新确认");
+      if (a.op === "cancel") sim.chain = newChain();
+      else if (a.op === "start") { sim.chain = { ...newChain(), phase: "active", choices: list.filter(x => x.id !== sim.room.current_id).map(x => Number(x.id)) }; chainTurn(sim.room.me); }
+      else if (a.op === "finish") Object.assign(s, { phase: "finished", round: turnOf(), next: null, eligible: false, choices: [] });
+      else if (a.op === "skip") chainTurn(crew[(crew.indexOf(s.next) + 1) % crew.length]);
+      else if (a.op === "pick") {
+        if (s.next !== by) bad("CHAIN_TURN", "还没有轮到你接片");
+        const from = list.findIndex(x => Number(x.id) === a.id), [it] = list.splice(from, 1), done = [sim.room.current_id, ...s.path.map(x => String(x.id))];
+        list.splice(Math.max(...done.map(id => list.findIndex(x => x.id === id))) + 1, 0, it);
+        s.path.push({ id: a.id, by }); s.choices = s.choices.filter(id => id !== a.id);
+        chainTurn(crew[(crew.indexOf(by) + 1) % crew.length]); setTimeout(pushRoomList, 0);
+      }
+      return null;
+    }
+    /** 散场和接龙：null 是不支持的房间。glow 直接改短评那份，cards 是别人写的；chain 是接龙那份；play 是 [谁, 编号]，替别人打一张。 */
+    function setSocial(more = {}) {
+      if (more === null) { sim.glow = sim.chain = null; return pushRoom(); }
+      sim.glow ||= newGlow(); sim.chain ||= newChain();
+      if (more.glow) { const { cards, ...rest } = more.glow; Object.assign(sim.glow, rest); if (cards) { sim.glow.cards.push(...cards); sim.glow.count = sim.glow.cards.length; if (sim.glow.count === sim.glow.total) glowOpen(); } }
+      if (more.chain) Object.assign(sim.chain, more.chain);
+      if (more.play) chainDo({ op: "pick", round: sim.chain.round, id: more.play[1] }, more.play[0]);
+      pushRoom();
     }
     /** 专线：null 是不支持的房间，true 换上一份几个人凑的片单。
      * 其余几样给测试用：host 换不换我当房主；ended 是正在放的这部放到头了；run 是房主那边按了什么，比如 [["start", { layers }], ["resolve"]]；vote 是 [席位, 选项]；glow 是别人写的短评；signal 是别人画的；winner 定下抽中谁；别的字段直接改状态。 */
@@ -1540,6 +1576,11 @@
           setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
           return { sent: true };
         }
+        if (act === "room.art_get") {
+          const png = sim.wear?.[a.art];
+          if (!png) throw { code: "NOT_FOUND", message: "这张形象已经不在了" };
+          return { art: a.art, png: png };
+        }
         if (act === "room.look") {
           sim.room.members.forEach(function (m) { if (m.me) m.look = a.look; });
           pushRoom();
@@ -1782,6 +1823,12 @@
           setTimeout(pushRoom, 30);
           return { submitted: true };
         }
+        if (act === "room.chain") {
+          const got = chainDo(a);
+          if (got) return copyOf(got);
+          setTimeout(pushRoom, 30);
+          return { submitted: true };
+        }
         if (act === "room.ballot") {
           const b = sim.ballot, it = b?.items.find(x => x.id === a.id);
           if (!b) throw { code: "NO_BALLOT", message: "这个房间还不能投票选片" };
@@ -2013,6 +2060,18 @@
       emit("state.snapshot", makeSnapshot());
     }
 
+    /** 谁穿着自己做的形象：{ 名字: PNG 的 base64 }，给 null 就换回自带的。 */
+    function setWear(all) {
+      sim.wear ||= {};
+      for (const [name, png] of Object.entries(all)) {
+        const m = sim.room.members.find(x => x.name === name);
+        if (!m) continue;
+        const art = png && Array.from({ length: 4 }, (_, i) => { let n = 2166136261 + i; for (let j = i; j < png.length; j += 4) n = Math.imul(n ^ png.charCodeAt(j), 16777619) >>> 0; return n.toString(16).padStart(8, "0"); }).join("");
+        if (png) sim.wear[art] = png;
+        m.look = png ? { kind: "own", hue: 0, art: art } : undefined;
+      }
+      pushRoom();
+    }
     const labels = {}, labelOf = id => labels[id] || { group: "", tags: [] };
     function episodes(offset) {
       const { token, count, session } = sim.series, items = Array.from({ length: Math.min(50, count - offset) }, (_, i) => ({ index: offset + i + 1, url: "https://www.bilibili.com/video/BV17Ky6zqETA/?p=" + (offset + i + 1), title: "第 " + (offset + i + 1) + " 话 · " + ["启程", "雨夜", "旧友来信", "山顶的灯", "没说完的话"][(offset + i) % 5], duration: 1420 + (offset + i) % 7 * 13 }));
@@ -2026,6 +2085,8 @@
       setBallot,
       setCoop,
       setSpotlight,
+      setWear,
+      setSocial,
       demoLights() {
         sim.demoLights = true;
         sim.room.room_paused = sim.playback.paused = true;

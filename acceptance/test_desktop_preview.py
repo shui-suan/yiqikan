@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import time
 
-from test_desktop_dual import WAKE, action, fit, pages, released, rig
+from test_desktop_dual import WAKE, action, drag, fit, pages, released, rig
 from test_desktop_upgrade import call
 
 
@@ -126,7 +126,7 @@ async def exercise(panel):
     other = Path(panel.args[0]).with_name("另一部 测试片.mkv")
     shutil.copyfile(panel.args[0], other)
     await player.js("window.previousItem = last.item_id")
-    await call(panel, "open", input=str(other))
+    await drag(panel, {"items": [], "files": [str(other)]}, "play")      # 网页不能用路径打开本机视频，照真人那样拖进来
     await player.until("last.ready && last.item_id && last.item_id !== previousItem", 8)
     await cleared(player, point)
     print("通过  悬停中切片后清除旧预览")

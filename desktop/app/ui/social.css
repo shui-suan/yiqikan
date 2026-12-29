@@ -1,0 +1,98 @@
+/* 散场短评和观影接龙。盖住画面的那块只能淡入，里面的牌随便动。 */
+#yqk-social {
+  --bg: #f6f3ec; --ink: #15171d; --soft: #6d7280; --card: #fff; --back: #232838; --line: rgba(21, 23, 29, .12);
+  position: fixed; z-index: 23; overflow: hidden; isolation: isolate;
+  display: grid; grid-template: "head opts" auto "board board" minmax(0, 1fr) "foot foot" auto "hand hand" auto / minmax(0, 1fr) auto;
+  background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .2s ease-out;
+}
+:root[data-theme="dark"] #yqk-social { --bg: #11131a; --ink: #f4f3ee; --soft: #9198a8; --card: #1c202b; --back: #2b3145; --line: rgba(244, 243, 238, .14); }
+#yqk-social[hidden] { display: none; }
+#yqk-social header { grid-area: head; padding: clamp(14px, 3.2%, 30px) 0 0 clamp(16px, 3%, 44px); }
+#yqk-social header small { display: block; font-size: 13px; font-weight: 500; color: var(--soft); }
+#yqk-social h2 { margin: 0; font-size: clamp(22px, 2.6vw, 40px); font-weight: 900; line-height: 1.24; letter-spacing: -.015em; overflow-wrap: anywhere; }
+#yqk-social header p { margin: 4px 0 0; font-size: 13px; color: var(--soft); }
+#yqk-social header p:empty { display: none; }
+#yqk-social button { border: 0; background: none; color: var(--soft); font: inherit; cursor: pointer; }
+#yqk-social button:focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 2px; }
+#yqk-social button:disabled { cursor: default; }
+.so-opts { grid-area: opts; display: flex; align-items: flex-start; gap: 4px; padding: clamp(12px, 3.2%, 30px) clamp(12px, 2.4%, 32px) 0 0; }
+.so-opts button, .so-turn { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; transition: background-color .15s, color .15s; }
+#yqk-social :is(.so-opts button, .so-turn):hover:not(:disabled) { color: var(--ink); background: var(--line); }
+.so-foot { grid-area: foot; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; min-height: 12px; padding: 10px 16px clamp(14px, 3.4vh, 34px); }
+#yqk-social .so-foot button { padding: 8px 16px; border-radius: 99px; transition: background-color .15s, color .15s, transform .15s; }
+#yqk-social .so-foot button:hover { color: var(--ink); }
+#yqk-social .so-foot button:active { transform: scale(.96); }
+#yqk-social .so-foot .big { padding: 12px 26px; font-size: 16px; font-weight: 700; background: var(--ink); color: var(--bg); }
+#yqk-social .so-foot .big:hover { background: var(--yqk-accent); color: var(--bg); }
+#yqk-social .so-foot .big.soft { background: color-mix(in srgb, var(--ink) 11%, var(--bg)); color: var(--ink); }
+#yqk-social .so-foot .sure { background: var(--yqk-danger); color: #fff; }
+.so-board { grid-area: board; min-width: 0; min-height: 0; }
+
+/* 散场：一人一张卡 */
+#yqk-social[data-view="glow"] .so-board { display: flex; flex-wrap: wrap; justify-content: safe center; align-content: safe center; gap: 18px; padding: 16px clamp(16px, 4%, 60px); overflow: auto; perspective: 1400px; }
+.so-rest { display: contents; }
+#yqk-social[data-view="glow"]:not(.slim) .so-board.one { flex-wrap: nowrap; align-items: center; } #yqk-social:not(.slim) .one .so-card:not(.so-mine) { flex: 0 1 var(--w); min-width: 120px; }
+.so-card { --w: 226px; position: relative; box-sizing: border-box; width: var(--w); height: 296px; border-radius: 22px; }
+.so-back { display: grid; place-items: center; border: 2px dashed var(--line); color: var(--soft); font-size: 13px; }
+.so-down { border: 0; color: #ffffffb8; font-weight: 500; box-shadow: 0 18px 40px -22px #0c0e16a6; animation: so-drop .38s cubic-bezier(.2, 1.4, .4, 1); }
+.so-down, .so-shown::before { background: radial-gradient(circle at 50% 50%, #ffffff24 0 15%, transparent 15.6%), repeating-linear-gradient(45deg, transparent 0 13px, #ffffff0d 13px 26px), var(--back); }
+.so-own { outline: 3px solid var(--yqk-accent); outline-offset: 4px; align-items: end; padding-bottom: 22px; }
+.so-mine { --w: 292px; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 8px; padding: 18px; background: var(--card); box-shadow: 0 26px 60px -26px #0c0e1680, inset 0 5px 0 var(--mood, #f0436a); }
+.so-mine textarea { box-sizing: border-box; width: 100%; padding: 6px 0 0; border: 0; outline: 0; resize: none; background: none; color: var(--ink); font-family: inherit; font-size: 22px; font-weight: 700; line-height: 1.42; }
+.so-mine textarea::placeholder { color: color-mix(in srgb, var(--ink) 30%, transparent); }
+.so-mine div { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+#yqk-social .so-mine [data-mood] { padding: 5px 0; border-radius: 10px; font-size: 12.5px; white-space: nowrap; }
+#yqk-social .so-mine [data-mood]:hover { color: var(--ink); }
+#yqk-social .so-mine [aria-pressed="true"] { background: var(--mood); color: #fff; font-weight: 700; }
+.so-mine footer { display: flex; align-items: flex-end; justify-content: space-between; }
+#yqk-social .so-mine [type="submit"] { padding: 10px 18px; border-radius: 99px; background: var(--ink); color: var(--bg); font-weight: 700; }
+#yqk-social .so-mine [type="submit"]:hover { background: var(--yqk-accent); }
+#yqk-social [data-mood="love"] { --mood: #ea3d64; } #yqk-social [data-mood="laugh"] { --mood: #d9700c; } #yqk-social [data-mood="moved"] { --mood: #3576e0; }
+#yqk-social [data-mood="wow"] { --mood: #7a4fdd; } #yqk-social [data-mood="think"] { --mood: #0f8a6b; } #yqk-social [data-mood="calm"] { --mood: #5b687c; }
+.so-shown { display: flex; flex-direction: column; justify-content: space-between; padding: 20px 20px 14px; color: #fff; transform-style: preserve-3d; }
+.so-shown::before, .so-shown::after { content: ""; position: absolute; inset: 0; border-radius: inherit; backface-visibility: hidden; }
+.so-shown::before { transform: rotateY(180deg); }
+.so-shown::after { background: var(--mood); box-shadow: 0 24px 50px -26px var(--mood); }
+.so-shown > * { z-index: 1; backface-visibility: hidden; transform: translateZ(1px); }
+.so-shown p { margin: 0; font-size: 23px; font-weight: 800; line-height: 1.36; overflow-wrap: anywhere; }
+.so-shown[data-size="l"] p { font-size: 34px; line-height: 1.22; } .so-shown[data-size="s"] p { font-size: 17px; font-weight: 700; line-height: 1.45; }
+.so-shown footer { display: flex; align-items: flex-end; gap: 9px; font-size: 12.5px; color: #ffffffd9; } .so-shown b { display: block; max-width: 118px; overflow: hidden; color: #fff; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.flip .so-shown { animation: so-flip .62s calc(.12s + var(--i) * 150ms) cubic-bezier(.3, 1.2, .5, 1) both; }
+@keyframes so-flip { from { transform: rotateY(180deg); } 45% { transform: rotateY(96deg) translateY(-14px) scale(1.04); } to { transform: none; } }
+@keyframes so-drop { from { transform: translateY(-26px) rotate(-3deg); opacity: 0; } }
+
+/* 接龙：接好的排成一串，手里的摊成一把 */
+#yqk-social[data-view="chain"] .so-board { display: grid; align-items: center; container-type: size; }
+.so-line { display: flex; align-items: flex-start; gap: 26px; margin: 0; padding: 14px clamp(16px, 4%, 60px); overflow-x: auto; overflow-y: hidden; list-style: none; scrollbar-width: thin; }
+.so-line > :first-child { margin-left: auto; } .so-line > :last-child { margin-right: auto; }
+.so-film { --w: clamp(84px, min(15cqw, 37cqh), 190px); position: relative; flex: 0 0 var(--w); display: grid; justify-items: center; text-align: center; }
+.so-film > canvas, .so-slot > span { box-sizing: border-box; width: var(--w); height: calc(var(--w) * 17 / 12); border-radius: 13px; }
+.so-film > canvas { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--c), 0 20px 34px -20px #0c0e16b3; animation: so-land .42s cubic-bezier(.2, 1.35, .4, 1); }
+.so-film + .so-film::before { content: ""; position: absolute; z-index: -1; right: calc(100% - 6px); top: calc(var(--w) * .71 - 3px); width: 38px; height: 6px; border-radius: 3px; background: var(--c); }
+.so-film b { width: calc(100% + 18px); margin-top: 13px; overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; } .so-film small { font-size: 12px; color: var(--soft); white-space: nowrap; }
+.so-now { opacity: .62; } .so-now > canvas { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--line); }
+.so-slot > span { display: grid; place-items: end center; padding-bottom: 12px; border: 3px dashed var(--c); background: color-mix(in srgb, var(--c) 9%, transparent); }
+.so-slot.mine > span { animation: so-wait 1.3s ease-in-out infinite alternate; }
+@keyframes so-land { from { transform: translateY(120px) rotate(5deg) scale(1.12); opacity: 0; } }
+@keyframes so-wait { to { background: color-mix(in srgb, var(--c) 24%, transparent); } }
+.so-hand { grid-area: hand; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.so-fan { display: flex; justify-content: center; height: 146px; padding-top: 22px; }
+#yqk-social .so-play { flex: 0 0 104px; height: 148px; margin: 0; padding: 0; border-radius: 12px; transform: translateY(calc(var(--y) + 34px)) rotate(var(--t)); transition: transform .26s cubic-bezier(.2, 1.3, .4, 1), filter .2s, opacity .2s; filter: saturate(.55) brightness(.86); }
+.so-play canvas { display: block; width: 104px; height: 147px; border-radius: 12px; box-shadow: 0 0 0 1.5px #ffffff59, 0 -4px 22px -8px #0c0e16b3; }
+#yqk-social .so-hand.mine .so-play { transform: translateY(var(--y)) rotate(var(--t)); filter: none; }
+#yqk-social .so-hand.mine .so-play:is(:hover, :focus-visible):not(:disabled) { z-index: 2; transform: translateY(-34px) scale(1.18); }
+#yqk-social .so-hand .so-play.gone { transform: translateY(-260px) scale(1.1); opacity: 0; }
+
+/* 小面板里开着的时候 */
+#yqk-social.slim header { padding: 14px 0 0 16px; } #yqk-social.slim h2 { font-size: 22px; } #yqk-social.slim .so-opts { padding: 12px 10px 0 0; }
+#yqk-social.slim[data-view="glow"] .so-board { gap: 12px; padding: 14px; } #yqk-social.slim .so-card { --w: calc(50% - 6px); height: 196px; border-radius: 16px; } #yqk-social.slim .so-mine { --w: 100%; height: 236px; }
+#yqk-social.slim .so-shown { padding: 14px 14px 10px; } #yqk-social.slim .so-shown p { font-size: 16px; } #yqk-social.slim .so-shown[data-size="l"] p { font-size: 23px; } #yqk-social.slim .so-shown[data-size="s"] p { font-size: 13px; } #yqk-social.slim .so-shown b { max-width: 70px; }
+#yqk-social.slim .so-fan { height: 112px; } #yqk-social.slim .so-play { flex-basis: 74px; height: 105px; } #yqk-social.slim .so-play canvas { width: 74px; height: 105px; border-radius: 9px; } #yqk-social.slim .so-hand { gap: 2px; } #yqk-social.slim .so-line { gap: 20px; }
+/* 画面很矮的时候 */
+#yqk-social.short header { padding-top: 10px; } #yqk-social.short :is(header small, header p) { display: none; } #yqk-social.short h2 { font-size: 20px; }
+#yqk-social.short:not(.slim) .so-card { --w: 186px; height: 206px; } #yqk-social.short:not(.slim) .so-mine { --w: 300px; } #yqk-social.short .so-foot { padding-bottom: 10px; } #yqk-social.short .so-foot .big { padding: 8px 20px; font-size: 14px; } #yqk-social.short .so-fan { height: 104px; }
+
+/* 入口：开了几样就排几格 */
+.yqk-show-pair:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.yqk-show-pair:has(> :nth-child(3)) .mt-strip { gap: 5px; padding-inline: 2px; }
+@media (prefers-reduced-motion: reduce) { #yqk-social, #yqk-social *, #yqk-social *::before { animation: none !important; transition: none !important; } }

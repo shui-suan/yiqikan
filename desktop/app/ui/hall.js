@@ -36,7 +36,7 @@
     return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
-  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", covered = () => false }) {
+  function mount({ shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", covered = () => false, dressed = () => {} }) {
     const { ACTS, WHEEL, lookOf } = global.YqkCast, RING = global.YqkStage.RING;
     const prefs = load(), abort = new AbortController(), quiet = global.matchMedia("(prefers-reduced-motion: reduce)");
     const on = (node, name, fn, more) => node.addEventListener(name, fn, { signal: abort.signal, ...more });
@@ -96,8 +96,19 @@
     const inRoom = () => st.room.active && st.room.members.length > 0;
     const choice = () => prefs[st.room.active ? "room" : "solo"];
     const available = () => st.player?.capabilities?.hall !== false && !!(st.plugins.find(p => p.plugin_id === "hall")?.enabled ?? (client.hall === "page"));
+    // 打光和专线里的小人也穿这一身：图还是形象柜去取，这里多留一份给网页自己画
+    const wear = global.YqkSprites.stage(() => dressed()), wornBy = new Map();
+    let wornIn = "";
     const closet = global.YqkCloset.mount({
-      st, client, call, tell, openMarket, enabled: available, choice, setSeat: setView,
+      st, client, call, openMarket,
+      tell(msg) {
+        tell(msg);
+        if (msg.t !== "wardrobe") return;
+        wear.reset(msg.items.map(i => i.art));
+        for (const item of msg.items) wear.receive(item);
+        dressed();
+      },
+      enabled: available, choice, setSeat: setView,
       base: () => prefs.look || null, notify: showToast, signal: abort.signal,
       redraw: () => { quick(); sync(); },
     });
@@ -107,6 +118,16 @@
       const l = lookOf(myName(), prefs.look || (inRoom() && st.room.members.find(m => m.me)?.look));
       return { kind: l.kind, hue: l.hue, ...(closet.mine ? { art: closet.mine } : {}) };
     };
+    /** 这人现在的样子。朋友刚换了一身、图还没到时先留着原来那身，不闪成别的；没做过形象、取不到图的用自带的。 */
+    function figure(m) {
+      const room = st.room.active ? st.room.session || "" : "", me = m.me ?? m.name === st.room.me, look = lookOf(m.name, me ? myLook() : m.look), plain = global.YqkSprites.preset(look), art = me ? closet.mine : m.look?.art;
+      if (room !== wornIn) { wornIn = room; wornBy.clear(); }
+      if (!global.YqkSprites.valid(art)) { wornBy.delete(m.name); return plain; }
+      const pic = wear.sheetFor({ art, look });
+      if (pic === plain) return wornBy.get(m.name) || plain;
+      wornBy.set(m.name, pic);
+      return pic;
+    }
     /** 影厅能用的地方：画面原来占的那一块。坐后排时播控栏贴在地上，不占高度。 */
     function area(view) {
       const r = stage.getBoundingClientRect(), foot = view === "room" || shell.classList.contains("cinema") || deck.hidden ? 0 : deck.offsetHeight;
@@ -1003,7 +1024,7 @@
     for (const el of [stage, deck, ...shell.querySelectorAll("#yqk-header,#yqk-side,#yqk-tools,#yqk-meter,#yqk-boost,#yqk-toast,#yqk-stage-banner,[data-float]")]) sizes.observe(el);      // 拉耳指过去会伸出来，墙上的洞要一帧一帧跟着
 
     return {
-      event, key, update, menu, bind, act, setView, ghost, party,
+      event, key, update, menu, bind, act, setView, ghost, party, figure,
       get view() { return applied; },
       chooseMarket: closet.chooseMarket,
       worn: () => closet.worn,

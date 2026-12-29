@@ -4,7 +4,7 @@
  */
 (function (global) {
   "use strict";
-  const { COLORS, Spring, poster, card, split, series, sheet, doll, drawAt, reel: reelOf, put, Sound, clamp, lerp, FONT, NUM } = global.YqkKit;
+  const { COLORS, Spring, poster, card, split, series, sheet, fit, tall, doll, bust, drawAt, reel: reelOf, put, Sound, clamp, lerp, FONT, NUM } = global.YqkKit;
   const { floor, round, min, max, abs, sin, cos, PI, hypot, atan2, pow, exp } = Math;
   const CAR = 74, GAP = 15, WAIT = 20, NIGHT = "yqk.metro.night", CALL = "yqk.metro.call";
   const MOODS = { love: "喜欢", laugh: "笑了", moved: "感动", wow: "惊喜", think: "回味", calm: "平静" }, FACE = { love: "heart", laugh: "laugh", moved: "cry", wow: "shock", think: "front", calm: "clap" };
@@ -81,8 +81,8 @@
   /** 换了走法时，旧线慢慢弯到新线上。 */
   const blend = (a, b, t) => { const n = 40, A = a.at(-1).s, B = b.at(-1).s; return Array.from({ length: n + 1 }, (_, i) => { const p = along(a, A * i / n), q = along(b, B * i / n); return { x: lerp(p.x, q.x, t), y: lerp(p.y, q.y, t) }; }); };
 
-  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；play(编号) 换到这部，roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来，叫不出来就说一声；covers 是真封面。 */
-  function create({ st, client, call, icon, esc, label, time, notify, shell, area, play, roll, drives, laid, reach, covers }) {
+  /** call(动作, 参数) 发给房间；area() 是能盖住的那块；play(编号) 换到这部，roll() 让大家一起开播；drives() 这一页管不管片尾；reach() 把放映窗叫出来，叫不出来就说一声；covers 是真封面；figure(人) 给他在放映厅里穿的那身。 */
+  function create({ st, client, call, icon, esc, label, time, notify, shell, area, play, roll, drives, laid, reach, covers, figure }) {
     const el = document.createElement("section");
     Object.assign(el, { id: "yqk-metro", hidden: true });
     el.dataset.videoHole = "";
@@ -150,7 +150,11 @@
     function park(i) { at = i; ride = lot = null; rebuild(); if (!map) return; const S = map.get(i), y = S.stops[chosen(i)].y; train = { pts: rail([[S.x - 520, y], [S.x, y]]), s: 480 }; }
     function people() {
       const s = state(), list = draft || !s?.seats.length ? [{ seat: 1, name: st.room.me || "我", me: true }] : s.seats.slice(0, 8);
-      riders = list.map((x, i) => { const old = riders.find(r => r.name === x.name), m = st.room.members.find(m => m.name === x.name); return Object.assign(old || { state: "car", x: 0, y: 0, sq: new Spring(1, 380, 14), act: "", actEnd: 0, say: "", sayEnd: -9 }, { name: x.name, seat: x.seat, i, me: draft ? true : x.seat === s.me, color: COLORS[(x.seat - 1) % 8], pic: sheet({ name: x.name, look: m?.look }) }); });
+      riders = list.map((x, i) => {
+        const old = riders.find(r => r.name === x.name), m = st.room.members.find(m => m.name === x.name), who = { name: x.name, look: m?.look, me: draft ? true : x.seat === s.me }, pic = figure?.(who) || sheet(who);
+        if (old && old.pic !== pic) old.sq.v = -5;            // 换了一身，蹦一下
+        return Object.assign(old || { state: "car", x: 0, y: 0, sq: new Spring(1, 380, 14), act: "", actEnd: 0, say: "", sayEnd: -9 }, { name: x.name, seat: x.seat, i, me: who.me, color: COLORS[(x.seat - 1) % 8], pic });
+      });
     }
     const perch = r => {                                       // 这人现在该在哪：投了票站站台，小憩时下车歇着，不然坐车里
       const s = state(); if (draft || !s || !map) return null;
@@ -446,8 +450,8 @@
     function switcher() { const B = map.stations[at + 1], A = map.get(at), y = A.stops[chosen(at)].y, x = A.x + (A.stops.length > 1 ? 150 : 104); g.save(); g.translate(x, y); g.fillStyle = paper(); g.strokeStyle = ink(); g.lineWidth = 6; g.beginPath(); g.arc(0, 0, 31, 0, 7); g.fill(); g.stroke(); g.rotate(lever.x * .72); g.lineWidth = 10; g.fillStyle = g.strokeStyle = lot?.at != null ? tint(B.stops[lot.at].lines[0]) : ink(); g.beginPath(); g.moveTo(-11, 0); g.lineTo(44, 0); g.stroke(); g.beginPath(); g.moveTo(58, 0); g.lineTo(38, -13); g.lineTo(38, 13); g.closePath(); g.fill(); g.restore(); }
     function cars() {
       for (const r of [...riders].reverse()) {
-        const c = along(train.pts, train.s - r.i * CAR), front = !r.i, s = r.pic; g.save(); g.translate(c.x, c.y); g.rotate(c.a); g.translate(0, -15); g.shadowColor = "rgba(14,16,24,.28)"; g.shadowBlur = 12 * dpr * cam.z.x; g.shadowOffsetY = 6 * dpr * cam.z.x; g.fillStyle = r.color; g.beginPath(); g.roundRect(-34, -25, 68, 46, front ? [14, 25, 16, 14] : 14); g.fill(); g.shadowColor = "transparent"; g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(-34, 10, 68, 5); g.fillStyle = r.state === "car" ? night ? "#1a1d27" : "#eaf4fb" : "rgba(255,255,255,.5)"; g.beginPath(); g.roundRect(-25, -19, front ? 46 : 50, 25, 9); g.fill();
-        if (r.state === "car") { const i = global.YqkSprites.cell(s, 0), k = 50 / s.w; g.clip(); g.imageSmoothingEnabled = false; g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, -26, -25 + (ride?.go ? sin(now * 22 + r.i) * .8 : 0), s.w * k, s.h * k); }
+        const c = along(train.pts, train.s - r.i * CAR), front = !r.i, s = r.pic; g.save(); g.translate(c.x, c.y); g.rotate(c.a); g.translate(0, -15); g.shadowColor = "rgba(14,16,24,.28)"; g.shadowBlur = 12 * dpr * cam.z.x; g.shadowOffsetY = 6 * dpr * cam.z.x; g.fillStyle = r.color; g.beginPath(); g.roundRect(-34, -25, 68, 46, front ? [14, 25, 16, 14] : 14); g.fill(); g.shadowColor = "transparent"; g.fillStyle = "rgba(255,255,255,.92)"; g.fillRect(-34, 12, 68, 4); g.fillStyle = r.state === "car" ? night ? "#1a1d27" : "#eaf4fb" : "rgba(255,255,255,.5)"; g.beginPath(); g.roundRect(-25, -21, front ? 46 : 50, 30, 9); g.fill();
+        if (r.state === "car") { g.clip(); bust(g, s, -25, -21 + (ride?.go ? sin(now * 22 + r.i) * .8 : 0), front ? 46 : 50, 30); }
         g.restore();
       }
     }
@@ -456,9 +460,9 @@
       const talks = [], S = view === "rest" ? map.stations[at] : null, z = cam.z.x; said = [];
       if (S) { const [x, y] = scr(S.x - 44, S.stops[chosen(at)].y - 136 - (map.count - 1) * GAP / 2); said.push([x, y, 88 * z, 88 * z]); }       // 气泡让开咖啡图标
       for (const r of riders) {
-        const top = r.state === "car" ? seat(r) : r, [x, y] = scr(top.x, top.y), want = cam.z.x * 1.55 * dpr * 48 / r.pic.h, k = (view === "done" ? max(1, round_(.9 * dpr)) : want < 1 ? max(.6, want) : round_(want)) / dpr;
+        const top = r.state === "car" ? seat(r) : r, [x, y] = scr(top.x, top.y), k = view === "done" ? fit(r.pic, 41, dpr) : fit(r.pic, cam.z.x * 70, dpr, .6);
         if (r.state !== "car") { const hop = r.state === "hop"; if (!hop) { g.fillStyle = "rgba(14,16,24,.2)"; g.beginPath(); g.ellipse(x, y, 12 * k, 3 * k, 0, 0, 7); g.fill(); } doll(g, r.pic, hop ? r.dir < 0 ? "left" : "right" : r.act || "front", hop || r.act ? [0, 1, 2, 1][floor(now * 8) % 4] : 1, x, y, k, 2 - r.sq.x, r.sq.x); }
-        const foot = y - (r.state === "car" ? 34 * cam.z.x : r.pic.h * k);
+        const foot = y - (r.state === "car" ? 34 * cam.z.x : tall(r.pic, k) + 2);
         if (now < r.sayEnd) talks.push([r, x, foot]); else if (r.state === "stand") { g.font = `500 12px ${FONT}`; g.textAlign = "center"; g.fillStyle = r.color; g.fillText(r.name, x, foot - 6); }
       }
       for (const draw of talks.map(t => bubble(...t))) draw();       // 杆子先画完，再画气泡，谁的话都不会被别人的杆子划过去
@@ -502,6 +506,8 @@
     }
     return { press, close, place, signal, strip, live, get visible() { return !el.hidden; }, get working() { return Boolean(draft) || !el.hidden; },
       refreshArt() { if (!el.hidden) paintHud(); },
+      /** 有人换了形象，或者图刚到。 */
+      redress() { if (!el.hidden && map) people(); },
       /** 散场小票上带的一句。 */
       tonight() { const s = state(), all = s?.layers.filter(l => l.kind !== "rest").length, n = s?.path.filter(p => p.selected != null).length; return !n || !live() && s.phase !== "finished" ? "" : n < all ? `今晚第 ${n} 部，还有 ${all - n} 部` : `今晚 ${n} 部都看完了`; },
       /** 房间、片单或者播放有变化时叫一声。 */
