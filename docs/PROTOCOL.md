@@ -7,11 +7,11 @@ TCP 连接上每行一个 UTF-8 JSON 对象，以 `t` 区分消息。服务端�
 
 ## 握手
 
-使用桌面版 `YQK4-` 邀请时，客户端先建立 TLS 1.3 连接，再交换 v1 消息。下例中的密码认证字段只适用于旧版握手，新邀请无需发送这些字段。连接方式和兼容范围见[桌面窗口增量](#桌面窗口增量兼容-v1)。旧版明文服务仅适合可信内网。部署桌面版配套服务请看[独立服务器指南](https://github.com/shui-suan/yiqikan/blob/v0.21.0/packaging/secure-server-guide.txt)。
+使用桌面版 `YQK4-` 邀请时，客户端先建立 TLS 1.3 连接，再交换 v1 消息。下例中的密码认证字段只适用于旧版握手，新邀请无需发送这些字段。连接方式和兼容范围见[桌面窗口增量](#桌面窗口增量兼容-v1)。旧版明文服务仅适合可信内网。部署桌面版配套服务请看[独立服务器指南](https://github.com/shui-suan/yiqikan/blob/v0.22.0/packaging/secure-server-guide.txt)。
 
 ```
-S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.21.0","nonce":"<hex>","auth":true,"motd":""}
-C→S  {"t":"hello","v":1,"client":"yiqikan/0.21.0","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
+S→C  {"t":"welcome","v":1,"server":"yiqikan-server/0.22.0","nonce":"<hex>","auth":true,"motd":""}
+C→S  {"t":"hello","v":1,"client":"yiqikan/0.22.0","name":"A","room":"r1","sid":"<每次运行随机>","auth":"<HMAC-SHA256(密码, nonce) 十六进制>"}
 S→C  {"t":"joined","name":"A","room":"r1"}        名字重复时服务器会改名（A_2）
 S→C  {"t":"room", ...快照，见下...}
 失败  {"t":"error","code":"bad_password"|"version"|"room_full"|"too_many_rooms","text":"..."} 然后断开
@@ -43,6 +43,7 @@ S→C  {"t":"room", ...快照，见下...}
 | `ballot`、`spire` | [投票选片](BRIDGE_PROTOCOL.md#房间投票选片)与[放映路线](BRIDGE_PROTOCOL.md#放映路线)按成员生成状态，不能将一个人的快照复用于其他人。 |
 | `coop` | [多人放映地图](BRIDGE_PROTOCOL.md#多人放映地图)单独协商，旧端不收到地图消息，也不参与投票。 |
 | `spotlight` | [打光选片](BRIDGE_PROTOCOL.md#打光选片)采用独立握手，服务器维护下一部影片的临时选择，不改片单行序。 |
+| `countdown` | [同步开演倒数](#同步开演倒数)仅向协商过该能力的席位发送。 |
 | `party` | [中场休息和宾果卡](#中场休息和宾果卡)仅在本场活动期间同步，要求有效的 `sid`。 |
 | `spoiler` | [防剧透胶囊](#防剧透胶囊)要求有效的 `sid`，只发给已协商的连接。 |
 | `afterglow`、`chain` | [散场盲评与观影接龙](#散场盲评和观影接龙协议-1-可选)只向协商了对应能力的客户端下发。 |
@@ -165,6 +166,14 @@ S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"ad
 - 本机模式每次开房生成新密钥。独立服务端在相同连接码文件下重启会沿用原密钥，认证范围是整个进程中的房间。服务端可读取房间内消息。隔离不同用户组时须分别配置端口及密钥文件。
 - 本机 `plugin.call` 的目标为 `sync`，`room.create` 和 `room.join` 通过异步结果等候进房。其余动作见 `yqk/plugins/room_api.py`。窗口、打包和双实例测试分别在仓库的 `desktop/`、`packaging/` 和 `acceptance/`。
 
+## 同步开演倒数
+
+v0.22.0 沿用协议 1。服务端在 `welcome` 声明 `countdown:true`。客户端在 `hello` 携带同名布尔值和有效 `sid`，以服务端确认的能力为准。旧版成员仍接收标准播放同步。
+
+- 在已就绪并暂停的点播房间中，正在跟播且有控制权的成员可发 `{"t":"countdown","op":"start","item":3,"rev":7}`。服务器核对影片、时钟版本与最近的就绪报告。直播、片尾、中场休息或自动等缓冲时不能开始。
+- 服务端发送 `t:"countdown"`，附 `item,rev,id,by,until,remaining_ms`。客户端按服务端单调时钟显示剩余时间，未校时时从收到的毫秒数递减。收到剩余 0 即撤下提示。
+- 有控制权的成员可发 `op:"cancel"`，附本轮 `id` 和原 `item,rev`。切换影片、手动播控、发起人离开或转为私看也会中止。三秒到点由服务器再次核验状态，通过后走标准播放流程。客户端不自行起播。
+
 ## 中场休息和宾果卡
 
 从 v0.20.0 起，桌面端与服务器通过 `welcome`、`hello` 和 `room` 三次确认 `party:true`。要求有效 `sid` 和当前影片。以下请求里的 `item` 是房间当前片号（整数），`rev` 为本次选片后的有效播放修订号。每条请求最多 2048 字节，拒绝额外字段。连接旧服务器时不发活动请求，旧客户端仍收到常规播放控制。
@@ -236,7 +245,7 @@ S→C  {"t":"spoiler","item":3,"id":"da02c34012bc9803","by":"A","at":83,"text":"
 - 激光笔只传视频内容区域的归一化坐标，左上角为 [0,0]，右下角为 [1,1]。每批 1～12 点，按四位小数传输。松手后 `on:false` 丢弃全部坐标。接收时只在同一房间影片 `item` 和同一播放版本 `rev` 下绘制。切片、快进、等待、缓冲和个人观看期间不展示旧轨迹。
 - 动作 `tease` 必须带 `to`，表示正在用红点逗这位成员，发送端约每 1.6 秒一次。不传坐标，接收端在他身边自己画约两秒，不记进散场小票。旧版当作未知动作忽略。
 - 每个成员普通动作每秒 2 次，最多连发 3 次。激光笔每秒 16 批，最多连发 4 批，抬笔可独立送出一次。全房每秒最多补充 24 次动作和 60 批坐标的发送额度。网络拥塞时优先保留播控，丢弃积压的互动。已校时的动作超过 2.5 秒、指针超过 1.2 秒会在对应收发环节过期。断线后不补发。
-- 复测见 [放映厅联机验收](https://github.com/shui-suan/yiqikan/blob/v0.21.0/acceptance/README.md#放映厅联机验收)。
+- 复测见 [放映厅联机验收](https://github.com/shui-suan/yiqikan/blob/v0.22.0/acceptance/README.md#放映厅联机验收)。
 
 ## 其他
 
