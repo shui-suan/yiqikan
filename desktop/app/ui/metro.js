@@ -323,8 +323,9 @@
     // -------------------------------------------------------------- 按钮
     const choose = j => { if (j && state()?.me != null && state().picked !== j) send("pick", { choice: j }); };
     async function press(op, id) {
-      const s = state(); Sound.wake(); if (op !== "cancel") sure = false;
+      if (op !== "cancel") sure = false;
       if (op === "close") return close();
+      const s = state(); Sound.wake();
       if (op === "far") { far = !far; return paintHud(); }
       if (op === "night") { night = !night; try { localStorage.setItem(NIGHT, night ? "on" : "off"); } catch (_) { /* 只是记住习惯 */ } return paintHud(); }
       if (op === "sound") { Sound.on = !Sound.on; if (Sound.on) { Sound.wake(); Sound.ping(); } return paintHud(); }

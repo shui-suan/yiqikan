@@ -195,7 +195,14 @@
     ctx: null,
     get on() { try { return localStorage.getItem(KEY) !== "off"; } catch (_) { return true; } },
     set on(v) { try { localStorage.setItem(KEY, v ? "on" : "off"); } catch (_) { /* 只是记住习惯 */ } },
-    wake() { if (!this.on) return; try { this.ctx ||= new AudioContext(); this.ctx.resume(); } catch (_) { /* 没有声音设备 */ } },
+    async wake() {
+      if (!this.on) return;
+      try {
+        if (!this.ctx || this.ctx.state === "closed") this.ctx = new AudioContext();
+        // 快速收起时，close() 会让仍在等待的 resume() 拒绝。旧请求不应操作新开的上下文。
+        if (this.ctx.state !== "running") await this.ctx.resume();
+      } catch (_) { /* 音频已关闭或设备不可用，保持静默 */ }
+    },
     tone(f, at, len, vol, slide = 1) { const c = this.ctx; if (!c || !this.on || c.state !== "running") return; const o = c.createOscillator(), v = c.createGain(), t = c.currentTime + at; o.frequency.setValueAtTime(f, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(f * slide, t + len); v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(vol, t + .006); v.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(v).connect(c.destination); o.start(t); o.stop(t + len + .02); },
     tick(k = 0) { this.tone(1500 + k * 500, 0, .035, .035); }, pop() { this.tone(420, 0, .12, .05, 1.9); }, ding() { [784, 1175, 1568].forEach((f, i) => this.tone(f, i * .07, .8, .04)); }, go() { this.tone(180, 0, .5, .055, 2.4); [523, 784].forEach((f, i) => this.tone(f, .08 + i * .06, .6, .035)); }, ping() { this.tone(980, 0, .22, .035, 1.25); },
     /** 心跳：低低的两下。同频：四个音叠上去。 */

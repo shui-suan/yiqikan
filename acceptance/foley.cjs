@@ -80,6 +80,34 @@ async function open(t, mode = "fake") {
   return p;
 }
 
+test("专线与打光 · 唤醒途中收起，迟来的拒绝不影响下一次开场", async t => {
+  const p = await open(t);
+  const result = await p.evaluate(async () => {
+    const { Sound } = YqkKit;
+    Sound.on = true;
+    const errors = [];
+    window.addEventListener("unhandledrejection", e => errors.push(e.reason.name));
+    window.AudioContext = class {
+      state = "suspended";
+      resume() { return new Promise((_, reject) => { this.fail = reject; }); }
+      async close() { this.state = "closed"; }
+    };
+    Sound.wake();
+    const old = Sound.ctx;
+    Sound.close();
+    Sound.wake();
+    const next = Sound.ctx;
+    old.fail(new DOMException("AudioContext is closed.", "InvalidStateError"));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const intact = next && old !== next && Sound.ctx === next;
+    next.fail(new DOMException("No output", "NotAllowedError"));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    Sound.close();
+    return { intact, errors };
+  });
+  assert.deepEqual(result, { intact: true, errors: [] });
+});
+
 test("影院拟音 · 真实交互前静默，六种事件轻响，同一种 800ms 内一次，最多两声", async t => {
   const p = await open(t);
   await p.evaluate(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" })); act("clap"); gold(); });

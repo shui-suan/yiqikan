@@ -212,8 +212,8 @@
       }
     }
     async function press(op, id) {
-      const s = state(); Sound.wake();
       if (op === "close") return close();
+      const s = state(); Sound.wake();
       if (op === "sound") { Sound.on = !Sound.on; if (Sound.on) { Sound.wake(); Sound.ping(); } return paintHud(); }
       if (op === "pick") return choose(Number(id) - 1);
       if (op === "join") { if (offer) choose(offer.i); offer = null; return paintHud(); }
