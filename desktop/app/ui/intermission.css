@@ -1,0 +1,38 @@
+/* 休息和宾果共用窄面板的一行，计时只换等宽数字，不改视频布局。 */
+.yqk-party { margin-top: 4px; font-size: var(--yqk-fs-xs); }
+.yqk-party .br-entries { display: flex; align-items: center; gap: 5px; }
+.br-entries .yqk-btn { flex: 1; padding-inline: 2px; gap: 5px; color: var(--yqk-text-muted); }
+.br-entries .yqk-btn[aria-expanded=true] { color: var(--yqk-accent); background: var(--yqk-accent-soft); }
+.br-pick { margin-top: 5px; padding: 8px; border-radius: 12px; background: var(--yqk-accent-soft); }
+.br-pick > div { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 3px; }
+.br-pick .br-minutes { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; margin-block: 6px; }
+.br-pick small { display: block; text-align: center; font-size: 11px; color: var(--yqk-text-muted); }
+.br-pick button, .br-line button, #yqk-intermission button {
+  background: transparent; border: none; cursor: pointer; padding: 5px 1px;
+  color: inherit; font: inherit; white-space: nowrap; border-radius: 8px;
+}
+.br-pick button:hover, .br-pick [aria-pressed=true] { background: var(--yqk-accent-soft); color: var(--yqk-accent); font-weight: 650; }
+.br-minutes button { background: color-mix(in srgb, var(--yqk-accent) 13%, transparent); color: var(--yqk-accent); font-weight: 600; }
+.br-minutes button:hover { background: var(--yqk-accent); color: white; }
+.br-line, #yqk-intermission {
+  display: flex; align-items: center; gap: 7px; border-radius: 12px;
+  background: var(--yqk-accent-soft); padding: 6px 9px; box-sizing: border-box;
+}
+.br-line { margin-bottom: 4px; min-height: 32px; }
+.br-line span, #yqk-intermission span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.br-line svg, .br-line button, .br-line time, #yqk-intermission svg, #yqk-intermission button, #yqk-intermission time {
+  flex: none; color: var(--yqk-accent); font-weight: 600;
+}
+.br-line time { margin-left: auto; }
+.br-line button, #yqk-intermission button { margin-left: auto; padding: 2px; }
+.br-line button:hover, #yqk-intermission button:hover { text-decoration: underline; }
+#yqk-intermission {
+  position: fixed; z-index: 28; width: max-content; font-size: 13px; border-radius: 24px;
+  border: 1px solid #ffefcd40; background: #242226; color: #fff5e4; padding: 7px 14px; gap: 9px;
+}
+#yqk-intermission[hidden], [data-rest-menu]:empty { display: none; }
+#yqk-intermission :is(svg,time,button) { color: #ffd18d; }
+@media (prefers-reduced-motion: no-preference) {
+  #yqk-intermission:not([hidden]), .br-pick { animation: yqk-br-in .18s ease-out; }
+  @keyframes yqk-br-in { from { opacity: 0; } to { opacity: 1; } }
+}

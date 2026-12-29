@@ -1377,6 +1377,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                 self._spire = state
         elif t in ("laser", "dub") and self._in_room():
             self._receive_gesture(msg)
+        elif t == "party" and self._in_room():
+            self._receive_party(msg)
         elif t == "auto_wait" and self._in_room():
             self._receive_wait(msg)
         elif t == "pulse" and self._in_room():
@@ -1619,6 +1621,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")
                          or previous.get("kind") == "file" and self._episode_key(previous) != self._episode_key(selected)))
         if self.current != old or replaced:
+            self._rest = self._bingo = None
             if self._spoilers:
                 self._spoilers = spoiler.Inbox()
             if old is not None and self.loaded_item == old and not self.private:
@@ -1925,7 +1928,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.coop = self._desktop
         net.spotlight = self._desktop
         net.interactions = net.pulse = net.presence = net.episode_match = net.shield = self._desktop
-        net.afterglow = net.chain = net.spoiler = self._desktop
+        net.afterglow = net.chain = net.spoiler = net.party = self._desktop
         # Keyboard/Lua connections do not pass through desktop plugin.call.
         self.bridge.auto_next.cancel()
         self.net = net

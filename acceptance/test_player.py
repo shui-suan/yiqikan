@@ -37,10 +37,24 @@ async def until(condition, timeout=5):
     await asyncio.wait_for(loop(), timeout)
 
 
+async def cleanup_fixture(temp):
+    # Windows may briefly retain the player's working directory after exit.
+    # Retry only a sharing violation, and still fail if the handle stays open.
+    for delay in (.05, .1, .2, .4, .8):
+        try:
+            temp.cleanup()
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) != 32:
+                raise
+        await asyncio.sleep(delay)
+    temp.cleanup()
+
+
 class Player(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         temp = tempfile.TemporaryDirectory(prefix="yqk-accept-")
-        self.addCleanup(temp.cleanup)
+        self.addAsyncCleanup(cleanup_fixture, temp)
         self.root = Path(temp.name)
         self.a = make_wave(self.root / "示例 A.wav")
         self.b = make_wave(self.root / "示例 B.wav")

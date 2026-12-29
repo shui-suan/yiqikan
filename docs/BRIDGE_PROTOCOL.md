@@ -1063,3 +1063,29 @@ mpv、VLC、MPC-HC 和 MPC-BE 均走同一接口。仅在 `player.capabilities.n
 ## 桌面电影票 PNG
 
 仅桌面宿主处理 `window.save_ticket` 和 `window.copy_ticket`。参数严格为 `{png}`，值是无前缀 Base64。宿主验证 PNG 签名、1440 × 864 尺寸与 2 MiB 上限，解码并重新编码。保存位置只能由系统对话框选择，网页不传路径。成功分别返回 `saved:true` 或 `clipboard:true`。票面使用本机已有剧照或离线绘制的插画和匿名像素头像，不绘制私人备注或短评。
+
+## 本剧片头和片尾记忆
+
+桌面端 mpv 点播沿用「书签 → 章节」。如果文件已有可用的片头章节，整集都以它为准，冷开场也不应用记忆。直播、无法判定系列的网络地址和未返回 `memory` 的旧宿主均不提供记忆入口。
+
+- `control.chapters {entry}` 保留旧字段。有本机分组时另返 `memory: {intro, outro}`，分别为从开头起算的正片时刻和从片尾倒数的秒数。每项均为 0～600 的整数，0 表示该项关闭，未设置时两项均为 0。
+- `control.chapters {entry, memory: {intro, outro}}` 同时更新两项，至少启用一项，两项合计须小于本集片长。传 `memory: null` 清除本剧记忆。读写不移动播放进度。遇到较短集数，若合计达到片长，本集停用提示，保留原设置。
+- 本机文件按所在目录和集数前缀区分剧集，无法识别集数的文件共用该目录的独立分组。B 站同一 BV / av 的分 P、ss 系列页、YouTube 带 PL 列表编号的链接按相应标识匹配。忽略其他网址和参数。桌面只收秒数，不能传路径、网址或指定摘要。仅在本机 `series-memory.json` 保存 SHA-256 分组摘要和秒数，最多保留最近更新的 400 组。
+- 进入记忆区间后，页面只提示。点击后发 `control.skip_intro {entry, remembered: "intro" | "outro", scope?, room_session?, room_item_id?}`，不能同时传 `seconds` 或 `smart`。后端复核当前影片、内置章节、范围和记忆，失效时不回退到固定秒数。片头跳到正片，片尾跳到结束前约一秒，避免直接越过片尾。若本机另有下一集候选，独立的「下一集」沿用 `control.next_episode`。
+- 两种跳转均沿用 `control.undo_seek` 的时限和校验。默认 `personal` 只跳自己，房间内须携带会话和当前条目 ID。仅有控权且跟播时可主动选 `room`，按打板偏移换算一次后发送公共进度。房间不会收到分组摘要或记忆设置。
+
+## 中场休息与看片宾果
+
+新版桌面端检查同步插件的 `room.state.party === true`，房间已连接且有当前影片才展示入口。以下命令走 `plugin.call`，插件为 `sync`。每次带当前 `room_session` 和字符串 `room_item_id`。返回 `{sent:true}` 表示请求已送出，等状态更新再改界面。不要乐观盖章或自动重发切换操作。
+
+| 操作 | 其余参数 | 更新 |
+| --- | --- | --- |
+| `room.intermission` | `{op:"start", kind, minutes}` | `kind` 选四项中的一项 `water / food / wc / stretch`，`minutes` 为 2、5、10 之一。由服务器检查控权并决定是否同时暂停 |
+| `room.intermission` | `{op:"back", id}` | 仅发起人可结束本人休息。到时由服务器结束，页面不得推算后自动播片 |
+| `room.bingo` | `{op:"start", theme, cells}` | `theme` 为 `horror / drama / anime / daily` 之一。`cells` 为恰好九个互异的纯文本短句，每格 1–16 字 |
+| `room.bingo` | `{op:"mark", id, index}` | 对本人一格盖章或撤回，行优先整数 0–8 |
+| `room.bingo` | `{op:"stop", id}` | 仅发起人或房主能结束。重新开局需等旧局清空 |
+
+`room.state.intermission` 为 `null` 或 `{id,by,kind,remaining_ms,total_ms}`。用本机单调时钟在两次状态之间显示倒数。插件事件 `room.bell {room_session,room_item_id,id,by}` 仅在本人返回或到时时通知一次，按会话、影片和休息 ID 校验，并只让播放页按拟音偏好发声。
+
+`room.state.bingo` 为 `null` 或 `{id,by,theme,cells,players:[{name,mask,lines}]}`。`mask` 的低九位从左上到右下表示每人的打卡，`lines` 为横竖斜连线总数。事件和题目只在本场传输，不进聊天或票夹。切片、离房后丢弃旧活动。协商、消息格式与限频详见[房间协议](PROTOCOL.md#中场休息和宾果卡)。

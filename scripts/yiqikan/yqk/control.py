@@ -218,7 +218,7 @@ class ControlServer:
         topic = TOPIC.get(kind)
         views = {} if view else None
         desktop_only = kind in DESKTOP_EVENTS or (kind == "plugin.event" and isinstance(payload, dict)
-                                                   and payload.get("name") == "room.spoiler")
+                                                   and payload.get("name") in ("room.spoiler", "room.bell"))
         for s in self.sessions:
             if topic in s.topics and (s.desktop or not desktop_only):
                 if view and s.desktop not in views:

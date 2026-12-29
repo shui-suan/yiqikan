@@ -5,6 +5,7 @@ import secrets
 from .common import BridgeError, as_pos, now
 from .mpvipc import MpvError
 from .playback_tools import intro_end
+from . import series_memory
 
 
 def _room(bridge):
@@ -93,7 +94,7 @@ class SeekUndo:
                 self.clear()
                 return dict(entry=entry, scope=state["scope"])
             if name == "control.skip_intro" and not args.keys() - {
-                    "entry", "seconds", "scope", "room_session", "room_item_id", "smart"}:
+                    "entry", "seconds", "scope", "room_session", "room_item_id", "smart", "remembered"}:
                 return await self._skip(args, room, entry, path)
         except (asyncio.TimeoutError, MpvError):
             raise BridgeError("PLAYER_UNAVAILABLE", "播放器未确认跳转，请检查当前进度") from None
@@ -129,10 +130,28 @@ class SeekUndo:
         if before is None or not duration:
             raise BridgeError("BAD_REQUEST", "片长未知或剩余时间不足，请缩短跳转秒数")
         target = None
+        remembered = args.get("remembered")
+        if "remembered" in args:
+            if (remembered not in ("intro", "outro") or "seconds" in args or "smart" in args
+                    or b.engine != "mpv"):
+                raise BridgeError("BAD_REQUEST", "请重新选择本剧片头或片尾")
         if smart and getattr(b, "engine", None) == "mpv":
             offset = room.source_offset if scope == "room" else 0.
             rows = await b.playback_tools.chapter_rows()
             target = intro_end(rows, before + offset)
+            if remembered:
+                key = b.playback_tools.series_key(rows, entry, path)
+                pair = series_memory.get(b.playback_tools.series_path, key) if key else None
+                local = as_pos(b.m.get("duration")) or 0
+                at = before + offset
+                if (not pair or not pair[remembered] or sum(pair.values()) >= local
+                        or (at >= pair["intro"] if remembered == "intro" else at < local - pair["outro"])):
+                    raise BridgeError("STALE_MEDIA", "已经不在本剧记下的片头或片尾了")
+                # Leave a short margin before EOF to avoid changing the playlist on a seek.
+                tail = min(duration + offset, local) - min(1, pair["outro"] / 2)
+                target = pair["intro"] if remembered == "intro" else tail
+                if target <= at:
+                    raise BridgeError("STALE_MEDIA", "已到片尾")
             if target is not None:
                 if not await asyncio.wait_for(b._native_entry_matches(entry, path), .5):
                     raise BridgeError("STALE_MEDIA", "影片已切换，请重新确认")
@@ -148,5 +167,5 @@ class SeekUndo:
         else:
             await b._jump_local(entry, path, before + delta)
             self.record_local(before)
-        return dict(entry=entry, scope=scope, undo=self.state(), chapter=target is not None,
+        return dict(entry=entry, scope=scope, undo=self.state(), chapter=target is not None and not remembered,
                     target=target if target is not None else before + delta)

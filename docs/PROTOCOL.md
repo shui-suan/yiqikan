@@ -32,7 +32,7 @@ S→C  {"t":"room", ...快照，见下...}
 服务器在 `welcome` 里以布尔值声明支持的扩展，客户端在 `hello` 里仅回传双方支持的字段。未协商的操作不发送。下例只展示能力字段，实际握手还需上文的鉴权和身份字段。
 
 ```json
-{"live":true,"hall":true,"art":true,"nitro":true,"ballot":true,"spire":true,"afterglow":true,"chain":true,"coop":true,"spotlight":true,"spoiler":true}
+{"live":true,"hall":true,"art":true,"nitro":true,"ballot":true,"spire":true,"afterglow":true,"chain":true,"coop":true,"spotlight":true,"spoiler":true,"party":true}
 ```
 
 | 能力 | 使用规则 |
@@ -43,6 +43,7 @@ S→C  {"t":"room", ...快照，见下...}
 | `ballot`、`spire` | [投票选片](BRIDGE_PROTOCOL.md#房间投票选片)与[放映路线](BRIDGE_PROTOCOL.md#放映路线)按成员生成状态，不能将一个人的快照复用于其他人。 |
 | `coop` | [多人放映地图](BRIDGE_PROTOCOL.md#多人放映地图)单独协商，旧端不收到地图消息，也不参与投票。 |
 | `spotlight` | [打光选片](BRIDGE_PROTOCOL.md#打光选片)采用独立握手，服务器维护下一部影片的临时选择，不改片单行序。 |
+| `party` | [中场休息和宾果卡](#中场休息和宾果卡)仅在本场活动期间同步，要求有效的 `sid`。 |
 | `spoiler` | [防剧透胶囊](#防剧透胶囊)要求有效的 `sid`，只发给已协商的连接。 |
 | `afterglow`、`chain` | [散场盲评与观影接龙](#散场盲评和观影接龙协议-1-可选)只向协商了对应能力的客户端下发。 |
 
@@ -163,6 +164,26 @@ S→C  {"t":"playlist","items":[...],"current":3,"plrev":12,"by":"A","cause":"ad
 - 新邀请连接先完成 TLS 1.3 PSK 握手（固定身份 `yiqikan-room-4`，密钥为连接码解码值），完成验证后才交换 v1 的 JSON 行。新连接不发送旧式密码或 HMAC，认证失败不尝试明文。端口映射需透明转发 TCP，创建者回连本地监听地址，其他人通过邀请中的外部入口连接。
 - 本机模式每次开房生成新密钥。独立服务端在相同连接码文件下重启会沿用原密钥，认证范围是整个进程中的房间。服务端可读取房间内消息。隔离不同用户组时须分别配置端口及密钥文件。
 - 本机 `plugin.call` 的目标为 `sync`，`room.create` 和 `room.join` 通过异步结果等候进房。其余动作见 `yqk/plugins/room_api.py`。窗口、打包和双实例测试分别在仓库的 `desktop/`、`packaging/` 和 `acceptance/`。
+
+## 中场休息和宾果卡
+
+桌面端与服务器通过 `welcome`、`hello` 和 `room` 三次确认 `party:true`。要求有效 `sid` 和当前影片。以下请求里的 `item` 是房间当前片号（整数），`rev` 为本次选片后的有效播放修订号。每条请求最多 2048 字节，拒绝额外字段。连接旧服务器时不发活动请求，旧客户端仍收到常规播放控制。
+
+```
+C→S  {"t":"intermission","item":3,"rev":7,"op":"start","kind":"water","minutes":2}
+S→C  {"t":"party","item":3,"intermission":{"id":"b0259af830c48d2a","by":"A","kind":"water","total_ms":120000,"remaining_ms":120000},"bingo":null,"bell":null}
+C→S  {"t":"intermission","item":3,"rev":8,"op":"back","id":"b0259af830c48d2a"}
+S→C  {"t":"party","item":3,"intermission":null,"bingo":null,"bell":"b0259af830c48d2a"}
+C→S  {"t":"bingo","item":3,"rev":8,"op":"start","theme":"daily","cells":["迟到","吃饭","等车","下雨","打伞","看猫","散步","追车","拍照"]}
+S→C  {"t":"party","item":3,"intermission":null,"bingo":{"id":"91356bdc458b30fe","by":"A","theme":"daily","cells":["迟到","吃饭","等车","下雨","打伞","看猫","散步","追车","拍照"],"players":[{"name":"A","mask":0,"lines":0}]},"bell":null}
+C→S  {"t":"bingo","item":3,"rev":8,"op":"mark","id":"91356bdc458b30fe","index":4}
+C→S  {"t":"bingo","item":3,"rev":8,"op":"stop","id":"91356bdc458b30fe"}
+```
+
+- 服务器为每次活动生成 16 位小写十六进制 `id`，从连接确定 `by`。每房最多一个休息和一局宾果，两者可共存。活动变化时仅向已协商的成员发送 `party` 全量状态。中途进入时，活动帧紧随基本房间快照和成员更新。活动结束对应字段为 `null`。活动只在内存中保存，换片或发起人退出时清除。
+- 中场 `kind` 限 `water / food / wc / stretch`，`minutes` 限整数 2、5、10。有控权时沿用房间暂停操作，取消自动等缓冲的续播。无控权时只发状态。本地按剩余毫秒倒数，服务器以单调时钟判定超时。本人 `back` 或到期时仅发一次 `bell`，值为刚结束的休息 ID。未见过对应休息时不响铃。返回后由有控权的人决定何时继续。主动播放、换片和离房取消时不响铃。
+- 宾果 `theme` 限 `horror / drama / anime / daily`。`cells` 必须为 9 条不同的 1–16 字单行纯文本，沿用防剧透胶囊的链接、隐私和标记过滤。所有新端成员可开局。`mark` 的 `index` 是按行排列的 0–8 整数，只切换自己的格子。`stop` 仅限发起人或房主。服务端下发 `bingo:{id,by,theme,cells,players:[{name,mask,lines}]}`，位图最低位对应左上角，`lines` 为当前横竖斜完整连线数，范围 0–8。
+- 两种发起操作共享令牌桶，每人每秒补 0.3 次（突发 2），全房每秒补 0.5 次（突发 3）。盖章每人每秒 4 次（突发 7），盖章全房广播每秒 16 次（突发 12）。多人集中打卡时，先记录每位成员的盖章，再合并广播最新进度。返回和结束必须匹配当前活动的 ID，不消耗发起额度。
 
 ## 防剧透胶囊
 

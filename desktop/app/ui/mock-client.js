@@ -244,6 +244,10 @@
         laser: sim.laser !== false,
         dub: sim.dub !== false,
         spoiler: sim.spoiler !== false,
+        party: sim.party !== false,
+        intermission: sim.room.rest?.item === sim.room.current_id && sim.room.rest
+          ? {...sim.room.rest.row, remaining_ms:Math.max(0, sim.room.rest.until - Date.now())} : null,
+        bingo: sim.room.bingo && sim.room.bingoItem === sim.room.current_id ? copyOf(sim.room.bingo) : null,
         auto_wait: sim.room.auto_wait || { enabled: false, waiting: [], remaining_ms: 0 },
         latency_ms: sim.room.latency_ms,
         sync_text: sim.room.sync_text,
@@ -735,12 +739,20 @@
       pushPlayback();
     }
 
+    function ring(r, a) {
+      if (r !== sim.room || r.rest !== a || r.current_id !== a.item || !r.active) return;
+      r.rest = null;
+      emit("plugin.event", {plugin_id:"sync", name:"room.bell", data:{
+        room_session:makeRoomPayload().room_session, room_item_id:String(r.current_id), by:a.row.by, id:a.row.id
+      }});
+      pushRoom();
+    }
     function pushRoom() {
       emit("plugin.event", { plugin_id: "sync", name: "room.state", data: makeRoomPayload() });
     }
 
     /** 房间时钟每变一次换个版本号，跟真的一样。 */
-    function tickRoom() { sim.room.clock_rev = (sim.room.clock_rev || 0) + 1; }
+    function tickRoom() { if (!sim.room.room_paused) sim.room.rest = null; sim.room.clock_rev = (sim.room.clock_rev || 0) + 1; }
 
     function protect(on) {
       const t = sim.tune ||= DEFAULTS(), v = t.view.tuning, pb = sim.playback;
@@ -998,10 +1010,11 @@
       }
       if (type === "control.skip_intro") {
         const n = p.seconds || 90;
-        const end = (p.smart ?? n === 90) ? chapterPage().intro_end : null, from = sim.playback.pos;
+        const end = p.remembered === "intro" ? sim.seriesMemory?.intro : p.remembered === "outro" ? sim.playback.dur - Math.min(1, sim.seriesMemory.outro / 2)
+          : (p.smart ?? n === 90) ? chapterPage().intro_end : null, from = sim.playback.pos;
         if (end == null && from + n >= sim.playback.dur) throw { code: "BAD_REQUEST", message: "再跳就到片尾了" };
         await api.request("control.seek", { pos: end == null ? n : end - from, mode: "relative", scope: p.scope || "personal" });
-        return { entry: p.entry, scope: p.scope || "personal", undo: undoNow(), chapter: end != null, target: end ?? from + n };
+        return { entry: p.entry, scope: p.scope || "personal", undo: undoNow(), chapter: end != null && !p.remembered, target: end ?? from + n };
       }
       // 本机播放工具：都只动自己这边，除了硬解都要对上正在放的这一部
       if (type === "control.shield") {
@@ -1046,7 +1059,14 @@
           return { entry: p.entry, ...t.view, tuning: { ...v } };
         }
         if (pb.live) throw { code: "LIVE_STREAM", message: "直播没有固定时间轴" };
-        if (type === "control.chapters") return chapterPage();
+        if (type === "control.chapters") {
+          const page = chapterPage();
+          if (sim.chapters && !sim.chapters.some(([_, name]) => /^(op|opening|intro|片头|オープニング)/i.test(name))) {
+            if ("memory" in p) sim.seriesMemory = p.memory;
+            page.memory = sim.seriesMemory || { intro: 0, outro: 0 };
+          }
+          return page;
+        }
         if (type === "control.chapter") {
           const now = chapterPage(), to = "index" in p ? p.index : now.current + (p.direction === "next" ? 1 : -1), row = now.chapters[to];
           if (!row) throw { code: "NO_CHAPTER", message: "没有对应章节" };
@@ -1828,6 +1848,42 @@
           const back = Object.assign({ from: sim.room.me, room_session: a.room_session }, a);
           setTimeout(function () { emit("plugin.event", { plugin_id: "sync", name: "room.act", data: back }); }, 20);
           return { sent: true };
+        }
+        if (act === "room.intermission") {
+          const r = sim.room;
+          if (sim.party === false || !r.active || a.room_session !== makeRoomPayload().room_session ||
+              a.room_item_id !== String(r.current_id)) throw Error("房间影片已切换");
+          if (a.op === "back" && r.rest && r.rest.row.by === r.me && r.rest.row.id === a.id) ring(r, r.rest);
+          else if (a.op === "start" && !r.rest && [2,5,10].includes(a.minutes)) {
+            const total_ms = a.minutes * 60000;
+            const row = { id:(++capsuleId).toString(16).padStart(16,"0"), by:r.me, kind:a.kind, total_ms };
+            const rest = r.rest = {item:r.current_id, row, until:Date.now() + total_ms};
+            if (makeRoomPayload().can_control) {
+              r.room_paused = true;
+              if (r.following) { sim.playback.paused = true; pushPlayback(); }
+              tickRoom();
+            }
+            setTimeout(() => ring(r, rest), total_ms);
+            pushRoom();
+          } else throw Error("休息状态已改变");
+          return {sent:true};
+        }
+        if (act === "room.bingo") {
+          const r = sim.room, b = r.bingoItem === r.current_id && r.bingo;
+          if (sim.party === false || !r.active || a.room_session !== makeRoomPayload().room_session ||
+              a.room_item_id !== String(r.current_id)) throw Error("房间影片已切换");
+          if (a.op === "start" && !b) {
+            r.bingoItem = r.current_id;
+            r.bingo = { id:(++capsuleId).toString(16).padStart(16,"0"), by:r.me, theme:a.theme, cells:a.cells,
+              players:r.members.map(m => ({ name:m.name, mask:0, lines:0 })) };
+          } else if (!b || a.id !== b.id) throw Error("这一局已经结束");
+          else if (a.op === "mark") {
+            const p = b.players.find(p=>p.name === r.me);
+            p.mask ^= 1 << a.index;
+            p.lines = [7,56,448,73,146,292,273,84].filter(n=>(p.mask & n)===n).length;
+          } else if (a.op === "stop" && (b.by === r.me || r.is_host)) r.bingo = null;
+          pushRoom();
+          return {sent:true};
         }
         if (act === "room.spoiler") {
           if (!mockSpoilers() || sim.spoiler === false || a.room_session !== makeRoomPayload().room_session ||

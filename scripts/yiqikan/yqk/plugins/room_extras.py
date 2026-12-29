@@ -1,7 +1,7 @@
 """Optional desktop-only room projections. Never accept a path from a peer."""
 import asyncio
 
-from .. import room_interactions, spoiler
+from .. import party, room_interactions, spoiler
 from ..common import BridgeError, RateLimit, as_int, as_pos, now
 from ..mpvipc import sample_position
 
@@ -24,6 +24,9 @@ class RoomExtras:
         self._pulse_capable = desktop and snapshot.get("pulse") is True
         self._last_beat = None
         self._spoilers = spoiler.Inbox() if desktop and snapshot.get("spoiler") is True else None
+        self._party = desktop and snapshot.get("party") is True
+        self._rest = self._bingo = None
+        self._rest_until = 0
         self._interactions = desktop and snapshot.get("interactions") is True
         self._auto_wait = room_interactions.read_wait(snapshot.get("auto_wait")) if self._interactions else None
         self._last_dub = self._drawing = None
@@ -94,6 +97,43 @@ class RoomExtras:
         if "room_item_id" not in args or args["room_item_id"] != item:
             raise BridgeError("STALE_ITEM", "房间已换片，请重新操作")
         return {k: v for k, v in args.items() if k not in ("room_item_id", "room_session")}
+
+    async def _do_intermission(self, args):
+        return self._send_party("intermission", args)
+
+    async def _do_bingo(self, args):
+        return self._send_party("bingo", args)
+
+    def _send_party(self, kind, args):
+        self._check_session(args)
+        if not self._party:
+            raise BridgeError("UNSUPPORTED", "请先更新房间服务器")
+        if self.current is None or args.get("room_item_id") != str(self.current):
+            raise BridgeError("STALE_ITEM", "请确认当前影片")
+        data = {k: v for k, v in args.items() if k not in ("room_item_id", "room_session")}
+        if not party.valid_command(kind, data):
+            raise BridgeError("BAD_REQUEST", "请检查中场休息选项或九个不同的短句（每格 1–16 字）")
+        self._tell(dict(data, t=kind, item=self.current, rev=self.rs["rev"]))
+        return {"sent": True}
+
+    def _rest_view(self):
+        if self._rest and self._in_room():
+            return dict(self._rest, remaining_ms=max(0, round((self._rest_until - now()) * 1000)))
+
+    def _receive_party(self, msg):
+        if (not self._party or self.current is None or as_int(msg.get("item")) != self.current
+                or msg.keys() != {"t", "item", "intermission", "bingo", "bell"}):
+            return
+        rest, game, old = msg["intermission"], msg["bingo"], self._rest
+        if ((rest is not None and not party.valid_rest(rest))
+                or (game is not None and not party.valid_game(game))):
+            return
+        self._rest, self._bingo = rest, game
+        if rest:
+            self._rest_until = now() + rest["remaining_ms"] / 1000
+        elif old and msg["bell"] == old["id"]:
+            self.ctx.emit_plugin_event("room.bell", dict(
+                room_session=self._room_session, room_item_id=str(self.current), id=old["id"], by=old["by"]))
 
     async def _do_spoiler(self, args):
         self._check_session(args)

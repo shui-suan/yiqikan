@@ -191,7 +191,7 @@ class RoomApi(RoomExtras):
         if action in ("ballot", "spire", "coop", "chain") and args.get("op") == "start":
             if self._spotlight and self._spotlight["phase"] != "idle":
                 raise BridgeError("SPOTLIGHT_ACTIVE", "请先结束打光选片")
-        if action in ("pulse", "laser", "dub", "spoiler", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
+        if action in ("pulse", "laser", "dub", "spoiler", "intermission", "bingo", "auto_wait", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -1287,6 +1287,9 @@ class RoomApi(RoomExtras):
                 "pulse": bool(self._pulse_capable and self._in_room()),
                 "laser": bool(self._interactions and self._in_room()),
                 "dub": bool(self._interactions and self._in_room()),
+                "party": bool(self._party and self._in_room()),
+                "intermission": self._rest_view(),
+                "bingo": self._bingo if self._in_room() else None,
                 "spoiler": bool(self._spoilers and self._in_room()),
                 "auto_wait": self._auto_wait if self._in_room() else None,
                 "episode_available": bool(self._episode_offer and self._missing_now() and self._in_room()),
@@ -1320,6 +1323,10 @@ class RoomApi(RoomExtras):
         key = dict(st, rev=self.rs["rev"], playback=play and (play["paused"], play["ended"], play["live"]),
                    members=[dict(m, lag=None if m["lag"] is None else round(m["lag"] * 2))
                             for m in st["members"]])
+        # The desktop counts down locally. Don't resend a whole card on
+        # every position sample while the only change is a few milliseconds.
+        if st["intermission"]:
+            key["intermission"] = dict(st["intermission"], remaining_ms=0)
         if key != self._sent_state:
             self._sent_state = key
             self.ctx.emit_plugin_event("room_updated", st)

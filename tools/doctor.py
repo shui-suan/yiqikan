@@ -379,12 +379,15 @@ def plugins(data):
 
 
 def playback(data):
+    series = backup.series_memory.FILENAME
+    if _regular(data / series):
+        backup._validate(series, backup._read(data / series, backup.LIMITS[series]))
     name = "playback-preferences.json"
     path = data / name
     if not _regular(path):
         return result("ok", "使用默认播放偏好。")
     backup._validate(name, backup._read(path, backup.LIMITS[name]))
-    return result("ok", "解码、快进步长、回看提示和影院拟音设置格式正常。")
+    return result("ok", "解码、片头片尾记忆、快进步长、回看提示和影院拟音设置格式正常。")
 
 
 def bookmarks(data):
@@ -517,7 +520,7 @@ def check(root, data, *, probe_ipc=False):
         "plugins": uncertain if data is None else inspect(
             lambda: plugins(data), "存档异常或不可读。保留原件，请用新版检查插件存档。"),
         "playback": uncertain if data is None else inspect(
-            lambda: playback(data), "播放偏好异常或不可读。请保留原件，检查解码、快进步长和回看提示设置。"),
+            lambda: playback(data), "播放偏好异常或不可读。请保留原件，检查解码、片头片尾记忆、快进步长和回看提示设置。"),
         "bookmarks": uncertain if data is None else inspect(
             lambda: bookmarks(data), "书签格式、片段区间异常或文件不可读，请保留原件并检查备份。"),
         "library_sites": uncertain if data is None else inspect(

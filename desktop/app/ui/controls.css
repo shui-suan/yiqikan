@@ -644,6 +644,22 @@
 .play-box [data-tune=save-clip][hidden] { display: none; }
 .play-box [data-tune=save-clip] { color: var(--yqk-accent); background: var(--yqk-accent-soft); }
 :is(.tune-frame, .tune-loop) .yqk-btn { padding: 0; font-variant-numeric: tabular-nums; }
+/* 放在画幅侧上方，避开上下两条字幕及播控。宿主按固定矩形挖孔。 */
+#yqk-series:not([hidden]) {
+  position: absolute; z-index: 19; right: 14px; top: clamp(55px, 24%, 195px);
+  display: flex; align-items: center; padding: 3px 4px; gap: 2px; border-radius: 12px;
+  color: var(--yqk-text); background: var(--yqk-surface-card); border: 1px solid var(--yqk-line-strong);
+  box-shadow: var(--yqk-shadow-pop); animation: yqkFadeIn .18s var(--yqk-curve-out);
+}
+#yqk-series .yqk-btn { padding: 0 7px; font-size: var(--yqk-fs-sm); }
+#yqk-series [data-skip=personal] { color: var(--yqk-accent); font-weight: 600; }
+#yqk-series [data-skip=dismiss] { color: var(--yqk-text-muted); font-size: 17px; }
+@media (prefers-reduced-motion: reduce) { #yqk-series:not([hidden]) { animation: none; } }
+.series-setting { display: grid; gap: 10px; font-size: var(--yqk-fs-sm); }
+.series-setting b { color: var(--yqk-accent); }
+#yqk-tools .series-setting .tool-seg { grid-template-columns: repeat(4, 1fr); }
+#yqk-tools .series-setting .tool-seg button { padding: 0; }
+.series-setting button:disabled { opacity: .45; }
 .chap-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .chap-nav span { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-sm); }
 .mark-list.chap-list { max-height: 216px; }

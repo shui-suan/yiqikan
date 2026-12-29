@@ -19,7 +19,7 @@ import unicodedata
 from urllib.parse import urlsplit
 import zipfile
 
-from . import diary, diary_posters, history, plugin, preferences, queue_store
+from . import diary, diary_posters, history, plugin, preferences, queue_store, series_memory
 from .common import BridgeError, MAX_NAME, as_pos, clean_text
 from .market import schema, state
 from .plugins.danmaku import DanmakuPlugin
@@ -40,6 +40,7 @@ LIMITS = {
     "window.json": preferences.MAX_BYTES,
     "track-preferences.json": preferences.MAX_BYTES,
     "playback-preferences.json": preferences.MAX_BYTES,
+    series_memory.FILENAME: preferences.MAX_BYTES,
     LIBRARY_SITES: 128 * 1024,
 }
 MANIFEST = "manifest.json"
@@ -275,6 +276,9 @@ def _validate(name, raw):
                     _media(row)
             _check(len({row["id"] for row in rows}) == len(rows))
             return {"items": len(rows)}
+        if name == series_memory.FILENAME:
+            _check(series_memory.valid(obj))
+            return {"items": len(obj["items"])}
         if name == "playback-preferences.json":
             from .playback_tools import valid_preferences
             _check(valid_preferences(obj))

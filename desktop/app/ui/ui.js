@@ -324,7 +324,7 @@
     const trashSeen = {};
     let marketView = null;
     let vaultView = null;
-    let libraryView = null, seriesView = null, ballotView = null, updateView = null, groupNames = [];
+    let libraryView = null, seriesView = null, ballotView = null, bingoView = null, updateView = null, groupNames = [];
     const ability = name => st.player?.capabilities?.[name] === true;            // 旧宿主没写的当作没有
     const findButton = global.YqkLibrary ?
       '<button type="button" class="yqk-btn quiet icon sm" data-act="drawer-library" aria-label="搜索和筛选我的片单" title="搜索和筛选我的片单 (Ctrl+F)">' + icon("search", 15) + '</button>' : "";
@@ -599,7 +599,7 @@
     // -------------------------------------------------------- 中键拆解：主要界面悬成卡片，点一张切过去
     // 抽屉各属于哪个界面。双窗口时这些界面都开在面板里。
     const PAGE_OF = { plugins: "market", settings: "settings", trash: "trash", open: "add", url: "link",
-      join: "room", create: "room", invite: "invite", library: "search", series: "link", ballot: "room" };
+      join: "room", create: "room", invite: "invite", library: "search", series: "link", ballot: "room", bingo: "room" };
     const WITHIN = { link: "add", invite: "room", search: "list" };
 
     function screenNow() {
@@ -702,7 +702,7 @@
 
     const foley = global.YqkFoley.create({ st, shell: elShell, icon, save: savePreferences });
     // 放映厅：画面上坐着的小人。client.hall 说明有没有盖在画面上的透明层，没说就不开。
-    if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ foley, shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
+    if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ restMenu: () => rest.markup("hall"), foley, shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
       gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
       openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); }, tonight: () => metro?.tonight() || "", beats: () => pulse?.count || 0, online: roomOnline, covered: () => Boolean(metro?.visible || spot?.visible || social?.visible || diary?.visible), dressed: () => queueMicrotask(() => { metro?.redress(); spot?.redress(); social?.redress(); }) });
@@ -1513,6 +1513,13 @@
         if (!destroyed) showPlayerStage() ? renderSideBody() : renderLanding();
       } });
     const paintBeat = () => { const slot = elSideBody.querySelector("#yqk-beat-slot"); if (slot) global.YqkKit.put(slot, pulse?.button || ""); };
+    const rest = global.YqkIntermission.create({
+      st, shell: elShell, slot: elVideoSlot, header: elHeader, esc, icon, foley,
+      call: syncCall, notify: showToast, laid: notifyLayout,
+      here: () => showPlayerStage() && !st.companion && !st.pip && st.role !== "panel" && st.playerVisible !== false &&
+        !liveRoom.notice() && !(metro?.visible || spot?.visible || social?.visible || diary?.visible),
+      redraw() { if (!destroyed) renderSideBody(); }
+    });
     function roomShows() {
       const chaining = social?.chaining, busy = metro?.live() || spot?.busy;
       const fast = !metro?.live() && spot?.strip();
@@ -1570,10 +1577,11 @@
       pulse?.changed();
       foley.changed();
       liveRoom.changed();
+      rest.paint();
       paintBeat();
       presence?.changed();
     }
-    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); diary?.place(); presence?.place(); liveRoom.place(); };
+    const placeMetro = () => { metro?.place(); spot?.place(); social?.place(); ending?.place(); diary?.place(); presence?.place(); liveRoom.place(); rest.place(); };
     elShell.addEventListener("yqk-layout", placeMetro);
     // 应用内更新和组件下载。都是宿主在做，页面只报进度
     const updater = global.YqkUpdater?.create({ st, client, icon, leave: () => closeDrawer() });
@@ -1737,7 +1745,14 @@
       if ("source_offset" in data) { r.canAlign = true; r.sourceOffset = Number(data.source_offset) || 0; }
       if ("untrusted" in data) r.untrusted = data.untrusted;
       if ("failed" in data) r.failed = data.failed;
+      if (!r.active || r.session !== previousSession || ("current_id" in data && data.current_id !== r.currentItemId)) {
+        r.bingo = r.intermission = null;
+        if (!r.active || r.session !== previousSession) r.party = false;
+      }
       if (data.current_id !== undefined) r.currentItemId = data.current_id;
+      if (r.active && "party" in data) r.party = data.party === true;
+      if ("bingo" in data) r.bingo = r.party && data.bingo || null;
+      if ("intermission" in data) r.intermission = r.party && data.intermission || null;
       if (Array.isArray(data.members)) r.members = data.members.slice();
       if (Array.isArray(data.playlist)) setRoomPage({
         items: data.playlist, total: data.playlistTotal ?? data.count, rev: data.playlistRev,
@@ -1801,6 +1816,9 @@
         st.listScope = "personal";
         if (st.sideTab === "room") st.sideTab = "list";
       }
+      rest.changed();
+      global.YqkBingo?.sound(r, foley);
+      bingoView?.changed();
       reunion?.changed();
       refreshRewindHint();
     }
@@ -2288,6 +2306,8 @@
           metro?.signal(data);
         } else if (name === "spotlight_signal") {
           spot?.signal(data);
+        } else if (name === "room.bell") {
+          rest.bell(data);
         } else if (name === "room.spoiler") {
           capsules.receive(data);
         } else if (name === "room.chat") {
@@ -3948,6 +3968,7 @@
       }
 
       if (d.type === "library") return '<section class="yqk-library" aria-label="检索个人影片"></section>';
+      if (d.type === "bingo") return '<section class="yqk-library yqk-bingo" aria-label="看片宾果"></section>';
       if (d.type === "ballot") return '<section class="yqk-library yqk-ballot" aria-label="投票选片"></section>';
       if (d.type === "update") return '<section class="yqk-library yqk-update" aria-label="更新一起看"></section>';
       if (d.type === "series") return '<section class="yqk-library yqk-series" aria-label="选集"></section>';
@@ -4134,6 +4155,12 @@
         vaultView = null;
         elDrawer.classList.remove("library-drawer");
       }
+      if (bingoView) {
+        if (st.drawer?.type === "bingo") return;
+        bingoView.destroy();
+        bingoView = null;
+        elDrawer.classList.remove("library-drawer");
+      }
       if (ballotView) {
         if (st.drawer?.type === "ballot") return;
         ballotView.destroy();
@@ -4208,6 +4235,13 @@
       if (turned) {
         elDrawer.scrollTop = 0;                            // 换了一页，从头看起
         motion.enter(elDrawer, { y: -6 });
+      }
+      if (st.drawer.type === "bingo" && global.YqkBingo) {
+        elDrawer.classList.add("library-drawer");
+        bingoView = global.YqkBingo.mount(elDrawer.querySelector(".yqk-bingo"), {
+          st, call: syncCall, notify: showToast, icon, close: closeDrawer
+        });
+        return;
       }
       if (st.drawer.type === "ballot" && global.YqkBallot) {
         elDrawer.classList.add("library-drawer");
@@ -4592,7 +4626,7 @@
           '</div>' +
         '</div>' +
         (st.room.relayStatus ? '<span class="yqk-relay-status" role="status">' + esc(global.YqkNetwork.relayText(st.room.relayStatus)) + '</span>' : "") +
-        liveRoom.strip() + '<div class="yqk-member-list">' + membersHtml + '</div>' + (showPlayerStage() ? reunion?.strip() || "" : "") + roomShows()
+        liveRoom.strip() + '<div class="yqk-member-list">' + membersHtml + '</div>' + (showPlayerStage() ? reunion?.strip() || "" : "") + roomShows() + rest.markup("panel")
       );
     }
 
@@ -4840,6 +4874,7 @@
       renderNav();
       renderDrawer(false);
       renderSideBody();
+      rest.paint();
       hall?.update();
       shield.sync();
       notifyLayout();
@@ -5132,6 +5167,9 @@
           if (st.drawer && st.drawer.type === "settings") { closeDrawer(); return; }
           openDrawer({ type: "settings" });
           return;
+        case "drawer-bingo":
+          if (global.YqkBingo && st.room.party && st.room.currentItemId != null) openDrawer({ type: "bingo" });
+          break;
         case "drawer-ballot":
           if (global.YqkBallot && st.room.ballot) openDrawer({ type: "ballot" });
           return;
@@ -6163,6 +6201,8 @@
         if (libraryView) libraryView.destroy();
         vaultView?.destroy();
         if (seriesView) seriesView.destroy();
+        rest.destroy();
+        bingoView?.destroy();
         if (ballotView) ballotView.destroy();
         metro?.destroy();
         social?.destroy();

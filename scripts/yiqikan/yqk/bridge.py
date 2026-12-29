@@ -1854,7 +1854,7 @@ class Bridge:
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
                                             "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
                                             "discover", "lan_code", "lan_join", "pulse",
-                                            "laser", "dub", "spoiler", "auto_wait",
+                                            "laser", "dub", "spoiler", "auto_wait", "bingo", "intermission",
                                             "episode_candidate", "match_episode") or relay or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):

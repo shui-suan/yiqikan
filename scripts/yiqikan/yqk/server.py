@@ -25,7 +25,7 @@ from . import avatar
 from .ballot import Ballot
 from .social import Afterglow, Chain
 from .spire_map import Spire
-from . import coop_map, map_signals, room_interactions, spoiler, spotlight
+from . import coop_map, map_signals, party, room_interactions, spoiler, spotlight
 from .common import (APP_VERSION, BridgeError, DEFAULT_PORT, MAX_CHAT, MAX_FILENAME, MAX_LINE, MAX_NAME,
                      MAX_ROOM, PROTO_VERSION, RateLimit, as_int, as_number, as_pos,
                      auth_digest, clean_text, decode, encode, hall_act, hall_look, item_key, item_label, now,
@@ -71,7 +71,7 @@ class Conn:
         self.coop = False
         self.spotlight = False
         self.interactions = self.presence = self.pulse = self.episode_match = self.shield = False
-        self.spoiler = False
+        self.spoiler = self.party = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -161,6 +161,8 @@ class Member:
         self.focus = RateLimit(3, 8)
         self.last_pulse = self.last_dub = None
         self.spoilers = RateLimit(1, 3)
+        self.party_starts = RateLimit(.3, 2)
+        self.party_marks = RateLimit(4, 7)
         self.laser = RateLimit(20, 6)
         self.drawing = False
         self.wait_controls = RateLimit(2, 4)
@@ -316,6 +318,7 @@ class Room:
         self.lasers = RateLimit(72, 32)
         self.dubs = RateLimit(2, 3)
         self.spoilers = spoiler.Gate()
+        self.party = party.Party()
         self.auto_wait = room_interactions.AutoWait()
         self.pending_pulse = None
         self.streak = 0
@@ -419,6 +422,8 @@ class Server:
             "laser": self._on_interaction,
             "dub": self._on_interaction,
             "spoiler": self._on_spoiler,
+            "intermission": self._on_party,
+            "bingo": self._on_party,
             "auto_wait": self._on_auto_wait,
             "afterglow": self._on_social, "chain": self._on_social,
             "nitro": self._on_nitro, "policy": self._on_policy, "trash": self._on_trash,
@@ -483,7 +488,7 @@ class Server:
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
                        "presence": True, "pulse": True, "episode_match": True, "interactions": True, "shield": True,
-                       "spoiler": True,
+                       "spoiler": True, "party": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -514,6 +519,8 @@ class Server:
                 if msg["t"] in ("pulse", "auto_wait") and len(line) > 256:
                     continue
                 if msg["t"] in ("dub", "laser", "spoiler") and len(line) > (512 if msg["t"] == "dub" else 1024):
+                    continue
+                if msg["t"] in ("intermission", "bingo") and len(line) > 2048:
                     continue
                 if handler and conn.member is not None:
                     try:
@@ -562,6 +569,7 @@ class Server:
         conn.shield = conn.presence and msg.get("shield") is True
         conn.pulse = msg.get("pulse") is True and bool(sid)
         conn.spoiler = msg.get("spoiler") is True and bool(sid)
+        conn.party = msg.get("party") is True and bool(sid)
         conn.interactions = msg.get("interactions") is True and bool(sid)
         conn.episode_match = msg.get("episode_match") is True and bool(sid)
         conn.afterglow = msg.get("afterglow") is True and bool(sid)
@@ -632,6 +640,8 @@ class Server:
         self._stop_nitro(room, t)
         if old is not None and event is None:
             room.auto_wait.forget(old)
+            if getattr(conn, "party", False) is not True:
+                self._leave_party(room, old)
         if room.owner is m and room.auto_wait.enabled and getattr(conn, "interactions", False) is not True:
             self._set_wait(room, False, t)
         room.members[name] = m
@@ -653,7 +663,7 @@ class Server:
             snapshot = self._without_presence(snapshot)
         elif not conn.shield:
             snapshot = self._without_presence(snapshot, keep_activity=True)
-        for key in ("presence", "pulse", "episode_match", "shield", "spoiler"):
+        for key in ("presence", "pulse", "episode_match", "shield", "spoiler", "party"):
             if getattr(conn, key, False) is True:
                 snapshot[key] = True
         if getattr(conn, "interactions", False) is True:
@@ -688,6 +698,9 @@ class Server:
         if room.trash:
             conn.send(room.trash_msg())
         self._broadcast(room, room.members_msg(event))
+        # Keep the optional card separate from the bounded initial room frame.
+        if party.subscribed(m) and (room.party.game or room.party.rest):
+            self._publish_party(room, now())
         log.info("%s joined room %s from %s", name, room.name, conn.peer)
         return True
 
@@ -703,6 +716,7 @@ class Server:
         conn.member = None
         room.auto_wait.forget(member)
         member.conn = _ReservedOwner(member)
+        self._leave_party(room, member)
         member.ready = member.pointing = False
         member.report = member.popcorn = member.last_seek = None
         self._stop_nitro(room, t)
@@ -721,6 +735,7 @@ class Server:
         if room.members.get(m.name) is m:
             del room.members[m.name]
             room.auto_wait.forget(m)
+            self._leave_party(room, m)
             if room.owner is m and room.auto_wait.enabled:
                 self._set_wait(room, False, now())
             self._stop_nitro(room, now())
@@ -1218,6 +1233,9 @@ class Server:
             if room.ended:
                 pos = 0.0
             room.paused = False
+            if room.party.rest:
+                room.party.rest = None
+                self._publish_party(room, t)
             index = room.find(room.current)
             if index >= 0 and not room.items[index].get("played"):
                 room.items[index]["played"] = True
@@ -1563,6 +1581,55 @@ class Server:
             self._publish_playlist(room, m.name, "chain", False)
         self._publish_social(room, kind)
 
+    @staticmethod
+    def _publish_party(room, t, bell=None):
+        room.party.dirty = False
+        data = encode(room.party.snapshot(room, t, bell))
+        for peer in room.members.values():
+            if party.subscribed(peer):
+                peer.conn.send(data)
+
+    def _leave_party(self, room, member):
+        if room.party.rest or room.party.game:
+            room.party.leave(member.name)
+            self._publish_party(room, now())
+
+    def _tick_party(self, room, t):
+        if room.party.rest and t >= room.party.until:
+            bell = room.party.rest["id"]
+            room.party.rest = None
+            self._publish_party(room, t, bell)
+        elif room.party.dirty and room.party.updates.allow(t):
+            self._publish_party(room, t)
+
+    def _on_party(self, m, msg):
+        room, kind = m.room, msg["t"]
+        if not party.subscribed(m) or room.members.get(m.name) is not m:
+            return
+        rev = as_int(msg.get("rev"))
+        if (room.current is None or as_int(msg.get("item")) != room.current
+                or rev is None or not room.selection_rev <= rev <= room.rev):
+            return self._error(m.conn, "stale_item", "请确认当前影片")
+        data = {k: v for k, v in msg.items() if k not in ("t", "item", "rev")}
+        t = now()
+        self._tick_party(room, t)
+        try:
+            bell = room.party.apply(m, kind, data, t)
+        except BridgeError as err:
+            return self._error(m.conn, err.code.lower(), err.message)
+        # Many viewers often stamp the same scene at once. Limit fan-out
+        # rather than rejecting valid moves from the last seats.
+        if data["op"] == "mark" and not room.party.updates.allow(t):
+            room.party.dirty = True
+            return
+        if (kind == "intermission" and data["op"] == "start"
+                and (room.owner is m or room.control_mode == "free")
+                and (not room.paused or room.auto_wait.revision == room.rev)):
+            # Use normal ctl so older viewers pause too, and take over any
+            # buffering auto-resume. Returning never forces playback.
+            self._on_ctl(m, dict(op="pause", item=room.current, rev=room.rev, pos=room.pos_now(t)))
+        self._publish_party(room, t, bell)
+
     def _on_spoiler(self, m, msg):
         room = m.room
         if (getattr(m.conn, "spoiler", False) is not True or m.conn.closed
@@ -1602,6 +1669,9 @@ class Server:
         room.burst = None
         room.pending_pulse = None
         room.spoilers.pending.clear()
+        if room.party.rest or room.party.game:
+            room.party.clear()
+            self._publish_party(room, t)
         room.auto_wait.cancel(t)
         room.auto_wait.cooldown = 0
         room.auto_wait.latched.clear()
@@ -1868,6 +1938,7 @@ class Server:
                 for room in list(self.rooms.values()):
                     self._expire_owner(room, t)
                     self._tick_spotlight(room, t)
+                    self._tick_party(room, t)
                     if room.auto_wait.enabled:
                         self._tick_wait(room, t)
                     if room.nitro.votes:

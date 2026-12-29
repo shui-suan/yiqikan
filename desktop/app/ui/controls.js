@@ -43,6 +43,7 @@
     // Keep overlays beside the slot. A child of the slot would hide the entire native video.
     // data-float：宿主照着样子贴在画面上，见 floats.js。
     const slot = $("#video-slot");
+    slot.insertAdjacentHTML("afterend", '<div id="yqk-series" data-video-hole hidden></div>');
     const locks = ["lock", "lock-right"].map(name => {
       const el = document.createElement("button");
       el.type = "button";
@@ -87,7 +88,7 @@
     }
     const marks = window.YqkMarks?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown: () => booked(),
       jumped: (from, to) => jump?.seeked(from, to), loopStarted: clip => tune?.fromClip(clip) });
-    const chapters = window.YqkChapters?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() { booked(); opening(); },
+    const chapters = window.YqkChapters?.create({ st, client, chip: $("#yqk-series"), layout: () => layout(), next: () => episode, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), shown() { booked(); opening(); },
       landed(from, to, undo, name) { if (jump) jump.landed(to, undo, name); else notice("跳到 " + (name || fmtTime(to))); } });
     const tune = window.YqkTune?.create({ st, client, fmt: fmtTime, icon, notice, showToast, track: $(".yqk-seek-track-box"), placed: () => place(), voices: () => readAudio(),
       saveClip: (a, b) => marks?.saveClip(a, b), slider: (...args) => slider(...args), paint, refreshed: () => refreshSlider() });
@@ -808,7 +809,8 @@
     }
     /** 「跳片头」只在开头几分钟露面。 */
     function opening() {
-      const skip = Boolean(jump?.early()) && st.role !== "panel";
+      chapters?.updateChip();
+      const skip = Boolean(jump?.early()) && !chapters?.hasIntro() && st.role !== "panel";
       if (intro.hidden === skip) intro.hidden = !skip;
       if (!skip) { if (menu === "intro") close(); return; }
       const go = intro.firstElementChild, { found, text } = jump.tip(), tip = st.room.active ? (found ? text.split("，")[0] : "跳过片头") + "，选自己跳还是大家一起跳" : text;
@@ -1200,7 +1202,7 @@
         if (!e.repeat) marks?.quick(e.shiftKey);
       } else if (k === "n" && episode?.offer) {
         if (!e.repeat) episode.go();
-      } else if ((k === "pageup" || k === "pagedown") && chapters?.on()) {
+      } else if ((k === "pageup" || k === "pagedown") && chapters?.numbered()) {
         if (!e.repeat) chapters.go(k === "pageup" ? "previous" : "next");
       } else if (st.playback.loaded && tune?.key(e)) {
         /* 逐帧和循环的键，tune.js 已经办了 */
@@ -1275,6 +1277,7 @@
       if (!target) return;
       if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
       if (menu === "marks" && (target.dataset.mark || target.dataset.markAct)) { marks.click(target); return; }
+      if (target.dataset.series) { ease(target); await chapters.save(target.dataset.series); return; }
       if (target.dataset.chapter) { ease(target); if (target.getAttribute("aria-disabled") !== "true") await chapters.go(target.dataset.chapter); return; }
       if (target.dataset.tune) {
         if (target.dataset.tune === "mood") { delete queued.brightness; wheelAt = -Infinity; }

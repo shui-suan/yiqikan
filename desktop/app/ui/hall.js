@@ -36,7 +36,7 @@
     return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
   }
 
-  function mount({ foley, shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", beats = () => 0, online = () => false, covered = () => false, dressed = () => {} }) {
+  function mount({ restMenu, foley, shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", beats = () => 0, online = () => false, covered = () => false, dressed = () => {} }) {
     const { ACTS, WHEEL, lookOf } = global.YqkCast, RING = global.YqkStage.RING;
     const prefs = load(), abort = new AbortController(), quiet = global.matchMedia("(prefers-reduced-motion: reduce)");
     const on = (node, name, fn, more) => node.addEventListener(name, fn, { signal: abort.signal, ...more });
@@ -242,6 +242,8 @@
         list = st.room.members.slice().sort((x, y) => (x.name < y.name ? -1 : 1)).map(m => {
           const { state: s, text } = global.YqkPresence.read(m, online());
           const mine = !!m.me, state = !mine && s === "away" ? "away" : s === "buffering" || s === "loading" ? "doze" : "watch";
+          if (st.room.intermission?.by === m.name)
+            return { name:m.name, me:mine, look:mine ? myLook() : m.look || null, state:"doze", note:m.name + " · 休息中", brief:"休息中" };
           return { name: m.name, me: mine, shield: m.shield === true, look: mine ? myLook() : m.look || null, state, note: text && !(mine && s === "away") ? m.name + " · " + text : "", brief: text };
         });
       } else list = [{ name: "我", me: true, look: myLook(), state: "watch", note: "" }];
@@ -1012,6 +1014,7 @@
       return `<div class="tool-seg hall-seat" role="group" aria-label="座位">${chip("room", "坐后排", "画面小一点，看得见大家")}${chip("front", "贴近看", "画面占满，有动静时大家才冒出来")}${chip("off", "关掉", "不显示放映厅")}</div>
         <div class="hall-picks" role="group" aria-label="形象">${KINDS.map(kind => `<button type="button" data-hall-kind="${kind}" title="${CAST[kind].name}" aria-label="${CAST[kind].name}" aria-pressed="${look.kind === kind}"><canvas></canvas></button>`).join("")}</div>
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
+        <div data-rest-menu>${restMenu?.() || ""}</div>
         ${foley?.markup("hall") || ""}
         ${closet.menu()}
         <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔、逗猫</span></div>

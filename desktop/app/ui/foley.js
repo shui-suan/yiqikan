@@ -4,7 +4,7 @@
 
   // 每种动作只合成一份短的单声道 PCM，所有分量共用淡入和衰减包络。
   const lengths = new Map(Object.entries({
-    clap: .32, popcorn: .34, shock: .28, heart: .37, cheer: .52, beat: .36, gold: .76,
+    clap: .32, popcorn: .34, shock: .28, heart: .37, cheer: .52, beat: .36, gold: .76, bell: .86, bingo: .54,
   }));
   function make(ctx, kind) {
     const rate = ctx.sampleRate, size = Math.ceil(rate * lengths.get(kind));
@@ -53,6 +53,17 @@
       case "beat":
         drop(0, 123, 65, .057, .82);
         drop(.17, 108, 64, .048, .6);
+        break;
+      case "bell":
+        // 轻敲金属铃。短起音、非整数泛音，尾部自然收住。
+        drop(0, 836, 835, .214, .38);
+        drop(0, 1679, 1679, .105, .14);
+        drop(.003, 2318, 2315, .073, .07);
+        break;
+      case "bingo":
+        drop(0, 418, 926, .057, .43);
+        drop(.075, 758, 1222, .119, .32);
+        noise(.045, .012, .068, .32, 1300, 4100);
         break;
       case "gold":
         for (const [f, level] of [[533, .34], [801, .2], [1069, .1]]) drop(.08, f, f, .226, level, .048);

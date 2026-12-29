@@ -8,7 +8,7 @@ import re
 import secrets
 import unicodedata
 
-from . import preferences
+from . import preferences, series_memory
 from .common import BridgeError, as_int, as_number, as_pos, clean_text, without_paths
 from .mpvipc import MpvError
 
@@ -117,6 +117,7 @@ class PlaybackTools:
     def __init__(self, bridge):
         self.b = bridge
         self.config = os.path.join(bridge.store.dir, FILENAME)
+        self.series_path = os.path.join(bridge.store.dir, series_memory.FILENAME)
         self.decoder = DECODERS[0]
         self.loop_entry = None
         # Original and last manual values, before any market offsets.
@@ -258,14 +259,35 @@ class PlaybackTools:
     async def chapter_rows(self):
         return chapters(await self._get("chapter-list"), as_pos(self.b.m.get("duration")))
 
+    def series_key(self, rows, entry, path):
+        # A real OP anywhere in the file also protects cold opens before that OP.
+        if any(intro_end([r, following], r["start"]) is not None
+               for r, following in zip(rows, rows[1:])):
+            return None
+        src = self.b._share_source
+        return series_memory.key(src[2] if src and src[:2] == (entry, path) else path)
+
     async def _chapter(self, name, entry, path, params):
         rows = await self.chapter_rows()
         pos = as_pos(await self._get("time-pos"))
         if pos is None:
             raise BridgeError("PLAYER_UNAVAILABLE", "无法读取播放进度")
         current = bisect_right([r["start"] for r in rows], pos) - 1
-        if name == "control.chapters" and not params:
-            return dict(chapters=rows, current=current, intro_end=intro_end(rows, pos))
+        if name == "control.chapters":
+            result = dict(chapters=rows, current=current, intro_end=intro_end(rows, pos))
+            key = self.series_key(rows, entry, path)
+            if params:
+                if not key or params.keys() != {"memory"}:
+                    _bad()
+                pair = params["memory"]
+                if pair is not None and (not series_memory.valid_times(pair)
+                                         or sum(pair.values()) >= (as_pos(self.b.m.get("duration")) or 0)):
+                    raise BridgeError("BAD_REQUEST", "片头、片尾各限 600 秒，合计需短于片长")
+                await self._check(entry, path)
+                series_memory.put(self.series_path, key, pair)
+            if key:
+                result["memory"] = series_memory.get(self.series_path, key) or dict(intro=0, outro=0)
+            return result
         if name != "control.chapter":
             _bad()
         if params.keys() == {"index"} and type(params["index"]) is int:

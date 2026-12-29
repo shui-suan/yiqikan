@@ -63,6 +63,7 @@ class ProfileTests(unittest.TestCase):
         self.write("plugins/danmaku/settings.json", {"area": 0.8, "size": 40})
         self.write("window.json", {"panel_h": 620, "dock": "left", "check_updates": False})
         self.write("playback-preferences.json", {"v": 1, "hwdec": "no"})
+        self.write("series-memory.json", {"v": 1, "items": {"e" * 64: {"intro": 85, "outro": 60}}})
         self.write("library-sites.json", [{"alias": "本机片库", "url": "https://nas.example.org/电影/",
                                            "allow_private": True, "allow_http": False}])
         self.write("track-preferences.json", {"v": 1, "audio": "jpn", "subtitle": "zh", "items": [
@@ -118,6 +119,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(set(backup["files"]), set(pb.LIMITS))
         self.assertEqual(backup["files"]["queue.json"]["trash"], 1)
         self.assertEqual(backup["files"]["track-preferences.json"]["items"], 2)
+        self.assertEqual(backup["files"]["series-memory.json"]["items"], 1)
         self.assertEqual(backup["files"]["diary.json"]["items"], 1)
         self.assertIs(backup["files"]["diary.json"]["enabled"], True)
         self.assertEqual(backup["player"], "vlc")
@@ -404,6 +406,8 @@ class ProfileTests(unittest.TestCase):
                            ("history.json", {"items": [{"kind": "file", "local_path": "x"}]}),
                            ("bookmarks.json", {"items": [{"note": "private"}]}),
                            ("track-preferences.json", {"v": 1, "path": "secret"}),
+                           ("series-memory.json", {"v": 1, "items": {"x" * 64: {"intro": 12, "outro": 30}}}),
+                           ("series-memory.json", {"v": 1, "items": {"3" * 64: {"intro": 601, "outro": 0}}}),
                            ("playback-preferences.json", {"v": 1, "hwdec": "unknown"}),
                            ("playback-preferences.json", {"v": 1, "hwdec": "no", "seek_step": 20}),
                            ("playback-preferences.json", {"v": 1, "hwdec": "no", "rewind_seen": 1}),
