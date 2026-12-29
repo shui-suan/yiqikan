@@ -13,7 +13,9 @@ from test_startup_failure import require_private_desktop
 def main():
     require_private_desktop()
     parser = argparse.ArgumentParser()
-    parser.add_argument("--live", action="store_true", help="also test downloading the pinned mpv + yt-dlp")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--live", action="store_true", help="also test downloading the pinned mpv + yt-dlp")
+    mode.add_argument("--offline", type=Path, help="directory containing pinned mpv archive and yt-dlp.exe")
     parser.add_argument("--screens", type=Path, help="store first-run dialog screenshot")
     args = parser.parse_args()
     host = Path(__file__).resolve().parents[1]
@@ -35,8 +37,13 @@ def main():
         shutil.copyfile(mpv, Path(temp) / "mpv.exe")
         if args.screens:
             args.screens.mkdir(parents=True, exist_ok=True)
-        subprocess.run([exe, "live" if args.live else "", str(args.screens.absolute()) if args.screens else ""],
-                       cwd=root, check=True, timeout=400 if args.live else 30)
+        if args.offline:
+            (root / "fixtures").mkdir()
+            for name in ("mpv-x86_64-20261210-git-afd386480c.7z", "yt-dlp.exe"):
+                shutil.copyfile(args.offline / name, root / "fixtures" / name)
+        mode = "live" if args.live else "offline" if args.offline else ""
+        subprocess.run([exe, mode, str(args.screens.absolute()) if args.screens else ""],
+                       cwd=root, check=True, timeout=660 if args.live else 40)
 
 
 if __name__ == "__main__":

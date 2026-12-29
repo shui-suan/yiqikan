@@ -917,6 +917,32 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 **失败处理**　参数无效为 `BAD_REQUEST`，端不支持为 `PLAYER_UNSUPPORTED`，禁止调用为 `FORBIDDEN`，播放器未确认或重连为 `PLAYER_UNAVAILABLE`。直播无时间轴为 `LIVE_STREAM`，不可定位为 `NOT_SEEKABLE`，需先个人回看为 `PERSONAL_ONLY`。目录相关错误包括 `BUSY`、`DIALOG_FAILED`、`INVALID_FOLDER`、`FOLDER_LIMIT`、`NO_VIDEOS`、`TIMEOUT`、`STORAGE_ERROR`。多链接为 `MULTIPLE_LINKS`，无法识别为 `INVALID_MEDIA`。首次 IPv6 连接被操作系统拒绝为 `IPV6_DENIED`，无合适网卡为 `NO_NETWORK`。
 
+## 自建加密中继与故障处理
+
+当桌面端 `room.state.relay_available === true` 时，可用 `plugin.call`（`plugin_id:"sync"`）显式选择自建中继。需要一台双方都能访问的节点，不内置公共节点，不安装虚拟网卡。这个模式始终转发加密的房间流量，不会切成 P2P，也不代传影片。
+
+**节点部署**　使用支持 TLS 1.3 PSK 的 Python 3.13+ 单独运行源码中的 [中继工具](../tools/room_relay.py)。在仅管理员可读、不会打包或同步的工作目录运行以下命令。
+
+```text
+python -B tools/room_relay.py --listen 127.0.0.1 --port 19090 --key-file relay.key --max-rooms 32
+```
+
+上例仅供本机测试。跨网使用时将脚本放在节点上，按实际位置调整脚本路径，显式绑定可达的服务地址，仅开放所选 TCP 端口。首次启动自动生成密钥文件，重启复用。只把其中 43 位建房码私下提供给获准建房的人。节点仅负责转发，实际房间仍由房主电脑托管。不要在节点上启动同端口的独立房间服务。
+
+| action | args | 约定 |
+| --- | --- | --- |
+| `room.host` 或 `room.create` | `{mode:"relay",external:"relay.example.com:19090",code,name?,room?}` | code 为建房码。不可同时启用附近发现。等待本机房间快照与中继注册均成功 |
+| `room.invitation` | `{}` | 仅在 `has_invitation` 为真且用户主动请求时取 `{invitation}`。只私发给受邀人 |
+| `room.join` | `{invitation,name?}` | 传完整的 `YQK4-relay` 行。加入前显示目的节点并让用户确认来源。旧版需升级，绝不降级到明文 |
+| `room.leave` | `{}` | 退出释放本机连接和转发任务。房主退出则该房间关闭，旧邀请失效 |
+
+- 订阅 `room.state`。中继房间的 `transport` 为 `relay`，`relay_status` 为 `connecting`（含重连）、`relayed` 或 `failed`，未使用时可为 null 或缺省。按 `connected` 和 `room_session` 判断入房及后续动作是否有效。暂时掉线由客户端重连，不要循环提交建房。旧版直连邀请保持原样。
+- 无效节点、建房码格式、邀请格式分别报 `BAD_ENDPOINT`、`BAD_KEY`、`BAD_INVITATION`。注册失败或超时报 `RELAY_FAILED`，提示检查节点可达性、建房码、房主是否在线。浏览器送片接口无权建中继或传入中继邀请。
+- 每次建房独立生成 128 位路由标识、256 位访客通道密钥和独立房间密钥。邀请包括节点、路由、访客密钥、房间密钥和编码后的房间名，**不含建房码**。邀请持有者能入房。不要将邀请码、建房码或完整请求体写入日志、历史或诊断。
+- 转发连接发送 20 字节路由头后用 TLS 1.3 PSK 认证。房主只将本机回环房间端口接入转发。内层仍为成员与房主之间的房间 TLS 1.3 PSK。节点知道连接地址、路由、外层会话与传输时序和大小，仅凭这些不能读取房间密钥或消息内容。节点可中断转发。此模式不提供匿名性。
+
+**桌面 mpv 播放恢复**　沿用 `ui.toast`，无需网页另发重试。解码启动失败或首帧长时间未出时，当前条目最多尝试一次软件解码，下一部继续使用原偏好。受信任且已确认的在线点播中断后，最多重新解析一次原页面并恢复进度。房间跟随者按房间时钟恢复。主动操作、正常片尾、直播、私有片库、本机替代源和外部播放器不触发这条在线重试。失败后提示用户手动处理。
+
 ## 附近房间
 
 用 `plugin.call` 的 `plugin_id:"sync"`，检测桌面 `room.state.lan_discovery === true`，旧版隐藏。附近功能默认关闭。开启前提示同一网络的人会看到房间名、房主昵称、版本、所选 IPv4 地址和端口。

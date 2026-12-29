@@ -47,6 +47,22 @@ namespace Yiqikan
             public int Size;
         }
 
+        // Only component downloads ask for retry metadata. Never retain a
+        // signed redirect URI, response body or other untrusted headers.
+        internal sealed class ResponseError : HttpRequestException
+        {
+            internal readonly int Code;
+            internal readonly TimeSpan Delay;
+
+            internal ResponseError(HttpResponseMessage response)
+            {
+                Code = (int)response.StatusCode;
+                var retry = response.Headers.RetryAfter;
+                if (retry != null)
+                    Delay = retry.Delta ?? (retry.Date.GetValueOrDefault() - DateTimeOffset.UtcNow);
+            }
+        }
+
         // Public previews are a supported release channel. Drafts, moved assets and
         // assets without an independent digest from the GitHub API are not.
         static Asset Find(object[] items, string version, string name, int limit)
@@ -71,7 +87,7 @@ namespace Yiqikan
         }
 
         static async Task<HttpResponseMessage> Open(HttpClient client, string url, bool allowCdn,
-                                                     CancellationToken token)
+                                                     CancellationToken token, bool component)
         {
             var uri = new Uri(url);
             for (int i = 0; ; i++)
@@ -82,6 +98,7 @@ namespace Yiqikan
                 using (response)
                 {
                     int code = (int)response.StatusCode;
+                    if (code >= 400 && component) throw new ResponseError(response);
                     if (code >= 400) throw new HttpRequestException();
                     var target = response.Headers.Location;
                     if (!allowCdn || i >= 2 || (code != 302 && code != 303 && code != 307 && code != 308)
@@ -96,10 +113,10 @@ namespace Yiqikan
         }
 
         internal static async Task Copy(HttpClient client, Asset source, Stream output, Action<long, long> progress,
-                               CancellationToken token)
+                               CancellationToken token, bool component = false)
         {
             bool asset = source.Hash != null;
-            using (var response = await Open(client, source.Url, asset, token).ConfigureAwait(false))
+            using (var response = await Open(client, source.Url, asset, token, component).ConfigureAwait(false))
             using (token.Register(response.Dispose)) // interrupt a blocked .NET Framework body read
             using (var hash = SHA256.Create())
             {
@@ -117,7 +134,15 @@ namespace Yiqikan
                     while (true)
                     {
                         token.ThrowIfCancellationRequested();
-                        int n = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                        int n;
+                        try { n = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false); }
+                        catch (IOException ex)
+                        {
+                            // A network read failed. A local disk write failure
+                            // below must NOT trigger another component download.
+                            if (component) throw new HttpRequestException("Interrupted body", ex);
+                            throw;
+                        }
                         if (n == 0) break;
                         done += n;
                         if (done > source.Size) throw new InvalidDataException();

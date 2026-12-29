@@ -55,6 +55,7 @@ yqk/market/schema.py
 yqk/market/service.py
 yqk/market/state.py
 yqk/media.py
+yqk/media_repair.py
 yqk/mpvipc.py
 yqk/player_adapter.py
 yqk/playback_tools.py
@@ -85,6 +86,7 @@ yqk/queue_store.py
 yqk/queue_titles.py
 yqk/public_titles.py
 yqk/room_transport.py
+yqk/room_relay.py
 yqk/runtime.py
 yqk/server.py
 yqk/subtitles.py

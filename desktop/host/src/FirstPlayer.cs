@@ -53,7 +53,7 @@ namespace Yiqikan
             bar.Visible = false;
             status.Location = new Point(24, 212);
             cancel.Location = new Point(410, 206);
-            status.Text = "仅点击下载后联网，从 GitHub 获取并校验文件。";
+            status.Text = "点击下载后先检查 offline 文件夹，缺少时再从 GitHub 下载并校验。";
             Controls.AddRange(new Control[] { intro, tip, install, browse, parser, bar, status, cancel });
             install.Click += delegate { Start(true); };
             browse.Click += delegate { Start(false); };
@@ -66,7 +66,7 @@ namespace Yiqikan
         async Task Download(string id, CancellationToken token)
         {
             bar.Value = 0;
-            status.Text = "正在连接 GitHub，准备下载 " + id + "…";
+            status.Text = "正在检查 " + id + "，缺少时从 GitHub 下载…";
             IProgress<int> progress = new Progress<int>(p => {
                 if (IsDisposed || active == null) return;
                 bar.Value = p;
@@ -102,10 +102,14 @@ namespace Yiqikan
             }
             catch (OperationCanceledException) { status.Text = "下载已取消。"; }
             catch (ComponentFiles.ConfirmationRequired) { status.Text = "已有文件的版本不匹配，未替换。请改选已有播放器，或解压到新目录。"; }
+            catch (ComponentFiles.OfflineRejected) { status.Text = "请替换或移走 Yiqikan.exe 旁的离线文件后重试。\n" + ComponentFiles.OfflinePath(ready ? "yt-dlp" : "mpv"); }
             catch (AppError e) { status.Text = e.Message; }
-            catch (Exception)
+            catch (Exception e)
             {
-                status.Text = ready ? "播放器已就绪，解析器安装失败。可重试或取消勾选后进入。"
+                if (download && (e is System.Net.Http.HttpRequestException || e is TimeoutException || e is InvalidDataException))
+                    status.Text = (ready ? "解析器" : "播放器") + "下载失败。请在 Yiqikan.exe 旁放好文件后重试。\n" +
+                                  ComponentFiles.OfflinePath(ready ? "yt-dlp" : "mpv");
+                else status.Text = ready ? "播放器已就绪，解析器安装失败。可重试或取消勾选后进入。"
                     : "安装失败。请检查网络、磁盘空间和文件夹权限，或运行 Setup.cmd。";
             }
             finally

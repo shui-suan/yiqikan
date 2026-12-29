@@ -50,6 +50,7 @@ class NetClient:
         self.pulse = self.presence = self.episode_match = False
         self.afterglow = self.chain = False
         self.live_capable = False
+        self.relay = None
         self.room = room
         self.password = password or ""
         self.sid = sid
@@ -143,8 +144,11 @@ class NetClient:
 
     async def _session(self):
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(self.host, self.port, limit=MAX_LINE * 16, ssl=self.tls), 10)
+            if self.relay is not None:
+                reader, writer = await asyncio.wait_for(self.relay.connect(self.tls), 12)
+            else:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.host, self.port, limit=MAX_LINE * 16, ssl=self.tls), 10)
         except ConnectionResetError as e:
             # On Windows OpenSSL can report a PSK mismatch as a TCP reset.
             # Diagnose it on entry, but retry transient resets on reconnect.

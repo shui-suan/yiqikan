@@ -134,6 +134,11 @@ namespace Yiqikan
             phase = "failed";
         }
 
+        void DownloadFailed(string code, string message)
+        {
+            Fail(code, id == "browser" ? message : message + ComponentFiles.OfflineHint(id));
+        }
+
         async void Run(CancellationTokenSource job, bool remove, bool replace)
         {
             try
@@ -169,10 +174,11 @@ namespace Yiqikan
             }
             catch (OperationCanceledException) { phase = "cancelled"; }
             catch (ComponentFiles.ConfirmationRequired) { Fail("COMPONENT_REPLACE", "已有文件校验不符，请确认是否替换为随包指定的版本。"); }
+            catch (ComponentFiles.OfflineRejected) { Fail("COMPONENT_INTEGRITY", "离线文件不符合要求。请替换或移走 Yiqikan.exe 旁的 " + ComponentFiles.OfflinePath(id) + " 后重试。"); }
             catch (AppError ex) { Fail(ex.Code, ex.Message); }
-            catch (InvalidDataException) { Fail("COMPONENT_INTEGRITY", "组件校验失败，请重试。"); }
-            catch (HttpRequestException) { Fail("COMPONENT_NETWORK", "下载失败，请检查网络后重试。"); }
-            catch (TimeoutException) { Fail("COMPONENT_TIMEOUT", "组件下载超时，请稍后重试。"); }
+            catch (InvalidDataException) { DownloadFailed("COMPONENT_INTEGRITY", "组件校验失败。"); }
+            catch (HttpRequestException) { DownloadFailed("COMPONENT_NETWORK", "下载失败。"); }
+            catch (TimeoutException) { DownloadFailed("COMPONENT_TIMEOUT", "下载超时。"); }
             catch (UnauthorizedAccessException) { Fail("COMPONENT_UNSAFE", "请检查安装目录是否为普通本地目录并允许写入。"); }
             catch (FileNotFoundException) { Fail("COMPONENT_MISSING", "缺少系统解包工具或便携包文件，请检查安装。"); }
             catch (IOException) { Fail("COMPONENT_STORAGE", "读写失败，请检查程序占用和剩余空间。"); }

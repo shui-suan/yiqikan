@@ -56,6 +56,17 @@ namespace Yiqikan
         internal static string Version(string id) { return Lookup(id).Version; }
         internal static string Hash(string id) { return Lookup(id).ExecutableHash; }
 
+        // Only fixed release filenames may be placed beside Yiqikan.exe.
+        internal static string OfflinePath(string id)
+        {
+            return Path.Combine("offline", Path.GetFileName(Lookup(id).Asset.Url));
+        }
+
+        internal static string OfflineHint(string id)
+        {
+            return "离线时请在 Yiqikan.exe 旁放好 " + OfflinePath(id) + " 后重试。";
+        }
+
         static bool AppDirectory(string app)
         {
             var flags = Native.LocalAttributes(app);
@@ -140,6 +151,92 @@ namespace Yiqikan
         }
 
         internal sealed class ConfirmationRequired : Exception { }
+        internal sealed class OfflineRejected : Exception { }
+
+        static bool Offline(string app, string id, Stream output, Action<long,long> progress, CancellationToken token)
+        {
+            var pin = Lookup(id);
+            string file = Path.Combine(Path.GetDirectoryName(app), OfflinePath(id));
+            string folder = Path.GetDirectoryName(file);
+            // Check each level before probing the next. Never read through a
+            // junction or silently download over a damaged offline selection.
+            try
+            {
+                File.GetAttributes(folder);
+                var attrs = Native.LocalAttributes(folder);
+                if (!attrs.HasValue || !attrs.Value.HasFlag(FileAttributes.Directory)) throw new OfflineRejected();
+                File.GetAttributes(file);
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            var flags = Native.LocalAttributes(file);
+            if (!flags.HasValue || flags.Value.HasFlag(FileAttributes.Directory)) throw new OfflineRejected();
+            using (var input = File.OpenRead(file))
+            {
+                if (!Native.SingleLink(input) || input.Length != pin.Asset.Size || Digest(input) != pin.Asset.Hash)
+                    throw new OfflineRejected();
+                token.ThrowIfCancellationRequested();
+                input.Position = 0;
+                input.CopyTo(output);
+                // Install checks the staged archive and extracted binary again.
+                if (progress != null) progress(pin.Asset.Size, pin.Asset.Size);
+            }
+            return true;
+        }
+
+        // Retain the five-minute hard deadline across all attempts. A healthy
+        // slow stream can run longer than the per-attempt inactivity timeout.
+        static async Task Transfer(HttpClient client, string app, string id, Stream output,
+                                   Action<long,long> progress, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Offline(app, id, output, progress, token)) return;
+            var asset = Lookup(id).Asset;
+            long reported = -1;
+            var silence = TimeSpan.FromSeconds(30);
+            for (int attempt = 1; ; attempt++)
+            {
+                token.ThrowIfCancellationRequested();
+                var delay = TimeSpan.FromMilliseconds(attempt * 500);
+                using (var idle = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    idle.CancelAfter(silence);
+                    try
+                    {
+                        await UpdateDownload.Copy(client, asset, output, (done, size) => {
+                            idle.CancelAfter(silence);
+                            if (progress != null && done > reported)
+                            {
+                                reported = done;
+                                progress(done, size);
+                            }
+                        }, idle.Token, true).ConfigureAwait(false);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        bool timeout = idle.IsCancellationRequested || ex is OperationCanceledException || ex is TimeoutException;
+                        if (!timeout && !(ex is HttpRequestException)) throw;
+                        var http = ex as UpdateDownload.ResponseError;
+                        if (http != null)
+                        {
+                            if (http.Code != 408 && http.Code != 429 && (http.Code < 500 || http.Code >= 600)) throw;
+                            if (http.Delay.TotalSeconds > 10) throw; // don't retry earlier than requested
+                            if (http.Delay > delay) delay = http.Delay;
+                        }
+                        if (attempt >= 3)
+                        {
+                            if (timeout) throw new TimeoutException();
+                            throw;
+                        }
+                    }
+                }
+                output.SetLength(0);
+                output.Position = 0;
+                await Task.Delay(delay, token).ConfigureAwait(false);
+            }
+        }
 
         internal static async Task Install(string app, string id, Action<long, long> progress, CancellationToken token,
                                            bool replace = false)
@@ -190,14 +287,14 @@ namespace Yiqikan
                     {
                         staged = temp;
                         if (pin == YtDlp)
-                            await UpdateDownload.Copy(client, pin.Asset, output, progress, ct).ConfigureAwait(false);
+                            await Transfer(client, app, id, output, progress, ct).ConfigureAwait(false);
                         else
                         {
                             string name = temp + ".archive";
                             using (var input = new FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                             {
                                 archive = name;
-                                await UpdateDownload.Copy(client, pin.Asset, input, progress, ct).ConfigureAwait(false);
+                                await Transfer(client, app, id, input, progress, ct).ConfigureAwait(false);
                             }
                             if (!Native.LocalAttributes(archive).HasValue) throw new UnauthorizedAccessException();
                             using (var file = File.OpenRead(archive))

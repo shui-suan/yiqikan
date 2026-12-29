@@ -35,6 +35,7 @@ from .media import (EXTRACTOR_HINT, confirmed_host, expand_short_url, host_of, i
 from .history import PAGE as HISTORY_PAGE
 from .history import Bookmarks, History, id_of, item_for, key_of, media_id
 from .live import LiveWindow, RECOVERY_INTERVAL, expose_variants, failure_hint, probe_before_start
+from .media_repair import MediaRepair, classify as repair_hint, FAIL_NOTE, SOFT_FAIL
 from .mpvipc import MpvError, sample_position
 from .player_adapter import MpvAdapter, capabilities
 from .playback_tools import COMMANDS as TOOL_COMMANDS, AudioStall, PlaybackTools
@@ -167,6 +168,7 @@ class Bridge:
         self.sleep_timer = SleepTimer(self)
         self.seek_undo = SeekUndo(self)
         self.playback_tools = PlaybackTools(self)
+        self.repair = MediaRepair(self)
         self.audio_stall = AudioStall(self)
         self.subtitle_room = SubtitleRoom(self)
         self.auto_next = AutoNext(self)
@@ -577,6 +579,9 @@ class Bridge:
         # Bound diagnostics to the loading entry. Never enqueue, log or emit
         # raw player stderr; it may contain credentials or signed URLs.
         if event.get("event") == "log-message":
+            repair = repair_hint(event)
+            if repair:
+                self.post(self._on_mpv, {"event": "repair-hint", "flag": repair})
             hint = failure_hint(event)
             if hint:
                 self.post(self._on_mpv, {"event": "load-hint", "hint": hint,
@@ -586,6 +591,9 @@ class Bridge:
 
     async def _on_mpv(self, e):
         name = e.get("event")
+        if name == "repair-hint":
+            self.repair.hint(e["flag"])
+            return
         if name == "load-hint":
             if not self.frame_ready and (not self.live_window.hint or e["extractor"]):
                 self.live_window.hint = e["hint"]
@@ -612,6 +620,12 @@ class Bridge:
         attempt = self.loading and self.loading.get("watch")
         if attempt and await attempt.consume(self, e):
             return
+        if (name == "end-file" and e.get("reason") == "error" and e.get("playlist_entry_id") == self.entry
+                and await self.repair.terminal(ended=True)):
+            return
+        if (name == "property-change" and e.get("name") == "eof-reached" and e.get("data") is True
+                and not self.m.get("eof-reached") and await self.repair.terminal()):
+            return
         if self.replay and self.replay.track:
             if name == "start-file" or (name == "end-file" and e.get("playlist_entry_id", self.entry) == self.entry):
                 self.replay.clear()
@@ -636,6 +650,8 @@ class Bridge:
                 self.audio_stall.reset()
             if prop == "pause":
                 self.live_window.pause(value)
+                if value is False:
+                    self.repair.cancelled = False
             elif prop == "duration" and self.live_window.grew(value):
                 await self._mark_live()
             if self._previews and old != value:
@@ -711,6 +727,7 @@ class Bridge:
             self._quality.reset()
             self._comment_feed = None
             self.entry = e.get("playlist_entry_id")
+            self.repair.start()
             if not self.sleep_timer.for_entry(self.entry):
                 self.sleep_timer.media_changed()
             self.frame_ready = False
@@ -848,11 +865,16 @@ class Bridge:
             self._match_item(path)
         if self._owned():
             self.item_id = None            # a room is in charge of this one
+        self.repair.loaded_file(ld)
+        if self.m.get("vid") is False:
+            self.frame_ready = True
+        if self.repair.resuming and not (ld and ld.get("soft_open")):
+            if self.journal and self.journal.current:
+                self.journal.entry = self.entry
+            return True
         if not self.live_window.live and not self.is_substitute():
             self.history.begin(ld["item"] if ld is not None else item_for(path) if path else None,
                                self.m.get("media-title"))
-        if self.m.get("vid") is False:
-            self.frame_ready = True
         if self.journal:
             self.journal.begin()
         return True
@@ -967,6 +989,7 @@ class Bridge:
 
     async def _on_end_file(self, e):
         if e.get("playlist_entry_id", self.entry) == self.entry:
+            self.repair.end(e.get("reason") == "redirect")
             self._clear_buffer()
             self._seek_started = None
             self.frame_ready = False
@@ -984,12 +1007,14 @@ class Bridge:
                 self.mark_substitute(e["playlist_insert_id"], None)
             self._redirects[e.get("playlist_entry_id")] = e["playlist_insert_id"]
             return
-        if e.get("reason") != "redirect":
+        if e.get("reason") != "redirect" and self.repair.replacement is None:
             self._history(end=True, ended=e.get("reason") == "eof")
         ld = self.loading
         if ld is None or not self.is_end_of(ld, e):
             return
         if e.get("reason") == "error":
+            if ld.get("repair") or self.repair.resuming:
+                return await self._load_failed("LOAD_FAILED", FAIL_NOTE if self.repair.retried else SOFT_FAIL)
             if missing_extractor(ld.get("target"), failure=e.get("file_error") or ""):
                 return await self._load_failed("MISSING_YTDLP", EXTRACTOR_HINT)
             await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % (e.get("file_error") or "未知错误"))
@@ -1181,6 +1206,7 @@ class Bridge:
             if self.pos is not None:
                 self.tick_sample_at = now()
             self.audio_stall.tick()
+            await self.repair.tick()
             if self.journal:
                 self.journal.tick()
             self._playback_tick()
@@ -1349,7 +1375,15 @@ class Bridge:
             return request
         return await self._play_target(item, origin, confirmed, keep, selected)
 
-    async def _play_target(self, item, origin, confirmed, keep, selected, *, recover_vid=None):
+    async def retry_media(self, item, source, pos, software, growing):
+        """Re-open only a previously approved source. Don't cache a failed extractor result."""
+        selected = source if item else None
+        item = item or make_item({"input": source})
+        return await self._play_target(dict(item, start_pos=pos), IN_MPV, None, selected is not None,
+                                       selected, repair=True, force_software=software, growing=growing)
+
+    async def _play_target(self, item, origin, confirmed, keep, selected, *, recover_vid=None,
+                           repair=False, force_software=False, growing=False):
         self.auto_next.cancel()
         key = None
         if item["kind"] == "url":
@@ -1394,7 +1428,7 @@ class Bridge:
         try:
             # the start position goes with this one file, so it cannot end up on
             # another one (needs mpv 0.38, like the input box)
-            if start > .5 and probe_before_start(target):
+            if start > .5 and probe_before_start(target) and not growing:
                 # An old bookmark can make a live reader wait minutes for a
                 # future timestamp. Do not hand it to the demuxer before we
                 # know this entry is a finite replay.
@@ -1404,21 +1438,30 @@ class Bridge:
             if start > 0.5:
                 options.append("start=%.3f" % start)
             await expose_variants(self.mpv, target, options)
+            ld["repair_options"] = tuple(options)
+            if repair:
+                ld["repair"] = True
+            if force_software:
+                options.append("hwdec=no")
             if recover_vid is not None:
                 options.append("vid=%d" % recover_vid)
-            elif WatchAttempt.eligible(self, target) and self.trusted(target):
+            elif not repair and WatchAttempt.eligible(self, target) and self.trusted(target):
                 ld["watch"] = WatchAttempt(tuple(options))
                 options.append("script-opts-append=yiqikan-watch-cache=use")
             extra = (-1, ",".join(options)) if options else ()
             res = await self.mpv.command("loadfile", target, "replace", *extra)
             if isinstance(res, dict):
                 ld["entry"] = res.get("playlist_entry_id")
-                if recover_vid is not None and self.sleep_timer.for_entry(self.entry):
+                if (repair or recover_vid is not None) and self.sleep_timer.for_entry(self.entry):
                     self.sleep_timer.media_changed(ld["entry"])
             await self.mpv.set("pause", False)
         except MpvError as e:
-            log.error("loadfile: %s", "private library unavailable" if private_library.relay(target) else e)
-            await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % e.reason)
+            if repair:
+                self.repair.warned = True
+                await self._load_failed("LOAD_FAILED", FAIL_NOTE if self.repair.retried else SOFT_FAIL)
+            else:
+                log.error("loadfile: %s", "private library unavailable" if private_library.relay(target) else e)
+                await self._load_failed("LOAD_FAILED", "加载失败：%%s（%s）" % e.reason)
         return ld["future"]
 
     async def play_text(self, text, origin, **kw):
@@ -1763,10 +1806,15 @@ class Bridge:
             pid = str(payload.get("plugin_id") or "")
             action = str(payload.get("action") or "")
             method = action[5:] if action.startswith("room.") else action
+            call_args = payload.get("args") if isinstance(payload.get("args"), dict) else {}
+            invitation = call_args.get("invitation") or call_args.get("invite")
+            relay = (method in ("host", "create") and call_args.get("mode") == "relay"
+                     or method == "join" and isinstance(invitation, str) and invitation.strip().startswith("YQK4-relay")
+                     or method == "invitation" and getattr(self.plugins.get("sync"), "_relay", None) is not None)
             if pid == "sync" and (method in ("substitute", "source_offset", "diagnostics", "nitro",
                                             "ballot", "spire", "coop", "spotlight", "afterglow", "chain",
                                             "discover", "lan_code", "lan_join", "pulse",
-                                            "episode_candidate", "match_episode") or
+                                            "episode_candidate", "match_episode") or relay or
                                   method in ("host", "create") and isinstance(payload.get("args"), dict)
                                   and "discoverable" in payload["args"]):
                 if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
@@ -1883,6 +1931,7 @@ class Bridge:
             raise BridgeError("LIVE_STREAM", "直播不支持跳转和倍速，请使用回到最新")
         if kind in ("control.play", "control.toggle_pause", "control.pause", "control.seek"):
             self.auto_next.cancel()
+            self.repair.cancelled = kind in ("control.pause", "control.toggle_pause") and not self.m.get("pause")
         by = await self._intercept(kind, payload, origin)
         if by:
             if kind == "control.seek" and origin == "entry:desktop" and by == "sync":

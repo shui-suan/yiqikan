@@ -25,7 +25,7 @@ import time
 from urllib.parse import quote, unquote
 from ..common import (MAX_LINE, MAX_NAME, MAX_ROOM, BridgeError, encode, RateLimit, as_int, as_number, clean_text,
                       hall_act, hall_look, now, room_title)
-from .. import lan_rooms, room_transport as transport
+from .. import lan_rooms, room_relay, room_transport as transport
 from ..media import desktop_label, host_of
 from ..local_video import local_video as _local_video
 from .hall import RoomArt
@@ -108,12 +108,18 @@ def parse_invitation(text):
 
 
 class RoomApi(RoomExtras):
+    # Legacy map invitation helpers may be used without a running desktop session.
+    _relay = None
+    _relay_failed = False
+
     def _api_init(self):
         self._lan = lan_rooms.Nearby()
         self._entering = None           # a "host" or "join" that is not finished
         self._invitation = None
         self._map_code = None          # local mapped rooms only, never broadcast
         self._transport = None
+        self._relay = None
+        self._relay_failed = False
         self._ended = None              # why we are out of the room, if we did not leave
         self._failed = None             # the room's video that would not load
         self._file_checks = set()
@@ -260,7 +266,7 @@ class RoomApi(RoomExtras):
         if self.net is not None:
             raise BridgeError("ALREADY_IN_ROOM", "先离开现在的房间，再开新的")
         mode = args.get("mode", "lan")
-        if mode not in transport.MODES:
+        if mode not in (*transport.MODES, "relay"):
             raise BridgeError("BAD_REQUEST", "请选择有效的连接方式")
         discoverable = args.get("discoverable", False)
         if type(discoverable) is not bool or (discoverable and (
@@ -268,6 +274,29 @@ class RoomApi(RoomExtras):
             raise BridgeError("BAD_REQUEST", "附近发现仅支持桌面端的局域网或组网房间")
         name = args.get("name")
         room = clean_text(args.get("room"), MAX_ROOM) or ROOM
+        if mode == "relay":
+            if not self._desktop:
+                raise BridgeError("FORBIDDEN", "请用桌面端使用中继")
+            if set(args) - {"mode", "external", "code", "name", "room", "discoverable"}:
+                raise BridgeError("BAD_REQUEST", "中继房间只需要节点地址和建房码")
+            link = room_relay.Link.create(args.get("external"), str(args.get("code") or "").strip())
+            key = transport.new_key()
+            srv = Server()
+            try:
+                await srv.start(host="127.0.0.1", port=0, tls=transport.context(key, server=True))
+                self.local_server, self.local_server_password = srv, ""
+                pending = await self._enter("127.0.0.1:%d" % srv.port, "", name, room, mode,
+                                            link.invitation(key, room), transport.context(key), relay=link)
+                link.publish(srv.port, lambda status: self.ctx.post(self._relay_changed, link, status))
+                return pending
+            except BaseException as exc:
+                if self.local_server is srv:
+                    await self._leave_room()
+                else:
+                    await srv.stop()
+                if isinstance(exc, OSError):
+                    raise BridgeError("ROOM_FAILED", "无法打开本机房间，请检查回环连接") from None
+                raise
         if mode == "server":
             dest = transport.endpoint(args.get("external"))
             key = str(args.get("code") or "").strip()
@@ -334,6 +363,12 @@ class RoomApi(RoomExtras):
         if self.net is not None:
             raise BridgeError("ALREADY_IN_ROOM", "先离开现在的房间，再加入新的")
         text = args.get("invitation") or args.get("invite")
+        if isinstance(text, str) and text.strip().startswith(room_relay.PREFIX):
+            if not self._desktop:
+                raise BridgeError("FORBIDDEN", "请用桌面端使用中继")
+            link, code, room = room_relay.Link.read(text)
+            return await self._enter(link.address, "", args.get("name"), room, "relay",
+                                     link.invitation(code, room), transport.context(code), relay=link)
         if isinstance(text, str) and text.strip().startswith("YQK4-"):
             mode, dest, code, room = transport.read_invite(text)
             return await self._secure_entry(mode, dest, dest, code, args.get("name"), room)
@@ -349,19 +384,38 @@ class RoomApi(RoomExtras):
             self._map_code = code
         return pending
 
-    async def _enter(self, address, password, name, room, mode, invitation, tls=None):
+    async def _enter(self, address, password, name, room, mode, invitation, tls=None, *, relay=None):
         """Connecting uses the local address for a mapped host, never its public route."""
         self._rename(name)
         self.room_name = room
         self._ended = None
         self._chat_log = []
-        await self._connect(address, password=password, tls=tls)
+        self._relay_failed = False
+        if relay is None:
+            await self._connect(address, password=password, tls=tls)
+        else:
+            await self._connect(address, password=password, tls=tls, relay=relay)
         self._invitation = invitation
         self._transport = mode
         self._entering = (asyncio.get_running_loop().create_future(), now() + ENTER_TIMEOUT)
         return self._entering[0]
 
+    async def _relay_changed(self, link, status):
+        if self._relay is not link:
+            return
+        link.status = status
+        if status == "failed" and self._entering:
+            self._relay_failed = True
+            await self._enter_failed(BridgeError("RELAY_FAILED", "中继注册失败，请核对节点地址和建房码"))
+        elif status == "relayed" and self._in_room():
+            self._entered_room()
+        self._changed()
+
     def _entered_room(self, error=None):
+        if error is None and getattr(self, "_relay", None):
+            if self._relay.host and self._relay.status != "relayed":
+                return  # The local snapshot alone cannot prove the relay is ready.
+            self._relay.status = "relayed"
         if self._entering is None:
             return
         fut, self._entering = self._entering[0], None
@@ -389,6 +443,7 @@ class RoomApi(RoomExtras):
 
     async def _do_leave(self, args):
         """The host closes the room for everybody."""
+        self._relay_failed = False
         self._ended = None
         self._entered_room(BridgeError("CANCELLED", "已取消加入"))
         await self._leave_room()
@@ -405,6 +460,8 @@ class RoomApi(RoomExtras):
 
     async def _do_invitation(self, args):
         self._need_room()
+        if self._relay and self._relay.status != "relayed":
+            raise BridgeError("RELAY_FAILED", "中继尚未就绪，请稍后再邀请")
         if self._invitation is None:
             raise BridgeError("BAD_REQUEST", "这个房间不是用邀请进来的")
         result = {"invitation": self._invitation}
@@ -1182,7 +1239,10 @@ class RoomApi(RoomExtras):
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
                 "lan_discovery": self._desktop,
-                "has_invitation": self._desktop and self._in_room() and bool(self._invitation),
+                "relay_available": self._desktop and room_relay.available(),
+                "relay_status": (self._relay.status if self._relay else "failed" if self._relay_failed else None),
+                "has_invitation": (self._desktop and self._in_room() and bool(self._invitation)
+                                   and (not self._relay or self._relay.status == "relayed")),
                 "discoverable": self._desktop and bool(getattr(self, "_lan", None) and self._lan.beacon)
                                 and self._in_room() and self.owner == self.my_name,
                 "room_session": self._room_session if self._in_room() else None,

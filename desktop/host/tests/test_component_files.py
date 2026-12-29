@@ -13,7 +13,9 @@ import _winapi
 def main():
     opts = argparse.ArgumentParser(description=__doc__)
     opts.add_argument("--live", action="store_true")
-    live = opts.parse_args().live
+    opts.add_argument("--offline", type=Path, help="directory of three pinned upstream component release files")
+    args = opts.parse_args()
+    live = args.live
     host = Path(__file__).resolve().parents[1]
     root = host.parents[1]
     setup = ast.parse((root / "packaging/online/setup_media.py").read_text(encoding="utf8"))
@@ -31,6 +33,12 @@ def main():
         # Neither downloaded programs nor the fixtures under app/ are launched.
         (work / "outside").write_text("outside", encoding="ascii")
         os.link(work / "outside", app / "hold")
+        os.link(work / "outside", work / "offline-link")
+        _winapi.CreateJunction(str(app), str(work / "offline-junction"))
+        if args.offline:
+            (work / "fixtures").mkdir()
+            for name in ("mpv-x86_64-20261210-git-afd386480c.7z", "yt-dlp.exe", "deno-x86_64-pc-windows-msvc.zip"):
+                shutil.copyfile(args.offline / name, work / "fixtures" / name)
         tool = Path(os.environ.get("YQK_MPV") or root / "packaging/deps/mpv.exe").with_name("yt-dlp.exe")
         if tool.is_file():
             with tool.open("rb") as stream:
@@ -41,7 +49,8 @@ def main():
                         "/r:System.Net.Http.dll", "/r:System.Web.Extensions.dll", "/out:" + str(exe),
                         host / "src/Native.cs", host / "src/UpdateDownload.cs", host / "src/ComponentFiles.cs",
                         host / "tests/component_files.cs"], check=True)
-        subprocess.run([exe, *(["--live"] if live else [])], cwd=work, check=True, timeout=980 if live else 30)
+        subprocess.run([exe, *(["--offline"] if args.offline else []), *(["--live"] if live else [])],
+                       cwd=work, check=True, timeout=980 if live else 60)
         assert not list(app.glob(".component-*"))
 
 

@@ -1070,7 +1070,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         await self._load_room_target(item, target)
         return {"found": True}
 
-    async def _load_room_target(self, item, target, *, recover_vid=None):
+    async def _load_room_target(self, item, target, *, recover_vid=None, force_software=False):
         self.missing = None
         self.pending_untrusted = None
         if missing_extractor(target):
@@ -1103,6 +1103,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.synced = False
         try:
             options = ["vid=%d" % recover_vid] if recover_vid is not None else []
+            if force_software:
+                options.append("hwdec=no")
             if substitute:
                 options.extend(private_library.options(self.bridge, target))
             await expose_variants(self.mpv, target, options)
@@ -1705,6 +1707,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._was_connected = True
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
+            if getattr(self, "_relay", None) and not self._relay.host:
+                self._relay.status = "connecting"
             self._room_features({})
             self._diagnostics.retrying = getattr(self, "entered", False)
             self._landing = None
@@ -1740,7 +1744,11 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
     # ================================================================== tick
     async def _on_tick(self):
         if self._entering and now() > self._entering[1]:
-            await self._enter_failed(BridgeError("ROOM_TIMEOUT", "连接超时，请检查房间地址、端口和 TCP 转发设置"))
+            if getattr(self, "_relay", None):
+                self._relay_failed = True
+                await self._enter_failed(BridgeError("RELAY_FAILED", "中继连接超时，请核对节点、邀请和房主状态"))
+            else:
+                await self._enter_failed(BridgeError("ROOM_TIMEOUT", "连接超时，请检查房间地址、端口和 TCP 转发设置"))
         if not self._in_room():
             return
         if self.loading is not None and now() > self.loading["deadline"]:
@@ -1847,7 +1855,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         })
 
     # ======================================================= connect / leave
-    async def _connect(self, server=None, password=None, tls=None):
+    async def _connect(self, server=None, password=None, tls=None, *, relay=None):
         host, port = parse_hostport(server or self.cfg.str("server"), DEFAULT_PORT)
         if not host:
             self.sys("还没设置服务器：在 yiqikan.conf 里填 server=地址:端口，"
@@ -1855,6 +1863,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             return
         await self._disconnect(quiet=True)
         self._conn_args = (server, password, tls)
+        self._relay = relay
         if password is None:
             password = self.cfg.str("password")
         post = self.ctx.post
@@ -1880,6 +1889,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net = NetClient(host, port, self.my_name, self.room_name, password, self.sid,
                         on_message=receive,
                         on_status=lambda k, t: post(self._from_net, net, self._on_net_status, k, t), tls=tls)
+        if relay is not None and not relay.host:
+            net.relay = relay
         net.hall = self._hall_enabled()
         net.nitro = self._desktop
         net.ballot = self._desktop
@@ -1893,6 +1904,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self.net = net
         self.private = bool(self.m.get("path"))     # what is open already is his own
         self.server_label = ("[%s]:%d" if ":" in host else "%s:%d") % (host, port)
+        if relay is not None:
+            self.server_label = "自建中继"
         self.net_task = asyncio.ensure_future(self.net.run())
         self.sys("正在连接 %s …" % self.server_label)
         # the room decides what comes next, not mpv's own playlist
@@ -1946,6 +1959,12 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         self._afterglow = self._chain = None
         self.net.stop()
         self.net = None
+        if getattr(self, "_relay", None):
+            link, self._relay = self._relay, None
+            await link.close()
+            if link.host and self.local_server:
+                srv, self.local_server = self.local_server, None
+                await srv.stop()
         self.joined = False
         self.entered = False
         self.private = False
@@ -2073,6 +2092,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         elif cmd == "name":
             if not arg:
                 self.sys("用法：/name 新名字", "error")
+                return True
+            if getattr(self, "_relay", None):
+                self.sys("中继房间请离房后再改名", "error")
                 return True
             self.my_name = arg[:32]
             if self.net is not None:

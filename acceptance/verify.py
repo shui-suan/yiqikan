@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 DEFAULT_TIMEOUT = 900  # The desktop-ui browser suite alone can take more than five minutes.
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
-CORE = """diary episode_match presence watch_journal avatar ballot spire_map spire_client coop_map map_signals public_titles queue_titles social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
+CORE = """media_repair room_relay relay_service diary episode_match presence watch_journal avatar ballot spire_map spire_client coop_map map_signals public_titles queue_titles social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
 components flat_series history hold host_resume library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
 spotlight posters public_posters
 lan_rooms webdav private_library dav_queue dav_subtitles library_sites next_episode loudness
@@ -78,6 +78,8 @@ def programs(group, env):
         yield accept("loudness")
         yield accept("social")
         yield accept("room_extras")
+        yield accept("room_relay")
+        yield accept("media_repair")
         yield accept("quality_network")
         yield accept("watch_cache")
         yield accept("sleep_timer")
