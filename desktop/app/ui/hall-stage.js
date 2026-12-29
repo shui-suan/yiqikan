@@ -28,7 +28,9 @@
     const tags = el("div", "hall-tags", box);
     const wheelBox = el("div", "hall-wheel", box), cWheel = el("canvas", "", wheelBox), wheelText = el("div", "", wheelBox);
     const ticket = el("div", "hall-ticket", box);
-    wheelBox.hidden = ticket.hidden = card.hidden = true;
+    // airShown starts false. Without a first effect there is no visibility
+    // transition to hide this canvas on the first frame.
+    cAir.hidden = wheelBox.hidden = ticket.hidden = card.hidden = true;
     const g = cRow.getContext("2d"), a = cAir.getContext("2d"), b = cBack.getContext("2d");
 
     // ---------------------------------------------------------------- 状态

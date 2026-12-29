@@ -391,6 +391,14 @@ h1, h2, h3, p { margin: 0; }
 .yqk-shell.cinema :is(.yqk-toast-bar, .yqk-stage-banner) { animation-name: yqkFadeIn; }
 .yqk-stage-banner.private { background: var(--yqk-private-soft); color: var(--yqk-private); }
 .yqk-stage-banner.warn { background: var(--yqk-warn-soft); color: var(--yqk-warn); }
+.yqk-stage-banner.yqk-offer { background: var(--yqk-accent-soft); color: var(--yqk-text); }
+/* 找到了自己那边的这一集：第几集一行，文件名一行，按钮再一行 */
+.yqk-shell .yqk-offer { height: auto; flex-wrap: wrap; gap: 8px; }
+#yqk-shell .yqk-offer .yqk-banner-left { flex: 1 1 100%; min-width: 0; align-items: flex-start; }
+.yqk-offer .yqk-banner-left svg { flex: none; margin-top: 2px; }
+.yqk-shell .yqk-offer .yqk-banner-left span { min-width: 0; line-height: 1.5; white-space: normal; }
+.yqk-offer strong { font-weight: 700; }
+.yqk-offer small { display: block; overflow: hidden; color: var(--yqk-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .yqk-stage-banner.danger { background: var(--yqk-danger-soft); color: var(--yqk-danger); }
 .yqk-banner-left {
   display: flex;
@@ -1634,7 +1642,11 @@ h1, h2, h3, p { margin: 0; }
 .compact.in-room .yqk-stage { flex: .9; }
 .compact.in-room .yqk-stage.has-mini-video { flex: 1.05; }
 .compact.in-room .yqk-drop-hint { display: none; }
-.compact.in-room .yqk-room-members { padding-block: 6px; gap: 4px; }
+/* 进房提示、同看活动和表情行同时出现时，聊天输入框仍须完整可点。 */
+.compact.in-room .yqk-room-members { padding-block: 6px; gap: 4px; flex: 0 1 auto; min-height: 80px; overflow-y: auto; }
+.compact.in-room .yqk-messages { min-height: 42px; }
+.compact.in-room .yqk-side-body:has(#yqk-chat-form) { overflow-y: auto; }
+.role-panel.in-room:not(.has-form):has(.yqk-reunion) .yqk-side { min-height: min(416px, 54vh); }
 .compact.in-room .yqk-member-list { max-height: 92px; }
 .compact.in-room .yqk-chat-head { padding-block: 5px; }
 .compact.in-room .yqk-chat-form { padding-block: 6px; }

@@ -37,7 +37,7 @@
       const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
       const say = box.querySelector(".net-say"), rows = box.querySelectorAll("dd"), fixed = data.corrections;
       say.dataset.tone = CALM[data.advice_code] ?? "";
-      set(say.querySelector("b"), STATE[data.status] || STATE.offline);
+      set(say.querySelector("b"), [global.YqkNetwork?.relayText(st.room.relayStatus), STATE[data.status] || STATE.offline].filter(Boolean).join(" · "));
       set(say.querySelector("span"), data.advice || "");
       [ms(data.rtt_ms), ms(data.jitter_ms), n(data.stalls) + (data.buffering ? "，正在缓冲" : ""), n(data.reconnects),
         n(fixed) + (fixed ? "（跳 " + data.seek_corrections + "，调速 " + data.rate_corrections + "）" : "")].forEach((t, i) => set(rows[i], t));

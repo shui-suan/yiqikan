@@ -1,6 +1,18 @@
 /* 朋友那边怎么了。画面上那一条挖洞，只能淡入，不能挪着进来。 */
 #yqk-company { position: fixed; z-index: 24; display: flex; align-items: center; gap: 8px; max-width: min(420px, 74vw); box-sizing: border-box; padding: 5px 12px 5px 6px; border: 1px solid var(--yqk-line-strong); border-radius: 99px; background: var(--yqk-surface-card); color: var(--yqk-text); font-size: 13px; animation: yqkFadeIn .2s ease-out; }
 #yqk-company[hidden] { display: none; }
+.yqk-reunion {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  padding: 7px 9px; gap: 3px 8px; background: var(--yqk-accent-soft);
+  border-radius: var(--yqk-radius-sm); border: 1px solid var(--yqk-accent-border);
+}
+.yqk-reunion small { color: var(--yqk-text-secondary); font-size: 11px; }
+.yqk-reunion strong {
+  font-size: 13px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.yqk-reunion button { justify-self: end; }
+.yqk-reunion .icon { font-size: 16px; min-height: 20px; height: 20px; color: var(--yqk-text-secondary); }
 #yqk-company b { overflow: hidden; max-width: 150px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 #yqk-company span:not(.yqk-avatar) { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 #yqk-company :is(.busy, .warn) { color: var(--yqk-warn); } #yqk-company .fine { color: var(--yqk-ok); }

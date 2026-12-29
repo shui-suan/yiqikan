@@ -231,6 +231,8 @@
         me: sim.room.me,
         invite: sim.room.invite,
         transport: sim.room.transport || "",
+        relay_available: !sim.noRelay,
+        relay_status: sim.room.transport === "relay" && sim.room.active ? "relayed" : null,
         hosting: !!sim.room.hosting,
         mapping: sim.room.mapping || null,
         ready: sim.room.ready,
@@ -252,6 +254,7 @@
         ...(sim.lights !== undefined ? { spotlight: sim.lights && copyOf(sim.lights) } : {}),
         ...(sim.ballot !== undefined ? { ballot: sim.ballot && JSON.parse(JSON.stringify(sim.ballot)) } : {}),
         substitute: sim.substitute,
+        episode_available: Boolean(sim.offer && sim.room.missing_file),
         members: sim.room.members.map(function (m) {
           return Object.assign({}, m, m.me ? { ready: sim.room.ready, private_viewing: !sim.room.following } : {});
         }),
@@ -290,7 +293,7 @@
 
     function abilities(engine) {
       const own = engine === "mpv", out = {};
-      for (const key of ["public_lists", "queue_labels", "diary"]) out[key] = sim.noDiary && key === "diary" ? false : true;
+      for (const key of ["public_lists", "queue_labels", "diary", "diary_recap", "diary_reunion"]) out[key] = !(sim.noDiary && key.startsWith("diary"));
       for (const key of ["series", "video_color", "track_preferences", "subtitle_encoding"]) out[key] = own;
       for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
       out.subtitles = own || ["vlc", "mpc-hc", "mpc-be"].includes(engine);
@@ -603,7 +606,7 @@
           moments: [{ pos: 754, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 1812, kind: "high", note: "这里别眨眼" }, { pos: 2650, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 4410, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 6020, kind: "resonance", peers: ["小明", "阿屿"] }, { pos: 6890, kind: "resonance", peers: ["小明", "阿屿"] }] }),
         row("2026-12-26", "00:41", "海边的录像厅 第04话", 24, ["阿屿", "老周"], { resonance: 2, stops: 3 }, { film_s: 1440, metro: { rode: ["海边的录像厅 第02话", "海边的录像厅 第03话", "海边的录像厅 第04话"], missed: ["雨夜便利店 第05话"] }, moments: [{ pos: 300, kind: "resonance", peers: ["阿屿", "老周"] }, { pos: 1290, kind: "resonance", peers: ["小明", "阿屿", "老周"] }] }),
         row("2026-12-26", "22:58", "海边的录像厅 第03话", 24, ["阿屿", "老周"], { said: 3 }, { afterglow: [{ by: "老周", mood: "laugh", text: "店长也太惨了" }, { by: "阿屿", mood: "love", text: "想去那家店" }, { by: "小明", mood: "think", text: "录像带里那段会不会是真的" }] }),
-        row("2026-12-26", "22:30", "海边的录像厅 第02话", 24, ["阿屿", "老周"], {}),
+        row("2026-12-26", "22:30", "海边的录像厅 第02话", 24, ["阿屿", "老周"], {}, { id: "d_2026122621" }),
         row("2026-12-20", "21:40", "灯塔以南.mp4", 98, ["阿屿"], { said: 1, resonance: 3 }),
         row("2026-12-13", "23:55", "浮空之城", 121, ["阿屿", "老周", "小雨", "森林里的猫"], { said: 5, resonance: 9, high: 2 }),
         row("2026-12-06", "22:20", "雾海来信", 105, ["阿屿"], { resonance: 1 }),
@@ -618,8 +621,23 @@
     function diaryCall(op, p) {
       const all = sim.diary ||= sampleDiary(), on = sim.diaryOn !== false, it = all.find(x => x.id === p.id);
       const face = ({ afterglow, relay, metro, moments, film_s, ...rest }) => Object.assign({}, rest, { poster: !!sim.diaryPosters?.[rest.id] });
-      const page = rows => { const limit = Math.min(100, p.limit || 60); return { enabled: on, months: [...new Set(all.map(x => x.date.slice(0, 7)))].sort().map(month => ({ month, nights: new Set(all.filter(x => x.date.startsWith(month)).map(x => x.date)).size })),
-        stats: { nights: new Set(rows.map(x => x.date)).size, films: rows.length, seconds: rows.reduce((n, x) => n + x.duration_s, 0), resonance: rows.reduce((n, x) => n + (x.marks?.resonance || 0), 0) }, items: rows.slice(0, limit).map(face), has_more: rows.length > limit }; };
+      const page = rows => { const limit = Math.min(sim.diaryPage || 100, p.limit || 60), from = p.offset || 0; return { enabled: on, months: [...new Set(all.map(x => x.date.slice(0, 7)))].sort().map(month => ({ month, nights: new Set(all.filter(x => x.date.startsWith(month)).map(x => x.date)).size })),
+        stats: { nights: new Set(rows.map(x => x.date)).size, films: rows.length, seconds: rows.reduce((n, x) => n + x.duration_s, 0), resonance: rows.reduce((n, x) => n + (x.marks?.resonance || 0), 0) }, items: rows.slice(from, from + limit).map(face), has_more: rows.length > from + limit }; };
+      if (op === "reunion") return { room_session: sim.room.active ? "preview-room-" + roomSeq : null,
+        candidate: on && sim.room.active && !sim.room.current_id ? sim.reunion || null : null };
+      if (op === "recap") {
+        const period = p.period === "year" ? "year" : "month";
+        const value = p.value || (all[0]?.date || new Date().toISOString()).slice(0, period === "month" ? 7 : 4);
+        const rows = all.filter(x => x.date.startsWith(value)), shared = rows.filter(x => x.peers?.length);
+        const seconds = arr => arr.reduce((sum, x) => sum + x.duration_s, 0);
+        const stats = { sessions: rows.length, seconds: seconds(rows), shared_sessions: shared.length,
+          shared_seconds: seconds(shared), nights: new Set(rows.map(x => x.date)).size,
+          resonance_count: rows.reduce((n, x) => n + (x.marks?.resonance || 0), 0) };
+        const best = rows.filter(x => x.marks?.resonance).sort((a,b) => b.marks.resonance - a.marks.resonance)[0];
+        const top = best ? { id: best.id, title: best.title, resonance_count: best.marks.resonance } : null;
+        return { enabled: on, period, value, stats, labels: rows.length ? ["夜猫子"] : [], top,
+          markdown: "# " + value + " 观影回顾\n\n看了 " + stats.sessions + " 场，其中同看 " + shared.length + " 场，共同频 " + stats.resonance_count + " 次。" };
+      }
       if (op !== "list" && op !== "prefs" && !it) throw { code: "NOT_FOUND", message: "这张票已经不在了" };
       if (op === "list") {
         if (p.query) { const q = String(p.query).toLowerCase(); return Object.assign(page(all.filter(x => (x.title + " " + x.peers.join(" ")).toLowerCase().includes(q))), { month: null }); }
@@ -1612,7 +1630,7 @@
           sim.room.control_mode = "free";
           sim.room.room_rate = 1.0;
           sim.room.trash = [];
-          sim.room.transport = "";
+          sim.room.transport = a.invite?.startsWith("YQK4-relay ") ? "relay" : "";
           sim.room.active = true;
           sim.room.me = a.name || "我";
           sim.room.name = "朋友的放映室";
@@ -1766,6 +1784,12 @@
           pushPlayback();
           pushRoom();
           return makeRoomPayload();
+        }
+        if (act === "room.episode_candidate") return { pending: false, candidate: sim.offer && sim.room.missing_file ? copyOf(sim.offer) : null };
+        if (act === "room.match_episode") {                                           // 票只能用一次
+          const mine = sim.offer; sim.offer = null;
+          if (!mine || a.token !== mine.token) { pushRoom(); throw { code: "STALE_MEDIA", message: "续配候选已失效，请重新选择" }; }
+          return api.request("window.open_substitute", {});
         }
         if (act === "room.pause_wait") {
           sim.room.room_paused = true;
@@ -2176,6 +2200,10 @@
       setReplay,
       pulse: beatFrom,
       setDiary,
+      /** 每次最多给几张票，用来看票多的时候怎么翻。 */
+      setDiaryPage(n) { sim.diaryPage = n; },
+      /** 缺片时，上回挑过的文件夹里找到了这一集。 */
+      setOffer(episode, title) { sim.offer = episode ? { episode, token: "t" + (sim.offers = (sim.offers || 0) + 1), ...(title ? { local_title: title } : {}) } : null; pushRoom(); },
       /** 朋友在干什么：activity 见契约，lag_s 是落后几秒。传空的恢复旧样子。 */
       setActivity(name, activity, lag) {
         const m = sim.room.members.find(x => x.name === name);

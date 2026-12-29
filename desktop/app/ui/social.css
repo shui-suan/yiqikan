@@ -7,6 +7,11 @@
 }
 :root[data-theme="dark"] #yqk-social { --bg: #11131a; --ink: #f4f3ee; --soft: #9198a8; --card: #1c202b; --back: #2b3145; --line: rgba(244, 243, 238, .14); }
 #yqk-social[hidden] { display: none; }
+/* 复制接龙或短评后，右上角的收起键仍要能立即点到。 */
+.yqk-shell.is-playing:not(.mini):has(> #yqk-social:not([hidden])) > #yqk-notices {
+  top: calc(var(--yqk-topbar-h) + 80px);
+  bottom: auto;
+}
 #yqk-social header { grid-area: head; padding: clamp(14px, 3.2%, 30px) 0 0 clamp(16px, 3%, 44px); }
 #yqk-social header small { display: block; font-size: 13px; font-weight: 500; color: var(--soft); }
 #yqk-social h2 { margin: 0; font-size: clamp(22px, 2.6vw, 40px); font-weight: 900; line-height: 1.24; letter-spacing: -.015em; overflow-wrap: anywhere; }

@@ -109,7 +109,10 @@
     }
     if (["room.select", "room.remove", "room.move", "room.collect", "room.trash_restore",
          "room.trash_purge"].includes(action)) args = { ...args, id: Number(args.id) };
-    const result = roomState(await sync(action, args));
+    // Only the native client handles the optional follow-up room.share.
+    const wire = action === "room.create" && args?.mode === "relay"
+      ? { mode: "relay", name: args.name, room: args.room, external: args.external, code: args.code } : args;
+    const result = roomState(await sync(action, wire));
     if (action === "room.create" || action === "room.join") {
       if (!result.connected) throw failure("NOT_IN_ROOM", "房间还没有连接成功。");
       const info = await sync("invitation");

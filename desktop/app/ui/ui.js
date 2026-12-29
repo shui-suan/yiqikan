@@ -275,7 +275,7 @@
         syncText: "",
         missingFile: "",
         missingId: null,          // 缺的那一条能不能自己选文件顶上，能就是它的编号
-        canPick: false, substitute: false,
+        canPick: false, substitute: false, offered: false,
         canAlign: false, sourceOffset: 0,
         untrusted: null,
         failed: null,
@@ -1318,7 +1318,8 @@
     function placeNotices() {
       // 放映窗的侧栏只是一张浮卡，提示不跟进去。
       const floating = st.role === "player" || elShell.classList.contains("cinema")
-        ? !elShell.classList.contains("peek") && !st.drawer : st.folded;
+        ? !elShell.classList.contains("peek") && !st.drawer
+        : st.folded || Boolean(elShell.querySelector(":is(#yqk-metro,#yqk-spot,#yqk-social,#yqk-diary):not([hidden])"));      // 大画面盖着片单时，提示得浮到它上面才看得见
       if (floating && notices.parentElement !== elShell) elShell.append(notices);
       if (!floating && notices.parentElement !== elSide) elSideBody.before(notices);
     }
@@ -1413,7 +1414,7 @@
       clear() { metro?.close(); spot?.close(); social?.close(); tools.close(); }, redraw() { if (!destroyed && !showPlayerStage()) renderLanding(); } });
     // 朋友卡住时画面左上角那一条。坐在放映厅里时名牌上已经写着，不重复说
     let lid = 48;
-    const presence = global.YqkPresence?.create({ st, shell: elShell, icon, esc, avatar, laid: notifyLayout, online: roomOnline, can: () => canControlRoom(),
+    const presence = global.YqkPresence?.create({ st, shell: elShell, icon, esc, avatar, laid: notifyLayout, online: roomOnline, can: () => canControlRoom(), still: () => st.playback.paused,
       here: () => st.room.active && !st.room.connecting && showPlayerStage() && !st.companion && !st.pip && st.playerVisible !== false && st.playback.loaded &&
         !elShell.classList.contains("hall-room") && !(metro?.visible || spot?.visible || social?.visible || diary?.visible),
       spot() {                                               // 鼠标一过来顶栏就滑出来，先把它的位置留好，小条才不会从手底下溜走。陪看票的卡片也在这个角，往下让
@@ -1423,12 +1424,18 @@
       } });
     // 心跳：按 E 让朋友那边的画面边上亮一下，差不多同时按就是同频
     const pulse = global.YqkPulse?.create({ st, call: syncCall, notify: showToast, shell: elShell, icon,
+      answered() { if (st.toast?.level === "info" && st.toast.text.endsWith("发来一下心跳，按 E 回一个")) dropToast(); },
       seen: () => showPlayerStage() && !st.companion && st.playerVisible !== false && !document.hidden,
       layer: msg => hall ? hall.lend(msg) : false, pair: names => hall?.pair(names),
       screen() {                                             // 顶栏和播控压着的那一截不算
         const s = elVideoSlot.getBoundingClientRect(), h = elHeader.getBoundingClientRect(), d = elDeck.getBoundingClientRect();
         const top = h.height && h.top <= s.top && h.bottom > s.top ? h.bottom : s.top, low = d.height > 20 && d.bottom >= s.bottom - 1 && d.top > top + 60 ? Math.min(d.top, s.bottom) : s.bottom;
         return s.width > 80 && low - top > 80 ? { x: Math.round(s.left), y: Math.round(top), w: Math.round(s.width), h: Math.round(low - top) } : null;
+      } });
+    const reunion = global.YqkPresence?.reunion?.({ st, client, esc, notify: showToast,
+      select: requestQueueSelect, resume: requestHistoryResume, fetchHistory: fetchHistoryQuietly,
+      closed: () => destroyed, redraw() {
+        if (!destroyed) showPlayerStage() ? renderSideBody() : renderLanding();
       } });
     const paintBeat = () => { const slot = elSideBody.querySelector("#yqk-beat-slot"); if (slot) global.YqkKit.put(slot, pulse?.button || ""); };
     function roomShows() {
@@ -1571,11 +1578,14 @@
         if (internalDrag) onRowDragEnd();
       }
       if (typeof data.connecting === "boolean") r.connecting = data.connecting;
+      if ("relay_available" in data) r.relayAvailable = data.relay_available === true;
+      if ("relay_status" in data || !r.active) r.relayStatus = data.relay_status || null;
       if ("lan_discovery" in data) r.lanDiscovery = data.lan_discovery === true;
       if ("discoverable" in data || !r.active) r.discoverable = r.active && data.discoverable === true;
       // 网络重连期间保留同一间房的入口、聊天草稿和窗口布局。
       if (wasActive && !r.active && r.connecting) {
         r.active = true;
+        reunion?.changed();
         return;
       }
       if (wasActive !== r.active) discardRetry();
@@ -1625,6 +1635,8 @@
       if ("missing" in data) r.missingId = data.missing && data.current?.kind === "file" && String(data.missing.id) === String(data.current.id) ? String(data.missing.id) : null;
       // 旧版后端没有这两个字段，入口就不出现
       if ("substitute" in data) { r.canPick = true; r.substitute = !!data.substitute; }
+      if (typeof data.episode_available === "boolean") r.offered = data.episode_available;
+      queueMicrotask(lookOffer);
       if ("nitro" in data) r.nitro = data.nitro || null;
       if ("ballot" in data) takeBallot(data.ballot || null);
       if ("spire" in data) takeSpire(data.spire || null);
@@ -1678,7 +1690,7 @@
         r.following = false;
         r.missingFile = "";
         r.missingId = null;
-        r.canPick = r.substitute = r.canAlign = false;
+        r.canPick = r.substitute = r.canAlign = r.offered = false;
         r.nitro = null;
         if (r.ballot) takeBallot(null);
         r.spotlight = r.coop = r.afterglow = null;
@@ -1704,6 +1716,7 @@
         st.listScope = "personal";
         if (st.sideTab === "room") st.sideTab = "list";
       }
+      reunion?.changed();
     }
 
     function syncReadyTimer() {
@@ -2031,7 +2044,10 @@
         if (!showPlayerStage()) renderLanding();
       } else if (type === "library.disconnected") {
         vaultView?.disconnected();
+      } else if (type === "diary.reunion") {
+        reunion?.receive(payload);
       } else if (type === "diary.updated") {
+        reunion?.forget();
         diary?.heard(type);
       } else if (type === "history.updated") {
         applyHistory(payload);
@@ -2113,6 +2129,7 @@
           return showToast("info", "朋友从私有片库分享了影片，请匹配你自己的片源。");
         if (ability("webdav") && payload.text === "这个只有你自己在看，没有分享到房间。/share 分享给大家，/back 回到房间的视频")
           return showToast("info", "正在自己看，房间里的影片没有变化。");
+        if (/输入 \/rescan$/.test(payload.text)) return;       // 这句是给命令行看的。缺哪部、怎么办，横幅上都有
         showToast(payload.level || "info", payload.text || "", /需要 Deno/.test(payload.text) && parts?.on() ? FIX : undefined);
       } else if (type === "window.drag") {
         if (payload.active) boom.abort();
@@ -2127,6 +2144,7 @@
       } else if (type === "connection.state") {
         const wasDisconnected = !st.connected;
         st.connected = Boolean(payload.connected);
+        if (!st.connected) reunion?.forget();
         st.connectionError = st.connected ? "" : (payload.reason || "与本机桥的连接已断开");
         renderStageBanner();
         renderHeader();
@@ -2160,6 +2178,8 @@
           renderAll();
         } else if (name === "room.members") {
           if (Array.isArray(data.members)) st.room.members = data.members.slice();
+          reunion?.changed();
+          if (!showPlayerStage() && elLanding.querySelector(".yqk-reunion")) renderLanding();
           renderHeader();
           renderSideBody();
           hall?.update();
@@ -2190,6 +2210,7 @@
           renderSideBody();
         } else if (name === "room.disconnected") {
           st.room.syncText = "重连中…";
+          reunion?.forget();
           renderDeck();
           renderStageBanner();
           showToast("warn", data.message || "与房间断开连接，正在重连");
@@ -3046,13 +3067,16 @@
               tabsHtml +
               '<div class="yqk-list-head-ops">' +
                 (scope === "personal" ? findButton : "") +
-                (scope === "room" && st.room.ballot ? '<button type="button" class="yqk-btn sm ' + (st.room.ballot.phase === "open" ? "lit" : "quiet") + '" data-act="drawer-ballot" title="每人塞一部，一起投票选下一部">' + icon("vote", 14) + (st.room.ballot.phase === "open" ? "投票中" : "投票选片") + '</button>' : "") +
+                (scope === "room" && st.room.ballot?.phase === "open"
+                  ? '<button type="button" class="yqk-btn sm lit" data-act="drawer-ballot">' + icon("vote", 14) + '投票中</button>' : "") +
                 (hasHistory
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history" aria-expanded="' + st.historyExpanded + '">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
                   : "") +
                 (scope === "personal" && st.queue.items.length > 1
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
                   : "") +
+                (scope === "room" && st.room.ballot && st.room.ballot.phase !== "open"
+                  ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-ballot" aria-label="投票选片" title="投票选片 · 每人提名一部">' + icon("vote", 14) + '</button>' : "") +
                 '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + scope + '" title="' + (scope === "room" ? "房间回收站" : "回收站") + '">' +
                   icon("trash", 14) +
                   (trashCount > 0 ? '<span class="yqk-mini-badge yqk-num">' + trashCount + '</span>' : "") +
@@ -3060,6 +3084,7 @@
                 ((scope === "personal" && ability("folder_import")) || ability("webdav") ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-open" title="添加影片，能一次导入整个文件夹" aria-label="添加影片">' + icon("plus", 15) + '</button>' : "") +
               '</div>' +
             '</div>' +
+            (inRoom && scope === "room" ? reunion?.strip() || "" : "") +
             buildUnifiedPlaylistHtml(items, scope, { compact: false }) +
             '<div class="yqk-drop-hint">拖动条目排序或跨栏分享 · 拖入文件或按 Ctrl+V</div>' +
           '</section>'
@@ -3092,6 +3117,14 @@
       if (dock && elVideoSlot.parentElement !== dock) dock.append(elVideoSlot);
     }
 
+    /** 内容没变就不重写，免得手正按着的按钮被换掉，那一下白点。 */
+    function fillBanner(cls, html) {
+      elStageBanner.hidden = false;
+      elStageBanner.className = cls;
+      if (elStageBanner.firstElementChild?.yqkHtml === html) return;
+      elStageBanner.innerHTML = html;
+      elStageBanner.firstElementChild.yqkHtml = html;
+    }
     function renderStageBanner() {
       // 无论在播片还是在房间大厅，断线/陌生域名/失败/缺片/偏离房间都统一在这条横幅呈现
       if (!st.connected) {
@@ -3187,8 +3220,7 @@
           }
           return;
         }
-        elStageBanner.className = "yqk-stage-banner private";
-        elStageBanner.innerHTML =
+        fillBanner("yqk-stage-banner private",
           '<div class="yqk-banner-left">' +
             icon("lock", 14) +
             '<span><strong>只有你在看</strong> · 朋友看不到你当前影片</span>' +
@@ -3196,34 +3228,38 @@
           '<div class="yqk-banner-actions">' +
             '<button type="button" class="yqk-btn plain sm" data-act="drawer-share-current">' + icon("share", 13) + '分享到房间</button>' +
             '<button type="button" class="yqk-btn primary sm" data-act="room-back">回到房间</button>' +
-          '</div>';
+          '</div>');
         return;
       }
       if (st.room.active && st.room.untrusted) {
         const pending = st.room.untrusted;
-        elStageBanner.hidden = false;
-        elStageBanner.className = "yqk-stage-banner warn yqk-room-confirm";
-        elStageBanner.innerHTML =
+        fillBanner("yqk-stage-banner warn yqk-room-confirm",
           '<div class="yqk-banner-left">' + icon("shield", 15) +
             '<span>房间影片来自 <strong>' + esc(pending.host || "未知网站") + '</strong></span></div>' +
           '<div class="yqk-banner-actions">' +
             '<button type="button" class="yqk-btn plain sm" data-act="mode-solo">暂不播放</button>' +
             '<button type="button" class="yqk-btn primary sm" data-act="room-trust" data-id="' +
-              esc(String(pending.id)) + '" data-confirm="' + esc(pending.confirmation || "") + '">仅允许本条</button></div>';
+              esc(String(pending.id)) + '" data-confirm="' + esc(pending.confirmation || "") + '">仅允许本条</button></div>');
         return;
       }
       if (st.room.active && st.room.failed) {
-        elStageBanner.hidden = false;
-        elStageBanner.className = "yqk-stage-banner warn";
-        elStageBanner.innerHTML =
+        fillBanner("yqk-stage-banner warn",
           '<div class="yqk-banner-left">' + icon("alert", 15) + '<span>房间影片加载失败，请检查链接是否过期或需要登录</span></div>' +
-          '<div class="yqk-banner-actions"><button type="button" class="yqk-btn plain sm" data-act="room-back">重新加载</button></div>';
+          '<div class="yqk-banner-actions"><button type="button" class="yqk-btn plain sm" data-act="room-back">重新加载</button></div>');
+        return;
+      }
+      if (st.room.active && st.room.missingFile && offer?.token && offer.key === offerKey()) {
+        fillBanner("yqk-stage-banner yqk-offer",
+          '<div class="yqk-banner-left">' + icon("folder", 15) +
+            '<span>上次那个文件夹里有 <strong>第 ' + offer.episode + ' 集</strong>' + (offer.title ? '<small title="' + esc(offer.title) + '">' + esc(offer.title) + '</small>' : "") + '</span></div>' +
+          '<div class="yqk-banner-actions">' +
+            '<button type="button" class="yqk-btn plain sm" data-act="room-substitute" title="选一个别的版本，朋友看不到文件名"' + (picking || offer.busy ? " disabled" : "") + '>换一个…</button>' +
+            '<button type="button" class="yqk-btn primary sm" data-act="room-episode" title="用你自己的这一集跟着房间放，朋友看不到文件名"' + (picking || offer.busy ? " disabled" : "") + '>' + icon("play", 13) + (offer.busy ? "正在打开" : "放这一集") + '</button>' +
+          '</div>');
         return;
       }
       if (st.room.active && st.room.missingFile) {
-        elStageBanner.hidden = false;
-        elStageBanner.className = "yqk-stage-banner warn";
-        elStageBanner.innerHTML =
+        fillBanner("yqk-stage-banner warn",
           '<div class="yqk-banner-left">' +
             icon("alert", 15) +
             '<span>本机未找到房间影片：' + esc(st.room.missingFile) + '</span>' +
@@ -3234,7 +3270,7 @@
               ? '<button type="button" class="yqk-btn primary sm" data-act="room-substitute" title="选一个你自己的版本，朋友看不到文件名"' + (picking ? " disabled" : "") + '>' + icon("folder", 13) + '选择本机视频…</button>' : "") +
             (st.room.missingId && !st.room.loading && ability("webdav") && global.YqkVault
               ? '<button type="button" class="yqk-btn plain sm" data-act="drawer-vault" title="匹配私有片库里的版本">' + icon("lock", 13) + '从片库选</button>' : "") +
-          '</div>';
+          '</div>');
         return;
       }
       // 声音设备没反应时画面会跟着停住。恢复了自己撤掉，点过「知道了」这一部就不再提
@@ -3266,6 +3302,37 @@
           : /^STALE_/.test(err?.code) ? "房间已经换了影片，刚才选的没有用上" : err?.message || "没能打开这个文件，请换一个再试");
       } finally {
         picking = false;
+        renderStageBanner();
+      }
+    }
+
+    // 按集续配：上回自己挑过版本，下一集多半就在同一个文件夹里。找没找到由本机说了算，网页只拿到第几集和一张一次性的票
+    let offer = null;
+    const offerKey = () => st.room.active && st.room.missingId && !st.room.loading ? st.room.session + "/" + st.room.missingId : "";
+    async function lookOffer() {
+      const key = !destroyed && st.room.offered ? offerKey() : "";
+      if (!key) { if (offer) { offer = null; renderStageBanner(); } return; }
+      if (offer?.key === key) return;
+      const mine = offer = { key };
+      try {
+        const c = (await syncCall("room.episode_candidate", { room_session: st.room.session, room_item_id: st.room.missingId }))?.candidate;
+        if (offer !== mine || offerKey() !== key || typeof c?.token !== "string" || !Number.isInteger(c.episode)) return;
+        Object.assign(mine, { token: c.token, episode: c.episode, title: typeof c.local_title === "string" ? c.local_title.slice(0, 160) : "" });
+        renderStageBanner();
+      } catch (_) { /* 问不到就当没有，原来那几个按钮都还在 */ }
+    }
+    async function takeOffer() {
+      const mine = offer;
+      if (!mine?.token || mine.busy || mine.key !== offerKey()) return;
+      mine.busy = true;
+      renderStageBanner();
+      try {
+        const got = await syncCall("room.match_episode", { room_session: st.room.session, room_item_id: st.room.missingId, token: mine.token });
+        if (got?.substitute) showToast("ok", "正在打开第 " + mine.episode + " 集");
+      } catch (err) {
+        showToast("warn", /^STALE_/.test(err?.code) ? "刚才找到的那一集用不上了，可以自己选一个" : err?.message || "没能打开这一集，可以自己选一个");
+      } finally {
+        if (offer === mine) offer = { key: mine.key };        // 票只能用一次，用不上就回到自己选
         renderStageBanner();
       }
     }
@@ -3613,7 +3680,7 @@
               '<label for="yqk-create-room">房间名称</label>' +
               '<input id="yqk-create-room" class="yqk-input" maxlength="64" placeholder="例如：周五放映室" value="' + esc(st.room.name || "放映室") + '">' +
             '</div>' +
-            global.YqkNetwork.markup() +
+            global.YqkNetwork.markup(st.room.relayAvailable) +
             (st.playback.loaded && Number.isSafeInteger(st.playback.entry)
               ? '<label class="yqk-check"><input id="yqk-create-share" type="checkbox" data-entry="' +
                 st.playback.entry + '"><span>创建后分享《' + esc(st.playback.title || "当前影片") + '》' +
@@ -3632,7 +3699,7 @@
             '</div>' +
             '<div class="yqk-field">' +
               '<label for="yqk-join-invite">房间邀请</label>' +
-              '<input id="yqk-join-invite" class="yqk-input yqk-mono" maxlength="1024" placeholder="粘贴 YQK4- 开头的邀请" autocomplete="off" value="' + esc(d.invite || "") + '" required>' +
+              '<input id="yqk-join-invite" class="yqk-input yqk-mono" maxlength="1024" placeholder="粘贴 YQK4- 开头的邀请" autocomplete="off" spellcheck="false" required>' +
             '</div>' +
             '<p class="yqk-form-alert" role="alert"></p>' +
             '<div class="yqk-drawer-foot">' +
@@ -3670,7 +3737,7 @@
           (st.room.transport === "server"
             ? '<p class="yqk-drawer-note">邀请含独立服务端连接码，请仅私发给可信朋友。</p>' : "") +
           (st.room.invite
-            ? '<div class="yqk-invite-box"><span class="yqk-mono">' + esc(st.room.invite) + '</span></div>'
+            ? '<div class="yqk-invite-box"><span class="yqk-mono">' + (st.room.transport === "relay" || st.room.invite.startsWith("YQK4-relay") ? "已隐藏中继邀请，请仅复制给可信朋友。" : esc(st.room.invite)) + '</span></div>'
             : '<p class="yqk-drawer-note">暂无可复制的本机邀请。</p>') +
           '<div class="yqk-drawer-foot">' +
             '<button type="button" class="yqk-btn quiet sm" data-act="drawer-close">关闭</button>' +
@@ -3942,7 +4009,7 @@
       if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
       const nextKey = JSON.stringify([
         st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.type === "share" ? st.drawer.item_id : st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
-        st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.role, st.docked,
+        !!st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.role, st.docked,
         st.trash.scope, st.trash.personal.total, st.trash.room.total, st.trash.confirmClear,
         st.room.controlMode, st.room.isHost, st.room.discoverable, st.room.session,
       ]);
@@ -4135,7 +4202,7 @@
           const submit = createForm.querySelector('[type="submit"]');
           if (submit.disabled) return;
           const settings = global.YqkNetwork.read(createForm);
-          if (offers?.()) settings.discoverable = true;
+          if (["lan", "vpn"].includes(settings.mode) && offers?.()) settings.discoverable = true;
           submit.disabled = true;
           const label = submit.lastChild.textContent;
           submit.classList.add("yqk-connecting");
@@ -4165,9 +4232,11 @@
       const joinForm = container.querySelector("#yqk-form-join");
       if (joinForm) {
         const scan = nearby && nearby.join(joinForm, { call: syncCall, icon });
+        if (st.drawer.invite) joinForm.querySelector("#yqk-join-invite").value = st.drawer.invite;
+        const confirmed = global.YqkNetwork.bindInvitation(joinForm, st.room.relayAvailable);
         joinForm.addEventListener("submit", async function (e) {
           e.preventDefault();
-          if (joinForm.querySelector('[type="submit"]').disabled) return;
+          if (!confirmed() || joinForm.querySelector('[type="submit"]').disabled) return;
           const local = scan ? scan.read() : null;
           if (local === false) return;
           const nick = ((container.querySelector("#yqk-join-nick") || {}).value || "").trim();
@@ -4201,6 +4270,7 @@
             submit.classList.remove("yqk-connecting");
             submit.removeAttribute("aria-busy");
             submit.lastChild.textContent = label;
+            confirmed();
           }
         });
       }
@@ -4340,7 +4410,8 @@
             '</button>' +
           '</div>' +
         '</div>' +
-        '<div class="yqk-member-list">' + membersHtml + '</div>' + roomShows()
+        (st.room.relayStatus ? '<span class="yqk-relay-status" role="status">' + esc(global.YqkNetwork.relayText(st.room.relayStatus)) + '</span>' : "") +
+        '<div class="yqk-member-list">' + membersHtml + '</div>' + (showPlayerStage() ? reunion?.strip() || "" : "") + roomShows()
       );
     }
 
@@ -4707,6 +4778,7 @@
         return spot?.press(act.slice(5), id);
       }
       if (act.startsWith("ending-")) return ending?.press(act.slice(7));
+      if (act.startsWith("reunion-")) return reunion?.press(act.slice(8));
       if (act.startsWith("diary-")) return diary?.press(act.slice(6), id);
       if (act.startsWith("social-")) {
         dropToast(act);
@@ -5324,6 +5396,11 @@
             showToast("info", "正在重新扫描本地媒体文件夹…");
           } catch (err) { showToast("error", (err && err.message) || "重新扫描失败"); }
           return;
+        case "room-episode":
+          return takeOffer();
+        case "room-go-on":                                    // 朋友好了，接着一起放
+          if (!st.room.active || !canControlRoom()) return;
+          return client.request("control.play", { scope: "room" }).catch(err => showToast("warn", err?.message || "没能接着放"));
         case "room-substitute":
           await pickSubstitute();
           return;

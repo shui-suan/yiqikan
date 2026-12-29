@@ -15,6 +15,19 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
 }
+.net-options label:has([value="relay"]) { grid-column: 1 / -1; }
+.yqk-relay-check {
+  color: var(--yqk-text-secondary);
+  background: var(--yqk-accent-soft);
+  padding: 10px 12px;
+  border-radius: var(--yqk-radius-sm);
+  font-size: var(--yqk-fs-sm);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.yqk-relay-check label:not([hidden]) { display:flex; align-items:center; gap:6px; margin-top:6px; cursor:pointer; }
+.yqk-relay-check input { accent-color:var(--yqk-accent); margin:0; }
+.yqk-relay-status, .yqk-relay-check span { font-size:var(--yqk-fs-sm); color:var(--yqk-accent); }
 .net-options label { position: relative; cursor: pointer; min-width: 0; }
 .net-options input {
   position: absolute;
@@ -40,6 +53,7 @@
 }
 .net-options label:hover span { border-color: var(--yqk-accent-border); }
 .net-options input:focus-visible + span { outline: 2px solid var(--yqk-accent); }
+.net-options:has(input[value="relay"]:checked) + .net-fields { margin-top: 9px; }
 .net-fields .yqk-field { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
 .net-fields .yqk-input { color: var(--yqk-text); width: 100%; min-width: 0; }
 .net-fields select { text-overflow: ellipsis; cursor: pointer; }

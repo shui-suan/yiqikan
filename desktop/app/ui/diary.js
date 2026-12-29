@@ -11,7 +11,7 @@
   const two = n => String(n).padStart(2, "0");
   /** "2026-12-28" 拆成数。写坏了的当没有。 */
   const day = text => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(text || ""); return m ? { y: +m[1], m: +m[2], d: +m[3], w: (new Date(+m[1], m[2] - 1, +m[3]).getDay() + 6) % 7 } : null; };
-  const lasted = sec => { const m = Math.round((sec || 0) / 60); return m < 60 ? m + " 分钟" : Math.floor(m / 60) + " 小时" + (m % 60 ? " " + m % 60 + " 分" : ""); };
+  const lasted = sec => { const m = Math.round((sec || 0) / 60); return m < 1 ? "不到 1 分钟" : m < 60 ? m + " 分钟" : Math.floor(m / 60) + " 小时" + (m % 60 ? " " + m % 60 + " 分" : ""); };
   const clock = sec => { const s = Math.max(0, Math.floor(sec || 0)), h = Math.floor(s / 3600); return (h ? h + ":" + two(Math.floor(s / 60) % 60) : two(Math.floor(s / 60))) + ":" + two(s % 60); };
 
   /** able() 说播放端会不会收票；area() 是能盖住的那块；taken() 说别的大画面开着；redraw() 让首页的入口重画。 */
@@ -26,15 +26,18 @@
     shell.append(el);
     const $ = s => el.querySelector(s), quiet = global.matchMedia("(prefers-reduced-motion: reduce)"), find = $("input");
     let view = "month", month = null, months = [], stats = null, items = [], more = false, enabled = true, query = "", picked = "", full = null, opened = "", loading = false, failed = "", sure = false, seq = 0, step = 0, beat = 0, latest = null, typing = 0;
+    let period = "", recap = null;
+    const recapAble = () => st.player?.capabilities?.diary_recap === true;
     try { if (localStorage.getItem(KEY) === "wall") view = "wall"; } catch (_) { /* 只是记住习惯 */ }
 
     // ---------------------------------------------------------------- 取
     const whole = m => /^\d{4}-\d\d$/.test(m || "") ? m : null, thisMonth = () => { const d = new Date(); return d.getFullYear() + "-" + two(d.getMonth() + 1); };
     const sane = it => it && typeof it.id === "string" && day(it.date) && typeof it.title === "string";
-    function take(got) {
+    const rows = got => (Array.isArray(got?.items) ? got.items : []).filter(sane);
+    function take(got, list = rows(got)) {
       enabled = got?.enabled !== false;
       months = (Array.isArray(got?.months) ? got.months : []).filter(m => whole(m?.month)).sort((a, b) => a.month < b.month ? -1 : 1);
-      items = (Array.isArray(got?.items) ? got.items : []).filter(sane).sort((a, b) => (b.ended_at || 0) - (a.ended_at || 0) || (a.date < b.date ? 1 : -1));
+      items = [...new Map(list.map(it => [it.id, it])).values()].sort((a, b) => (b.ended_at || 0) - (a.ended_at || 0) || (a.date < b.date ? 1 : -1));
       more = Boolean(got?.has_more);
       stats = got?.stats || null;
       if (!query) month = whole(got?.month) || month || thisMonth();
@@ -44,11 +47,35 @@
       const mine = ++seq;
       loading = true; failed = ""; paint();
       try {
-        const got = await client.request("diary.list", query ? { query } : want.month || month ? { month: want.month || month } : {});
+        const what = query ? { query } : want.month || month ? { month: want.month || month } : {};
+        let got = await client.request("diary.list", what), list = rows(got), seen = got?.items?.length || 0;
         if (mine !== seq) return;
         if (want.month) month = want.month;
         take(got);
+        // 一条消息装不下的分几次要。先摆出来的不等，后到的补上
+        while (got?.has_more && seen && seen < 500) {
+          paint();
+          got = await client.request("diary.list", { ...what, offset: seen });
+          if (mine !== seq) return;
+          if (!got?.items?.length) break;
+          seen += got.items.length;
+          take(got, list = list.concat(rows(got)));
+        }
       } catch (err) { if (mine === seq) failed = err?.message || "票夹没能打开"; }
+      finally { if (mine === seq) { loading = false; paint(); } }
+    }
+    // 用所选月份所在的年份；整年统计交给播放端，不用分页的票面猜。
+    async function review(unit) {
+      if (!recapAble() || !month || opened || query || el.hidden || !["month", "year"].includes(unit)) return;
+      const mine = ++seq, value = unit === "year" ? month.slice(0, 4) : month;
+      clearTimeout(typing);
+      period = unit; recap = null; loading = true; failed = ""; paint();
+      try {
+        const got = await client.request("diary.recap", { period, value });
+        if (mine !== seq) return;
+        if (got?.period !== unit || got.value !== value || !Number.isInteger(got.stats?.sessions)) throw new Error("回顾还没准备好");
+        recap = got;
+      } catch (err) { if (mine === seq) failed = err?.message || "没能读取回顾"; }
       finally { if (mine === seq) { loading = false; paint(); } }
     }
     /** 首页那一条只要最近的一张。 */
@@ -144,8 +171,8 @@
       const said = m => m.kind === "resonance" ? "和" + crowd((m.peers || []).filter(n => peers.includes(n))).replace(/^$/, "朋友") + "同频" : m.note ? "高能：" + String(m.note).slice(0, 80) : "高能";
       const section = (title, html, cls = "") => html ? `<section class="${cls}"><h4>${title}</h4>${html}</section>` : "";
       return `<article class="dy-full" style="--c:${ink[1]};--deep:${ink[0]}">
-        <div class="dy-big"><div class="dy-main"><canvas data-art="${esc(it.id)}" aria-hidden="true"></canvas><div class="dy-face"><small>${esc([hour(it) && hour(it) + " 散场", it.room].filter(Boolean).join(" · "))}</small><h3>${esc(name)}</h3>${ep ? `<em>${esc(ep)}</em>` : ""}<div class="dy-with">${peers.slice(0, 5).map((n, i) => person(n, i % 2 ? "left" : "front", 52)).join("")}<span>和${esc(crowd(peers) || "朋友")}<small>一起看了 ${lasted(it.duration_s)}</small></span></div></div></div>
-          <div class="dy-stub"><small>${t.y} 年 ${t.m} 月</small><b>${t.d}</b><small>周${WEEK[t.w]} · ${peers.length > 1 ? peers.length + 1 + " 人场" : "双人场"}</small>${count(it, "resonance") ? `<u>${icon("beat", 14)}同频 ×${count(it, "resonance")}</u>` : ""}</div></div>
+        <div class="dy-big"><div class="dy-main"><canvas data-art="${esc(it.id)}" aria-hidden="true"></canvas><div class="dy-face"><small>${esc([hour(it) && hour(it) + " 散场", it.room].filter(Boolean).join(" · "))}</small><h3>${esc(name)}</h3>${ep ? `<em>${esc(ep)}</em>` : ""}<div class="dy-with">${peers.slice(0, 5).map((n, i) => person(n, i % 2 ? "left" : "front", 52)).join("")}<span>${peers.length ? "和" + esc(crowd(peers)) : "自己看的"}<small>${peers.length ? "一起" : ""}看了 ${lasted(it.duration_s)}</small></span></div></div></div>
+          <div class="dy-stub"><small>${t.y} 年 ${t.m} 月</small><b>${t.d}</b><small>周${WEEK[t.w]} · ${["单人场", "双人场"][peers.length] || peers.length + 1 + " 人场"}</small>${count(it, "resonance") ? `<u>${icon("beat", 14)}同频 ×${count(it, "resonance")}</u>` : ""}</div></div>
         ${full ? "" : '<p class="dy-wait" role="status">正在翻这一晚…</p>'}
         ${section("那晚的几个瞬间", marks.length ? `<div class="dy-line">${marks.map(m => `<i class="is-${m.kind === "resonance" ? "resonance" : "high"}" style="left:${(clamp(m.pos / long) * 100).toFixed(2)}%" title="${clock(m.pos)} ${esc(said(m))}"></i>`).join("")}</div><ul class="dy-when">${marks.slice(0, 8).map(m => `<li class="is-${m.kind === "resonance" ? "resonance" : "high"}"><b>${clock(m.pos)}</b>${esc(said(m))}</li>`).join("")}${marks.length > 8 ? `<li>还有 ${marks.length - 8} 个</li>` : ""}</ul>` : "")}
         ${section("散场时说的", cards.length ? `<div class="dy-said">${cards.map(c => `<blockquote data-mood="${Object.hasOwn(MOODS, c.mood) ? c.mood : "calm"}"><p>${esc(c.text.slice(0, 80))}</p><footer>${person(String(c.by || ""), FACE[c.mood] || "front", 40)}<span><b>${esc(String(c.by || "").slice(0, 32))}</b>${MOODS[c.mood] || ""}</span></footer></blockquote>`).join("")}</div>` : "")}
@@ -154,16 +181,47 @@
         <div class="dy-ops">${btn("copy", icon("copy", 15) + "复制成纪念", "big", ' title="里面没有昵称、房间名和网址"')}${btn("tear", sure ? "确定撕掉？" : "撕掉这张", sure ? "sure" : "")}</div></article>`;
     }
 
+    function recapCard() {
+      if (!recap) return '<p role="status" class="dy-wait">正在整理票根…</p>';
+      const { stats: s, top, labels, value, markdown } = recap;
+      if (!s.sessions) return empty(period === "year" ? "这一年还没有票" : "这个月还没有票", "回到票夹，翻到别的月份看看");
+      const [y, m] = value.split("-"), n = v => Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+      const when = y + " 年" + (m ? " " + Number(m) + " 月" : "");
+      const tags = (Array.isArray(labels) ? labels : []).slice(0, 2).map(t => `<span>${esc(String(t))}</span>`).join("");
+      const shared = !s.shared_sessions ? "这些场次都是自己看的" : s.shared_sessions === s.sessions
+        ? `这 ${s.sessions} 场都有朋友一起看` : `和朋友看了 ${n(s.shared_sessions)} 场 · ${lasted(n(s.shared_seconds))}`;
+      const peak = top?.title && n(top.resonance_count) ? `<div class="dy-peak">${icon("film", 19)}<span><small>同频最多</small><b>${esc(String(top.title))}</b></span><strong>${n(top.resonance_count)} 次</strong></div>` : "";
+      return `<article class="dy-recap" aria-label="${when}观影回顾">
+        <div class="dy-sky"><div>${when} · 观影回顾</div><h3>${lasted(n(s.seconds))}</h3><div>${shared}</div>
+          <div class="dy-tags">${tags}</div>
+          <svg class="dy-land" viewBox="0 0 480 200" aria-hidden="true">
+            <path fill="#fff9e0" d="M250 45l1 5 5 1-5 1-1 5-1-5-5-1 5-1zM291 22l1 3 3 1-3 1-1 3-1-3-3-1 3-1zM429 40l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+            <circle cx="312" cy="64" r="1.5" fill="#fff9e0"/><circle cx="403" cy="17" r="1" fill="#fff9e0"/>
+            <circle cx="374" cy="87" r="48" fill="#fff4be"/>
+            <path fill="currentColor" opacity=".4" d="M0 200Q110 181 148 147T244 122Q266 125 304 99T373 110Q428 145 480 86V200Z"/>
+            <path fill="currentColor" d="M0 197Q120 186 206 163T352 151Q430 96 480 100V200H0Z"/>
+            <path fill="currentColor" d="M378 150v-28l19-13 19 13v28zM426 125l10-31 10 31zM442 121l12-44 12 44z"/>
+            <path fill="#ffde83" d="M386 125h7v8h-7zM400 125h7v8h-7z"/>
+          </svg>
+        </div>
+        <div class="dy-counts">${[[s.nights, "晚"], [s.sessions, "场"], [s.resonance_count, "次同频"]].map(([v, unit]) => `<span><b>${n(v)}</b>${unit}</span>`).join("")}</div>
+        ${peak}
+        <div class="dy-ops">${btn("recap-copy", icon("copy", 15) + "复制回顾", "big", typeof markdown === "string" && markdown.trim() ? "" : " disabled")}<small>Markdown 格式 · 不含昵称和本机文件名</small></div>
+      </article>`;
+    }
     function bar() {
+      if (period) return btn("back", icon("back", 16) + "回到票夹", "dy-back") +
+        `<span class="dy-period">${[["month", "月度"], ["year", "年度"]].map(([id, word]) => btn("period", word, "", ` data-id="${id}" aria-pressed="${period === id}"`)).join("")}</span>`;
       if (opened) return btn("back", icon("back", 16) + "回到票夹", "dy-back");
       if (query) return `<b class="dy-found">${loading ? "正在找" : `找到 ${items.length}${more ? "+" : ""} 张`}</b>`;
       const at = months.findIndex(m => m.month === month), prev = months.filter(m => m.month < month).at(-1), next = months.find(m => m.month > month) || (month < thisMonth() ? { month: thisMonth(), nights: 0 } : null), [y, m] = (month || thisMonth()).split("-").map(Number);
       const go = (to, pic, word) => btn("month", icon(pic, 16), "ico", to ? ` data-id="${to.month}" title="${+to.month.slice(5)} 月${to.nights ? "，" + to.nights + " 晚" : ""}" aria-label="${word}"` : ` disabled aria-label="${word}"`);
-      const s = stats || {}, figures = [[s.nights || (at >= 0 ? months[at].nights : 0), "晚"], [s.films, "部"], [s.seconds > 0 ? Math.max(1, Math.round(s.seconds / 3600)) : 0, "小时"], [s.resonance, "次同频"]].filter(([n]) => n > 0);
+      const s = stats || {}, figures = [[s.nights || (at >= 0 ? months[at].nights : 0), "晚"], [s.films, "部"], s.seconds >= 3600 ? [Math.round(s.seconds / 3600), "小时"] : [Math.ceil((s.seconds || 0) / 60), "分钟"], [s.resonance, "次同频"]].filter(([n]) => n > 0);
       return `<span class="dy-month">${go(prev, "back", "上一个月")}<b>${y === new Date().getFullYear() ? "" : y + " 年 "}${m} 月</b>${go(next, "right", "下一个月")}</span><span class="dy-stats">${figures.map(([n, word]) => `<span><b>${n}</b>${word}</span>`).join("")}</span>`;
     }
     function body() {
       if (failed) return empty("没能打开", esc(failed), btn("again", "再试一次", "big"));
+      if (period) return recapCard();
       if (opened && (full || items.some(it => it.id === opened))) return inside();
       if (query) return items.length ? `<div class="dy-wall">${items.map(it => ticket(it)).join("")}</div>` : loading ? "" : empty("没找到", "试试片名里的一两个字，或者朋友的名字");
       if (!months.length && !items.length) return loading ? "" : empty("还没有票", enabled ? "在房间里和朋友看完一部，这里就会多一张。" : "自动收票关着。打开以后，和朋友看完一部就会多一张。");
@@ -173,13 +231,15 @@
     let shown = "";
     function paint() {
       if (el.hidden) return;
-      put($(".dy-views"), (opened ? "" : [["month", "calendar", "月历"], ["wall", "ticket", "票根"]].map(([id, pic, name]) => btn("view", icon(pic, 16), "ico", ` data-id="${id}" aria-pressed="${view === id && !query}" title="${name}" aria-label="${name}"`)).join("")) + btn("close", icon("close", 17), "ico", ' title="收起来 (Esc)" aria-label="收起来"'));
+      $(".dy-find").hidden = Boolean(period);
+      put($(".dy-views"), (opened || period ? "" : [["month", "calendar", "月历"], ["wall", "ticket", "票根"]].map(([id, pic, name]) => btn("view", icon(pic, 16), "ico", ` data-id="${id}" aria-pressed="${view === id && !query}" title="${name}" aria-label="${name}"`)).join("")) + btn("close", icon("close", 17), "ico", ' title="收起来 (Esc)" aria-label="收起来"'));
       put($(".dy-bar"), bar());
-      const box = $(".dy-body"), what = [opened, query ? "find" : view, month].join("/"), top = box.scrollTop;
+      const box = $(".dy-body"), what = [opened, query ? "find" : view, month, period].join("/"), top = box.scrollTop;
       put(box, body());
       box.classList.toggle("wait", loading && !opened);
       if (what !== shown) { shown = what; box.scrollTop = 0; } else box.scrollTop = top;
-      put($(".dy-foot"), opened ? "" : `<button type="button" class="dy-keep" data-act="diary-keep" role="switch" aria-checked="${enabled}"><span class="yqk-toggle ${enabled ? "yes" : ""}"><i></i></span>看完自动收进来</button>`);
+      const report = recapAble() && month && !query && !failed && months.length ? btn("recap", icon("film", 15) + "观影回顾", "dy-review", loading ? " disabled" : "") : "";
+      put($(".dy-foot"), opened || period ? "" : `<button type="button" class="dy-keep" data-act="diary-keep" role="switch" aria-checked="${enabled}"><span class="yqk-toggle ${enabled ? "yes" : ""}"><i></i></span>看完自动收进来</button>${report}`);
       dress();
     }
 
@@ -187,7 +247,7 @@
     function open(id) {
       clear?.();
       cut(area());                                           // 先定宽窄再露出来，搜索框才不会当着面缩一下
-      el.hidden = false; opened = ""; full = null; sure = false; failed = ""; query = find.value = "";
+      el.hidden = false; opened = period = ""; full = recap = null; sure = false; failed = ""; query = find.value = "";
       place(); paint(); laid();
       load().then(() => { if (id) show(id); });
       clearInterval(beat);
@@ -196,7 +256,7 @@
     function close() {
       if (el.hidden) return;
       fade?.(el);
-      el.hidden = true; seq++; clearInterval(beat); clearTimeout(typing); beat = 0; opened = ""; full = null; queue.length = 0;
+      el.hidden = true; seq++; clearInterval(beat); clearTimeout(typing); beat = 0; opened = period = ""; full = recap = null; queue.length = 0;
       laid(); redraw();
     }
     const cut = r => { el.classList.toggle("slim", r.width < 620); el.classList.toggle("short", r.height < 460); };
@@ -221,6 +281,16 @@
       if (op !== "tear" && sure) { sure = false; if (op !== "back" && op !== "close") paint(); }
       if (op === "show") return open(id);
       if (op === "close") return close();
+      if (op === "recap") return review("month");
+      if (op === "period" && period && id !== period) return review(id);
+      if (op === "again" && period) return review(period);
+      if (op === "back" && period) { period = ""; recap = null; return load(); }
+      if (op === "recap-copy" && recapAble() && typeof recap?.markdown === "string" && recap.markdown.trim()) {
+        // 只复制播放端生成的脱敏内容，票面片名可能是本机文件名。
+        try { await client.request("window.copy_text", { text: recap.markdown }); notify("ok", "已复制脱敏回顾"); }
+        catch (err) { notify("warn", err?.message || "没能复制回顾"); }
+        return;
+      }
       if (op === "back") { opened = ""; full = null; return paint(); }
       if (op === "again") return load();
       if (op === "view") { view = id; try { localStorage.setItem(KEY, id); } catch (_) { /* 只是记住习惯 */ } if (query) { query = find.value = ""; return load(); } return paint(); }
@@ -254,7 +324,7 @@
     el.addEventListener("keydown", e => {
       if (e.key === "Escape") {
         e.stopPropagation(); e.preventDefault();
-        if (e.target === find && find.value) { clearTimeout(typing); query = find.value = ""; load(); } else if (opened) press("back"); else close();
+        if (e.target === find && find.value) { clearTimeout(typing); query = find.value = ""; load(); } else if (opened || period) press("back"); else close();
       } else if (!opened && !query && e.target !== find && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         const b = el.querySelector(`[data-act="diary-month"]:${e.key === "ArrowLeft" ? "first" : "last"}-of-type:not(:disabled)`);
         e.stopPropagation(); if (b) { e.preventDefault(); press("month", b.dataset.id); }
@@ -265,7 +335,7 @@
 
     return { open, close, place, press, peek, get visible() { return !el.hidden; },
       /** Esc 一层层退：先从一张票退回票夹，再收起来。 */
-      back() { if (opened) press("back"); else close(); },
+      back() { if (opened || period) press("back"); else close(); },
       /** 首页上的一条。没有票的时候不出来。 */
       strip() {
         if (!able() || !latest) return "";
@@ -274,7 +344,7 @@
         return `<button type="button" class="mt-strip dy-strip" data-act="diary-show" title="和朋友一起看过的每一晚，只存在这台电脑">${icon("ticket", 16)}<b>票夹</b><small>${when}${latest.peers?.length ? "和" + esc(crowd(latest.peers)) : ""}看了《${esc(film(latest.title).name)}》</small></button>`;
       },
       get latest() { return latest; },
-      heard(type) { if (type !== "diary.updated") return; peek(); if (!el.hidden && !opened) load(); },
+      heard(type) { if (type !== "diary.updated") return; peek(); if (!el.hidden && !opened) { if (period) review(period); else load(); } },
       destroy() { clearInterval(beat); clearTimeout(typing); size.disconnect(); el.remove(); } };
   }
   global.YqkDiary = { create };
