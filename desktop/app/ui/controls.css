@@ -13,7 +13,7 @@
 .yqk-play-group .yqk-btn:focus-visible,
 #yqk-tools button[aria-pressed=true] {
   background: var(--yqk-accent-soft);
-  color: var(--yqk-accent);
+  color: var(--yqk-accent-text);
 }
 #yqk-tools, #yqk-meter {
   position: fixed;
@@ -38,7 +38,7 @@
   overflow: auto;
 }
 #yqk-tools > * { flex: none; }
-#yqk-tools small, #quality-rows { font-size: var(--yqk-fs-sm); color: var(--yqk-text-muted); }
+#yqk-tools small, #quality-rows { font-size: var(--yqk-fs-sm); color: var(--yqk-text-secondary); }
 #yqk-tools .tool-row {
   display: flex;
   align-items: center;
@@ -88,7 +88,7 @@
 #yqk-tools .tool-rates button { padding: 0; font-size: var(--yqk-fs-md); font-variant-numeric: tabular-nums; }
 #yqk-btn-volume.is-muted { color: var(--yqk-danger); background: var(--yqk-danger-soft); }
 #yqk-tools .tool-range { display: grid; grid-template-columns: 1fr auto; gap: 3px; font-size: var(--yqk-fs-sm); }
-#yqk-tools output { font-variant-numeric: tabular-nums; color: var(--yqk-accent); }
+#yqk-tools output { font-variant-numeric: tabular-nums; color: var(--yqk-accent-text); }
 #yqk-tools .tool-range input { grid-column: 1 / -1; }
 #quality-rows { display: grid; gap: 4px; }
 #yqk-tools .quality-note { font-size: var(--yqk-fs-xs); line-height: 1.55; color: var(--yqk-text-secondary); }
@@ -517,7 +517,7 @@
 .key-sheet { container: keys / inline-size; }
 .key-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 268px), 1fr)); gap: 6px 30px; }
 .key-group + .key-group { margin-top: 14px; }
-.key-group h4 { margin: 0 0 4px; font-size: var(--yqk-fs-sm); font-weight: 600; color: var(--yqk-accent); }
+.key-group h4 { margin: 0 0 4px; font-size: var(--yqk-fs-sm); font-weight: 600; color: var(--yqk-accent-text); }
 .key-group dl { margin: 0; }
 .key-group dl > div { display: grid; grid-template-columns: 99px minmax(0, 1fr); gap: 8px; align-items: center; min-height: 27px; padding: 2px 0; }
 .key-group dt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--yqk-text); }
@@ -535,7 +535,7 @@
   background: var(--yqk-surface-input);
   font: 500 11px/1 var(--yqk-font-sans);
 }
-.key-group :is(em, i) { font-style: normal; font-size: 11px; color: var(--yqk-text-muted); }
+.key-group :is(em, i) { font-style: normal; font-size: 11px; color: var(--yqk-text-secondary); }
 .key-group i { margin-inline: -2px; }
 .key-mouse { fill: none; stroke: currentColor; stroke-width: 1.4; opacity: .9; }
 .key-mouse > :first-child { fill: var(--yqk-accent); stroke: none; }
@@ -618,22 +618,26 @@
 #yqk-tools:has(> .tune-colors:not([hidden])) .tool-range input { grid-column: 2; grid-row: 1; width: 100%; min-width: 0; }
 #yqk-tools:has(> .tune-colors:not([hidden])) .tune-row { grid-template-columns: 39px minmax(0, 1fr); }
 #yqk-tools .tune-crop:not([hidden]) + .tune-tip { padding-bottom: 9px; border-bottom: 1px solid var(--yqk-line-subtle); }
-#yqk-tools .tune-shield { margin-left: auto; padding: 0 7px; height: 26px; font-size: var(--yqk-fs-sm); }
-.tune-shield kbd { padding: 0 4px; line-height: 15px; font: inherit; font-size: var(--yqk-fs-xs); border: 1px solid var(--yqk-line-strong); border-radius: 4px; }
+/* 护盾自成一颗，不然快捷键 X 和右边关闭的叉挨着，像两个关闭。 */
+#yqk-tools .tune-shield { margin-left: auto; padding: 0 5px 0 8px; gap: 5px; height: 26px; border-radius: 99px; background: var(--yqk-surface-pill); color: var(--yqk-text); font-size: var(--yqk-fs-sm); }
+#yqk-tools .tune-shield:hover:not(:disabled) { background: var(--yqk-surface-active); }
+.tune-shield kbd { min-width: 16px; box-sizing: border-box; padding: 0 4px; font: 600 var(--yqk-fs-xs)/15px var(--yqk-font-num); text-align: center; border: 1px solid var(--yqk-line-strong); border-radius: 5px; background: var(--yqk-surface-pill-active); color: var(--yqk-text-secondary); }
 .tune-moods { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; outline: none; }
 #yqk-tools .tune-moods button { flex-direction: column; min-width: 0; height: 49px; gap: 3px; padding: 3px; font-size: var(--yqk-fs-xs); }
 #yqk-tools :is(.tune-shield, .tune-moods button)[aria-pressed=true] {
-  background: var(--yqk-accent-soft); border-color: var(--yqk-accent); color: var(--yqk-accent); font-weight: 600;
+  background: var(--yqk-accent-soft); border-color: var(--yqk-accent); color: var(--yqk-accent-text); font-weight: 600;
 }
+#yqk-tools .tune-moods button:focus-visible { outline-offset: 0; }
 /* 同一片山和日落，只有四种暖冷明暗，不取片源作缩略图。 */
 .tune-moods button::before {
-  content: ""; width: 100%; height: 23px; border-radius: 5px;
+  content: ""; width: 100%; height: 23px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1); transition: filter var(--yqk-ease);
   background:
     linear-gradient(154deg, transparent 63%, var(--near, #225065) 64%),
     linear-gradient(21deg, var(--far, #518897) 37%, transparent 38%),
     radial-gradient(circle at 66% 43%, var(--sun, #fff3cd) 4px, transparent 4.6px),
     linear-gradient(var(--sky, #66a4ce), var(--light, #f7deb4) 86%);
 }
+.tune-moods button:hover::before { filter: brightness(1.07) saturate(1.08); }
 .tune-moods [data-value=night] { --sky: #3a355a; --light: #d88a79; --sun: #ffd79b; --near: #241f37; --far: #594061; }
 .tune-moods [data-value=film] { --sky: #b48050; --light: #ffe3a1; --sun: #fff4cc; --near: #503531; --far: #92513c; }
 .tune-moods [data-value=mono] { --sky: #666; --light: #e6e6e6; --sun: #fff; --near: #222; --far: #525252; }
@@ -645,7 +649,7 @@
 .tune-frame { grid-template-columns: 38px minmax(0, 1fr) 38px; }
 .tune-loop { grid-template-columns: 1fr 1fr 28px; }
 .play-box [data-tune=save-clip][hidden] { display: none; }
-.play-box [data-tune=save-clip] { color: var(--yqk-accent); background: var(--yqk-accent-soft); }
+.play-box [data-tune=save-clip] { color: var(--yqk-accent-text); background: var(--yqk-accent-soft); }
 :is(.tune-frame, .tune-loop) .yqk-btn { padding: 0; font-variant-numeric: tabular-nums; }
 /* 放在画幅侧上方，避开上下两条字幕及播控。宿主按固定矩形挖孔。 */
 #yqk-series:not([hidden]) {
@@ -654,14 +658,17 @@
   color: var(--yqk-text); background: var(--yqk-surface-card); border: 1px solid var(--yqk-line-strong);
   box-shadow: var(--yqk-shadow-pop); animation: yqkFadeIn .18s var(--yqk-curve-out);
 }
-#yqk-series .yqk-btn { padding: 0 7px; font-size: var(--yqk-fs-sm); }
-#yqk-series [data-skip=personal] { color: var(--yqk-accent); font-weight: 600; }
-#yqk-series [data-skip=dismiss] { color: var(--yqk-text-muted); font-size: 17px; }
+#yqk-series .yqk-btn { padding: 0 9px; font-size: var(--yqk-fs-sm); border-radius: 9px; color: var(--yqk-text); }
+#yqk-series .yqk-btn:focus-visible { outline-offset: -2px; }
+#yqk-series [data-skip=personal] { background: var(--yqk-accent-soft); color: var(--yqk-accent-text); font-weight: 600; }
+#yqk-series [data-skip=personal]:hover:not(:disabled) { background: var(--yqk-accent-hover); color: var(--yqk-accent-ink); }
+#yqk-series [data-skip=dismiss] { padding: 0; width: 26px; justify-content: center; color: var(--yqk-text-secondary); font-size: 17px; }
 @media (prefers-reduced-motion: reduce) { #yqk-series:not([hidden]) { animation: none; } }
 .series-setting { display: grid; gap: 10px; font-size: var(--yqk-fs-sm); }
-.series-setting b { color: var(--yqk-accent); }
-#yqk-tools .series-setting .tool-seg { grid-template-columns: repeat(4, 1fr); }
-#yqk-tools .series-setting .tool-seg button { padding: 0; }
+.series-setting b { color: var(--yqk-accent-text); font-size: var(--yqk-fs-base); }
+#yqk-tools .series-setting .tool-seg { grid-template-columns: repeat(4, 1fr); gap: 2px; }
+#yqk-tools .series-setting .tool-seg button { padding: 0; font-variant-numeric: tabular-nums; }
+#yqk-tools .series-setting .tool-seg button:not([aria-pressed=true], :hover) { background: none; }
 .series-setting button:disabled { opacity: .45; }
 .chap-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .chap-nav span { color: var(--yqk-text-secondary); font-size: var(--yqk-fs-sm); }

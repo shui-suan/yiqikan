@@ -2436,9 +2436,12 @@ check("主题配色在任何色相下都清楚，深浅两套都生效，数据�
       const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
       const probe = document.body.appendChild(document.createElement("i"));
       const light = name => {
-        probe.style.color = "var(--yqk-" + name + ")";
-        ctx.fillStyle = getComputedStyle(probe).color;
-        ctx.fillRect(0, 0, 1, 1);
+        // 写成 a+b 就是把半透明的 b 叠在 a 上。
+        for (const one of name.split("+")) {
+          probe.style.color = "var(--yqk-" + one + ")";
+          ctx.fillStyle = getComputedStyle(probe).color;
+          ctx.fillRect(0, 0, 1, 1);
+        }
         const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
@@ -2446,7 +2449,8 @@ check("主题配色在任何色相下都清楚，深浅两套都生效，数据�
       const low = {};
       for (let hue = 0; hue < 360; hue += 15) for (const vivid of [0, 1]) for (const wash of [0, 1]) {
         YqkAppearance.theme(document.documentElement, { hue, vivid, base: hue, wash });
-        for (const [a, b] of [["accent-ink", "accent"], ["accent", "bg"], ["accent", "surface-card"], ["private", "bg"], ["text", "surface-card-hover"], ["text-secondary", "surface-card"]]) {
+        for (const [a, b] of [["accent-ink", "accent"], ["accent", "bg"], ["accent", "surface-card"], ["private", "bg"], ["text", "surface-card-hover"], ["text-secondary", "surface-card"],
+          ["accent-text", "bg+accent-soft"], ["accent-text", "surface-side+accent-soft"], ["accent-text", "surface-card+accent-soft"]]) {
           const key = a + "/" + b;
           low[key] = Math.min(low[key] || 99, ratio(a, b));
         }
@@ -2455,6 +2459,7 @@ check("主题配色在任何色相下都清楚，深浅两套都生效，数据�
       return low;
     });
     assert(Object.values(weak).every(v => v >= 3.6) && weak["accent-ink/accent"] >= 4.2, mode + JSON.stringify(weak));
+    assert(Object.entries(weak).every(([key, v]) => !key.startsWith("accent-text") || v >= 4.5), "小字主色 " + mode + JSON.stringify(weak));
   }
 });
 

@@ -62,14 +62,15 @@ async def check(app):
     print("PASS open placement, rate menu, volume and brightness, wheel, mute and reset")
     # The key sheet sits in the middle of mpv's own window. Compare pixels near
     # its edges with the card colour: a missing cut-out would show the film.
+    # Sample inside the client area, a tall sheet has a scrollbar at its edge.
     press = "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))"
     await app.js(press)
     await app.until("!!find('#yqk-tools.is-keys .key-group')?.offsetWidth", 3)
     await asyncio.sleep(.5)
-    card = await app.js("""(()=>{const r=find('#yqk-tools').getBoundingClientRect(),v=find('#video-slot').getBoundingClientRect(),k=devicePixelRatio;
+    card = await app.js("""(()=>{const e=find('#yqk-tools'),r=e.getBoundingClientRect(),v=find('#video-slot').getBoundingClientRect(),k=devicePixelRatio;
         const c=document.createElement('canvas').getContext('2d');c.fillStyle=getComputedStyle(find('#yqk-tools')).backgroundColor;c.fillRect(0,0,1,1);
         return {ink:[...c.getImageData(0,0,1,1).data].slice(0,3),over:r.left>v.left&&r.right<v.right&&r.top>v.top,
-          at:[[r.left+6,r.top+r.height/2],[r.right-6,r.top+r.height/2],[r.left+r.width/2,r.top+6]].map(p=>p.map(n=>Math.round(n*k)))}})()""")
+          at:[[r.left+6,r.top+r.height/2],[r.left+e.clientLeft+e.clientWidth-5,r.top+r.height/2],[r.left+r.width/2,r.top+6]].map(p=>p.map(n=>Math.round(n*k)))}})()""")
     frame = app.shot()
     seen = [frame.at(*point) for point in card["at"]]
     assert card["over"] and all(max(abs(a - b) for a, b in zip(rgb, card["ink"])) <= 3 for rgb in seen), (card, seen)

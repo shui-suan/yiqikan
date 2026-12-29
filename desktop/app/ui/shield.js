@@ -10,7 +10,7 @@
     frame.innerHTML = ["top", "bottom", "nw", "ne", "sw", "se"].map(edge =>
       '<i class="rim-' + edge + '" aria-hidden="true" data-video-hole></i>').join("") +
       '<button type="button" data-act="shield" data-video-hole aria-label="关闭胆小鬼护盾" aria-keyshortcuts="X">' +
-      icon("shield", 15) + '<b>护盾中</b><span>按 X 解除</span></button>';
+      icon("shield", 15) + '<b>护盾中</b><span>按<kbd>X</kbd>解除</span></button>';
     shell.appendChild(frame);
     let job = null, dead = false;
     const closed = () => st.role === "player" ? st.playerVisible === false : !stage();

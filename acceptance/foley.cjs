@@ -142,7 +142,10 @@ test("影院拟音 · 设置与放映厅快捷同步，静音停掉余响，音�
   await p.locator("[data-act=drawer-settings]").first().evaluate(el => el.click());
   const setting = p.locator("[data-foley=prefs]");
   await setting.locator("[data-foley-switch]").click();
+  const rail = () => setting.locator("input").evaluate(e => [e.classList.contains("yqk-range"), e.style.getPropertyValue("--v")]);
+  assert.deepEqual(await rail(), [true, "35%"]);
   await setting.locator("input").fill("0");
+  assert.deepEqual(await rail(), [true, "0%"]);
   await p.waitForFunction(async () => (await prefs({})).foley_volume === 0);
   assert.equal(await p.evaluate(() => { gold(); return heard.length; }), 1);
   await setting.locator("input").fill("100");

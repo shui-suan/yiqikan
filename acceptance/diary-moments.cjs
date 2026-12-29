@@ -68,9 +68,21 @@ test("窄窗看票期间补图，取消无播放，确认只发送票号与原�
   await act(p, "open");
   await p.locator(".dy-when button").last().waitFor();
   await p.evaluate(() => fill(photo));
+  const stub = () => p.locator(".dy-stub").evaluate(e => {
+    const g = Object.assign(document.createElement("canvas"), { width:1, height:1 }).getContext("2d");
+    g.fillStyle = getComputedStyle(e).backgroundColor; g.fillRect(0, 0, 1, 1);
+    return [...g.getImageData(0, 0, 1, 1).data];
+  });
   await blue(p, ".dy-full");
+  const [red, green, sea] = await stub();
+  assert.ok(sea > red + 60 && sea > green + 40, "票根跟着剧照走：" + [red, green, sea]);
+  const chosen = () => p.evaluate(() => [".dy-line", ".dy-when"].flatMap(box => [...document.querySelectorAll(box + " .on")].map(e => e.className)));
+  assert.deepEqual(await chosen(), []);
   await p.locator(".dy-when [data-kind=resonance]").click();
+  await p.locator("[data-act=diary-stay]").waitFor();
+  assert.deepEqual(await chosen(), ["is-resonance on", "is-resonance on"], "时间轴和下面的时刻一起标出选中的那个");
   await act(p, "stay");
+  assert.deepEqual(await chosen(), []);
   assert.equal((await visits(p)).length, 1);
   await p.locator(".dy-when [data-kind=high]").click();
   await p.locator("[data-act=diary-revisit]").waitFor();
@@ -109,4 +121,25 @@ test("换页后迟到的查询不重开票、不触发播放", async t => {
   await p.locator(".dy-when button").first().waitFor();
   assert.equal(await p.locator("[data-act=diary-revisit]").count(), 0);
   assert.equal((await visits(p)).length, 0);
+});
+
+test("自动模式下播放窗变暗，票夹还是亮纸面，主色也用亮纸面那套", async t => {
+  const p = await ticket(t);
+  const look = (theme, role, tint = null) => p.evaluate(([theme, role, tint]) => {
+    const { mock, app } = YqkPreview;
+    app.setTheme(theme);
+    mock.hostEvent("window.presentation", { role, docked:"right", player_visible:true, panel_visible:true, wide:true });
+    mock.hostEvent("appearance.updated", { seekbar:null, theme:tint });
+    const of = el => ["--yqk-accent", "--yqk-accent-text", "--yqk-danger"].map(k => getComputedStyle(el).getPropertyValue(k).trim());
+    const el = document.querySelector("#yqk-diary");
+    return { dim:document.documentElement.classList.contains("yqk-dim"), paper:getComputedStyle(el).getPropertyValue("--bg").trim(), ink:of(el), shell:of(document.documentElement) };
+  }, [theme, role, tint]);
+  for (const tint of [null, { hue:62, vivid:.95, base:52, wash:.9 }]) {
+    const light = await look("light", "panel", tint), auto = await look("auto", "player", tint), dark = await look("dark", "player", tint);
+    assert.equal(auto.dim, true);
+    assert.deepEqual([auto.paper, auto.ink], [light.paper, light.ink]);
+    assert.deepEqual(auto.shell, dark.shell);
+    assert.notEqual(dark.paper, light.paper);
+    assert.deepEqual(dark.ink, dark.shell);
+  }
 });

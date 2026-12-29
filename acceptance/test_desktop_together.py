@@ -118,7 +118,8 @@ async def episodes(host, player, guest, viewer):
     """朋友没有这部：第一集自己挑，第二集点一下就接着放。"""
     root = Path(host.config).parent
     clip = Path(os.environ["YQK_CHECK_VIDEO"])
-    mine = root / "只有我知道的文件夹"
+    picked = os.environ.get("YQK_TEST_PICK")               # 隐身的测试宿主不弹窗口，路径由环境变量给
+    mine = Path(picked).parent if picked else root / "只有我知道的文件夹"
     mine.mkdir(exist_ok=True)
     for n in (1, 2):
         shutil.copyfile(clip, root / ("OwnersShow S01E%02d.mkv" % n))
@@ -132,7 +133,8 @@ async def episodes(host, player, guest, viewer):
     await host.until("room.members.some(m=>m.activity==='missing')", 6)
     await player.until("/阿蓝\\s*缺片/.test(%s)" % LABEL, 5)
     await click(guest, "[data-act=room-substitute]")
-    await rig.file_dialog(guest, mine / (MINE % 1))
+    if not picked:
+        await rig.file_dialog(guest, mine / (MINE % 1))
     await viewer.until("room.substitute && !room.missing && !room.loading && last.ready", 15)
     await host.js("hallCall('select',{id:%d})" % ids[2])
     where = "#yqk-stage-banner [data-act=room-episode]"

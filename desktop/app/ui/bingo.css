@@ -27,7 +27,9 @@
   cursor: pointer;
 }
 .bg-theme option { background-color: var(--yqk-surface-card); }
-.bg-bar .yqk-btn { color: var(--yqk-text-secondary); }
+.bg-bar .yqk-btn, .bg-foot .yqk-btn.quiet { color: var(--yqk-text-secondary); }
+.bg-foot .yqk-btn.quiet:hover:not(:disabled) { color: var(--yqk-text); }
+.bg-toolbar .bg-theme:focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 1px; }
 .bg-foot { margin-top: 10px; }
 .bg-foot .yqk-btn { height: 34px; }
 .bg-foot .primary { flex: 1; }
@@ -62,15 +64,19 @@
   box-shadow: 0 1px 2px #00000009;
   cursor: pointer;
   counter-increment: bingo;
+  transition: border-color var(--yqk-ease), background-color var(--yqk-ease), box-shadow var(--yqk-ease);
 }
-.bg-grid .bg-cell:hover { border-color: var(--yqk-accent-border); }
+.bg-grid .bg-cell:hover { border-color: var(--yqk-accent-border); box-shadow: 0 2px 7px #00000014; }
+.bg-grid button.bg-cell:focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 1px; z-index: 1; }
+.bg-grid button .bg-word { transition: scale .12s; }
+.bg-grid button:active .bg-word { scale: .95; }
 .bg-grid button::before {
   content: counter(bingo, decimal-leading-zero);
   position: absolute;
   top: 5px;
   left: 7px;
   font: 500 10px/1.1 var(--yqk-font-num, monospace);
-  color: var(--yqk-text-muted);
+  color: color-mix(in srgb, currentColor 58%, transparent);
 }
 .bg-grid .bg-cell[aria-pressed=true] {
   border-color: var(--yqk-accent-border);
@@ -97,19 +103,23 @@
   box-shadow: 0 1px 6px #ed982521;
 }
 .bg-grid .bg-cell.linked::after { content: "✦"; background: #edba50; color: #432800; }
+/* 改格子时字还在原来的位置，点进去不会跳一下。写满十六个字才跟着长高。 */
 .bg-grid textarea.bg-cell {
   display: block;
   margin: 0;
-  min-height: max(83px, 25cqw);
+  align-content: center;
+  field-sizing: content;
   resize: none;
   padding: 6px 4px;
   cursor: text;
   text-wrap: wrap;
-  border: 1px dashed var(--yqk-accent-border);
+  border: 1px dashed color-mix(in srgb, var(--yqk-accent) 46%, var(--yqk-line));
   user-select: text;
+  scrollbar-width: none;
 }
-.bg-grid textarea:focus { outline: 2px solid var(--yqk-accent); outline-offset: 0; }
+.bg-grid textarea:focus { outline: 2px solid var(--yqk-accent); outline-offset: 0; border-color: transparent; }
 .bg-grid .bg-cell[aria-invalid=true] { border-color: var(--yqk-danger); }
+.bg-grid textarea[aria-invalid=true]:focus { outline-color: var(--yqk-danger); }
 .bg-hint {
   padding: 7px 3px;
   border-radius: 9px;
@@ -124,6 +134,7 @@
 }
 .bg-win {
   font-size: 14px;
+  white-space: nowrap;
   background: linear-gradient(90deg, transparent, #ffc04429, transparent);
 }
 .bg-score { margin-top: 9px; }

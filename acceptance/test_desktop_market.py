@@ -15,6 +15,9 @@ from test_desktop_upgrade import call
 ROOT = Path(__file__).resolve().parents[1]
 BREAK = '[data-market-id="yiqikan.break"]'
 STYLE = '[data-market-id="yiqikan.danmaku"]'
+# 市场里有几位形象从仓库的索引里数，上新时不用来改这里。
+AVATARS = len({r["manifest"]["id"] for r in json.loads((ROOT / "market/index.v3.json").read_text(encoding="utf-8"))["releases"]
+               if r["manifest"]["kind"] == "avatar"})
 
 
 async def snap(page, name):
@@ -115,7 +118,7 @@ async def first(panel):
     await ready(panel, ".mk-card" + STYLE)
     assert not await panel.js("!!q('"+BREAK+"')")
     await turn(panel, "avatars")
-    await panel.until("document.querySelectorAll('.mk-tile img').length===7", 5)
+    await panel.until("document.querySelectorAll('.mk-tile img').length===%d" % AVATARS, 5)
     await turn(panel, "features")
     await ready(panel, BREAK)
     assert not await panel.js("!!q('"+STYLE+"')")

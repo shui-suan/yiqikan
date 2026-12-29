@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 
 import test_hall_peers as peers
-from test_desktop_market import button, open_market, ready, tap
+from test_desktop_market import AVATARS, button, open_market, ready, tap
 
 
 async def shot(page, name):
@@ -45,9 +45,9 @@ async def verify(host, player, guest, viewer):
         await watch(p)
         assert await p.js("room.art && !activeOutfits.length")
     await open_market(host, "avatars")
-    await host.until("document.querySelectorAll('.mk-tile img').length===7", 6)
-    for pid in ("yiqikan.capybara", "yiqikan.astronaut"):
-        await ready(host, f'.mk-tile[data-market-id="{pid}"] img')
+    await host.until("document.querySelectorAll('.mk-tile img').length===%d" % AVATARS, 6)
+    for name in ("capybara", "astronaut", "shiba", "redpanda", "penguin", "wizard"):
+        await ready(host, f'.mk-tile[data-market-id="yiqikan.{name}"] img')
     await tap(host, '[data-market-id="yiqikan.petal"]')
     await button(host, "install")
     await ready(host, "[data-mk=toggle]")

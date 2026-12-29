@@ -40,6 +40,8 @@
   --yqk-accent: #d96b38;
   --yqk-accent-hover: #c75c2a;
   --yqk-accent-ink: #fffdfa;
+  /* 主色写小字时用这个。浅底上主色本身太淡，深底上又偏暗，按钮和图标仍用主色。 */
+  --yqk-accent-text: #9c4216;
   --yqk-accent-soft: rgba(217, 107, 56, 0.11);
   --yqk-accent-border: rgba(217, 107, 56, 0.28);
 
@@ -143,6 +145,7 @@
   --yqk-accent: #e88954;
   --yqk-accent-hover: #f19a69;
   --yqk-accent-ink: #1e1109;
+  --yqk-accent-text: #f19a69;
   --yqk-accent-soft: rgba(232, 137, 84, 0.14);
   --yqk-accent-border: rgba(232, 137, 84, 0.32);
 
@@ -169,4 +172,13 @@
 
   --yqk-shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.28);
   --yqk-shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.44);
+}
+
+/* 票夹、散场墙和路线图是亮纸面，外壳在自动模式下变暗时它们不变，主色得跟着纸走。 */
+:root[data-theme="auto"].yqk-dim :is(#yqk-diary, #yqk-social),
+:root:is([data-theme="dark"], [data-theme="auto"].yqk-dim) #yqk-metro:not(.night) {
+  --yqk-accent: #d96b38;
+  --yqk-accent-text: #9c4216;
+  --yqk-accent-border: rgba(217, 107, 56, 0.28);
+  --yqk-danger: #c84a43;
 }

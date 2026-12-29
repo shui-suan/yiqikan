@@ -50,12 +50,23 @@ const sealed = ".sp-card:not(.opened)", open = ".sp-card.opened";
 test("聊天锁可选三种时间，命令不回落到聊天，提前拆封只走本机 op", async t => {
   const p = await room(t, true);
   await p.click(lock);
+  // 面板最窄时，开关、时间和单位也排在一行里。
+  for (const w of [324, 380]) {
+    await p.setViewportSize({width:w, height:720});
+    const [tops, spill] = await p.evaluate(() => {
+      const row = document.querySelector(".sp-compose"), mid = [...row.children].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => r.top + r.height / 2);
+      return [Math.max(...mid) - Math.min(...mid), row.scrollWidth - row.clientWidth];
+    });
+    assert(tops < 2 && spill <= 0, w + "：" + [tops, spill]);
+  }
+  await p.setViewportSize({width:320, height:720});
   await p.selectOption(".sp-compose select","at");
   await p.fill(".sp-compose input","01:23");
   await send(p,"灯塔上有两只鸟");
   await p.waitForSelector(sealed);
   assert(!(await p.innerHTML(box)).includes("两只鸟"));
   assert((await p.innerText(sealed)).includes("01:23"));
+  assert(await p.locator(sealed + " .sp-stamp > svg").evaluate(e => { const r = e.getBoundingClientRect(); return r.width === r.height && r.width >= 20; }), "封蜡是圆的");
   assert(await p.evaluate(() => document.querySelector(".sp-compose").hidden));
   await p.click('[data-act=spoiler-open]');
   await p.waitForSelector(open);
@@ -76,6 +87,13 @@ test("打板后的公共时间与散场由后端拆封，重放密封包不覆�
   await p.waitForSelector(sealed);
   assert(!(await p.innerHTML(box)).includes("不可见"));
   await p.evaluate(()=>{emitSeal({opened:true,text:"海边 <i>脚印</i>"});emitSeal({});});
+  // 拆封的动画只演一次，聊天重画后不再演。
+  assert.equal(await p.locator(open+".fresh").count(),1);
+  await p.evaluate(()=>update({chat:[...st.room.chat]}));
+  await p.locator('[data-tab="list"]').click();
+  await p.locator('[data-tab="room"]').click();
+  await p.waitForSelector(open);
+  assert.equal(await p.locator(".fresh").count(),0);
   assert((await p.innerText(open)).includes("<i>脚印</i>"));
   assert.equal(await p.locator(open+" i").count(),0);
   await p.click(lock);

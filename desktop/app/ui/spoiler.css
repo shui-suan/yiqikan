@@ -2,30 +2,44 @@
 .sp-compose, .sp-compose label, .sp-stamp { display: flex; align-items: center; gap: 5px; }
 .sp-compose[hidden], .sp-compose input[hidden] { display: none; }
 .sp-compose {
-  flex: none; margin: 3px var(--yqk-pad-side) 0; padding: 6px 8px; border-radius: 12px;
-  color: var(--yqk-text-secondary); background: var(--yqk-accent-soft); font-size: var(--yqk-fs-xs);
+  flex: none; margin: 3px var(--yqk-pad-side) 0; padding: 6px 10px 6px 9px; border-radius: 12px; container-type: inline-size;
+  color: var(--yqk-text-secondary); background: var(--yqk-accent-soft); font-size: var(--yqk-fs-xs); white-space: nowrap;
 }
-.sp-compose label { color: var(--yqk-accent); margin-right: auto; }
+.sp-compose label { color: var(--yqk-accent-text); font-weight: 600; margin-right: auto; }
+/* 面板窄时一行刚好放下，先省掉锁，再收输入框。 */
+@container (max-width: 236px) { .sp-compose label svg { display: none; } }
 .sp-compose input, .sp-compose select {
   height: 26px; border: 1px solid var(--yqk-line); border-radius: 7px; padding: 0 4px;
   font: inherit; color: var(--yqk-text); background: var(--yqk-bg);
 }
-.sp-compose input { width: 63px; text-align: center; user-select: text; font-variant-numeric: tabular-nums; }
+.sp-compose input { flex: 0 1 60px; width: 60px; min-width: 46px; box-sizing: border-box; text-align: center; user-select: text; font-variant-numeric: tabular-nums; }
 .sp-compose select { cursor: pointer; }
-.yqk-chat-form [data-act=spoiler-compose][aria-pressed=true] { color: var(--yqk-accent); background: var(--yqk-accent-soft); }
+.sp-compose :is(input, select):is(:hover, :focus) { border-color: var(--yqk-accent-border); }
+.sp-compose :is(input, select):focus-visible { outline: 2px solid var(--yqk-accent); outline-offset: 0; }
+.yqk-chat-form [data-act=spoiler-compose][aria-pressed=true] { color: var(--yqk-accent-text); background: var(--yqk-accent-soft); }
 .sp-compose:not([hidden]) + .yqk-chat-form { padding-top: 5px; }
 .sp-compose:not([hidden]) + .yqk-chat-form [data-act=dub-compose] { display:none; }
 .sp-msg { padding-inline: 2px; }
 .sp-msg .yqk-msg-sender { gap: 3px; margin-bottom: 4px; }
+.sp-msg .yqk-msg-sender span { color: var(--yqk-text-secondary); }
+.sp-msg.is-mine .yqk-msg-sender strong { color: var(--yqk-accent-text); }
 .sp-card {
-  padding: 7px 10px; border: 1px dashed color-mix(in srgb, var(--yqk-accent) 42%, var(--yqk-line)); border-radius: 12px;
+  padding: 6px 7px; border: 1px dashed color-mix(in srgb, var(--yqk-accent) 46%, var(--yqk-line)); border-radius: 12px;
   background: repeating-linear-gradient(125deg,transparent 0 5px,color-mix(in srgb,var(--yqk-accent) 4%,transparent) 5px 7px), var(--yqk-accent-soft);
 }
-.sp-stamp { color: var(--yqk-accent); font-weight: 500; font-size: var(--yqk-fs-xs); font-variant-numeric: tabular-nums; }
-.sp-stamp .yqk-btn { margin-left: auto; padding: 3px 6px; font-size: 11px; color: var(--yqk-text-secondary); background: var(--yqk-bg); }
-.sp-card.opened { background: var(--yqk-surface-input); border: 1px solid var(--yqk-line); }
-.sp-card.opened .yqk-msg-text { margin-top: 4px; color: var(--yqk-text); line-height: 1.6; }
+.sp-stamp { gap: 7px; min-height: 26px; color: var(--yqk-accent-text); font-weight: 600; font-size: var(--yqk-fs-xs); font-variant-numeric: tabular-nums; }
+.sp-stamp > span { min-width: 0; }
+/* 锁做成一枚封蜡。拆开以后只剩淡淡的印子。 */
+.sp-stamp > svg { flex: none; box-sizing: content-box; padding: 4px; border-radius: 50%; background: var(--yqk-accent); color: var(--yqk-accent-ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--yqk-accent) 22%, transparent); }
+.sp-stamp .yqk-btn { margin-left: auto; padding: 3px 9px; font-size: 11px; font-weight: 500; color: var(--yqk-text); background: var(--yqk-surface-pill-active); }
+.sp-stamp .yqk-btn:hover:not(:disabled) { color: var(--yqk-accent-ink); background: var(--yqk-accent-hover); }
+.sp-card.opened { padding: 6px 10px 9px 7px; background: var(--yqk-surface-input); border: 1px solid var(--yqk-line); }
+.sp-card.opened .sp-stamp > svg { background: var(--yqk-accent-soft); color: var(--yqk-accent-text); box-shadow: none; }
+.sp-card.opened .yqk-msg-text { margin: 3px 0 0 3px; color: var(--yqk-text); line-height: 1.6; }
+/* 只有刚拆开的这一下才动，切页回来重画时不再演一遍。 */
 @media (prefers-reduced-motion:no-preference) {
-  .sp-card.opened .yqk-msg-text { animation: sp-reveal .32s ease-out; }
-  @keyframes sp-reveal { from { opacity: 0; } to { opacity: 1; } }
+  .sp-card.fresh .yqk-msg-text { animation: sp-reveal .42s var(--yqk-curve-out); }
+  .sp-card.fresh .sp-stamp > svg { animation: sp-crack .36s var(--yqk-curve-out); }
+  @keyframes sp-reveal { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0); } }
+  @keyframes sp-crack { from { rotate: -28deg; scale: .72; } }
 }

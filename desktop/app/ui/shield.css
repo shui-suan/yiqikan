@@ -15,8 +15,13 @@
   color: #ffd5a2; font: inherit; font-size: 12px; cursor: pointer; pointer-events: auto;
 }
 #yqk-shield button:hover, #yqk-shield button:focus-visible { border-color: #ffd5a2; background: #51341e; }
-#yqk-shield button span { color: #edd0af; border-left: 1px solid #845c3f; padding-left: 7px; }
+/* 角标的外框就是宿主挖洞的边，焦点圈画在里面，画到外面会被切掉。 */
+#yqk-shield button:focus-visible { outline: none; box-shadow: inset 0 0 0 1px #ffd5a2; }
+#yqk-shield button b { font-weight: 600; }
+#yqk-shield button svg { color: #fcbe76; }
+#yqk-shield button span { display: inline-flex; align-items: center; gap: 4px; color: #edd0af; border-left: 1px solid #845c3f; padding-left: 8px; }
+#yqk-shield kbd { min-width: 15px; padding: 0 3px; border: 1px solid #a4714a; border-radius: 4px; background: #4a3222; color: #ffe3c0; font: 600 10.5px/14px var(--yqk-font-num, inherit); text-align: center; }
 #yqk-shield.small button { right: 10px; top: 43px; padding: 4px 8px; }
 #yqk-shield.small span, .locked #yqk-shield button { display: none; }
-.yqk-member-state.shielded { color: var(--yqk-accent); }
+.yqk-member-state.shielded { color: var(--yqk-accent-text); }
 @media (prefers-reduced-motion: reduce) { #yqk-shield:not([hidden]) { animation: none; } }

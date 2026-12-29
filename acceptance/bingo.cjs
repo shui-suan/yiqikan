@@ -56,14 +56,17 @@ test("四套题库各抽九格，不重样，改格时保留草稿并拦截隐�
     assert.notDeepEqual(before, after);
     assert.equal(new Set(after).size, 9);
   }
-  const before = await read();
+  const before = await read(), tall = () => p.locator(".bg-cell").evaluateAll(all => all.map(e => Math.round(e.getBoundingClientRect().height)));
+  const flat = await tall();
   await p.click("[data-bg=edit]");
+  assert.deepEqual(await tall(), flat, "点改格子时格子不长高");
   for (const bad of ["", "星".repeat(17), "第一行\n第二行", "<img>", "https://a.b", "abc／d", "口令", "123456789", before[1]]) {
     await p.fill(cell(0), bad);
     assert(await p.isDisabled(start), bad);
   }
   const good = "星".repeat(16);
   await p.fill(cell(0), good);
+  assert(await p.locator(cell(0)).evaluate(e => e.scrollHeight <= e.clientHeight), "十六个字都露在外面");
   await p.evaluate(() => update({ active:true }));
   assert.equal(await p.inputValue(cell(0)), good);
   await p.click("[data-bg=edit]");

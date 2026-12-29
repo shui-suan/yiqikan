@@ -88,9 +88,9 @@
       if (!result?.sent) throw Error("胶囊未送出，请稍后再试");
       if (rev === revision && input()?.value === raw) editing = false;
     }
-    function card(row) {
+    function card(row, fresh = false) {
       const title = row.at == null ? "片尾散场" : fmtTime(Math.ceil(row.at));
-      return '<div class="sp-card' + (row.opened ? ' opened' : '') + '" data-capsule="' + esc(row.id) + '">' +
+      return '<div class="sp-card' + (row.opened ? ' opened' : '') + (fresh ? ' fresh' : '') + '" data-capsule="' + esc(row.id) + '">' +
         '<div class="sp-stamp">' + icon(row.opened ? "unlock" : "lock", 13) +
         '<span>' + (row.opened ? "已拆封 · " + title : (row.at == null ? "片尾散场时" : "看到 " + title) + " 自动拆封") + '</span>' +
         (row.opened ? '' : '<button type="button" class="yqk-btn plain sm" data-act="spoiler-open" data-id="' +
@@ -118,7 +118,7 @@
           const box = el.closest(".yqk-messages"), follow = latest(box), before = el.offsetHeight;
           const above = el.getBoundingClientRect().bottom < box.getBoundingClientRect().top;
           const parent = el.parentElement;
-          el.outerHTML = card(old);
+          el.outerHTML = card(old, !quiet);
           if (follow) box.scrollTop = box.scrollHeight;
           else if (above) box.scrollTop += parent.lastElementChild.offsetHeight - before;
         }

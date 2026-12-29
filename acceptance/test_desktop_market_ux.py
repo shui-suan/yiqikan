@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from test_desktop_market import (BREAK, PUT, ROOT, action, button, change, drop_package,
+from test_desktop_market import (AVATARS, BREAK, PUT, ROOT, action, button, change, drop_package,
                                  key, open_market, pages, ready, released, rig, snap, tap, turn)
 from test_desktop_upgrade import call
 
@@ -37,7 +37,7 @@ async def small(panel):
     await open_market(panel)
     await inspect(panel, "home")
     await turn(panel, "avatars")
-    await panel.until("document.querySelectorAll('.mk-tile img').length===7", 5)
+    await panel.until("document.querySelectorAll('.mk-tile img').length===%d" % AVATARS, 5)
     await inspect(panel, "avatars")
     await turn(panel, "features")
     await inspect(panel, "features")
@@ -130,7 +130,7 @@ async def presets(panel, player):
     night, matcha = ('.mk-card[data-market-id="yiqikan.%s"]' % name for name in ("night", "matcha"))
     await turn(panel, "appearance")
     ids = await panel.js("Array.from(q('.mk-shelf').querySelectorAll('.mk-card[data-market-id]'), e=>e.dataset.marketId)")
-    assert ids == ["yiqikan.night", "yiqikan.matcha", "yiqikan.sakura", "yiqikan.ink", "yiqikan.velvet"], ids
+    assert ids == ["yiqikan." + name for name in ("night", "matcha", "sakura", "ink", "velvet", "amber-lounge", "midnight-jazz")], ids
     # Every card wears its own colours before anything is installed.
     inks = await panel.js("Array.from(q('.mk-shelf').querySelectorAll('.mk-card'), e=>getComputedStyle(e).getPropertyValue('--yqk-accent'))")
     assert len(set(inks)) == len(ids) + 1, inks

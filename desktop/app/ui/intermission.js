@@ -45,8 +45,12 @@
         "</div>";
     }
     function tick() {
-      const text = clock();
-      for (const el of shell.querySelectorAll("[data-rest-time]")) if (el.textContent !== text) el.textContent = text;
+      const text = clock(), all = active()?.total_ms;
+      const left = all > 0 ? Math.min(1, Math.max(0, (until - performance.now()) / all)).toFixed(3) : 0;
+      for (const el of shell.querySelectorAll("[data-rest-time]")) if (el.textContent !== text) {
+        el.textContent = text;
+        el.parentElement.style.setProperty("--rest", left);
+      }
     }
     function place() {
       const text = line();
@@ -59,6 +63,7 @@
       if (changed) {
         bar.dataset.key = text;
         bar.innerHTML = icon(returned ? "bell" : "cup",16) + text;
+        bar.style.removeProperty("--rest");
         bar.hidden = false;
         tick();
       }

@@ -64,9 +64,15 @@ test("放映厅快捷入口发起休息，暂停、本人回来、清脆单响�
   await p.waitForFunction(() => st.room.clock.paused && st.room.intermission?.total_ms===300000);
   await p.waitForSelector(top+" [data-rest=back]");
   assert.match(await p.innerText(top), /拿外卖/);
+  // 底色跟着剩下的时间往回收，顶上和面板里一样多；人回来就撤掉。
+  const sand = sel => p.locator(sel).evaluate(e => e.style.getPropertyValue("--rest")), first = Number(await sand(top));
+  assert(first > .98 && first <= 1, String(first));
+  await p.waitForFunction(v => document.querySelector("#yqk-intermission").style.getPropertyValue("--rest") < v, first);
+  assert.equal(await sand(panel+" .br-line"), await sand(top));
   assert.equal(await p.locator(top).evaluate(e=>e.hasAttribute("data-video-hole") && getComputedStyle(e).transform==="none"), true);
   await p.click(top+" [data-rest=back]");
   await p.waitForFunction(() => !st.room.intermission && st.room.clock.paused && heard.length);
+  assert.equal(await sand(top), "");
   assert.equal(await p.evaluate(() => heard.length===1 && heard[0][0]===860 && heard[0][1]===0 && heard[0][2]>.05 && heard[0][2]<.8), true);
   await p.click(top+" [data-act=room-go-on]");
   await p.waitForFunction(() => !st.room.clock.paused && document.querySelector("#yqk-intermission").hidden);

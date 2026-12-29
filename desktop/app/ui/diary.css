@@ -1,11 +1,11 @@
 /* 票夹。盖住画面的那块只能淡入，里面的票随便动。 */
 #yqk-diary {
-  --bg: #f6f3ec; --ink: #15171d; --soft: #6d7280; --card: #fff; --line: rgba(21, 23, 29, .12); --gold: #c98a10;
+  --bg: #f6f3ec; --ink: #15171d; --soft: #626875; --card: #fff; --line: rgba(21, 23, 29, .12); --gold: #b47c0c; --gold-text: #8f5f08;
   position: fixed; z-index: 23; overflow: hidden; isolation: isolate;
   display: grid; grid-template: "head opts" auto "bar bar" auto "body body" minmax(0, 1fr) "foot foot" auto / minmax(0, 1fr) auto;
   background: var(--bg); color: var(--ink); font-size: 14px; animation: yqkFadeIn .3s ease-out;
 }
-:root[data-theme="dark"] #yqk-diary { --bg: #11131a; --ink: #f4f3ee; --soft: #9198a8; --card: #1c202b; --line: rgba(244, 243, 238, .14); --gold: #ffc95c; }
+:root[data-theme="dark"] #yqk-diary { --bg: #11131a; --ink: #f4f3ee; --soft: #9198a8; --card: #1c202b; --line: rgba(244, 243, 238, .14); --gold: #ffc95c; --gold-text: #ffc95c; }
 #yqk-diary[hidden] { display: none; }
 /* 搜索和收起都在右上角，票夹开着时提示到下面来 */
 .yqk-shell.is-playing:not(.mini):has(> #yqk-diary:not([hidden])) > #yqk-notices { top: auto; bottom: calc(var(--deck-h, 120px) + 8px); }
@@ -41,9 +41,9 @@
 .dy-split { display: grid; grid-template-columns: minmax(0, 1.42fr) minmax(290px, 1fr); gap: 34px; height: 100%; }
 .dy-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: minmax(0, 1fr); gap: 7px; min-height: 0; }
 .dy-week { padding-bottom: 2px; color: var(--soft); font-size: 12px; text-align: center; }
-.dy-day { position: relative; display: block; box-sizing: border-box; min-width: 0; min-height: 0; padding: 6px 8px; border-radius: 11px; color: color-mix(in srgb, var(--ink) 34%, transparent); font: 600 13px/1.2 Bahnschrift, "Segoe UI", sans-serif; text-align: left; }
+.dy-day { position: relative; display: block; box-sizing: border-box; min-width: 0; min-height: 0; padding: 6px 8px; border-radius: 11px; color: color-mix(in srgb, var(--ink) 56%, transparent); font: 600 13px/1.2 Bahnschrift, "Segoe UI", sans-serif; text-align: left; }
 .dy-day:not(.has) { background: color-mix(in srgb, var(--ink) 3.5%, transparent); }
-.dy-day.now:not(.has) { color: var(--yqk-accent); box-shadow: inset 0 0 0 1.5px var(--yqk-accent); }
+.dy-day.now:not(.has) { color: var(--yqk-accent-text); box-shadow: inset 0 0 0 1.5px var(--yqk-accent); }
 #yqk-diary .dy-day.has { padding: 0; overflow: hidden; color: #fff; font: 700 15px/1 Bahnschrift, "Segoe UI", sans-serif; transition: transform .18s cubic-bezier(.2, 1.3, .4, 1), box-shadow .18s; }
 .dy-day.has canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
 .dy-day.has::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(#0008, transparent 46%); }
@@ -58,7 +58,7 @@
 
 /* 一张票：左边撕口上下各缺一个半圆 */
 .dy-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(312px, 1fr)); gap: 20px 24px; padding: 8px 4px 20px; }
-#yqk-diary .dy-ticket { --cut: 104px; display: block; width: 100%; padding: 0; color: var(--ink); text-align: left; rotate: var(--tilt); filter: drop-shadow(0 9px 14px #0c0e1624); transition: rotate .22s, translate .22s, filter .22s; }
+#yqk-diary .dy-ticket { --cut: 104px; display: block; width: 100%; padding: 0; border-radius: 14px; color: var(--ink); text-align: left; rotate: var(--tilt); filter: drop-shadow(0 9px 14px #0c0e1624); transition: rotate .22s, translate .22s, filter .22s; }
 #yqk-diary .dy-ticket:is(:hover, :focus-visible) { rotate: 0deg; translate: 0 -3px; filter: drop-shadow(0 16px 20px #0c0e1638); }
 .dy-paper { position: relative; display: grid; grid-template-columns: var(--cut) minmax(0, 1fr); min-height: 128px; overflow: hidden; border-radius: 14px; background: var(--card); mask: radial-gradient(circle at var(--cut) 0, #0000 8px, #000 8.6px), radial-gradient(circle at var(--cut) 100%, #0000 8px, #000 8.6px); mask-composite: intersect; }
 .dy-paper::after { content: ""; position: absolute; left: calc(var(--cut) - 1px); top: 15px; bottom: 15px; border-left: 2px dashed color-mix(in srgb, var(--card) 72%, transparent); }
@@ -66,38 +66,41 @@
 .dy-face { display: flex; flex-direction: column; min-width: 0; padding: 12px 14px 11px 18px; }
 .dy-face small { font-size: 12px; } .dy-face > b { display: -webkit-box; overflow: hidden; margin-top: 1px; font-size: 17px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .dy-face > em { color: color-mix(in srgb, var(--c) 58%, var(--ink)); font-size: 12.5px; font-style: normal; font-weight: 700; }
 .dy-with { display: flex; align-items: flex-end; gap: 3px; margin-top: auto; padding-top: 6px; color: var(--soft); font-size: 12.5px; } .dy-with > span { overflow: hidden; margin-left: 4px; text-overflow: ellipsis; white-space: nowrap; }
-.dy-marks { display: flex; flex-wrap: wrap; gap: 2px 11px; margin-top: 5px; color: var(--soft); font-size: 12px; } .dy-marks i { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-variant-numeric: tabular-nums; } .dy-marks .is-resonance { color: var(--gold); }
+.dy-marks { display: flex; flex-wrap: wrap; gap: 2px 11px; margin-top: 5px; color: var(--soft); font-size: 12px; } .dy-marks i { display: inline-flex; align-items: center; gap: 3px; font-style: normal; font-variant-numeric: tabular-nums; } .dy-marks .is-resonance { color: var(--gold-text); }
 .dy-more { padding: 0 4px 12px; font-size: 13px; text-align: center; }
 
 /* 点开的那一张 */
 .dy-full { display: grid; gap: 26px; max-width: 980px; margin: 0 auto; padding-bottom: 24px; }
 .dy-full section { min-width: 0; } .dy-full h4 { margin: 0 0 10px; font-size: 15px; font-weight: 800; } .dy-wait { margin: 0; }
 .dy-big { display: grid; grid-template-columns: minmax(0, 1fr) 176px; padding-top: 6px; filter: drop-shadow(0 20px 30px #0c0e1633); }
-.dy-main, .dy-stub { --n: 11px; background: var(--card); mask-composite: intersect !important; transition: transform .46s cubic-bezier(.5, 0, .9, .6), opacity .46s; }
+.dy-main, .dy-stub { --n: 11px; background: var(--card); mask-composite: intersect !important; transition: transform .46s cubic-bezier(.5, 0, .9, .6), opacity .46s, background-color .3s; }
 .dy-main { position: relative; display: grid; grid-template-columns: minmax(0, 43%) minmax(0, 1fr); min-height: 232px; overflow: hidden; border-radius: 20px 4px 4px 20px; mask: radial-gradient(circle at 100% 0, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 100% 100%, #0000 var(--n), #000 calc(var(--n) + .6px)); }
 .dy-main > canvas { width: 100%; height: 100%; }
 .dy-main .dy-face { padding: 22px 24px 20px 28px; } .dy-main h3 { margin: 4px 0 0; font-size: clamp(22px, 2.7vw, 36px); font-weight: 900; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .dy-main .dy-face > em { font-size: 16px; } .dy-main .dy-with { gap: 6px; padding-top: 16px; color: var(--ink); font-size: 15px; font-weight: 600; } .dy-main .dy-with > span { white-space: normal; } .dy-main .dy-with small { display: block; font-size: 13px; font-weight: 400; }
-.dy-stub { display: grid; align-content: center; justify-items: center; gap: 2px; border-left: 3px dashed var(--bg); border-radius: 4px 20px 20px 4px; background: var(--deep); color: #fff; mask: radial-gradient(circle at 0 0, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 0 100%, #0000 var(--n), #000 calc(var(--n) + .6px)); }
-#yqk-diary .dy-stub small { color: #ffffffb8; font-size: 13px; white-space: nowrap; } .dy-stub b { font: 700 76px/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: -.03em; } .dy-stub u { display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 3px 10px; border-radius: 99px; background: #ffc95c; color: #2a1c00; font-size: 13px; font-weight: 700; text-decoration: none; }
+.dy-stub { display: grid; align-content: center; justify-items: center; gap: 2px; border-left: 3px dashed var(--bg); border-radius: 4px 20px 20px 4px; background: color-mix(in oklab, var(--deep) 84%, #000); color: #fff; mask: radial-gradient(circle at 0 0, #0000 var(--n), #000 calc(var(--n) + .6px)), radial-gradient(circle at 0 100%, #0000 var(--n), #000 calc(var(--n) + .6px)); }
+#yqk-diary .dy-stub small { color: #ffffffe6; font-size: 13px; white-space: nowrap; } .dy-stub b { font: 700 76px/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: -.03em; } .dy-stub u { display: flex; align-items: center; gap: 4px; margin-top: 10px; padding: 3px 10px; border-radius: 99px; background: #ffc95c; color: #2a1c00; font-size: 13px; font-weight: 700; text-decoration: none; }
 .dy-stub svg { fill: currentColor; }
 .torn .dy-stub { transform: translate(46px, 96px) rotate(17deg); opacity: 0; } .torn .dy-main { transform: translate(-22px, 16px) rotate(-3.5deg); opacity: 0; }
 .dy-line { position: relative; height: 6px; margin: 14px 8px 16px; border-radius: 3px; background: var(--line); } .dy-line i { position: absolute; top: 50%; width: 14px; height: 14px; box-sizing: border-box; border: 3px solid var(--bg); border-radius: 50%; background: var(--yqk-accent); translate: -50% -50%; } .dy-line .is-resonance { width: 17px; height: 17px; background: var(--gold); }
 #yqk-diary .dy-line button { position: absolute; inset: -5px; width: auto; height: auto; border-radius: 50%; }
 #yqk-diary .dy-line i:has(button:hover) { box-shadow: 0 0 0 3px var(--line); z-index: 1; }
-#yqk-diary .dy-when button { border-radius: 9px; padding: 7px 10px; background: var(--card); text-align: left; overflow-wrap: anywhere; }
+#yqk-diary .dy-when button { border-radius: 9px; padding: 7px 11px; background: var(--card); text-align: left; overflow-wrap: anywhere; transition: box-shadow .15s, color .15s; }
 #yqk-diary .dy-when button:hover { color: var(--ink); box-shadow: 0 0 0 1px var(--yqk-accent); }
+#yqk-diary .dy-when .on button { color: var(--ink); box-shadow: 0 0 0 1.5px var(--yqk-accent); }
+.dy-line i { transition: box-shadow .15s; } .dy-line .on { z-index: 1; box-shadow: 0 0 0 3px var(--yqk-accent-border); }
 .dy-when li { max-width: 100%; }
 .dy-rewind:not(:empty) { margin-top: 14px; padding: 12px; background: var(--card); border-radius: 14px; scroll-margin: 16px; }
 .dy-rewind span { font-weight: 600; margin-right: auto; }
 .slim .dy-rewind:not(:empty) { display: grid; grid-template-columns: auto 1fr; gap: 5px; align-items: center; }
 .slim .dy-rewind :is(small, span) { grid-column: 1 / -1; font-size: 12px; }
 #yqk-diary.slim .dy-rewind button { padding: 9px 15px; justify-content: center; }
-.dy-when { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; color: var(--soft); font-size: 13px; list-style: none; } .dy-when b { margin-right: 6px; color: var(--yqk-accent); font: 700 14px/1 Bahnschrift, "Segoe UI", sans-serif; } .dy-when .is-resonance b { color: var(--gold); }
+.dy-when { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; color: var(--soft); font-size: 13px; list-style: none; } .dy-when b { margin-right: 6px; color: var(--yqk-accent-text); font: 700 14px/1 Bahnschrift, "Segoe UI", sans-serif; } .dy-when .is-resonance b { color: var(--gold-text); }
 .dy-said { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
 .dy-said blockquote { --mood: #5b687c; display: flex; flex-direction: column; justify-content: space-between; min-height: 132px; margin: 0; padding: 16px 16px 10px; border-radius: 18px; background: var(--mood); color: #fff; }
-.dy-said [data-mood="love"] { --mood: #ea3d64; } .dy-said [data-mood="laugh"] { --mood: #d9700c; } .dy-said [data-mood="moved"] { --mood: #3576e0; } .dy-said [data-mood="wow"] { --mood: #7a4fdd; } .dy-said [data-mood="think"] { --mood: #0f8a6b; }
-#yqk-diary .dy-said p { margin: 0; color: #fff; font-size: 18px; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; } .dy-said footer { display: flex; align-items: flex-end; gap: 7px; font-size: 12px; color: #ffffffd0; } .dy-said footer b { display: block; max-width: 110px; overflow: hidden; color: #fff; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+/* 颜色和散场墙是一套。这里字小，各压深一点。 */
+.dy-said [data-mood="love"] { --mood: #d32c53; } .dy-said [data-mood="laugh"] { --mood: #b05504; } .dy-said [data-mood="moved"] { --mood: #2f6bd0; } .dy-said [data-mood="wow"] { --mood: #7a4fdd; } .dy-said [data-mood="think"] { --mood: #0c7d61; }
+#yqk-diary .dy-said p { margin: 0; color: #fff; font-size: 18px; font-weight: 800; line-height: 1.4; overflow-wrap: anywhere; } .dy-said footer { display: flex; align-items: flex-end; gap: 7px; font-size: 12px; color: #fffffff0; } .dy-said footer b { display: block; max-width: 110px; overflow: hidden; color: #fff; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .dy-relay, .dy-ride { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .dy-relay li { padding: 9px 14px; border-radius: 12px; background: var(--card); box-shadow: inset 4px 0 0 var(--c); } .dy-relay b, .dy-ride b { display: block; font-size: 14px; } .dy-relay small, .dy-ride small { font-size: 12px; }
 .dy-ride { gap: 14px 0; padding-top: 4px; } .dy-ride li { position: relative; min-width: 96px; padding: 24px 20px 0 0; } .dy-ride li::before { content: ""; position: absolute; left: 6px; right: -6px; top: 7px; height: 5px; background: #ff6a26; } .dy-ride li:last-child::before { display: none; }

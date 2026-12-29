@@ -5,7 +5,7 @@
  */
 (function (global) {
   "use strict";
-  const { tone, art, inkOf, fit, bounds, doll, sheet, split, put, clamp } = global.YqkKit;
+  const { tone, canvas, art, inkOf, fit, bounds, doll, sheet, split, put, clamp } = global.YqkKit;
   const WEEK = "一二三四五六日", MOODS = { love: "喜欢", laugh: "笑了", moved: "感动", wow: "惊喜", think: "回味", calm: "平静" };
   const FACE = { love: "heart", laugh: "laugh", moved: "cry", wow: "shock", think: "front", calm: "clap" }, KEY = "yqk.diary.view";
   const two = n => String(n).padStart(2, "0");
@@ -132,10 +132,30 @@
       pumping = false;
     }
 
+    /** 有剧照的票，票根跟着剧照走：挑画面里最成片的那种颜色，深浅由样式定，白字总看得清。灰片子就是灰的。 */
+    const hues = new WeakMap();
+    function hueOf(img) {
+      if (hues.has(img)) return hues.get(img);
+      const g = canvas(24, 16).getContext("2d", { willReadFrequently: true }), bins = Array.from({ length: 12 }, () => [0, 0, 0]);
+      g.drawImage(img, 0, 0, 24, 16);
+      const d = g.getImageData(0, 0, 24, 16).data;
+      for (let i = 0; i < d.length; i += 4) {
+        const [r, v, b] = [d[i], d[i + 1], d[i + 2]].map(n => (n /= 255) <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4);
+        const l = Math.cbrt(.4122 * r + .5363 * v + .0515 * b), m = Math.cbrt(.2119 * r + .6807 * v + .1074 * b), s = Math.cbrt(.0883 * r + .2817 * v + .63 * b);
+        const x = 1.978 * l - 2.4286 * m + .4506 * s, y = .0259 * l + .7828 * m - .8087 * s, c = Math.hypot(x, y);
+        const bin = bins[Math.floor((Math.atan2(y, x) / Math.PI + 1) * 6) % 12];
+        bin[0] += c; bin[1] += x * c; bin[2] += y * c;
+      }
+      const [sum, x, y] = bins.reduce((a, b) => b[0] > a[0] ? b : a), got = sum / 384 < .008 ? "0.012 260" : `${Math.min(.16, Math.max(.07, Math.hypot(x, y) / sum * 1.4)).toFixed(3)} ${((Math.atan2(y, x) * 180 / Math.PI + 360) % 360).toFixed(0)}`;
+      hues.set(img, got);
+      return got;
+    }
     function artOn(c) {
       const it = rowFor(c.dataset.art); if (!it) return;
       const img = it.poster && pictures.get(it.id), d = Math.min(global.devicePixelRatio || 1, 2), w = c.clientWidth || 90, h = c.clientHeight || 90, key = [w, h, d, img ? 1 : 0, it.title].join();
       if (it.poster && !img && !waiting.has(it.id)) nearby.observe(c);
+      const card = img && c.closest(".dy-full, .dy-ticket");
+      if (card) { card.style.setProperty("--deep", `oklch(.52 ${hueOf(img)})`); card.style.setProperty("--c", `oklch(.6 ${hueOf(img)})`); }
       if (c.dataset.drawn === key) return;
       const blend = img && !quiet.matches && c.dataset.drawn && c.width === Math.round(w * d) && c.height === Math.round(h * d);
       c.dataset.drawn = key;
@@ -336,7 +356,8 @@
     function drawChoice() {
       const out = $(".dy-rewind");
       if (!out) return;
-      const prompt = choice && choice.id === opened;
+      const prompt = choice && choice.id === opened, marks = prompt ? moments(full) : [];
+      for (const b of el.querySelectorAll('[data-act="diary-moment"]')) { const m = marks[b.dataset.id]; b.parentElement.classList.toggle("on", !!m && m.pos === choice.pos && m.kind === choice.kind); }
       put(out, !prompt ? "" : choice.message ? `<small>${esc(choice.message)}</small>` :
         `<span>${st.room.active ? "只在自己这边播放" : "在本机找到原片"}</span>${btn("revisit", "从 " + clock(choice.pos) + " 重温", "big")}${btn("stay", "取消")}`);
     }

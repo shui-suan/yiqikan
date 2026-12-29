@@ -145,7 +145,7 @@
       if (!ready) return "";
       return `<div data-foley="${where}" class="yqk-foley" role="group" aria-label="影院拟音">
         <button class="yqk-btn plain sm" type="button" data-foley-switch aria-label="影院拟音" aria-pressed="${enabled}" title="开关影院拟音">${icon(level() ? "sound" : "muted", 16)}影院拟音</button>
-        <input data-foley-volume aria-label="影院拟音音量" type="range" min="0" max="100" step="1" value="${volume}" ${enabled ? "" : "disabled"}>
+        <input class="yqk-range" style="--v:${volume}%" data-foley-volume aria-label="影院拟音音量" type="range" min="0" max="100" step="1" value="${volume}" ${enabled ? "" : "disabled"}>
         <output class="yqk-num">${enabled ? volume + "%" : "已关"}</output>
       </div>`;
     }
@@ -154,6 +154,7 @@
         const input = el.querySelector("input"), btn = el.querySelector("button");
         input.disabled = !enabled;
         input.value = preview ?? volume;
+        input.style.setProperty("--v", input.value + "%");
         btn.setAttribute("aria-pressed", String(enabled));
         const sounding = String(!!level());
         if (btn.dataset.sounding !== sounding) {

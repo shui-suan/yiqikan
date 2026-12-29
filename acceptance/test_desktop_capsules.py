@@ -105,10 +105,12 @@ async def ticket(host, player, guest, viewer):
     await player.until(f"""q('{SAVE}:enabled')?.offsetWidth && q('.dy-full canvas[data-art="{key}"]')?.dataset.drawn?.split(',')[3]==='1'""", 7)
     await player.js("q('#yqk-toast [data-act=dismiss-toast]')?.click()")
     await snap(player, "电影票-详情与导出")
-    out = Path(host.config).parent / "暮色灯塔 同看.png"
+    target = os.environ.get("YQK_TEST_SAVE")               # 隐身的测试宿主不弹窗口，路径由环境变量给
+    out = Path(target) if target else Path(host.config).parent / "暮色灯塔 同看.png"
     assert not out.exists()
     await click(player, SAVE)
-    await rig.file_dialog(player, out)
+    if not target:
+        await rig.file_dialog(player, out)
     await player.until("document.body.innerText.includes('票图已保存')", 8)
     data = out.read_bytes()
     assert data.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack_from(">II", data, 16) == (1440, 864)
