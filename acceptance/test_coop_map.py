@@ -198,9 +198,19 @@ async def exercise(host, guest, owner, peer, voter, legacy, room, origin):
     assert "遗憾岔路" in report and "本场惊喜" in report and len(a._coop["path"]) == 5
     assert [step["kind"] for step in a._coop["path"]] == ["fork", "fork", "rest", "blind", "finale"]
     assert a._coop["path"] == b._coop["path"]
+    # Briefly loading each stop must not mint tickets. A shared reaction
+    # qualifies the finale and should preserve the whole route on both ends.
+    for player in (host, guest):
+        assert not player.journal.request("diary.list", {})["items"]
+    for player, sync in ((host, a), (guest, b)):
+        await submit(player, "plugin.call", plugin_id="sync", action="room.pulse",
+                     args={"room_session": sync._room_session, "kind": "tap"})
+    await until(lambda: all(p.journal.current["moments"] for p in (host, guest)))
     for player in (host, guest):
         archive = player.journal.request("diary.list", {})
-        assert any(item["marks"]["stops"] == 5 for item in archive["items"]), archive["stats"]
+        assert len(archive["items"]) == 1, archive["stats"]
+        assert archive["items"][0]["marks"]["stops"] == 5, archive["stats"]
+        assert archive["items"][0]["marks"]["resonance"] == 1, archive["stats"]
     print("PASS both local archives include the entire five-stop metro path")
     assert a._coop["path"][1]["skipped"] == [x if chosen == y else y]
     assert all(s not in report for s in ("http", ".mkv", "host", "guest", "sid-voter", a.sid, b.sid))
