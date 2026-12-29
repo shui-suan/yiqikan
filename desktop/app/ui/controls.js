@@ -358,6 +358,7 @@
       placeBoost();
     }
     function event(type, p) {
+      if (type === "preferences.updated" && menu === "keys") show("keys", true);
       if (type === "window.presentation") {
         // 放映窗刚露面，让人先看见上下栏和按钮在哪
         const appeared = p.player_visible && !wasVisible;
@@ -884,7 +885,7 @@
       let body;
       if (kind === "sleep") { timer.clear(); bedShape = ""; body = '<div class="sleep-box" tabindex="-1"></div>'; }
       else if (["marks", "chapters", "replay", "intro", "net"].includes(kind)) body = '<div class="' + kind + '-box" tabindex="-1"></div>';
-      else if (kind === "keys") body = window.YqkKeys.html({ seats: Boolean(hall()?.enabled), single: st.role === "combined" });
+      else if (kind === "keys") body = window.YqkKeys.html({ seekStep: st.prefs.seek_step, seats: Boolean(hall()?.enabled), single: st.role === "combined" });
       else if (kind === "rate") {
         if (!st.room.active) rateScope = "personal";
         const scopeBar = st.room.active
@@ -1125,9 +1126,9 @@
       clearTimeout(arrow.timer);
       arrow = null;
     }
-    const seekBy = (delta, personalOnly) => {
+    const seekBy = (delta, scope) => {
       const data = { pos: delta, mode: "relative" };
-      if (personalOnly) data.scope = "personal";
+      if (scope) data.scope = scope;
       return client.request("control.seek", data).catch(fail);
     };
 
@@ -1156,7 +1157,7 @@
       wake();
     }
     const mute = () => controls("mute", { muted: !st.playback.muted }).catch(fail);
-    function key(e) {
+    function key(e, { publicTrack, companion } = {}) {
       const k = e.key.toLowerCase();
       if (k === "g" && !st.locked && nitro?.on()) {
         if (!e.repeat) nitro.press();
@@ -1172,11 +1173,11 @@
         else if (k === "end") handleAction("ctrl-live");
         else notice("直播不能快进快退 · 按 End 回到最新画面");
       } else if (k === "arrowleft" || k === "arrowright") {
-        // Short press: 5 seconds. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
+        // Short press: configured seek step. Held for 350 ms: 2x (right) or 0.5x (left) until let go.
         if (!e.repeat && !arrow && st.playback.loaded) {
           const fast = k === "arrowright";
-          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false, personal: !!e.shiftKey,
-            valid: controlGuard() };
+          const a = arrow = { key: k, dir: fast ? 1 : -1, held: false,
+            scope: e.shiftKey ? "personal" : publicTrack ? "room" : null, valid: controlGuard(companion) };
           a.timer = setTimeout(() => {
             if (!a.valid()) return cancelArrow();
             a.held = true;
@@ -1395,7 +1396,7 @@
       const a = arrow;
       cancelArrow();
       if (a.held) endHold("key");
-      else if (a.valid()) seekBy(a.dir * 5, a.personal);
+      else if (a.valid()) seekBy(a.dir * st.prefs.seek_step, a.scope);
     }, { capture: true });
     // A key or button let go somewhere else must not leave the video running fast.
     const letGo = () => { cancelArrow(); endHold(); };

@@ -23,7 +23,7 @@ PY = [sys.executable, "-B", "-X", "utf8", "-u"]
 DEFAULT_TIMEOUT = 900  # The desktop-ui browser suite alone can take more than five minutes.
 GROUPS = ("core", "market", "room", "web", "player", "host", "single", "dual", "upgrade", "online")
 CORE = """room_live media_repair room_relay relay_service diary diary_posters diary_moments reunion episode_match presence watch_journal avatar ballot spire_map spire_client coop_map map_signals public_titles queue_titles social server_ops browser_send register_host local_tracks profile_backup doctor bili_parts bookmark_control bookmarks bridge buffered_until capacity catchup comments contention danmaku danmaku_session dock dock_loop
-components flat_series history hold host_resume library live loading netclient packaging panel_events personal_trash player_adapter preferences preview
+components flat_series history hold host_resume library live loading netclient packaging panel_events personal_trash queue_tidy room_next player_adapter preferences preview
 spotlight posters public_posters
 lan_rooms webdav private_library dav_queue dav_subtitles library_sites next_episode loudness
 public_list queue_labels quality recovery replay replay_format replay_session series series_queue room_actions room_clock room_files room_hall room_reports seek_burst seek_undo nitro sync_resilience room_diagnostics clean_test_dirs sync_buffer server_perf shortlinks sleep_timer auto_next audio_stall subtitle_room slow_media source_offset start_alignment substitute tracks local_inputs playback_tools verify"""
@@ -54,7 +54,7 @@ def programs(group, env):
         yield test("multi", "--strict")
     if group == "web":
         for name in ("bridge.test.mjs", "browser-send.test.mjs", "browser-panel.cjs", "desktop-ui.cjs", "remote-ui.cjs", "avatar-market.cjs",
-                     "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "together.cjs", "footprints.cjs", "diary-moments.cjs", "wave.cjs", "laser.cjs", "recap.cjs", "replay-studio.cjs"):
+                     "avatar-studio.cjs", "wardrobe.cjs", "hall-deck.cjs", "together.cjs", "footprints.cjs", "organize.cjs", "diary-moments.cjs", "wave.cjs", "laser.cjs", "recap.cjs", "replay-studio.cjs"):
             yield name, ["node", "--test", "--test-reporter=spec", "acceptance/" + name], {}
     if group == "player":
         yield "lua", [env["YQK_MPV"], "--no-config", "--idle=yes", "--vo=null", "--ao=null",
@@ -137,6 +137,7 @@ def programs(group, env):
         yield desktop("together")
         yield desktop("wave")
         yield desktop("moments")
+        yield desktop("ergonomics")
         yield desktop("relay")
         yield desktop("ending")
         yield desktop("spot")
@@ -146,6 +147,7 @@ def programs(group, env):
         yield desktop("local")
         yield desktop("subtitle_room")
     if group == "single":
+        yield "desktop_ergonomics_single", desktop("ergonomics", "--single")[1], {}
         yield accept("server_package")
         yield accept("portable_doctor")
         yield desktop("browse", "--zip")

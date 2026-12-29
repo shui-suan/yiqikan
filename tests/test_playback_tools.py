@@ -65,6 +65,50 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.b.mpv.command.assert_not_awaited()
         self.b.mpv.set.assert_not_awaited()
 
+    async def test_seek_step_and_rewind_flag_are_local_and_do_not_change_playback_policy(self):
+        async def prefs(**args):
+            return await self.b.command("desktop.preferences", args, "entry:desktop")
+
+        self.b.emit_entry = Mock()
+        defaults = dict(seek_step=5, rewind_seen=False)
+        self.assertEqual(await prefs(), defaults)
+        self.assertFalse(self.settings.exists())
+        self.b.emit_entry.assert_not_called()
+        await prefs(end="next", follow="always")
+        for seconds in (3, 5, 10, 15):
+            expected = dict(seek_step=seconds, rewind_seen=False)
+            self.assertEqual(await prefs(seek_step=seconds), expected)
+            self.b.emit_entry.assert_called_with("preferences.updated", expected)
+        self.assertEqual((self.b.end_pref, self.b.follow_pref), ("next", "always"))
+        self.b.mpv.command.assert_not_awaited()
+        self.b.mpv.set.assert_not_awaited()
+        await self.request("hwdec", mode="no")
+        await prefs(rewind_seen=True)
+        expected = dict(seek_step=15, rewind_seen=True)
+        self.assertEqual(PlaybackTools(self.b).desktop_preferences({}), expected)
+        self.assertEqual(json.loads(self.settings.read_bytes()), dict(v=1, hwdec="no", **expected))
+        self.assertEqual(await prefs(rewind_seen=False), dict(seek_step=15, rewind_seen=False))
+
+    async def test_invalid_or_remote_control_preferences_leave_storage_untouched(self):
+        self.settings.write_bytes(b'{"v":1,"hwdec":"no"}')
+        before = self.settings.read_bytes()
+        self.b.emit_entry = Mock()
+        for args in ([dict(seek_step=x) for x in (None, False, 0, 4, 3.0, "10", [], 16)] +
+                     [dict(rewind_seen=x) for x in (None, 0, 1, "true", {})] +
+                     [dict(seek_step=10, end="stay"), dict(rewind_seen=True, hwdec="no")]):
+            with self.assertRaises(BridgeError) as err:
+                await self.b.command("desktop.preferences", args, "entry:desktop")
+            self.assertEqual(err.exception.code, "BAD_REQUEST")
+        with self.assertRaises(BridgeError):
+            await self.b.command("desktop.preferences", {"seek_step": 3}, "entry:browser-ext")
+        self.b.emit_entry.assert_not_called()
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.settings.write_bytes(b'{"v":1,"hwdec":"no","seek_step":7}')
+        self.assertEqual(self.b.playback_tools.desktop_preferences({}), dict(seek_step=5, rewind_seen=False))
+        with self.assertRaises(BridgeError):
+            self.b.playback_tools.desktop_preferences({"rewind_seen": True})
+        self.assertEqual(json.loads(self.settings.read_bytes())["seek_step"], 7)
+
     async def test_decoder_local_preference_and_failed_save(self):
         await self.b.playback_tools.start()
         self.assertEqual(self.state["hwdec"], "auto-safe")

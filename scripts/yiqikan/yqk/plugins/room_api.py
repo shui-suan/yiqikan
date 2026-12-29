@@ -1166,10 +1166,30 @@ class RoomApi(RoomExtras):
 
     async def _do_move(self, args):
         self._require_control()
-        to = as_int(args.get("to"))
-        if to is None:
-            raise BridgeError("BAD_REQUEST", "位置不对")
-        self._tell({"t": "pl_move", "id": self._need_item(args)["id"], "to": to})
+        item = self._need_item(args)["id"]
+        if "after_current" in args:
+            # Use the complete local mirror, even if the UI loaded only one page.
+            self._check_session(args)
+            if args.keys() - {"room_session", "id", "after_current"}:
+                raise BridgeError("BAD_REQUEST", "请只选择一种片单排序方式")
+            current = self.current
+            if args["after_current"] != (None if current is None else str(current)):
+                raise BridgeError("STALE_ROOM", "房间已换片，请重新选择")
+            pos = self._index_of(current) if current is not None else -1
+            start = self._index_of(item)
+            if current is not None and pos < 0:
+                raise BridgeError("STALE_ROOM", "片单正在更新，请稍后再试")
+            if item == current or start == pos + 1:
+                raise BridgeError("BAD_REQUEST", "已在播放或已是下一部")
+            # Old servers consume the zero-based destination; newer ones
+            # resolve it again from the guarded selection at dispatch.
+            to = pos if start < pos else pos + 1
+            self._tell({"t": "pl_move", "id": item, "to": to, "after_current": current})
+        else:
+            to = as_int(args.get("to"))
+            if to is None:
+                raise BridgeError("BAD_REQUEST", "位置不对")
+            self._tell({"t": "pl_move", "id": item, "to": to})
 
     async def _do_next(self, args):
         self._step_room("pl_next", +1)

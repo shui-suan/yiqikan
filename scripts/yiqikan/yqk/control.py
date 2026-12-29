@@ -25,7 +25,7 @@ TOPIC = {"playback.updated": "playback", "queue.updated": "queue", "plugin.event
          "library.disconnected": "queue", "trash.updated": "queue",
          "state.snapshot": "plugins", "appearance.updated": "plugins", "sleep.updated": "playback",
          "ui.toast": "toast", "diary.updated": "history", "diary.reunion": "history",
-         "history.updated": "history", "bookmark.updated": "playback",
+         "history.updated": "history", "bookmark.updated": "playback", "preferences.updated": "playback",
          "replay.updated": "playback", "replay.cue": "playback", "spire.updated": "playback"}
 # A 64 KiB local JSON file can grow when encoded inside another JSON
 # message. This exception is never available to a room or a browser entry.
@@ -34,7 +34,7 @@ FILE_REQUESTS = ("replay.import", "replay.export", "queue.public.import")
 FILE_RESPONSES = ("replay.export", "queue.public.export", "queue.public.import")
 MAX_PENDING_BYTES = 1024 * 1024
 DESKTOP_EVENTS = ("diary.updated", "diary.reunion", "bookmark.updated", "replay.updated", "replay.cue", "spire.updated",
-                  "library.disconnected", "trash.updated")
+                  "library.disconnected", "trash.updated", "preferences.updated")
 
 
 def frame(obj):

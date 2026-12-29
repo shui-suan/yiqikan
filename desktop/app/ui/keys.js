@@ -15,10 +15,10 @@
   const GROUPS = {
     play: ["播放", [
       [["空格", "@left"], "暂停、继续"],
-      [["←", "→"], "退、进 5 秒"],
+      [["←", "→"], "退、进 {step} 秒"],
       [["~按住", "←", "→"], "慢放、加速，松开恢复"],
       [["~按住", "@left"], "2 倍速，松开恢复"],
-      [["Shift", "+", "←", "→"], "只动自己的进度，拖动也行"],
+      [["Shift", "+", "←", "→"], "只动自己 {step} 秒，拖动也行"],
       [["↑", "↓"], "音量，加 Shift 调亮度"],
       [["~滚动", "@wheel"], "左半边调亮度，右半边调音量"],
       [["M", "J", "V"], "静音、选字幕、开关弹幕"],
@@ -30,6 +30,7 @@
       [["N", "End"], "放下一集、直播回到最新"],
     ]],
     fine: ["细看", [
+      [["Ctrl", "+", "←", "→"], "聚焦进度条，跳到前后足迹"],
       [["PgUp", "PgDn"], "上一章、下一章"],
       [[",", "."], "退、进一帧，停下来看"],
       [["[", "]", "\\"], "循环的起点、终点，取消循环"],
@@ -56,11 +57,12 @@
     ]],
   };
   /** seats 是有没有放映厅。单窗口的 W 是宽屏。 */
-  function html({ seats, single }) {
+  function html({ seats, single, seekStep }) {
+    const step = [3, 5, 10, 15].includes(seekStep) ? seekStep : 5;
     const section = key => {
       const [title, rows] = GROUPS[key];
       return `<section class="key-group"><h4>${title}</h4><dl>${rows.map(([keys, text]) =>
-        `<div><dt>${keys.map(token).join("")}</dt><dd>${single && keys[0] === "W" ? "宽屏" : text}</dd></div>`).join("")}</dl></section>`;
+        `<div><dt>${keys.map(token).join("")}</dt><dd>${single && keys[0] === "W" ? "宽屏" : text.replace("{step}", step)}</dd></div>`).join("")}</dl></section>`;
     };
     const left = seats ? ["play", "fine"] : ["play"], right = seats ? ["hall", "window", "pages"] : ["fine", "window", "pages"];      // 两列差不多高
     return `<div class="key-sheet">${[left, right].map(list => `<div>${list.map(section).join("")}</div>`).join("")}</div>`;

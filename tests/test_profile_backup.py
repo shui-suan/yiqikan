@@ -74,6 +74,14 @@ class ProfileTests(unittest.TestCase):
                      "webview/Cookies", "debug.log", "desktop.json", "config.key"):
             self.write(name, {"cookie": "login-secret"})
 
+    def test_local_seek_and_rewind_preferences_round_trip(self):
+        name = "playback-preferences.json"
+        settings = dict(v=1, hwdec="auto-safe", seek_step=10, rewind_seen=True)
+        self.write(name, settings)
+        pb.backup(self.source, self.archive)
+        pb.restore(self.target, self.archive, confirm=True)
+        self.assertEqual(json.loads((self.target / name).read_bytes()), settings)
+
     def test_video_preset_round_trip_and_reader_floor(self):
         manifest = schema.package((ROOT / "market/packages/yiqikan.film/1.0.0.yqk.json").read_bytes())
         row = dict(state.make_release(manifest, "catalog"), enabled=False, grants=[], previous=None)
@@ -383,6 +391,8 @@ class ProfileTests(unittest.TestCase):
                            ("bookmarks.json", {"items": [{"note": "private"}]}),
                            ("track-preferences.json", {"v": 1, "path": "secret"}),
                            ("playback-preferences.json", {"v": 1, "hwdec": "unknown"}),
+                           ("playback-preferences.json", {"v": 1, "hwdec": "no", "seek_step": 20}),
+                           ("playback-preferences.json", {"v": 1, "hwdec": "no", "rewind_seen": 1}),
                            ("market/installed.json", {"revision": 1, "schema": 1, "installed": {"x": {}}}),
                            ("plugins/danmaku/settings.json", {"size": 800}),
                            ("plugins/sync/profile.json", {"name": "a", "password": "secret"}),

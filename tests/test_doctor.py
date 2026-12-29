@@ -75,6 +75,18 @@ class Doctor(unittest.TestCase):
         self.assertFalse(self.invoke("downgrade", "--target", "5", "--confirm")["changed"])
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_playback_preferences_accept_legacy_and_reject_invalid_steps_or_flags(self):
+        path = self.data / "playback-preferences.json"
+        self.assertEqual(d.playback(self.data)["status"], "ok")
+        self.assertFalse(path.exists())
+        for fields, ok in (({}, True), (dict(seek_step=3, rewind_seen=True), True),
+                           (dict(seek_step=12), False), (dict(rewind_seen="private-nickname"), False)):
+            self.write(path, dict(v=1, hwdec="no", **fields))
+            before = path.read_bytes()
+            check = self.invoke("check", code=1)["checks"]["playback"]
+            self.assertEqual(check["status"], "ok" if ok else "error")
+            self.assertEqual(path.read_bytes(), before)
+
     def test_diary_inventory_is_read_only_and_never_echoes_untrusted_fields(self):
         self.assertEqual(d.diary(self.data)["items"], 0)
         self.assertEqual(self.files(), {})

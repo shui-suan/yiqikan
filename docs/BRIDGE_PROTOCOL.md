@@ -115,6 +115,8 @@
 | `queue.remove` | 本机 | `{ "id": "it_001" }` | 从个人队列删除指定项（`standby` 与 `live` 态均可操作）。 |
 | `queue.move` | 本机 | `{ "id": "it_001", "to": 0 }` | 调整个人队列顺序。 |
 | `queue.next` / `queue.prev` | 本机 | `{}` | 切个人队列下一项 / 上一项。 |
+| `queue.play_next` | 本机桌面 | `{id,current_id}` | 移到当前条目之后，未播放传 `current_id:null` 移到队首。 |
+| `queue.tidy` | 本机桌面 | `{op:"preview"}` 等 | 整份个人片单的整理预览、移入回收站和批次撤销。 |
 | `queue.clear` | 本机 | `{}` | 清空个人队列（`standby` 与 `live` 态均可操作）。 |
 | `history.list` | 桌面 | `{ "limit?": 20 }` | 本机观看历史，最多 50 条，按最后观看时间排序。返回 `{ "enabled", "items": [{ "id", "title", "kind", "host?", "pos", "dur", "updated", "done" }] }`，不含目录和完整网址。本机文件标题同桌面个人片单。只存在本机数据目录的 `history.json`，不进房间。 |
 | `history.resume` | 桌面 | `{ "id": "h_…", "trust_once?", "trust_host?" }` | 从记录位置往前 2 秒接着放（看完的从头放），语义同 `open`，不加进片单，域名确认规则也和 `open` 一样。 |
@@ -920,7 +922,16 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 - 战报仅使用通过白名单的公开短片名。本地文件、标记 `local_no_export` 的条目、无法匹配及不合规的标题显示「影片已隐藏」。战报无链接、路径、原始 ID 和投稿人。使用纯文本展示，分享前由用户核对内容。
 - 碰到 `STALE_ROOM` 或 `STALE_SPIRE` 请重新读取状态并让用户确认。`SPIRE_ACTIVE` 表示已有未完成的路线。`SPIRE_PHASE` 表示阶段不符，`SPIRE_SPECTATOR` 表示本轮旁观，`SPIRE_EMPTY` 表示还缺票或盲盒候选，`SPIRE_FULL` 表示达到投稿限制。`NO_SPIRE` 时隐藏联机入口。`SPIRE_MISSING` 表示影片不再可用。`PLAYLIST_FULL` 时先腾出空间，再由房主确认。服务器会再次校验权限与状态。
 
+## 排到下一部与批量整理
+
+- `queue.play_next` 只调整原始片单顺序。`current_id` 取实际正在播放的个人条目 ID，跟随房间时传 `null`。返回 `{rev,moved:true,to}`，位置从 0 起算。目标是当前项或已在指定位置时拒绝操作，当前项改变时返回 `STALE_QUEUE`。
+- 房间沿用 `plugin.call` 的 `sync` 插件。`room.move` 传 `{room_session,id,after_current}`，`id` 为数字，`after_current` 为当前房间条目 ID 的十进制字符串或空闲时的 `null`。插件校验会话、控制权和当前项，用完整片单计算位置。线上的 `pl_move` 同时携带旧版 `to` 及数字或 `null` 的 `after_current`。新服务端复核锚点并按最新顺序计算插入位置，忽略过时操作。旧服只能按收到的 `to` 移动。普通拖动仍用原来的 `{id,to}`。
+- `queue.tidy {op:"preview"}` 返回 `{token,played,duplicates,groups,played_evict,duplicates_evict,clear_evict}`。前两个计数是可移除条目数，`groups` 是重复组数，`*_evict` 是各操作预计挤出的旧回收记录数。`played` 表示实际播过，未必到达片尾。查重沿用 `same_media`，临时片库条目不参与查重。两项都保留当前影片。
+- `queue.tidy {op:"apply",mode:"played"|"duplicates",token}` 在写锁内复核预览。成功返回 `{rev,count,undo}`，仅将该批移入个人回收站。`queue.tidy {op:"undo",undo}` 在同一进程内按原槽位整批恢复，返回 `{rev,count}`。凭证不含明文路径或链接。预览过时或回收站批次改变时返回 `STALE_QUEUE`，需重新预览或到回收站逐条恢复。若空间不足以容纳本批，返回 `QUEUE_FULL`，片单不变。
+
 ## 播放功能与兼容
+
+桌面端用 `desktop.preferences {}` 查询 `{seek_step,rewind_seen}`，写入时只传变动字段，与原有 `end` 和 `follow` 分开发送。`seek_step` 只接收整数 3、5、10、15，默认 5。`rewind_seen` 只接收布尔值，默认 `false`。写入后通过本机 `preferences.updated` 通知两个窗口。两项与 `hwdec` 共用 `playback-preferences.json`，纳入离线体检和个人资料备份，不发往房间。
 
 以下为 v0.17.0 Windows 桌面接口。新页面从 `hello.snapshot.player.capabilities` 逐项判断。无字段即隐藏，外部播放器不按引擎名猜功能。硬解配置和音频输出设备可无片调用。其余播放请求带当前 `playback.entry` 整数，换片后丢弃旧响应，`STALE_MEDIA` 时刷新，勿重发旧条目的操作。
 

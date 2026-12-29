@@ -1067,8 +1067,10 @@ class Bridge:
             self._settle(ld, BridgeError("LOAD_FAILED", why, interrupted=True))
 
     async def _personal_removed(self, item_id):
-        """Run only after the store commits. None means the whole list."""
+        """After the store commits: one ID, a tidy batch, or None for the whole list."""
         def removed(uid):
+            if isinstance(item_id, frozenset):
+                return uid in item_id
             return uid is not None and (item_id is None or item_id == uid)
 
         if removed(self._short_item_id):
@@ -1860,6 +1862,13 @@ class Bridge:
                 self._titles.room_request(p, method, args)
             return result
         if kind == "desktop.preferences" and origin == "entry:desktop":
+            if not payload or "seek_step" in payload or "rewind_seen" in payload:
+                if "yiqikan-desktop-" not in str(self.mpv.path):
+                    raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
+                result = self.playback_tools.desktop_preferences(payload)
+                if payload:
+                    self.emit_entry("preferences.updated", result)
+                return result
             end, follow = payload.get("end", "stay"), payload.get("follow", "ready")
             if end not in ("stay", "next", "compact") or follow not in ("manual", "always", "ready"):
                 raise BridgeError("BAD_REQUEST", "不支持的片尾或跟随设置")
@@ -1901,6 +1910,18 @@ class Bridge:
             self._library_reads.add(task)
             task.add_done_callback(self._library_reads.discard)
             return task
+        if kind in ("queue.play_next", "queue.tidy"):
+            if origin != "entry:desktop" or "yiqikan-desktop-" not in str(self.mpv.path):
+                raise BridgeError("FORBIDDEN", "只能从本机桌面播放器整理片单")
+            if kind == "queue.play_next":
+                res = self.store.play_next(payload, self.item_id)
+            else:
+                res, removed = self.store.tidy(payload, self.item_id)
+                if removed:
+                    await self._personal_removed(removed)
+            if "rev" in res:
+                self._queue_changed()
+            return res
         if kind in queue_store.TRASH_REQUESTS:
             if origin != "entry:desktop":
                 raise BridgeError("FORBIDDEN", "只能从本机播放器管理回收站")

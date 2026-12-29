@@ -68,6 +68,7 @@
       docked: "right",
       panelVisible: true,
       prefs: { end: "stay", follow: "ready" },
+      controls: { seek_step: 5, rewind_seen: false },
       sleep: { rev: 0, active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false },
       voice: 1,
       captions: { visible: true, delay: 0, id: 1 },
@@ -863,6 +864,18 @@
         emit("window.presentation", { fullscreen: sim.fullscreen, wide: sim.wide, pip: sim.pip, role: sim.role, docked: sim.docked });
         return { enabled: !!p.enabled };
       }
+      if (type === "desktop.preferences") {
+        if (Object.keys(p).some(k => !(k === "seek_step" || k === "rewind_seen")) ||
+            ("seek_step" in p && ![3, 5, 10, 15].includes(p.seek_step)) ||
+            ("rewind_seen" in p && typeof p.rewind_seen !== "boolean")) {
+          throw { code: "BAD_REQUEST", message: "请检查快进步长和回看提示设置" };
+        }
+        if (Object.keys(p).length) {
+          Object.assign(sim.controls, p);
+          emit("preferences.updated", { ...sim.controls });
+        }
+        return { ...sim.controls };
+      }
       if (type === "window.preferences") {
         if (["stay", "compact", "next"].indexOf(p.end) >= 0) sim.prefs.end = p.end;
         if (["ready", "always", "manual"].indexOf(p.follow) >= 0) sim.prefs.follow = p.follow;
@@ -1206,6 +1219,50 @@
         return { ids: ids, deduped: [], total: sim.queue.length, rev: sim.queueRev };
       }
 
+      if (type === "queue.play_next") {
+        const at = sim.queue.findIndex(x => x.id === sim.currentId);
+        const from = sim.queue.findIndex(x => x.id === p.id);
+        if (sim.currentId !== p.current_id || from < 0 || from === at || from === at + 1) throw Error("请重新选择影片");
+        return request("queue.move", { id: p.id, to: from < at ? at : at + 1 });
+      }
+      if (type === "queue.tidy") {
+        const stale = { code: "STALE_QUEUE", message: "片单已变化，请重新整理" };
+        if (p.op === "undo") {
+          const saved = sim.tidyUndo;
+          if (!saved || saved.undo !== p.undo || saved.rev !== sim.queueRev) throw stale;
+          sim.queue = saved.queue;
+          sim.trash = saved.trash;
+          sim.tidyUndo = null;
+          sim.queueRev++;
+          pushQueue(); pushTrash();
+          return { rev: sim.queueRev, count: saved.count };
+        }
+        const buckets = new Map();
+        for (const x of sim.queue) {
+          const key = x.uri || x.name || x.id;
+          if (!buckets.has(key)) buckets.set(key, []);
+          buckets.get(key).push(x);
+        }
+        const groups = [...buckets.values()].filter(rows => rows.length > 1);
+        const duplicates = groups.flatMap(rows => {
+          const keep = rows.find(x => x.id === sim.currentId) || rows[0];
+          return rows.filter(x => x !== keep);
+        });
+        const played = sim.queue.filter(x => x.played && x.id !== sim.currentId);
+        const token = sim.queueRev + "-" + sim.currentId;
+        if (p.op === "preview") return { token, played: played.length, duplicates: duplicates.length, groups: groups.length };
+        const batch = p.mode === "played" ? played : duplicates;
+        if (token !== p.token || !batch.length) throw stale;
+        const undo = "tidy-" + (++seq), count = batch.length;
+        sim.tidyUndo = { undo, count, queue: sim.queue.slice(), trash: sim.trash.slice(), rev: ++sim.queueRev };
+        sim.queue = sim.queue.filter((x, i) => {
+          if (!batch.includes(x)) return true;
+          sim.trash.unshift({ ...x, id: "tr_" + (++seq), orig_id: x.id, orig_index: i, deleted_at: Math.floor(Date.now() / 1000) });
+          return false;
+        });
+        pushQueue(); pushTrash();
+        return { rev: sim.queueRev, undo, count };
+      }
       if (type === "queue.move") {
         const idx = sim.queue.findIndex(function (x) { return String(x.id) === String(p.id); });
         if (idx < 0) throw { code: "BAD_REQUEST", message: "待播列表里没有这一项" };
@@ -1791,6 +1848,11 @@
         if (act === "room.move") {
           const idx = sim.room.playlist.findIndex(function (x) { return String(x.id) === String(a.id); });
           if (idx < 0) throw { code: "BAD_REQUEST", message: "房间片单里没有这一项" };
+          if ("after_current" in a) {
+            const at = sim.room.playlist.findIndex(x => x.id === sim.room.current_id);
+            if (sim.room.current_id !== a.after_current || idx === at || idx === at + 1) throw Error("请重新选择影片");
+            a.to = idx < at ? at : at + 1;
+          }
           const moved = sim.room.playlist.splice(idx, 1)[0];
           const to = Math.max(0, Math.min(sim.room.playlist.length, Number(a.to) || 0));
           sim.room.playlist.splice(to, 0, moved);

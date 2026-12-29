@@ -16,6 +16,7 @@
 
   const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
   const QUEUE_PAGE_LIMIT = 50;
+  const SEEK_STEPS = [3, 5, 10, 15];
   const THEME_MODES = ["auto", "light", "dark"];
   const THEME_LABELS = { auto: "外观：自动（播片压暗）", light: "外观：浅色", dark: "外观：深色" };
   const END_MODES = ["stay", "compact", "next"];
@@ -192,7 +193,7 @@
       panelVisible: true,
       playerExpanded: false,
       playedOpen: { room: false, personal: false },
-      prefs: readStoredPrefs(client),
+      prefs: { ...readStoredPrefs(client), seek_step: 5, rewind_seen: false, ready: false },
       updates: null,
       components: false,                                   // 宿主管不管组件下载。旧宿主没有这个字段
       view: role === "player" ? "player" : "home", // "home"（选片/房间大厅） | "player"（大画面放映）
@@ -431,8 +432,8 @@
       '<div class="yqk-transport">' +
         '<div class="yqk-play-group" data-hall-hole>' +
           '<button type="button" class="yqk-btn icon" id="yqk-btn-toggle" data-act="ctrl-toggle" title="播放 / 暂停（空格）" disabled>' + icon("play", 20) + '</button>' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-back10" data-act="ctrl-back10" title="后退 5 秒（←）" disabled>' + icon("b5", 19) + '</button>' +
-          '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 5 秒（→）" disabled>' + icon("f5", 19) + '</button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-back10" data-act="ctrl-back10" title="后退 5 秒（←）" aria-label="后退 5 秒" disabled>' + icon("b5", 19) + '</button>' +
+          '<button type="button" class="yqk-btn icon" id="yqk-btn-fwd10" data-act="ctrl-fwd10" title="前进 5 秒（→）" aria-label="前进 5 秒" disabled>' + icon("f5", 19) + '</button>' +
           '<button type="button" class="yqk-btn quiet sm" id="yqk-btn-next" data-tool="next" hidden>' + icon("next", 16) + '<span>下一集</span></button>' +
           '<span class="yqk-stamp yqk-num"><strong id="yqk-time-cur">--:--</strong> / <span id="yqk-time-dur">--:--</span>' +
             '<span id="yqk-time-room" hidden></span></span>' +
@@ -482,6 +483,8 @@
       ? global.YqkControls.mount(elShell, st, client, { icon, showToast, dropToast, togglePlugin, handleAction, controlGuard, updateSideButton: renderSideEar, redrawMini: () => renderLanding(), fmtTime, hall: () => hall })
       : { update: function () {}, event: function () {}, key: function () { return false; }, toggleSide: function () { return false; }, show: function () {}, destroy: function () {} };
 
+    const organizer = global.YqkOrganize.create({ st, client, esc, icon, syncCall, showToast, dropToast,
+      openDrawer, closeDrawer, renderDrawer, fetchTrashQuietly });
     const footprints = global.YqkFootprints?.create({ st, input: elSeek, marks: tools.marks, replay: tools.replay });
 
     // 悬停时说清楚松手会跳到哪、影响谁。
@@ -1221,12 +1224,41 @@
       showToast("info", THEME_LABELS[next]);
     }
 
+    function applyControlPreferences(next) {
+      if (destroyed || !SEEK_STEPS.includes(next?.seek_step) || typeof next.rewind_seen !== "boolean") return false;
+      const step = next.seek_step, changed = st.prefs.seek_step !== step;
+      if (!changed && st.prefs.ready && st.prefs.rewind_seen === next.rewind_seen) return true;
+      Object.assign(st.prefs, { seek_step: step, rewind_seen: next.rewind_seen, ready: true });
+      if (changed) {
+        for (const [btn, dir, text, key] of [[elBtnBack10, "b", "后退", "←"], [elBtnFwd10, "f", "前进", "→"]]) {
+          btn.title = text + " " + step + " 秒（" + key + "）";
+          btn.setAttribute("aria-label", text + " " + step + " 秒");
+          btn.innerHTML = icon(dir + step, 19);
+        }
+        if (!showPlayerStage() && st.playback.loaded) renderLanding();
+        tools.event("preferences.updated", next);
+      }
+      if (st.drawer?.type === "settings" || st.drawer?.type === "keys") renderDrawer(true);
+      refreshRewindHint();
+      return true;
+    }
+
     async function savePreferences(changes) {
+      if ("seek_step" in changes || "rewind_seen" in changes) {
+        try {
+          if (applyControlPreferences(await client.request("desktop.preferences", changes))) return true;
+        } catch (err) {
+          showToast("error", err?.message || "播放偏好保存失败");
+          return false;
+        }
+        showToast("warn", "当前播放组件不支持这项偏好");
+        return false;
+      }
       const next = {
         end: END_MODES.indexOf(changes.end) >= 0 ? changes.end : st.prefs.end,
         follow: FOLLOW_MODES.indexOf(changes.follow) >= 0 ? changes.follow : st.prefs.follow,
       };
-      st.prefs = next;
+      Object.assign(st.prefs, next);
       try {
         global.localStorage.setItem("yqk.end", next.end);
         global.localStorage.setItem("yqk.follow", next.follow);
@@ -1235,10 +1267,10 @@
       try {
         const res = await client.request("window.preferences", next);
         if (res && typeof res === "object") {
-          st.prefs = {
+          Object.assign(st.prefs, {
             end: END_MODES.indexOf(res.end) >= 0 ? res.end : next.end,
             follow: FOLLOW_MODES.indexOf(res.follow) >= 0 ? res.follow : next.follow,
-          };
+          });
           if (st.drawer && st.drawer.type === "settings") renderDrawer(true);
         }
       } catch (err) {
@@ -1760,6 +1792,7 @@
         if (st.sideTab === "room") st.sideTab = "list";
       }
       reunion?.changed();
+      refreshRewindHint();
     }
 
     function syncReadyTimer() {
@@ -1946,6 +1979,7 @@
         });
         st.connected = true;
         st.connectionError = "";
+        client.request("desktop.preferences", {}).then(applyControlPreferences).catch(() => {});
         if (res && res.snapshot) {
           applySnapshot(res.snapshot);
         } else if (res) {
@@ -2103,10 +2137,12 @@
         if (st.drawer && st.drawer.type === "trash") renderDrawer(true);
         if (!showPlayerStage()) renderLanding();
         renderSideBody();
+      } else if (type === "preferences.updated") {
+        applyControlPreferences(payload);
       } else if (type === "window.preferences") {
         const nextEnd = END_MODES.indexOf(payload.end) >= 0 ? payload.end : st.prefs.end;
         const nextFollow = FOLLOW_MODES.indexOf(payload.follow) >= 0 ? payload.follow : st.prefs.follow;
-        st.prefs = { end: nextEnd, follow: nextFollow };
+        Object.assign(st.prefs, { end: nextEnd, follow: nextFollow });
         try {
           global.localStorage.setItem("yqk.end", nextEnd);
           global.localStorage.setItem("yqk.follow", nextFollow);
@@ -2615,6 +2651,49 @@
       return "contrast";
     }
 
+    // Reuse the title bar. No extra video hole or overlay on top of the picture.
+    const hint = document.createElement("div");
+    hint.className = "yqk-rewind-space";
+    hint.innerHTML = '<div id="yqk-rewind-hint" role="status" hidden>' +
+      '<span><span class="rewind-long">漏听一句？按住 </span><kbd>Shift</kbd> 拖<span class="rewind-long">进度条或点足迹，</span><span class="rewind-short">动 · </span>只回看自己<span class="rewind-long">的进度</span></span>' +
+      '<button class="yqk-btn sm" type="button" data-act="rewind-ack">知道了</button></div>';
+    const tip = hint.firstElementChild;
+    let savingHint = false, wasReplaying = false, promptedSession;
+    async function acknowledgeRewind() {
+      if (savingHint || st.prefs.rewind_seen) return;
+      savingHint = true;
+      tip.hidden = true;
+      hint.remove();
+      await savePreferences({ rewind_seen: true });
+      savingHint = false;
+      refreshRewindHint();
+    }
+    function refreshRewindHint() {
+      if (destroyed || !st.prefs.ready) return;
+      const r = st.room, pb = st.playback;
+      const used = r.active && r.replay && !wasReplaying;
+      wasReplaying = r.active && r.replay;
+      if (st.prefs.rewind_seen) promptedSession = undefined;
+      if (used && !savingHint && !st.prefs.rewind_seen && st.role !== "panel") {
+        acknowledgeRewind();
+        return;
+      }
+      const show = !savingHint && !st.prefs.rewind_seen && r.active && r.following &&
+        !r.connecting && !r.waiting && !r.loading && r.currentItemId != null && !pb.live &&
+        pb.loaded && pb.ready && !pb.loading && !pb.ended && pb.dur > 0 &&
+        showPlayerStage() && !st.companion && st.playerVisible !== false && !st.pip;
+      if (!show) {
+        if (!tip.hidden) { tip.hidden = true; hint.remove(); }
+        return;
+      }
+      if (!hint.parentElement) elHeader.firstElementChild?.after(hint);
+      tip.hidden = false;
+      if (promptedSession !== r.session) {
+        promptedSession = r.session;
+        tools.event("window.pointer", { active: true, bottom: false, top: true });
+      }
+    }
+
     function renderHeader() {
       const inPlayer = showPlayerStage();
       const inRoom = st.room.active;
@@ -2734,6 +2813,7 @@
         headerContent = content;
         elHeader.innerHTML = content;
         if (rearSeats) placeTitle();
+        refreshRewindHint();
       }
     }
 
@@ -2755,6 +2835,7 @@
       const total = scope === "room" ? st.room.playlistTotal : st.queue.total;
       const key = [items, scope, compact, total, st.playedOpen[scope], st.room.active,
         st.room.following, st.room.currentItemId, st.room.clock?.paused, st.currentId, spot?.next,
+        st.room.canControl, st.room.connecting, st.playback.item_id,
         st.playback.loaded, st.playback.paused, st.playback.ended];
       if (!listRender || key.some((value, i) => value !== listRender.key[i])) {
         listRender = {key, html:buildRowGroups(items, scope, compact, total)};
@@ -2775,6 +2856,7 @@
         );
       }
 
+      const playNext = organizer.rows(scope, items);
       const unplayedList = [];
       const playedList = [];
       items.forEach(function (it, idx) {
@@ -2823,6 +2905,7 @@
               (durText ? '<span class="yqk-row-dur yqk-num">' + durText + '</span>' : "") +
             '</button>' +
             '<div class="yqk-row-actions">' +
+              playNext(it.id, entry.idx) +
               (!showRoom && inRoom && !it.temporary
                 ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-share-item" data-id="' + esc(it.id) + '" title="分享到房间">' + icon("share", 14) + '</button>'
                 : "") +
@@ -2893,6 +2976,14 @@
     Object.assign(coSeek, { type: "range", min: 0, max: 1, step: 0.1, className: "yqk-co-seek" });
     coSeek.setAttribute("aria-label", "播放进度");
     for (const track of [elSeek, elSeekPublic, coSeek]) {
+      // Native range key handling ignores Shift and would seek the whole room in 1 s / 0.1 s steps.
+      track.addEventListener("keydown", e => {
+        if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+        e.preventDefault();
+        if (!track.disabled && !seekGesture && !st.drawer && !spot?.visible && !metro?.visible && !social?.visible && !diary?.visible) {
+          tools.key(e, { publicTrack: track === elSeekPublic, companion: track === coSeek });
+        }
+      });
       for (const event of ["pointerdown", "mousedown"]) track.addEventListener(event, e => beginSeekDrag(track, e));
       for (const event of ["blur", "lostpointercapture"]) track.addEventListener(event, e => {
         if (seekGesture?.track === track) endSeekDrag(e);
@@ -2983,7 +3074,12 @@
         const isPanelOnly = st.role === "panel";
         const playerOpen = wantPlayerStage();
         const glyph = st.playback.paused ? "play" : "pause", live = st.playback.live;
-        const skip = (act, text, title, cls) => live ? "" : '<button type="button" class="yqk-btn quiet ' + cls + 'yqk-num" data-act="' + act + '" title="' + title + '">' + text + '</button>';
+        const skip = (forward, cls) => {
+          if (live) return "";
+          const step = st.prefs.seek_step, title = (forward ? "前进 " : "后退 ") + step + " 秒";
+          return '<button type="button" class="yqk-btn quiet ' + cls + 'yqk-num" data-act="ctrl-' + (forward ? "fwd10" : "back10") +
+            '" title="' + title + '" aria-label="' + title + '">' + (forward ? "+" : "-") + step + '</button>';
+        };
         const bed = '<button type="button" class="yqk-btn quiet sm yqk-sleep-chip" data-act="sleep-cancel" title="睡前定时，点一下取消"' + (tools.sleepLabel() ? "" : " hidden") + '>' + icon("sleep", 14) + '<span class="yqk-num">' + tools.sleepLabel() + '</span></button>';
         const tool = (kind, glyph, hint) => '<button type="button" class="yqk-btn icon quiet sm" data-tool="' + kind + '" title="' + hint + '" aria-label="' + hint + '">' + icon(glyph, 15) + '</button>';
         const latest = live && !st.playback.ended ? '<button type="button" class="yqk-btn quiet sm" data-act="ctrl-live" title="跳到最新画面，只影响自己">回到最新</button>' : "";
@@ -3001,9 +3097,9 @@
                   ? (st.companion ? "" : playerOpen
                       ? '<button type="button" class="yqk-btn plain sm" data-act="go-home">收起放映窗</button>'
                       : '<button type="button" class="yqk-btn primary sm" data-act="go-player">' + icon("play", 14) + '显示放映窗</button>') +
-                    skip("ctrl-back10", "-5", "后退 5 秒", "sm ") +
+                    skip(false, "sm ") +
                     '<button type="button" class="yqk-btn icon quiet sm" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停" aria-label="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
-                    skip("ctrl-fwd10", "+5", "前进 5 秒", "sm ") + latest +
+                    skip(true, "sm ") + latest +
                     (tools.nextChip?.() ? '<button type="button" class="yqk-btn quiet sm" data-tool="next" title="下一集：' + esc(tools.nextChip()) + '">' + icon("next", 14) + '下一集</button>' : "") + bed +
                     (st.companion ? '<span class="yqk-co-tools">' + (tools.marks?.on() ? tool("marks", "flag", "书签") : "") +
                       (tools.align?.on() ? tool("align", "clap", "片源校准" + (tools.align.chip() ? "，" + tools.align.chip() : "")) : "") +
@@ -3016,9 +3112,9 @@
               : '<div class="yqk-mini-slot-shell">' +
                   '<div class="yqk-mini-spacer"></div>' +
                   '<div class="yqk-mini-dock-ctrl">' +
-                    skip("ctrl-back10", "-5", "后退 5 秒", "") +
+                    skip(false, "") +
                     '<button type="button" class="yqk-btn quiet" id="yqk-mini-toggle" data-glyph="' + glyph + '" data-act="ctrl-toggle" title="播放 / 暂停">' + icon(glyph, 14) + '</button>' +
-                    skip("ctrl-fwd10", "+5", "前进 5 秒", "") + latest +
+                    skip(true, "") + latest +
                   '</div>' +
                 '</div>') +
           '</section>'
@@ -3098,6 +3194,7 @@
             ((ability("folder_import") || ability("webdav")) ? '<div class="dav-shortcuts">' +
               (ability("folder_import") ? '<button type="button" class="yqk-btn plain sm" data-act="pick-folder" title="一整季放在同一个文件夹里，一次加进我的片单">' + icon("list", 14) + '导入整个文件夹…</button>' : "") +
               (ability("webdav") && global.YqkVault ? '<button type="button" class="yqk-btn plain sm" data-act="drawer-vault" title="连接 WebDAV 或 AList">' + icon("lock", 14) + '私有片库</button>' : "") + '</div>' : "") +
+            organizer.entry() +
             (trashTotal > 0
               ? '<button type="button" class="yqk-btn quiet sm yqk-empty-trash" data-act="drawer-trash" data-scope="personal">' +
                   icon("trash", 13) + '回收站中有 ' + trashTotal + ' 部已移出影片</button>'
@@ -3125,9 +3222,7 @@
                 (hasHistory
                   ? '<button type="button" class="yqk-btn quiet sm" data-act="toggle-history" aria-expanded="' + st.historyExpanded + '">' + (st.historyExpanded ? "收起记录" : "最近看过") + '</button>'
                   : "") +
-                (scope === "personal" && st.queue.items.length > 1
-                  ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>'
-                  : "") +
+                (scope === "personal" ? organizer.entry() : "") +
                 (scope === "room" && st.room.ballot && st.room.ballot.phase !== "open"
                   ? '<button type="button" class="yqk-btn icon sm quiet" data-act="drawer-ballot" aria-label="投票选片" title="投票选片 · 每人提名一部">' + icon("vote", 14) + '</button>' : "") +
                 '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + scope + '" title="' + (scope === "room" ? "房间回收站" : "回收站") + '">' +
@@ -3455,6 +3550,7 @@
     }
 
     function renderTimes() {
+      refreshRewindHint();
       footprints?.sync();
       const pb = st.playback;
       const hasDur = pb.loaded && typeof pb.dur === "number" && pb.dur > 0;
@@ -3657,6 +3753,7 @@
         );
       };
 
+      if (d.type === "tidy") return head("整理我的片单") + organizer.body(d);
       if (d.type === "vault") return '<section class="yqk-vault" aria-label="私有片库"></section>';
       if (d.type === "open") {
         return (
@@ -3875,6 +3972,12 @@
           '<div class="yqk-pref-list">' +
             engine.section() + (langs?.section() || "") +
             '<div class="yqk-pref-group">' +
+              '<div class="yqk-pref-title">快进 / 后退步长</div>' +
+              seg("pref-step", String(st.prefs.seek_step), SEEK_STEPS.map(n => [String(n), n + " 秒"])) +
+              '<small class="yqk-pref-hint">方向键 ← / → 和播控按钮同步生效。按住 Shift 只调自己的进度。</small>' +
+              (st.prefs.rewind_seen ? '<button type="button" class="yqk-btn plain wide" data-act="pref-rewind-reset">重看私看提示</button>' : "") +
+            '</div>' +
+            '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">播放结束后</div>' +
               seg("pref-end", st.prefs.end, endOpts) +
               '<small class="yqk-pref-hint">' + (st.companion ? esc(engine.name()) + " 的窗口由它自己管，这里只决定放完要不要接着放下一部。" : "选择「保持画面」时，播完最后一帧不会自动缩回小面板。") + '</small>' +
@@ -3929,7 +4032,7 @@
       }
 
       if (d.type === "keys") {
-        return head("快捷键和手势") + '<p class="yqk-drawer-note">放映窗里按 ? 随时能打开。</p>' + global.YqkKeys.html({ seats: hall ? hall.enabled : isPluginEnabled("hall"), single: st.role === "combined" });
+        return head("快捷键和手势") + '<p class="yqk-drawer-note">放映窗里按 ? 随时能打开。</p>' + global.YqkKeys.html({ seekStep: st.prefs.seek_step, seats: hall ? hall.enabled : isPluginEnabled("hall"), single: st.role === "combined" });
       }
 
       if (d.type === "trash") {
@@ -4063,7 +4166,7 @@
       if (!force && ["create", "join"].includes(st.drawer.type) && elDrawer.querySelector(".yqk-room-tabs")) return;
       const nextKey = JSON.stringify([
         st.drawer.type, st.drawer.id, st.drawer.host, st.drawer.type === "share" ? st.drawer.item_id : st.drawer.title, st.drawer.queueOnly, st.drawer.edit,
-        !!st.room.invite, st.prefs.end, st.prefs.follow, st.theme, st.role, st.docked,
+        !!st.room.invite, st.prefs.end, st.prefs.follow, st.prefs.seek_step, st.prefs.rewind_seen, st.theme, st.role, st.docked,
         st.trash.scope, st.trash.personal.total, st.trash.room.total, st.trash.confirmClear,
         st.room.controlMode, st.room.isHost, st.room.discoverable, st.room.session,
       ]);
@@ -4602,7 +4705,7 @@
               : '<div class="yqk-scope-tabs"><span class="yqk-scope-tab on">我的片单<span class="yqk-scope-count yqk-num">' + st.queue.total + '</span></span></div>') +
             '<div class="yqk-list-head-ops">' +
               (showRoom ? (spot?.busy ? "" : metro?.strip() || "") : findButton) +
-              (!showRoom && st.queue.items.length > 1 ? '<button type="button" class="yqk-btn quiet sm" data-act="queue-clear">清空</button>' : "") +
+              (!showRoom ? organizer.entry() : "") +
               '<button type="button" class="yqk-btn icon sm quiet yqk-trash-btn" data-act="drawer-trash" data-scope="' + (showRoom ? "room" : "personal") + '" title="' + (showRoom ? "房间回收站" : "回收站") + '">' +
                 icon("trash", 14) +
                 (trashCount > 0 ? '<span class="yqk-mini-badge yqk-num">' + trashCount + '</span>' : "") +
@@ -4833,6 +4936,8 @@
       const id = target && target.dataset ? target.dataset.id : "";
       const scopeAttr = target && target.dataset ? target.dataset.scope : "";
       const valAttr = target && target.dataset ? target.dataset.value : "";
+      if (act === "rewind-ack") return acknowledgeRewind();
+      if (act === "play-next" || act === "queue-tidy" || act.startsWith("tidy-")) return organizer.press(act, id, scopeAttr);
       if (act.startsWith("spot-")) {
         dropToast(act);
         return spot?.press(act.slice(5), id);
@@ -5077,6 +5182,16 @@
           }
           return;
         }
+        case "pref-step":
+          if (SEEK_STEPS.some(n => String(n) === valAttr) && st.prefs.seek_step !== Number(valAttr)) {
+            await savePreferences({ seek_step: Number(valAttr) });
+          }
+          return;
+        case "pref-rewind-reset":
+          if (st.prefs.rewind_seen && await savePreferences({ rewind_seen: false })) {
+            showToast("ok", "下次在房间同步播放时会再提示一次");
+          }
+          return;
         case "pref-end":
           await savePreferences({ end: valAttr });
           return;
@@ -5235,6 +5350,7 @@
         case "queue-clear":
           try {
             await client.request("queue.clear", {});
+            if (st.drawer?.type === "tidy") closeDrawer();
           } catch (err) {
             showToast("error", (err && err.message) || "清空片单失败");
           }
@@ -5333,7 +5449,7 @@
         case "ctrl-fwd10":
           if (!st.playback.loaded || st.playback.live || st.locked) return;
           try {
-            const payload = { pos: act === "ctrl-back10" ? -5 : 5, mode: "relative" };
+            const payload = { pos: (act === "ctrl-back10" ? -1 : 1) * st.prefs.seek_step, mode: "relative" };
             if (st.room.active && (isPrivateInRoom() || !canControlRoom())) payload.scope = "personal";
             await client.request("control.seek", payload);
           } catch (err) { showToast("error", (err && err.message) || "跳转失败"); }

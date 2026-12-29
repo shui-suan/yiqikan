@@ -79,18 +79,12 @@
       inner = '<path fill="currentColor" stroke="currentColor" stroke-linejoin="round" d="M6.5 4.2 19.5 12 6.5 19.8Z"/>';
     } else if (name === "pause") {
       inner = '<g fill="currentColor" stroke="none"><rect x="5.5" y="4" width="4.4" height="16" rx="1.2"/><rect x="14.1" y="4" width="4.4" height="16" rx="1.2"/></g>';
-    } else if (name === "b10" || name === "f10") {
+    } else if (/^[bf](3|5|10|15)$/.test(name)) {
       inner =
         '<path transform="' +
-        (name === "f10" ? "translate(24) scale(-1 1)" : "") +
+        (name[0] === "f" ? "translate(24) scale(-1 1)" : "") +
         '" d="M4 3.5v4.5h4.5M4.2 8A8.6 8.6 0 1 1 3.4 14.8"/>' +
-        '<text x="12.2" y="16" font-size="8.6" font-family="Segoe UI,Arial" font-weight="600" stroke="none" fill="currentColor" text-anchor="middle">10</text>';
-    } else if (name === "b5" || name === "f5") {
-      inner =
-        '<path transform="' +
-        (name === "f5" ? "translate(24) scale(-1 1)" : "") +
-        '" d="M4 3.5v4.5h4.5M4.2 8A8.6 8.6 0 1 1 3.4 14.8"/>' +
-        '<text x="12.2" y="16" font-size="8.6" font-family="Segoe UI,Arial" font-weight="600" stroke="none" fill="currentColor" text-anchor="middle">5</text>';
+        '<text x="12.2" y="16" font-size="8.6" font-family="Segoe UI,Arial" font-weight="600" stroke="none" fill="currentColor" text-anchor="middle">' + name.slice(1) + '</text>';
     }
     const sw = name === "more" || name === "grip" ? 2.8 : name === "signal" || name === "wave" ? 2.1 : 1.65;
     return (

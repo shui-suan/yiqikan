@@ -1716,6 +1716,18 @@ class Server:
         room = m.room
         idx = room.find(as_int(msg.get("id")))
         to = as_int(msg.get("to"))
+        if "after_current" in msg:
+            # The sender's index may already be stale after concurrent edits.
+            # A null anchor means head of an idle queue, never "any film".
+            anchor = msg["after_current"]
+            if to is None or (anchor is not None and type(anchor) is not int):
+                return
+            pos = room.find(anchor) if anchor is not None else -1
+            if idx < 0 or anchor != room.current or (anchor is not None and pos < 0):
+                return self._error(m.conn, "stale_playlist", "房间片单或当前影片已变化，请重新选择")
+            if idx == pos or idx == pos + 1:
+                return
+            to = pos if idx < pos else pos + 1
         if idx < 0 or to is None:
             return
         it = room.items.pop(idx)

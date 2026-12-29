@@ -111,6 +111,8 @@ python -B -X utf8 tests/test_history.py
 python -B -X utf8 tests/test_dav_queue.py
 python -B -X utf8 tests/test_dav_subtitles.py
 python -B -X utf8 tests/test_personal_trash.py
+python -B -X utf8 tests/test_queue_tidy.py
+python -B -X utf8 tests/test_room_next.py
 python -B -X utf8 tests/test_catchup.py
 python -B -X utf8 acceptance/test_desktop_room.py --zip --direct --catchup
 python -B -X utf8 acceptance/test_desktop_room.py --direct --hold
@@ -227,6 +229,8 @@ python -B acceptance/test_room_live.py --previous ../yiqikan-v0120 --mode old-se
 `dual` 中的 `acceptance/test_desktop_live.py` 使用两个双窗客户端同看本机滚动 HLS，检查时间、进度条和倍速收起，画面位置不变，按 `End` 只重连自己，房间暂停再继续后两边自动接上，重连途中播控不闪回点播样子，换回影片立即恢复。设置 `YQK_SHOTS` 可保存截图。
 
 `dual` 中的 `acceptance/test_desktop_sleep.py` 用两个双窗客户端同看一部片，验收睡前定时的按钮和弹层：放映窗设定、小面板同步显示和取消、旧版本号被拒绝、播完本集模式，以及到点只暂停自己，朋友和房间继续播放。声音渐弱、断线重连和切集由 `acceptance/test_sleep_timer.py` 验收。设置 `YQK_SHOTS` 可保存截图。
+
+`acceptance/test_desktop_ergonomics.py` 在 `dual` 中验证房间两端排片、私看偏移、提示确认和再次入房。在 `single` 中传 `--single`，验证批量整理和撤销原序、步长切换、按键及播控按钮的真实落点。默认使用随包样片。可用 `YQK_WAVE_CLIP` 指向至少 40 秒的本机 MKV，用 `YQK_SHOTS` 留图。网页用例 `organize.cjs` 另测过期确认、禁用状态、提示范围和收起。
 
 `dual` 的 `acceptance/test_desktop_moments.py` 启动两个双窗桌面客户端。它通过文件选择框打开本机陪看票，在主进度条上核对书签、同频和陪看票刻度，测两端独立走时。出房后检查月历、票根墙、单票的剧照和高能重温落点。默认使用测试包的短片，也可用 `YQK_WAVE_CLIP` 指向长度超过 35 秒的本机 MKV 测试片。设置 `YQK_SHOTS` 可保存窗口图。网页用例 `footprints.cjs` 与 `diary-moments.cjs` 覆盖偏移、私看、键盘、迟到回包和坏图回退。
 

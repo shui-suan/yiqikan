@@ -224,12 +224,14 @@ def make_item(raw, allow_path=True):
     return item
 
 
+def _media_key(item):
+    """Source identity, independent of a row's title, labels and start time."""
+    kind = item.get("kind")
+    return kind, item.get("uri") if kind == "url" else local_path_key(item.get("local_path") or "")
+
+
 def same_media(a, b):
-    if a.get("kind") != b.get("kind"):
-        return False
-    if a.get("kind") == "url":
-        return a.get("uri") == b.get("uri")
-    return local_path_key(a.get("local_path") or "") == local_path_key(b.get("local_path") or "")
+    return _media_key(a) == _media_key(b)
 
 
 def target_of(item):
@@ -453,6 +455,40 @@ def _recycle(data, indices):
     _trim(data)
 
 
+def _tidy_plan(data, current):
+    """Single pass over the whole list, including items outside the visible page."""
+    items = data["items"]
+    if len(items) > MAX_ITEMS:
+        raise BridgeError("QUEUE_FULL", "片单超过容量，请先手动整理后再试")
+    if data.get("warning"):
+        raise BridgeError("STORAGE_ERROR", data["warning"])
+    sources, played = {}, []
+    for i, row in enumerate(items):
+        # DAV rows have distinct connection-only handles and add_private already
+        # coalesces them. Never compare them by their placeholder title or path.
+        if "_dav_key" not in row:
+            sources.setdefault(_media_key(row), []).append(i)
+        if row["id"] != current and row.get("played") is True:
+            played.append(i)
+    groups, duplicates = 0, []
+    for group in sources.values():
+        if len(group) > 1:
+            groups += 1
+            keep = next((i for i in group if items[i]["id"] == current), group[0])
+            duplicates.extend(i for i in group if i != keep)
+    return groups, {"played": played, "duplicates": sorted(duplicates)}
+
+
+def _evictions(data, indices):
+    # Keep the two trash quotas independent, as in _trim().
+    counts = [0, 0]
+    for record in data["trash"]:
+        counts["_dav_key" in record["item"]] += 1
+    for i in indices:
+        counts["_dav_key" in data["items"][i]] += 1
+    return sum(max(0, n - TRASH_LIMIT) for n in counts)
+
+
 def _empty():
     return {"v": 1, "rev": 0, "current_id": None, "items": [], "trash": []}
 
@@ -529,6 +565,7 @@ class QueueStore:
         self._session = None
         self._session_lock = threading.Lock()
         self.session_epoch = 0
+        self._tidy_secret = secrets.token_bytes(32)
 
     def forget_private(self):
         with self._session_lock:
@@ -802,10 +839,12 @@ class QueueStore:
 
     # ------------------------------------------------------------- writing
     @contextlib.contextmanager
-    def _edit(self, wait=True):
+    def _edit(self, wait=True, *, strict=False):
         with file_lock(self.lock, self.lock_timeout if wait else 0):
             epoch = self.session_epoch
             data, rejected = self._read()
+            if strict and rejected is not None:
+                raise BridgeError("STORAGE_ERROR", "片单中有损坏记录，请先检查个人资料")
             # Edits replace fields on live rows and slots on trash records.
             # Nested values (including recycled media) are immutable here.
             # Keep the before-image without serialising the entire queue twice.
@@ -893,9 +932,9 @@ class QueueStore:
         return {"ids": ids, "deduped": deduped, "total": len(data["items"]), "rev": data["rev"]}
 
     @contextlib.contextmanager
-    def _batch_edit(self):
+    def _batch_edit(self, *, strict=False):
         try:
-            with self._edit() as data:
+            with self._edit(strict=strict) as data:
                 yield data
         except OSError:
             raise BridgeError("STORAGE_ERROR", "无法写入片单，请检查本机存储空间和权限") from None
@@ -1058,6 +1097,94 @@ class QueueStore:
             items.insert(max(0, min(int(to), len(items))), it)
         return True
 
+    def play_next(self, payload, current):
+        """Resolve both positions under the writer lock. Never select or load a film."""
+        if (not isinstance(payload, dict) or payload.keys() != {"id", "current_id"}
+                or not isinstance(payload["id"], str) or not _ID.fullmatch(payload["id"])):
+            raise BridgeError("BAD_REQUEST", "请选择要排到下一部的影片")
+        if payload["current_id"] != current:
+            raise BridgeError("STALE_QUEUE", "正在播放的影片已更换，请重新选择")
+        if payload["id"] == current:
+            raise BridgeError("BAD_REQUEST", "这部影片正在播放")
+        with self._batch_edit(strict=True) as data:
+            items = data["items"]
+            positions = {row["id"]: i for i, row in enumerate(items)}
+            if payload["id"] not in positions or (current is not None and current not in positions):
+                raise BridgeError("STALE_QUEUE", "片单已变更，请重新选择")
+            source = positions[payload["id"]]
+            at = 0 if current is None else positions[current] + 1
+            if source == at:
+                raise BridgeError("BAD_REQUEST", "已经排在下一部了" if current else "已经排在第一部了")
+            if source < at:
+                at -= 1
+            items.insert(at, items.pop(source))
+        return dict(rev=data["rev"], moved=True, to=at)
+
+    def _tidy_token(self, header, records):
+        # Process-local snapshot handle. Never put paths, private media keys or
+        # a reusable list of removed IDs on the wire or in a second disk file.
+        digest = hashlib.blake2s(key=self._tidy_secret, digest_size=16)
+        digest.update(json.dumps([self.session_epoch, header]).encode())
+        for record in records:
+            digest.update(json.dumps(record, sort_keys=True, ensure_ascii=False).encode())
+        return digest.hexdigest()
+
+    def _tidy_preview(self, data, current):
+        groups, batches = _tidy_plan(data, current)
+        # Include both projections. Comparing the revision alone misses an
+        # external restore of a different list with the same revision.
+        token = self._tidy_token(("preview", data["rev"], current, batches, TRASH_LIMIT),
+                                 data["items"] + data["trash"])
+        result = dict(token=token, groups=groups, clear_evict=_evictions(data, range(len(data["items"]))))
+        for mode, indices in batches.items():
+            result[mode] = len(indices)
+            result[mode + "_evict"] = _evictions(data, indices)
+        return result, batches
+
+    def tidy(self, payload, current):
+        """Return a public response and, privately, IDs of pending loads to cancel."""
+        op = payload.get("op") if isinstance(payload, dict) else None
+        if op == "preview" and payload.keys() == {"op"}:
+            return self._tidy_preview(self._snapshot(), current)[0], None
+        if op == "undo" and payload.keys() == {"op", "undo"}:
+            return self._undo_tidy(payload["undo"]), None
+        if (op != "apply" or payload.keys() != {"op", "mode", "token"}
+                or payload["mode"] not in ("played", "duplicates")
+                or not isinstance(payload["token"], str)):
+            raise BridgeError("BAD_REQUEST", "请先预览要整理的片单")
+        with self._batch_edit(strict=True) as data:
+            preview, batches = self._tidy_preview(data, current)
+            if payload["token"] != preview["token"]:
+                raise BridgeError("STALE_QUEUE", "片单或当前播放已变更，请重新预览")
+            indices = batches[payload["mode"]]
+            if not indices:
+                raise BridgeError("BAD_REQUEST", "没有需要清理的影片")
+            items = data["items"]
+            removed = frozenset(items[i]["id"] for i in indices)
+            _recycle(data, indices)
+            batch = data["trash"][:len(indices)]
+            if {r["item"]["id"] for r in batch} != removed:
+                raise BridgeError("QUEUE_FULL", "回收站放不下这一批，片单未改动")
+            data["items"] = [it for it in items if it["id"] not in removed]
+            if data["current_id"] in removed:
+                data["current_id"] = None
+            undo = f"{len(batch):04x}" + self._tidy_token("undo", batch)
+        return dict(rev=data["rev"], count=len(batch), undo=undo), removed
+
+    def _undo_tidy(self, token):
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{36}", token):
+            raise BridgeError("BAD_REQUEST", "请选择要撤销的整理操作")
+        count = int(token[:4], 16)
+        with self._batch_edit(strict=True) as data:
+            # Preserve concurrent changes to surviving live rows (played flag,
+            # late titles, tags). Never overwrite a post-cleanup edit or replay
+            # a token after a permanent deletion or private library disconnect.
+            batch = data["trash"][:count]
+            if not count or len(batch) != count or token[4:] != self._tidy_token("undo", batch):
+                raise BridgeError("STALE_QUEUE", "回收站已变更，可在回收站中逐条恢复")
+            self._restore(data, batch)
+        return dict(rev=data["rev"], count=count)
+
     def clear(self):
         with self._edit() as data:
             _recycle(data, range(len(data["items"])))
@@ -1088,17 +1215,32 @@ class QueueStore:
         if kind != "queue.trash.restore":
             raise BridgeError("BAD_REQUEST", "不认识的回收站请求")
 
-        # Restore the exact entry, never merging different starts of one video.
-        item, items = record["item"], data["items"]
-        cid = item.get("client_item_id")
-        if any(it["id"] == item["id"] or (cid and it.get("client_item_id") == cid) for it in items):
-            raise BridgeError("BAD_REQUEST", "待播列表里已有这一项")
-        if len(items) >= MAX_ITEMS:
+        self._restore(data, [record])
+
+    @staticmethod
+    def _restore(data, batch):
+        # Slot numbers count both live rows and all gaps. Merge all restored
+        # rows in one pass even if there were older entries in the trash.
+        items, trash = data["items"], data["trash"]
+        if len(items) + len(batch) > MAX_ITEMS:
             raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
-        data["trash"].remove(record)
-        slot = record["slot"]
-        at = slot - sum(r["slot"] < slot for r in data["trash"])
-        items.insert(max(0, min(at, len(items))), item)
+        ids = {it["id"] for it in items}
+        clients = {it["client_item_id"] for it in items if it.get("client_item_id")}
+        for record in batch:
+            it = record["item"]
+            cid = it.get("client_item_id")
+            if it["id"] in ids or (cid and cid in clients):
+                raise BridgeError("BAD_REQUEST", "待播列表里已有这一项")
+            ids.add(it["id"])
+            if cid:
+                clients.add(cid)
+        restored = {r["slot"]: r["item"] for r in batch}
+        other = [r for r in trash if r["slot"] not in restored]
+        gaps = {r["slot"] for r in other}
+        live = iter(items)
+        data["items"] = [restored[i] if i in restored else next(live)
+                         for i in range(len(items) + len(trash)) if i not in gaps]
+        data["trash"] = other
 
 
 def handle(store, kind, payload):

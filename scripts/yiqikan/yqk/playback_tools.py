@@ -50,15 +50,22 @@ def _device_label(description, index):
     return "音频设备 %d" % index
 
 
+def _valid_controls(data):
+    step = data.get("seek_step", 5)
+    return (type(step) is int and step in (3, 5, 10, 15)
+            and type(data.get("rewind_seen", False)) is bool)
+
+
 def valid_preferences(data):
-    return (isinstance(data, dict) and set(data) == {"v", "hwdec"}
-            and type(data["v"]) is int and data["v"] == 1 and data["hwdec"] in DECODERS)
+    return (isinstance(data, dict) and set(data) <= {"v", "hwdec", "seek_step", "rewind_seen"}
+            and type(data.get("v")) is int and data["v"] == 1
+            and data.get("hwdec") in DECODERS and _valid_controls(data))
 
 
 def _check_existing(data):
     if data and not valid_preferences(data):
         raise BridgeError("STORAGE_ERROR", "无法识别本机解码偏好，保留了原文件")
-    return {"v": 1}
+    return {"v": 1, "hwdec": data.get("hwdec", DECODERS[0])}
 
 
 def _bad():
@@ -106,6 +113,18 @@ class PlaybackTools:
         self.manual = {}
         self.geometry_entry = None
         self._device_tokens = {}
+
+    def desktop_preferences(self, args):
+        # Both desktop windows share this file, independently of end/follow policy.
+        if args:
+            if set(args) - {"seek_step", "rewind_seen"} or not _valid_controls(args):
+                raise BridgeError("BAD_REQUEST", "请检查快进步长和回看提示设置")
+            data = preferences.update(self.config, args, _check_existing)
+        else:
+            data = preferences.load(self.config)
+            if not valid_preferences(data):
+                data = {}
+        return dict(seek_step=data.get("seek_step", 5), rewind_seen=data.get("rewind_seen", False))
 
     async def start(self):
         data = preferences.load(self.config)

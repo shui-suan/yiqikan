@@ -57,6 +57,7 @@ TARGETS = (5, 6, 7, 8)
 LABELS = {"player": "播放器与 IPC", "yt_dlp": "yt-dlp", "deno": "Deno", "browser": "浏览器本机桥",
           "webview2": "WebView2",
           "managed": "受管文件", "plugins": "插件存档", "library_sites": "WebDAV 常用站点",
+          "playback": "本机播放偏好",
           "diary": "本地观影票夹"}
 
 
@@ -377,6 +378,15 @@ def plugins(data):
     return result("ok", msg, schema=version, installed=len(rows), presets=counts)
 
 
+def playback(data):
+    name = "playback-preferences.json"
+    path = data / name
+    if not _regular(path):
+        return result("ok", "使用默认播放偏好。")
+    backup._validate(name, backup._read(path, backup.LIMITS[name]))
+    return result("ok", "解码、快进步长和回看提示设置格式正常。")
+
+
 def library_sites(data):
     # A read-only check, even while the native writer owns the temporary lock.
     name = backup.LIBRARY_SITES
@@ -497,6 +507,8 @@ def check(root, data, *, probe_ipc=False):
         "managed": inspect(lambda: managed(root, external), "完整性清单缺失、异常或不可读，请重新解压可信发行包。"),
         "plugins": uncertain if data is None else inspect(
             lambda: plugins(data), "存档异常或不可读。保留原件，请用新版检查插件存档。"),
+        "playback": uncertain if data is None else inspect(
+            lambda: playback(data), "播放偏好异常或不可读。请保留原件，检查解码、快进步长和回看提示设置。"),
         "library_sites": uncertain if data is None else inspect(
             lambda: library_sites(data), "站点文件异常或不可读。请保留原件，仍可使用临时连接。"),
         "diary": uncertain if data is None else inspect(

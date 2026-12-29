@@ -3221,6 +3221,72 @@ check("浅色主题分出三层：卡片最亮，底色居中，侧栏往主色�
 });
 
 // ---------------------------------------------------------------- 快捷键速查
+check("快进步长同步方向键、个人回看、播控数字与正在查看的快捷键卡", async (p, act, choose) => {
+  await choose("solo");
+  await p.waitForFunction(() => YqkPreview.app.getState().prefs.ready);
+  await p.evaluate(() => {
+    const mock = YqkPreview.mock, request = mock.request.bind(mock);
+    window.seeks = [];
+    mock.request = (type, payload) => {
+      if (type === "control.seek") seeks.push(payload);
+      return request(type, payload);
+    };
+  });
+  await act("drawer-settings");
+  const selected = () => p.locator("[data-act=pref-step].on").textContent();
+  assert.equal(await selected(), "5 秒");
+  assert.deepEqual(await p.locator("[data-act=pref-step]").allTextContents(), ["3 秒", "5 秒", "10 秒", "15 秒"]);
+  for (const seconds of [3, 10, 15]) {
+    await p.locator('[data-act=pref-step][data-value="' + seconds + '"]').click();
+    assert.equal(await selected(), seconds + " 秒");
+    for (const [id, dir] of [["back10", "后退"], ["fwd10", "前进"]]) {
+      const btn = p.locator("#yqk-btn-" + id);
+      assert.equal(await btn.locator("svg text").textContent(), String(seconds));
+      assert.equal(await btn.getAttribute("aria-label"), dir + " " + seconds + " 秒");
+      assert.ok((await btn.getAttribute("title")).includes(dir + " " + seconds + " 秒"));
+    }
+  }
+  await p.locator('[data-act=pref-end][data-value=compact]').click();
+  assert.equal(await selected(), "15 秒");
+  await act("drawer-keys");
+  assert.match(await p.innerText("#yqk-drawer .key-sheet"), /退、进 15 秒/);
+  assert.match(await p.innerText("#yqk-drawer .key-sheet"), /聚焦进度条，跳到前后足迹/);
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("ArrowLeft");
+  await p.keyboard.press("ArrowRight");
+  await p.keyboard.press("Shift+ArrowLeft");
+  await p.keyboard.press("Shift+ArrowRight");
+  await p.locator("#yqk-seek").press("Shift+ArrowLeft");
+  await p.locator("#yqk-btn-back10").click();
+  await p.locator("#yqk-btn-fwd10").click();
+  assert.deepEqual(await p.evaluate(() => seeks.map(s => [s.pos, s.mode, s.scope || ""])), [
+    [-15, "relative", ""], [15, "relative", ""], [-15, "relative", "personal"],
+    [15, "relative", "personal"], [-15, "relative", "personal"], [-15, "relative", ""], [15, "relative", ""],
+  ]);
+  await p.keyboard.press("?");
+  const sheet = p.locator("#yqk-tools .key-sheet");
+  assert.match(await sheet.innerText(), /退、进 15 秒/);
+  await p.evaluate(() => YqkPreview.mock.request("desktop.preferences", { seek_step: 10 }));
+  assert.match(await sheet.innerText(), /退、进 10 秒/);
+  await p.evaluate(() => YqkPreview.mock.hostEvent("preferences.updated", { seek_step: 8, rewind_seen: true }));
+  assert.match(await sheet.innerText(), /退、进 10 秒/);
+});
+
+check("重看私看提示只重置已读标记，保留步长并在窄面板里完整显示", async (p, act, choose) => {
+  await choose("solo");
+  await p.setViewportSize({ width: 300, height: 640 });
+  await p.evaluate(() => YqkPreview.mock.hostEvent("window.presentation", { role: "panel", docked: "right", player_visible: true, panel_visible: true }));
+  await act("drawer-settings");
+  const reset = p.locator("[data-act=pref-rewind-reset]");
+  assert.equal(await reset.count(), 0);
+  await p.evaluate(() => YqkPreview.mock.request("desktop.preferences", { seek_step: 10, rewind_seen: true }));
+  await reset.waitFor();
+  assert.ok(await p.locator("#yqk-drawer").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await reset.click();
+  await reset.waitFor({state: "detached"});
+  assert.deepEqual(await p.evaluate(() => YqkPreview.mock.request("desktop.preferences", {})), { seek_step: 10, rewind_seen: false });
+});
+
 check("放映窗按 ? 弹出速查卡，点画面、再按一次或 Esc 都能收起，打字时不弹", async (p, act, choose) => {
   await choose("room");
   const card = p.locator("#yqk-tools.is-keys");
@@ -4676,7 +4742,10 @@ check("外播进度条原地按下松手不跳转，下一次心跳仍更新滑�
   assert.equal(await slider.inputValue(), "75");
   assert.equal(await p.innerText(".yqk-mini-bar .yqk-hero-sub"), "01:15 / 02:00");
   await slider.press("ArrowRight");
-  assert.deepEqual(await p.evaluate(() => sent("control.seek")), [{ mode: "absolute", pos: 75.1 }]);
+  assert.deepEqual(await p.evaluate(() => sent("control.seek")), [{ mode: "relative", pos: 5 }]);
+  await p.evaluate(() => YqkPreview.mock.request("desktop.preferences", { seek_step: 15 }));
+  await slider.press("Shift+ArrowLeft");
+  assert.deepEqual(await p.evaluate(() => sent("control.seek").at(-1)), { mode: "relative", pos: -15, scope: "personal" });
 });
 
 check("用外部播放器时小面板当遥控：拖进度、书签、校准、定时都在面板里，只有 mpv 才有的入口收起", async (p, act, choose) => {

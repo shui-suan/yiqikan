@@ -1,0 +1,47 @@
+/* 片单行只留一个动作图标，宽窗悬停时再标出动作名。 */
+.yqk-row-actions .yqk-row-next { width: 25px; padding: 0; color: var(--yqk-accent); }
+.yqk-row-next span { display: none; }
+.yqk-row-next:disabled { color: var(--yqk-text-secondary); opacity: .4; }
+.yqk-row { container-type: inline-size; }
+@container (min-width: 410px) {
+  .yqk-row-actions .yqk-row-next { width: auto; padding-inline: 7px; gap: 4px; }
+  .yqk-row-next span { display: inline; }
+}
+.yqk-tidy { display: grid; gap: 12px; }
+.yqk-tidy p, .yqk-tidy-note, .yqk-tidy-option small {
+  margin: 0; font-size: var(--yqk-fs-xs); line-height: 1.65; color: var(--yqk-text-secondary);
+}
+.yqk-tidy p.yqk-tidy-warn { color: var(--yqk-danger); }
+.yqk-tidy-option {
+  display: flex; align-items: center; gap: 11px; font: inherit; color: inherit;
+  text-align: left; border-radius: 12px; border: 1px solid var(--yqk-line-strong);
+  background: transparent; padding: 14px 12px; cursor: pointer;
+}
+.yqk-tidy-option:enabled:hover { background: var(--yqk-surface-hover); border-color: var(--yqk-accent); }
+.yqk-tidy-option:disabled { opacity: .66; cursor: default; }
+.yqk-tidy-option span { flex: 1; }
+.yqk-tidy-option small { display: block; margin-top: 3px; }
+.yqk-tidy-option strong { font-size: 20px; font-weight: 600; }
+.yqk-tidy-option:enabled :is(strong, svg) { color: var(--yqk-accent); }
+.yqk-tidy > div { display: flex; gap: 8px; justify-content: end; }
+
+/* 复用顶栏居中的空位，视频、弹幕、字幕都沿用原来的边界。 */
+.yqk-rewind-space { flex: 1 1 0; min-width: 0; container-type: inline-size; }
+#yqk-rewind-hint:not([hidden]) {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  white-space: nowrap; font-size: 12px; color: var(--yqk-text-secondary);
+}
+#yqk-rewind-hint kbd { font: inherit; font-weight: 600; color: var(--yqk-accent); }
+#yqk-rewind-hint .yqk-btn { padding: 0 7px; height: 24px; color: var(--yqk-accent); font-size: 12px; }
+#yqk-rewind-hint .rewind-short { display: none; }
+@container (max-width: 398px) {
+  #yqk-rewind-hint .rewind-long { display: none; }
+  #yqk-rewind-hint .rewind-short { display: inline; }
+}
+@container (max-width: 182px) {
+  #yqk-rewind-hint:not([hidden]) { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #yqk-rewind-hint:not([hidden]) { animation: yqk-rewind-show .22s ease-out; }
+}
+@keyframes yqk-rewind-show { from { opacity: 0; } to { opacity: 1; } }
