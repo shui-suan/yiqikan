@@ -474,6 +474,8 @@
         m.me = !!info.me; m.npc = !!info.npc; m.ghost = !!info.ghost;
         if (m.state !== info.state) m.since = 0;
         m.state = info.state || "watch";
+        m.shield = info.shield === true && !m.npc;
+        if (!m.shield && m.act?.shield) m.act = null;
         m.note = info.note || ""; m.brief = info.brief || "";
         m.order = i;
         if (fresh) m.walk = first || S.calm ? null : { t: 0, time: .78 };
@@ -653,6 +655,9 @@
 
     const BUCKET = C.props.bucket(), REMOTE = C.props.remote();
     function stepActor(m, t, dt) {
+      // Hold a single hide pose, without replaying the action or its effects on each room tick.
+      if (m.shield && !m.act && !m.walk)
+        m.act = { id: "hide", shield: true, t: ACTS.hide.at, side: 1, dir: 1, seen: {} };
       const p = { ...REST }, house = smooth.house;
       let mood = { eyes: "open", mouth: "smile", blush: m.blush > 0 ? min(1, m.blush) : 0 };
       m.blush = max(0, m.blush - dt);
@@ -735,7 +740,7 @@
       let peek = S.view === "room" || lure?.to === m.name ? 1 : m.talk > 0 || m.glance || m.pen ? .55 : house > .4 ? 1 : 0;
       if (m.act) {
         const e = m.act, act = ACTS[e.id], was = e.t;
-        if (S.calm) { const x = act.run(act.at, p, { ...e, beat: .25, to: e.target }) || {}; mood = { ...mood, ...x }; }
+        if (S.calm || e.shield) { const x = act.run(act.at, p, { ...e, beat: .25, to: e.target }) || {}; mood = { ...mood, ...x }; }
         else {
           e.t += dt;
           if (e.target) e.dir = Math.sign(e.target.x - m.x) || 1;
@@ -775,7 +780,7 @@
       m.mood = mood;
       if (S.calm) { m.body.jump(p); return false; }
       const busy = m.body.step(p, dt);
-      return busy && (m.act || m.glance || m.walk || m.talk > 0 || m.since < 1.5) || slide > 0 || abs(peek - m.peek) > .01 || m.mess > 0;
+      return busy && (m.act && !m.act.shield || m.glance || m.walk || m.talk > 0 || m.since < 1.5) || slide > 0 || abs(peek - m.peek) > .01 || m.mess > 0;
     }
 
     // ---------------------------------------------------------------- 沙发

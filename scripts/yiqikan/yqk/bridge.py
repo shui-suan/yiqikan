@@ -39,6 +39,7 @@ from .media_repair import MediaRepair, classify as repair_hint, FAIL_NOTE, SOFT_
 from .mpvipc import MpvError, sample_position
 from .player_adapter import MpvAdapter, capabilities
 from .playback_tools import COMMANDS as TOOL_COMMANDS, AudioStall, PlaybackTools
+from .shield import Shield
 from .quality import QualitySwitch
 from .sleep_timer import AutoNext, SleepTimer
 from .seek_undo import SeekUndo
@@ -184,6 +185,7 @@ class Bridge:
         self.sleep_timer = SleepTimer(self)
         self.seek_undo = SeekUndo(self)
         self.playback_tools = PlaybackTools(self)
+        self.shield = Shield(self)
         self.repair = MediaRepair(self)
         self.audio_stall = AudioStall(self)
         self.subtitle_room = SubtitleRoom(self)
@@ -607,6 +609,9 @@ class Bridge:
 
     async def _on_mpv(self, e):
         name = e.get("event")
+        if name == "start-file" or (name == "end-file" and
+                                    e.get("playlist_entry_id", self.entry) == self.entry):
+            await self.shield.clear(switched=True)
         if name == "repair-hint":
             self.repair.hint(e["flag"])
             return
@@ -1094,6 +1099,7 @@ class Bridge:
 
     async def stop_removed(self, loading=None):
         """Stop an exact, removed selection. Caller checks playback ownership."""
+        await self.shield.clear()
         self.audio_stall.reset()
         self.auto_next.cancel()
         retired = {self.entry}
@@ -1201,6 +1207,8 @@ class Bridge:
         self._push_playback()
 
     async def _on_tick(self):
+        if not self.shield.active and self.shield.owned:
+            await self.shield.clear()
         self.auto_next.refresh()
         if getattr(self, "_library", None) and self._library.streams:
             self._library.trim()
@@ -1432,6 +1440,7 @@ class Bridge:
         previous = self.loading or {}
         replaced = (*previous.get("replaced", ()), previous.get("entry"), self.entry)[-16:]
         self.cancel_open("换成了别的视频")
+        await self.shield.clear()
         self.audio_stall.reset()
         self._clear_buffer()
         self._quality.reset()
@@ -1600,6 +1609,8 @@ class Bridge:
         # overwrite it with the private label, even for a desktop subscriber.
         if self.audio_stall.stalled:
             state["audio_stalled"] = True
+        if self.shield.active and self.shield.entry == self.entry and path:
+            state["shield"] = True
         # 画框只有比例，关掉本机文件名显示后仍需按同一画框指点。
         if path and (rect := video_rect(self.m.get("osd-dimensions"))):
             state["video_rect"] = rect
@@ -1862,7 +1873,7 @@ class Bridge:
                 self._titles.room_request(p, method, args)
             return result
         if kind == "desktop.preferences" and origin == "entry:desktop":
-            if not payload or "seek_step" in payload or "rewind_seen" in payload:
+            if not payload or set(payload) - {"end", "follow"}:
                 if "yiqikan-desktop-" not in str(self.mpv.path):
                     raise BridgeError("FORBIDDEN", "此操作仅限本机桌面播放器")
                 result = self.playback_tools.desktop_preferences(payload)
@@ -2390,6 +2401,7 @@ class Bridge:
                     await self.playback_tools.brightness(round(value))
                 else:
                     await self.mpv.command("set_property", what, round(value))
+                    self.shield.manual("volume")
                 if what == "volume" and value > 0 and self.m.get("mute"):
                     await self.mpv.command("set_property", "mute", False)
             elif what == "mute":

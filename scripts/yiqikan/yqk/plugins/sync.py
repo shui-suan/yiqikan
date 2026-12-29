@@ -1611,6 +1611,8 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
                     and (item_key(previous) != item_key(selected) or previous.get("size") != selected.get("size")
                          or previous.get("kind") == "file" and self._episode_key(previous) != self._episode_key(selected)))
         if self.current != old or replaced:
+            if old is not None and self.loaded_item == old and not self.private:
+                await self._clear_shield()
             self._landing = None
             self._clear_substitute()
             self.lookup.cancel_play()
@@ -1715,6 +1717,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
             self._was_connected = True
             self.sys("已连接 %s%s" % (self.server_label, ("：" + text) if text else ""))
         elif kind == "disconnected":
+            await self._clear_shield()
             if getattr(self, "_relay", None) and not self._relay.host:
                 self._relay.status = "connecting"
             self._room_features({})
@@ -1804,6 +1807,9 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         f = None
         ended = False
         review = {}
+        if (on_cur and self._shield_capable and self.bridge.shield.active is True
+                and self.bridge.shield.entry == self.bridge.entry):
+            review["shield"] = True
         if (self._presence_capable and self.private and not self._chase and not self.waiting
                 and self.current is not None and self._review_source == (self.current, self.bridge.entry)
                 and as_pos(pos) is not None and self._same_video()):
@@ -1906,7 +1912,7 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         net.spire = self._desktop
         net.coop = self._desktop
         net.spotlight = self._desktop
-        net.interactions = net.pulse = net.presence = net.episode_match = self._desktop
+        net.interactions = net.pulse = net.presence = net.episode_match = net.shield = self._desktop
         net.afterglow = net.chain = self._desktop
         # Keyboard/Lua connections do not pass through desktop plugin.call.
         self.bridge.auto_next.cancel()
@@ -1941,7 +1947,14 @@ class SyncPlugin(CatchupMixin, RoomApi, BridgePlugin):
         if msg["t"] not in ("coop_signal", "spotlight_signal", "pulse", "laser", "dub"):
             self._changed()
 
+    async def _clear_shield(self):
+        shield = getattr(self.bridge, "shield", None)
+        if shield and shield.active is True:
+            await shield.clear()
+
     async def _disconnect(self, quiet=False):
+        if self.joined:
+            await self._clear_shield()
         self._room_features({})
         if getattr(self, "_lan", None):
             self._lan.stop()

@@ -615,6 +615,29 @@
 #yqk-tools:has(> .tune-colors:not([hidden])) .tool-range input { grid-column: 2; grid-row: 1; width: 100%; min-width: 0; }
 #yqk-tools:has(> .tune-colors:not([hidden])) .tune-row { grid-template-columns: 39px minmax(0, 1fr); }
 #yqk-tools .tune-crop:not([hidden]) + .tune-tip { padding-bottom: 9px; border-bottom: 1px solid var(--yqk-line-subtle); }
+#yqk-tools .tune-shield { margin-left: auto; padding: 0 7px; height: 26px; font-size: var(--yqk-fs-sm); }
+.tune-shield kbd { padding: 0 4px; line-height: 15px; font: inherit; font-size: var(--yqk-fs-xs); border: 1px solid var(--yqk-line-strong); border-radius: 4px; }
+.tune-moods { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; outline: none; }
+#yqk-tools .tune-moods button { flex-direction: column; min-width: 0; height: 49px; gap: 3px; padding: 3px; font-size: var(--yqk-fs-xs); }
+#yqk-tools :is(.tune-shield, .tune-moods button)[aria-pressed=true] {
+  background: var(--yqk-accent-soft); border-color: var(--yqk-accent); color: var(--yqk-accent); font-weight: 600;
+}
+/* 同一片山和日落，只有四种暖冷明暗，不取片源作缩略图。 */
+.tune-moods button::before {
+  content: ""; width: 100%; height: 23px; border-radius: 5px;
+  background:
+    linear-gradient(154deg, transparent 63%, var(--near, #225065) 64%),
+    linear-gradient(21deg, var(--far, #518897) 37%, transparent 38%),
+    radial-gradient(circle at 66% 43%, var(--sun, #fff3cd) 4px, transparent 4.6px),
+    linear-gradient(var(--sky, #66a4ce), var(--light, #f7deb4) 86%);
+}
+.tune-moods [data-value=night] { --sky: #3a355a; --light: #d88a79; --sun: #ffd79b; --near: #241f37; --far: #594061; }
+.tune-moods [data-value=film] { --sky: #b48050; --light: #ffe3a1; --sun: #fff4cc; --near: #503531; --far: #92513c; }
+.tune-moods [data-value=mono] { --sky: #666; --light: #e6e6e6; --sun: #fff; --near: #222; --far: #525252; }
+@media (max-width: 288px) {
+  .tune-moods { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .tune-shield kbd { display: none; }
+}
 .tune-frame, .tune-loop { display: grid; gap: 4px; align-items: center; text-align: center; }
 .tune-frame { grid-template-columns: 38px minmax(0, 1fr) 38px; }
 .tune-loop { grid-template-columns: 1fr 1fr 28px; }

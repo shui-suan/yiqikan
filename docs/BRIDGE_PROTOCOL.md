@@ -137,6 +137,7 @@
 | `control.rate` | 本机 | `{ "rate": 1.25 }` | 设置倍速（范围 `0.25 ~ 4.0`）。 |
 | `control.boost` | 桌面 | `{ "rate": 2 }` 或 `{ "rate": null }` | 长按临时变速。第一次按下时记住原倍速，`null` 恢复，没有在长按时也返回成功，可以重复发。返回 `{ "boost": true }` 或 `{ "boost": false }`。在房间里跟着房间看同一部片时，同步插件会先让本机转为自己看，不带动朋友；追赶进行中则暂停追赶，松开后继续。期间用 `control.rate` 手动选倍速会取消恢复。 |
 | `control.volume` | 桌面 | `{ "value": 60 }` | 播放器音量 0–100，正值解除静音。 |
+| `control.shield` | 桌面 mpv | `{ "entry": 1, "enabled": true }` | `player.capabilities.shield` 为真时可用。传当前 `playback.entry` 和布尔开关，返回 `{entry, shield}`。重复开关幂等，过期操作返回 `STALE_MEDIA`。 |
 | `control.mute` | 桌面 | `{ "muted": true }` | 只接收布尔值。 |
 | `control.brightness` | 桌面 | `{ "value": 0 }` | 画面亮度 −100 至 100，0 为原值。 |
 | `control.qualities` | 桌面 | `{}` | 返回 `entry`、`bilibili` 和按分辨率短边、帧率、码率降序排列的 `tracks`。每条有数字 ID、选中状态以及可用的分辨率、帧率、码率和编码信息。 |
@@ -696,6 +697,12 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 选集复用桌面多集返回结构与 200 条上限。预览令牌与桌面独立，最多 8 份，10 分钟失效。重连或切换处理端后应重新预览。备份与恢复只提供[本机离线工具](https://github.com/shui-suan/yiqikan/blob/v0.18.0/docs/PROFILE_BACKUP.md)，不向网页或扩展开放文件读写与恢复接口。
 
+## 胆小鬼护盾
+
+播放中按 `X` 或点画面菜单开关。本机将缩放平滑降至最多 65%，将播放器音量降至原来的 40%，保持静音开关不变。只调整本机 mpv，不改系统音量、房间时钟或他人的声音与画面。开启后 `playback.updated` 中 `shield` 为真，缺省按关闭处理。
+
+关闭、换片、退出房间或收起放映窗时恢复原值。用户在保护期间主动调整过某一项时保留该项新值。缩放与音量独立恢复，操作不写入偏好。跟看同一影片且各端和服务端都支持时，`room.state.members[]` 的可选 `shield:true` 表示该成员正在使用护盾。收到成员状态仅用于标记和放映厅形象，绝不能据此调用本机控制。
+
 ## 画面色彩预设
 
 `player.capabilities.video_color === true` 时可对本机 mpv 生效。旧桥无此字段时隐藏入口。VLC 和 MPC 保留本机安装记录，切回 mpv 后生效。画面设置和个人片单均不经选片协议上报。
@@ -931,7 +938,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 
 ## 播放功能与兼容
 
-桌面端用 `desktop.preferences {}` 查询 `{seek_step,rewind_seen}`，写入时只传变动字段，与原有 `end` 和 `follow` 分开发送。`seek_step` 只接收整数 3、5、10、15，默认 5。`rewind_seen` 只接收布尔值，默认 `false`。写入后通过本机 `preferences.updated` 通知两个窗口。两项与 `hwdec` 共用 `playback-preferences.json`，纳入离线体检和个人资料备份，不发往房间。
+桌面端用 `desktop.preferences {}` 查询 `{seek_step,rewind_seen,foley_enabled,foley_volume}`，写入时只传变动字段，与原有 `end` 和 `follow` 分开发送。`seek_step` 只接收整数 3、5、10、15，默认 5。`rewind_seen` 只接收布尔值，默认 `false`。写入后通过本机 `preferences.updated` 通知两个窗口。`foley_enabled` 必须是布尔值（默认 `true`），`foley_volume` 只接收 0–100 的整数（默认 35）。本机影院拟音由放映页在首次实际交互后合成，同类间隔至少 800 ms，最多两个同时播放。以上四项与 `hwdec` 共用 `playback-preferences.json`，纳入离线体检和个人资料备份，不发往房间。
 
 以下为 v0.18.0 Windows 桌面接口。新页面从 `hello.snapshot.player.capabilities` 逐项判断。无字段即隐藏，外部播放器不按引擎名猜功能。硬解配置和音频输出设备可无片调用。其余播放请求带当前 `playback.entry` 整数，换片后丢弃旧响应，`STALE_MEDIA` 时刷新，勿重发旧条目的操作。
 
@@ -945,6 +952,7 @@ Windows 桌面通过 `hello.snapshot.sleep` 或 `state.snapshot.sleep` 读取初
 | `chapters` | `control.chapter {entry,index}` 或 `{entry,direction:"previous"}` / `"next"`，返回 `{entry,index,start,scope:"personal",undo}` | 个人跳转，在房间会切为个人回看。无相邻章节返回 `NO_CHAPTER`。不把章节名发给朋友 |
 | `video_view` | `control.video_view {entry}` 查询。每次加一个参数，`aspect` 取 `original`、`16:9`、`4:3`、`21:9`，`rotation` 取 0、90、180、270。返回 `{entry,aspect,rotation,tuning?}` | mpv。比例和绝对旋转角换片复原，未知自定义比例可能返回 null。无 `tuning` 时沿用旧控件 |
 | `video_view` 微调 | 仍用同一请求。每次只传一项，`brightness`、`contrast`、`saturation`、`gamma` 为 −100 至 100 的整数，`panscan` 为 0–1，`zoom` 为 0.5–3 倍，或 `reset:true` | `tuning` 返回六项与 `preset` 布尔值。调色数值是叠加市场预设前的本次运行基值，裁边和缩放换片复原。还原只撤销仍受控的手调项，保留原配置、外部新调整和预设 |
+| `video_view` 氛围 | `control.video_view {entry,mood}` 只接受 `original`（原画）、`night`（深夜暖影）、`film`（复古胶片）或 `mono`（黑白默片）。只调四个色彩基值，原画将其设为 0，市场预设的偏移继续生效 | `tuning.mood` 读回上述标识或 `custom`（手动调色）。旧桥缺失此字段时不显示氛围按钮。只影响本机播放器本次运行，不写配置，不改裁边、缩放、旋转或比例 |
 | `frame_step` | `control.frame_step {entry,step:1}` 或 `step:-1`，返回 `{entry,step}`，实际位置等播放事件 | mpv 可跳转视频。暂停后步进，限单人或个人回看 |
 | `ab_loop` | `control.ab_loop {entry}` 查询，附 `a,b` 从 A 开始循环，附 `clear:true` 取消。返回 `{entry,a,b,available}`，未设置时两点均为 null | mpv。两点为非负秒数，间隔至少 0.1 秒，B 不超过片长。跟随房间时不可设置，回房、追赶和换片时清空 |
 | `audio_tracks` | 沿用 `control.audio_tracks {}`、`control.audio_track {entry,id}`，按返回的正整数轨号切换，成功后按 `selected` 刷新 | mpv、MPC-HC、MPC-BE。MPC 不保存单片轨道记忆。 |

@@ -184,11 +184,9 @@
   const SPOTS = [.64, .4, .82, .24];                         // 一侧坐了好几个人时，各在多高的地方亮
 
   /** screen() 是画面露出来的那一块，没有就返回空；layer(消息) 交给透明层画，画不了返回假；pair(名字们) 让放映厅里的小人互相看一眼；seen() 说这个窗口看不看得见画面。 */
-  function create({ st, call, notify, shell, screen, layer, pair, seen, icon, answered, resonated }) {
+  function create({ st, foley, call, notify, shell, screen, layer, pair, seen, icon, answered, resonated }) {
     const { Sound, tone } = global.YqkKit;
-    let own = null, press = null, sentAt = -1e9, echo = 0, warned = false, count = 0, film = "", glowing = 0, hush = 0;
-    /** 一阵子没人按，就把声音那头关了，别一直占着设备。 */
-    const nap = () => { clearTimeout(hush); hush = setTimeout(() => Sound.close(), 20000); };
+    let own = null, press = null, sentAt = -1e9, echo = 0, warned = false, count = 0, film = "", glowing = 0;
     const members = () => st.room.members || [], me = () => st.room.me || members().find(m => m.me)?.name || "";
     const ready = () => Boolean(st.room.active && st.room.pulse && members().length > 1);
     /** 谁在哪一侧，照名字排：每个人看到的都一样，两个人时一左一右。 */
@@ -229,8 +227,6 @@
       if (!st.room.active || members().length < 2) { if (st.room.active) once("等朋友进来，按 E 能让对方感觉到你"); return Boolean(st.room.active); }
       if (!st.room.pulse) { once("房主那边还是旧版，更新以后才能发心跳"); return true; }
       if (!st.room.following) { notify("info", "回到房间一起看的时候再按"); return true; }
-      Sound.wake();
-      nap();
       press = { at: performance.now(), charge: setTimeout(() => { if (press) { press.held = true; draw({ k: "charge", p: person(me()), on: true }); } }, HOLD) };
       return true;
     }
@@ -256,7 +252,7 @@
       if (!known(d.by)) return;
       if (!d.resonance) {
         beat(d.by, clamp(round(d.strength) || 1, 1, 3));
-        Sound.thump(d.strength);
+        if (!mine && Sound.on) foley?.play("beat");
         try { if (!localStorage.getItem(KEY)) { localStorage.setItem(KEY, "1"); notify("info", d.by + " 发来一下心跳，按 E 回一个"); } } catch (_) { /* 只是提示一次 */ }
         return;
       }
@@ -267,7 +263,7 @@
       draw({ k: "meet", people: peers.map(person), streak: count });
       pair(peers);
       flush("#ffc95c", true);
-      Sound.chord();
+      if (Sound.on) foley?.play("gold");
     }
 
     const letGo = () => up(true), lift = e => { if (e.key.toLowerCase() === "e") up(false); };
@@ -294,7 +290,7 @@
       /** 换片从头数。 */
       changed() { const now = st.room.session + "/" + st.room.currentItemId; if (now !== film) { film = now; count = 0; } if (press && !ready()) up(true); },
       destroy() {
-        up(true); clearTimeout(glowing); clearTimeout(hush); own?.destroy();
+        up(true); clearTimeout(glowing); own?.destroy();
         document.removeEventListener("keyup", lift); global.removeEventListener("blur", letGo);
         shell.removeEventListener("pointerdown", hold); shell.removeEventListener("click", click);
         global.removeEventListener("pointerup", off); global.removeEventListener("pointercancel", letGo);

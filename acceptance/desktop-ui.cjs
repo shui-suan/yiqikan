@@ -3284,7 +3284,7 @@ check("重看私看提示只重置已读标记，保留步长并在窄面板里�
   assert.ok(await p.locator("#yqk-drawer").evaluate(el => el.scrollWidth <= el.clientWidth));
   await reset.click();
   await reset.waitFor({state: "detached"});
-  assert.deepEqual(await p.evaluate(() => YqkPreview.mock.request("desktop.preferences", {})), { seek_step: 10, rewind_seen: false });
+  assert.deepEqual(await p.evaluate(() => YqkPreview.mock.request("desktop.preferences", {})), { seek_step: 10, rewind_seen: false, foley_enabled: true, foley_volume: 35 });
 });
 
 check("放映窗按 ? 弹出速查卡，点画面、再按一次或 Esc 都能收起，打字时不弹", async (p, act, choose) => {

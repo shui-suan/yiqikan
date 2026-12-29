@@ -70,7 +70,7 @@ class Conn:
         self.spire = False
         self.coop = False
         self.spotlight = False
-        self.interactions = self.presence = self.pulse = self.episode_match = False
+        self.interactions = self.presence = self.pulse = self.episode_match = self.shield = False
         self.afterglow = self.chain = False
         self.art = False
         self._limit = RateLimit(30, 60)
@@ -182,6 +182,7 @@ class Member:
                      buffering=False, synced=False, paused=True)
             r.pop("activity", None)
             r.pop("lag_s", None)
+            r.pop("shield", None)
             self.room.members_dirty = True
 
     def can_pulse(self):
@@ -205,6 +206,8 @@ class Member:
         }
         if r.get("activity"):
             out["activity"] = r["activity"]
+            if r.get("shield") is True:
+                out["shield"] = True
             if "lag_s" in r:
                 out["lag_s"] = r["lag_s"]
         return out
@@ -475,7 +478,7 @@ class Server:
             continuity = {"owner_grace": self.owner_grace} if self.owner_grace else {}
             conn.send({"t": "welcome", "v": PROTO_VERSION, **continuity, "ballot": True, "spire": True, "nitro": True,
                        "afterglow": True, "chain": True, "coop": True, "spotlight": True,
-                       "presence": True, "pulse": True, "episode_match": True, "interactions": True,
+                       "presence": True, "pulse": True, "episode_match": True, "interactions": True, "shield": True,
                        "hall": True, "art": True, "live": True, "server": "yiqikan-server/" + APP_VERSION,
                        "nonce": nonce, "auth": bool(self.password), "motd": self.motd})
             line = await asyncio.wait_for(reader.readline(), HELLO_TIMEOUT)
@@ -551,6 +554,7 @@ class Server:
         conn.coop = msg.get("coop") is True and bool(sid)
         conn.spotlight = msg.get("spotlight") is True and bool(sid)
         conn.presence = msg.get("presence") is True and bool(sid)
+        conn.shield = conn.presence and msg.get("shield") is True
         conn.pulse = msg.get("pulse") is True and bool(sid)
         conn.interactions = msg.get("interactions") is True and bool(sid)
         conn.episode_match = msg.get("episode_match") is True and bool(sid)
@@ -641,7 +645,9 @@ class Server:
         snapshot = room.snapshot(t)
         if getattr(conn, "presence", False) is not True:
             snapshot = self._without_presence(snapshot)
-        for key in ("presence", "pulse", "episode_match"):
+        elif not conn.shield:
+            snapshot = self._without_presence(snapshot, keep_activity=True)
+        for key in ("presence", "pulse", "episode_match", "shield"):
             if getattr(conn, key, False) is True:
                 snapshot[key] = True
         if getattr(conn, "interactions", False) is True:
@@ -745,14 +751,16 @@ class Server:
                 room.empty_since = now()
 
     @staticmethod
-    def _without_presence(packet):
+    def _without_presence(packet, *, keep_activity=False):
         """Strip optional fields without mutating a shared member snapshot."""
         basic = []
         for row in packet["members"]:
             if "activity" in row:
                 row = row.copy()
-                row.pop("activity")
-                row.pop("lag_s", None)
+                row.pop("shield", None)
+                if not keep_activity:
+                    row.pop("activity")
+                    row.pop("lag_s", None)
             basic.append(row)
         return dict(packet, members=basic)
 
@@ -762,7 +770,8 @@ class Server:
             # list. A subsequent mutation cannot change an earlier revision.
             data = encode(msg)
             has_activity = msg.get("t") == "members" and any("activity" in p for p in msg["members"])
-            basic = None
+            has_shield = has_activity and any("shield" in p for p in msg["members"])
+            basic = presence = None
             for m in list(room.members.values()):
                 if m.conn is exclude:
                     continue
@@ -770,6 +779,10 @@ class Server:
                     if basic is None:
                         basic = encode(self._without_presence(msg))
                     m.conn.send(basic)
+                elif has_shield and getattr(m.conn, "shield", False) is not True:
+                    if presence is None:
+                        presence = encode(self._without_presence(msg, keep_activity=True))
+                    m.conn.send(presence)
                 elif room.live and msg.get("t") in ("state", "sync") and getattr(m.conn, "live", False) is not True:
                     legacy = self._legacy_live_state(m, msg)
                     if legacy is not None:
@@ -880,6 +893,9 @@ class Server:
             elif active:
                 r["activity"] = ("buffering" if buffering else
                                  "paused" if r["paused"] and not room.paused else "ready")
+                if (getattr(m.conn, "shield", False) is True and msg.get("shield") is True
+                        and rev == room.rev):
+                    r["shield"] = True
             elif (view == "away" and not room.live and room.current is not None
                   and rev == room.rev and msg.get("item") is None):
                 lag = as_int(msg.get("lag_s"))

@@ -80,6 +80,9 @@ class Doctor(unittest.TestCase):
         self.assertEqual(d.playback(self.data)["status"], "ok")
         self.assertFalse(path.exists())
         for fields, ok in (({}, True), (dict(seek_step=3, rewind_seen=True), True),
+                           (dict(foley_enabled=False, foley_volume=100), True),
+                           (dict(foley_enabled=1), False), (dict(foley_volume=-1), False),
+                           (dict(foley_volume=101), False), (dict(foley_volume=True), False),
                            (dict(seek_step=12), False), (dict(rewind_seen="private-nickname"), False)):
             self.write(path, dict(v=1, hwdec="no", **fields))
             before = path.read_bytes()

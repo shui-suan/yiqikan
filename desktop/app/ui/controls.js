@@ -964,6 +964,7 @@
         menu === "brightness" ? (tune?.hasLevels() ? "还原画面" : "重置") : st.playback.muted ? "取消静音" : "静音";
     }
     async function adjust(name, value) {
+      if (name === "brightness") tune?.custom();
       queued[name] = value;
       if (writing.has(name)) return;
       writing.add(name);
@@ -980,9 +981,10 @@
     function step(kind, dir) {
       if (!st.playback.loaded) return;
       const sound = kind === "volume";
-      const current = kind === wheelName && performance.now() - wheelAt < 240 ?
+      const cache = sound && st.playback.shield ? "shield-volume" : kind;
+      const current = cache === wheelName && performance.now() - wheelAt < 240 ?
         wheelValue : (st.playback[kind] ?? (sound ? 100 : 0));
-      wheelName = kind;
+      wheelName = cache;
       wheelAt = performance.now();
       wheelValue = clamp(Math.round(current + dir * 5), sound ? 0 : -100, 100);
       adjust(kind, wheelValue);
@@ -1274,7 +1276,10 @@
       if (target.dataset.sleep) { timer.act(target.dataset.sleep); return; }
       if (menu === "marks" && (target.dataset.mark || target.dataset.markAct)) { marks.click(target); return; }
       if (target.dataset.chapter) { ease(target); if (target.getAttribute("aria-disabled") !== "true") await chapters.go(target.dataset.chapter); return; }
-      if (target.dataset.tune) { ease(target); tune.click(target); return; }
+      if (target.dataset.tune) {
+        if (target.dataset.tune === "mood") { delete queued.brightness; wheelAt = -Infinity; }
+        ease(target); tune.click(target); return;
+      }
       if (target.dataset.voice) { await pickAudio(target); return; }
       if (target.dataset.replay) { replay.click(target); return; }
       if (target.dataset.intro) { if (await jump.click(target)) close(); return; }

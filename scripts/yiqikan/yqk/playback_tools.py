@@ -15,10 +15,14 @@ from .mpvipc import MpvError
 COMMANDS = frozenset(("control.hwdec", "control.audio_devices", "control.audio_delay",
                       "control.loudness", "control.chapters",
                       "control.chapter", "control.video_view", "control.frame_step",
-                      "control.ab_loop", "control.subtitle_room"))
+                      "control.ab_loop", "control.subtitle_room", "control.shield"))
 DECODERS = ("auto-safe", "d3d11va", "no")
 ASPECTS = {"original": -1, "16:9": 16/9, "4:3": 4/3, "21:9": 21/9}
 COLORS = ("brightness", "contrast", "saturation", "gamma")
+# Baseline slider values before an optional market offset. Never accept an
+# option name, shader or filter graph from the webview for a mood.
+MOODS = {"original": (0, 0, 0, 0), "night": (-12, -8, -12, 6),
+         "film": (4, 14, -24, -6), "mono": (0, 16, -100, -4)}
 GEOMETRY = ("video-aspect-override", "video-rotate", "panscan", "video-zoom")
 FILENAME = "playback-preferences.json"
 # This switch belongs to this mpv process. Use a separate, fixed filter label
@@ -50,14 +54,20 @@ def _device_label(description, index):
     return "音频设备 %d" % index
 
 
+CONTROL_DEFAULTS = dict(seek_step=5, rewind_seen=False, foley_enabled=True, foley_volume=35)
+
+
 def _valid_controls(data):
     step = data.get("seek_step", 5)
+    volume = data.get("foley_volume", CONTROL_DEFAULTS["foley_volume"])
     return (type(step) is int and step in (3, 5, 10, 15)
-            and type(data.get("rewind_seen", False)) is bool)
+            and type(data.get("rewind_seen", False)) is bool
+            and type(data.get("foley_enabled", True)) is bool
+            and type(volume) is int and 0 <= volume <= 100)
 
 
 def valid_preferences(data):
-    return (isinstance(data, dict) and set(data) <= {"v", "hwdec", "seek_step", "rewind_seen"}
+    return (isinstance(data, dict) and set(data) <= {"v", "hwdec", *CONTROL_DEFAULTS}
             and type(data.get("v")) is int and data["v"] == 1
             and data.get("hwdec") in DECODERS and _valid_controls(data))
 
@@ -111,20 +121,22 @@ class PlaybackTools:
         self.loop_entry = None
         # Original and last manual values, before any market offsets.
         self.manual = {}
+        self.mood = "original"
+        self._view_lock = asyncio.Lock()
         self.geometry_entry = None
         self._device_tokens = {}
 
     def desktop_preferences(self, args):
         # Both desktop windows share this file, independently of end/follow policy.
         if args:
-            if set(args) - {"seek_step", "rewind_seen"} or not _valid_controls(args):
-                raise BridgeError("BAD_REQUEST", "请检查快进步长和回看提示设置")
+            if set(args) - CONTROL_DEFAULTS.keys() or not _valid_controls(args):
+                raise BridgeError("BAD_REQUEST", "请检查步长、回看提示和影院拟音设置")
             data = preferences.update(self.config, args, _check_existing)
         else:
             data = preferences.load(self.config)
             if not valid_preferences(data):
                 data = {}
-        return dict(seek_step=data.get("seek_step", 5), rewind_seen=data.get("rewind_seen", False))
+        return {k: data.get(k, default) for k, default in CONTROL_DEFAULTS.items()}
 
     async def start(self):
         data = preferences.load(self.config)
@@ -308,6 +320,8 @@ class PlaybackTools:
             await presets.set_color(key, value)
         else:
             await self._set(key, value, local=key in GEOMETRY)
+        if key == "video-zoom" and getattr(self.b, "shield", None):
+            current = self.b.shield.manual(key, current)
         # If a different control has changed this option, its latest value
         # becomes the new default. Never reset an unrelated adjustment.
         original, last = self.manual.get(key, (current, current))
@@ -322,8 +336,46 @@ class PlaybackTools:
 
     async def brightness(self, value):
         # Existing wheel/slider API. Include it in the same restore operation.
-        current = as_number(await self.b.mpv.get("brightness"))
-        await self._change_view("brightness", value, self._baseline("brightness", current))
+        async with self._view_lock:
+            current = as_number(await self.b.mpv.get("brightness"))
+            await self._change_view("brightness", value, self._baseline("brightness", current))
+            self.mood = "custom"
+
+    async def _apply_mood(self, mood, entry, path):
+        if type(mood) is not str or mood not in MOODS:
+            _bad()
+        raw = await asyncio.gather(*(self._get(key) for key in COLORS))
+        before = {k: self._baseline(k, as_number(v)) for k, v in zip(COLORS, raw)}
+        if None in before.values():
+            raise BridgeError("PLAYER_UNAVAILABLE", "无法读取当前画面设置")
+        target = dict(zip(COLORS, MOODS[mood]))
+        previous = self.manual.copy()
+        touched = []
+        try:
+            await self._check(entry, path)
+            for key in COLORS:
+                if before[key] != target[key]:
+                    touched.append(key)
+                    await self._change_view(key, target[key], before[key])
+            await self._check(entry, path)
+        except (BridgeError, MpvError, asyncio.TimeoutError, asyncio.CancelledError):
+            # Restore even a timed-out write if it landed. Leave unrelated
+            # native edits alone, including edits made outside the desktop.
+            for key in reversed(touched):
+                try:
+                    actual = self._baseline(key, as_number(await self._get(key)))
+                    if actual == target[key]:
+                        await self._change_view(key, before[key], actual)
+                    elif actual != before[key]:
+                        continue
+                    if key in previous:
+                        self.manual[key] = previous[key]
+                    else:
+                        self.manual.pop(key, None)
+                except (MpvError, asyncio.TimeoutError):
+                    continue
+            raise
+        self.mood = mood
 
     async def _view(self, params, entry, path):
         if self.geometry_entry != entry:
@@ -332,15 +384,22 @@ class PlaybackTools:
             self.geometry_entry = entry
         if len(params) > 1:
             _bad()
-        if params.get("reset") is True:
+        if "mood" in params:
+            await self._apply_mood(params["mood"], entry, path)
+        elif params.get("reset") is True:
             for key, (original, last) in list(self.manual.items()):
                 current = self._baseline(key, as_number(await self._get(key)))
                 if current is None:
                     raise BridgeError("PLAYER_UNAVAILABLE", "无法读取当前画面设置")
+                if (key == "video-zoom" and getattr(self.b, "shield", None)
+                        and self.b.shield.reset_zoom(current, original, last)):
+                    self.manual.pop(key, None)
+                    continue
                 if math.isclose(current, last, abs_tol=1e-5):
                     await self._check(entry, path)
                     await self._change_view(key, original, current)
                 self.manual.pop(key, None)
+            self.mood = "original"
         elif params:
             field, value = next(iter(params.items()))
             if field == "aspect" and value in tuple(ASPECTS):
@@ -362,6 +421,8 @@ class PlaybackTools:
                 raise BridgeError("PLAYER_UNAVAILABLE", "无法读取当前画面设置")
             await self._check(entry, path)
             await self._change_view(key, value, current)
+            if key in COLORS:
+                self.mood = "custom"
 
         keys = COLORS + GEOMETRY
         raw = await asyncio.gather(*(self._get(k) for k in keys))
@@ -375,6 +436,7 @@ class PlaybackTools:
                 levels[k] is not None for k in COLORS):
             presets = self.b.market and self.b.market.presets
             result["tuning"] = dict({k: round(levels[k]) for k in COLORS},
+                                    mood=self.mood if tuple(levels[k] for k in COLORS) == MOODS.get(self.mood) else "custom",
                                     panscan=levels["panscan"], zoom=round(2 ** zoom, 5),
                                     preset=bool(presets and presets.video))
         return result
@@ -427,14 +489,17 @@ class PlaybackTools:
             if name == "control.subtitle_room":
                 return await b.subtitle_room.command(args)
             path, entry = b.m.get("path"), args.get("entry")
-            await self._check(entry, path)
             params = {k: v for k, v in args.items() if k != "entry"}
+            if name == "control.shield":
+                return await b.shield.command(entry, params)
+            await self._check(entry, path)
             if name == "control.audio_delay":
                 result = await self._audio(entry, path, params)
             elif name == "control.loudness":
                 result = await self._loudness(params)
             elif name == "control.video_view":
-                result = await self._view(params, entry, path)
+                async with self._view_lock:
+                    result = await self._view(params, entry, path)
             elif b.live_window.live:
                 raise BridgeError("LIVE_STREAM", "直播没有固定时间轴")
             elif name in ("control.chapters", "control.chapter"):

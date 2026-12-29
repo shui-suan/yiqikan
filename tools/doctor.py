@@ -384,7 +384,7 @@ def playback(data):
     if not _regular(path):
         return result("ok", "使用默认播放偏好。")
     backup._validate(name, backup._read(path, backup.LIMITS[name]))
-    return result("ok", "解码、快进步长和回看提示设置格式正常。")
+    return result("ok", "解码、快进步长、回看提示和影院拟音设置格式正常。")
 
 
 def library_sites(data):

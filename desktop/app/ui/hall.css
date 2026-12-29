@@ -127,6 +127,13 @@
 .hall-hue input { flex: 1; min-width: 0; height: 14px; margin: 0; appearance: none; background: none; cursor: pointer; }
 .hall-hue input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, hsl(0 80% 62%), hsl(60 80% 62%), hsl(120 80% 62%), hsl(180 80% 62%), hsl(240 80% 62%), hsl(300 80% 62%), hsl(360 80% 62%)); }
 .hall-hue input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .3), 0 1px 4px rgba(0, 0, 0, .3); }
+/* 菜单和偏好使用同一组本地开关与音量滑条。 */
+.yqk-foley { display:flex; gap:8px; align-items:center; width:100%; min-width:0; font-size:var(--yqk-fs-sm); }
+.yqk-foley .yqk-btn { flex:none; gap:5px; padding:0 8px; min-height:28px; background:var(--yqk-surface-input); }
+.yqk-foley .yqk-btn[aria-pressed=true] { background:color-mix(in srgb, var(--yqk-accent) 12%, transparent); color:var(--yqk-accent); }
+.yqk-foley input[type=range] { margin:0; padding:0; flex:1 1 0; min-width:0; width:0; height:22px; accent-color:var(--yqk-accent); cursor:pointer; }
+.yqk-foley input:disabled { opacity:.5; cursor:default; }
+.yqk-foley output { min-width:35px; text-align:right; font-size:var(--yqk-fs-xs); color:var(--yqk-text-secondary); }
 .hall-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding-top: 2px; font-size: var(--yqk-fs-xs); color: var(--yqk-text-muted); }
 .hall-keys span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .hall-keys b { padding: 1px 6px; border-radius: 4px; background: var(--yqk-surface-input); color: var(--yqk-text-secondary); font-weight: 600; }

@@ -52,7 +52,7 @@ python -I -B tools/backup_profile.py preview "$HOME\一起看备份.zip" --data-
 | WebDAV 常用站点 | `library-sites.json`，只含别名、根地址、允许私网和允许明文 HTTP 两项选择。登录账号和密码不迁移 |
 | 市场 | `market/installed.json`，含本机已安装的声明式插件、形象、授权、开关、覆盖设置和旧版本记录 |
 | 内置插件和昵称 | `plugins.json`、`plugins/sync/profile.json`、`plugins/danmaku/settings.json` |
-| 窗口、解码与轨道 | `window.json`、`playback-preferences.json`、`track-preferences.json`，含布局、更新检查偏好、硬件解码模式、快进和后退步长、私看提示已读标记、语言和单片轨道记忆（含副字幕选择、音频延迟）。换电脑后请按新设备的解码能力复核模式。 |
+| 窗口、解码与轨道 | `window.json`、`playback-preferences.json`、`track-preferences.json`，含布局、更新检查偏好、硬件解码模式、快进和后退步长、私看提示已读标记、影院拟音开关与音量、语言和单片轨道记忆（含副字幕选择、音频延迟）。换电脑后请按新设备的解码能力复核模式。 |
 | 播放器选择 | 从 `player.json` 只读取引擎名称写入清单。无配置时记作 `bundled`。恢复保留目标机当前选择，不导入或执行程序路径。需要切换时请在目标机运行“选择播放器.cmd”重新确认 |
 
 不打包登录文件、Cookie、WebView 浏览数据、运行令牌、日志、缓存、市场索引、配置脚本、程序、视频或字幕文件。片单和历史保留原地址，换机后若路径或网址失效，需要重新定位媒体。仅存于浏览器内的偏好不会随本机资料迁移。

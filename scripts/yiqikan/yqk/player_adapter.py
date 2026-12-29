@@ -24,7 +24,7 @@ def capabilities(engine):
                 online_video=embedded, sleep_fade=embedded,
                 room=True, seek=True, rate=True, source_offset=True, seek_undo=True, room_diagnostics=True,
                 bookmarks=True, replay=True, sleep_timer=True, volume=True,
-                hwdec=embedded, chapters=embedded, video_view=embedded, frame_step=embedded,
+                hwdec=embedded, chapters=embedded, video_view=embedded, shield=embedded, frame_step=embedded,
                 ab_loop=embedded, folder_import=True, share_text=embedded,
                 secondary_subtitle=embedded, audio_file=embedded, screenshot=embedded, playlist_import=True,
                 webdav=embedded, loudness=embedded, next_episode=True, posters=True,

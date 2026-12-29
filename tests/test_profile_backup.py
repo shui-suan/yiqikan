@@ -76,7 +76,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_local_seek_and_rewind_preferences_round_trip(self):
         name = "playback-preferences.json"
-        settings = dict(v=1, hwdec="auto-safe", seek_step=10, rewind_seen=True)
+        settings = dict(v=1, hwdec="auto-safe", seek_step=10, rewind_seen=True, foley_enabled=False, foley_volume=0)
         self.write(name, settings)
         pb.backup(self.source, self.archive)
         pb.restore(self.target, self.archive, confirm=True)
@@ -393,6 +393,8 @@ class ProfileTests(unittest.TestCase):
                            ("playback-preferences.json", {"v": 1, "hwdec": "unknown"}),
                            ("playback-preferences.json", {"v": 1, "hwdec": "no", "seek_step": 20}),
                            ("playback-preferences.json", {"v": 1, "hwdec": "no", "rewind_seen": 1}),
+                           ("playback-preferences.json", {"v": 1, "hwdec": "no", "foley_enabled": 1}),
+                           ("playback-preferences.json", {"v": 1, "hwdec": "no", "foley_volume": 101}),
                            ("market/installed.json", {"revision": 1, "schema": 1, "installed": {"x": {}}}),
                            ("plugins/danmaku/settings.json", {"size": 800}),
                            ("plugins/sync/profile.json", {"name": "a", "password": "secret"}),

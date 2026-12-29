@@ -70,13 +70,13 @@ class Playback(unittest.IsolatedAsyncioTestCase):
             return await self.b.command("desktop.preferences", args, "entry:desktop")
 
         self.b.emit_entry = Mock()
-        defaults = dict(seek_step=5, rewind_seen=False)
+        defaults = dict(seek_step=5, rewind_seen=False, foley_enabled=True, foley_volume=35)
         self.assertEqual(await prefs(), defaults)
         self.assertFalse(self.settings.exists())
         self.b.emit_entry.assert_not_called()
         await prefs(end="next", follow="always")
         for seconds in (3, 5, 10, 15):
-            expected = dict(seek_step=seconds, rewind_seen=False)
+            expected = dict(defaults, seek_step=seconds)
             self.assertEqual(await prefs(seek_step=seconds), expected)
             self.b.emit_entry.assert_called_with("preferences.updated", expected)
         self.assertEqual((self.b.end_pref, self.b.follow_pref), ("next", "always"))
@@ -84,10 +84,27 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.b.mpv.set.assert_not_awaited()
         await self.request("hwdec", mode="no")
         await prefs(rewind_seen=True)
-        expected = dict(seek_step=15, rewind_seen=True)
+        expected = dict(defaults, seek_step=15, rewind_seen=True)
         self.assertEqual(PlaybackTools(self.b).desktop_preferences({}), expected)
-        self.assertEqual(json.loads(self.settings.read_bytes()), dict(v=1, hwdec="no", **expected))
-        self.assertEqual(await prefs(rewind_seen=False), dict(seek_step=15, rewind_seen=False))
+        self.assertEqual(json.loads(self.settings.read_bytes()), dict(v=1, hwdec="no", seek_step=15, rewind_seen=True))
+        self.assertEqual(await prefs(rewind_seen=False), dict(defaults, seek_step=15))
+
+    async def test_foley_is_local_and_persists_without_changing_movie_volume(self):
+        self.settings.write_bytes(b'{"v":1,"hwdec":"no","seek_step":10}')
+        self.b.emit_entry = Mock()
+        expected = dict(foley_enabled=False, foley_volume=35, seek_step=10, rewind_seen=False)
+        self.assertEqual(await self.b.command("desktop.preferences", {"foley_enabled": False}, "entry:desktop"), expected)
+        for volume in (0, 100, 13):
+            expected.update(foley_volume=volume)
+            got = await self.b.command("desktop.preferences", {"foley_volume": volume}, "entry:desktop")
+            self.assertEqual(got, expected)
+            self.b.emit_entry.assert_called_with("preferences.updated", expected)
+            self.assertEqual(PlaybackTools(self.b).desktop_preferences({}), expected)
+        self.assertEqual(json.loads(self.settings.read_bytes())["hwdec"], "no")
+        with self.assertRaises(BridgeError):
+            await self.b.command("desktop.preferences", {"foley_enabled": True}, "entry:browser-ext")
+        self.b.mpv.set.assert_not_awaited()
+        self.b.mpv.command.assert_not_awaited()
 
     async def test_invalid_or_remote_control_preferences_leave_storage_untouched(self):
         self.settings.write_bytes(b'{"v":1,"hwdec":"no"}')
@@ -95,6 +112,9 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.b.emit_entry = Mock()
         for args in ([dict(seek_step=x) for x in (None, False, 0, 4, 3.0, "10", [], 16)] +
                      [dict(rewind_seen=x) for x in (None, 0, 1, "true", {})] +
+                     [dict(foley_enabled=x) for x in (None, 0, 1, "true", {})] +
+                     [dict(foley_volume=x) for x in (None, -1, True, 3.0, 101, "30", [])] +
+                     [dict(foley_enabled=True, end="stay"), dict(foley_volume=1, path="reject")] +
                      [dict(seek_step=10, end="stay"), dict(rewind_seen=True, hwdec="no")]):
             with self.assertRaises(BridgeError) as err:
                 await self.b.command("desktop.preferences", args, "entry:desktop")
@@ -104,7 +124,8 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.b.emit_entry.assert_not_called()
         self.assertEqual(self.settings.read_bytes(), before)
         self.settings.write_bytes(b'{"v":1,"hwdec":"no","seek_step":7}')
-        self.assertEqual(self.b.playback_tools.desktop_preferences({}), dict(seek_step=5, rewind_seen=False))
+        self.assertEqual(self.b.playback_tools.desktop_preferences({}),
+                         dict(seek_step=5, rewind_seen=False, foley_enabled=True, foley_volume=35))
         with self.assertRaises(BridgeError):
             self.b.playback_tools.desktop_preferences({"rewind_seen": True})
         self.assertEqual(json.loads(self.settings.read_bytes())["seek_step"], 7)
@@ -313,6 +334,62 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.b.mpv.command.assert_not_called()
         self.assertNotIn("tuning", await self.request("video_view"))
 
+    async def test_mood_whitelist_only(self):
+        for mood in ("custom", "no", "mono;vf add", [], {}, 1, None):
+            await self.deny("BAD_REQUEST", "video_view", mood=mood)
+        await self.deny("BAD_REQUEST", "video_view", mood="mono", zoom=1)
+        await self.deny("STALE_MEDIA", "video_view", mood="mono", entry=5)
+        await self.deny("PLAYER_UNAVAILABLE", "video_view", mood="mono")
+        self.b.mpv.command.assert_not_called()
+
+    async def test_mood_manual_restore_and_market_offsets(self):
+        from yqk.market.playback import PlaybackPresets
+        keys = ("brightness", "contrast", "saturation", "gamma")
+        shift = dict(zip(keys, (1, 5, 16, 0)))
+        base = (2, -4, 1, 5)
+        presets = PlaybackPresets(self.b)
+        self.b.market = Mock(presets=presets)
+        presets.video = dict(shift)
+        for key, level in zip(keys, base):
+            self.state[key] = level + shift[key]
+            presets.color[key] = [level, self.state[key]]
+        self.state.update({"panscan": .15, "video-zoom": -1})
+        for mood, want in [("night", (-12, -8, -12, 6)), ("film", (4, 14, -24, -6)),
+                           ("mono", (0, 16, -100, -4)), ("original", (0, 0, 0, 0))]:
+            result = (await self.request("video_view", mood=mood))["tuning"]
+            self.assertTrue(result["preset"])
+            self.assertEqual((result["mood"], result["zoom"], result["panscan"]), (mood, .5, .15))
+            self.assertEqual(tuple(result[k] for k in keys), want)
+            self.assertEqual(tuple(self.state[k] - shift[k] for k in keys), want)
+            self.assertEqual(presets.video, shift)
+        custom = await self.request("video_view", gamma=0)
+        self.assertEqual(custom["tuning"]["mood"], "custom")
+        await self.request("video_view", mood="night")
+        await self.b.playback_tools.brightness(2)
+        self.assertEqual((await self.request("video_view"))["tuning"]["mood"], "custom")
+        reset = (await self.request("video_view", reset=True))["tuning"]
+        self.assertEqual(tuple(reset[k] for k in keys), base)
+        self.assertEqual(tuple(self.state[k] - shift[k] for k in keys), base)
+        self.assertFalse(self.settings.exists())
+
+    async def test_mood_partial_native_failure_undo(self):
+        self.state.update(brightness=0, contrast=0, saturation=0, gamma=0, panscan=0)
+        self.state["video-zoom"] = 0
+        await self.request("video_view", mood="night")
+        start, old = self.state.copy(), self.b.playback_tools.manual.copy()
+        cmd = self.b.mpv.command.side_effect
+
+        async def fail_on_third_write(op, key, value, **opts):
+            await cmd(op, key, value, **opts)
+            if key == "saturation" and value == -100:
+                raise MpvError("timeout after write")
+        self.b.mpv.command.side_effect = fail_on_third_write
+        await self.deny("PLAYER_UNAVAILABLE", "video_view", mood="mono")
+        self.assertEqual(self.state, start)
+        self.assertEqual(self.b.playback_tools.manual, old)
+        self.assertEqual((await self.request("video_view"))["tuning"]["mood"], "night")
+        self.assertEqual((await self.request("video_view", reset=True))["tuning"]["mood"], "original")
+
     async def test_tuning_reset_keeps_user_values(self):
         self.state.update(brightness=4, contrast=-7, saturation=3, gamma=1, panscan=.25)
         self.state.update({"video-zoom": -1, "video-aspect-override": 1.55})
@@ -327,7 +404,7 @@ class Playback(unittest.IsolatedAsyncioTestCase):
         self.state["saturation"] = 18
         await self.request("video_view", saturation=15)
         self.assertEqual((await self.request("video_view", reset=True))["tuning"],
-                         dict(brightness=4, contrast=-7, gamma=-5, saturation=18,
+                         dict(brightness=4, contrast=-7, gamma=-5, saturation=18, mood="custom",
                               panscan=.25, zoom=.5, preset=False))
         self.assertEqual(self.state["video-aspect-override"], 1.55)
         self.assertEqual(self.state["video-rotate"], 0)

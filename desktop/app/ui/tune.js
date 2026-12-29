@@ -6,6 +6,7 @@
   "use strict";
   const ASPECTS = [["original", "原样"], ["16:9", "16:9"], ["4:3", "4:3"], ["21:9", "21:9"]];
   const TURNS = [[0, "不转"], [90, "90°"], [180, "180°"], [270, "270°"]];
+  const MOODS = [["original", "原画"], ["night", "深夜暖影"], ["film", "复古胶片"], ["mono", "黑白默片"]];
   const LATE = 10, SHORT = .1;                             // 声音最多错开几秒，循环最短几秒，后端也查
   const FOLLOWING = "跟着房间时用不了，先点「自己看」";
 
@@ -13,7 +14,7 @@
   function create({ st, client, track, fmt, icon, notice, showToast, placed, slider, paint, refreshed, voices = () => {} }) {
     let entry = null, turn = 0, stepping = false;
     let sound = null, delay = 0, loud = null, line = Promise.resolve();          // 声音：弹层里的那块、播放器说的数、排着队的加减
-    let picture = null, view = null;
+    let picture = null, view = null, shielded = false;
     let play = null, a = null, b = null, looping = false, looped = null, band = null, drawn = "";
     let seen = { pos: 0, at: 0 };                                                // 进度一秒才报一次，中间自己接着数
 
@@ -145,9 +146,25 @@
     }
     const four = (what, title, list) => `<div class="tune-row"><span>${title}</span><div class="tool-seg" role="group" aria-label="画面${title}">${list.map(([v, t]) =>
       `<button type="button" class="yqk-btn sm" data-tune="${what}" data-value="${v}" aria-pressed="false">${t}</button>`).join("")}</div></div>`;
+    function shield() {
+      const button = picture.parentNode.querySelector('[data-act="shield"]');
+      if (!button) return;
+      shielded = Boolean(st.playback.shield);
+      button.disabled = !ready() || st.playback.has_video === false;
+      set(button, "aria-pressed", shielded);
+      button.title = (shielded ? "关闭" : "开启") + "胆小鬼护盾（X），只改变自己的画幅和音量";
+    }
     function openPicture(host) {
       picture = host;
       view = null;
+      const panel = host.parentNode;
+      panel.querySelector(".tune-moods")?.remove();
+      panel.querySelector('[data-act="shield"]')?.remove();
+      if (able("shield")) {
+        panel.querySelector("[data-action=close]").insertAdjacentHTML("beforebegin",
+          `<button type="button" class="yqk-btn sm tune-shield" data-act="shield" aria-keyshortcuts="X">${icon("shield", 15)}胆小鬼护盾<kbd>X</kbd></button>`);
+        shield();
+      }
       const colors = host.parentNode.querySelector(".tune-colors");
       colors.hidden = true;
       host.innerHTML = (can.view() ? four("aspect", "比例", ASPECTS) + four("rotation", "旋转", TURNS) +
@@ -157,11 +174,26 @@
     }
     function grade(input) {
       const name = input.dataset.grade;
+      if (["contrast", "saturation", "gamma"].includes(name)) custom();
       edit(name, +input.value / (input.dataset.unit === "%" ? 100 : 1));
+    }
+    function custom() {
+      if (!hasLevels() || !view.tuning.mood) return;
+      view = { ...view, tuning: { ...view.tuning, mood: "custom" } };
+      paintMood();
+    }
+    function paintMood() {
+      const panel = picture.parentNode, { preset, mood } = view.tuning;
+      for (const el of panel.querySelectorAll("[data-tune=mood]")) set(el, "aria-pressed", el.dataset.value === mood);
+      const hint = panel.querySelector(".tune-colors + .tool-row small");
+      say(hint, (mood === "custom" ? "自定义 · " : "") + (preset ? "调色叠加在预设上" : "调色仅在本次运行生效"));
     }
     // 小步拖动时，每个滑杆只排最后一个值。还原等正在写的那一笔落定后再发。
     async function edit(key, value) {
       if (key === "reset") edits.clear();
+      if (key === "mood") {
+        for (const field of ["contrast", "saturation", "gamma"]) edits.delete(field);
+      }
       edits.set(key, value);
       if (adjusting) return;
       adjusting = true;
@@ -183,7 +215,7 @@
         const got = await ask("video_view", change);
         if (mine !== turn || got?.entry !== st.playback.entry) return;
         view = got;
-        if (change?.reset && got.tuning) st.playback.brightness = got.tuning.brightness;
+        if ((change?.reset || change?.mood) && got.tuning) st.playback.brightness = got.tuning.brightness;
         paintPicture();
       } catch (err) {
         if (asked !== st.playback.entry) return;
@@ -198,12 +230,15 @@
       const panel = picture.parentNode, colors = panel.querySelector(".tune-colors"), crop = picture.querySelector(".tune-crop");
       const opening = colors.hidden;
       if (opening) {
+        if (view.tuning.mood) panel.firstElementChild.insertAdjacentHTML("afterend",
+          `<div class="tune-moods" role="group" aria-label="画面氛围" tabindex="-1">${MOODS.map(([v,t]) =>
+            `<button type="button" class="yqk-btn" data-tune="mood" data-value="${v}" aria-pressed="false">${t}</button>`).join("")}</div>`);
         ranges(colors, [["contrast", "对比度", -100, 100, 0], ["saturation", "饱和度", -100, 100, 0], ["gamma", "伽马", -100, 100, 0]]);
         ranges(crop, [["panscan", "裁黑边", 0, 100, 0, "%"], ["zoom", "缩放", 50, 300, 100, "%"]]);
         colors.hidden = crop.hidden = false;
         say(picture.querySelector(".tune-tip"), "裁边或放大会切去部分画面。换片还原构图。");
       }
-      say(colors.nextElementSibling.querySelector("small"), view.tuning.preset ? "调色叠加在预设上" : "调色仅在本次运行生效");
+      paintMood();
       for (const el of panel.querySelectorAll("input[data-grade]")) {
         const name = el.dataset.grade;
         if (edits.has(name)) continue;
@@ -330,6 +365,11 @@
         looping = false;
         mark();
       }
+      if (picture?.isConnected && able("shield")) {
+        const changed = shielded !== Boolean(pb.shield);
+        shield();
+        if (changed && can.view()) edit("read");
+      }
       paintPlay();
     }
     function click(target) {
@@ -340,6 +380,7 @@
       else if (tune === "voice") voice();
       else if (tune === "out") outs(value);
       else if (tune === "copy" || tune === "save") snap(tune === "save");
+      else if (tune === "mood") edit("mood", value);
       else if (tune === "aspect") edit("aspect", value);
       else if (tune === "rotation") edit("rotation", Number(value));
       else if (tune === "frame") step(Number(value));
@@ -355,7 +396,7 @@
       else return false;
       return true;
     }
-    return { can, openSound, openPicture, openPlay, watch, click, key, hasLevels, grade, restore: () => edit("reset", true),
+    return { can, openSound, openPicture, openPlay, watch, click, key, hasLevels, grade, custom, restore: () => edit("reset", true),
       close() { sound = picture = play = null; } };
   }
   global.YqkTune = { create };

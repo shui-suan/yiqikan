@@ -61,6 +61,7 @@ yqk/media_repair.py
 yqk/mpvipc.py
 yqk/player_adapter.py
 yqk/playback_tools.py
+yqk/shield.py
 yqk/local_inputs.py
 yqk/local_video.py
 yqk/share_text.py

@@ -1,0 +1,22 @@
+/* Keep the perforated native-video edges still even while the badge fades in. */
+#yqk-shield { position: fixed; z-index: 19; pointer-events: none; overflow: hidden; }
+#yqk-shield:not([hidden]) { animation: yqkFadeIn .18s ease-out; }
+#yqk-shield i { position: absolute; display: block; background: linear-gradient(to right, #fcbe76, #934e29 22%, #693f27 50%, #934e29 78%, #fcbe76); }
+#yqk-shield .rim-top, #yqk-shield .rim-bottom { left: 0; width: 100%; height: 3px; }
+#yqk-shield .rim-top { top: 0; }
+#yqk-shield .rim-bottom { bottom: 0; }
+#yqk-shield i:nth-child(n+3) { width: 3px; height: min(26%, calc(50% - 106px)); background: linear-gradient(#fcbe76, #663f29 65%, #211811); }
+#yqk-shield .rim-nw, #yqk-shield .rim-ne { top: 3px; }
+#yqk-shield .rim-ne, #yqk-shield .rim-se { right: 0; }
+#yqk-shield :is(.rim-se,.rim-sw) { bottom: 3px; background: linear-gradient(#211811, #663f29 35%, #fcbe76) !important; }
+#yqk-shield button {
+  position: absolute; top: 54px; right: 18px; display: flex; gap: 6px; align-items: center;
+  padding: 6px 11px; border: 1px solid #976139; border-radius: 18px; background: #34261f;
+  color: #ffd5a2; font: inherit; font-size: 12px; cursor: pointer; pointer-events: auto;
+}
+#yqk-shield button:hover, #yqk-shield button:focus-visible { border-color: #ffd5a2; background: #51341e; }
+#yqk-shield button span { color: #edd0af; border-left: 1px solid #845c3f; padding-left: 7px; }
+#yqk-shield.small button { right: 10px; top: 43px; padding: 4px 8px; }
+#yqk-shield.small span, .locked #yqk-shield button { display: none; }
+.yqk-member-state.shielded { color: var(--yqk-accent); }
+@media (prefers-reduced-motion: reduce) { #yqk-shield:not([hidden]) { animation: none; } }

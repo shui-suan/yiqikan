@@ -68,7 +68,7 @@
       docked: "right",
       panelVisible: true,
       prefs: { end: "stay", follow: "ready" },
-      controls: { seek_step: 5, rewind_seen: false },
+      controls: { seek_step: 5, rewind_seen: false, foley_enabled: true, foley_volume: 35 },
       sleep: { rev: 0, active: false, mode: null, entry: null, seconds: 0, remaining_seconds: null, fade_seconds: 0, fading: false },
       voice: 1,
       captions: { visible: true, delay: 0, id: 1 },
@@ -302,7 +302,7 @@
       for (const key of ["embedded_video", "hall", "audio_filter", "subtitle_style", "preview_frames", "live", "quality", "brightness", "danmaku", "online_video", "sleep_fade"]) out[key] = own;
       out.subtitles = own || ["vlc", "mpc-hc", "mpc-be"].includes(engine);
       out.sub_delay = own || engine === "vlc";
-      for (const key of ["hwdec", "chapters", "video_view", "frame_step", "ab_loop", "share_text"]) out[key] = own;
+      for (const key of ["hwdec", "chapters", "video_view", "shield", "frame_step", "ab_loop", "share_text"]) out[key] = own;
       for (const key of ["secondary_subtitle", "audio_file", "screenshot", "loudness", "audio_devices"]) out[key] = own;
       for (const key of ["playlist_import", "next_episode"]) out[key] = true;
       out.audio_tracks = own || /^mpc/.test(engine);
@@ -549,7 +549,8 @@
       const rows = (sim.chapters || []).map(([start, title], index) => ({ index, start, title })), at = rows.filter(r => r.start <= sim.playback.pos).length - 1;
       return { entry: sim.playback.entry, chapters: rows, current: at, intro_end: at >= 0 && rows[at + 1] && /^(op|opening|intro|片头|オープニング)/i.test(rows[at].title) ? rows[at + 1].start : null };
     }
-    const DEFAULTS = () => ({ delay: 0, view: { aspect: "original", rotation: 0 }, loop: { a: null, b: null } });
+    const DEFAULTS = () => ({ delay: 0, view: { aspect: "original", rotation: 0,
+      tuning: { preset: false, mood: "original", brightness: 0, contrast: 0, saturation: 0, gamma: 0, zoom: 1, panscan: 0 } }, loop: { a: null, b: null } });
     /** 房间里有没有默契加速，count 是别人按着几个。 */
     function setNitro(n) { sim.nitro = n; pushRoom(); }
     // 应用内更新和组件下载：照宿主的阶段走一遍，下载分几步报
@@ -720,7 +721,24 @@
     /** 房间时钟每变一次换个版本号，跟真的一样。 */
     function tickRoom() { sim.room.clock_rev = (sim.room.clock_rev || 0) + 1; }
 
+    function protect(on) {
+      const t = sim.tune ||= DEFAULTS(), v = t.view.tuning, pb = sim.playback;
+      if (on && !t.restore) {
+        t.restore = { volume: pb.volume ?? 100, zoom: v.zoom };
+        pb.volume = t.restore.volume * .4;
+        v.zoom = Math.min(v.zoom, .65);
+      } else if (!on && t.restore) {
+        pb.volume = t.restore.volume ?? pb.volume;
+        v.zoom = t.restore.zoom ?? v.zoom;
+        t.restore = null;
+      }
+      pb.shield = on;
+      const me = sim.room.members.find(m => m.me);
+      if (me) me.shield = on;
+    }
+
     function loadItemIntoPlayback(item, startPos) {
+      if (sim.playback.shield) protect(false);
       endChase();
       freshReplay();
       sim.undo = null;
@@ -731,6 +749,7 @@
       sim.playback = {
         loaded: true,
         entry: ++mediaSeq,
+        volume: sim.playback.volume ?? 100, muted: !!sim.playback.muted,
         title: item.title || item.name || item.uri,
         kind: item.kind,
         source_hint: item.source_hint || "",
@@ -865,10 +884,12 @@
         return { enabled: !!p.enabled };
       }
       if (type === "desktop.preferences") {
-        if (Object.keys(p).some(k => !(k === "seek_step" || k === "rewind_seen")) ||
+        if (Object.keys(p).some(k => !["seek_step", "rewind_seen", "foley_enabled", "foley_volume"].includes(k)) ||
             ("seek_step" in p && ![3, 5, 10, 15].includes(p.seek_step)) ||
+            ("foley_volume" in p && (!Number.isInteger(p.foley_volume) || p.foley_volume < 0 || p.foley_volume > 100)) ||
+            ("foley_enabled" in p && typeof p.foley_enabled !== "boolean") ||
             ("rewind_seen" in p && typeof p.rewind_seen !== "boolean")) {
-          throw { code: "BAD_REQUEST", message: "请检查快进步长和回看提示设置" };
+          throw { code: "BAD_REQUEST", message: "请检查步长、回看提示和影院拟音设置" };
         }
         if (Object.keys(p).length) {
           Object.assign(sim.controls, p);
@@ -962,6 +983,14 @@
         return { entry: p.entry, scope: p.scope || "personal", undo: undoNow(), chapter: end != null, target: end ?? from + n };
       }
       // 本机播放工具：都只动自己这边，除了硬解都要对上正在放的这一部
+      if (type === "control.shield") {
+        if (typeof p.enabled !== "boolean" || !sim.playback.loaded || p.entry !== sim.playback.entry)
+          throw { code: "STALE_MEDIA", message: "当前影片已切换" };
+        protect(p.enabled);
+        pushPlayback();
+        if (sim.room.active) pushRoom();
+        return { entry: p.entry, shield: sim.playback.shield };
+      }
       if (type === "control.hwdec") {
         if (p.mode) { sim.decoder = p.mode; sim.decodeAt = Date.now() + 250; }
         const mode = sim.decoder || "auto-safe";
@@ -976,7 +1005,24 @@
         }
         if (type === "control.video_view") {
           for (const k of ["aspect", "rotation"]) if (k in p) t.view[k] = p[k];
-          return { entry: p.entry, ...t.view };
+          const v = t.view.tuning;
+          const values = { original: [0, 0, 0, 0], night: [-12, -8, -12, 6], film: [4, 14, -24, -6], mono: [0, 16, -100, -4] };
+          const levels = ["brightness", "contrast", "saturation", "gamma"];
+          if (p.reset) {
+            Object.assign(v, DEFAULTS().view.tuning);
+            if (t.restore?.zoom != null) { t.restore.zoom = v.zoom; v.zoom = Math.min(.65, v.zoom); }
+          }
+          if (Object.hasOwn(values, p.mood)) {
+            v.mood = p.mood;
+            levels.forEach((key, i) => { v[key] = values[p.mood][i]; });
+          }
+          for (const key of [...levels, "panscan", "zoom"]) if (key in p) {
+            v[key] = p[key];
+            if (levels.includes(key)) v.mood = "custom";
+          }
+          if (t.restore && "zoom" in p) delete t.restore.zoom;
+          if (p.mood || p.reset || "brightness" in p) { pb.brightness = v.brightness; pushPlayback(); }
+          return { entry: p.entry, ...t.view, tuning: { ...v } };
         }
         if (pb.live) throw { code: "LIVE_STREAM", message: "直播没有固定时间轴" };
         if (type === "control.chapters") return chapterPage();
@@ -1569,6 +1615,8 @@
         if (type === "control.mute") sim.playback.muted = p.muted;
         else if (type === "control.quality") sim.playback.height = p.id;
         else sim.playback[type.slice(8)] = p.value;
+        if (type === "control.volume" && sim.tune?.restore) delete sim.tune.restore.volume;
+        if (type === "control.brightness" && sim.tune) Object.assign(sim.tune.view.tuning, { brightness: p.value, mood: "custom" });
         if (type === "control.volume" && p.value > 0) sim.playback.muted = false;
         pushPlayback();
         return {};
@@ -1723,6 +1771,7 @@
           return makeRoomPayload();
         }
         if (act === "room.leave") {
+          if (sim.playback.shield) { protect(false); pushPlayback(); }
           endChase();
           sim.room.mapping = null;
           sim.room.hosting = false;

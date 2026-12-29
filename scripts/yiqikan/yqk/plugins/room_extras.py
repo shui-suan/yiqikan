@@ -19,6 +19,7 @@ class RoomExtras:
         desktop = getattr(self, "_desktop", False)
         self._episode_capable = desktop and snapshot.get("episode_match") is True
         self._presence_capable = desktop and snapshot.get("presence") is True
+        self._shield_capable = self._presence_capable and snapshot.get("shield") is True
         self._pulse_capable = desktop and snapshot.get("pulse") is True
         self._last_beat = None
         self._interactions = desktop and snapshot.get("interactions") is True
@@ -37,6 +38,8 @@ class RoomExtras:
             if lag is None or not -86400 <= lag <= 86400 or self._room_live():
                 return {}
             return dict(activity=activity, lag_s=lag)
+        if self._shield_capable and mm.get("shield") is True and activity in ("ready", "paused", "buffering"):
+            return dict(activity=activity, shield=True)
         return dict(activity=activity)
 
     async def _do_pulse(self, args):

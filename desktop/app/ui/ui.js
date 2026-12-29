@@ -700,8 +700,9 @@
       cover: on => hall?.hide(on),
     }) : { active: false, toggle() {}, abort() {}, destroy() {} };
 
+    const foley = global.YqkFoley.create({ st, shell: elShell, icon, save: savePreferences });
     // 放映厅：画面上坐着的小人。client.hall 说明有没有盖在画面上的透明层，没说就不开。
-    if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
+    if (client.hall && global.YqkHall) hall = global.YqkHall.mount({ foley, shell: elShell, stage: elStage, slot: elVideoSlot, deck: elDeck, st, client, showToast,
       call: syncCall, snapshot: requestSnapshot, playing: showPlayerStage, loading: filmLoading, flipping: () => Boolean(flipGhost),
       gesture: p => tools.event("window.gesture", p), openMenu: () => tools.show("hall"),
       openMarket: () => { tools.close(); global.YqkMarket?.open("avatars"); openScreen("market"); }, tonight: () => metro?.tonight() || "", beats: () => pulse?.count || 0, online: roomOnline, covered: () => Boolean(metro?.visible || spot?.visible || social?.visible || diary?.visible), dressed: () => queueMicrotask(() => { metro?.redress(); spot?.redress(); social?.redress(); }) });
@@ -1226,6 +1227,7 @@
 
     function applyControlPreferences(next) {
       if (destroyed || !SEEK_STEPS.includes(next?.seek_step) || typeof next.rewind_seen !== "boolean") return false;
+      foley.apply(next);
       const step = next.seek_step, changed = st.prefs.seek_step !== step;
       if (!changed && st.prefs.ready && st.prefs.rewind_seen === next.rewind_seen) return true;
       Object.assign(st.prefs, { seek_step: step, rewind_seen: next.rewind_seen, ready: true });
@@ -1244,7 +1246,7 @@
     }
 
     async function savePreferences(changes) {
-      if ("seek_step" in changes || "rewind_seen" in changes) {
+      if ("seek_step" in changes || "rewind_seen" in changes || "foley_enabled" in changes || "foley_volume" in changes) {
         try {
           if (applyControlPreferences(await client.request("desktop.preferences", changes))) return true;
         } catch (err) {
@@ -1484,7 +1486,9 @@
         return { left: s.left + 14, top: Math.max(s.top, lid, low) + 14 };
       } });
     // 心跳：按 E 让朋友那边的画面边上亮一下，差不多同时按就是同频
-    const pulse = global.YqkPulse?.create({ st, call: syncCall, notify: showToast, shell: elShell, icon,
+    const shield = global.YqkShield.create({ st, client, shell: elShell, slot: elVideoSlot, icon,
+      notify: showToast, layout: notifyLayout, stage: showPlayerStage });
+    const pulse = global.YqkPulse?.create({ st, foley, call: syncCall, notify: showToast, shell: elShell, icon,
       resonated: (event, peers, me) => footprints?.beat(event, peers, me),
       answered() { if (st.toast?.level === "info" && st.toast.text.endsWith("发来一下心跳，按 E 回一个")) dropToast(); },
       seen: () => showPlayerStage() && !st.companion && st.playerVisible !== false && !document.hidden,
@@ -1561,6 +1565,7 @@
       st.lingering = Boolean(ending?.lingering);
       social?.changed();
       pulse?.changed();
+      foley.changed();
       liveRoom.changed();
       paintBeat();
       presence?.changed();
@@ -1851,6 +1856,7 @@
         ended: !!pb.ended,
         ending_next: pb.ending_next || null,                   // 自动连播前数的几秒，没有就是没在数
         audio_stalled: pb.audio_stalled === true,
+        shield: pb.shield === true,
         ready: nextReady,
         has_video: pb.has_video !== false,
         video_rect: typeof pb.video_rect === "string" ? pb.video_rect : "",
@@ -1873,6 +1879,7 @@
         danmaku_track: pb.danmaku_track !== undefined ? Boolean(pb.danmaku_track) : prev.danmaku_track,
         item_id: pb.item_id !== undefined ? pb.item_id : prev.item_id,
       };
+      foley.changed();
       if (prev.entry !== st.playback.entry || prev.vid !== st.playback.vid || prev.item_id !== st.playback.item_id ||
           !nextLoaded || nextLoading) bar.hide();
       // 重开直播源要几秒，暂停久了或断流以后后端也会自己重开。画面出来之前还不知道新的一路是不是直播，
@@ -2055,6 +2062,7 @@
         const previous = st.playback;
         const previousItem = previous.item_id;
         applyPlayback(payload);
+        if (previous.shield !== st.playback.shield) shield.sync();
         if (previous.ended !== st.playback.ended || previous.ready !== st.playback.ready || wasLoaded !== st.playback.loaded || previousItem !== st.playback.item_id || st.playback.ended && JSON.stringify(previous.ending_next || null) !== JSON.stringify(st.playback.ending_next)) queueMicrotask(showsChanged);
         else if (st.room.spotlight) spot?.tick();
         if (st.playback.loading || (!wasLoaded && st.playback.loaded) ||
@@ -2190,6 +2198,7 @@
           changed = true;
         }
         if (changed) renderAll();
+        else shield.sync();
       } else if (type === "plugin.event" && payload.plugin_id === "market") {
         if (marketView) marketView.changed(payload.data);
       } else if (type === "plugin.event" && payload.plugin_id === "danmaku" && payload.name === "settings") {
@@ -3977,6 +3986,10 @@
               '<small class="yqk-pref-hint">方向键 ← / → 和播控按钮同步生效。按住 Shift 只调自己的进度。</small>' +
               (st.prefs.rewind_seen ? '<button type="button" class="yqk-btn plain wide" data-act="pref-rewind-reset">重看私看提示</button>' : "") +
             '</div>' +
+            (foley.ready
+              ? '<div class="yqk-pref-group">' + foley.markup("prefs") +
+                  '<small class="yqk-pref-hint">放映厅动作、心跳和同频的轻音效，只调自己听见的声音。</small></div>'
+              : "") +
             '<div class="yqk-pref-group">' +
               '<div class="yqk-pref-title">播放结束后</div>' +
               seg("pref-end", st.prefs.end, endOpts) +
@@ -4494,6 +4507,8 @@
 
     function memberStateHtml(m) {
       const now = presenceOf.read(m, roomOnline());
+      if (m.shield === true && !now.stuck && !now.lag)
+        return '<span class="yqk-member-state shielded">' + icon("shield", 12) + '护盾中</span>';
       if (now.state === "stopped") return '<span class="yqk-member-state muted">自己停着</span>';
       if (now.lag) return '<span class="yqk-member-state private">' + icon("lock", 12) + now.text + '</span>';
       const s = m.activity === "ready" ? m.status || "ready" : m.activity ? now.state : m.status || "";
@@ -4797,6 +4812,7 @@
     }
 
     function renderAll() {
+      foley.changed();
       if (wantPlayerStage()) compactByChoice = false;
       applyTheme();
       syncSideVisibility();
@@ -4810,6 +4826,7 @@
       renderDrawer(false);
       renderSideBody();
       hall?.update();
+      shield.sync();
       notifyLayout();
     }
 
@@ -4936,6 +4953,7 @@
       const id = target && target.dataset ? target.dataset.id : "";
       const scopeAttr = target && target.dataset ? target.dataset.scope : "";
       const valAttr = target && target.dataset ? target.dataset.value : "";
+      if (act === "shield") return shield.toggle();
       if (act === "rewind-ack") return acknowledgeRewind();
       if (act === "play-next" || act === "queue-tidy" || act.startsWith("tidy-")) return organizer.press(act, id, scopeAttr);
       if (act.startsWith("spot-")) {
@@ -6063,6 +6081,11 @@
 
       if (hall && hall.key(e)) return;
       if (pulse?.key(e)) return;
+      if (!e.shiftKey && e.key.toLowerCase() === "x" && !metro?.visible && !social?.visible) {
+        e.preventDefault();
+        if (!e.repeat) shield.toggle();
+        return;
+      }
       if (tools.key(e)) return;
       if (st.locked) return;
       if (e.key === " ") {
@@ -6127,7 +6150,9 @@
         metro?.destroy();
         social?.destroy();
         liveRoom.destroy();
+        shield.destroy();
         pulse?.destroy();
+        foley.destroy();
         presence?.destroy();
         diary?.destroy();
         ending?.destroy();
