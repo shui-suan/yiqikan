@@ -26,6 +26,7 @@ import unicodedata
 from .common import (MAX_FILENAME, MAX_TITLE, MAX_URI, BridgeError, as_int, as_pos, bare_filename, clean_text,
                      item_label, validate_item, web_label, without_paths)
 from .media import desktop_label, host_of, is_url, normalize_url, privacy_name
+from .local_video import local_path_key
 
 log = logging.getLogger("yiqikan.queue")
 
@@ -228,7 +229,7 @@ def same_media(a, b):
         return False
     if a.get("kind") == "url":
         return a.get("uri") == b.get("uri")
-    return os.path.normcase(a.get("local_path") or "") == os.path.normcase(b.get("local_path") or "")
+    return local_path_key(a.get("local_path") or "") == local_path_key(b.get("local_path") or "")
 
 
 def target_of(item):
@@ -852,6 +853,24 @@ class QueueStore:
         with self._edit() as data:
             items = data["items"]
             known = {it["client_item_id"]: it["id"] for it in items if it.get("client_item_id")}
+            # Explicit repeats (including different start times) are supported.
+            # Coalesce only a Windows alias and the other spelling of that path.
+            aliases = None
+
+            def local_alias(it):
+                nonlocal aliases
+                path = it.get("local_path")
+                if os.name != "nt" or not path or "_dav_key" in it:
+                    return None
+                if aliases is None:
+                    aliases = {(local_path_key(row["local_path"]), row.get("start_pos", 0)): row
+                               for row in items if row.get("local_path") and "_dav_key" not in row}
+                key = local_path_key(path), it.get("start_pos", 0)
+                old = aliases.setdefault(key, it)
+                if os.path.normcase(old["local_path"]) != os.path.normcase(path):
+                    return old["id"]
+                return None
+
             at = len(items)
             if to is not None:
                 at = max(0, min(to, len(items)))
@@ -859,9 +878,10 @@ class QueueStore:
                 at = next((i + 1 for i, it in enumerate(items) if it["id"] == data["current_id"]), len(items))
             for new in new_items:
                 cid = new.get("client_item_id")
-                if cid and cid in known:
-                    ids.append(known[cid])
-                    deduped.append(known[cid])
+                existing = (cid and known.get(cid)) or local_alias(new)
+                if existing:
+                    ids.append(existing)
+                    deduped.append(existing)
                     continue
                 if len(items) >= MAX_ITEMS:
                     raise BridgeError("BAD_REQUEST", "待播列表最多放 %d 个" % MAX_ITEMS)
@@ -909,10 +929,10 @@ class QueueStore:
         """Append one scanned season atomically. Reimporting a folder keeps existing items."""
         with self._batch_edit() as data:
             items = data["items"]
-            known = {os.path.normcase(it["local_path"]) for it in items if it["kind"] == "file"}
+            known = {local_path_key(it["local_path"]) for it in items if it["kind"] == "file"}
             added = 0
             for item in prepared:
-                key = os.path.normcase(item["local_path"])
+                key = local_path_key(item["local_path"])
                 if key in known:
                     continue
                 if len(items) >= MAX_ITEMS:

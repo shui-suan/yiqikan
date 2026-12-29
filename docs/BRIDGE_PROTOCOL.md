@@ -332,6 +332,33 @@ Windows 桌面端从 `sync` 的状态快照或 `room_updated` 读取房间信息
 
 临时关联只留在本机内存，换片、另开影片、离房或重连时解除并将偏移归零。替代文件不加入片单、搜索目录或自动观看历史，不能用「分享当前播放」发到房间。主动添加的书签按替代文件单独保存。房间仍使用原条目和公共时间，不接收替代文件的名称、路径、大小、时长或校准值。
 
+### 按集续配（可选）
+
+第一次仍须在缺片时通过原生窗口手选替代文件。仅在本次连接内，将当前房间片源与亲选文件的剧集编号关联。例如远端第 13 集对应本机第 1 集，切到同剧第 14 集仍缺片时，可建议本机第 2 集。只读亲选目录这一层（最多 4096 项，4 秒后放弃过慢的查询），遇到多解、链接、硬链接、替换过的文件或无法确定系列时不自动选片。**收到建议不会开始播放。**
+
+1. 以 `room.state.episode_available === true` 为入口。通过 `plugin.call` 调 `sync` 的 `room.episode_candidate`，只传当前 `{room_session, room_item_id}`（两项均为字符串）。响应为 `{pending, candidate}`。无结果时 `candidate:null`，有结果时为 `{token, episode, local_title?}`。数字 `episode` 为本机目标集数，`local_title` 只在允许本机显示文件名时提供纯文件名。
+2. 用户确认后调用 `room.match_episode`，原样携带上述两项与 `token`。令牌单次有效、约 5 分钟过期，不接受网页提供路径。按替代片源流程等待状态确认。换片、退出、断线、手选替换或 `STALE_MEDIA` / `STALE_ROOM` 时丢弃旧候选，不自动重试。
+3. 协商 `episode_match` 后，分享可识别的本机剧集会向房间额外提供本次连接随机生成的系列分组和集数（`series_id`、`episode`）。同一目录同系列共用分组，服务器按发布者重新编号。这会让同房者知道剧集关联和集数，即使隐藏了文件名。不会传输目录、亲选文件名或续配令牌。旧端缺少分组时仅凭同一分享者明确可辨的公开剧名和集数续配，不猜测摘要或片单顺序。
+
+### 成员状态与心跳共鸣（可选）
+
+桌面桥和房间服务通过握手分别协商 `presence`、`pulse`、`episode_match`。旧服务不发送标志时不发新信令。成员不支持状态报告时保留原 `status`、`ready`、`lag` 显示。三项能力均不改变房间的公共时钟和控制权。
+
+- `room.state.members[]` 可能提供 `activity`。加载为 `loading`，缺片为 `missing`，缓冲为 `buffering`，房间正在放而成员单独暂停为 `paused`，普通跟随为 `ready`（与手动准备按钮无关）。同一部点播片自己回看时为 `rewinding`，附 `lag_s`，整数秒，房间位置减本人位置，正值为落后，范围 ±86400。仅上报粗略差值，个人另看片源不公布片名或位置。状态缺失即清除上次附加值。
+- `room.state.pulse === true` 时可用 `plugin.call` 请求 `{"plugin_id":"sync","action":"room.pulse","args":{"room_session":"当前会话","kind":"tap","strength":1}}`。只允许 `tap` / `hold` 及可选整数 1、2、3（默认 1）。拒绝额外键、文本和自报昵称。缺片、回看、等待及追赶时返回 `NOT_FOLLOWING`，旧服返回 `UNSUPPORTED`。响应 `{sent:true}` 仅表示本机已提交，节流则 `{sent:false}`。
+- 订阅 `plugin.event`，只处理 `plugin_id:"sync", name:"room.pulse"` 且 `data.room_session` 与当前连接一致的事件。`data` 含 `by, kind, strength, resonance`，点播时附公共 `pos`。同一房间播放修订内两位不同成员相隔不足 2.5 秒触发时，第二次事件带 `resonance:true, peers:[昵称一,昵称二], streak`，配对后重新计数下一对。没有颜色字段时按成员配色。实时事件不重放，不要用它驱动播放。
+- 线上的心跳只携带 `t:"pulse", item, kind, strength?`，单帧不超过 256 字节，每人间隔至少 300 毫秒，每房每秒补充 24 次、突发容量 50。服务端可静默丢弃过期、过限或队列拥堵的心跳。
+
+### 本机观影票夹（仅桌面）
+
+`hello.snapshot.player.capabilities.diary === true` 时可用。以下是直接桥命令。订阅 `history` 主题的 `diary.updated {revision}` 后重读列表。只在本机写 `data/diary.json`，默认开启，最多 500 张、总计 2 MiB，随个人资料备份迁移。勿将自动记录视作云同步或聊天记录。
+
+- `diary.list {month?, query?, limit?, offset?}` 接受 `YYYY-MM`、片名或同行昵称关键词（至多 60 字）、1–100 条（默认 60）、偏移 0–500。没有月份和关键词时显示最近有记录的月份。响应含 `enabled, month, months:[{month,nights}], stats, items, has_more`。统计 `sessions, hours, resonance_count, films, seconds, resonance, nights` 基于完整筛选结果。单页另有字节上限，下一页用实际返回条数递增偏移。
+- 摘要含 `id, date, ended_at, title, kind, duration_s, room, peers, marks, poster`。日期为当时的本地日期，时间戳单位为秒。个人票的 `room`、`peers` 为空。`marks` 为 `said, relay, stops, resonance, high` 计数。`diary.get {id}` 另含 `film_s, afterglow:[{by,mood,text}], relay:[{by,title}], metro:{rode,missed}, moments:[{pos,kind,peers?}]`。仅保存已揭晓的短评。同频点每张最多 60 个。当前 `poster:false`，`diary.poster {id}` 返回空图，请使用文字卡。
+- `diary.export {id}` 返回 `{markdown}`，隐藏本机及私有片库标题，移除署名并遮盖已知昵称和房间名。短评可能包含个人描述，分享前仍需预览。票夹本身可含昵称、房间名和本机纯文件名，不向房间发送。仅允许安全的公开标题，隐藏路径、链接与替代文件名。
+- `diary.delete {id}` 返回 `{id,deleted:true}`。记录不存在时为 `NOT_FOUND`。`diary.prefs {enabled}` 只接受布尔值，关闭时丢弃未归档记录，保留既有票根。
+- 自然播完、切换或关闭时累计有效播放满 30 秒，或同看期间收到已揭晓短评、接龙路径、专线行程或同频点时归档。短片自然播完有画面也会保存。按实际推进的播放时间计时，暂停、缓冲、拖动跳跃和时钟冻结不累计。上一部的短评可在下一部播放时回填，离房清空关联。
+
 ### 片源校准
 
 同看或个人回看房间当前点播时，桌面端可调用 `plugin.call`。无需公共播控权。使用当前会话、房间条目和本机 `entry`，示例为打板对齐。

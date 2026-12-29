@@ -171,8 +171,15 @@ def same_target(path, target) -> bool:
         return False
     if is_url(target):
         return is_url(path) and normalize_url(path) == normalize_url(target)
-    return not is_url(path) and \
-        os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(target))
+    if is_url(path):
+        return False
+    a, b = os.path.abspath(path), os.path.abspath(target)
+    if os.path.normcase(a) == os.path.normcase(b):
+        return True
+    if os.name == "nt" and ("~" in a or "~" in b):
+        from .local_video import local_path_key
+        return local_path_key(a) == local_path_key(b)
+    return False
 
 
 def host_of(url: str) -> str:

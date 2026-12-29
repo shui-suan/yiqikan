@@ -29,6 +29,7 @@ from .. import lan_rooms, room_transport as transport
 from ..media import desktop_label, host_of
 from ..local_video import local_video as _local_video
 from .hall import RoomArt
+from .room_extras import RoomExtras
 from .. import ballot, coop_map, map_signals, preferences, social, spire_map, spotlight
 from ..queue_store import PAGE_BYTES, PAGE_ITEMS
 
@@ -106,7 +107,7 @@ def parse_invitation(text):
     return str(addr), int(port), words[1], room or ROOM
 
 
-class RoomApi:
+class RoomApi(RoomExtras):
     def _api_init(self):
         self._lan = lan_rooms.Nearby()
         self._entering = None           # a "host" or "join" that is not finished
@@ -184,7 +185,7 @@ class RoomApi:
         if action in ("ballot", "spire", "coop", "chain") and args.get("op") == "start":
             if self._spotlight and self._spotlight["phase"] != "idle":
                 raise BridgeError("SPOTLIGHT_ACTIVE", "请先结束打光选片")
-        if action in ("diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
+        if action in ("pulse", "episode_candidate", "diagnostics", "ballot", "spire", "coop", "afterglow", "chain", "spotlight"):
             return await fn(args)  # no synthetic updates before the server acts
         res = await fn(args)
         self._changed()
@@ -840,6 +841,7 @@ class RoomApi:
         return {"found": self.missing is None}
 
     def _clear_substitute(self):
+        self._drop_offer()
         self._source_epoch = object()  # invalidate pending DAV choices even after A -> B -> A
         self._dav_origin = None
         self._substitute = None
@@ -869,9 +871,14 @@ class RoomApi:
 
     async def _do_substitute(self, args):
         """Only bind the missing selection. No queue, finder or room playlist writes."""
-        key = self._missing_key(args)
+        self._missing_key(args)
         if set(args) != {"room_session", "room_item_id", "path"}:
             raise BridgeError("BAD_REQUEST", "请选择一个本地视频文件")
+        return await self._bind_local(args, None)
+
+    async def _bind_local(self, args, link):
+        from ..episode_match import EpisodeMatch
+        key = self._missing_key(args)
         if (self._pending_substitute is not None and not self._pending_substitute.done()
                 or len(self._file_checks) >= 2):
             raise BridgeError("BUSY", "上次磁盘检查仍未完成，请检查磁盘连接后重试")
@@ -879,7 +886,16 @@ class RoomApi:
         # and re-check the selection on it when the result arrives.
         loop = asyncio.get_running_loop()
         reply = self._pending_substitute = loop.create_future()
-        job = loop.run_in_executor(None, _local_video, args["path"])
+        item = dict(self._current_item())
+        session = self._room_session
+
+        def inspect_file():
+            if link:
+                return link.confirm(session, item, args["token"]), link
+            path = _local_video(args["path"])
+            return path, EpisodeMatch.bind(session, item, path) if path else None
+
+        job = loop.run_in_executor(None, inspect_file)
         self._file_checks.add(job)  # one retry can proceed even if a timed-out drive is still busy
 
         def finish(value):
@@ -888,15 +904,21 @@ class RoomApi:
             if not reply.done():
                 reply.set_result(value)
 
-        async def commit(path):
+        async def commit(result):
+            path, series = result or (None, None)
             if reply.done():
                 return
             binding = None
             try:
                 if (self.bridge.plugins.get("sync") is not self or self._missing_key(args) != key
+                        or self._episode_key(item) != self._episode_key(self._current_item())
                         or self._pending_substitute is not reply):
                     raise BridgeError("STALE_MEDIA", "房间影片已更改，请重新选择")
                 if not path:
+                    if link:
+                        self._drop_offer()
+                        self._changed()
+                        raise BridgeError("STALE_MEDIA", "本机影片有变化，请重新选择")
                     raise BridgeError("INVALID_MEDIA", "请选择本机磁盘上的有效视频文件")
                 self._clear_substitute()
                 binding = self._substitute = key, path
@@ -904,6 +926,7 @@ class RoomApi:
                 await self._load_room_target(self._current_item(), path)
                 if self._substitute is not binding:
                     raise BridgeError("LOAD_FAILED", "无法加载所选本机影片")
+                self._episode_link = series
                 self._changed()
                 answer = self.get_ui_state()
             except Exception as exc:
@@ -1155,6 +1178,7 @@ class RoomApi:
             lag = None if live else self.lags.get(name)
             members.append({"name": name, "me": name == self.my_name, "ready": bool(mm.get("ready")),
                             "status": self._status_of(name, mm), "look": mm.get("look"),
+                            **self._member_activity(mm),
                             "lag": lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) else None})
         return {"connected": self._in_room(), "connecting": self.net is not None and not self._in_room(),
                 "lan_discovery": self._desktop,
@@ -1178,6 +1202,8 @@ class RoomApi:
                 "spire": self._spire if self._in_room() else None,
                 "coop": (self._coop or None) if self._in_room() else None,
                 "spotlight": self._light_snapshot(),
+                "pulse": bool(self._pulse_capable and self._in_room()),
+                "episode_available": bool(self._episode_offer and self._missing_now() and self._in_room()),
                 "afterglow": social.summary(self._afterglow) if self._in_room() else None,
                 "chain": social.summary(self._chain) if self._in_room() else None,
                 "private": self.private and self._in_room(), "members": members,

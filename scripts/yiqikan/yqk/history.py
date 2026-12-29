@@ -19,6 +19,7 @@ import time
 import unicodedata
 
 from .common import BridgeError, as_number, as_pos, clean_text, room_title
+from .local_video import local_path_key
 from .media import host_of, is_url, normalize_url
 from .queue_store import file_lock, local_filename, personal_json, preserve_damaged, public_label, read_personal, write_json
 
@@ -47,7 +48,7 @@ def item_for(path):
 def key_of(item):
     if item.get("kind") == "url":
         return "u:" + normalize_url(item["uri"])
-    return "f:" + os.path.normcase(os.path.abspath(item["local_path"]))
+    return "f:" + local_path_key(os.path.abspath(item["local_path"]))
 
 
 def id_of(key):
@@ -204,7 +205,8 @@ class History:
         def change(items):
             items[:] = [x for x in items if x["id"] != hid]
         self._edit(change)
-        if self.session and self.session["key"] == e["key"]:
+        if self.session and (self.session["key"] == e["key"] or
+                             e["kind"] == "file" and self.session["key"] == key_of(e)):
             self.session["dropped"] = True       # the next save must not bring it back
         return self.page()
 
@@ -279,6 +281,16 @@ class History:
 
         def change(items):
             e = next((x for x in items if x["key"] == s["key"]), None)
+            # A pre-upgrade short key may coexist with a newer long key. Merge
+            # only on playback of that file, never probe media while browsing.
+            if os.name == "nt" and s["item"]["kind"] == "file":
+                aliases = [x for x in items if x is not e and x["kind"] == "file"
+                           and "~" in x["local_path"] and key_of(x) == s["key"]]
+                if aliases:
+                    items[:] = [x for x in items if x not in aliases]
+                    if e is None:
+                        e = dict(s["item"], key=s["key"], id=id_of(s["key"]))
+                        items.insert(0, e)
             if e is None:
                 if s["saved"]:
                     # Another player cleared this session while we were open.

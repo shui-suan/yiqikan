@@ -73,6 +73,25 @@ class Doctor(unittest.TestCase):
         self.assertFalse(self.invoke("downgrade", "--target", "5", "--confirm")["changed"])
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_diary_inventory_is_read_only_and_never_echoes_untrusted_fields(self):
+        self.assertEqual(d.diary(self.data)["items"], 0)
+        self.assertEqual(self.files(), {})
+        store = backup.diary.Diary(self.data)
+        store.archive(dict(id="d_" + "b" * 24, title="private-title", kind="url", peers=["private-name"],
+                           room="private-room", duration_s=200, ended_at=1700000000))
+        store.request("diary.prefs", {"enabled": False})
+        original = self.files()
+        report = self.invoke("check", code=1)["checks"]["diary"]
+        self.assertEqual((report["status"], report["items"], report["enabled"]), ("ok", 1, False))
+        self.assertEqual(self.files(), original)
+        path = self.data / "diary.json"
+        damaged = json.loads(path.read_bytes())
+        damaged["items"][0]["title"] = "https://private-source.example/path"
+        self.write(path, damaged)
+        original = self.files()
+        self.assertEqual(self.invoke("check", code=1)["checks"]["diary"]["status"], "error")
+        self.assertEqual(self.files(), original)
+
     def test_custom_data_never_follows_configuration_or_changes_old_default(self):
         self.sample()
         self.write(self.root / "desktop.json", {"data": r"\\private-server\share"})

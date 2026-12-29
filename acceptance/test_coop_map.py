@@ -198,6 +198,10 @@ async def exercise(host, guest, owner, peer, voter, legacy, room, origin):
     assert "遗憾岔路" in report and "本场惊喜" in report and len(a._coop["path"]) == 5
     assert [step["kind"] for step in a._coop["path"]] == ["fork", "fork", "rest", "blind", "finale"]
     assert a._coop["path"] == b._coop["path"]
+    for player in (host, guest):
+        archive = player.journal.request("diary.list", {})
+        assert any(item["marks"]["stops"] == 5 for item in archive["items"]), archive["stats"]
+    print("PASS both local archives include the entire five-stop metro path")
     assert a._coop["path"][1]["skipped"] == [x if chosen == y else y]
     assert all(s not in report for s in ("http", ".mkv", "host", "guest", "sid-voter", a.sid, b.sid))
     await legacy.flush()

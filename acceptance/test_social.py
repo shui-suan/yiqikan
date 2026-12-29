@@ -76,6 +76,12 @@ async def exercise(host, guest, room, origin):
         await until(lambda: a._chain["count"] == b._chain["count"] == 2)
         await call(owner, "chain", "finish")
         await until(lambda: all(s._chain["phase"] == "finished" for s in (a, b)))
+        tickets = []
+        for player in (host, guest):
+            key = player.journal.current["id"]
+            ticket = player.journal.request("diary.get", {"id": key})
+            assert len(ticket["relay"]) == 2 and len(ticket["afterglow"]) == 2
+            tickets.append(key)
         for window, plugin in ((owner, a), (peer, b)):
             assert [i["id"] for i in plugin.items] == [first, third, second]
             assert [i["id"] for i in (await call(window, "chain", "get"))["path"]] == [third, second]
@@ -99,6 +105,11 @@ async def exercise(host, guest, room, origin):
         await call(owner, "afterglow", "reveal")
         await until(lambda: both("phase", "revealed"))
         assert len((await call(peer, "afterglow", "get"))["cards"]) == 1
+        for player, key in zip((host, guest), tickets):
+            previous = player.journal.request("diary.get", {"id": key})
+            assert previous["afterglow"][0]["text"] == "片尾还在回味" and len(previous["relay"]) == 2
+            assert player.journal.current["id"] != key and "afterglow" not in player.journal.current
+        print("PASS revealed cards and relay stay on the prior ticket after auto-advance")
         print("PASS real EOF opens reviews for previous item while both players advance to third, manual reveal")
 
 
