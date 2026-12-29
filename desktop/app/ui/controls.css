@@ -329,9 +329,17 @@
   color: var(--yqk-accent);
 }
 /* 放映窗的拉耳固定在窗口正中，上下栏固定还是收起都不挪。 */
+.role-player:not(.cinema) {
+  --side-ear-y: calc(50% - var(--yqk-topbar-h) / 2);
+}
 .role-player:not(.cinema) #yqk-side-ear {
-  top: calc(50% - var(--yqk-topbar-h) / 2);
-  top: round(down, 50% - var(--yqk-topbar-h) / 2 + 0.05px, 1px);
+  top: var(--side-ear-y);
+  top: round(down, var(--side-ear-y) + 0.05px, 1px);
+}
+/* 后排底栏不占高度。固定顶栏时，两把锁跟拉耳共用窗口中线。
+   锁定后顶栏已隐藏，沿用上面的全高定位。 */
+.role-player.hall-room:not(.cinema, .locked) .yqk-edge-lock {
+  top: calc(var(--side-ear-y) - 68px);
 }
 /* 声音设备停滞常在播控收起后才被检测到，换设备入口需继续可见。 */
 .cinema.idle :is(.yqk-deck,.yqk-side,.yqk-stage-banner:not(:has([data-act="audio-outs"])),#yqk-seek-public-row) { display: none !important; }

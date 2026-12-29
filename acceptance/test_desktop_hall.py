@@ -115,6 +115,25 @@ async def narrow_wall(panel, player, hall):
         await check_region(player, point, cut=False)
     print("通过  窄幕连续三次拉耳展开无原生重影，移开后原生银幕复原")
 
+    # 固定上下栏后，底栏仍是零高，但顶栏会把舞台向下推。
+    # 靠拉耳的锁牌下角曾被盖住，直接在这个位置锁定和解锁。
+    await press(player, "w")
+    await player.until("q('#yqk-shell').matches('.hall-room.show-locks:not(.cinema)')", 4)
+    lock = "q('#yqk-btn-lock-right')"
+    x, y, gap = await player.js(f"""(() => {{
+        const r={lock}.getBoundingClientRect(), a={e}.getBoundingClientRect();
+        return [r.right-1, Math.floor(r.bottom)-1, a.top-r.bottom];
+    }})()""")
+    assert gap >= 12, gap
+    await move(player, x, y)
+    for state in ("true", "false"):
+        for event in ("mousePressed", "mouseReleased"):
+            await player.cdp.send("Input.dispatchMouseEvent", dict(type=event, x=x, y=y, button="left", clickCount=1),
+                                  session=player.session)
+        await player.until(f"{lock}.getAttribute('aria-pressed')==='{state}' && hostState.panel_visible", 3)
+    await player.until(f"!!{e}.offsetWidth", 3)
+    print("通过  后排固定栏，锁牌下角可原地上锁解锁，侧栏保持展开")
+
 
 async def play_with_cat(player, hall):
     """按住 Q 移到座位上：红点逗团子，停在头上变成手，按住左键揉。座位在网页上，用页面事件移动。"""

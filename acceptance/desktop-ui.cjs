@@ -589,6 +589,11 @@ check("两侧锁同高、和拉耳错开，锁住后普通窗口与宽屏移动�
   const slot = p.locator("#video-slot");
   const locks = p.locator("[data-tool=lock][data-float=lock]");
   const chrome = p.locator("#yqk-header:visible,#yqk-deck:visible");
+  // 等首次 ResizeObserver 写入真实栏高，避免拿初始占位的 120px 测量。
+  await p.waitForFunction(() => {
+    const deck = document.querySelector("#yqk-deck");
+    return deck.offsetHeight && document.querySelector("#yqk-shell").style.getPropertyValue("--deck-h") === deck.offsetHeight + "px";
+  });
   const move = () => p.evaluate(() => window.YqkPreview.mock.hostEvent("window.pointer", {active: true}));
   const centered = async () => {
     const frame = await slot.boundingBox(), rows = [];
@@ -7505,6 +7510,52 @@ hallCheck("放映厅里撤销条贴在播控牌上面，不压小人，进度条
   await p.mouse.move(track.x + track.width * .05, y, { steps: 3 });
   await p.waitForFunction(() => document.querySelector("#yqk-undo").style.right);
   assert.deepEqual(await spots(), { above: true, inside: true, free: true, apart: true, left: false });
+});
+
+hallCheck("双窗后排两把锁与侧栏拉耳留出间隔，展开时也能分别点到", async p => {
+  const ear = p.locator("#yqk-side-ear");
+  const assertSpace = async () => {
+    const a = await ear.boundingBox();
+    const left = await p.locator("#yqk-btn-lock").boundingBox(), right = await p.locator("#yqk-btn-lock-right").boundingBox();
+    assert.ok(a && left && right);
+    assert.equal(left.y, right.y);
+    assert.ok(a.y - left.y - left.height >= 12, JSON.stringify({ a, left, right }));
+    const shell = await p.locator("#yqk-shell").boundingBox();
+    assert.ok(Math.abs(a.y + a.height / 2 - shell.y - shell.height / 2) <= 1);
+    // 原来被拉耳抢走的正是锁牌靠边的下角，单测中心点会漏掉。
+    const hits = await p.evaluate(([a, l, r]) => {
+      const at = (x, y) => document.elementFromPoint(x, y)?.closest("button")?.id;
+      return [at(a.x + a.width / 2, a.y + a.height / 2), at(l.x + 1, l.y + l.height - 1), at(r.x + r.width - 1, r.y + r.height - 1)];
+    }, [a, left, right]);
+    assert.deepEqual(hits, ["yqk-side-ear", "yqk-btn-lock", "yqk-btn-lock-right"]);
+    return a;
+  };
+  for (const [width, height, docked, wide] of [[1280, 901, "right", false], [770, 604, "left", false], [1180, 780, "right", true]]) {
+    await p.setViewportSize({width, height});
+    await p.evaluate(({docked, wide}) => {
+      const {mock} = YqkPreview;
+      mock.hostEvent("window.presentation", {role:"player", docked, wide, player_visible:true, panel_visible:true});
+      mock.hostEvent("window.pointer", {active:true, bottom:false, [docked]:true});
+    }, {docked, wide});
+    await p.waitForSelector(".role-player.hall-room.show-locks" + (wide ? ".cinema" : ":not(.cinema)") + ' #yqk-side-ear[data-side="' + docked + '"]');
+    const a = await assertSpace();
+    await p.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await p.waitForFunction(() => document.querySelector("#yqk-side-ear").offsetWidth > 60);
+    await assertSpace();
+    await p.mouse.move(200, 150);
+    await p.waitForFunction(() => document.querySelector("#yqk-side-ear").offsetWidth < 24);
+    if (!wide) {
+      const lock = p.locator(docked === "right" ? "#yqk-btn-lock-right" : "#yqk-btn-lock");
+      const b = await lock.boundingBox();
+      const x = b.x + (docked === "right" ? b.width - 1 : 1), y = b.y + b.height - 1;
+      await p.mouse.click(x, y);
+      await p.waitForSelector(".hall-room.locked");
+      assert.ok(!await ear.isVisible());
+      await p.mouse.click(x, y);
+      await p.waitForSelector(".hall-room:not(.locked)");
+      await assertSpace();
+    }
+  }
 });
 
 hallCheck("指一下侧边拉耳再移开，墙上的洞跟着伸缩，不留一块黑", async p => {
