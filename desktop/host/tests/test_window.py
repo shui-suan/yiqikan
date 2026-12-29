@@ -11,6 +11,7 @@
     python tests/test_window.py --input    只测真实鼠标键盘和拖文件到画面上（等电脑空闲 20 秒才开始，大约占用 12 秒）
 """
 import asyncio
+import copy
 import ctypes
 import os
 from pathlib import Path
@@ -37,10 +38,21 @@ def check(name, ok, extra=""):
     print(("  好  " if ok else "  坏  ") + name + ("" if ok else "    " + str(extra)))
 
 
+async def open_test_video(app):
+    # Only a native drop or a picker can grant the page access to a local file.
+    from test_folder_drop import drop
+    try:
+        receipt = await drop(app, CHECK_VIDEO)
+    finally:
+        await app.js("if (window.originalRequest) demo.client.request = window.originalRequest; true")
+    assert receipt.get("added") == 1 and receipt.get("opened"), receipt
+    return receipt["opened"]
+
+
 async def ready(app):
     await app.start()
     await app.until("window.demo && demo.state && demo.state.bridge", 30)
-    r = await app.js("demo.client.request('open',{input:%s})" % json.dumps(CHECK_VIDEO))
+    r = await open_test_video(app)
     assert r["status"] == "loaded", r
     await app.until("demo.play.pos > 0.2 && !demo.play.paused")
     return app
@@ -195,7 +207,7 @@ async def layout(tmp):
         subprocess.run(["taskkill", "/F", "/PID", str(old)], capture_output=True)
         await app.until("demo.state.player && demo.state.bridge && %s>%d" % (off, n))
         check("mpv 被杀掉后自己重开", pid_of(app.mpv_window()) != old)
-        r = await app.js("demo.client.request('open',{input:%s})" % json.dumps(CHECK_VIDEO))
+        r = await open_test_video(app)
         check("重开后能继续播放", r["status"] == "loaded", r)
         await asyncio.sleep(0.5)
         await fits(app, "重开后")
@@ -538,7 +550,9 @@ async def dual(tmp):
         check("window.state 按页面给角色", sp.get("role") == "panel" and sv.get("role") == "player"
               and sp.get("docked") == "right" and sp.get("player_visible") is False, (sp, sv))
 
-        r = await ask("panel", "open", {"input": CHECK_VIDEO})
+        panel_page = copy.copy(app)
+        panel_page.session = sessions["panel"]
+        r = await open_test_video(panel_page)
         check("面板页能开视频", r.get("status") == "loaded", r)
         both = await until("player", "demo.play.pos > 0.2") and await until("panel", "demo.play.pos > 0.2")
         check("本机桥的推送两边都收到", both)

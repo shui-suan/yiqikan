@@ -309,14 +309,15 @@ async def main():
                     print("通过  B站视频开启弹幕、修改字号并加载")
                     if "--preset" in sys.argv:
                         await player.js("window.loadedComments=false")
-                        await action(app, "drawer-plugins")
-                        style = '[data-market-id="yiqikan.danmaku"]'
-                        await app.until("!!document.querySelector(%s)" % json.dumps(style), 6)
-                        if await app.js("!!document.querySelector(%s)" % json.dumps(style + " .mk-pick")):
-                            await click(app, style + " .mk-pick")
-                        sel = style + ' [data-mk="quick"]'
-                        await app.until("!!document.querySelector(%s)" % json.dumps(sel), 5)
-                        await click(app, sel)
+                        # Wait for the first catalog request before changing tabs.
+                        # Use the same shelf and permission prompt as the market suite.
+                        from test_desktop_market import STYLE, button, open_market, ready, tap
+                        await app.js("window.q = s => document.querySelector(s)")
+                        await open_market(app, "appearance")
+                        await tap(app, STYLE + " .mk-pick")
+                        await ready(app, ".mk-offer" + STYLE)
+                        await button(app, "quick")
+                        await ready(app, STYLE + '[data-state="on"]')
                         await player.until("loadedComments", 20)
                         await action(app, "drawer-close")
                         await tool(player, "sub")

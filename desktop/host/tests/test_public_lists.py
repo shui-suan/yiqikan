@@ -35,11 +35,17 @@ async def check(root, app):
 
     local = root / "本地视频.avi"
     local.touch()
-    rows = [{"input": str(local)}, {"input": VIDEO + "7&token=NeverExport", "title": "PrivateURL"},
+    await rejected(player, "queue.add", {"items": [{"input": str(local)}]}, "BAD_REQUEST")
+    picked = await choose(player, "window.open_files", {"mode": "queue"}, local)
+    assert picked["added"] == 1 and picked["opened"] is None, picked
+    queued = await player.js(request("queue.list", {}))
+    assert queued["total"] == 1 and queued["items"][0]["name"] == local.name, queued
+    rows = [{"input": VIDEO + "7&token=NeverExport", "title": "PrivateURL"},
             {"input": VIDEO + "3", "title": "第 3 集 🎬"}, {"input": VIDEO + "4", "title": str(local)}]
     current = await player.js(request("queue.add", {"items": rows}))
-    assert len(current["ids"]) == 4
-    saved = await choose(player, SAVE, {"ids": current["ids"]}, path)
+    ids = [queued["items"][0]["id"], *current["ids"]]
+    assert len(ids) == len(set(ids)) == 4
+    saved = await choose(player, SAVE, {"ids": ids}, path)
     assert saved == {"saved": True, "cancelled": False, "count": 2, "skipped": 2}, saved
     raw = path.read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf")
@@ -47,7 +53,7 @@ async def check(root, app):
     doc = json.loads(raw)
     assert set(doc) == {"format", "version", "items"}
     assert all(set(item) == {"url", "title"} for item in doc["items"])
-    assert doc["items"][0]["title"] == rows[2]["title"]
+    assert doc["items"][0]["title"] == rows[1]["title"]
     await player.js(request("queue.clear", {}))
     assert (await app.js(request("queue.list", {})))["total"] == 0
     print("PASS host export omits local files, credentials and private title")

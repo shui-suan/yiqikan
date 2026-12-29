@@ -396,13 +396,20 @@ async def toggle_panel(panel, player, visible):
 
 async def empty_player(panel, player):
     await panel.until("!!q('#yqk-dock-ear')?.offsetWidth && !!q('.panel-pick')?.offsetWidth", 8)
+    # WM_CLOSE first announces the hidden state and then tells the page to
+    # reset its layout. Wait for both before testing the next click.
+    await panel.js("""window.playerClosed=false;chrome.webview.addEventListener('message',({data:m})=>{
+        if(m.type==='window.player_closed') playerClosed=true;
+    })""")
     for native_close in (False, True, False):
         await click(panel, "#yqk-dock-ear")
         await docked(panel, player, "right")
+        await check_panel_handle(panel, True)
         await player.until("!!q('#video-slot .is-idle [data-act=pick-file-play]')?.offsetWidth", 5)
         assert await player.js("!last.dur && !q('#yqk-deck').offsetWidth")
         if native_close:
             rig.u.PostMessageW(player.hwnd, 0x0010, 0, 0)
+            await panel.until("playerClosed", 5)
         else:
             await click(panel, "#yqk-dock-ear")
         await panel.until("q('#yqk-dock-ear').getAttribute('aria-expanded')==='false'", 5)
@@ -488,14 +495,20 @@ async def local_subtitle(host, player, guest, viewer):
     sub = Path(host.config).parent / "绝不能共享的字幕.srt"
     sub.write_text("1\n00:00:00,000 --> 00:00:29,000\nSubtitle for host only\n", encoding="utf-8-sig")
     for app in [host, player, guest, viewer]:
+        # Only a local reply to the owner's track chooser may show the basename.
+        # A path, room event or any occurrence on the other client still fails.
         await app.js("""window.leaked=false;chrome.webview.addEventListener('message',({data:m})=>{
-          if(JSON.stringify(m).includes('绝不能共享的字幕')) leaked=true;
-        })""")
+          const safe = %s && m.id && !m.type && Array.isArray(m.data?.tracks)
+            ? (k,v)=>k==='local_title' && v==='绝不能共享的字幕.srt' ? null : v
+            : undefined;
+          if(JSON.stringify(m,safe).includes('绝不能共享的字幕')) leaked=true;
+        })""" % json.dumps(app is player))
     await drag(host, {"items": [], "files": [str(sub)]}, "room")
     await host.until("document.body.innerText.includes('已加载本地字幕')", 5)
     await click(player, "#yqk-btn-sub")
     await click(player, "#yqk-tools [data-action=subtitles]")
     await player.until("q('#subtitle-list [data-track]')?.getAttribute('aria-pressed')==='true'")
+    assert await player.js("q('#subtitle-list [data-track]').textContent.includes('绝不能共享的字幕.srt')")
     await click(player, '#subtitle-list [data-shift="0.1"]')
     await player.until("q('#subtitle-list')?.dataset.delay==='0.1'")
     await click(player, "#subtitle-list [data-action=subtitle-toggle]")
