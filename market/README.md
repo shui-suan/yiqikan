@@ -4,7 +4,7 @@
 
 **暖光四小只** · 在市场里搜「暖光四小只」，就能找到[团子](packages/yiqikan.tuanzi/1.0.0.yqk.json)、[绒球](packages/yiqikan.rongqiu/1.0.0.yqk.json)、[枫糖](packages/yiqikan.fengtang/1.0.0.yqk.json)和[蜜熊](packages/yiqikan.mixiong/1.0.0.yqk.json)。点开头像试试「打 Call」和「不敢看」，安装后点「穿上」并确认。每套都有 12 组动作、36 帧，只有形象图片和说明，只申请 `hall.avatar` 权限。
 
-当前源码附带 38 款插件，其中有 15 套像素形象。**v0.22.0（Test18）** 随包提供 34 款插件，其中有 11 套像素形象。也可从播放栏沙发按钮打开「我的衣柜」，捏一个新角色或导入透明 PNG。
+**v0.23.0（Test18）** 随包提供 38 款零脚本插件，包括 15 位像素形象和 7 套主题。搜索「暖光四小只」可以试穿团子、绒球、枫糖和蜜熊。也可从播放栏沙发按钮打开「我的衣柜」，捏一个新角色或导入透明 PNG。
 
 安装和试穿不向房间发送图片。确认穿上并开启放映厅后，同房成员可按需看到当前这一套，无需跟着安装。换回基础角色或关闭放映厅即可撤下。房间需要支持形象图的建房端。详见[制作和分享指南](../docs/AVATAR.md)。
 
@@ -54,7 +54,7 @@ v0.12.0 随包提供 14 款插件，在「发现」「已安装」「内置」�
 
 ## 弹幕工坊
 
-[下载独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.22.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.22.0/Yiqikan-Danmaku-Studio.zip.sha256)
+[下载独立弹幕工坊](https://github.com/shui-suan/yiqikan/releases/download/v0.23.0/Yiqikan-Danmaku-Studio.zip) · [SHA-256](https://github.com/shui-suan/yiqikan/releases/download/v0.23.0/Yiqikan-Danmaku-Studio.zip.sha256)
 
 工坊还提供「双行弹幕」和「客厅大字」两款离线预设。解压后可直接用「离线导入」选择其中一个 `.yqk.json` 文件。确认「调整本机弹幕样式」权限并安装，在「功能」中开启 B 站弹幕后播放有弹幕的视频。
 
