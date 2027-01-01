@@ -39,7 +39,7 @@
     const blinds = new Map();                              // 按钮牌和地面灯带的孔：编号 → 在哪、现在卷开多高
     const bars = { top: { high: 0, seen: 0, now: 0 }, bottom: { high: 0, seen: 0, now: 0 } };     // 页面的上下栏露出了多少
     let k = 1, R = 40, pitch = 0, bandTop = 0, seatY = 0;
-    let P = 3, u = 3, slots = 46;                          // 像素画风：一格几个屏幕像素、合几个页面像素，座位隔几格
+    let P = 3, u = 3, slots = 46, Q = 2;                   // 像素画风：一格几个屏幕像素、合几个页面像素，座位隔几格；布景的格子细一档，一格 Q 个屏幕像素
     const pixels = global.YqkSprites.stage(() => wake(.25)), scene = X.backdrop(), cast = X.troupe(global.YqkSprites);
     const dots = () => pixels.active;
     const actors = new Map();                              // 名字 → 小人，按座位顺序
@@ -105,7 +105,7 @@
     function place() {
       const n = max(1, seats.length), f = X.fit(S.w * k, S.h * k, n), dot = dots();
       const base = clamp(S.h * (S.view === "room" ? .0415 : .046), 16, 84);
-      P = f.p; u = P / k; slots = f.pitch;
+      P = f.p; u = P / k; slots = f.pitch; Q = X.grain(P);
       box.style.setProperty("--u", u + "px");
       R = dot ? 14 * u : min(base, S.w * .9 / (n * 2.86 + .9));
       pitch = dot ? slots * u : R * 2.86;
@@ -139,15 +139,15 @@
 
     // ---------------------------------------------------------------- 影厅和幕布
     let hung = "", drape = null, curtain = "";             // 像素影厅现在是按什么尺寸搭的、幕布画的是哪一刻
-    const top = () => round(S.h * k) - ceil(S.h * k / P) * P;                    // 画格从底边对齐，最上面一行可能露半格
+    const top = () => round(S.h * k) - ceil(S.h * k / Q) * Q;                    // 布景从底边对齐，最上面一行可能露半格
     function hang() {
       const p = S.pic, key = [S.w, S.h, k, P, p.x, p.y, p.w, p.h, seats.length].join();
       if (hung === key) return;
       hung = key; curtain = "";
-      scene.layout(ceil(S.w * k / P), ceil(S.h * k / P), { x: p.x * k / P, y: (p.y * k - top()) / P, w: p.w * k / P, h: p.h * k / P }, seats.length * slots + 6);
+      scene.layout(ceil(S.w * k / Q), ceil(S.h * k / Q), { x: p.x * k / Q, y: (p.y * k - top()) / Q, w: p.w * k / Q, h: p.h * k / Q }, (seats.length * slots + 6) * P / Q, P / Q);
     }
     function pixelBack(t) {
-      const p = S.pic, w = ceil(S.w * k / P) * P, h = ceil(S.h * k / P) * P, now = [smooth.open, S.open !== smooth.open ? t : "", lit].join();
+      const p = S.pic, w = ceil(S.w * k / Q) * Q, h = ceil(S.h * k / Q) * Q, now = [smooth.open, S.open !== smooth.open ? t : "", lit].join();
       hang();
       if (curtain !== now) { curtain = now; drape = scene.drawDrape(smooth.open, smooth.house, t, S.open !== smooth.open); }
       b.setTransform(1, 0, 0, 1, 0, 0);
@@ -977,27 +977,27 @@
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.imageSmoothingEnabled = false;
       seats.forEach((name, i) => {
-        const m = actors.get(name), x = x0 + i * slots * P, s = X.seat(slots, !!m?.me), light = lightAtX((x / P + slots / 2) * P / k), house = env.house;
+        const m = actors.get(name), wide = slots * P, s = X.seat(floor(wide / Q), !!m?.me, P / Q), x = x0 + i * wide + ((wide - s.w * Q) >> 1), light = lightAtX((x + wide / 2) / k), house = env.house;
         const amb = [.36, .33, .46].map((v, j) => lerp(v + light.rim[j] / 255 * .26 * light.power, [1, .9, .82][j], house * .9));
-        g.drawImage(X.relight(s, (m || S).chair || ((m || S).chair = {}), amb, light.rim, light.power * lerp(.9, .3, house)), x, y0, s.w * P, s.h * P);
+        g.drawImage(X.relight(s, (m || S).chair || ((m || S).chair = {}), amb, light.rim, light.power * lerp(.9, .3, house)), x, y0, s.w * Q, s.h * Q);
         if (!m) return;
-        const fs = max(11 * k, round(P * 5.2)), p = s.plate, said = sign(m), mid = y0 + (p.y + p.h / 2) * P + max(1, round(fs * .06));
+        const fs = max(11 * k, round(P * 5.2)), p = s.plate, said = sign(m), mid = y0 + (p.y + p.h / 2) * Q + max(1, round(fs * .06));
         g.font = "600 " + fs + 'px "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
         g.textAlign = "center"; g.textBaseline = "middle";
-        if (said || m.tag && m.wing) { g.fillStyle = "#4a2a14"; g.fillRect(x + (p.x + 1) * P, y0 + (p.y + 1) * P, (p.w - 2) * P, (p.h - 2) * P); }      // 正在说话的，名牌亮着
+        if (said || m.tag && m.wing) { g.fillStyle = "#4a2a14"; g.fillRect(x + (p.x + 1) * Q, y0 + (p.y + 1) * Q, (p.w - 2) * Q, (p.h - 2) * Q); }      // 正在说话的，名牌亮着
         if (!said) {
           // 名字和近况一起写不下就只写近况，人看样子就认得出
-          const wide = (p.w - 3) * P, brief = m.note && m.brief && g.measureText(m.note).width > wide;
+          const wide = (p.w - 3) * Q, brief = m.note && m.brief && g.measureText(m.note).width > wide;
           g.fillStyle = brief ? "#ffcf7a" : m.me || m.tag && m.wing ? "#ffdf9c" : "#efe4dc";
-          g.fillText(short(brief ? m.brief : m.note || m.name, wide), x + (p.x + p.w / 2) * P, mid);
+          g.fillText(short(brief ? m.brief : m.note || m.name, wide), x + (p.x + p.w / 2) * Q, mid);
           return;
         }
-        const room = (p.w - 5) * P, more = max(0, g.measureText(said.text).width - room), age = (performance.now() - said.at) / 1000;
+        const room = (p.w - 5) * Q, more = max(0, g.measureText(said.text).width - room), age = (performance.now() - said.at) / 1000;
         g.save();
-        g.beginPath(); g.rect(x + (p.x + 1) * P, y0 + p.y * P, (p.w - 2) * P, p.h * P); g.clip();
+        g.beginPath(); g.rect(x + (p.x + 1) * Q, y0 + p.y * Q, (p.w - 2) * Q, p.h * Q); g.clip();
         g.fillStyle = said.color;
-        if (more) { g.textAlign = "left"; g.fillText(said.text, round(x + (p.x + 2.5) * P - (S.calm ? min(more, floor(age / 1.5) * room) : clamp((age - .7) * WALK * fs, 0, more))), mid); }
-        else g.fillText(said.text, x + (p.x + p.w / 2) * P, mid);
+        if (more) { g.textAlign = "left"; g.fillText(said.text, round(x + (p.x + 2.5) * Q - (S.calm ? min(more, floor(age / 1.5) * room) : clamp((age - .7) * WALK * fs, 0, more))), mid); }
+        else g.fillText(said.text, x + (p.x + p.w / 2) * Q, mid);
         g.restore();
       });
       g.restore();

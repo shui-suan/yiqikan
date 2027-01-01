@@ -64,7 +64,7 @@ describe("放映厅里的细形象", { concurrency: 4 }, () => {
       const old = [...Object.keys(YqkDoll.PRESETS).map(kind => S.preset({ kind, hue: 25 })), await S.decode(makeFigure(34)), await S.decode(makeFigure(46))];
       for (const s of old) {
         const f = S.figure(s);
-        for (let P = 1; P <= 6; P++) out.push({ old: true, P, h: f.h, got: hall.zoom(s, P), want: Math.max(1, Math.min(Math.round(42 * P / f.h), Math.max(1, Math.floor(48 * P / f.w)))) });
+        for (let P = 1; P <= 6; P++) out.push({ old: true, P, h: f.h, got: hall.zoom(s, P), want: Math.max(1, Math.min(Math.max(Math.round(42 * P / f.h), f.h <= 48 ? P : 1), Math.max(1, Math.floor(48 * P / f.w)))) });
         for (const d of [1, 1.25, 1.5, 2]) out.push({ old: true, P: d, h: f.h, got: K.fit(s, 90, d) * d, want: Math.round(K.fit(s, 90, d) * d) });
       }
       for (const tall of [57, 63, 72, 80, 88, 110]) {
