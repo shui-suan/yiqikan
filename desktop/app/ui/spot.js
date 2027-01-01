@@ -336,7 +336,30 @@
         else if (!won) { g.lineWidth = 3; g.strokeStyle = "rgba(7,8,11,.75)"; const name = clip(p.me ? "我" : p.name, 70); g.strokeText(name, p.x.x, above - 6); g.fillStyle = p.color; g.fillText(name, p.x.x, above - 6); }
       }
       if (view !== "open") return;
-      for (const p of people) { if (p.on.x < .1 || !p.me && !(p.cur && now - p.cur[3] < .95)) continue; g.strokeStyle = p.color; g.lineWidth = 2; g.beginPath(); g.arc(p.lx.x, p.ly.x, p.me ? 7 : 5, 0, 7); g.stroke(); if (p.me && aim >= 0 && p.pick !== aim) { g.lineWidth = 3.5; g.beginPath(); g.arc(p.lx.x, p.ly.x, 17, -PI / 2, -PI / 2 + PI * 2 * clamp((now - aimT) / HOLD)); g.stroke(); } else if (!p.me) { g.font = `500 12px ${FONT}`; g.textAlign = "left"; g.fillStyle = "#fff"; g.fillText(clip(p.name, 90), p.lx.x + 11, p.ly.x + 4); } }
+      // 光圈始终对准实际落点；朋友照住同一处时，只有署名上下错行。
+      const labels = [];
+      for (const p of people) {
+        if (p.on.x < .1 || !p.me && !(p.cur && now - p.cur[3] < .95)) continue;
+        const x = p.lx.x, y = p.ly.x;
+        g.strokeStyle = p.color; g.lineWidth = 2; g.beginPath(); g.arc(x, y, p.me ? 7 : 5, 0, 7); g.stroke();
+        if (p.me && aim >= 0 && p.pick !== aim) {
+          g.lineWidth = 3.5; g.beginPath(); g.arc(x, y, 17, -PI / 2, -PI / 2 + PI * 2 * clamp((now - aimT) / HOLD)); g.stroke();
+        } else if (!p.me) {
+          g.font = `500 12px ${FONT}`; g.textAlign = "left";
+          const name = clip(p.name, 90), w = ceil(g.measureText(name).width);
+          const left = clamp(x + 11 + w > W - 4 ? x - 11 - w : x + 11, 4, W - w - 4);
+          const base = clamp(y + 4, 15, H - 6);
+          for (let i = 0; i <= labels.length * 2; i++) {
+            const line = base + (i % 2 ? -1 : 1) * ceil(i / 2) * 18;
+            if (line < 15 || line > H - 6 || labels.some(l =>
+              left < l.right + 6 && left + w + 6 > l.left && abs(line - l.line) < 16)) continue;
+            labels.push({ left, right: left + w, line });
+            g.strokeStyle = "rgba(7,8,11,.8)"; g.lineWidth = 3; g.strokeText(name, left, line);
+            g.fillStyle = "#fff"; g.fillText(name, left, line);
+            break;
+          }
+        }
+      }
     }
     /** 帧跟不上就把光画粗一点，还不行就换简单画法。 */
     function pace(gap_) { slow = gap_ > .021 ? slow + 1 : max(0, slow - .5); crawl = gap_ > .055 ? crawl + 1 : max(0, crawl - 1); if (light.easy) return; if (slow > 45 && soft > .5) { soft *= .75; slow = 0; resize(); } else if (crawl > 40 && soft <= .5) { light.free(); light = global.YqkLight.create($(".sl-light"), true); resize(); backdrop(null); dirty = true; } }

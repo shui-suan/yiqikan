@@ -6667,6 +6667,36 @@ check("打光选片：邀请不强改选票，旧轮和旧房间的信号无效�
   await p.waitForFunction(() => lamp.hidden);
 });
 
+check("打光选片：两位朋友照同一点时，昵称各占一行且不溢出画布", async (p, act, choose) => {
+  await lightRoom(p, choose);
+  await act("spot-open");
+  await p.waitForFunction(() => lamp.dataset.view === "open" && lights().seats.length >= 3);
+  const labels = await p.evaluate(async () => {
+    const canvas = lamp.querySelector(".sl-top"), ctx = canvas.getContext("2d"), draw = ctx.fillText;
+    const friends = lights().seats.filter(s => s.seat !== lights().me).slice(0, 2);
+    const seen = new Map();
+    ctx.fillText = function (name, x, y, ...args) {
+      if (this.textAlign === "left" && friends.some(s => s.name === name))
+        seen.set(name, { x, y, right: x + this.measureText(name).width, width: canvas.clientWidth });
+      return draw.call(this, name, x, y, ...args);
+    };
+    try {
+      for (let i = 0; i < 180; i++) {
+        if (i % 5 === 0) for (const { seat } of friends)
+          YqkPreview.mock.setSpotlight({ signal: { op: "cursor", seat, x: .5, y: .5 } });
+        seen.clear();
+        await new Promise(requestAnimationFrame);
+        const [a, b] = seen.values();
+        if (a && b && Math.abs(a.x - b.x) < 1) return [...seen.values()];
+      }
+      throw Error("同点的两束光没有就位");
+    } finally { ctx.fillText = draw; }
+  });
+  assert.equal(labels.length, 2);
+  assert(labels.every(l => l.x >= 0 && l.right <= l.width));
+  assert(Math.abs(labels[1].y - labels[0].y) >= 16, JSON.stringify(labels));
+});
+
 check("打光选片：键盘站队和分票抽签，动画落在服务端指定的影片", async (p, act, choose) => {
   await lightRoom(p, choose);
   await act("spot-open");
