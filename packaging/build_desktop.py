@@ -250,6 +250,7 @@ def make_desktop(tmp, scripts, deps, dual=False, online=None):
                     "            'yiqikan.conductor', 'yiqikan.rainy', 'yiqikan.toffee', 'yiqikan.petal', 'yiqikan.aurora',\n"
                     "            'yiqikan.capybara', 'yiqikan.astronaut', 'yiqikan.velvet', 'yiqikan.tide',\n"
                     "            'yiqikan.shiba', 'yiqikan.redpanda', 'yiqikan.penguin', 'yiqikan.wizard',\n"
+                    "            'yiqikan.tuanzi', 'yiqikan.rongqiu', 'yiqikan.fengtang', 'yiqikan.mixiong',\n"
                     "            'yiqikan.amber-lounge', 'yiqikan.midnight-jazz',\n"
                     "            'yiqikan.quiet', 'yiqikan.dialogue', 'yiqikan.cinema', 'yiqikan.captions', 'yiqikan.large-text',\n"
                     "            'yiqikan.low-light', 'yiqikan.vivid', 'yiqikan.film',\n"

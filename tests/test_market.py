@@ -272,7 +272,7 @@ class StoreTests(unittest.TestCase):
         full = self.cmd("list")
         self.assertEqual(full["total"], len(CATALOG))
         self.assertEqual(full["sections"]["features"], dict(total=1, installed=1, enabled=1, updates=1))
-        self.assertEqual(full["sections"]["avatars"], dict(total=11, installed=2, enabled=2, updates=0))
+        self.assertEqual(full["sections"]["avatars"], dict(total=15, installed=2, enabled=2, updates=0))
         self.assertEqual(full["sections"]["appearance"], dict(total=22, installed=3, enabled=2, updates=0))
         self.assertEqual(set(full["slots"]), {"theme", "break", "seekbar"})
         self.assertEqual(full["slots"]["seekbar"]["id"], "yiqikan.wilds")
@@ -297,6 +297,23 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(after["slots"]["seekbar"]["id"], "yiqikan.hunter")
         self.assertEqual([r["id"] for r in after["items"]], ["yiqikan.conductor"])
         self.assertNotIn('"png"', as_file(after))
+
+    def test_warm_cinema_collection_from_search_to_reopened_wardrobe(self):
+        page = self.cmd("list", section="avatars", thumbnails=True, query="暖光四小只")
+        self.assertCountEqual([item["name"] for item in page["items"]], ["团子", "绒球", "枫糖", "蜜熊"])
+        self.assertLess(len(frame(page)), MAX_LINE - 1024)
+        expected = {}
+        for item in page["items"]:
+            self.assertNotIn("png", item)
+            self.assertTrue(item["thumbnail"])
+            pid, version = item["id"], item["version"]
+            self.install(pid, version)
+            expected[pid] = CATALOG[pid][version]["png"]
+        self.market = Market(self.root)
+        outfits = self.cmd("avatars")["items"]
+        self.assertCountEqual([item["id"] for item in outfits], expected.keys())
+        for pid, png in expected.items():
+            self.assertEqual(self.cmd("avatar", id=pid)["png"], png)
 
     def test_separate_capacity_old_reader_guard_and_downgrade(self):
         def add(obj):

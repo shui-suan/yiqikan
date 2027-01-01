@@ -54,12 +54,18 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   await p.route(/^https?:/, r => { errors.push("unexpected network"); return r.abort(); });
   // Compare the batch thumbnails to the actual idle poses, pixel for
   // pixel, using an independent decoder (the webview's PNG implementation).
-  const grid = await request("list", { section: "avatars", thumbnails: true });
-  const newcomers = ["capybara", "astronaut", "shiba", "redpanda", "penguin", "wizard"].map(name => "yiqikan." + name);
-  assert.equal(grid.items.length, 11);
-  for (const id of newcomers) assert.ok(grid.items.some(item => item.id === id), id);
+  const portraits = offset => request("list", { section: "avatars", thumbnails: true, offset });
+  const first = await portraits(0), second = await portraits(first.page_size);
+  assert.deepEqual([first.total, first.page_size, first.offset, first.items.length], [15, 12, 0, 12]);
+  assert.deepEqual([second.total, second.offset, second.items.length], [15, 12, 3]);
+  const items = [...first.items, ...second.items];
+  const quartet = ["tuanzi", "rongqiu", "fengtang", "mixiong"].map(name => "yiqikan." + name);
+  const newcomers = ["capybara", "astronaut", "shiba", "redpanda", "penguin", "wizard"]
+    .map(name => "yiqikan." + name).concat(quartet);
+  assert.equal(new Set(items.map(item => item.id)).size, items.length);
+  for (const id of newcomers) assert.ok(items.some(item => item.id === id), id);
   const catalog = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../market/index.v3.json"))).releases;
-  for (const item of grid.items) {
+  for (const item of items) {
     const sheet = catalog.find(r => r.manifest.id === item.id && r.manifest.version === item.version).manifest.png;
     assert.equal(item.png, undefined);
     assert.ok(await p.evaluate(async ([sheet, thumb]) => {
@@ -71,7 +77,9 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
       };
       const [big, small] = await Promise.all([read(sheet), read(thumb)]);
       const w = big.width / 3, h = big.height / (2 * big.height < 5 * big.width ? 4 : 12);
-      if (w !== small.width || h !== small.height) return false;
+      const scale = Math.min(1, 48 / Math.max(w, h));
+      const tw = Math.round(w * scale), th = Math.round(h * scale);
+      if (tw !== small.width || th !== small.height) return false;
       const canvas = document.createElement("canvas");
       canvas.width = w; canvas.height = h;
       const ctx = canvas.getContext("2d");
@@ -79,8 +87,15 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
       const expected = ctx.getImageData(0, 0, w, h).data;
       ctx.clearRect(0, 0, w, h);
       ctx.drawImage(small, 0, 0);
-      const actual = ctx.getImageData(0, 0, w, h).data;
-      return actual.some(v => v) && actual.every((v, i) => v === expected[i]);
+      const actual = ctx.getImageData(0, 0, tw, th).data;
+      // The bridge samples at each output pixel's center. Canvas smoothing
+      // or rounding the source coordinate would hide a one-pixel offset.
+      return actual.some(v => v) && actual.every((v, i) => {
+        const pixel = i >> 2;
+        const x = Math.floor((pixel % tw + .5) * w / tw);
+        const y = Math.floor((Math.floor(pixel / tw) + .5) * h / th);
+        return v === expected[(y * w + x) * 4 + i % 4];
+      });
     }, [sheet, item.thumbnail]), item.id);
   }
   await p.exposeFunction("localCatalog", request);
@@ -103,12 +118,27 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
   };
   await p.locator('[data-act="drawer-plugins"]:visible').first().click();
   await p.locator('[data-tab="avatars"]').click();
-  // 一格一套，一次就带回全部小图，按屏幕像素的整数倍放大
-  await p.waitForFunction(n => document.querySelectorAll(".mk-tile img").length === n, grid.items.length);
+  // 两页小图在同一货架上显示，解码完成后再核对顺序与显示比例。
+  await p.waitForFunction(n => {
+    const images = [...document.querySelectorAll(".mk-tile img")];
+    return images.length === n && images.every(img => img.naturalWidth && img.style.width);
+  }, items.length);
+  assert.deepEqual(await p.locator(".mk-tile").evaluateAll(rows => rows.map(row => row.dataset.marketId)),
+    items.map(item => item.id));
   const sizes = await p.locator(".mk-tile img").evaluateAll(all => all.map(img => parseFloat(img.style.width) / img.naturalWidth));
-  assert.deepEqual(sizes, grid.items.map(() => 1));
+  assert.deepEqual(sizes, items.map(() => 1));
   assert.equal(await p.locator('.mk-shelf[aria-label="衣柜里"] .mk-tile').count(), 0);
   await snap("gallery");
+  await action("find");
+  await p.getByRole("searchbox", { name: "搜索插件或作者" }).fill("暖光四小只");
+  await p.waitForFunction(() => {
+    const rows = [...document.querySelectorAll(".mk-row[data-market-id]")];
+    return rows.length === 4 && rows.every(r => r.querySelector("img")?.naturalWidth);
+  });
+  const found = await p.locator(".mk-row").evaluateAll(rows => rows.map(r => r.dataset.marketId));
+  assert.deepEqual(found.sort(), quartet.slice().sort());
+  await snap("warm-quartet");
+  await action("unfind");
   // 会做动作的新形象逐帧对比试衣镜与放映厅。关闭环境光和插值，
   // 固定脚底，使画错格、少了一个像素或挪动一格也能被检测到。
   for (const id of newcomers) {
@@ -118,7 +148,9 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
     const { manifest } = await request("detail", { id });
     const counts = await p.evaluate(async png => {
       const S = YqkSprites, X = YqkPixel, stage = X.troupe(S), atlas = await S.decode(png);
-      const preview = X.canvas(48, 48), live = X.canvas(48, 48), g = live.getContext("2d");
+      // 用试衣镜同样的方形画布，保持 63 格高的新形象和老形象均为原像素大小。
+      const side = Math.max(atlas.w, atlas.h), P = atlas.h === 66 ? 63 / 45 : 1;
+      const preview = X.canvas(side, side), live = X.canvas(side, side), g = live.getContext("2d");
       const seen = new Set();
       for (let row = 0; row < 12; row++) {
         const action = S.ACTS[row - 4], play = X.PLAY[action || "walk"];
@@ -130,9 +162,9 @@ test("形象市场从真实索引预览、安装、撤销权限、重新授权�
           const actor = { body: {now: {gb:0, gh:0, squash:0, y:0, lean:0, lit:1}},
             face: action ? (action === "cheer" ? 3 : 0) : row,
             act: action && {id: action, t}, walk: !action && {from: 1, t, time: 5} };
-          g.clearRect(0, 0, 48, 48);
-          const result = stage.actor(g, actor, atlas, 24, 47, {
-            k:1, P:1, slots:48, light:{rim:[0,0,0], power:0}, house:0, t, beat:t, calm:false, dt:0
+          g.clearRect(0, 0, side, side);
+          const result = stage.actor(g, actor, atlas, side / 2, side - 1, {
+            k:1, P, slots:48, light:{rim:[0,0,0], power:0}, house:0, t, beat:t, calm:false, dt:0
           });
           S.preview(preview, atlas, row, col);
           if (result.thin || live.toDataURL() !== preview.toDataURL())

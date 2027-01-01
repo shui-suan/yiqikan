@@ -6,6 +6,7 @@ import sys
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts/yiqikan"), str(ROOT / "tools")]
@@ -149,6 +150,44 @@ class Pictures(unittest.TestCase):
                     left = [avatar_quartet.frame(name, 1, col) for col in range(3)]
                     right = [avatar_quartet.frame(name, 2, col) for col in range(3)]
                     self.assertEqual([[line[::-1] for line in tile] for tile in left], right)
+
+    def test_warm_cinema_sheets_have_36_distinct_aligned_poses(self):
+        catalog = schema.parse_index((ROOT / "market/index.v3.json").read_bytes())
+        legacy = set()
+        for filename in ("index.json", "index.v2.json"):
+            legacy.update(schema.parse_index((ROOT / "market" / filename).read_bytes()))
+        for name in ("tuanzi", "rongqiu", "fengtang", "mixiong"):
+            pid = "yiqikan." + name
+            with self.subTest(pid=pid):
+                package = ROOT / "market/packages" / pid / "1.0.0.yqk.json"
+                item = schema.package(package.read_bytes())
+                self.assertEqual(item, catalog[pid]["1.0.0"])
+                self.assertNotIn(pid, legacy)
+                self.assertEqual(item["api"], {"min": 1, "max": 1})
+                self.assertEqual(item["permissions"], ["hall.avatar"])
+                self.assertLessEqual(len(base64.b64decode(item["png"])), 15 * 1024)
+                # Inspect the decoded rows already used to make the market portrait.
+                with patch.object(avatar, "_portrait", wraps=avatar._portrait) as portrait:
+                    avatar.inspect(item["png"], preview_edge=48)
+                lines, width, height, rows, depth, palette, *_ = portrait.call_args.args
+                self.assertEqual((width, height, rows, depth), (126, 792, 12, 8))
+                self.assertIsNotNone(palette)
+                self.assertEqual({rgba[3] for rgba in palette}, {0, 255})
+                colors = [rgba if rgba[3] else None for rgba in palette]
+                self.assertLessEqual(len(set(colors) - {None}), 40)
+                poses = set()
+                for row in range(rows):
+                    for col in range(3):
+                        with self.subTest(row=row, col=col):
+                            left, top = col * 42, row * 66
+                            tile = tuple(tuple(colors[i] for i in line[left:left + 42])
+                                         for line in lines[top:top + 66])
+                            visible = [y for y, line in enumerate(tile) if any(line)]
+                            self.assertTrue(visible)
+                            self.assertEqual((visible[0], visible[-1]), (2, 64))
+                            self.assertTrue(all(not line[0] and not line[-1] for line in tile))
+                            poses.add(tile)
+                self.assertEqual(len(poses), 36)
 
     def test_wire_budget(self):
         png = b64(bytes(avatar.MAX_BYTES))

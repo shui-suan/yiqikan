@@ -2,13 +2,15 @@
 
 点小面板底部的拼图按钮，在「外观」「形象」「功能」三页里挑选。自带的同步、弹幕和放映厅在「功能」页开关。市场插件都是声明式 JSON 文件。
 
-**v0.22.0（Test18）** 随包提供 34 款插件，其中有 11 套像素形象。点开头像试动作，安装后点「穿上」并确认。也可从播放栏沙发按钮打开「我的衣柜」，捏一个新角色或导入透明 PNG。
+**暖光四小只** · 在市场里搜「暖光四小只」，就能找到[团子](packages/yiqikan.tuanzi/1.0.0.yqk.json)、[绒球](packages/yiqikan.rongqiu/1.0.0.yqk.json)、[枫糖](packages/yiqikan.fengtang/1.0.0.yqk.json)和[蜜熊](packages/yiqikan.mixiong/1.0.0.yqk.json)。点开头像试试「打 Call」和「不敢看」，安装后点「穿上」并确认。每套都有 12 组动作、36 帧，只有形象图片和说明，只申请 `hall.avatar` 权限。
+
+当前源码附带 38 款插件，其中有 15 套像素形象。**v0.22.0（Test18）** 随包提供 34 款插件，其中有 11 套像素形象。也可从播放栏沙发按钮打开「我的衣柜」，捏一个新角色或导入透明 PNG。
 
 安装和试穿不向房间发送图片。确认穿上并开启放映厅后，同房成员可按需看到当前这一套，无需跟着安装。换回基础角色或关闭放映厅即可撤下。房间需要支持形象图的建房端。详见[制作和分享指南](../docs/AVATAR.md)。
 
 v0.12.0 随包提供 14 款插件，在「发现」「已安装」「内置」里管理。新版添加了音效、字幕和画面预设，请先查看下方的回退说明。
 
-**形象**新增四位观众：[耳机柴犬](packages/yiqikan.shiba/1.0.0.yqk.json)、[毛衣小熊猫](packages/yiqikan.redpanda/1.0.0.yqk.json)、[围巾企鹅](packages/yiqikan.penguin/1.0.0.yqk.json)和[星帽魔法师](packages/yiqikan.wizard/1.0.0.yqk.json)。加上[橘子水豚](packages/yiqikan.capybara/1.0.0.yqk.json)、[小宇航员](packages/yiqikan.astronaut/1.0.0.yqk.json)等，衣柜里共可选 11 套市场形象。在试衣镜里选「不敢看」，柴犬会耷下耳朵，小熊猫抱着尾巴挡眼睛，企鹅拉起围巾，魔法师拽下帽檐。选「打 Call」看魔法师挥两根星星法杖。它们都只有静态像素图和说明，只申请 `hall.avatar` 权限。
+**形象** · 还能试试[耳机柴犬](packages/yiqikan.shiba/1.0.0.yqk.json)、[毛衣小熊猫](packages/yiqikan.redpanda/1.0.0.yqk.json)、[围巾企鹅](packages/yiqikan.penguin/1.0.0.yqk.json)、[星帽魔法师](packages/yiqikan.wizard/1.0.0.yqk.json)、[橘子水豚](packages/yiqikan.capybara/1.0.0.yqk.json)和[小宇航员](packages/yiqikan.astronaut/1.0.0.yqk.json)。在试衣镜里选「不敢看」，柴犬会耷下耳朵，小熊猫抱着尾巴挡眼睛，企鹅拉起围巾，魔法师拽下帽檐。选「打 Call」看魔法师挥两根星星法杖。它们都只有静态像素图和说明，只申请 `hall.avatar` 权限。
 
 在「外观 → 进度条」选择[银幕金线](packages/yiqikan.marquee/1.0.0.yqk.json)，金色表示房间进度，湖蓝色表示个人回看。「外观 → 弹幕」里的[后排轻语](packages/yiqikan.whisper/1.0.0.yqk.json)需要先在「功能」里开启弹幕。它把弹幕限制在画面上方 22%，太密时会跳过放不下的内容。两款均为零脚本插件。弹幕样式可用存档格式 1，进度条沿用格式 2，已有格式 2 或更高的存档无需升级。
 
