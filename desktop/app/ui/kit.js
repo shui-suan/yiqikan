@@ -142,26 +142,29 @@
     const i = global.YqkSprites.cell(s, 0), x0 = i % 3 * s.w, y0 = floor(i / 3) * s.h, rows = [];
     for (let y = 0; y < s.h; y++) { let a = -1, z = -1; for (let x = 0; x < s.w; x++) if (s.pixels[(y0 + y) * s.img.width + x0 + x] >>> 24 > 60) { if (a < 0) a = x; z = x; } rows.push(a < 0 ? null : [a, z + 1]); }
     const top = max(0, rows.findIndex(Boolean)), low = rows.findLastIndex(Boolean) + 1 || s.h, h = low - top, crown = rows.slice(top, top + ceil(h * .4)).filter(Boolean), left = min(s.w, ...crown.map(r => r[0])), right = max(0, ...crown.map(r => r[1]));
-    b = right > left ? { top, low, h, head: right - left, mid: (left + right) / 2 } : { top, low, h, head: s.w, mid: s.w / 2 };
+    let chin = h * .6;                                     // 头占几行。更细的形象头身比不一样，找脖子：全身三成半到六成之间最窄的那行
+    if (h >= 57) for (let y = ceil(h * .35), slim = Infinity; y < h * .6; y++) { const r = rows[top + y], w = r ? r[1] - r[0] : Infinity; if (w < slim) { slim = w; chin = y + 2; } }
+    b = right > left ? { top, low, h, chin, head: right - left, mid: (left + right) / 2 } : { top, low, h, chin, head: s.w, mid: s.w / 2 };
     boxes.set(s, b); return b;
   }
-  /** 要画成 high 这么高，每格放几个像素。按屏幕像素的整数倍放，点才一样大。个头差不多的都按同一个倍数，站一起才像一个画风；特别大、特别小的图才照实际身高算。
+  /** 要画成 high 这么高，每格放几个像素。按屏幕像素的整数倍放，点才一样大。48 格一档的都按同一个倍数，站一起才像一个画风；更细的差不到一成也取整，差多了才照实际身高算。
    * d 是一个页面像素合几个屏幕像素，least 是最少占默认身高的几成。 */
   function fit(s, high, d, least = 0) {
     const h = bounds(s).h, r = max(high * d, 45 * least) / (h > 33 && h < 57 ? 45 : h), n = floor(r);
+    if (h >= 57) return global.YqkSprites.snap(r) / d;
     return (r < .72 ? r : n < 1 ? 1 : r * r > n * (n + 1) ? n + 1 : n) / d;
   }
   const tall = (s, k) => bounds(s).h * k;
   /** 脚底在 (x, y)，k 是每格几个像素。sx、sy 是落地时压扁拉长。 */
   function doll(g, s, row, step, x, y, k, sx = 1, sy = 1) {
-    const i = global.YqkSprites.cell(s, ROW[row], step);
-    g.save(); g.translate(x, y); g.scale(sx, sy); g.imageSmoothingEnabled = k * g.getTransform().d < .99;       // 缩到比原图还小时才糊一点，不然掉像素
-    g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, -s.w / 2 * k, -(bounds(s).low - .5) * k, s.w * k, s.h * k); g.restore();
+    const p = global.YqkSprites.source(s, global.YqkSprites.cell(s, ROW[row], step), k * g.getTransform().d);
+    g.save(); g.translate(x, y); g.scale(sx, sy); g.imageSmoothingEnabled = p.soft;       // 不是整数倍才糊一点，不然有的点大有的点小
+    g.drawImage(p.img, p.x, p.y, p.w, p.h, -s.w / 2 * k, -(bounds(s).low - .5) * k, s.w * k, s.h * k); g.restore();
   }
   /** 只露脸，画进 (x, y) 起 w×h 的小窗：从头顶到下巴正好装下，下面的由调用的人裁掉。 */
   function bust(g, s, x, y, w, h) {
-    const b = bounds(s), i = global.YqkSprites.cell(s, 0), k = min((h - 1) / min(b.h * .6, b.head * 1.5), w / b.head);
-    g.save(); g.imageSmoothingEnabled = k * g.getTransform().d < .99; g.drawImage(s.img, i % 3 * s.w, floor(i / 3) * s.h, s.w, s.h, x + w / 2 - b.mid * k, y + 1 - b.top * k, s.w * k, s.h * k); g.restore();
+    const b = bounds(s), k = min((h - 1) / min(b.chin, b.head * 1.5), w / b.head), p = global.YqkSprites.source(s, global.YqkSprites.cell(s, 0), k * g.getTransform().d);
+    g.save(); g.imageSmoothingEnabled = p.soft; g.drawImage(p.img, p.x, p.y, p.w, p.h, x + w / 2 - b.mid * k, y + 1 - b.top * k, s.w * k, s.h * k); g.restore();
   }
 
   /** 服务器给的抽签结果演到第几毫秒时亮着哪一个。越走越慢，最后正好停在中的那个。 */

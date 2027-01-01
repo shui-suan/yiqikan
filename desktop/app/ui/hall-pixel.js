@@ -1,6 +1,7 @@
 /* 像素影厅：墙、幕布、沙发、小人的打光，还有飘出来的小玩意。
  *
  * 所有东西先画在「画格」上，一格等于 P 个屏幕像素。P 是整数，所以每个点一样大，边缘不糊。
+ * 墙、幕布、座椅和摆设用细一档的格子（grain），一格也是整数个屏幕像素，和高清小人身上的点差不多大。
  * 明暗按点算：底色 ×（环境光 + 银幕颜色 × 远近），远近用 4×4 抖动分级，影片一变整个厅跟着变。
  * 小人每次只画一整格，外沿按银幕的颜色勾一道光。这里不认识房间，也不管动作从哪来。
  */
@@ -145,65 +146,163 @@
   const partOf = c => part(new Uint32Array(c.getContext("2d").getImageData(0, 0, c.width, c.height).data.buffer), c.width, c.height);
 
   // ---------------------------------------------------------------- 影厅
-  const LAMP = ["....ssssss....", "...ssssssss...", "...ssssssss...", "..sssssssttt..", "..ssssssstttt.", ".sssssssssttt.", ".ssssssssstttt", "ssssssssssttt.", "......gg......", "......gg......", "......gg......", ".....gggg.....", "....gggggg....",
-    "wwwwwwwwwwwwww", "WWWWWWWWWWWWWW", ".kk........kk.", ".kk.c..... kk.", ".kk.ccc....kk.", ".kkcccccc..kk.", ".kkWWWWWWWWkk.", ".kk........kk.", ".kk........kk.", ".kk........kk.", ".kk........kk."];
-  const PLANT = [".......l........", "..ll..ll...l....", ".lLll.lL..ll....", "..lLLllL.lLl.l..", "...lLLLllLl.ll..", ".ll.lLLlLL.lLl..", "llLl.lLLLllLl...", ".lLLllLLlLLl....", "...lLLLLLLl.ll..", ".lll.lLLLlllLll.", "lLLLlllLLlLLLl..", "..lLLLLLLLLl....", "....lLLLLl......", "......kLk.......", "...oooooooooo...", "...pppppppppO...", "...pppppppppO...", "....ppppppOO....", "....pppppppO....", "....ppppppOO....", ".....ppppOO....."];
+  // 布景自己有一套格子，比画格细一档，和高清小人身上的点差不多大。窗口小的时候两种一样大。
+  const grain = p => p < 3 ? p : max(2, round(p * 45 / 63));
+  const VELVET = ["#2c0b1c", "#471125", "#66182d", "#872236", "#a73141", "#c5494e", "#de7065"].map(hex), GOLD = ["#6b4322", "#a8713a", "#dca552", "#ffdf94"].map(hex);
+  const WOOD = ["#26131a", "#4a2a20", "#6e4229", "#925b36", "#b67b48", "#dba667"];
+  /** 固定的乱数：同样的格子每次都一样，木纹和褶子才不会一重画就变。 */
+  const grit = (a, b = 0) => { const v = sin(a * 127.1 + b * 311.7) * 43758.5453; return v - floor(v); };
+  const sheet = (w, h, draw) => { const c = canvas(w, h), g = c.getContext("2d", { willReadFrequently: true }); draw((x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); }, g); return c; };
+  const stamp = (rows, map, x = 0, y = 0) => box => rows.forEach((row, j) => [...row].forEach((ch, i) => { if (map[ch]) box(x + i, y + j, 1, 1, map[ch]); }));
+
+  /** 墙纸：两种深浅的宽条，条上错着排小花。 */
+  const PAPER = sheet(28, 32, box => {
+    box(0, 0, 28, 32, "#56304c"); box(0, 0, 14, 32, "#5c3551"); box(0, 0, 1, 32, "#4b2943"); box(1, 0, 1, 32, "#664059"); box(13, 0, 1, 32, "#664059"); box(14, 0, 1, 32, "#4b2943");
+    const bloom = ["....a....", "...aba...", ".a.aba.a.", "aba.a.aba", ".ab.a.ba.", "..abaaa..", "...aba...", "....a....", "...aaa...", "....a...."];
+    stamp(bloom, { a: "#6c435a", b: "#7f5567" }, 3, 3)(box); stamp(bloom, { a: "#663d54", b: "#744b5f" }, 17, 19)(box);
+  });
+  /** 地毯：斜格子只点出来，不画实线，交叉处一朵小花。 */
+  const RUG = sheet(36, 20, box => {
+    box(0, 0, 36, 20, "#642a43");
+    for (let x = 0; x < 36; x++) for (const y of [x * 20 / 36, 20 - x * 20 / 36]) if (x % 2) box(x, floor(y) % 20, 1, 1, "#76374d");
+    const rose = ["..a..", ".aba.", "abcba", ".aba.", "..a.."];
+    for (const [x, y] of [[-2, -2], [34, -2], [-2, 18], [34, 18], [16, 8]]) stamp(rose, { a: "#74364c", b: "#874657", c: "#a7645f" }, x, y)(box);
+    for (const [x, y] of [[18, 0], [0, 10]]) { box(x, y, 1, 1, "#8a4656"); box(x - 1, y, 1, 1, "#73344b"); box(x + 1, y, 1, 1, "#73344b"); }
+  });
+  /** 小圆桌上的台灯：百褶灯罩、黄铜灯座，旁边一只杯子，桌下搁两本书。 */
+  const LAMP = sheet(26, 40, box => {
+    const S = ["#d99a50", "#f0bb6c", "#ffd88c", "#ffebb4", "#fff8da"];
+    for (let y = 0; y < 14; y++) {
+      const half = 5.5 + y * .42 + (y > 10 ? .4 : 0), l = round(12 - half), r = round(12 + half);
+      for (let x = l; x <= r; x++) {
+        const u = abs(x - 12 + .5) / half, fan = ((x - 11.5) / half + 1) * 4.5, pleat = fan - floor(fan) < .34;
+        box(x, y + 1, 1, 1, S[clamp(round(3.9 - u * 2.1 - abs(y - 9) * .09 - (pleat ? 1 : 0) - (x > 12 ? .35 : 0)), 0, 4)]);
+      }
+      if (!y) box(l + 1, 1, r - l - 1, 1, "#e0a457");
+      if (y === 13) { box(l, 14, r - l + 1, 1, "#c98742"); box(l + 2, 14, 8, 1, "#eebb6a"); }
+    }
+    box(11, 0, 3, 1, "#e9b45e"); box(12, 0, 1, 1, "#fff0bf");
+    stamp(["..ghg..", "...gG..", "..ghgG.", ".ghhgGG", ".ghggGG", "..ggGG.", "...gG..", "..ghgG.", ".ghhggGG"], { h: "#ffe09a", g: "#c99147", G: "#8a5a2c" }, 9, 15)(box);
+    // 桌子
+    box(1, 24, 24, 1, "#dba667"); box(0, 25, 26, 1, "#b67b48"); box(1, 26, 24, 1, "#6e4229"); box(4, 24, 9, 1, "#f0c588");
+    box(3, 27, 20, 4, "#925b36"); box(3, 27, 20, 1, "#5a3423"); box(4, 28, 18, 1, "#a66d41"); box(12, 29, 2, 1, "#ffdf94"); box(3, 30, 20, 1, "#6e4229");
+    for (const [x, d] of [[3, 1], [21, -1]]) { box(x, 31, 2, 9, "#7d4b2e"); box(x + (d > 0 ? 0 : 1), 31, 1, 9, d > 0 ? "#925b36" : "#57321f"); box(x + d, 38, 2, 2, "#6e4229"); }
+    box(5, 36, 16, 1, "#925b36"); box(5, 37, 16, 1, "#57321f");
+    box(7, 33, 9, 1, "#5f8f93"); box(7, 34, 9, 2, "#3f6a76"); box(8, 34, 1, 2, "#d9c9a4"); box(9, 32, 8, 1, "#d06a55"); box(15, 33, 2, 1, "#a8473f");
+    // 杯子，冒一缕热气
+    stamp(["..w.", ".w..", "..w.", "....", "mmmm.", "mnnmM", "mnnmM", ".mmM."], { w: "rgba(255,236,210,.5)", m: "#f2e4cd", n: "#f9f2e2", M: "#c9a88c" }, 19, 16)(box);
+  });
+  /** 大叶子盆栽：叶子一片片画，靠光的半边亮，背光的半边暗，叶脉浅一点。 */
+  const PLANT = sheet(34, 48, box => {
+    const leaf = (x, y, angle, long, wide, T) => {
+      const ux = cos(angle), uy = sin(angle);
+      for (let j = floor(y - long - 2); j < y + long + 2; j++) for (let i = floor(x - long - 2); i < x + long + 2; i++) {
+        const dx = i + .5 - x, dy = j + .5 - y, a = (dx * ux + dy * uy) / long, b = dx * -uy + dy * ux - sin(clamp(a, 0, 1) * PI) * wide * .22 * Math.sign(ux || 1);
+        if (a < 0 || a > 1) continue;
+        const half = wide * Math.pow(sin(PI * Math.pow(a, .72)), .85); if (abs(b) > half) continue;
+        const up = ux >= 0 ? b < 0 : b > 0, rib = abs(b) < .55 && a < .88, edge = half - abs(b) < 1.05;
+        box(i, j, 1, 1, rib ? T[3] : up ? edge && a > .25 ? T[3] : T[2] : edge ? T[0] : T[1]);
+      }
+    };
+    const back = ["#173a3a", "#1f4a42", "#2a5d49", "#3b7454"], mid = ["#1f4a42", "#2b6049", "#3f8257", "#6aa867"], lit = ["#2a5d49", "#3b7a52", "#5c9f5e", "#9acb76"];
+    for (const [x0, y0, x1, y1] of [[17, 35, 9, 20], [17, 35, 25, 19], [17, 35, 16, 11], [16, 35, 6, 28], [18, 35, 28, 28]]) for (let t = 0; t <= 24; t++) { const k = t / 24; box(round(lerp(x0, x1, k) + sin(k * PI) * (x1 > x0 ? -1 : 1)), round(lerp(y0, y1, k)), 1, 1, t % 3 ? "#2f5b3f" : "#477a4a"); }
+    leaf(15, 20, -2.1, 14, 3.6, back); leaf(19, 21, -.95, 15, 3.6, back); leaf(12, 30, -2.95, 12, 3.2, back); leaf(22, 30, -.15, 12, 3.2, back);
+    leaf(16, 17, -1.72, 17, 4, mid); leaf(11, 23, -2.5, 12, 3.9, mid); leaf(23, 22, -.62, 12, 3.9, mid);
+    leaf(13, 31, -2.72, 12.5, 3.5, lit); leaf(20, 31, -.42, 13.5, 3.6, lit); leaf(16, 32, -1.28, 15, 3.9, lit); leaf(18, 33, -1.95, 11, 3.2, lit);
+    // 陶盆：上沿一圈，肚子收进去，两道花纹
+    for (let y = 0; y < 13; y++) { const half = y < 3 ? 8.5 : 8 - (y - 3) * .28, l = round(17 - half), r = round(17 + half) - 1; for (let x = l; x <= r; x++) { const u = (x - 17 + .5) / half; box(x, 35 + y, 1, 1, y === 3 ? "#8a4a34" : ["#e9b088", "#d98e64", "#c27550", "#a05a40", "#7d4334"][clamp(round(1.3 + u * 2.1 + (y < 3 ? -.5 : 0) + (x === l ? -.6 : 0) + y * .05), 0, 4)]); } if (y === 7 || y === 9) for (let x = l + 1; x < r; x += 2) box(x, 35 + y, 1, 1, y === 7 ? "#f0c6a0" : "#8f4c38"); }
+    box(9, 35, 16, 1, "#f2c7a2"); box(10, 34, 14, 1, "#3a2420");
+  });
+
+  /** 顶上帘头的一荡：布褶跟着弧线走，镶金边，两荡交接的地方垂一只流苏（在正中那一列）。high 是最深处几格。 */
+  const swags = new Map();
+  function swag(high) {
+    if (swags.has(high)) return swags.get(high);
+    const brim = [], c = sheet(34, high + 6, box => {
+      for (let x = 0; x < 34; x++) {
+        const u = (x + 17) % 34 / 34, arc = sin(u * PI), deep = round(high * (.5 + .5 * arc)) - 1, side = min(u, 1 - u) * 34;
+        for (let y = 0; y < deep; y++) { const k = y / max(1, deep) * 2.6 + .35, q = k - floor(k), t = side < 3 ? [1, 4, 3][floor(side)] : 1.3 + 3.6 * (q < .4 ? ease(q / .4) : 1 - ease((q - .4) / .6)) + arc * .5 - (y < 2 ? 1.6 - y * .6 : 0); box(x, y, 1, 1, "rgb(" + VELVET[clamp(round(t), 0, 6)].join() + ")"); }
+        box(x, deep, 1, 1, "#ffdf94"); box(x, deep + 1, 1, 1, x % 2 ? "#dca552" : "#a8713a"); if (x % 2) box(x, deep + 2, 1, 1, "#8a5a2c");
+        brim[x] = deep + (x % 2 ? 3 : 2);
+      }
+      const y = brim[17] - 3; box(16, y - 1, 3, 2, "#ffdf94"); box(16, y + 1, 3, 1, "#a8713a"); box(16, y + 2, 1, 3, "#dca552"); box(17, y + 2, 1, 4, "#ffdf94"); box(18, y + 2, 1, 3, "#a8713a");
+      for (const [x, n] of [[16, 5], [17, 6], [18, 5]]) brim[x] = max(brim[x], y + n);
+    });
+    c.brim = brim; swags.set(high, c); return c;
+  }
+
+  /** 幕布横着走一遍的明暗：n 道褶子，宽窄不一，靠银幕那边亮，缝很窄。main 是大褶，fine 是大褶里的小褶，够宽才画。 */
+  const PLEAT = 96, pleatSets = new Map();
+  function pleats(n) {
+    if (pleatSets.has(n)) return pleatSets.get(n);
+    const main = new Float32Array(n * PLEAT + 1), fine = new Float32Array(main.length), wide = Array.from({ length: n }, (_, i) => .76 + grit(i, 3) * .5), all = wide.reduce((a, b) => a + b), ends = []; let at = 0;
+    for (const w of wide) ends.push(at += w / all * n * PLEAT);
+    for (let i = 0, f = 0; i < main.length; i++) {
+      while (f < n - 1 && i > ends[f]) f++;
+      const from = f ? ends[f - 1] : 0, v = clamp((i - from) / (ends[f] - from), 0, 1), high = .74 + grit(f, 7) * .26;
+      main[i] = (v < .34 ? ease(v / .34) : v < .5 ? 1 : 1 - .96 * ease((v - .5) / .5)) * high;
+      const k = v * 3.4 + grit(f, 11) * 3, q = k - floor(k); fine[i] = (q < .3 ? ease(q / .3) : 1 - ease((q - .3) / .7)) - .5;
+    }
+    const set = { main, fine }; pleatSets.set(n, set); return set;
+  }
   /** 光太强时往回收，免得颜色发荧光。 */
   const soft = v => v < .8 ? v : .8 + (v - .8) * .22;
   function backdrop() {
     const wall = canvas(1, 1), drape = canvas(1, 1), wg = wall.getContext("2d"), dg = drape.getContext("2d");
     let A = null, img = null, px = null, dimg = null, dpx = null;
-    /** 尺寸变了：把底色、每个点离银幕多远、被哪一段银幕照到，一次算好。单位都是格。 */
-    function layout(w, h, pic, span) {
+    /** 尺寸变了：把底色、每个点离银幕多远、被哪一段银幕照到，一次算好。单位都是布景的格，z 是一个画格合几格。 */
+    function layout(w, h, pic, span, z = 1) {
       wall.width = drape.width = w; wall.height = drape.height = h;
-      const c = canvas(w, h), g = c.getContext("2d", { willReadFrequently: true }), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); };
-      const x0 = floor(pic.x), y0 = floor(pic.y), x1 = ceil(pic.x + pic.w), y1 = ceil(pic.y + pic.h), lip = y1 + 1, floorY = lip + 6;
-      // 墙纸：竖条和小菱花
-      box(0, 0, w, h, "#5a3350");
-      for (let x = 0; x < w; x += 12) { box(x, 0, 1, h, "#4a2944"); box(x + 1, 0, 1, h, "#6b3f5e"); }
-      for (let y = 6; y < floorY; y += 12) for (let x = 6; x < w; x += 12) { box(x, y - 1, 1, 3, "#8a5a72"); box(x - 1, y, 3, 1, "#8a5a72"); }
-      // 银幕的木框
-      box(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 5, "#2a1822"); box(x0 - 2, y0 - 2, x1 - x0 + 4, 1, "#a5713f"); box(x0 - 2, y0 - 2, 1, y1 - y0 + 3, "#8a5a34"); box(x1 + 1, y0 - 2, 1, y1 - y0 + 3, "#8a5a34");
-      // 台口和地毯
-      box(0, lip, w, 1, "#c08a52"); box(0, lip + 1, w, 3, "#8a5636"); box(0, lip + 4, w, 1, "#5b3526"); box(0, lip + 5, w, 1, "#2a1720");
-      for (let x = 5; x < w; x += 17) box(x, lip + 1, 1, 3, "#6b4029");
-      box(0, floorY, w, h - floorY, "#6a2b45");
-      for (let y = floorY; y < h; y++) for (let x = 0; x < w; x++) {
-        const u = x + (y % 16 < 8 ? 0 : 8), v = y % 8;
-        if ((u % 16) - 8 === (v < 4 ? v - 4 : 4 - v) + 4 || (u % 16) - 8 === -((v < 4 ? v - 4 : 4 - v) + 4)) box(x, y, 1, 1, "#7f3a52");
+      const c = canvas(w, h), g = c.getContext("2d", { willReadFrequently: true }), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); }, lay = (t, x, y, bw, bh) => { g.save(); g.translate(x, y); g.fillStyle = g.createPattern(t, "repeat"); g.fillRect(0, 0, bw, bh); g.restore(); };
+      const x0 = floor(pic.x), y0 = floor(pic.y), x1 = ceil(pic.x + pic.w), y1 = ceil(pic.y + pic.h), lip = y1 + 1, deck = round(6 * z), floorY = lip + deck, mid = round(w / 2);
+      // 墙纸从正中往两边铺，两边才对称；下半截是护墙板
+      lay(PAPER, mid - ceil(mid / 28) * 28 - 7, 0, w + 56, lip);
+      const dado = lip - clamp(round((y1 - y0) * .2), 12, 46);
+      box(0, dado, w, lip - dado, "#4d2831"); box(0, dado, w, 1, "#9a6146"); box(0, dado + 1, w, 1, "#734334"); box(0, dado + 2, w, 1, "#2f1621");
+      for (let x = mid % 30 - 30; x < w; x += 30) { const top = dado + 6, high = lip - top - 3; if (high < 6) break; box(x + 3, top, 25, high, "#2f1621"); box(x + 4, top + 1, 24, high - 1, "#6d3e39"); box(x + 4, top + 1, 23, high - 2, "#552d33"); box(x + 6, top + 3, 19, high - 6, "#4a2530"); box(x + 6, top + 3, 19, 1, "#38192a"); }
+      // 银幕的木框：外沿受光，里沿压暗，木纹顺着长边走，四角包铜
+      const F = 5, ramp = [0, 5, 4, 3, 1], fx = x0 - F, fy = y0 - F, fw = x1 - x0 + F * 2, fh = y1 - y0 + F + 1;
+      box(fx - 1, fy - 1, fw + 2, fh + 1, "#2c1626"); box(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2, "#0b0609");
+      for (let i = 0; i < F; i++) {
+        const along = (n, s) => { const v = grit(floor((n + i * 5 + s * 7) / (7 + i * 2)), i + s); return clamp(ramp[i] - (i && v > .7 ? 1 : 0) + (i > 1 && v < .1 ? 1 : 0), 0, 5); };
+        for (let x = fx + i; x < fx + fw - i; x++) box(x, fy + i, 1, 1, WOOD[along(x, 1)]);
+        for (let y = fy + i; y < fy + fh; y++) { box(fx + i, y, 1, 1, WOOD[max(0, along(y, 2) - (i === 1 ? 1 : 0))]); box(fx + fw - 1 - i, y, 1, 1, WOOD[max(0, along(y, 3) - (i === 1 ? 2 : i === 2 ? 1 : 0))]); }
       }
-      box(0, floorY, w, 2, "#3a1628");
+      for (const [x, s] of [[fx, 1], [fx + fw - 1, -1]]) for (const y of [fy, lip - 8]) { const bl = (i, j, bw, bh, f) => box(s > 0 ? x + i : x - i - bw + 1, y + j, bw, bh, f); bl(0, 0, 5, 8, "#6b4322"); bl(1, 1, 4, 6, "#dca552"); bl(1, 1, 4, 1, "#ffdf94"); bl(4, 2, 1, 5, "#a8713a"); bl(2, 3, 1, 1, "#6b4322"); }
+      // 台口：一块块木板，上沿受光
+      box(0, lip, w, 1, "#d79f5f"); box(0, lip + 1, w, 1, "#a66b3f"); box(0, lip + 2, w, deck - 4, "#87522f"); box(0, floorY - 2, w, 1, "#4f2c22"); box(0, floorY - 1, w, 1, "#26131c");
+      for (let y = lip + 2; y < floorY - 2; y++) for (let x = 0; x < w; x += 6) { const v = grit(floor(x / 6), y); if (v > .68) box(x, y, 6, 1, "#784729"); else if (v < .14) box(x, y, 5, 1, "#98603a"); }
+      for (let x = mid % 29; x < w; x += 29) { box(x, lip + 1, 1, deck - 3, "#54301f"); box(x + 1, lip + 1, 1, deck - 3, "#a66b3f"); box(x - 3, lip + 3, 1, 1, "#4f2c22"); box(x + 4, lip + 3, 1, 1, "#4f2c22"); }
+      lay(RUG, mid - ceil(mid / 36) * 36, floorY, w + 72, h - floorY);
+      box(0, floorY, w, 1, "#2a1020"); box(0, floorY + 1, w, 1, "#3d172b"); box(0, floorY + 2, w, 1, "#512137");
       // 沙发两头：小桌上的台灯、盆栽。放得下才放
-      const things = [], put = (rows, map, x, y) => { rows.forEach((row, j) => [...row].forEach((ch, i) => { if (map[ch]) box(x + i, y + j, 1, 1, map[ch]); })); things.push([x, y, rows[0].length, rows.length]); };
-      let lamp = null;
-      const room = (w - span) / 2;
-      if (room > 34) {
-        const lx = round(w / 2 - span / 2 - min(26, room * .5)), ly = h - LAMP.length - 2;
-        put(LAMP, { s: "#ffdf9e", t: "#f0b96a", g: "#b98643", w: "#a8683f", W: "#744328", k: "#5b3322", c: "#e9dcc4" }, lx, ly);
-        lamp = [lx + 7, ly + 4];
-        put(PLANT, { l: "#69a86a", L: "#3f7b57", k: "#6b4a30", o: "#e0a070", p: "#c67850", O: "#9a5238" }, round(w / 2 + span / 2 + min(26, room * .5)) - 14, h - PLANT.length - 1);
+      const room = (w - span) / 2, aside = min(26 * z, room * .5); let lamp = null;
+      if (room > 34 * z) {
+        const lx = round(w / 2 - span / 2 - aside - 6), ly = h - LAMP.height - 1, tx = round(w / 2 + span / 2 + aside) - 16, ty = h - PLANT.height;
+        for (const [x, y, n] of [[lx + 13, h - 3, 15], [tx + 17, h - 3, 13]]) for (let j = -2; j < 3; j++) { const half = round(n * Math.sqrt(1 - (j / 3) ** 2)); box(x - half, y + j, half * 2, 1, "rgba(24,6,18,.4)"); }
+        g.drawImage(LAMP, lx, ly); g.drawImage(PLANT, tx, ty);
+        lamp = [lx + 12, ly + 9];
       }
-      // 顶上的帘头，一荡一荡的，下面镶金边
-      const drop = max(3, min(9, y0));
-      for (let x = 0; x < w; x++) {
-        const u = (x % 18) / 18, deep = round(drop - 2 + sin(u * PI) * 2.2), f = x % 6;
-        box(x, 0, 1, deep, f < 1 ? "#6d1629" : f < 3 ? "#9c2238" : f < 5 ? "#b93347" : "#8a1c32"); box(x, 0, 1, 1, "#5a1022"); box(x, deep, 1, 1, "#e8b45c"); if (x % 3 === 1) box(x, deep + 1, 1, 1, "#b98240");
-      }
-      const alb = new Uint8Array(g.getImageData(0, 0, w, h).data.buffer), n = w * h, near = new Uint16Array(n), fall = new Uint8Array(n), warm = new Uint8Array(n);
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const i = y * w + x, dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0, dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0, d = hypot(dx, dy * .8);
-        if (!dx && !dy) { fall[i] = 0; continue; }
-        // 银幕四条边排成一圈：上、右、下、左
-        const u = clamp((x - x0) / max(1, x1 - x0), 0, .999), v = clamp((y - y0) / max(1, y1 - y0), 0, .999);
-        near[i] = dy > dx * .6 ? (y > y1 ? 128 : 0) + floor(u * 64) : (x > x1 ? 64 : 192) + floor(v * 64);
-        const streak = y > floorY ? .82 + .36 * ((x * 7 + (x >> 2) * 3) % 5) / 5 : 1;
-        fall[i] = clamp(floor(exp(-d / (y > y1 ? 21 : 15)) * 15.5 * streak + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16);
-        if (lamp) { const e = hypot(x - lamp[0], (y - lamp[1]) * 1.1); warm[i] = clamp(floor(exp(-e / 26) * 15 + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16); }
-        else warm[i] = 0;
+      const top = swag(clamp(y0 - 1, 4, round(9 * z))), shift = ((mid - 17) % 34 + 34) % 34 - 34, brim = new Uint8Array(w);
+      lay(top, shift, 0, w + 34, top.height); for (let x = 0; x < w; x++) brim[x] = x < x0 || x > x1 ? top.brim[(x - shift) % 34] : min(top.brim[(x - shift) % 34], y0);      // 画面顶到最上面时，合上的幕布要盖住画面
+      const alb = new Uint8Array(g.getImageData(0, 0, w, h).data.buffer), n = w * h, near = new Uint16Array(n), fall = new Uint8Array(n), warm = new Uint8Array(n), strip = new Uint8Array(n);
+      const fade = new Float32Array(1024), beam = new Float32Array(1024), halo = new Float32Array(1024); for (let i = 0; i < 1024; i++) { fade[i] = exp(-i / (15 * z)) * 15.5; beam[i] = exp(-i / (21 * z)) * 15.5; halo[i] = exp(-i / (26 * z)) * 15; }
+      for (let y = 0; y < h; y++) {
+        const below = y > y1, dy = y < y0 ? y0 - y : below ? y - y1 : 0, table = below ? beam : fade, v = clamp((y - y0) / max(1, y1 - y0), 0, .999), down = y - floorY, glow = down >= 0 ? exp(-down / (15 * z)) * 15.5 : 0, bead = down >= 0 ? exp(-down / (7 * z)) * .2 : 0;
+        for (let x = 0; x < w; x++) {
+          const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0; if (!dx && !dy) { x = x1; continue; }                // 银幕后面看不见，不用算
+          const i = y * w + x, dot = BAYER[(y & 3) * 4 + (x & 3)];
+          // 银幕四条边排成一圈：上、右、下、左
+          near[i] = dy > dx * .6 ? (below ? 128 : 0) + floor(clamp((x - x0) / max(1, x1 - x0), 0, .999) * 64) : (x > x1 ? 64 : 192) + floor(v * 64);
+          fall[i] = clamp(floor(table[min(1023, hypot(dx, dy * .8) | 0)] * (down > 0 ? .86 + .28 * grit(x >> 1, 5) : 1) + dot), 0, 16);
+          if (lamp) warm[i] = clamp(floor(halo[min(1023, hypot(x - lamp[0], (y - lamp[1]) * 1.1) | 0)] + dot), 0, 16);
+          // 台口下面藏着一条暖灯带，一段一盏，光往地毯上散。人正好站在它前面，深色头发才和背景分得开
+          if (down >= 0) strip[i] = clamp(floor(glow * (.8 + bead * cos((x - mid) / (17 * z) * PI * 2)) * min(1, .4 + min(x, w - x) / (w * .18)) + dot), 0, 16);
+        }
       }
       const shade = new Set();
-      if (lamp) for (let y = 0; y < 8; y++) for (let x = 0; x < 14; x++) if (LAMP[y][x] === "s" || LAMP[y][x] === "t") shade.add((lamp[1] - 4 + y) * w + lamp[0] - 7 + x);
-      A = { w, h, x0, y0, x1, y1, alb, near, fall, warm, shade, bottom: lip + 5, edge: new Float32Array(256 * 3) };
+      if (lamp) { const d = LAMP.getContext("2d").getImageData(0, 0, LAMP.width, 15).data; for (let i = 0; i < d.length / 4; i++) if (d[i * 4 + 3]) shade.add((lamp[1] - 9 + floor(i / LAMP.width)) * w + lamp[0] - 12 + i % LAMP.width); }
+      A = { w, h, z, x0, y0, x1, y1, mid, alb, near, fall, warm, strip, shade, brim, bottom: floorY - 1, edge: new Float32Array(256 * 3) };
       img = wg.createImageData(w, h); px = new Uint32Array(img.data.buffer);
       dimg = dg.createImageData(w, h); dpx = new Uint32Array(dimg.data.buffer);
     }
@@ -220,44 +319,62 @@
       };
       for (let i = 0; i < 64; i++) { const u = i / 63; mixAt(i, u, 0, 0, 1); mixAt(64 + i, 1, u, -2, 0); mixAt(128 + i, u, 1, 0, -1); mixAt(192 + i, 0, u, 2, 0); }
     }
-    function drawWall(glow, cols, rows, house) {
+    /** cozy 是暖光开了几成。 */
+    function drawWall(glow, cols, rows, house, cozy = 0) {
       edges(glow, cols, rows);
-      const { w, h, alb, near, fall, warm, edge, x0, x1, y0, y1 } = A, amb = [lerp(.17, .8, house), lerp(.15, .66, house), lerp(.25, .6, house)], film = (1 - house * .55) * 2.1 / 16 / 255, lamp = (.1 + house * .9) / 16;
+      const { w, h, z, alb, near, fall, warm, strip, edge, x0, x1, y0, y1 } = A, amb = [lerp(.17, .8, house), lerp(.15, .66, house), lerp(.25, .6, house)], film = (1 - house * .55) * 2.1 / 16 / 255, lamp = (.1 + house * .9 + cozy * (1 - house) * .3) / 16, lip = cozy * (.52 - house * .3) / 16;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         if (x > x0 && x < x1 && y > y0 && y < y1) { x = x1 - 1; continue; }
-        const i = y * w + x, a = i * 4, n = near[i] * 3, f = fall[i] * film, l = warm[i] * lamp;
+        const i = y * w + x, a = i * 4, n = near[i] * 3, f = fall[i] * film, l = warm[i] * lamp + strip[i] * lip;
         const r = soft(amb[0] + edge[n] * f + l * 1.15), g = soft(amb[1] + edge[n + 1] * f + l * .78), b = soft(amb[2] + edge[n + 2] * f + l * .42);
         px[i] = 0xff000000 | min(255, alb[a + 2] * b) << 16 | min(255, alb[a + 1] * g) << 8 | min(255, alb[a] * r);
       }
-      const glowing = lerp(.34, 1, house);
+      if (cozy) for (let x = 0; x < w; x++) {               // 灯带本身：一条暗暗的琥珀色，灯珠那儿稍亮
+        const i = A.bottom * w + x, c = px[i], step = 17 * z, far = abs(((x - A.mid) % step + step * 1.5) % step - step / 2) / z, on = far < 1.6 ? [248, 200, 134] : far < 4.5 ? [212, 148, 88] : [172, 110, 64], a = cozy * (.7 + house * .2);
+        px[i] = pack([c & 255, c >> 8 & 255, c >> 16 & 255].map((v, j) => lerp(v, on[j], a) | 0));
+      }
+      const glowing = lerp(.34 + cozy * .36, 1, house);
       for (const i of A.shade) { const a = i * 4; px[i] = pack([alb[a] * glowing, alb[a + 1] * glowing * lerp(.86, 1, house), alb[a + 2] * glowing * lerp(.7, 1, house)].map(v => v | 0)); }
       wg.putImageData(img, 0, 0);
       return wall;
     }
-    // 幕布：五种红，褶子越收越密
-    const VELVET = ["#4a0f20", "#74182c", "#a3263b", "#c83d4c", "#e0605f"].map(hex), GOLD = ["#8a5a2a", "#d9a04c", "#ffd98a"].map(hex);
+    const INKS = [...VELVET, ...GOLD], STEPS = 10, tints = [new Uint32Array(INKS.length * STEPS), new Uint32Array(INKS.length * STEPS)], lit = { key: "" };
+    /** 幕布。每个点先定是第几档红，再按这一行的光查表上色。褶子拉开了才看得见里面的小褶，收拢时只留大的。 */
     function drawDrape(open, house, t, moving) {
-      const { w, h, edge, x0, x1, bottom } = A, half = ceil(w / 2) + 1, side = max(8, x0 * .74), tie = bottom * .64, amb = [lerp(.3, .98, house), lerp(.24, .84, house), lerp(.34, .8, house)];
-      dpx.fill(0);
+      const { w, h, z, edge, x0, bottom } = A, half = ceil(w / 2) + 1, side = max(8 * z, x0 * .74), tie = round(bottom * .64), n = clamp(round(side / 6.5), 4, 9), { main } = pleats(n), full = pleats(n * 3), end = n * PLEAT, { brim } = A;
+      const amb = [lerp(.3, .98, house), lerp(.24, .84, house), lerp(.34, .8, house)], tied = open > .97, level = new Uint8Array(half);
+      if (open > .5) for (let x = 0; x < half; x++) level[x] = round(exp(-max(0, x0 - x) / (12 * z)) * (STEPS - 1));
+      dpx.fill(0); lit.key = "";
       for (let y = 0; y < bottom; y++) {
         // 上面先走，下摆拖在后面
-        const lag = clamp(open * 1.22 - (y / bottom) * .22, 0, 1), o = ease(lag);
-        const cinch = y < tie ? lerp(1, .46, ease(y / tie)) : lerp(.46, .72, Math.sqrt((y - tie) / (bottom - tie)));
-        const sway = moving ? sin(y * .07 - t * 9) * 2.2 * sin(o * PI) : 0, wide = min(half, round(lerp(half, side * cinch, o) + sway)), folds = 6, hem = bottom - y;
-        const top = clamp(1 - y / 10, 0, 1) * .5, low = clamp((y - bottom + 30) / 30, 0, 1) * .3;
-        for (let x = 0; x < wide; x++) {
-          const u = (x + .5) / wide * folds, v = u - floor(u);
-          let tone = v < .16 ? 0 : v < .36 ? 1 : v < .62 ? 2 : v < .8 ? 3 : v < .94 ? 2 : 1;
-          let c = VELVET[tone];
-          if (hem < 5 && hem > 1) c = GOLD[tone > 2 ? 2 : tone > 0 ? 1 : 0];
-          const rope = o > .97 && abs(y - tie) < 2;
-          if (rope) c = GOLD[y < tie - .5 ? 2 : y < tie + .5 ? 1 : 0];
-          const d = max(0, x0 - x), shine = o > .5 ? exp(-d / 12) * 1.25 * (1 - house * .5) / 255 * (tone > 1 ? 1 : .5) : 0, dim = 1 - top - low;
-          for (const right of [0, 1]) {
-            const X = right ? w - 1 - x : x, e = ((right ? 64 : 192) + floor(clamp((y - A.y0) / (A.y1 - A.y0), 0, .99) * 64)) * 3;
-            dpx[y * w + X] = 0xff000000 | min(255, c[2] * dim * soft(amb[2] + edge[e + 2] * shine)) << 16 | min(255, c[1] * dim * soft(amb[1] + edge[e + 1] * shine)) << 8 | min(255, c[0] * dim * soft(amb[0] + edge[e] * shine));
-          }
+        const o = ease(clamp(open * 1.22 - (y / bottom) * .22, 0, 1)), cinch = y < tie ? lerp(1, .46, ease(y / tie)) : lerp(.46, .72, Math.sqrt((y - tie) / (bottom - tie)));
+        const sway = moving ? sin(y * .07 / z - t * 9) * 2.2 * z * sin(o * PI) : 0, span = min(half, lerp(half, side * cinch, o) + sway), wide = round(span), row = floor(clamp((y - A.y0) / (A.y1 - A.y0), 0, .99) * 64);
+        if (lit.key !== row) {                              // 这一行的光和上一行不一样了才重算
+          lit.key = row;
+          for (const right of [0, 1]) for (let s = 0; s < STEPS; s++) { const e = ((right ? 64 : 192) + row) * 3, shine = s / (STEPS - 1) * 1.25 * (1 - house * .5) / 255; INKS.forEach((c, k) => { const f = shine * (k > 2 ? 1 : .5); tints[right][s * INKS.length + k] = pack(c.map((v, j) => min(255, v * soft(amb[j] + edge[e + j] * f)) | 0)); }); }
         }
+        // 收拢时只看得见大褶，拉开以后一道大褶散成三道，里面再带一点细纹
+        const loose = ease(clamp((span / n - 10) / 26, 0, 1)), fold = span / n / 3, roomy = clamp((fold - 8) / 10, 0, 1) * 1.1, drift = (sin(y * .016 / z + .8) * 1.5 + sin(y * .043 / z) * .5) * z, shade = -2.6 * clamp(1 - y / (11 * z), 0, 1) - 1.1 * clamp((y - bottom + 26 * z) / (26 * z), 0, 1) - (tied ? y > tie ? 2.2 * exp(-(y - tie) / (7 * z)) : 1.1 * exp(-(tie - y) / (9 * z)) : 0);
+        const at = y * w, scale = end / span;
+        for (let x = 0; x < wide; x++) {
+          const s = clamp((x + .5 + drift * min(1, x / 12, (wide - x) / 12)) * scale, 0, end), a = s | 0, c = s * 3 | 0, b = loose ? loose < 1 ? lerp(main[a], full.main[c], loose) : full.main[c] : main[a], foot = bottom - 1 - round((1 - b) * 1.5 * z);
+          if (y > foot) continue;
+          let k = clamp(round(.35 + b * 5.1 + (roomy ? full.fine[c] * roomy : 0) + shade), 0, 6);
+          if (x === wide - 1) k = min(6, k + 1);
+          if (foot - y < 5) k = foot - y < 1 ? (x & 1 ? 8 : 7) : foot - y < 2 ? 7 : foot - y < 4 ? 7 + clamp(round(b * 2.6), 0, 3) : 1;
+          const q = level[x] * INKS.length + k;
+          if (y >= brim[x]) dpx[at + x] = tints[0][q];
+          if (y >= brim[w - 1 - x]) dpx[at + w - 1 - x] = tints[1][q];
+        }
+        for (let d = 0; d < 3 * z; d++) { const x = wide + d; if (x >= half || y >= bottom - 2 || open > .5 && x >= x0 - 1) break; const a = [96, 60, 30, 14][min(3, floor(d / z))] << 24 | 0x14060c; if (y >= brim[x]) dpx[at + x] = a; if (y >= brim[w - 1 - x]) dpx[at + w - 1 - x] = a; }     // 幕布在墙上落的影子
+      }
+      // 收好以后系一道金绳，垂一只流苏
+      if (tied) {
+        const wide = round(side * .46), put = (x, y, k) => { if (x < 0 || y < 0 || x >= half || y >= h) return; const q = level[x] * INKS.length + 7 + k; dpx[y * w + x] = tints[0][q]; dpx[y * w + w - 1 - x] = tints[1][q]; }, sag = x => tie - round(sin(clamp(x / wide, 0, 1) * PI * .8 + .3) * 1.6 * z) + round(1.5 * z), hang = round(wide * .62);
+        for (let x = 0; x <= wide; x++) { const y = sag(x), twist = (x + 40) % 4; put(x, y - 1, twist < 2 ? 3 : 2); put(x, y, twist === 3 ? 1 : 2); put(x, y + 1, twist > 1 ? 1 : 0); }
+        const y = sag(hang) + 2, long = round(8 * z); put(hang, y, 1); put(hang, y + 1, 2);
+        for (let i = -1; i < 2; i++) { put(hang + i, y + 2, 3 - abs(i)); put(hang + i, y + 3, 1); }
+        for (let j = 0; j < long; j++) for (let i = -2; i < 3; i++) if (abs(i) < 2 || j > 2 && j < long - (i & 1)) put(hang + i, y + 4 + j, j === long - 1 ? 0 : [1, 3, 1, 2, 0][i + 2]);
       }
       dg.putImageData(dimg, 0, 0);
       return drape;
@@ -281,29 +398,36 @@
   }
 
   // ---------------------------------------------------------------- 沙发
-  const SEAT = 23;                                         // 靠背露出来的高度
+  const SEAT = 23;                                         // 靠背露出来的高度，画格
   const seatArt = new Map();
-  /** 从背后看的一张座椅。w 是座位宽，格。 */
-  function seat(w, me) {
-    const key = w + (me ? "+" : "");
+  /** 从背后看的一张丝绒座椅。w 是座位宽，单位是布景的格，z 是一个画格合几格。 */
+  function seat(w, me, z = 1) {
+    const key = [w, !!me, z].join();
     if (seatArt.has(key)) return seatArt.get(key);
-    const c = canvas(w, SEAT + 6), g = c.getContext("2d", { willReadFrequently: true }), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); };
-    const C = { line: "#2d0c1c", deep: "#6a1a30", base: "#94273f", light: "#b83a4e", hi: "#d85f66" }, l = 2, r = w - 3;
-    // 靠背：圆角、滚边、竖着的软包线
-    for (let y = 0; y < SEAT + 6; y++) {
-      const cut = [5, 3, 2, 1, 1][y] || 0;
-      box(l + cut, y, r - l + 1 - cut * 2, 1, C.base);
-      box(l + cut, y, 1, 1, C.light); box(r - cut, y, 1, 1, C.deep); box(r - cut - 1, y, 1, 1, C.deep);
+    const H = round((SEAT + 6) * z), c = canvas(w, H), g = c.getContext("2d", { willReadFrequently: true }), box = (x, y, bw, bh, f) => { g.fillStyle = f; g.fillRect(x, y, bw, bh); };
+    const C = ["#2d0c1d", "#4b142a", "#6c1d35", "#8c2a40", "#ab3a4b", "#c85559", "#e58576"], l = round(2 * z), r = w - 1 - l, mid = (l + r + 1) / 2, curve = round(6 * z), rows = 7;
+    // 靠背：顶上微微拱起，肩是圆的；一道滚边，下面是一条条竖着的软包
+    for (let x = l; x <= r; x++) {
+      const side = min(x - l, r - x), rise = round(1.3 * z * ((x + .5 - mid) / (mid - l)) ** 6), cut = side < curve ? round(curve - Math.sqrt(curve * curve - (curve - side - .5) ** 2)) : 0, top = max(rise, cut);
+      const v = (x + .5 - l) / (r - l + 1) * rows, q = v - floor(v), puff = q < .36 ? ease(q / .36) : 1 - ease((q - .36) / .64);
+      for (let y = top; y < H; y++) {
+        const d = y - top;
+        let k = d === 0 ? 6 : d === 1 ? 5 : d === 2 ? 3 : d === 3 ? 0 : 1.3 + puff * 3.2 - clamp((y - 6 * z) / (16 * z), 0, 1) * 1.1;
+        if (side < 2) k = min(k, x < mid ? 4 - side : 1 + side); else if (d < 2 && side < curve * .6) k -= x < mid ? 0 : 1;
+        box(x, y, 1, 1, C[clamp(round(k), 0, 6)]);
+      }
     }
-    box(l + 5, 0, r - l - 9, 1, C.hi); box(l + 3, 1, r - l - 5, 1, C.light); box(l + 3, 3, r - l - 6, 1, C.deep);
-    for (let x = l + 7; x < r - 4; x += 8) for (let y = 4; y < SEAT + 6; y++) box(x, y, 1, 1, y % 2 ? C.deep : C.base);
-    // 名牌：深色底、铜边，字在外面用普通字体写，才清楚
-    const pw = min(w - 8, 36), px = round((w - pw) / 2), py = 4;
-    box(px + 1, py, pw - 2, 11, me ? "#e9b45e" : "#8d6440"); box(px, py + 1, pw, 9, me ? "#e9b45e" : "#8d6440"); box(px + 1, py + 1, pw - 2, 9, "#261620"); box(px + 1, py + 1, pw - 2, 1, "#3a2430");
-    // 扶手
-    for (const x of [0, w - 2]) { box(x, 5, 2, SEAT, "#4a2030"); box(x, 5, 2, 1, "#8a5534"); box(x, 6, 2, 1, "#6b3d28"); }
+    // 名牌：深色珐琅底、铜边、四角铆钉，字在外面用普通字体写，才清楚
+    const pw = min(w - round(8 * z), round(36 * z)), px = round((w - pw) / 2), py = round(4 * z), ph = round(11 * z), B = me ? ["#8a5a2c", "#e9b45e", "#ffe7a6"] : ["#5e3c26", "#a3744a", "#cf9f68"];
+    box(px, py - 1, pw, ph + 2, "#2a0e1a"); box(px - 1, py, pw + 2, ph, "#2a0e1a");
+    box(px + 1, py, pw - 2, ph, B[1]); box(px, py + 1, pw, ph - 2, B[1]); box(px + 1, py, pw - 2, 1, B[2]); box(px, py + 1, 1, ph - 3, B[2]); box(px + 1, py + ph - 1, pw - 2, 1, B[0]); box(px + pw - 1, py + 2, 1, ph - 3, B[0]);
+    box(px + 1, py + 1, pw - 2, ph - 2, "#26131f"); box(px + 1, py + 1, pw - 2, 1, "#14080f"); box(px + 2, py + 2, pw - 4, 1, "#3a2030"); box(px + 2, py + ph - 2, pw - 3, 1, "#33202c");
+    for (const x of [px + 2, px + pw - 3]) for (const y of [py + 2, py + ph - 3]) box(x, y, 1, 1, B[1]);
+    // 扶手：木头的，前端圆圆的，上沿受光
+    const arm = max(2, round(2.6 * z)), rest = round(5 * z);
+    for (const s of [0, 1]) for (let i = 0; i < arm; i++) { const x = s ? w - 1 - i : i, top = rest + (i === arm - 1 || arm > 2 && !i && 0 ? 1 : 0); for (let y = top; y < H; y++) { const d = y - top; box(x, y, 1, 1, d === 0 ? "#dba667" : d === 1 ? "#b67b48" : d < 2 + z * 2 ? i === arm - 1 ? "#4a2a20" : "#7f4c2e" : i === arm - 1 ? C[0] : d === round(2 + z * 2) ? "#2c1620" : i ? C[1] : C[2]); } }
     const done = partOf(c);
-    done.plate = { x: px, y: py, w: pw, h: 11 };
+    done.plate = { x: px, y: py, w: pw, h: ph };
     seatArt.set(key, done);
     return done;
   }
@@ -363,6 +487,8 @@
       const p = part(d, s.w, s.h);
       p.top = 0;
       while (p.top < s.h && !d.subarray(p.top * s.w, p.top * s.w + s.w).some(v => v >>> 24)) p.top++;
+      p.crown = p.top;                                     // 手按下去碰到的头顶。更细的形象会翘呆毛，那一撮不算
+      if (sheets.fine(s)) for (const wide = round(s.w * .1), mid = s.w >> 1; p.crown < p.top + s.h * .2; p.crown++) { let n = 0; for (let x = mid - wide; x < mid + wide; x++) if (d[p.crown * s.w + x] >>> 24) n++; if (n > wide * 1.6) break; }
       return (s.parts[index] = p);
     }
     /** 炸毛：头顶一撮一撮地拔尖，中间高两边低，再描一圈边。哪张形象都能炸。 */
@@ -382,27 +508,35 @@
       const p = part(o, w, h);
       return (c.messy = p);
     }
-    /** 别的尺寸的形象也坐得下：按站着的样子量身高，再取整数倍。 */
+    /** 别的尺寸的形象也坐得下：按站着的样子量身高。48 格一档的取整数倍，更细的站成 45 格高，和大家一般高。 */
     function zoom(s, P) {
-      if (!s.body) {
-        let l = s.w, r = 0, t = s.h, b = 0;
-        for (const i of [1, 10]) if (s.present[i]) { const c = cellOf(s, i); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (c.d[y * s.w + x] >>> 24) { l = min(l, x); r = max(r, x); t = min(t, y); b = max(b, y); } }
-        s.body = { w: max(8, r - l + 1), h: max(12, b - t + 1), foot: s.h - 1 - b };
-      }
-      return clamp(round(42 * P / s.body.h), 1, max(1, floor(48 * P / s.body.w)));
+      const b = sheets.figure(s);
+      // 48 格以内的本来就是照画格画的，窗口再大也一格对一格，不能因为取整缩掉一号
+      return sheets.fine(s) ? min(sheets.snap(45 * P / b.h), 48 * P / b.w) : clamp(max(round(42 * P / b.h), b.h <= 48 ? P : 1), 1, max(1, floor(48 * P / b.w)));
     }
+    const pad = canvas(1, 1);
     /** 画一格。squash 大于 0 抽掉几行压扁，小于 0 多画几行拉长；fat 往两边鼓出几列。x 是中线，y 是脚底。 */
     function blit(g, c, x, y, q, top, squash = 0, fat = 0) {
-      const w = c.width, h = c.height, cuts = (n, a, b) => Array.from({ length: abs(n) }, (_, i) => floor(a + (b - a) * (i + .5) / abs(n)));
+      const w = c.width, h = c.height, n = ceil(q - .01), cuts = (n, a, b) => Array.from({ length: abs(n) }, (_, i) => floor(a + (b - a) * (i + .5) / abs(n)));
       const slice = (size, n, a, b) => {                   // [从哪, 多长, 画到哪]
         const out = []; let from = 0, at = 0;
         for (const cut of cuts(n, a, b)) { out.push([from, cut - from, at]); at += cut - from; from = n > 0 ? cut + 1 : cut; if (n < 0) { out.push([cut, 1, at]); at += 1; } }
         out.push([from, size - from, at]);
         return out;
       };
-      const ys = slice(h, clamp(squash, -4, 9), top + 2, h * .8), xs = slice(w, -fat, w * .3, w * .7), W = w + fat, H = h - clamp(squash, -4, 9);
-      const X = round(x - W * q / 2), Y = round(y - H * q);
-      for (const [sy, sh, dy] of ys) if (sh > 0) for (const [sx, sw, dx] of xs) if (sw > 0) g.drawImage(c, sx, sy, sw, sh, X + dx * q, Y + dy * q, sw * q, sh * q);
+      const ys = slice(h, squash, top + 2, h * .8), xs = slice(w, -fat, w * .3, w * .7), W = w + fat, H = h - squash;
+      const lay = (g, X, Y, q) => { for (const [sy, sh, dy] of ys) if (sh > 0) for (const [sx, sw, dx] of xs) if (sw > 0) g.drawImage(c, sx, sy, sw, sh, X + dx * q, Y + dy * q, sw * q, sh * q); };
+      if (abs(n - q) < .01) lay(g, round(x - W * q / 2), round(y - H * q), q);
+      else {                                               // 不是整数倍：先按整数倍拼好，再整张缩过去，点才一样大，接缝也不露
+        if (pad.width < W * n || pad.height < H * n) { pad.width = max(pad.width, W * n); pad.height = max(pad.height, H * n); }
+        const p = pad.getContext("2d");
+        p.imageSmoothingEnabled = false;
+        p.clearRect(0, 0, W * n, H * n);
+        lay(p, 0, 0, n);
+        g.imageSmoothingEnabled = true;
+        g.drawImage(pad, 0, 0, W * n, H * n, x - W * q / 2, y - H * q, W * q, H * q);
+        g.imageSmoothingEnabled = false;
+      }
       return H * q;
     }
     const facing = (m, s) => {                             // 想朝哪边
@@ -427,7 +561,7 @@
     }
     /** env：k 屏幕像素比，P 一格几像素，light 银幕的光，house 场灯，t、beat、calm、dt。feet 是脚底（页面坐标，相对画布）。 */
     function actor(g, m, s, x, feet, env) {
-      const { k, P, light, house, t, beat, calm, dt } = env, q = zoom(s, P), n = m.body.now, id = m.act && m.act.id, act = sheets.ACTS.indexOf(id);
+      const { k, P, light, house, t, beat, calm, dt, warm = 0 } = env, q = zoom(s, P), big = sheets.figure(s), tall = sheets.fine(s) ? big.h / 45 : 1, n = m.body.now, id = m.act && m.act.id, act = sheets.ACTS.indexOf(id);
       turn(m, facing(m, s), dt, calm);
       const full = act >= 0 && s.present[(act + 4) * 3 + 1], ready = id === "cheer" || m.face === 0;
       let row = m.face, col = 1;
@@ -440,19 +574,19 @@
       }
       const mess = m.mess > t, flat = cellOf(s, sheets.cell(s, row, col)), c = mess ? messy(flat) : flat, idle = !m.act && !m.walk && !calm;
       const breathe = idle && sin(t * 1.9 + m.phase) > .25 ? 1 : 0, press = m.press || 0;
-      const spare = max(0, floor((env.slots * P - s.body.w * q) / 2 / P)), sway = max(1, min(5, spare));      // 左右还空着几格：歪身、晃头、压扁都不出这个范围，碰不到邻座
-      const squash = round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), fat = press > 2.5 && spare ? 2 : 0;
+      const spare = max(0, floor((env.slots * P - big.w * q) / 2 / P)), sway = max(1, min(5, spare));      // 左右还空着几格：歪身、晃头、压扁都不出这个范围，碰不到邻座
+      const squash = tall === 1 ? clamp(round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), -4, 9) : round(clamp(clamp(n.squash, -.14, .3) * 20 + press, -4, 9) * tall) + breathe, fat = press > 2.5 && spare ? 2 : 0;
       const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, shake = mess && m.mess - t < .5 ? (floor(t * 22) % 2 ? 2 : -2) : 0, lean = clamp(clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3) + (m.sway || 0) + shake, -sway, sway);
-      const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + s.body.foot * q;
-      const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power), lit = clamp(n.lit, 0, 1);
+      const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + round(big.foot * q);
+      const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power + warm * [.1, .055, .01][i]), lit = clamp(n.lit, 0, 1);
       const amb = dark.map((v, i) => lerp(lerp(v, 1, lit), [1.04, .97, .9][i], house * .9));
       const pic = relight(c, m.lit || (m.lit = {}), amb, light.rim, light.power * lerp(.95, .45, max(lit * .6, house)));
       g.imageSmoothingEnabled = false;
-      const high = blit(g, pic, cx, base, q, flat.top, squash, fat), headY = base - high + flat.top * q;
-      return { head: [cx, headY + 12 * P], top: [cx, headY], left: [cx - 11 * P, base - 11 * P], right: [cx + 11 * P, base - 11 * P], thin: act >= 0 && !full };
+      const high = blit(g, pic, cx, base, q, flat.top, squash, fat), headY = base - high + flat.top * q, hand = tall === 1 ? 11 * P : big.h * .46 * q;      // 手离脚底多高，火花和爆米花从这儿冒
+      return { head: [cx, headY + 12 * P], top: [cx, headY], crown: [cx, headY + (flat.crown - flat.top) * q], left: [cx - 11 * P, base - hand], right: [cx + 11 * P, base - hand], thin: act >= 0 && !full };
     }
     return { actor, zoom, cellOf };
   }
 
-  global.YqkPixel = { fit, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, GRIP, troupe, canvas, hex, BAYER };
+  global.YqkPixel = { fit, grain, FOOT, SEAT, GLYPH, RISE, PLAY, PAT, RUB, art, sprite, balloon, text, outline, relight, part, partOf, backdrop, plate, seat, handOf, GRIP, troupe, canvas, hex, BAYER };
 })(window);

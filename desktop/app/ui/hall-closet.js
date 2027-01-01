@@ -223,7 +223,7 @@
       preview.querySelector("small").textContent="穿上后，每次开启房间放映厅都会与同房成员分享这张图。";
       preview.querySelector("[data-wear=edit]").hidden = !!item.id || !item.recipe;
       preview.querySelector("[data-wear=copy]").hidden = !!item.id;
-      S.crisp(preview.querySelector("canvas"),100);
+      S.crisp(preview.querySelector("canvas"),S.fine(sprite) ? 134 : 100);      // 更细的形象点多，镜子跟着大一点才看得清
       const remove = preview.querySelector("[data-wear=delete]");
       remove.textContent = "移除";
       remove.hidden = !!item.id || !saved.items.some(i=>i.art===item.art);

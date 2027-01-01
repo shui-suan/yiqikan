@@ -133,6 +133,13 @@
 .yqk-foley .yqk-btn[aria-pressed=true] { background:color-mix(in srgb, var(--yqk-accent) 12%, transparent); color:var(--yqk-accent-text); }
 .yqk-foley input[type=range] { margin:0; padding:0; flex:1 1 0; min-width:0; width:0; height:22px; }
 .yqk-foley output { min-width:35px; text-align:right; font-size:var(--yqk-fs-xs); color:var(--yqk-text-secondary); }
+.hall-mood { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; align-items: start; margin-top: 4px; }
+.hall-mood .yqk-party { margin-top: 0; }
+.hall-mood > :only-child, .hall-mood > [data-rest-menu]:has(.br-line, .br-pick), .hall-mood > [data-rest-menu]:empty + * { grid-column: 1 / -1; }
+.hall-mood > .yqk-btn { gap: 5px; padding-inline: 2px; color: var(--yqk-text-secondary); }
+.hall-mood > .yqk-btn[aria-pressed=true] { color: var(--yqk-accent-text); background: var(--yqk-accent-soft); }
+.hall-mood > .yqk-btn[hidden] { display: none; }
+.hall-mood:has(> .yqk-btn[hidden]) > [data-rest-menu] { grid-column: 1 / -1; }
 .hall-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; padding-top: 2px; font-size: var(--yqk-fs-xs); color: var(--yqk-text-secondary); }
 .hall-keys span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .hall-keys b { padding: 1px 6px; border-radius: 4px; background: var(--yqk-surface-input); color: var(--yqk-text); font-weight: 600; }
