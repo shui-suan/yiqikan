@@ -33,7 +33,7 @@
     const pick = (v, or) => VIEWS.includes(v) ? v : or;
     const look = d.look && global.YqkCast.KINDS.includes(d.look.kind) && d.look.hue >= 0 && d.look.hue <= 360 ? { kind: d.look.kind, hue: +d.look.hue } : null;
     // 有朋友在就坐进放映厅。自己看时默认不打扰，按 H 再进来。
-    return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, met: !!d.met, told: !!d.told };
+    return { room: pick(d.room, "room"), solo: pick(d.solo, "off"), look, warm: d.warm !== false, met: !!d.met, told: !!d.told };
   }
 
   function mount({ restMenu, foley, shell, stage, slot, deck, st, client, call, snapshot, playing, loading, flipping = () => false, showToast, gesture, openMenu, openMarket, tonight = () => "", beats = () => 0, online = () => false, covered = () => false, dressed = () => {} }) {
@@ -275,7 +275,7 @@
         if (!busy) layout(applied);
         const p = st.playback, { list, bars } = holes(), closed = applied === "room" && loading(), floor = applied === "room" ? strip() : 0;
         // 幕布本来就合着时（刚打开窗口），一上来就是合着的，不从开着的样子拉上
-        tell({ t: "scene", box, pic, view: applied, floor, holes: list, bars, house: house(), open: closed ? 0 : 1, calm: quiet.matches, playing: p.loaded && !p.paused && !p.ended && !loading(), snap });
+        tell({ t: "scene", box, pic, view: applied, floor, holes: list, bars, house: house(), open: closed ? 0 : 1, warm: closet.pixel && prefs.warm, calm: quiet.matches, playing: p.loaded && !p.paused && !p.ended && !loading(), snap });
         // Only a local epoch crosses the renderer channel, never the session ID.
         const session = inRoom() ? st.room.session : null;
         if (audience !== session) { audience = session; audienceID++; }
@@ -1015,7 +1015,7 @@
       return `<div class="tool-seg hall-seat" role="group" aria-label="座位">${chip("room", "坐后排", "画面小一点，看得见大家")}${chip("front", "贴近看", "画面占满，有动静时大家才冒出来")}${chip("off", "关掉", "不显示放映厅")}</div>
         <div class="hall-picks" role="group" aria-label="形象">${KINDS.map(kind => `<button type="button" data-hall-kind="${kind}" title="${CAST[kind].name}" aria-label="${CAST[kind].name}" aria-pressed="${look.kind === kind}"><canvas></canvas></button>`).join("")}</div>
         <label class="hall-hue"><span>颜色</span><input type="range" min="0" max="360" step="4" value="${Math.round(look.hue)}" aria-label="颜色"></label>
-        <div data-rest-menu>${restMenu?.() || ""}</div>
+        <div class="hall-mood"><div data-rest-menu>${restMenu?.() || ""}</div><button type="button" class="yqk-btn plain sm" data-hall-warm title="台口的暖灯带，还有几粒浮尘">${global.YqkIcons.icon("shade", 15)}暖光</button></div>
         ${foley?.markup("hall") || ""}
         ${closet.menu()}
         <div class="hall-keys"><span><b>1–8</b>做动作</span><span><b>右键</b>动作轮盘</span><span><b>H</b>换座位</span><span><b>按住 Q</b>激光笔、逗猫</span></div>
@@ -1023,6 +1023,8 @@
     }
     /** 菜单里换座位、换形象。拖颜色时边拖边变，松手再告诉房间。 */
     function bind(panel) {
+      const warm = panel.querySelector("[data-hall-warm]");
+      warm.onclick = () => { prefs.warm = !prefs.warm; save(); paint(); sync(); };
       function paint() {
         const current = myLook();
         for (const b of panel.querySelectorAll("[data-hall-kind]")) {
@@ -1033,6 +1035,8 @@
         }
         for (const b of panel.querySelectorAll("[data-hall-view]")) b.setAttribute("aria-pressed",String(b.dataset.hallView === choice()));
         panel.querySelector(".hall-picks").classList.toggle("pixel",closet.pixel);
+        warm.hidden = !closet.pixel;                       // 经典画风没有灯带
+        warm.setAttribute("aria-pressed", String(prefs.warm));
         panel.querySelector(".hall-closet")?.refresh?.();
       }
       const wear = look => {

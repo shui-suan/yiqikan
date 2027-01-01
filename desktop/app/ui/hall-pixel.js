@@ -189,7 +189,7 @@
         const u = (x % 18) / 18, deep = round(drop - 2 + sin(u * PI) * 2.2), f = x % 6;
         box(x, 0, 1, deep, f < 1 ? "#6d1629" : f < 3 ? "#9c2238" : f < 5 ? "#b93347" : "#8a1c32"); box(x, 0, 1, 1, "#5a1022"); box(x, deep, 1, 1, "#e8b45c"); if (x % 3 === 1) box(x, deep + 1, 1, 1, "#b98240");
       }
-      const alb = new Uint8Array(g.getImageData(0, 0, w, h).data.buffer), n = w * h, near = new Uint16Array(n), fall = new Uint8Array(n), warm = new Uint8Array(n);
+      const alb = new Uint8Array(g.getImageData(0, 0, w, h).data.buffer), n = w * h, near = new Uint16Array(n), fall = new Uint8Array(n), warm = new Uint8Array(n), strip = new Uint8Array(n);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = y * w + x, dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0, dy = y < y0 ? y0 - y : y > y1 ? y - y1 : 0, d = hypot(dx, dy * .8);
         if (!dx && !dy) { fall[i] = 0; continue; }
@@ -200,10 +200,13 @@
         fall[i] = clamp(floor(exp(-d / (y > y1 ? 21 : 15)) * 15.5 * streak + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16);
         if (lamp) { const e = hypot(x - lamp[0], (y - lamp[1]) * 1.1); warm[i] = clamp(floor(exp(-e / 26) * 15 + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16); }
         else warm[i] = 0;
+        // 台口下面藏着一条暖灯带，一段一盏，光往地毯上散。人正好站在它前面，深色头发才和背景分得开
+        const down = y - floorY;
+        if (down >= 0) strip[i] = clamp(floor(exp(-down / 15) * (.8 + .2 * cos((x - 13.5) / 17 * PI * 2) * exp(-down / 7)) * min(1, .4 + min(x, w - x) / (w * .18)) * 15.5 + BAYER[(y & 3) * 4 + (x & 3)]), 0, 16);
       }
       const shade = new Set();
       if (lamp) for (let y = 0; y < 8; y++) for (let x = 0; x < 14; x++) if (LAMP[y][x] === "s" || LAMP[y][x] === "t") shade.add((lamp[1] - 4 + y) * w + lamp[0] - 7 + x);
-      A = { w, h, x0, y0, x1, y1, alb, near, fall, warm, shade, bottom: lip + 5, edge: new Float32Array(256 * 3) };
+      A = { w, h, x0, y0, x1, y1, alb, near, fall, warm, strip, shade, bottom: lip + 5, edge: new Float32Array(256 * 3) };
       img = wg.createImageData(w, h); px = new Uint32Array(img.data.buffer);
       dimg = dg.createImageData(w, h); dpx = new Uint32Array(dimg.data.buffer);
     }
@@ -220,16 +223,21 @@
       };
       for (let i = 0; i < 64; i++) { const u = i / 63; mixAt(i, u, 0, 0, 1); mixAt(64 + i, 1, u, -2, 0); mixAt(128 + i, u, 1, 0, -1); mixAt(192 + i, 0, u, 2, 0); }
     }
-    function drawWall(glow, cols, rows, house) {
+    /** cozy 是暖光开了几成。 */
+    function drawWall(glow, cols, rows, house, cozy = 0) {
       edges(glow, cols, rows);
-      const { w, h, alb, near, fall, warm, edge, x0, x1, y0, y1 } = A, amb = [lerp(.17, .8, house), lerp(.15, .66, house), lerp(.25, .6, house)], film = (1 - house * .55) * 2.1 / 16 / 255, lamp = (.1 + house * .9) / 16;
+      const { w, h, alb, near, fall, warm, strip, edge, x0, x1, y0, y1 } = A, amb = [lerp(.17, .8, house), lerp(.15, .66, house), lerp(.25, .6, house)], film = (1 - house * .55) * 2.1 / 16 / 255, lamp = (.1 + house * .9 + cozy * (1 - house) * .3) / 16, lip = cozy * (.52 - house * .3) / 16;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         if (x > x0 && x < x1 && y > y0 && y < y1) { x = x1 - 1; continue; }
-        const i = y * w + x, a = i * 4, n = near[i] * 3, f = fall[i] * film, l = warm[i] * lamp;
+        const i = y * w + x, a = i * 4, n = near[i] * 3, f = fall[i] * film, l = warm[i] * lamp + strip[i] * lip;
         const r = soft(amb[0] + edge[n] * f + l * 1.15), g = soft(amb[1] + edge[n + 1] * f + l * .78), b = soft(amb[2] + edge[n + 2] * f + l * .42);
         px[i] = 0xff000000 | min(255, alb[a + 2] * b) << 16 | min(255, alb[a + 1] * g) << 8 | min(255, alb[a] * r);
       }
-      const glowing = lerp(.34, 1, house);
+      if (cozy) for (let x = 0; x < w; x++) {               // 灯带本身：一条暗暗的琥珀色，灯珠那儿稍亮
+        const i = A.bottom * w + x, c = px[i], far = abs((x + 12) % 17 - 8.5), on = far < 2 ? [238, 180, 112] : far < 5 ? [206, 142, 84] : [172, 110, 64], a = cozy * (.7 + house * .2);
+        px[i] = pack([c & 255, c >> 8 & 255, c >> 16 & 255].map((v, j) => lerp(v, on[j], a) | 0));
+      }
+      const glowing = lerp(.34 + cozy * .36, 1, house);
       for (const i of A.shade) { const a = i * 4; px[i] = pack([alb[a] * glowing, alb[a + 1] * glowing * lerp(.86, 1, house), alb[a + 2] * glowing * lerp(.7, 1, house)].map(v => v | 0)); }
       wg.putImageData(img, 0, 0);
       return wall;
@@ -363,6 +371,8 @@
       const p = part(d, s.w, s.h);
       p.top = 0;
       while (p.top < s.h && !d.subarray(p.top * s.w, p.top * s.w + s.w).some(v => v >>> 24)) p.top++;
+      p.crown = p.top;                                     // 手按下去碰到的头顶。更细的形象会翘呆毛，那一撮不算
+      if (sheets.fine(s)) for (const wide = round(s.w * .1), mid = s.w >> 1; p.crown < p.top + s.h * .2; p.crown++) { let n = 0; for (let x = mid - wide; x < mid + wide; x++) if (d[p.crown * s.w + x] >>> 24) n++; if (n > wide * 1.6) break; }
       return (s.parts[index] = p);
     }
     /** 炸毛：头顶一撮一撮地拔尖，中间高两边低，再描一圈边。哪张形象都能炸。 */
@@ -382,27 +392,34 @@
       const p = part(o, w, h);
       return (c.messy = p);
     }
-    /** 别的尺寸的形象也坐得下：按站着的样子量身高，再取整数倍。 */
+    /** 别的尺寸的形象也坐得下：按站着的样子量身高。48 格一档的取整数倍，更细的站成 45 格高，和大家一般高。 */
     function zoom(s, P) {
-      if (!s.body) {
-        let l = s.w, r = 0, t = s.h, b = 0;
-        for (const i of [1, 10]) if (s.present[i]) { const c = cellOf(s, i); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (c.d[y * s.w + x] >>> 24) { l = min(l, x); r = max(r, x); t = min(t, y); b = max(b, y); } }
-        s.body = { w: max(8, r - l + 1), h: max(12, b - t + 1), foot: s.h - 1 - b };
-      }
-      return clamp(round(42 * P / s.body.h), 1, max(1, floor(48 * P / s.body.w)));
+      const b = sheets.figure(s);
+      return sheets.fine(s) ? min(sheets.snap(45 * P / b.h), 48 * P / b.w) : clamp(round(42 * P / b.h), 1, max(1, floor(48 * P / b.w)));
     }
+    const pad = canvas(1, 1);
     /** 画一格。squash 大于 0 抽掉几行压扁，小于 0 多画几行拉长；fat 往两边鼓出几列。x 是中线，y 是脚底。 */
     function blit(g, c, x, y, q, top, squash = 0, fat = 0) {
-      const w = c.width, h = c.height, cuts = (n, a, b) => Array.from({ length: abs(n) }, (_, i) => floor(a + (b - a) * (i + .5) / abs(n)));
+      const w = c.width, h = c.height, n = ceil(q - .01), cuts = (n, a, b) => Array.from({ length: abs(n) }, (_, i) => floor(a + (b - a) * (i + .5) / abs(n)));
       const slice = (size, n, a, b) => {                   // [从哪, 多长, 画到哪]
         const out = []; let from = 0, at = 0;
         for (const cut of cuts(n, a, b)) { out.push([from, cut - from, at]); at += cut - from; from = n > 0 ? cut + 1 : cut; if (n < 0) { out.push([cut, 1, at]); at += 1; } }
         out.push([from, size - from, at]);
         return out;
       };
-      const ys = slice(h, clamp(squash, -4, 9), top + 2, h * .8), xs = slice(w, -fat, w * .3, w * .7), W = w + fat, H = h - clamp(squash, -4, 9);
-      const X = round(x - W * q / 2), Y = round(y - H * q);
-      for (const [sy, sh, dy] of ys) if (sh > 0) for (const [sx, sw, dx] of xs) if (sw > 0) g.drawImage(c, sx, sy, sw, sh, X + dx * q, Y + dy * q, sw * q, sh * q);
+      const ys = slice(h, squash, top + 2, h * .8), xs = slice(w, -fat, w * .3, w * .7), W = w + fat, H = h - squash;
+      const lay = (g, X, Y, q) => { for (const [sy, sh, dy] of ys) if (sh > 0) for (const [sx, sw, dx] of xs) if (sw > 0) g.drawImage(c, sx, sy, sw, sh, X + dx * q, Y + dy * q, sw * q, sh * q); };
+      if (abs(n - q) < .01) lay(g, round(x - W * q / 2), round(y - H * q), q);
+      else {                                               // 不是整数倍：先按整数倍拼好，再整张缩过去，点才一样大，接缝也不露
+        if (pad.width < W * n || pad.height < H * n) { pad.width = max(pad.width, W * n); pad.height = max(pad.height, H * n); }
+        const p = pad.getContext("2d");
+        p.imageSmoothingEnabled = false;
+        p.clearRect(0, 0, W * n, H * n);
+        lay(p, 0, 0, n);
+        g.imageSmoothingEnabled = true;
+        g.drawImage(pad, 0, 0, W * n, H * n, x - W * q / 2, y - H * q, W * q, H * q);
+        g.imageSmoothingEnabled = false;
+      }
       return H * q;
     }
     const facing = (m, s) => {                             // 想朝哪边
@@ -427,7 +444,7 @@
     }
     /** env：k 屏幕像素比，P 一格几像素，light 银幕的光，house 场灯，t、beat、calm、dt。feet 是脚底（页面坐标，相对画布）。 */
     function actor(g, m, s, x, feet, env) {
-      const { k, P, light, house, t, beat, calm, dt } = env, q = zoom(s, P), n = m.body.now, id = m.act && m.act.id, act = sheets.ACTS.indexOf(id);
+      const { k, P, light, house, t, beat, calm, dt, warm = 0 } = env, q = zoom(s, P), big = sheets.figure(s), tall = sheets.fine(s) ? big.h / 45 : 1, n = m.body.now, id = m.act && m.act.id, act = sheets.ACTS.indexOf(id);
       turn(m, facing(m, s), dt, calm);
       const full = act >= 0 && s.present[(act + 4) * 3 + 1], ready = id === "cheer" || m.face === 0;
       let row = m.face, col = 1;
@@ -440,16 +457,16 @@
       }
       const mess = m.mess > t, flat = cellOf(s, sheets.cell(s, row, col)), c = mess ? messy(flat) : flat, idle = !m.act && !m.walk && !calm;
       const breathe = idle && sin(t * 1.9 + m.phase) > .25 ? 1 : 0, press = m.press || 0;
-      const spare = max(0, floor((env.slots * P - s.body.w * q) / 2 / P)), sway = max(1, min(5, spare));      // 左右还空着几格：歪身、晃头、压扁都不出这个范围，碰不到邻座
-      const squash = round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), fat = press > 2.5 && spare ? 2 : 0;
+      const spare = max(0, floor((env.slots * P - big.w * q) / 2 / P)), sway = max(1, min(5, spare));      // 左右还空着几格：歪身、晃头、压扁都不出这个范围，碰不到邻座
+      const squash = tall === 1 ? clamp(round(clamp(n.squash, -.14, .3) * 20) + breathe + round(press), -4, 9) : round(clamp(clamp(n.squash, -.14, .3) * 20 + press, -4, 9) * tall) + breathe, fat = press > 2.5 && spare ? 2 : 0;
       const hop = max(0, n.y - .05) * 13 - max(0, -n.y - .05) * 9, shake = mess && m.mess - t < .5 ? (floor(t * 22) % 2 ? 2 : -2) : 0, lean = clamp(clamp(n.lean * 9 + (n.x || 0) * 10, -3, 3) + (m.sway || 0) + shake, -sway, sway);
-      const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + s.body.foot * q;
-      const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power), lit = clamp(n.lit, 0, 1);
+      const cx = round(x * k) + round(lean) * P, base = round(feet * k) - round(hop * P) + round(big.foot * q);
+      const dark = [.47, .45, .6].map((v, i) => v + light.rim[i] / 255 * .3 * light.power + warm * [.1, .055, .01][i]), lit = clamp(n.lit, 0, 1);
       const amb = dark.map((v, i) => lerp(lerp(v, 1, lit), [1.04, .97, .9][i], house * .9));
       const pic = relight(c, m.lit || (m.lit = {}), amb, light.rim, light.power * lerp(.95, .45, max(lit * .6, house)));
       g.imageSmoothingEnabled = false;
-      const high = blit(g, pic, cx, base, q, flat.top, squash, fat), headY = base - high + flat.top * q;
-      return { head: [cx, headY + 12 * P], top: [cx, headY], left: [cx - 11 * P, base - 11 * P], right: [cx + 11 * P, base - 11 * P], thin: act >= 0 && !full };
+      const high = blit(g, pic, cx, base, q, flat.top, squash, fat), headY = base - high + flat.top * q, hand = tall === 1 ? 11 * P : big.h * .46 * q;      // 手离脚底多高，火花和爆米花从这儿冒
+      return { head: [cx, headY + 12 * P], top: [cx, headY], crown: [cx, headY + (flat.crown - flat.top) * q], left: [cx - 11 * P, base - hand], right: [cx + 11 * P, base - hand], thin: act >= 0 && !full };
     }
     return { actor, zoom, cellOf };
   }

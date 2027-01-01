@@ -67,16 +67,69 @@
     if (s.present[1]) return 1;
     return Math.max(0, s.present.indexOf(true));
   }
+
+  // ---------------------------------------------------------------- 画多大
+  const figures = new WeakMap(), blown = new WeakMap();
+  /** 站着的时候占多大。正面、背面一起量，耳朵和尾巴都算，foot 是脚底下空着几行。 */
+  function figure(s) {
+    let f = figures.get(s);
+    if (f) return f;
+    let l = s.w, r = 0, t = s.h, b = 0;
+    for (const i of [1, 10]) if (s.present[i]) {
+      const from = (Math.floor(i / 3) * s.h * 3 + i % 3) * s.w;
+      for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) if (s.pixels[from + y * s.w * 3 + x] >>> 24) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+    }
+    f = { w: Math.max(8, r - l + 1), h: Math.max(12, b - t + 1), foot: s.h - 1 - b };
+    figures.set(s, f);
+    return f;
+  }
+  /** 自带的和照着它画的都是 48 格一档，到处按整数倍放。站起来有 57 格以上的是更细的一档，按下面的规矩放。 */
+  const fine = s => figure(s).h >= 57;
+  /** 想放 r 倍，实际放几倍：差不到 slack 就取整数倍，点最清楚；差多了照准的来，免得同一排人忽高忽矮。 */
+  const snap = (r, slack = .1) => { const n = Math.max(1, Math.round(r)); return Math.abs(n / r - 1) <= slack ? n : r; };
+  /** 放 z 倍时从哪张图上取这一格。不是整数倍就先按整数倍放大一份存着，再从它缩下来，每个点才一样大。 */
+  function source(s, index, z) {
+    const whole = Math.abs(z - Math.round(z)) < .01;
+    if (whole || z < 1) return { img: s.img, x: index % 3 * s.w, y: Math.floor(index / 3) * s.h, w: s.w, h: s.h, soft: !whole };
+    const n = Math.ceil(z), key = n * 64 + index;
+    if (!blown.has(s)) blown.set(s, new Map());
+    const kept = blown.get(s);
+    if (!kept.has(key)) {
+      const c = document.createElement("canvas"), g = c.getContext("2d");
+      c.width = s.w * n; c.height = s.h * n;
+      g.imageSmoothingEnabled = false;
+      g.drawImage(s.img, index % 3 * s.w, Math.floor(index / 3) * s.h, s.w, s.h, 0, 0, c.width, c.height);
+      kept.set(key, c);
+    }
+    const img = kept.get(key);
+    return { img, x: 0, y: 0, w: img.width, h: img.height, soft: true };
+  }
+  /** 画一格，(x, y) 是左上角，一格占 k。 */
+  function stamp(g, s, index, x, y, k) {
+    const t = g.getTransform(), p = source(s, index, k * Math.hypot(t.a, t.b));
+    g.imageSmoothingEnabled = p.soft;
+    g.drawImage(p.img, p.x, p.y, p.w, p.h, x, y, s.w * k, s.h * k);
+  }
+
   /** 画到 side 见方的地方：只按整数倍放大，放不下就取上半身。g 可以带缩放。
    *  耳朵、帽尖顶得高的，取图往上让几行，别把头顶切平。返回让了几行。 */
   function paint(g, sprite, index, cx, cy, side) {
     const { img, w, h } = sprite, k = g.getTransform().a || 1, room = side * k;
+    if (fine(sprite)) return bust(g, sprite, index, cx, cy, side, k);
     const cw = Math.min(w, Math.max(16, Math.round(w * .78))), ch = Math.min(h, Math.round(h * .78)), n = Math.max(1, Math.floor(room / Math.max(cw, ch) + .08));
     const dx = cw * n / k, dy = ch * n / k, at = v => Math.round(v * k) / k;
     const row = Math.floor(index / 3), skip = Math.round((h - ch) * .3), top = Math.min(skip, sprite.tops[row]);
     g.imageSmoothingEnabled = false;
     g.drawImage(img, index % 3 * w + Math.floor((w - cw) / 2), row * h + top, cw, ch, at(cx - dx / 2), at(cy - dy / 2), dx, dy);
     return skip - top;
+  }
+  /** 更细的形象做小图：从头顶取到腰，差不多占全身的四分之三，正好装满。 */
+  function bust(g, s, index, cx, cy, side, k) {
+    const room = side * k, f = figure(s), z = snap(room / (f.h * .74), .17), n = Math.min(Math.round(f.h * .78), Math.round(room / z)), p = source(s, index, z), q = p.w / s.w;
+    const top = Math.max(0, s.tops[Math.floor(index / 3)] - 1), left = Math.floor((s.w - n) / 2), x0 = Math.max(0, left), x1 = Math.min(s.w, left + n), high = Math.min(n, s.h - top), at = v => Math.round(v * k) / k;
+    g.imageSmoothingEnabled = p.soft;
+    g.drawImage(p.img, p.x + x0 * q, p.y + top * q, (x1 - x0) * q, high * q, at(cx - n * z / k / 2) + (x0 - left) * z / k, at(cy - n * z / k / 2), (x1 - x0) * z / k, high * z / k);
+    return 0;
   }
   function preview(canvas, sprite, row = 0, col = 1) {
     const n = canvas.width = canvas.height = Math.max(sprite.w, sprite.h), i = cell(sprite, row, col);
@@ -131,5 +184,5 @@
     g.restore();
     return true;
   }
-  global.YqkSprites = { ACTS: poses, preset, preview, portrait, crisp, compose, decode, stage, valid, cell, reaction };
+  global.YqkSprites = { ACTS: poses, preset, preview, portrait, crisp, compose, decode, stage, valid, cell, reaction, figure, fine, snap, source, stamp };
 })(window);
